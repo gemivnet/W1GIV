@@ -11,8 +11,9 @@ import { reminders } from './reminders.js';
 import { contest } from './contest.js';
 import { qsl } from './qsl.js';
 import { profiles } from './profiles.js';
+import { scanner } from './scanner.js';
 
-export const FEATURES: Feature[] = [lookup, solar, spots, sats, nets, rigs, dxcc, reminders, contest, qsl, profiles];
+export const FEATURES: Feature[] = [lookup, solar, spots, sats, nets, rigs, dxcc, reminders, contest, qsl, profiles, scanner];
 
 /** Create every feature's tables (idempotent). Called wherever a Log is opened for real use. */
 export function applySchemas(log: import('../db.js').Log): void {

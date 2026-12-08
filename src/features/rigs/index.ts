@@ -232,7 +232,7 @@ export function getRig(log: Log, id: number): RigJson | undefined {
   const r = rigRows(log, 'WHERE r.id = ?', id)[0];
   return r && rigJson(r, rigCounts(log));
 }
-const activeRigId = (log: Log) => (log.db.prepare('SELECT id FROM rigs_rigs WHERE active = 1 ORDER BY id LIMIT 1').get() as { id: number } | undefined)?.id;
+export const activeRigId = (log: Log) => (log.db.prepare('SELECT id FROM rigs_rigs WHERE active = 1 ORDER BY id LIMIT 1').get() as { id: number } | undefined)?.id;
 
 function checkAntenna(log: Log, id: number | null) {
   if (id !== null && !log.db.prepare('SELECT 1 FROM rigs_antennas WHERE id = ?').get(id)) throw new Bad(`no antenna ${id}`);
@@ -493,7 +493,7 @@ export async function abResult(log: Log, id: number, fetchFn: typeof fetch = fet
 const envMs = (k: string, d: number, min: number) => Math.max(min, Number(process.env[k]) || d);
 const watchers = new WeakMap<Log, Map<number, RigWatcher>>();
 
-function target(log: Log, id: number): RigTarget | null {
+export function target(log: Log, id: number): RigTarget | null {
   const r = log.db.prepare('SELECT id, rigctld, max_power, control FROM rigs_rigs WHERE id = ?').get(id) as { id: number; rigctld: string; max_power: number | null; control: string } | undefined;
   return r ? { id: r.id, address: r.rigctld, maxPower: r.max_power, control: r.control } : null;
 }

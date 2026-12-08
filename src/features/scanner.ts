@@ -1,0 +1,226 @@
+// Scanner: steps a computer-controlled rig through memory groups or a frequency range over rigctld, stops on a
+// signal (hamlib STRENGTH at or above the threshold), stays while it lasts plus a hang time, logs each hit, then
+// moves on. Runs on the server, so a scan keeps going with no browser open. One scan at a time.
+import type { Log } from '../db.js';
+import { clock } from '../extras.js';
+import { activeRigId, target, watcher } from './rigs/index.js';
+import { parseAddress, RigctldError, type RigctldClient } from './rigs/rigctld.js';
+import { Reply, type Ctx, type Feature } from './types.js';
+
+class Bad extends Error {}
+
+export interface Channel { name: string; freq: number; mode: string; group: string }
+export interface Level { db: number; at: string }
+export interface ScanState {
+  id: number; rig: number; source: 'memories' | 'range'; label: string; channels: Channel[];
+  threshold: number; dwellMs: number; hangMs: number;
+  status: 'scanning' | 'holding' | 'paused' | 'stopped' | 'error'; error?: string;
+  index: number; current: Channel | null; level: number | null; since: string | null; peak: number | null;
+  lockouts: number[]; levels: Record<number, Level>; steps: number; hits: number; startedAt: string;
+}
+
+/** hamlib mode for a memory's mode; null for digital voice modes an analog scan cannot hear. */
+export function hamlibMode(m: string): string | null {
+  const x = m.toUpperCase();
+  if (['FM', 'NFM'].includes(x)) return 'FM';
+  if (x === 'WFM') return 'WFM';
+  if (['AM', 'USB', 'LSB', 'CW'].includes(x)) return x;
+  return null;
+}
+
+/** Channels for a range scan; capped so a typo cannot ask for millions of steps. */
+export function rangeChannels(fromHz: number, toHz: number, stepHz: number, mode: string): Channel[] {
+  if (!(fromHz > 0 && toHz > fromHz && stepHz >= 100)) throw new Bad('a range needs from < to and a step of at least 100 Hz');
+  const n = Math.floor((toHz - fromHz) / stepHz) + 1;
+  if (n > 4000) throw new Bad(`${n} steps is too many for one scan (4000 at most); use a bigger step or a smaller range`);
+  const m = hamlibMode(mode) ?? 'FM';
+  return Array.from({ length: n }, (_, i) => { const f = fromHz + i * stepHz; return { name: (f / 1e6).toFixed(4), freq: f, mode: m, group: 'range' }; });
+}
+
+export function memoryChannels(log: Log, groups: string[]): Channel[] {
+  const rows = log.db.prepare('SELECT name, freq_hz, mode, grp FROM rigs_memories ORDER BY grp, freq_hz').all() as { name: string; freq_hz: number; mode: string; grp: string }[];
+  return rows.filter((r) => !groups.length || groups.includes(r.grp))
+    .map((r) => ({ name: r.name, freq: r.freq_hz, mode: hamlibMode(r.mode) ?? '', group: r.grp }))
+    .filter((c) => c.mode);
+}
+
+export function scanLists(log: Log) {
+  const rows = log.db.prepare('SELECT grp, mode, COUNT(*) n, MIN(freq_hz) lo, MAX(freq_hz) hi FROM rigs_memories GROUP BY grp, mode ORDER BY grp').all() as { grp: string; mode: string; n: number; lo: number; hi: number }[];
+  const by = new Map<string, { group: string; channels: number; skipped: number; lo: number; hi: number }>();
+  for (const r of rows) {
+    const g = by.get(r.grp) ?? { group: r.grp, channels: 0, skipped: 0, lo: r.lo, hi: r.hi };
+    if (hamlibMode(r.mode)) g.channels += r.n; else g.skipped += r.n;
+    g.lo = Math.min(g.lo, r.lo); g.hi = Math.max(g.hi, r.hi);
+    by.set(r.grp, g);
+  }
+  return [...by.values()];
+}
+
+const scans = new WeakMap<Log, Scanner>();
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** The rigctld commands the scanner needs; a test passes a fake. */
+export interface ScanLink { command: RigctldClient['command'] }
+
+export class Scanner {
+  state: ScanState;
+  private stopFlag = false;
+  private skipFlag = false;
+  private lastAbove = 0;
+  private sinceMs = 0;
+  private lastMode = '';
+  done: Promise<void> = Promise.resolve();
+
+  constructor(private log: Log, private link: () => Promise<ScanLink>, init: Omit<ScanState, 'status' | 'index' | 'current' | 'level' | 'since' | 'peak' | 'lockouts' | 'levels' | 'steps' | 'hits' | 'startedAt' | 'id'>) {
+    this.state = { ...init, id: Date.now(), status: 'scanning', index: -1, current: null, level: null, since: null, peak: null, lockouts: [], levels: {}, steps: 0, hits: 0, startedAt: clock().toISOString() };
+  }
+
+  start(): void { this.done = this.run(); }
+  stop(): Promise<void> { this.stopFlag = true; return this.done; }
+  pause(): void { if (this.state.status === 'scanning' || this.state.status === 'holding') { this.endHit(); this.state.status = 'paused'; } }
+  resume(): void { if (this.state.status === 'paused') this.state.status = 'scanning'; }
+  skip(): void { this.skipFlag = true; }
+  lockout(freq?: number): void {
+    const f = freq ?? this.state.current?.freq;
+    if (f !== undefined && !this.state.lockouts.includes(f)) this.state.lockouts.push(f);
+    if (this.state.current?.freq === f) this.skipFlag = true;
+  }
+  clearLockouts(): void { this.state.lockouts = []; }
+
+  private nextChannel(): Channel | null {
+    const ch = this.state.channels;
+    for (let k = 1; k <= ch.length; k++) {
+      const i = (this.state.index + k) % ch.length;
+      if (!this.state.lockouts.includes(ch[i]!.freq)) { this.state.index = i; return ch[i]!; }
+    }
+    return null;
+  }
+
+  private async strength(c: ScanLink): Promise<number> {
+    const r = await c.command('l STRENGTH');
+    const v = Number(r.lines[0]);
+    if (!Number.isFinite(v)) throw new RigctldError('the rig gave no signal strength');
+    return v;
+  }
+
+  /** Close the current hit (signal gone, skipped, paused or stopped) into the hit log. */
+  private endHit(): void {
+    const s = this.state;
+    if (s.status !== 'holding' || !s.current) return;
+    const secs = Math.max(1, Math.round((Math.max(this.lastAbove, this.sinceMs) - this.sinceMs) / 1000));
+    this.log.db.prepare('INSERT INTO scanner_hits (at, rig, name, freq_hz, mode, seconds, peak_db) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(new Date(this.sinceMs).toISOString(), s.rig, s.current.name, s.current.freq, s.current.mode, secs, s.peak);
+    s.hits++;
+    s.status = 'scanning'; s.since = null; s.peak = null;
+  }
+
+  private async run(): Promise<void> {
+    const s = this.state;
+    try {
+      while (!this.stopFlag) {
+        if (s.status === 'paused') { await sleep(250); continue; }
+        const c = await this.link();
+        if (s.status === 'holding') {
+          await sleep(300);
+          const v = await this.strength(c);
+          s.level = v; s.levels[s.current!.freq] = { db: v, at: clock().toISOString() };
+          if (v >= s.threshold) { this.lastAbove = Date.now(); s.peak = Math.max(s.peak ?? v, v); }
+          if (this.skipFlag || Date.now() - this.lastAbove > s.hangMs) { this.skipFlag = false; this.endHit(); }
+          continue;
+        }
+        const ch = this.nextChannel();
+        if (!ch) { s.status = 'error'; s.error = 'every channel is locked out'; return; }
+        s.current = ch;
+        await c.command(`F ${ch.freq}`);
+        if (ch.mode !== this.lastMode) { await c.command(`M ${ch.mode} 0`); this.lastMode = ch.mode; }
+        await sleep(s.dwellMs);
+        const v = await this.strength(c);
+        s.steps++;
+        s.level = v; s.levels[ch.freq] = { db: v, at: clock().toISOString() };
+        if (v >= s.threshold && !this.skipFlag) {
+          s.status = 'holding'; this.sinceMs = this.lastAbove = Date.now(); s.since = new Date(this.sinceMs).toISOString(); s.peak = v;
+        }
+        this.skipFlag = false;
+      }
+      this.endHit();
+      s.status = 'stopped';
+    } catch (e) {
+      this.endHit();
+      s.status = 'error';
+      s.error = (e as Error).message;
+    }
+  }
+}
+
+export function startScan(log: Log, b: Record<string, unknown>, link?: () => Promise<ScanLink>): ScanState {
+  const rig = b.rig !== undefined ? Number(b.rig) : activeRigId(log);
+  if (!rig) throw new Bad('no rig: pick one, or set an active rig on the Rigs page');
+  const t = target(log, rig);
+  if (!t) throw new Bad('no such rig');
+  if (!link) {
+    if (t.control !== 'rigctld') throw new Bad('this rig is not computer controlled');
+    if (!parseAddress(t.address)) throw new Bad('set the rigctld address (the shack Pi) for this rig first');
+  }
+  let channels: Channel[], label: string, source: ScanState['source'];
+  const r = b.range as Record<string, unknown> | undefined;
+  if (r) {
+    channels = rangeChannels(Number(r.fromHz), Number(r.toHz), Number(r.stepHz), String(r.mode ?? 'FM'));
+    label = `${(Number(r.fromHz) / 1e6).toFixed(3)} to ${(Number(r.toHz) / 1e6).toFixed(3)} MHz`;
+    source = 'range';
+  } else {
+    const groups = (Array.isArray(b.groups) ? b.groups : []).map(String);
+    channels = memoryChannels(log, groups);
+    if (!channels.length) throw new Bad(groups.length ? 'those groups have no analog channels' : 'no memories to scan; add some on the Memories page');
+    label = groups.length ? groups.map((g) => g || 'Ungrouped').join(', ') : 'All memories';
+    source = 'memories';
+  }
+  const clamp = (v: unknown, lo: number, hi: number, d: number) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+  const prev = scans.get(log);
+  if (prev && ['scanning', 'holding', 'paused'].includes(prev.state.status)) throw new Bad('a scan is already running; stop it first');
+  const sc = new Scanner(log, link ?? (() => watcher(log, rig).link()), {
+    rig, source, label, channels,
+    threshold: clamp(b.threshold, -60, 60, -30), dwellMs: clamp(b.dwellMs, 50, 5000, 250), hangMs: clamp(b.hangS, 0, 30, 2) * 1000,
+  });
+  scans.set(log, sc);
+  sc.start();
+  return sc.state;
+}
+
+export const currentScan = (log: Log) => scans.get(log);
+
+export function hits(log: Log, limit = 100) {
+  return (log.db.prepare('SELECT * FROM scanner_hits ORDER BY at DESC LIMIT ?').all(limit) as { id: number; at: string; rig: number; name: string; freq_hz: number; mode: string; seconds: number; peak_db: number | null }[])
+    .map((h) => ({ id: h.id, at: h.at, rig: h.rig, name: h.name, freq: h.freq_hz, mode: h.mode, seconds: h.seconds, peak: h.peak_db }));
+}
+
+const obj = async (c: Ctx) => { const b = await c.body(); return (b && typeof b === 'object' ? b : {}) as Record<string, unknown>; };
+const wrap = (fn: (c: Ctx) => unknown) => async (c: Ctx) => {
+  try { return await fn(c); } catch (e) { if (e instanceof Bad) return new Reply(422, { error: e.message }); throw e; }
+};
+const act = (fn: (s: Scanner, b: Record<string, unknown>) => unknown) => wrap(async (c) => {
+  const s = scans.get(c.log);
+  if (!s) throw new Bad('no scan running');
+  await fn(s, await obj(c));
+  return s.state;
+});
+
+export const scanner: Feature = {
+  name: 'scanner',
+  schema: `
+CREATE TABLE IF NOT EXISTS scanner_hits (
+  id INTEGER PRIMARY KEY, at TEXT NOT NULL, rig INTEGER, name TEXT NOT NULL, freq_hz INTEGER NOT NULL, mode TEXT NOT NULL,
+  seconds INTEGER NOT NULL, peak_db REAL
+);
+CREATE INDEX IF NOT EXISTS scanner_hits_at ON scanner_hits(at);`,
+  routes: [
+    { method: 'GET', path: '/api/scanner', handle: ({ log }) => ({ scan: scans.get(log)?.state ?? null, lists: scanLists(log), hits: hits(log) }) },
+    { method: 'POST', path: '/api/scanner/start', handle: wrap(async (c) => startScan(c.log, await obj(c))) },
+    { method: 'POST', path: '/api/scanner/stop', handle: act((s) => s.stop()) },
+    { method: 'POST', path: '/api/scanner/pause', handle: act((s) => s.pause()) },
+    { method: 'POST', path: '/api/scanner/resume', handle: act((s) => s.resume()) },
+    { method: 'POST', path: '/api/scanner/skip', handle: act((s) => s.skip()) },
+    { method: 'POST', path: '/api/scanner/lockout', handle: act((s, b) => (b.clear === true ? s.clearLockouts() : s.lockout(b.freq === undefined ? undefined : Number(b.freq)))) },
+    { method: 'DELETE', path: '/api/scanner/hits', handle: ({ log }) => { log.db.exec('DELETE FROM scanner_hits'); return { cleared: true }; } },
+  ],
+  start: (_cfg, log) => () => { void scans.get(log)?.stop(); },
+};

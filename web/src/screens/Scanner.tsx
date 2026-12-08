@@ -1,192 +1,194 @@
-// Scanner: what the scan is hearing now, the hit log and the scan lists. mock data until the SDR / rig backend exists.
-import { useEffect, useMemo, useState } from 'react';
-import { Mock, Seg } from '../components/ui';
-import { CHANNELS, HITS, LISTS, SOURCES, SPEC_BARS, SPEC_START, SPEC_STEP, SPEC_TICKS, spectrum, type Hit, type ScanList } from '../mock/scanner';
+// Scanner: a scan runs on the server (/api/scanner), stepping a rig through memory groups or a frequency range over
+// rigctld and stopping on signal. This page starts and steers it, shows what it hears and the hit log.
+import { useEffect, useState, type FormEvent } from 'react';
+import { useLoad } from '../api';
+import { fmtS, rigsApi } from '../api/rigs';
+import { running, scannerApi, type ScanHit, type ScannerView } from '../api/scanner';
+import { Failed, Loading, Seg } from '../components/ui';
+import { Link } from '../router';
 
-type SortKey = 't' | 'ch' | 'f' | 'd' | 'src';
-const secs = (d: string) => d.split(':').reduce((a, x) => a * 60 + Number(x), 0);
-const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-const SORTS: { key: SortKey; label: string }[] = [{ key: 't', label: 'Local' }, { key: 'ch', label: 'Channel' }, { key: 'f', label: 'Freq' }, { key: 'd', label: 'Length' }, { key: 'src', label: 'Source' }];
+type SortKey = 'at' | 'name' | 'freq' | 'seconds' | 'peak';
+const mhz = (hz: number) => (hz / 1e6).toFixed(hz % 1000 ? 4 : 3);
+const dur = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+const STATUS: Record<string, { label: string; cls: string }> = {
+  scanning: { label: 'Scanning', cls: 'chip info' }, holding: { label: 'Signal', cls: 'chip ok' }, paused: { label: 'Paused', cls: 'chip warn' },
+  stopped: { label: 'Stopped', cls: 'chip' }, error: { label: 'Stopped on an error', cls: 'chip bad' },
+};
+
+function useScanner() {
+  const [v, setV] = useState<ScannerView>();
+  const [err, setErr] = useState<Error>();
+  const load = () => scannerApi.get().then((x) => { setV(x); setErr(undefined); }, (e: Error) => setErr(e));
+  const live = running(v?.scan);
+  useEffect(() => { void load(); const t = setInterval(load, live ? 700 : 5000); return () => clearInterval(t); }, [live]);
+  return { v, err, load };
+}
+
+function Setup({ lists, onStarted }: { lists: ScannerView['lists']; onStarted: () => void }) {
+  const rigs = useLoad(() => rigsApi.list(), []);
+  const [rig, setRig] = useState<number | ''>('');
+  const [src, setSrc] = useState<'memories' | 'range'>('memories');
+  const [groups, setGroups] = useState<Set<string>>(new Set());
+  const [range, setRange] = useState({ from: '146.400', to: '147.600', step: '15', mode: 'FM' });
+  const [threshold, setThreshold] = useState(-30);
+  const [dwell, setDwell] = useState('250');
+  const [hang, setHang] = useState('2');
+  const [err, setErr] = useState('');
+  const ctl = (rigs.data ?? []).filter((r) => r.control === 'rigctld');
+  useEffect(() => { if (rig === '' && ctl.length) setRig((ctl.find((r) => r.active) ?? ctl[0]!).id); }, [ctl.length]);
+  async function start(e: FormEvent) {
+    e.preventDefault();
+    try {
+      await scannerApi.start({
+        rig: rig === '' ? undefined : rig, threshold, dwellMs: Number(dwell), hangS: Number(hang),
+        ...(src === 'range' ? { range: { fromHz: Math.round(Number(range.from) * 1e6), toHz: Math.round(Number(range.to) * 1e6), stepHz: Math.round(Number(range.step) * 1000), mode: range.mode } } : { groups: [...groups] }),
+      });
+      setErr(''); onStarted();
+    } catch (x) { setErr((x as Error).message); }
+  }
+  const lbl = (t: string, el: React.ReactNode, w = 120) => <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: `1 1 ${w}px`, minWidth: 0 }}><span className="lbl">{t}</span>{el}</label>;
+  return (
+    <form className="card" aria-label="Start a scan" onSubmit={start} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <h2>Start a scan</h2>
+        <Seg label="Scan" value={src} options={[{ value: 'memories', label: 'Memory groups' }, { value: 'range', label: 'Frequency range' }]} onChange={setSrc} />
+        <div style={{ flex: 1 }} />
+        {rigs.error ? <span style={{ fontSize: 12, color: 'var(--muted)' }}>Rigs unavailable</span> : ctl.length === 0 && rigs.data ? (
+          <span style={{ fontSize: 12, color: 'var(--muted)' }}>No rig is under rig control. Set one up on the <Link to="/rigs">Rigs</Link> page.</span>
+        ) : (
+          <select className="inp" aria-label="Rig" value={rig} onChange={(e) => setRig(Number(e.target.value))} style={{ width: 'auto' }}>{ctl.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
+        )}
+      </div>
+      {src === 'memories' ? (
+        lists.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>No memories yet. Add channels on the <Link to="/memories">Memories</Link> page; each group becomes a scan list.</div> : (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 8 }}>
+            {lists.map((l) => (
+              <label key={l.group} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 12px', borderRadius: 10, border: '1px solid var(--line2)', background: groups.has(l.group) ? '#F3F8FE' : '#fff', cursor: l.channels ? 'pointer' : 'default', opacity: l.channels ? 1 : 0.55 }}>
+                <input type="checkbox" disabled={!l.channels} checked={groups.has(l.group)} onChange={(e) => { const n = new Set(groups); if (e.target.checked) n.add(l.group); else n.delete(l.group); setGroups(n); }} />
+                <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <span style={{ fontWeight: 600, fontSize: 13 }}>{l.group || 'Ungrouped'}</span>
+                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>{l.channels} channel{l.channels === 1 ? '' : 's'} · {mhz(l.lo)} to {mhz(l.hi)}{l.skipped ? ` · ${l.skipped} digital left out` : ''}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        )
+      ) : (
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+          {lbl('FROM MHZ', <input className="inp m" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} />)}
+          {lbl('TO MHZ', <input className="inp m" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} />)}
+          {lbl('STEP KHZ', <input className="inp m" value={range.step} onChange={(e) => setRange({ ...range, step: e.target.value })} />, 90)}
+          {lbl('MODE', <select className="inp" value={range.mode} onChange={(e) => setRange({ ...range, mode: e.target.value })}>{['FM', 'AM', 'USB', 'LSB', 'CW', 'WFM'].map((m) => <option key={m}>{m}</option>)}</select>, 90)}
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        {lbl(`STOP AT ${fmtS(threshold)} (${threshold} DB)`, <input type="range" min={-54} max={30} step={6} value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} />, 220)}
+        {lbl('LISTEN PER CHANNEL MS', <input className="inp m" value={dwell} onChange={(e) => setDwell(e.target.value)} />, 110)}
+        {lbl('HANG TIME S', <input className="inp m" value={hang} onChange={(e) => setHang(e.target.value)} />, 90)}
+        <button className="btn bp" type="submit" disabled={ctl.length === 0 || (src === 'memories' && groups.size === 0 && lists.length > 0)}>Start scanning</button>
+      </div>
+      <div style={{ fontSize: 12, color: 'var(--muted)' }}>The scan runs on the server and keeps going with this page closed. It retunes the radio, so stop it before you operate.</div>
+      {err && <div role="status" className="chip bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{err}</div>}
+    </form>
+  );
+}
+
+function NowHearing({ v, reload }: { v: ScannerView; reload: () => void }) {
+  const s = v.scan!;
+  const [err, setErr] = useState('');
+  const act = (p: Promise<unknown>) => p.then(() => { setErr(''); reload(); }, (e: Error) => setErr(e.message));
+  const st = STATUS[s.status] ?? STATUS.stopped!;
+  const live = running(s);
+  const held = s.since ? Math.round((Date.now() - Date.parse(s.since)) / 1000) : 0;
+  // one bar per channel (a long range is folded into at most 120 bars, each its loudest channel)
+  const per = Math.max(1, Math.ceil(s.channels.length / 120));
+  const bars = Array.from({ length: Math.ceil(s.channels.length / per) }, (_, i) => {
+    const chunk = s.channels.slice(i * per, (i + 1) * per);
+    const db = Math.max(-60, ...chunk.map((c) => s.levels[c.freq]?.db ?? -60));
+    return { db, hot: chunk.some((c) => c.freq === s.current?.freq), locked: chunk.every((c) => s.lockouts.includes(c.freq)), label: chunk[0]!.name };
+  });
+  return (
+    <section className="card" aria-label="Now hearing" style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <h2>Now hearing</h2><span className={st.cls}>{st.label}</span>
+        <span style={{ fontSize: 12, color: 'var(--muted)' }}>{s.label} · {s.channels.length} channels · stop at {fmtS(s.threshold)}</span>
+        <div style={{ flex: 1 }} />
+        {live && (s.status === 'paused' ? <button className="btn" type="button" onClick={() => act(scannerApi.resume())}>Resume</button> : <button className="btn" type="button" onClick={() => act(scannerApi.pause())}>Hold</button>)}
+        {live && <button className="btn" type="button" onClick={() => act(scannerApi.skip())}>Skip</button>}
+        {live && <button className="btn" type="button" onClick={() => act(scannerApi.lockout())}>Lock out</button>}
+        {live ? <button className="btn bp" type="button" onClick={() => act(scannerApi.stop())}>Stop</button> : null}
+      </div>
+      {s.current && (
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flexWrap: 'wrap' }}>
+          {s.source === 'range' ? <span className="m" style={{ fontSize: 26, fontWeight: 700 }}>{mhz(s.current.freq)} MHz</span> : <>
+            <span style={{ fontSize: 26, fontWeight: 700 }}>{s.current.name}</span>
+            <span className="m" style={{ fontSize: 20, color: 'var(--ink2)' }}>{mhz(s.current.freq)} MHz</span>
+          </>}
+          <span className="chip">{s.current.mode}</span>
+          {s.level !== null && <span className="m" style={{ fontSize: 14 }}>{fmtS(s.level)}</span>}
+          {s.status === 'holding' && <span className="m" style={{ fontSize: 14, color: 'var(--muted)' }}>for {dur(held)}</span>}
+        </div>
+      )}
+      {s.error && <div role="status" className="chip bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{s.error}</div>}
+      <div role="img" aria-label={`Signal per channel, ${bars.length} bars`} style={{ display: 'flex', alignItems: 'flex-end', gap: 2, height: 90, borderBottom: '1px solid var(--line2)' }}>
+        {bars.map((b, i) => (
+          <div key={i} title={`${b.label}: ${b.db <= -60 ? 'not read yet' : fmtS(b.db)}${b.locked ? ' · locked out' : ''}`}
+            style={{ flex: 1, minWidth: 1, height: `${Math.max(3, Math.round(((b.db + 60) / 90) * 100))}%`, borderRadius: '2px 2px 0 0', background: b.locked ? '#E5E5EA' : b.hot ? 'var(--blue)' : b.db >= s.threshold ? '#34C759' : '#B9D5F6' }} />
+        ))}
+      </div>
+      <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12, color: 'var(--muted)' }}>
+        <span>{s.steps} steps · {s.hits} hits since {new Date(s.startedAt).toLocaleTimeString()}</span>
+        {s.lockouts.length > 0 && <span>{s.lockouts.length} locked out: {s.lockouts.slice(0, 6).map(mhz).join(', ')}{s.lockouts.length > 6 ? '…' : ''} <button type="button" onClick={() => act(scannerApi.clearLockouts())} style={{ border: 0, background: 'none', padding: 0, color: 'var(--blue)', font: 'inherit', cursor: 'pointer' }}>Clear</button></span>}
+      </div>
+      {err && <div role="status" style={{ fontSize: 12, color: '#9A3D00' }}>{err}</div>}
+    </section>
+  );
+}
+
+function Hits({ hits, onClear }: { hits: ScanHit[]; onClear: () => void }) {
+  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'at', desc: true });
+  const sorted = [...hits].sort((a, b) => { const va = a[sort.key] ?? 0, vb = b[sort.key] ?? 0; const c = va < vb ? -1 : va > vb ? 1 : 0; return sort.desc ? -c : c; });
+  const th = (key: SortKey, label: string) => (
+    <th aria-sort={sort.key === key ? (sort.desc ? 'descending' : 'ascending') : 'none'}>
+      <button type="button" onClick={() => setSort((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: key === 'at' || key === 'seconds' }))} style={{ border: 0, background: 'none', padding: 0, font: 'inherit', color: 'inherit', cursor: 'pointer' }}>{label}{sort.key === key ? (sort.desc ? ' ↓' : ' ↑') : ''}</button>
+    </th>
+  );
+  return (
+    <section className="card" aria-label="Activity" style={{ overflow: 'hidden' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px 6px' }}><h2>Activity</h2><div style={{ flex: 1 }} />
+        {hits.length > 0 && <button className="btn" type="button" style={{ height: 28 }} onClick={() => { if (confirm('Clear the activity log?')) onClear(); }}>Clear</button>}</div>
+      {hits.length === 0 ? <div className="empty">Nothing heard yet. Each stop on a signal is logged here with how long it lasted.</div> : (
+        <div style={{ overflowX: 'auto', maxHeight: 480, overflowY: 'auto' }}><table>
+          <thead><tr>{th('at', 'Local')}{th('name', 'Channel')}{th('freq', 'MHz')}<th>Mode</th>{th('seconds', 'Length')}{th('peak', 'Peak')}</tr></thead>
+          <tbody>{sorted.map((h) => (
+            <tr key={h.id}><td className="m">{new Date(h.at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td>
+              <td style={{ fontWeight: 600 }}>{h.name}</td><td className="m">{mhz(h.freq)}</td><td>{h.mode}</td><td className="m">{dur(h.seconds)}</td><td className="m">{h.peak === null ? '' : fmtS(h.peak)}</td></tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </section>
+  );
+}
 
 export default function Scanner() {
-  const [src, setSrc] = useState(SOURCES[0]!.key);
-  const [lists, setLists] = useState<ScanList[]>(LISTS);
-  const [hits, setHits] = useState<Hit[]>(HITS);
-  const [cur, setCur] = useState(0);
-  const [elapsed, setElapsed] = useState(12);
-  const [hold, setHold] = useState(false);
-  const [rec, setRec] = useState(false);
-  const [locked, setLocked] = useState<Set<string>>(new Set());
-  const [playing, setPlaying] = useState<number | null>(null);
-  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 't', desc: true });
-  const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState({ n: '', sub: '' });
-
-  const enabled = new Set(lists.filter((l) => l.on).map((l) => l.id));
-  const scannable = CHANNELS.map((c, i) => ({ c, i })).filter(({ c }) => enabled.has(c.list) && !locked.has(c.ch));
-  const now = scannable.find((x) => x.i === cur) ?? scannable[0];
-  const ch = now?.c;
-  const list = ch && lists.find((l) => l.id === ch.list);
-
-  useEffect(() => {
-    if (hold || !ch) return;
-    const t = setInterval(() => setElapsed((s) => s + 1), 1000);
-    return () => clearInterval(t);
-  }, [hold, ch?.ch]);
-
-  const spec = useMemo(spectrum, []);
-  const hot = ch ? Math.floor((Number(ch.f) - SPEC_START) / SPEC_STEP + 1e-6) : -1;
-
-  function logHit() {
-    if (!ch) return;
-    const t = new Date().toTimeString().slice(0, 8);
-    setHits((h) => [{ id: Date.now(), t, ch: ch.ch, f: ch.f, d: clock(elapsed), src }, ...h]);
-  }
-  function next(skipLocked?: string) {
-    const pool = scannable.filter(({ c }) => c.ch !== skipLocked);
-    if (!pool.length) return;
-    const after = pool.find((x) => x.i > (now?.i ?? -1)) ?? pool[0]!;
-    setCur(after.i); setElapsed(0); setHold(false);
-  }
-  function skip() { logHit(); next(); }
-  function lockOut() {
-    if (!ch) return;
-    logHit();
-    setLocked((s) => new Set(s).add(ch.ch));
-    next(ch.ch);
-  }
-  function toggleSort(key: SortKey) { setSort((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: key === 't' })); }
-  function addList() {
-    if (!draft.n.trim()) return;
-    setLists([...lists, { id: `l${Date.now()}`, n: draft.n.trim(), sub: draft.sub.trim() || 'From Memories', c: 0, on: true }]);
-    setDraft({ n: '', sub: '' }); setAdding(false);
-  }
-
-  const sorted = [...hits].sort((a, b) => {
-    const k = sort.key;
-    const va = k === 'd' ? secs(a.d) : k === 'f' ? Number(a.f) : a[k];
-    const vb = k === 'd' ? secs(b.d) : k === 'f' ? Number(b.f) : b[k];
-    const c = va < vb ? -1 : va > vb ? 1 : 0;
-    return sort.desc ? -c : c;
-  });
-  const note = SOURCES.find((s) => s.key === src)!.note;
-
+  const { v, err, load } = useScanner();
+  const [setup, setSetup] = useState(false);
+  const live = running(v?.scan);
   return (
     <>
-      {/* Not PageHeader: the source control sits right after the title, as on the canvas. */}
       <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <h1>Scanner</h1>
-        <Seg label="Source" value={src} options={SOURCES.map((s) => s.key)} onChange={setSrc} />
-        <span style={{ fontSize: 13, color: 'var(--muted)' }}>{note}</span>
+        <span style={{ fontSize: 13, color: 'var(--muted)' }}>Steps the radio over rig control and stops where it hears something</span>
         <div style={{ flex: 1 }} />
-        <Mock what="Scanner" />
-        <button className="btn" onClick={() => setAdding(true)}>New scan list</button>
+        {v?.scan && !live && !setup && <button className="btn bp" type="button" onClick={() => setSetup(true)}>New scan</button>}
       </header>
-
-      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-        <div style={{ flex: '1 1 600px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <section className="card" aria-label="Now hearing" style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-            {ch ? (
-              <div style={{ display: 'flex', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap' }}>
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{ width: 8, height: 8, borderRadius: '50%', background: hold ? '#E8A400' : '#28A745' }} />
-                    <span className="lbl" aria-live="polite">{hold ? 'HOLD' : 'ACTIVE'} · {clock(elapsed)} · {list?.n.toUpperCase()} LIST{rec ? ' · RECORDING' : ''}</span>
-                  </div>
-                  <div style={{ fontSize: 30, fontWeight: 700, letterSpacing: '-0.02em', marginTop: 4 }}>{ch.ch}</div>
-                  <div className="m" style={{ fontSize: 20, color: 'var(--ink2)' }}>{ch.f} MHz · {ch.mode}</div>
-                </div>
-                <div style={{ flex: 1 }} />
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button className="btn" aria-pressed={hold} onClick={() => setHold(!hold)}>{hold ? 'Resume' : 'Hold'}</button>
-                  <button className="btn" onClick={skip}>Skip</button>
-                  <button className="btn" onClick={lockOut}>Lock out</button>
-                  <button className={rec ? 'btn br' : 'btn bp'} aria-pressed={rec} onClick={() => setRec(!rec)}>{rec ? 'Stop recording' : 'Record'}</button>
-                </div>
-              </div>
-            ) : (
-              <div style={{ fontSize: 14, color: 'var(--muted)' }}>Nothing to scan. Turn on a scan list{locked.size ? ' or clear the lockouts' : ''}.</div>
-            )}
-            {locked.size > 0 && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12, color: 'var(--muted)', marginTop: -4 }}>
-                <span>Locked out: {[...locked].join(', ')}</span>
-                <button className="btn" style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => setLocked(new Set())}>Clear lockouts</button>
-              </div>
-            )}
-            <div aria-hidden="true" style={{ position: 'relative', height: 110, borderRadius: 10, background: '#F4F7FB', border: '1px solid #E5EAF2', overflow: 'hidden' }}>
-              <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: '100%', display: 'flex', alignItems: 'flex-end', gap: 2, padding: '0 6px' }}>
-                {spec.map((b, i) => (
-                  <div key={i} style={{ flex: 1, height: `${b.h}%`, background: i === hot ? '#0071E3' : b.peak ? '#7FB2F0' : '#D3DFEE', borderRadius: '1px 1px 0 0' }} />
-                ))}
-              </div>
-            </div>
-            <div className="m" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--muted)', marginTop: -8 }}>
-              {SPEC_TICKS.map((t) => <span key={t}>{t}</span>)}
-            </div>
-            {ch && (hot < 0 || hot >= SPEC_BARS) && <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: -6 }}>{ch.f} MHz is outside this window.</div>}
-          </section>
-
-          <section className="card" aria-label="Activity" style={{ overflow: 'hidden' }}>
-            <div style={{ display: 'flex', alignItems: 'center', padding: '12px 16px 6px', gap: 8, flexWrap: 'wrap' }}>
-              <h2>Activity</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>Every hit is timestamped and recorded</span>
-            </div>
-            <div style={{ overflowX: 'auto' }}>
-              <table>
-                <thead><tr>
-                  {SORTS.map((s) => (
-                    <th key={s.key} aria-sort={sort.key === s.key ? (sort.desc ? 'descending' : 'ascending') : undefined} style={{ padding: 0 }}>
-                      <button type="button" onClick={() => toggleSort(s.key)} style={{ all: 'unset', cursor: 'pointer', display: 'block', padding: '8px 12px' }}>
-                        {s.label}{sort.key === s.key ? (sort.desc ? ' ↓' : ' ↑') : ''}
-                      </button>
-                    </th>
-                  ))}
-                  <th />
-                </tr></thead>
-                <tbody>
-                  {sorted.map((h) => (
-                    <tr key={h.id}>
-                      <td className="m">{h.t}</td><td style={{ fontWeight: 500 }}>{h.ch}</td><td className="m">{h.f}</td><td className="m">{h.d}</td>
-                      <td style={{ color: 'var(--muted)' }}>{h.src}</td>
-                      <td>
-                        <button className="btn" style={{ height: 28, padding: '0 10px' }} aria-label={`${playing === h.id ? 'Stop' : 'Play'} recording of ${h.ch} at ${h.t}`} aria-pressed={playing === h.id}
-                          onClick={() => setPlaying(playing === h.id ? null : h.id)}>
-                          {playing === h.id
-                            ? <svg width="10" height="10" viewBox="0 0 24 24" fill="var(--ink)" aria-hidden="true"><path d="M5 5h14v14H5z" /></svg>
-                            : <svg width="10" height="10" viewBox="0 0 24 24" fill="var(--ink)" aria-hidden="true"><path d="M6 4l14 8-14 8z" /></svg>}
-                          {playing === h.id ? 'Stop' : 'Play'}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        </div>
-
-        <style>{`@media (max-width: 820px) { .sc-lists { flex: 1 1 100% !important; } }`}</style>
-        <section className="card sc-lists" aria-label="Scan lists" style={{ flex: '0 1 340px', minWidth: 'min(290px, 100%)', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}><h2>Scan lists</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>From Memories</span></div>
-          {adding && (
-            <form onSubmit={(e) => { e.preventDefault(); addList(); }} style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 0', borderTop: '1px solid var(--line2)' }}>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">NAME</span><input className="inp" autoFocus value={draft.n} onChange={(e) => setDraft({ ...draft, n: e.target.value })} /></label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">DESCRIPTION</span><input className="inp" value={draft.sub} onChange={(e) => setDraft({ ...draft, sub: e.target.value })} /></label>
-              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-                <button type="button" className="btn" onClick={() => setAdding(false)}>Cancel</button>
-                <button type="submit" className="btn bp" disabled={!draft.n.trim()}>Add list</button>
-              </div>
-            </form>
-          )}
-          {lists.map((l) => (
-            <label key={l.id} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, borderTop: '1px solid var(--line2)', fontSize: 13 }}>
-              <input type="checkbox" checked={l.on} onChange={() => setLists(lists.map((x) => (x.id === l.id ? { ...x, on: !x.on } : x)))} />
-              <div style={{ flex: 1 }}><div style={{ fontWeight: 600 }}>{l.n}</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>{l.sub}</div></div>
-              <span className="m" style={{ fontSize: 12, color: 'var(--muted)' }}>{l.c} ch</span>
-            </label>
-          ))}
-          <div style={{ marginTop: 10, background: '#F5F5F7', borderRadius: 10, padding: '10px 12px', fontSize: 12, color: 'var(--ink2)', lineHeight: 1.5 }}>Rig-driven lists are written to the radio's own scan banks. SDR lists scan here and leave your rigs free.</div>
-        </section>
-      </div>
+      {err && !v ? <div className="card"><Failed error={err.message} retry={load} /></div> : !v ? <div className="card"><Loading /></div> : (
+        <>
+          {(!v.scan || setup) && !live && <Setup lists={v.lists} onStarted={() => { setSetup(false); void load(); }} />}
+          {v.scan && <NowHearing v={v} reload={load} />}
+          <Hits hits={v.hits} onClear={() => void scannerApi.clearHits().then(load)} />
+        </>
+      )}
     </>
   );
 }

@@ -54,7 +54,7 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
     { panel: 'Channel library, per-radio channel plans, CHIRP CSV import / export', real: '/api/rigs/memories, /api/rigs/memories.csv' },
     { panel: 'Read from / write to the radio', mock: 'rigctld memory channel support (use Export for CHIRP meanwhile)' },
   ] },
-  scanner: { file: 'Scanner.tsx', route: '/scanner', panels: [{ panel: 'Everything', mock: 'SDR / rig scanning backend' }] },
+  scanner: { file: 'Scanner.tsx', route: '/scanner', panels: [{ panel: 'Scan setup, now hearing, activity log', real: '/api/scanner (steps a rig over rigctld)' }] },
   lab: { file: 'AntennaLab.tsx', route: '/antenna-lab', panels: [
     { panel: 'Antennas (add / edit / delete)', real: '/api/rigs/antennas' },
     { panel: 'NanoVNA sweeps', real: '/api/rigs/sweeps (imported .s1p files)' },
