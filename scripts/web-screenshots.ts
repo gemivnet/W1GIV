@@ -18,9 +18,9 @@ chmodSync(helper, 0o755);
 
 // Contest calendar around the demo date.
 const rss = [
-  ['Demo QSO Party', '1800Z, Jun 14 to 0400Z, Jun 15'], ['Example Sprint', '0000Z-0400Z, Jun 15'],
-  ['Sample VHF Contest', '1800Z, Jun 14 to 0300Z, Jun 16'], ['Mock CW Weekly', '1300Z-1400Z, Jun 17'],
-  ['Placeholder RTTY Cup', '1200Z, Jun 20 to 1200Z, Jun 21'], ['Invented Field Day', '1800Z, Jun 28 to 2059Z, Jun 29'],
+  ['Demo QSO Party', '1800Z, Jun 14 to 0400Z, Jun 15'], ['Example State QSO Party', '0000Z-0400Z, Jun 15'],
+  ['ARRL June VHF Contest', '1800Z, Jun 14 to 0300Z, Jun 16'], ['Mock CW Weekly', '1300Z-1400Z, Jun 17'],
+  ['Placeholder RTTY Cup', '1200Z, Jun 20 to 1200Z, Jun 21'], ['ARRL Field Day', '1800Z, Jun 28 to 2059Z, Jun 29'],
 ].map(([t, w], i) => `<item><title>${t}</title><link>https://example.org/contest/${i}</link><description>${w}</description></item>`).join('');
 writeFileSync(join(tmp, 'contests.rss'), `<rss><channel>${rss}</channel></rss>`);
 
@@ -53,6 +53,21 @@ for (const name of ['Morning Coffee Net', 'Emcomm Net', 'Builders Net']) {
   if (key) log.db.prepare('INSERT OR IGNORE INTO nets_follows (key, name, followed_at) VALUES (?, ?, ?)').run(key, name, NOW);
 }
 log.db.prepare('INSERT OR REPLACE INTO solar_cache (id, fetched_at, xml) VALUES (1, ?, ?)').run(new Date().toISOString(), fx('solar.xml'));
+// Satellites: public element sets re-dated to the demo day (same orbits, epoch moved), plus demo transmitters.
+const { storeTle, storeTransmitters } = await import('../src/features/sats.ts');
+const doy = (d: Date) => (Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - Date.UTC(d.getUTCFullYear(), 0, 0)) / 86_400_000;
+const sum = (l: string) => String([...l.slice(0, 68)].reduce((a, c) => a + (c === '-' ? 1 : /\d/.test(c) ? Number(c) : 0), 0) % 10);
+const demoDay = new Date(Date.parse(NOW) - 6 * 3600_000);
+const epoch = `${String(demoDay.getUTCFullYear()).slice(2)}${String(doy(demoDay)).padStart(3, '0')}.25000000`;
+const redate = (l1: string) => { const l = l1.slice(0, 18) + epoch + l1.slice(32, 68); return l + sum(l); };
+storeTle(log, [
+  { norad: 25544, name: 'ISS (ZARYA)', line1: redate('1 25544U 98067A   26342.22910186  .00008710  00000+0  16156-3 0  9993'), line2: '2 25544  51.6296 158.7492 0007309 107.1355 253.0434 15.49783396598736' },
+  { norad: 27607, name: 'SAUDISAT 1C (SO-50)', line1: redate('1 27607U 02058C   26341.97679363  .00001109  00000+0  14808-3 0  9997'), line2: '2 27607  64.5526 311.1533 0065983 230.2116 129.3170 14.83390102290235' },
+], new Date(NOW));
+const tx = (uuid: string, norad: number, description: string, up: number, down: number) =>
+  ({ uuid, norad, description, type: 'Transceiver', service: 'Amateur', mode: 'FM', uplinkMode: 'FM', uplinkLow: up, uplinkHigh: null, downlinkLow: down, downlinkHigh: null, invert: false });
+storeTransmitters(log, [tx('d1', 25544, 'Mode V/U FM - Voice Repeater', 145_990_000, 437_800_000), tx('d2', 27607, 'Mode V/U FM - Voice Repeater', 145_850_000, 436_795_000)], new Date(NOW));
+
 const { seedSpots } = await import('../src/features/spots.ts');
 const spotAt = (min: number) => new Date(Date.parse(NOW) - min * 60_000).toISOString();
 seedSpots([

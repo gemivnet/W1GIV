@@ -2,12 +2,13 @@
 // (all from /api/nets/calendar), the detail card with check-in, the area net directory and upcoming hamfests.
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useLoad } from '../api';
+import { Link } from '../router';
 import { Failed, Loading, Seg } from '../components/ui';
 import { band as fmtBand } from '../format';
 import { netsApi, type CalEvent, type Calendar, type DirectoryNet, type Hamfest, type Kind, type MyNet, type MyNetInput, type SourceState } from '../api/nets';
 
 type Range = 'Week' | 'Month';
-const KIND_BG: Record<Kind, string> = { net: '#E8F1FC', sked: '#E6F4EA', contest: '#FFF0E0', hamfest: '#F2F2F4' };
+const KIND_BG: Record<Kind, string> = { net: '#E8F1FC', sked: '#E6F4EA', contest: '#FFF0E0', hamfest: '#F2F2F4', sat: '#F1ECFB' };
 const DOW = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -51,6 +52,7 @@ function itemsFor(day: string, events: CalEvent[]): Item[] {
   const sub = (e: CalEvent) => {
     if (e.kind === 'hamfest') return e.cancelled ? 'Cancelled' : e.location ?? '';
     if (e.kind === 'contest') return e.timeText ?? '';
+    if (e.kind === 'sat') return [e.mode, e.timeText?.split(',')[0]].filter(Boolean).join(' · ');
     return [e.freq, e.mode].filter(Boolean).join(' ') || e.location || '';
   };
   const items: Item[] = [];
@@ -194,6 +196,7 @@ function Detail({ it, cal, now, onChange, note, edit }: { it: Item | undefined; 
         {e.kind === 'sked' && e.status && <span className={statusCls(e.status)}>{cap(e.status)}</span>}
         {e.kind === 'hamfest' && (e.cancelled ? <span className="chip bad">Cancelled</span> : <span className="chip">Hamfest</span>)}
         {e.kind === 'contest' && <span className="chip warn">Contest</span>}
+        {e.kind === 'sat' && <span className="chip info">Satellite pass</span>}
       </div>
       {e.kind === 'net' && <NetDetail e={e} cal={cal} now={now} onChange={onChange} note={note} edit={edit} />}
       {e.kind === 'sked' && (
@@ -212,6 +215,13 @@ function Detail({ it, cal, now, onChange, note, edit }: { it: Item | undefined; 
             {e.info && <><span>Note</span><span>{e.info}</span></>}
           </div>
           <Links links={e.links} />
+        </>
+      )}
+      {e.kind === 'sat' && (
+        <>
+          <div className="kv"><span>Pass</span><span>{e.time} to {e.endTime} · {e.timeText}</span></div>
+          {e.mode && <div className="kv"><span>Mode</span><span>{e.mode}</span></div>}
+          <div><Link to="/satellites">Open in Satellites</Link></div>
         </>
       )}
       {e.kind === 'contest' && (

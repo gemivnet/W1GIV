@@ -177,8 +177,18 @@ test('calendar: followed nets, own nets and skeds, hamfests, contests; check-ins
       ('net', 'Club net', '146.940', 'FM', 'Tuesday', '20:00', 'N0CALL', 10, 1, ?, ?),
       ('sked', 'K1ABC', '7.230', 'SSB', '2026-07-30', '21:00', '', NULL, 1, ?, ?),
       ('net', 'Hidden net', '', '', 'Daily', '09:00', '', NULL, 0, ?, ?)`).run(now, now, now, now, now, now);
-    const contestFeed = async () => [{ title: 'Example Sprint', link: 'https://example.org/sprint', when: '0000Z-0400Z, Jul 30', start: '2026-07-30T00:00:00.000Z', end: '2026-07-30T04:00:00.000Z' }];
-    const cal = await calendar(log, { contestFeed });
+    const contestFeed = async () => [
+      { title: 'Example Sprint', link: 'https://example.org/sprint', when: '0000Z-0400Z, Jul 30', start: '2026-07-30T00:00:00.000Z', end: '2026-07-30T04:00:00.000Z', major: true },
+      { title: 'Tiny Weekly Test', link: 'https://example.org/tiny', when: '0100Z-0200Z, Jul 30', start: '2026-07-30T01:00:00.000Z', end: '2026-07-30T02:00:00.000Z', major: false },
+    ];
+    const passes = () => [
+      { id: 'p1', norad: 1, sat: 'XO-1', kind: 'FM', mode: 'FM', aos: '2026-07-29T15:00:00Z', los: '2026-07-29T15:10:00Z', maxEl: 62, aosAz: 200, losAz: 20 },
+    ];
+    const cal = await calendar(log, { contestFeed, passes });
+    assert.equal(cal.events.some((e) => e.title === 'Tiny Weekly Test'), false); // small contests stay off the calendar
+    const sat = cal.events.find((e) => e.kind === 'sat');
+    assert.equal(sat?.title, 'XO-1 pass');
+    assert.equal(sat?.time, '10:00');
     assert.equal(cal.from, '2026-07-27');
     assert.equal(cal.to, '2026-08-02');
     assert.equal(cal.today, '2026-07-28');

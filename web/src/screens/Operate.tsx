@@ -8,7 +8,7 @@ import { Icon } from '../components/Icon';
 import { Failed, Loading } from '../components/ui';
 import { band, date, freq as fmtFreq, lotw, mode, rst, utc } from '../format';
 import { BANDS, MODES, type ModeKey } from '../bandplan';
-import { rigsApi, setActiveRig, useActiveRigState, fmtS } from '../api/rigs';
+import { rigsApi, setActiveRig, spotTune, useActiveRigState, fmtS } from '../api/rigs';
 import { spotsApi, spotFreq, usePoll, why } from '../api/spots';
 import { solarApi, conditionCls } from '../api/solar';
 import { useNextPass } from '../api/sats';
@@ -127,7 +127,7 @@ export default function Operate() {
   // Up next: the next contest that has not started
   const contests = useLoad(() => api.contests());
   const nextContest = contests.data
-    ?.filter((c) => c.start && Date.parse(c.start) > now.getTime())
+    ?.filter((c) => c.major && c.start && Date.parse(c.start) > now.getTime())
     .sort((a, b) => Date.parse(a.start!) - Date.parse(b.start!))[0];
 
   function clear() { setF(EMPTY); setSent(defRst(md)); setRcvd(defRst(md)); }
@@ -357,7 +357,8 @@ export default function Operate() {
               : spots.data.map((s) => {
                 const w = why(s);
                 return (
-                  <Link key={`${s.source}-${s.call}-${s.band}`} to="/spots" title={s.comment || s.parkName || ''} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderTop: '1px solid var(--line2)', textDecoration: 'none', color: 'var(--ink)' }}>
+                  <Link key={`${s.source}-${s.call}-${s.band}`} to="/spots" title={online ? `Tune to ${s.call}` : s.comment || s.parkName || ''}
+                    onClick={(e) => { if (!online) return; e.preventDefault(); const t = spotTune(s.freq, s.mode); setMhz(t.freq / 1e6); const m = fromHamlib(t.mode); if (m) setMd(m); tune(t); }} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderTop: '1px solid var(--line2)', textDecoration: 'none', color: 'var(--ink)' }}>
                     <span className="m" style={{ fontSize: 12, width: 64 }}>{spotFreq(s.freq)}</span>
                     <span className="m" style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>{s.call}</span>
                     <span style={{ fontSize: 12, color: 'var(--muted)' }}>{s.mode}</span>

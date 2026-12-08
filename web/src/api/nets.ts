@@ -2,10 +2,10 @@
 // contests), the area net directory, your nets CRUD, check-ins and hamfests.
 import { ApiError } from '../api';
 
-export type Kind = 'net' | 'sked' | 'contest' | 'hamfest';
+export type Kind = 'net' | 'sked' | 'contest' | 'hamfest' | 'sat';
 export interface Checkin { id: number; at: string; source: string; ref: string; name: string; occurrence: string; heard: string; notes: string }
 export interface CalEvent {
-  id: string; kind: Kind; source: 'directory' | 'mine' | 'contest' | 'hamfest'; ref: string; title: string;
+  id: string; kind: Kind; source: 'directory' | 'mine' | 'contest' | 'hamfest' | 'sats'; ref: string; title: string;
   /** Local date ("YYYY-MM-DD") and time ("HH:MM") in the calendar zone; time null = all day. */
   date: string; endDate?: string; time: string | null; endTime?: string | null;
   start: string | null; end: string | null; occurrence: string;

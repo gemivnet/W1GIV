@@ -175,12 +175,11 @@ let fallback: Cty | null = null;
 export interface CtyInfo { source: 'cty.csv' | 'built-in'; url?: string; fetchedAt?: string; checkedAt?: string; entities: number }
 
 /**
- * The resolver for this log: the downloaded country file, or the built-in copy until there is one. Null when this
- * database has no dxcc tables (a bare Log, before the feature schemas are applied).
+ * The resolver for this log: the downloaded country file, or the built-in copy until there is one (also for a bare
+ * Log without the feature tables, so tests and tools resolve like production).
  */
 export function ctyFor(log: Log): Cty | null {
-  if (!hasTable(log)) return null;
-  const r = row(log);
+  const r = hasTable(log) ? row(log) : undefined;
   if (!r) return (fallback ??= new Cty(CTY_FALLBACK));
   const hit = cache.get(log);
   if (hit && hit.key === r.fetched_at) return hit.cty;
@@ -191,7 +190,7 @@ export function ctyFor(log: Log): Cty | null {
 
 export function ctyInfo(log: Log): CtyInfo {
   const cty = ctyFor(log);
-  const r = cty ? row(log) : undefined;
+  const r = cty && hasTable(log) ? row(log) : undefined;
   return r ? { source: 'cty.csv', url: r.url, fetchedAt: r.fetched_at, checkedAt: r.checked_at, entities: cty?.size ?? 0 }
     : { source: 'built-in', entities: cty?.size ?? 0 };
 }

@@ -4,7 +4,7 @@ import { ApiError, useLoad } from '../api';
 
 export type SpotSource = 'cluster' | 'rbn' | 'pota';
 /** Why a spot is needed: a new entity, a call never worked, or a worked call on a new band. Null = worked. */
-export type Needed = 'entity' | 'call' | 'band' | null;
+export type Needed = 'entity' | 'grid' | 'call' | 'band' | 'mode' | null;
 export interface Spot {
   source: SpotSource; call: string; /** kHz */ freq: number; band: string; mode: string; spotter: string; time: string;
   comment: string; entity?: string; park?: string; parkName?: string; location?: string; snr?: number; wpm?: number;
@@ -67,5 +67,7 @@ export function why(s: Pick<Spot, 'needed' | 'source'>): { label: string; cls: s
   if (s.needed === 'entity') return { label: 'New one', cls: 'chip info' };
   if (s.needed === 'call') return { label: 'New call', cls: pota ? 'chip ok' : 'chip' };
   if (s.needed === 'band') return { label: 'New band', cls: pota ? 'chip ok' : 'chip' };
+  if (s.needed === 'grid') return { label: 'New grid', cls: 'chip info' };
+  if (s.needed === 'mode') return { label: 'New mode', cls: pota ? 'chip ok' : 'chip' };
   return pota ? { label: 'POTA', cls: 'chip ok' } : { label: 'Worked', cls: 'chip' };
 }

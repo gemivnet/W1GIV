@@ -137,3 +137,34 @@ export function fmtS(db: number): string {
   return `S${Math.max(0, Math.min(9, Math.round(9 + db / 6)))}`;
 }
 export const fmtOffset = (hz: number) => (hz ? `${hz > 0 ? '+' : '−'}${+(Math.abs(hz) / 1e6).toFixed(4)}` : '');
+
+const DATA_MODES = /^(PKT|FT8|FT4|JS8|PSK|RTTY|MFSK|OLIVIA|JT|WSPR|Q65|MSK|DIGI|DATA)/;
+/** The rig mode family a spot or mode name needs: CW, SSB, AM, FM or DATA (data runs over SSB). */
+export function modeFamily(mode: string): 'CW' | 'SSB' | 'AM' | 'FM' | 'DATA' | '' {
+  const m = mode.toUpperCase();
+  if (!m) return '';
+  if (m.startsWith('CW')) return 'CW';
+  if (m === 'SSB' || m === 'USB' || m === 'LSB' || m === 'PHONE') return 'SSB';
+  if (m === 'AM') return 'AM';
+  if (m.includes('FM')) return 'FM';
+  if (DATA_MODES.test(m)) return 'DATA';
+  return '';
+}
+
+/** Can this rig transmit on the band (ADIF style, 20M) in that mode? An unknown mode only checks the band. */
+export function rigCanWork(r: Pick<Rig, 'kind' | 'bands' | 'modes'>, band: string, mode: string): boolean {
+  if (r.kind !== 'transceiver') return false;
+  if (!r.bands.some((b) => b.toUpperCase() === band.toUpperCase())) return false;
+  const fam = modeFamily(mode);
+  if (!fam) return true;
+  const has = new Set(r.modes.map((m) => modeFamily(m) || m.toUpperCase()));
+  return fam === 'DATA' ? has.has('DATA') || has.has('SSB') : has.has(fam);
+}
+
+/** A spot (kHz, its mode) as a rigctld tune request: Hz and a hamlib mode (sideband by the usual convention). */
+export function spotTune(khz: number, mode: string): { freq: number; mode?: string } {
+  const fam = modeFamily(mode);
+  const sideband = khz >= 10_000 || (khz >= 5_300 && khz <= 5_410) ? 'USB' : 'LSB';
+  const m = fam === 'CW' ? 'CW' : fam === 'SSB' ? sideband : fam === 'DATA' ? 'PKTUSB' : fam || undefined;
+  return { freq: Math.round(khz * 1000), mode: m };
+}

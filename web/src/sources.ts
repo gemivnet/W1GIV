@@ -72,7 +72,7 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
     { panel: 'Arm Doppler tracking, reminders', mock: 'rig control (rigctld) and reminders' },
   ] },
   nets: { file: 'Nets.tsx', route: '/nets', panels: [
-    { panel: 'Week and month calendar, detail card, check-in', real: '/api/nets/calendar, POST /api/nets/checkins (net directory sheet, your nets, hamfests, /api/contests)' },
+    { panel: 'Week and month calendar, detail card, check-in', real: '/api/nets/calendar, POST /api/nets/checkins (net directory sheet, your nets, hamfests, /api/contests, good satellite passes)' },
     { panel: 'New net, New sked, Skeds, Your nets', real: '/api/nets/mine (POST, PUT, DELETE)' },
     { panel: 'Browse directory', real: '/api/nets/directory, POST/DELETE /api/nets/directory/:key/follow' },
     { panel: 'Upcoming hamfests', real: '/api/hamfests?upcoming=1 (hamfest sheet)' },

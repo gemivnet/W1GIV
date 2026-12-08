@@ -6,6 +6,8 @@ import { Failed, Loading, Seg } from '../components/ui';
 import { band as bandLabel, ago, n } from '../format';
 import { spotFreq, spotsApi, usePoll, why, type SpotSource } from '../api/spots';
 import { conditionCls, solarApi, vhfLabel } from '../api/solar';
+import { rigCanWork, rigsApi, setActiveRig, spotTune, RigApiError } from '../api/rigs';
+import { useLoad } from '../api';
 
 type Filter = 'Needed' | 'All' | 'My rigs can work';
 const FILTERS: readonly Filter[] = ['Needed', 'All', 'My rigs can work'];
@@ -25,8 +27,11 @@ export default function Spots() {
   const on = SOURCES.map((s) => s.key).filter((k) => src[k] && st?.[k]?.enabled !== false);
   const key = on.join(',');
 
-  // "My rigs can work" shows every band until the rig inventory says which bands the rigs cover.
-  const spots = usePoll(() => spotsApi.list({ source: on, needed: f === 'Needed', band: band || undefined, limit: 200 }), [key, f, band]);
+  const rigs = useLoad(() => rigsApi.list(), []);
+  const mine = (rigs.data ?? []).filter((r) => r.kind === 'transceiver');
+  const raw = usePoll(() => spotsApi.list({ source: on, needed: f === 'Needed', band: band || undefined, limit: 200 }), [key, f, band]);
+  // "My rigs can work": a transceiver in the inventory covers the spot's band and mode
+  const spots = f === 'My rigs can work' && raw.data ? { ...raw, data: raw.data.filter((s) => mine.some((r) => rigCanWork(r, s.band, s.mode))) } : raw;
   const bands = usePoll(() => (on.length ? spotsApi.bands(on) : Promise.resolve({} as Record<string, number>)), [key]);
   const heard = usePoll(() => spotsApi.heard(), []);
   const solar = usePoll(() => solarApi.get(), [], 10 * 60_000);
@@ -81,6 +86,7 @@ export default function Spots() {
               <div className="empty">
                 {on.length === 0 ? 'Every source is switched off.'
                   : (status.data?.spots ?? 0) === 0 ? (anyConnected || !st ? 'No spots yet.' : 'No spots yet: no spot source is connected.')
+                  : f === 'My rigs can work' && mine.length === 0 ? 'No transceiver in the rig inventory yet. Add one in Rigs.'
                   : 'No spots match these filters.'}
               </div>
             ) : (
@@ -90,7 +96,13 @@ export default function Spots() {
                   <tbody>
                     {spots.data.map((s) => {
                       const w = why(s);
-                      const tune = () => setNote(`Rig control is not connected yet, so ${spotFreq(s.freq)} for ${s.call} was not sent to a rig.`);
+                      const tune = () => {
+                        const t = spotTune(s.freq, s.mode);
+                        setActiveRig(t).then(() => setNote(`Tuned to ${spotFreq(s.freq)}${t.mode ? ` ${t.mode}` : ''} for ${s.call}.`))
+                          .catch((e: unknown) => setNote(e instanceof RigApiError && e.status === 400
+                            ? `The active rig is not under rig control, so ${spotFreq(s.freq)} was not sent. Set it in Rigs.`
+                            : `The radio did not answer, so ${spotFreq(s.freq)} for ${s.call} was not sent.`));
+                      };
                       const spotter = s.spotter.replace(/-#$/, '');
                       const by = s.source === 'rbn' && s.count > 1 ? `${spotter} +${s.count - 1}` : spotter;
                       const tip = [s.parkName && `${s.park} ${s.parkName}${s.location ? ` (${s.location})` : ''}`, s.park && s.entity, s.comment].filter(Boolean).join('\n');

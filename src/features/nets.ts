@@ -8,6 +8,7 @@ import type { Log } from '../db.js';
 import { clock, contests, type Contest } from '../extras.js';
 import { bandFromFreq } from '../qso.js';
 import { Reply, type Feature } from './types.js';
+import { allPasses, observerFor } from './sats.js';
 import {
   addDays, dayDiff, expand, firstTime, isDate, linkOf, localDate, localTime, netTime, parseDirectory, parseHamfests, parseRule, parseTime,
   ruleWeekday, validZone, weekday, type DirFreq, type DirNet, type Hamfest, type Rule,
@@ -332,9 +333,9 @@ export function checkIn(log: Log, b: Record<string, unknown>, now = clock()): Ch
 
 // ─── Calendar ────────────────────────────────────────────────────────────────
 
-export type Kind = 'net' | 'sked' | 'contest' | 'hamfest';
+export type Kind = 'net' | 'sked' | 'contest' | 'hamfest' | 'sat';
 export interface CalEvent {
-  id: string; kind: Kind; source: 'directory' | 'mine' | 'contest' | 'hamfest'; ref: string; title: string;
+  id: string; kind: Kind; source: 'directory' | 'mine' | 'contest' | 'hamfest' | 'sats'; ref: string; title: string;
   /** Local date and time in the calendar zone; endDate for events spanning days. time null = all day / untimed. */
   date: string; endDate?: string; time: string | null; endTime?: string | null;
   start: string | null; end: string | null;
@@ -432,7 +433,12 @@ const order = (e: CalEvent) => `${e.date} ${e.time ?? '  '} ${e.kind === 'hamfes
 export interface Calendar { from: string; to: string; today: string; zone: string; events: CalEvent[]; contestsError?: string; directory: SourceState; hamfests: SourceState }
 
 /** Followed directory nets, the owner's nets and skeds, hamfests and contests between two dates, as occurrences. */
-export async function calendar(log: Log, opts: { from?: string; to?: string; view?: string; contestFeed?: () => Promise<Contest[]> } = {}): Promise<Calendar> {
+/** The parts of a satellite pass the calendar shows (the sats feature supplies them). */
+export interface SatPassLite { id: string; norad: number; sat: string; kind: string; mode: string; aos: string; los: string; maxEl: number; aosAz: number; losAz: number }
+/** Good passes only: voice satellites (FM or linear) that climb to 30 degrees or more. */
+export const goodPass = (p: SatPassLite) => p.maxEl >= 30 && (p.kind === 'FM' || p.kind === 'Linear');
+
+export async function calendar(log: Log, opts: { from?: string; to?: string; view?: string; contestFeed?: () => Promise<Contest[]>; passes?: () => SatPassLite[] } = {}): Promise<Calendar> {
   const zone = calendarZone();
   const now = clock();
   const today = localDate(now.getTime(), zone);
@@ -456,8 +462,20 @@ export async function calendar(log: Log, opts: { from?: string; to?: string; vie
   events.push(...hamfestEvents(hamfests(log), from, to));
   let contestsError: string | undefined;
   try {
-    events.push(...contestEvents(await (opts.contestFeed ?? contests)(), from, to, zone));
+    events.push(...contestEvents((await (opts.contestFeed ?? contests)()).filter((c) => c.major), from, to, zone));
   } catch (e) { contestsError = (e as Error).message; }
+  if (opts.passes) {
+    for (const p of opts.passes()) {
+      const s = Date.parse(p.aos), e = Date.parse(p.los);
+      const date = localDate(s, zone);
+      if (date < from || date > to) continue;
+      events.push({
+        id: `sat:${p.id}`, kind: 'sat', source: 'sats', ref: String(p.norad), title: `${p.sat} pass`, date,
+        time: localTime(s, zone), endTime: localTime(e, zone), start: p.aos, end: p.los, occurrence: p.aos,
+        mode: p.mode, timeText: `Max ${Math.round(p.maxEl)}°, AOS az ${Math.round(p.aosAz)}°, LOS az ${Math.round(p.losAz)}°`, links: [],
+      });
+    }
+  }
   events.sort((a, b) => order(a).localeCompare(order(b)));
   return { from, to, today, zone, events, contestsError, directory: sourceState(log, 'directory'), hamfests: sourceState(log, 'hamfests') };
 }
@@ -485,7 +503,11 @@ export const nets: Feature = {
   name: 'nets',
   schema: SCHEMA,
   routes: [
-    { method: 'GET', path: '/api/nets/calendar', handle: ({ log, url }) => calendar(log, { from: url.searchParams.get('from') ?? undefined, to: url.searchParams.get('to') ?? undefined, view: url.searchParams.get('view') ?? undefined }) },
+    { method: 'GET', path: '/api/nets/calendar', handle: ({ cfg, log, url }) => calendar(log, {
+      from: url.searchParams.get('from') ?? undefined, to: url.searchParams.get('to') ?? undefined, view: url.searchParams.get('view') ?? undefined,
+      // passes are predicted 72 h ahead: orbital elements get less accurate beyond that
+      passes: () => { const o = observerFor(cfg); return o ? allPasses(log, o.obs, 72, clock().getTime()).filter(goodPass) : []; },
+    }) },
     { method: 'GET', path: '/api/nets/next', handle: ({ log, url }) => upNext(log, Number(url.searchParams.get('limit') ?? 3) || 3) },
     {
       method: 'GET', path: '/api/nets/directory', handle: ({ log, url }) => {

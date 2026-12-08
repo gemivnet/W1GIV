@@ -248,7 +248,7 @@ test('contest feed times: same-day, overnight and multi-day, year rollover', () 
   assert.equal(items[0]!.start, '2026-12-31T01:00:00.000Z');
 });
 
-test('awards count DXCC and WAS from known entities only, per station', () => {
+test('awards count DXCC (field, else the callsign) and WAS, per station', () => {
   const log = new Log(':memory:', stations);
   importAdifText(log, writeAdif([
     { CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20M', MODE: 'FT8', MY_GRIDSQUARE: 'EN52wa', DXCC: '291', COUNTRY: 'UNITED STATES OF AMERICA', STATE: 'CT' },
@@ -258,9 +258,9 @@ test('awards count DXCC and WAS from known entities only, per station', () => {
   ]), 't');
   applyLotwRecord(log, { APP_LOTW_OWNCALL: 'N0CALL', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'EN52WA', CALL: 'K1ABC', BAND: '20M', MODE: 'FT8', APP_LOTW_MODEGROUP: 'DATA', QSO_DATE: '20250101', TIME_ON: '120000', QSL_RCVD: 'Y', QSLRDATE: '20250105', DXCC: '291', STATE: 'CT' });
   const a = awards(log, 'home');
-  assert.equal(a.dxcc.worked, 2);
+  assert.equal(a.dxcc.worked, 3); // VE3ABC has no DXCC field: Canada from the callsign
   assert.equal(a.dxcc.confirmed, 1);
-  assert.deepEqual(a.dxcc.byBand['20M'], { worked: 2, confirmed: 1 });
+  assert.deepEqual(a.dxcc.byBand['20M'], { worked: 3, confirmed: 1 });
   assert.equal(a.dxcc.entities.find((e) => e.dxcc === '223')!.country, 'England');
   assert.deepEqual(a.was, { worked: 2, confirmed: 1, states: [{ state: 'CT', confirmed: true }, { state: 'NY', confirmed: false }] });
   assert.equal(a.totals.qsos, 4);
@@ -292,4 +292,11 @@ test('grid squares to coordinates and paths', async () => {
   assert.equal(gridToLatLon('ZZ99'), null);
   const d = pathTo(gridToLatLon('FN20')!, gridToLatLon('IO91')!);
   assert.ok(d.km > 5400 && d.km < 5800 && d.bearing > 45 && d.bearing < 56, JSON.stringify(d));
+});
+
+test('contests: major ones are flagged', async () => {
+  const { isMajorContest } = await import('../src/extras.ts');
+  for (const t of ['CQ World Wide DX Contest, CW', 'ARRL 10-Meter Contest', 'ARRL Field Day', 'Winter Field Day', 'Ohio QSO Party', 'ARRL June VHF Contest', 'CWops Test (CWT)', 'North American QSO Party, SSB'])
+    assert.equal(isMajorContest(t), true, t);
+  for (const t of ['NCCC Sprint', 'Mini-Test 40', 'QRP Fox Hunt', 'K1USN Slow Speed Test']) assert.equal(isMajorContest(t), false, t);
 });

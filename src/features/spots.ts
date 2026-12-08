@@ -8,12 +8,13 @@ import { Socket } from 'node:net';
 import type { Feature } from './types.js';
 import type { Config, Station } from '../config.js';
 import type { Log } from '../db.js';
-import { bandFromFreq } from '../qso.js';
+import { bandFromFreq, modeGroup } from '../qso.js';
+import { resolveCall } from './dxcc.js';
 import { gridToLatLon, pathTo } from '../geo.js';
 import { clock } from '../extras.js';
 
 export type SpotSource = 'cluster' | 'rbn' | 'pota';
-export type Needed = 'entity' | 'call' | 'band' | null;
+export type Needed = 'entity' | 'grid' | 'call' | 'band' | 'mode' | null;
 
 export interface Spot {
   source: SpotSource;
@@ -311,6 +312,24 @@ export function splitCall(raw: string): { base: string; where: string } {
 
 const regionCache = new Map<string, { entity: string; lat: number; lon: number } | null>();
 /** Entity and an approximate position for a callsign, from its prefix. Null when the prefix is unknown. */
+/** The DXCC resolver (cty.csv) once the server has a log; until then the compact table above. */
+let resolver: ((call: string) => { entity: string; dxcc: number } | null) | null = null;
+export function useResolver(log: Log | null): void { resolver = log ? (c) => resolveCall(log, c) : null; }
+/** Entity name for a call: the DXCC resolver when there is one, else the compact prefix table. */
+export function entityOf(call: string): { entity: string; dxcc?: number } | null {
+  const r = resolver?.(call);
+  if (r) return { entity: r.entity, dxcc: r.dxcc };
+  const c = callRegion(call);
+  return c ? { entity: c.entity } : null;
+}
+
+/** The DX station's 4-character grid from a spot comment ("EN52<ES>FN20": the last one is the DX end). */
+export function commentGrid(comment: string): string | undefined {
+  const all = [...comment.toUpperCase().matchAll(/(?<![A-Z0-9])([A-R]{2}\d{2})(?:[A-X]{2})?(?![0-9])/g)].map((m) => m[1]!);
+  return all.at(-1);
+}
+const VHF = new Set(['6M', '4M', '2M', '1.25M', '70CM', '33CM', '23CM']);
+
 export function callRegion(call: string): { entity: string; lat: number; lon: number } | null {
   const { where } = splitCall(call);
   if (!where) return null;
@@ -377,7 +396,7 @@ export function parseDxLine(line: string, source: 'cluster' | 'rbn', now = new D
   const comment = m[4].replace(/\s+/g, ' ').trim();
   const spot: Spot = {
     source, call: m[3].toUpperCase(), freq, band, mode: guessMode(freq, comment), spotter: m[1].toUpperCase(),
-    time: lineTime(m[5], now), comment, entity: callRegion(m[3])?.entity, count: 1,
+    time: lineTime(m[5], now), comment, entity: entityOf(m[3])?.entity, count: 1,
   };
   if (source === 'rbn') {
     const snr = comment.match(/(-?\d+) dB/), wpm = comment.match(/(\d+) WPM/);
@@ -403,7 +422,7 @@ export function parsePotaSpots(json: unknown): Spot[] {
     const t = p.spotTime.endsWith('Z') ? p.spotTime : p.spotTime + 'Z';
     return [{
       source: 'pota' as const, call: p.activator.toUpperCase(), freq, band, mode: (p.mode || guessMode(freq, comment)).toUpperCase(),
-      spotter: (p.spotter ?? '').toUpperCase(), time: new Date(t).toISOString(), comment, entity: callRegion(p.activator)?.entity,
+      spotter: (p.spotter ?? '').toUpperCase(), time: new Date(t).toISOString(), comment, entity: entityOf(p.activator)?.entity,
       park: p.reference, parkName: p.name, location: p.locationDesc, count: p.count ?? 1,
     }];
   });
@@ -453,7 +472,11 @@ export class SpotBuffer {
 export class Worked {
   calls = new Set<string>();
   callBand = new Set<string>();
+  callBandMode = new Set<string>();
+  /** Entity names and, when known, DXCC numbers. */
   entities = new Set<string>();
+  /** band|grid4 worked on 6 m and up. */
+  grids = new Set<string>();
   private sig = '';
   private checked = 0;
 
@@ -464,21 +487,33 @@ export class Worked {
     const sig = `${s.n}|${s.u}`;
     if (sig === this.sig) return;
     this.sig = sig;
-    this.calls.clear(); this.callBand.clear(); this.entities.clear();
-    for (const r of log.db.prepare('SELECT DISTINCT call, band FROM qsos').all() as { call: string; band: string }[]) {
+    this.calls.clear(); this.callBand.clear(); this.callBandMode.clear(); this.entities.clear(); this.grids.clear();
+    const rows = log.db.prepare(`SELECT DISTINCT call, band, mode_group AS mg, json_extract(fields, '$.DXCC') AS dx,
+      upper(substr(coalesce(json_extract(fields, '$.GRIDSQUARE'), ''), 1, 4)) AS g FROM qsos`).all() as
+      { call: string; band: string; mg: string; dx: string | number | null; g: string }[];
+    for (const r of rows) {
       const base = splitCall(r.call).base;
+      const band = r.band.toUpperCase();
       this.calls.add(base);
-      this.callBand.add(`${base}|${r.band.toUpperCase()}`);
-      const e = callRegion(r.call)?.entity;
-      if (e) this.entities.add(e);
+      this.callBand.add(`${base}|${band}`);
+      this.callBandMode.add(`${base}|${band}|${r.mg}`);
+      const e = entityOf(r.call);
+      if (r.dx !== null && r.dx !== '' && Number(r.dx) > 0) this.entities.add(`#${Number(r.dx)}`);
+      else if (e?.dxcc) this.entities.add(`#${e.dxcc}`);
+      if (e) this.entities.add(e.entity);
+      if (r.g.length === 4 && VHF.has(band)) this.grids.add(`${band}|${r.g}`);
     }
   }
 
   needed(s: Spot): Needed {
     const base = splitCall(s.call).base;
-    if (s.entity && !this.entities.has(s.entity)) return 'entity';
+    const e = entityOf(s.call);
+    if (e && !(e.dxcc ? this.entities.has(`#${e.dxcc}`) : this.entities.has(e.entity))) return 'entity';
+    const g = VHF.has(s.band) ? commentGrid(s.comment) : undefined;
+    if (g && !this.grids.has(`${s.band}|${g}`)) return 'grid';
     if (!this.calls.has(base)) return 'call';
     if (!this.callBand.has(`${base}|${s.band}`)) return 'band';
+    if (s.mode && !this.callBandMode.has(`${base}|${s.band}|${modeGroup(s.mode)}`)) return 'mode';
     return null;
   }
 }
@@ -640,7 +675,7 @@ export function querySpots(list: Spot[], w: Pick<Worked, 'needed'>, q: URLSearch
 /** Put spots straight into the buffer (the screenshot script's invented demo feed; never called by the server). */
 export function seedSpots(list: { call: string; freq: number; mode: string; source: SpotSource; time: string }[]): void {
   for (const x of list) {
-    buffer.add({ ...x, band: bandFromFreq(String(x.freq / 1000)) ?? '', spotter: 'N0CALL', comment: '', count: 1, entity: callRegion(x.call)?.entity });
+    buffer.add({ ...x, band: bandFromFreq(String(x.freq / 1000)) ?? '', spotter: 'N0CALL', comment: '', count: 1, entity: entityOf(x.call)?.entity });
   }
   for (const src of new Set(list.map((x) => x.source))) {
     const last = list.filter((x) => x.source === src).map((x) => x.time).sort().at(-1) ?? null;
@@ -655,6 +690,7 @@ export const spots: Feature = {
       method: 'GET', path: '/api/spots',
       handle: ({ log, url }) => {
         buffer.prune();
+        useResolver(log);
         worked.refresh(log);
         return querySpots(buffer.list(), worked, url.searchParams);
       },
@@ -697,5 +733,5 @@ export const spots: Feature = {
       },
     },
   ],
-  start: (cfg, log) => startFeeds(cfg, log),
+  start: (cfg, log) => { useResolver(log); return startFeeds(cfg, log); },
 };

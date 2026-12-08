@@ -134,5 +134,30 @@ test('spots: needed against the log', () => {
   assert.deepEqual(querySpots(list, w, new URLSearchParams('needed=true')).map((s) => s.call), ['K3ZZ', 'JA1ZZ']);
   assert.deepEqual(querySpots(list, w, new URLSearchParams('band=20m&source=pota')).map((s) => s.call), ['JA1ZZ']);
   assert.equal(querySpots(list, w, new URLSearchParams('limit=1')).length, 1);
+});
+
+test('spots: new mode and new grid, and entities through the DXCC resolver', async () => {
+  const { dxcc } = await import('../src/features/dxcc.ts');
+  const { useResolver, commentGrid } = await import('../src/features/spots.ts');
+  const log = new Log(':memory:', parseStations(fx('stations.yaml')));
+  log.db.exec(dxcc.schema!);
+  importAdifText(log, writeAdif([
+    { CALL: 'K2AA', QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20m', MODE: 'CW', MY_GRIDSQUARE: 'EN52wa' },
+    { CALL: 'K2AB', QSO_DATE: '20250101', TIME_ON: '1210', BAND: '6m', MODE: 'FT8', GRIDSQUARE: 'FN20', MY_GRIDSQUARE: 'EN52wa' },
+    { CALL: 'IT9AA', QSO_DATE: '20250101', TIME_ON: '1220', BAND: '20m', MODE: 'SSB', MY_GRIDSQUARE: 'EN52wa' },
+  ]), 'test');
+  useResolver(log);
+  try {
+    const w = new Worked();
+    w.refresh(log, true);
+    assert.equal(w.needed({ ...spot('K2AA', '20M'), mode: 'SSB' }), 'mode');
+    assert.equal(w.needed({ ...spot('K2AA', '20M'), mode: '' }), null); // unknown mode: no claim
+    assert.equal(w.needed({ ...spot('K2AB', '6M'), mode: 'FT8', comment: 'EN52<ES>FN20' }), null);
+    assert.equal(w.needed({ ...spot('K2AB', '6M'), mode: 'FT8', comment: 'EN52<ES>FN42 tnx' }), 'grid');
+    // Sicily counts as Italy: an I call is not a new one after IT9
+    assert.equal(w.needed({ ...spot('I1ZZ', '20M'), mode: 'SSB' }), 'call');
+    assert.equal(commentGrid('CQ de EM79 -12dB'), 'EM79');
+    assert.equal(commentGrid('599 TU'), undefined);
+  } finally { useResolver(null); }
   log.close();
 });

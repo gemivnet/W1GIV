@@ -32,7 +32,7 @@ export interface Awards {
   was: { worked: number; confirmed: number; states: { state: string; confirmed: boolean }[] };
   totals: { qsos: number; confirmed: number; bands: number; modes: number };
 }
-export interface Contest { title: string; link: string; when: string; start?: string; end?: string }
+export interface Contest { title: string; link: string; when: string; start?: string; end?: string; /** hundreds to thousands of entrants */ major: boolean }
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public body?: unknown) { super(message); }

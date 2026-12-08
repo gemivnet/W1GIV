@@ -139,7 +139,28 @@ export function clock(): Date {
   return process.env.W1GIV_FAKE_NOW ? new Date(process.env.W1GIV_FAKE_NOW) : new Date();
 }
 
-export interface Contest { title: string; link: string; when: string; start?: string; end?: string }
+export interface Contest {
+  title: string; link: string; when: string; start?: string; end?: string;
+  /** A major contest: hundreds to thousands of entrants (see MAJOR). The rest are weekly tests and small sprints. */
+  major: boolean;
+}
+
+/**
+ * Contests with hundreds to thousands of entrants: the big DX and domestic HF contests, Field Day, state and
+ * national QSO parties, the ARRL/CQ VHF contests, and the busiest weekly test (CWT). Matched on the WA7BNM title.
+ */
+const MAJOR: RegExp[] = [
+  /^CQ (WW|World ?Wide)\b/i, /^CQ WPX\b/i, /^CQ 160\b/i, /^CQ WW VHF\b/i, /^CQ World-Wide/i,
+  /^ARRL (International )?DX\b/i, /^ARRL (November )?Sweepstakes/i, /^ARRL 10-Meter/i, /^ARRL 160-Meter/i, /^ARRL RTTY Roundup/i,
+  /^ARRL (January|June|September) VHF/i, /^ARRL 222 MHz/i, /^ARRL 10 GHz/i, /^ARRL Field Day/i, /^ARRL EME/i, /^ARRL Inter.*Digital/i,
+  /Winter Field Day/i, /^FT ?Roundup/i, /^WW Digi/i, /^IARU HF/i, /^IARU Region/i,
+  /^North American QSO Party/i, /^NAQP/i, /^North American Sprint/i, /QSO Party/i,
+  /^WAE DX/i, /^Worked All Europe/i, /^All Asian DX/i, /^Russian DX/i, /^Oceania DX/i, /^JIDX/i, /^Stew Perry/i,
+  /^RAC (Canada Day|Winter)/i, /^UBA DX/i, /^EU ?HF Championship/i, /^OK ?DX/i, /^SP DX/i, /^YO DX/i, /^Helvetia/i,
+  /^LZ DX/i, /^DARC (WAG|Weihnachtswettbewerb)/i, /^Worked All Germany/i, /^King of Spain/i, /^ARI International/i,
+  /^Makrothen/i, /^CWops Test/i, /^SKCC Weekend Sprintathon/i, /^Spring Sprint/i, /^EME/i,
+];
+export const isMajorContest = (title: string) => MAJOR.some((r) => r.test(title));
 
 const FEED = 'https://www.contestcalendar.com/calendar.rss';
 let cache: { at: number; items: Contest[] } | null = null;
@@ -161,7 +182,8 @@ export function parseContestRss(xml: string, now = new Date()): Contest[] {
   for (const m of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
     const tag = (t: string) => decodeXml(m[1]!.match(new RegExp(`<${t}>([\\s\\S]*?)</${t}>`))?.[1]?.trim() ?? '');
     const when = tag('description');
-    out.push({ title: tag('title').replace(/\s+/g, ' '), link: tag('link'), when, ...contestTimes(when, now) });
+    const title = tag('title').replace(/\s+/g, ' ');
+    out.push({ title, link: tag('link'), when, ...contestTimes(when, now), major: isMajorContest(title) });
   }
   return out;
 }

@@ -3,7 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { api, useLoad, type Contest as ContestItem } from '../api';
 import { liveStation, useApp } from '../app';
 import { Icon } from '../components/Icon';
-import { Failed, Loading, Mock } from '../components/ui';
+import { Failed, Loading, Mock, Seg } from '../components/ui';
 import { n } from '../format';
 import { BANDMAP, EARLIER, KEYS, NEEDED, RATE, MOCK_CONTEST, MOCK_LOG, MOCK_STATS, type ContestQso } from '../mock/contest';
 
@@ -52,7 +52,9 @@ function Calendar() {
   const cal = useLoad(() => api.contests());
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 60_000); return () => clearInterval(t); }, []);
-  const all = cal.data ?? [];
+  const [major, setMajor] = useState(true);
+  const all = (cal.data ?? []).filter((c) => !major || c.major);
+  const hidden = (cal.data?.length ?? 0) - all.length;
   const onNow = all.filter((c) => c.start && c.end && Date.parse(c.start) <= now && now < Date.parse(c.end));
   const next = all.filter((c) => !c.start || Date.parse(c.start) > now)
     .sort((a, b) => (a.start ? Date.parse(a.start) : Infinity) - (b.start ? Date.parse(b.start) : Infinity));
@@ -60,7 +62,10 @@ function Calendar() {
   return (
     <section className="card" aria-label="Contest calendar" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <h2>Contest calendar</h2><div style={{ flex: 1 }} />
+        <h2>Contest calendar</h2>
+        <Seg label="Contests" value={major ? 'Major' : 'All'} options={['Major', 'All'] as const} onChange={(v) => setMajor(v === 'Major')} />
+        {major && hidden > 0 && <span style={{ fontSize: 12, color: 'var(--muted)' }}>{hidden} weekly tests and small sprints hidden</span>}
+        <div style={{ flex: 1 }} />
         <span style={{ fontSize: 12, color: 'var(--muted)' }}>Next 8 days from the <a href="https://www.contestcalendar.com/" target="_blank" rel="noopener noreferrer">WA7BNM Contest Calendar</a></span>
       </div>
       {cal.error ? <Failed error={`contest calendar unavailable (${cal.error})`} retry={cal.reload} /> : !cal.data ? <Loading what="Loading the contest calendar" /> : (
