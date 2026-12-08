@@ -26,8 +26,9 @@ log and LoTW.
   TQSL station location (written from `stations.yaml`). Then pulls again to confirm, and flags anything TQSL
   called uploaded that LoTW still doesn't show after 48 hours.
 - **One log from many sources.** ADIF from any logger, WSJT-X, old eQSL or QRZ dumps, and LoTW itself merge into
-  one row per contact (same call, band and mode group within 30 minutes, the way LoTW matches a QSL). Later
-  sources only fill fields that are missing. A profile's rig and antenna fill `MY_RIG` / `MY_ANTENNA` when the
+  one row per contact, never across stations (LoTW's copy: same call, band and mode group within 30 minutes, the
+  way LoTW matches a QSL; two local logs: same mode, or within 2 minutes). Later sources only fill fields that
+  are missing. A profile's rig and antenna fill `MY_RIG` / `MY_ANTENNA` when the
   logger left them out.
 - **Certificates without the GUI.** `w1giv cert request` makes the key pair and the `.tq5` request on the server
   (the key never leaves it); drop ARRL's `.tq6` in the inbox folder and it is installed, backed up as `.p12`, and
@@ -84,7 +85,7 @@ back into the inbox folder.
 
 ## CLI
 
-`w1giv serve | sync [--no-upload] | pull | upload [--dry-run] | import <files...> | status [--json] |
+`w1giv serve | sync [--no-upload] | pull | upload [--dry-run] | requeue | import <files...> | status [--json] |
 qsos [-s station] [-n N] | export [-s station] | stations | reassign | inbox | cert list|request|import|backup`
 
 ## Develop

@@ -2,7 +2,7 @@
 //
 //   tqsl-crq request <out.tq5>      create a callsign certificate request (new key pair)
 //   tqsl-crq list                   list certificates in the TQSL store (call, serial, dates, status)
-//   tqsl-crq export <out.p12>       back up the active certificate and its private key as PKCS#12
+//   tqsl-crq export <out.p12> [call] back up the active certificate (of call) and its private key as PKCS#12
 //   tqsl-crq import <file>          install a .tq6 from ARRL, or a .p12 backup (TQSL's own -i opens a dialog)
 //
 // Inputs come from environment variables so no secret ever appears on a command line:
@@ -113,10 +113,10 @@ static int cmd_list() {
 	return 0;
 }
 
-static int cmd_export(const char *out) {
+static int cmd_export(const char *out, const char *call) {
 	tQSL_Cert *certs = nullptr;
 	int ncerts = 0;
-	if (tqsl_selectCertificates(&certs, &ncerts, 0, 0, 0, 0, 0))
+	if (tqsl_selectCertificates(&certs, &ncerts, call, 0, 0, 0, 0))
 		return fail("listing certificates");
 	if (ncerts < 1) {
 		fprintf(stderr, "tqsl-crq: no active certificate to export\n");
@@ -157,8 +157,8 @@ int main(int argc, char **argv) {
 	std::string cmd = argc > 1 ? argv[1] : "";
 	if (cmd == "request" && argc == 3) return cmd_request(argv[2]);
 	if (cmd == "list" && argc == 2) return cmd_list();
-	if (cmd == "export" && argc == 3) return cmd_export(argv[2]);
+	if (cmd == "export" && (argc == 3 || argc == 4)) return cmd_export(argv[2], argc == 4 ? argv[3] : nullptr);
 	if (cmd == "import" && argc == 3) return cmd_import(argv[2]);
-	fprintf(stderr, "usage: tqsl-crq request <out.tq5> | list | export <out.p12> | import <file>\n");
+	fprintf(stderr, "usage: tqsl-crq request <out.tq5> | list | export <out.p12> [call] | import <file>\n");
 	return 2;
 }

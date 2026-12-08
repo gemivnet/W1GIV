@@ -65,7 +65,8 @@ test('merge: logger export and LoTW report become one log, by station, with uplo
   assert.equal(log.qsos({ station: 'unassigned' })[0]!.lotw_status, 'not_for_upload');
   const k9 = log.qsos({ call: 'K9ZZ' })[0]!;
   assert.equal(k9.band, '20M', 'band derived from frequency');
-  const f = JSON.parse(k9.fields);
+  const f = Log.fullFields(k9);
+  assert.equal(JSON.parse(k9.fields).MY_RIG, undefined, 'defaults are kept apart from what the logger said');
   assert.equal(f.MY_RIG, 'Example 100', 'station defaults fill rig');
   assert.equal(f.MY_ANTENNA, 'Dipole');
 
@@ -128,4 +129,96 @@ test('API refuses new QSOs for archive or unknown stations', async () => {
   assert.deepEqual(newQsoProblems(cfg, [{ CALL: 'K1A', QSO_DATE: '20250101', MY_GRIDSQUARE: 'EN52wa' }]), []);
   assert.match(newQsoProblems(cfg, [{ CALL: 'K1A', QSO_DATE: '20190101' }])[0]!.reason, /archive/);
   assert.match(newQsoProblems(cfg, [{ CALL: 'K1A', QSO_DATE: '20250101', MY_GRIDSQUARE: 'DM79' }])[0]!.reason, /no station/);
+});
+
+// ── regression tests for the 2026-12-07 review ─────────────────────────────────────────────────────────
+
+const twoLive = parseStations(`callsign: N0CALL
+stations:
+  - id: home
+    grid: EN52wa
+    upload: true
+    tqsl_location: Home
+  - id: park
+    grid: EM58aa
+    upload: true
+    tqsl_location: Park
+  - id: club
+    callsign: K1CLB
+    grid: EN52wa
+    upload: true
+    tqsl_location: Club
+`);
+
+test('never merges across stations or callsigns', () => {
+  const log = new Log(':memory:', twoLive);
+  importAdifText(log, writeAdif([
+    { CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20M', MODE: 'FT8', MY_GRIDSQUARE: 'EM58aa', STATION_CALLSIGN: 'N0CALL' },
+    { CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1225', BAND: '20M', MODE: 'FT8', MY_GRIDSQUARE: 'EN52wa', STATION_CALLSIGN: 'N0CALL' },
+    { CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1210', BAND: '20M', MODE: 'FT8', MY_GRIDSQUARE: 'EN52wa', STATION_CALLSIGN: 'K1CLB' },
+  ]), 't');
+  assert.deepEqual(log.qsos().map((r) => r.station).sort(), ['club', 'home', 'park']);
+  // LoTW's copy of the N0CALL home contact attaches to home, not to the K1CLB row 10 minutes away
+  applyLotwRecord(log, { APP_LOTW_OWNCALL: 'N0CALL', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'EN52WA', CALL: 'K1ABC', BAND: '20M', MODE: 'FT8', APP_LOTW_MODEGROUP: 'DATA', QSO_DATE: '20250101', TIME_ON: '122500', QSL_RCVD: 'N' });
+  const by = Object.fromEntries(log.qsos().map((r) => [r.station, r.lotw_status]));
+  assert.deepEqual(by, { home: 'in_lotw', park: 'new', club: 'new' });
+});
+
+test('two local QSOs in different modes 20 minutes apart stay two', () => {
+  const log = new Log(':memory:', twoLive);
+  importAdifText(log, writeAdif([
+    { CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20M', MODE: 'FT8', MY_GRIDSQUARE: 'EN52wa' },
+    { CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1220', BAND: '20M', MODE: 'RTTY', MY_GRIDSQUARE: 'EN52wa' },
+    { CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1221', BAND: '20M', MODE: 'RTTY', MY_GRIDSQUARE: 'EN52wa' },
+  ]), 't');
+  assert.equal(log.qsos().length, 2);
+});
+
+test('turning upload on later, and fixing dates, are applied by reassign', () => {
+  const off = parseStations('callsign: N0CALL\nstations:\n  - id: home\n    grid: EN52wa\n    from: 2010-01-01\n    tqsl_location: Home\n');
+  const log = new Log(':memory:', off);
+  importAdifText(log, writeAdif([{ CALL: 'K1ABC', QSO_DATE: '20120101', TIME_ON: '1200', BAND: '20M', MODE: 'FT8' }]), 't');
+  assert.equal(log.qsos()[0]!.lotw_status, 'not_for_upload');
+  const on = parseStations('callsign: N0CALL\nstations:\n  - id: home\n    grid: EN52wa\n    from: 2015-01-01\n    upload: true\n    tqsl_location: Home\n  - id: old\n    grid: FN44aa\n    from: 2010-01-01\n    to: 2014-12-31\n    archive: true\n');
+  const log2 = Object.assign(Object.create(Object.getPrototypeOf(log)), log, { stations: on }) as Log;
+  assert.equal(log2.reassign(), 1);
+  const r = log2.qsos()[0]!;
+  assert.equal(r.station, 'old', 'a grid filled in by default does not pin the QSO');
+  assert.equal(Log.fullFields(r).MY_GRIDSQUARE, 'FN44aa');
+});
+
+test('ADIF lengths are bytes; impossible dates are skipped, not fatal; BOM and no header', () => {
+  const t = '<CALL:5>K1ABC<NAME:4>Zoë<EOR><CALL:4>W1AW<EOR>';
+  const r = parseAdif(Buffer.from(t, 'utf8')).records;
+  assert.equal(r.length, 2);
+  assert.equal(r[0]!.NAME, 'Zoë');
+  assert.deepEqual(parseAdif(writeAdif([{ CALL: 'K1ABC', NAME: 'Zoë' }])).records, [{ CALL: 'K1ABC', NAME: 'Zoë' }]);
+  assert.equal(parseAdif(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('<CALL:4>W1AW<EOR>')])).records.length, 1);
+  assert.equal(parseAdif('My log export\n<CALL:4>W1AW<EOR>').records.length, 1);
+  assert.equal(adifTimestamp('20251301', '1200'), null);
+  assert.equal(adifTimestamp('20250230', '1200'), null);
+  assert.equal(adifTimestamp('20250101', '2460'), null);
+  const log = new Log(':memory:', stations);
+  const sum = importAdifText(log, writeAdif([
+    { CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '2460', BAND: '20M', MODE: 'FT8' },
+    { CALL: 'K1ABD', QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20M', MODE: 'FT8' },
+  ]), 't');
+  assert.equal(sum.added, 1);
+  assert.equal(sum.skipped, 1);
+});
+
+test('locks keep a second sync out', () => {
+  const log = new Log(':memory:', stations);
+  assert.equal(log.tryLock('sync'), true);
+  assert.equal(log.tryLock('sync'), false);
+  log.unlock('sync');
+  assert.equal(log.tryLock('sync'), true);
+});
+
+test('scheduler across spring-forward keeps the wall-clock time', () => {
+  const now = new Date(2026, 2, 8, 3, 31, 0);
+  const next = new Date(now.getTime() + msUntil('02:30', now));
+  assert.equal(next.getDate(), 9);
+  assert.equal(next.getHours(), 2);
+  assert.equal(next.getMinutes(), 30);
 });

@@ -13,7 +13,7 @@
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Config } from './config.js';
-import type { Log, QsoRow } from './db.js';
+import { Log, type QsoRow } from './db.js';
 import { writeAdif, type AdifRecord } from './adif.js';
 import { importAdifText } from './importer.js';
 import { parseAdif } from './adif.js';
@@ -27,7 +27,7 @@ export function qsoJson(r: QsoRow) {
     id: r.id, station: r.station, call: r.call, band: r.band, mode: r.mode, submode: r.submode || undefined,
     time: r.ts, freq: r.freq ?? undefined, source: r.source,
     lotw: { status: r.lotw_status, uploadedAt: r.lotw_uploaded_at ?? undefined, confirmed: r.lotw_qsl === 1, confirmedOn: r.lotw_qsl_date ?? undefined },
-    fields: JSON.parse(r.fields) as AdifRecord,
+    fields: Log.fullFields(r),
   };
 }
 
@@ -48,6 +48,16 @@ let running: Promise<unknown> | null = null;
 /** Run one sync at a time; record the result and ping the heartbeat monitor. */
 export async function runSync(cfg: Config, log: Log, opts: { upload?: boolean } = {}) {
   if (running) throw new Error('a sync is already running');
+  return withLock(log, 'sync', () => runSyncLocked(cfg, log, opts));
+}
+
+/** Hold the database-wide lock around fn, so a CLI run and the server never sync or upload at once. */
+export async function withLock<T>(log: Log, name: string, fn: () => Promise<T>): Promise<T> {
+  if (!log.tryLock(name)) throw new Error(`another ${name} is running (lock in the state table)`);
+  try { return await fn(); } finally { log.unlock(name); }
+}
+
+async function runSyncLocked(cfg: Config, log: Log, opts: { upload?: boolean }) {
   const started = new Date().toISOString();
   const p = sync(cfg, log, opts);
   running = p;
@@ -76,10 +86,12 @@ async function heartbeat(cfg: Config, ok: boolean, msg: string): Promise<void> {
 /** Milliseconds until the next HH:MM local time. */
 export function msUntil(hhmm: string, now = new Date()): number {
   const [h, m] = hhmm.split(':').map(Number);
-  const next = new Date(now);
-  next.setHours(h!, m!, 0, 0);
-  if (next <= now) next.setDate(next.getDate() + 1);
-  return next.getTime() - now.getTime();
+  // Pick the day first, then the time, so a DST jump on one day does not shift the next day's run.
+  for (let add = 0; add <= 2; add++) {
+    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + add, h!, m!, 0, 0);
+    if (next > now) return next.getTime() - now.getTime();
+  }
+  return 24 * 3600 * 1000;
 }
 
 /** Every 5 minutes: install a certificate dropped in the inbox, then upload what was waiting for it. */
@@ -153,7 +165,7 @@ export function createApp(cfg: Config, log: Log) {
           limit: q.get('limit') ? Number(q.get('limit')) : p.endsWith('.adi') ? undefined : 500,
           offset: q.get('offset') ? Number(q.get('offset')) : undefined,
         });
-        if (p.endsWith('.adi')) return send(res, 200, writeAdif(rows.map((r) => JSON.parse(r.fields) as AdifRecord)), 'text/plain');
+        if (p.endsWith('.adi')) return send(res, 200, writeAdif(rows.map((r) => Log.fullFields(r))), 'text/plain');
         return send(res, 200, rows.map(qsoJson));
       }
       const one = p.match(/^\/api\/qsos\/(\d+)$/);

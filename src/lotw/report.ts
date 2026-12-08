@@ -44,16 +44,16 @@ export async function fetchReport(
     signal: AbortSignal.timeout(10 * 60 * 1000),
   });
   if (!res.ok) throw new Error(`LoTW report HTTP ${res.status}`);
-  const text = await res.text();
-  return parseReport(text);
+  return parseReport(Buffer.from(await res.arrayBuffer()));
 }
 
-export function parseReport(text: string): ReportResult {
+export function parseReport(body: string | Buffer): ReportResult {
+  const text = typeof body === 'string' ? body : body.toString('latin1');
   if (!/<eoh>/i.test(text)) {
     if (/password incorrect|username\/password/i.test(text)) throw new LotwAuthError('LoTW rejected the username/password');
     throw new Error('LoTW returned something that is not an ADIF report');
   }
-  const file: AdifFile = parseAdif(text);
+  const file: AdifFile = parseAdif(body);
   const records = file.records.filter((r) => r.CALL);
   const declared = Number(file.header.APP_LOTW_NUMREC ?? NaN);
   if (Number.isFinite(declared) && declared !== records.length) {

@@ -31,7 +31,10 @@ export interface QsoRow {
   lotw_uploaded_at: string | null;
   lotw_qsl: number;
   lotw_qsl_date: string | null;
+  /** ADIF exactly as the sources reported it (merged). Station assignment reads only this. */
   fields: string;
+  /** Fields filled from the station profile because no source had them (MY_GRIDSQUARE, MY_RIG, ...). */
+  defaults: string;
   created_at: string;
   updated_at: string;
 }
@@ -53,6 +56,7 @@ CREATE TABLE IF NOT EXISTS qsos (
   lotw_qsl INTEGER NOT NULL DEFAULT 0,
   lotw_qsl_date TEXT,
   fields TEXT NOT NULL,
+  defaults TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -90,7 +94,8 @@ export class Log {
 
   constructor(path: string, private stations: Station[]) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-    this.db = new DatabaseSync(path);
+    // A CLI command and the server can share the file: wait for a lock instead of failing at once.
+    this.db = new DatabaseSync(path, { timeout: 30_000 });
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     this.db.exec(SCHEMA);
   }
@@ -111,10 +116,11 @@ export class Log {
   addQso(rec: AdifRecord, source: string, opts: { lotwStatus?: LotwStatus } = {}): AddResult | null {
     const c = core(rec);
     if (!c) return null;
-    const existing = this.findMatch(c);
+    const stationId = assignStation(rec, this.stations);
+    const existing = this.findMatch(c, stationId, source === 'lotw');
     const now = new Date().toISOString();
     if (existing) {
-      const merged = { ...rec, ...(JSON.parse(existing.fields) as AdifRecord) };
+      const merged = JSON.parse(existing.fields) as AdifRecord;
       for (const [k, v] of Object.entries(rec)) if (!merged[k]) merged[k] = v;
       const status = opts.lotwStatus === 'in_lotw' ? 'in_lotw' : existing.lotw_status;
       this.db
@@ -122,33 +128,42 @@ export class Log {
         .run(JSON.stringify(sortKeys(merged)), status, rec.FREQ ?? null, now, existing.id);
       return { id: existing.id, created: false, station: existing.station };
     }
-    const stationId = assignStation(rec, this.stations);
     const st = this.station(stationId);
-    const fields: AdifRecord = { ...rec };
-    if (st) for (const [k, v] of Object.entries(stationDefaults(st))) if (!fields[k]) fields[k] = v;
-    let status: LotwStatus = opts.lotwStatus ?? 'new';
-    if (status === 'new' && (!st || !st.upload || stationId === UNASSIGNED)) status = 'not_for_upload';
     const r = this.db
       .prepare(
         `INSERT INTO qsos (station, call, band, mode, submode, mode_group, ts, freq, source, lotw_status, fields,
-           created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           defaults, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(stationId, c.call, c.band, c.mode, c.submode, c.modeGroup, c.ts, rec.FREQ ?? null, source, status,
-        JSON.stringify(sortKeys(fields)), now, now);
+      .run(stationId, c.call, c.band, c.mode, c.submode, c.modeGroup, c.ts, rec.FREQ ?? null, source,
+        statusFor(opts.lotwStatus ?? 'new', st), JSON.stringify(sortKeys(rec)), JSON.stringify(defaultsFor(rec, st)), now, now);
     return { id: Number(r.lastInsertRowid), created: true, station: stationId };
   }
 
-  findMatch(c: QsoCore): QsoRow | undefined {
+  /**
+   * The row already holding this contact, on the SAME station only (a contact never merges across locations, and
+   * an assigned record never folds into an unassigned row). LoTW's copy matches the way LoTW pairs QSLs (mode
+   * group, 30 minutes); two local logs must agree on the mode, or be within 2 minutes, so an FT8 and an RTTY
+   * contact twenty minutes apart stay two QSOs.
+   */
+  findMatch(c: QsoCore, stationId: string, fromLotw = false): QsoRow | undefined {
     const lo = new Date(Date.parse(c.ts) - MATCH_WINDOW_MS).toISOString().replace('.000Z', 'Z');
     const hi = new Date(Date.parse(c.ts) + MATCH_WINDOW_MS).toISOString().replace('.000Z', 'Z');
     const rows = this.db
-      .prepare('SELECT * FROM qsos WHERE call = ? AND band = ? AND ts BETWEEN ? AND ? ORDER BY ts')
-      .all(c.call, c.band, lo, hi) as unknown as QsoRow[];
-    const hits = rows.filter((r) =>
-      sameContact(c, { call: r.call, band: r.band, modeGroup: r.mode_group as QsoCore['modeGroup'], ts: r.ts } as QsoCore),
-    );
+      .prepare('SELECT * FROM qsos WHERE call = ? AND band = ? AND station = ? AND ts BETWEEN ? AND ? ORDER BY ts')
+      .all(c.call, c.band, stationId, lo, hi) as unknown as QsoRow[];
+    const hits = rows.filter((r) => {
+      if (!sameContact(c, { call: r.call, band: r.band, modeGroup: r.mode_group as QsoCore['modeGroup'], ts: r.ts } as QsoCore)) return false;
+      if (fromLotw || r.source === 'lotw') return true;
+      const sameMode = r.mode === c.mode && (r.submode || '') === (c.submode || '');
+      return sameMode || Math.abs(Date.parse(r.ts) - Date.parse(c.ts)) <= 2 * 60 * 1000;
+    });
     hits.sort((a, b) => Math.abs(Date.parse(a.ts) - Date.parse(c.ts)) - Math.abs(Date.parse(b.ts) - Date.parse(c.ts)));
     return hits[0];
+  }
+
+  /** Every field of a QSO as served and exported: the station's defaults under what the sources said. */
+  static fullFields(r: Pick<QsoRow, 'fields' | 'defaults'>): AdifRecord {
+    return { ...(JSON.parse(r.defaults || '{}') as AdifRecord), ...(JSON.parse(r.fields) as AdifRecord) };
   }
 
   qsos(filter: { station?: string; since?: string; until?: string; lotwStatus?: string; call?: string; limit?: number; offset?: number } = {}): QsoRow[] {
@@ -233,24 +248,76 @@ export class Log {
       .all() as never;
   }
 
-  /** Re-run station assignment, e.g. after stations.yaml changed. Returns how many rows moved. */
+  /**
+   * Re-run station assignment and upload eligibility, e.g. after stations.yaml changed (a station switched to
+   * upload or archive, dates corrected). Runs on every server start. Returns how many rows changed.
+   */
   reassign(): number {
-    let moved = 0;
-    const rows = this.db.prepare('SELECT id, station, fields, lotw_status FROM qsos').all() as unknown as
-      Pick<QsoRow, 'id' | 'station' | 'fields' | 'lotw_status'>[];
-    for (const r of rows) {
-      const station = assignStation(JSON.parse(r.fields) as AdifRecord, this.stations);
-      if (station === r.station) continue;
-      const st = this.station(station);
-      let status = r.lotw_status;
-      if (status === 'new' && (!st || !st.upload)) status = 'not_for_upload';
-      if (status === 'not_for_upload' && st?.upload) status = 'new';
-      this.db.prepare('UPDATE qsos SET station = ?, lotw_status = ?, updated_at = ? WHERE id = ?')
-        .run(station, status, new Date().toISOString(), r.id);
-      moved++;
+    let changed = 0;
+    const rows = this.db.prepare('SELECT id, station, fields, defaults, lotw_status FROM qsos').all() as unknown as
+      Pick<QsoRow, 'id' | 'station' | 'fields' | 'defaults' | 'lotw_status'>[];
+    this.db.exec('BEGIN');
+    try {
+      for (const r of rows) {
+        const rec = JSON.parse(r.fields) as AdifRecord;
+        const station = assignStation(rec, this.stations);
+        const st = this.station(station);
+        const status = r.lotw_status === 'new' || r.lotw_status === 'not_for_upload' ? statusFor('new', st) : r.lotw_status;
+        const defaults = JSON.stringify(defaultsFor(rec, st));
+        if (station === r.station && status === r.lotw_status && defaults === r.defaults) continue;
+        this.db.prepare('UPDATE qsos SET station = ?, lotw_status = ?, defaults = ?, updated_at = ? WHERE id = ?')
+          .run(station, status, defaults, new Date().toISOString(), r.id);
+        changed++;
+      }
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
     }
-    return moved;
+    return changed;
   }
+
+  /** Put QSOs TQSL called uploaded, that LoTW never showed, back in the upload queue. */
+  requeueStuck(olderThanHours = 48): number {
+    const cutoff = new Date(Date.now() - olderThanHours * 3600 * 1000).toISOString();
+    const r = this.db
+      .prepare(`UPDATE qsos SET lotw_status = 'new', lotw_uploaded_at = NULL WHERE lotw_status = 'uploaded' AND lotw_uploaded_at < ?`)
+      .run(cutoff);
+    return Number(r.changes);
+  }
+
+  /** Cross-process lock (CLI and server share the database). Returns false if someone else holds it. */
+  tryLock(name: string, staleMinutes = 120): boolean {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const cur = this.getState(`lock.${name}`);
+      if (cur) {
+        const { at } = JSON.parse(cur) as { at: string };
+        if (Date.now() - Date.parse(at) < staleMinutes * 60_000) { this.db.exec('COMMIT'); return false; }
+      }
+      this.setState(`lock.${name}`, JSON.stringify({ at: new Date().toISOString(), pid: process.pid }));
+      this.db.exec('COMMIT');
+      return true;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
+  unlock(name: string): void {
+    this.db.prepare('DELETE FROM state WHERE k = ?').run(`lock.${name}`);
+  }
+}
+
+function statusFor(wanted: LotwStatus, st: Station | undefined): LotwStatus {
+  if (wanted !== 'new') return wanted;
+  return st && st.upload && !st.archive ? 'new' : 'not_for_upload';
+}
+
+function defaultsFor(rec: AdifRecord, st: Station | undefined): AdifRecord {
+  const out: AdifRecord = {};
+  if (st) for (const [k, v] of Object.entries(stationDefaults(st))) if (!rec[k]) out[k] = v;
+  return out;
 }
 
 function sortKeys(r: AdifRecord): AdifRecord {

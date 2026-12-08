@@ -26,7 +26,12 @@ export async function processInbox(cfg: Config, log: Log, opts: { p12Password?: 
     if (!statSync(path).isFile()) continue;
     const sha = createHash('sha256').update(readFileSync(path)).digest('hex');
     const key = `inbox.${sha}`;
-    if (log.getState(key)) continue;
+    const seen = log.getState(key);
+    if (seen) {
+      const prev = JSON.parse(seen) as { ok: boolean; at: string };
+      // Installed files are done; a failed one is tried again every 6 hours (a fixed password, a TQSL hiccup).
+      if (prev.ok || Date.now() - Date.parse(prev.at) < 6 * 3600 * 1000) continue;
+    }
     const r = await importCertificate(cfg, path);
     const text = (r.stdout + r.stderr).trim().slice(-2000);
     const certs = await listCertificates(cfg).catch(() => []);
@@ -39,7 +44,7 @@ export async function processInbox(cfg: Config, log: Log, opts: { p12Password?: 
       const backupDir = opts.backupDir ?? join(cfg.dataDir, 'backup');
       mkdirSync(backupDir, { recursive: true });
       const target = join(backupDir, `${active[0]!.call}-${new Date().toISOString().slice(0, 10)}.p12`);
-      const b = await exportBackup(cfg, target, opts.p12Password);
+      const b = await exportBackup(cfg, target, opts.p12Password, active[0]!.call);
       log.event('certificate', b.code === 0, b.code === 0 ? `backup written: ${target}` : `backup failed: ${b.stderr.trim()}`);
       detail += b.code === 0 ? `, backup ${target}` : ', backup FAILED';
     }

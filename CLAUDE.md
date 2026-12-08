@@ -18,7 +18,7 @@ call-free identifiers you know from memory>'` must be empty. The project name an
 | `src/config.ts` | env + `stations.yaml` (profiles: grid, dates, zones, rig, antenna, `upload`, `archive`, `tqsl_location`) |
 | `src/stations.ts` | which station a QSO belongs to: grid first, dates only without a grid, else `unassigned` |
 | `src/qso.ts` | normalising, mode groups, the 30-minute same-contact rule |
-| `src/db.ts` | the log (`qsos`), LoTW's copy (`lotw_records`), watermarks (`state`), `events` |
+| `src/db.ts` | the log (`qsos`: `fields` = what sources said, `defaults` = filled from the station), LoTW's copy (`lotw_records`), watermarks and locks (`state`), `events` |
 | `src/lotw/report.ts` | `lotwreport.adi` download; HTML = auth error, NUMREC mismatch = truncated |
 | `src/lotw/tqsl.ts` | TQSL: `station_data` from stations.yaml, sign+upload (`tqsl -x -d -u -a compliant`), certs via helper |
 | `native/tqsl-crq.cpp` | tqsllib helper: `request` (.tq5), `list`, `export` (.p12), `import` (.tq6/.p12) |
@@ -40,6 +40,15 @@ call-free identifiers you know from memory>'` must be empty. The project name an
 - A `.tq6` only holds the signed certificate: the private key is the one `cert request` made in `TQSLDIR/keys`.
   Losing `TQSLDIR` without a `.p12` backup means a new certificate request.
 - Archive stations never upload and the API refuses new QSOs for them; imports and LoTW downloads may still fill them.
+- Merging never crosses stations: `findMatch` only looks at rows of the station `assignStation` picks. LoTW copies
+  match by mode group within 30 minutes; two local logs must share the mode or be within 2 minutes.
+- Station assignment reads only `fields`, never `defaults`, so `reassign` (run on every `serve` start) can move a
+  QSO when `stations.yaml` changes, and re-derives `new` / `not_for_upload` from the station's flags.
+- ADIF lengths are bytes; `parseAdif` works on a Buffer and `writeAdif` writes byte lengths.
+- Uploads only send QSOs inside the active certificate's QSO dates (TQSL `-a compliant` would skip the rest and
+  still exit 9). `w1giv requeue` puts uploaded-but-never-seen QSOs back in the queue.
+- Sync, pull and upload hold a lock row in `state` (`lock.sync`, stale after 2 h), shared by CLI and server.
+- Known limit: TQSL only takes the key passphrase as `-p`, so it is visible in the process list inside the host.
 
 ## Work
 

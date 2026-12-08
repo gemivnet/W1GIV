@@ -32,14 +32,18 @@ export interface RunResult {
 
 export function run(cmd: string, args: string[], env: NodeJS.ProcessEnv, input?: string, timeoutMs = 10 * 60 * 1000): Promise<RunResult> {
   return new Promise((resolve, reject) => {
-    // A TQSL dialog nobody can click would otherwise hang the job forever.
-    const p = spawn(cmd, args, { env, stdio: ['pipe', 'pipe', 'pipe'], timeout: timeoutMs, killSignal: 'SIGKILL' });
+    // A TQSL dialog nobody can click would otherwise hang the job forever. TQSL runs under xvfb-run, so the
+    // timeout kills the whole process group (xvfb-run, Xvfb and tqsl), not only the wrapper.
+    const p = spawn(cmd, args, { env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+    const timer = setTimeout(() => {
+      try { process.kill(-p.pid!, 'SIGKILL'); } catch { /* already gone */ }
+    }, timeoutMs);
     let stdout = '';
     let stderr = '';
     p.stdout.on('data', (d) => (stdout += d));
     p.stderr.on('data', (d) => (stderr += d));
-    p.on('error', reject);
-    p.on('close', (code) => resolve({ code: code ?? -1, stdout, stderr }));
+    p.on('error', (e) => { clearTimeout(timer); reject(new Error(`${cmd}: ${e.message}`)); });
+    p.on('close', (code) => { clearTimeout(timer); resolve({ code: code ?? -1, stdout, stderr }); });
     if (input !== undefined) p.stdin.end(input);
     else p.stdin.end();
   });
@@ -177,9 +181,9 @@ export async function createCertRequest(cfg: Config, req: CertRequest, out: stri
   }));
 }
 
-export async function exportBackup(cfg: Config, out: string, p12Password: string): Promise<RunResult> {
+export async function exportBackup(cfg: Config, out: string, p12Password: string, call?: string): Promise<RunResult> {
   if (!cfg.tqsl.keyPassword) throw new Error('TQSL_KEY_PASSWORD is not set');
-  return run(cfg.tqsl.helper, ['export', out], tqslEnv(cfg, {
+  return run(cfg.tqsl.helper, call ? ['export', out, call] : ['export', out], tqslEnv(cfg, {
     TQSL_KEY_PASSWORD: cfg.tqsl.keyPassword, P12_PASSWORD: p12Password,
   }));
 }

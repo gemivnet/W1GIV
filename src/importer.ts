@@ -14,7 +14,7 @@ export interface ImportSummary {
   byStation: Record<string, number>;
 }
 
-export function importAdifText(log: Log, text: string, source: string): ImportSummary {
+export function importAdifText(log: Log, text: string | Buffer, source: string): ImportSummary {
   const { records } = parseAdif(text);
   const sum: ImportSummary = { file: source, records: records.length, added: 0, merged: 0, skipped: 0, byStation: {} };
   log.db.exec('BEGIN');
@@ -35,5 +35,5 @@ export function importAdifText(log: Log, text: string, source: string): ImportSu
 }
 
 export function importAdifFile(log: Log, path: string): ImportSummary {
-  return importAdifText(log, readFileSync(path, 'latin1'), `import:${basename(path)}`);
+  return importAdifText(log, readFileSync(path), `import:${basename(path)}`);
 }

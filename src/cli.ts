@@ -6,7 +6,7 @@ import { loadConfig } from './config.js';
 import { Log } from './db.js';
 import { importAdifFile } from './importer.js';
 import { pull, upload } from './sync.js';
-import { createApp, schedule, runSync, statusReport, watchInbox } from './server.js';
+import { createApp, schedule, runSync, statusReport, watchInbox, withLock } from './server.js';
 import { processInbox } from './inbox.js';
 import { writeAdif, type AdifRecord } from './adif.js';
 import { createCertRequest, importCertificate, listCertificates, exportBackup, writeStationData } from './lotw/tqsl.js';
@@ -19,6 +19,8 @@ const program = new Command('w1giv').description('Ham station manager backend: l
 program.command('serve').description('run the API and the nightly LoTW sync').action(() => {
   const log = open();
   writeStationData(cfg);
+  const changed = log.reassign();
+  if (changed) console.log(`stations.yaml applied: ${changed} QSOs changed station or upload state`);
   createApp(cfg, log).listen(cfg.port, cfg.host, () => {
     console.log(`w1giv listening on ${cfg.host}:${cfg.port}, nightly sync at ${cfg.syncAt} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`);
   });
@@ -40,13 +42,19 @@ program.command('sync').description('pull from LoTW, upload what it is missing, 
   });
 
 program.command('pull').description('download new QSOs and QSLs from LoTW').action(async () => {
-  console.log(JSON.stringify(await pull(cfg, open()), null, 2));
+  const log = open();
+  console.log(JSON.stringify(await withLock(log, 'sync', () => pull(cfg, log)), null, 2));
 });
+
+program.command('requeue').description('put QSOs TQSL called uploaded, but LoTW never showed, back in the queue')
+  .option('--hours <n>', 'only those uploaded more than this long ago', '48')
+  .action((o: { hours: string }) => console.log(`${open().requeueStuck(Number(o.hours))} QSOs queued again`));
 
 program.command('upload').description('sign and upload QSOs LoTW does not have yet')
   .option('--dry-run', 'only count them')
   .action(async (o: { dryRun?: boolean }) => {
-    const r = await upload(cfg, open(), { dryRun: o.dryRun });
+    const log = open();
+    const r = await withLock(log, 'sync', () => upload(cfg, log, { dryRun: o.dryRun }));
     console.log(JSON.stringify(r, null, 2));
     process.exitCode = r.every((u) => u.ok) ? 0 : 1;
   });
@@ -71,7 +79,7 @@ program.command('qsos').description('list QSOs, newest first')
 
 program.command('export').description('write QSOs as ADIF to stdout').option('-s, --station <id>')
   .action((o: { station?: string }) => {
-    process.stdout.write(writeAdif(open().qsos({ station: o.station }).reverse().map((r) => JSON.parse(r.fields) as AdifRecord)));
+    process.stdout.write(writeAdif(open().qsos({ station: o.station }).reverse().map((r) => Log.fullFields(r))));
   });
 
 program.command('stations').description('show station profiles and write TQSL station locations').action(() => {
@@ -83,7 +91,7 @@ program.command('stations').description('show station profiles and write TQSL st
 });
 
 program.command('reassign').description('re-run station assignment after editing stations.yaml').action(() => {
-  console.log(`${open().reassign()} QSOs moved`);
+  console.log(`${open().reassign()} QSOs changed station or upload state`);
 });
 
 const cert = program.command('cert').description('LoTW callsign certificate');

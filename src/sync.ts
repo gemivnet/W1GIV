@@ -1,7 +1,7 @@
 // The nightly job: pull from LoTW, fold it into the local log, upload what LoTW is missing, pull again.
 
 import type { Config } from './config.js';
-import type { Log } from './db.js';
+import { Log } from './db.js';
 import { fetchReport, lotwKey, type ReportResult } from './lotw/report.js';
 import { signAndUpload, listCertificates } from './lotw/tqsl.js';
 import type { AdifRecord } from './adif.js';
@@ -77,18 +77,33 @@ export async function upload(cfg: Config, log: Log, opts: { dryRun?: boolean } =
       out.push({ station: st.id, count: rows.length, ok: true, sent: false, meaning: 'dry run' });
       continue;
     }
-    if (!certs.some((c) => c.call === st.callsign && c.status === 'active')) {
+    const cert = certs.find((c) => c.call === st.callsign && c.status === 'active');
+    if (!cert) {
       log.event('upload', true, `${st.id}: ${rows.length} QSOs waiting for an active ${st.callsign} certificate`);
       out.push({ station: st.id, count: rows.length, ok: true, sent: false, meaning: 'waiting for certificate' });
       continue;
     }
-    const res = await signAndUpload(cfg, st, rows.map((r) => JSON.parse(r.fields) as AdifRecord));
+    // TQSL (-a compliant) silently skips QSOs outside the certificate's QSO dates; keep those queued instead.
+    const covered = rows.filter((r) => inRange(r.ts, validDate(cert.qsoFrom), validDate(cert.qsoTo)));
+    if (covered.length < rows.length) {
+      log.event('upload', false, `${st.id}: ${rows.length - covered.length} QSOs fall outside the certificate's QSO dates (${cert.qsoFrom} to ${cert.qsoTo || 'open'}) and stay queued`);
+    }
+    if (covered.length === 0) {
+      out.push({ station: st.id, count: rows.length, ok: false, sent: false, meaning: 'outside certificate dates' });
+      continue;
+    }
+    rows.splice(0, rows.length, ...covered);
+    const res = await signAndUpload(cfg, st, rows.map((r) => Log.fullFields(r)));
     const now = new Date().toISOString();
     if (res.ok) for (const r of rows) log.setLotw(r.id, { status: 'uploaded', uploadedAt: now });
     log.event('upload', res.ok, `${st.id}: ${rows.length} QSOs, TQSL ${res.meaning}`, { code: res.code, output: res.output.slice(-4000) });
-    out.push({ station: st.id, count: rows.length, ok: res.ok, sent: res.ok && res.code === 0, meaning: res.meaning });
+    out.push({ station: st.id, count: rows.length, ok: res.ok, sent: res.code === 0 || res.code === 9, meaning: res.meaning });
   }
   return out;
+}
+
+function validDate(d?: string): string | undefined {
+  return d && /^\d{4}-\d{2}-\d{2}$/.test(d) && !d.startsWith('0000') ? d : undefined;
 }
 
 function inRange(ts: string, from?: string, to?: string): boolean {
