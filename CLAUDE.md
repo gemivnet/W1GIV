@@ -24,8 +24,11 @@ call-free identifiers you know from memory>'` must be empty. The project name an
 | `native/tqsl-crq.cpp` | tqsllib helper: `request` (.tq5), `list`, `export` (.p12), `import` (.tq6/.p12) |
 | `src/sync.ts` | pull, upload, confirm pull, stuck-upload check |
 | `src/inbox.ts` | installs `.tq6`/`.p12` dropped in `W1GIV_INBOX`, writes a `.p12` backup |
-| `src/server.ts` | HTTP API, nightly scheduler, inbox watcher, push heartbeat |
-| `scripts/screenshots.ts` | README screenshots from fixtures; CI commits them on push to main |
+| `src/server.ts` | HTTP API, serves `web/dist` at `/` (index.html for unknown paths), nightly scheduler, inbox watcher, push heartbeat |
+| `src/extras.ts` | awards (DXCC/WAS from `fields.DXCC`/`STATE`), WA7BNM contest RSS (6 h cache), static file serving |
+| `web/src` | React web app. `main.tsx` routes, `app.tsx` shared status/stations, `api.ts` typed client, `screens/` one file per canvas screen, `sample/` invented data for screens without a backend yet |
+| `scripts/screenshots.ts` | README CLI captures from fixtures |
+| `scripts/web-screenshots.ts` | every web screen as PNG from a seeded invented log at a frozen date (`W1GIV_FAKE_NOW`, `W1GIV_CONTESTS_FILE`, fake `TQSL_CRQ_BIN`); CI commits both on push to main |
 
 ## Facts the code relies on
 
@@ -49,6 +52,16 @@ call-free identifiers you know from memory>'` must be empty. The project name an
   still exit 9). `w1giv requeue` puts uploaded-but-never-seen QSOs back in the queue.
 - Sync, pull and upload hold a lock row in `state` (`lock.sync`, stale after 2 h), shared by CLI and server.
 - Known limit: TQSL only takes the key passphrase as `-p`, so it is visible in the process list inside the host.
+
+## Web app rules
+
+- The UI follows the owner's design canvas screen for screen (layout, sizes, colours, copy). Shared classes live in
+  `web/src/styles.css`; per-screen styles stay inline in that screen.
+- Real data wherever the backend has it. A screen or panel without a backend shows example data from
+  `web/src/sample/` and the `<Sample />` chip, never invented numbers passed off as real. When a backend lands,
+  replace the sample import and drop the chip.
+- Sample and demo data are invented, like the fixtures: no real grid, address or name.
+- No em dashes and no exclamation marks in UI copy.
 
 ## Work
 

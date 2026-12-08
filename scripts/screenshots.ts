@@ -1,7 +1,7 @@
 // Regenerates docs/screenshots/*.svg from invented sample data, so the README always shows what the code
 // prints today. CI runs this on every push to main and commits the result when it changed.
 //
-// Today the backend's face is its CLI, so these are terminal captures. When a UI lands, add its pages here.
+// These are the CLI's terminal captures; scripts/web-screenshots.ts renders the web app's screens.
 
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { parseStations } from '../src/config.ts';

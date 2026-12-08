@@ -11,9 +11,12 @@
 //
 // No login: it binds to the LAN/docker bridge only.
 
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { awards, contests, serveStatic } from './extras.js';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Config } from './config.js';
-import { Log, type QsoRow } from './db.js';
+import { Log, type QsoFilter, type QsoRow } from './db.js';
 import { writeAdif, type AdifRecord } from './adif.js';
 import { importAdifText } from './importer.js';
 import { parseAdif } from './adif.js';
@@ -149,6 +152,9 @@ async function readBody(req: IncomingMessage, max = 20 * 1024 * 1024): Promise<s
   return Buffer.concat(chunks).toString('utf8');
 }
 
+/** The built web app (web/dist), next to dist/ in the image and next to src/ in a checkout. */
+const WEB_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', 'web', 'dist');
+
 export function createApp(cfg: Config, log: Log) {
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://local');
@@ -157,15 +163,26 @@ export function createApp(cfg: Config, log: Log) {
       if (req.method === 'GET' && p === '/healthz') return send(res, 200, { ok: true });
       if (req.method === 'GET' && p === '/api/status') return send(res, 200, await statusReport(cfg, log));
       if (req.method === 'GET' && p === '/api/stations') return send(res, 200, cfg.stations);
+      if (req.method === 'GET' && p === '/api/facets') return send(res, 200, log.facets());
+      if (req.method === 'GET' && p === '/api/awards') return send(res, 200, awards(log, url.searchParams.get('station') || undefined));
+      if (req.method === 'GET' && p === '/api/contests') return send(res, 200, await contests());
       if (req.method === 'GET' && (p === '/api/qsos' || p === '/api/qsos.adi')) {
         const q = url.searchParams;
+        const get = (k: string) => q.get(k) || undefined;
+        const filter: QsoFilter = {
+          station: get('station'), since: get('since'), until: get('until'), call: get('call'), lotwStatus: get('lotw'),
+          q: get('q'), band: get('band'), mode: get('mode'),
+          confirmed: q.get('confirmed') === null ? undefined : q.get('confirmed') === 'true' || q.get('confirmed') === '1',
+          sort: q.get('sort') === 'qsl' ? 'qsl' : 'time',
+          notStations: q.get('archive') === 'false' ? cfg.stations.filter((s) => s.archive).map((s) => s.id) : undefined,
+        };
         const rows = log.qsos({
-          station: q.get('station') ?? undefined, since: q.get('since') ?? undefined, until: q.get('until') ?? undefined,
-          call: q.get('call') ?? undefined, lotwStatus: q.get('lotw') ?? undefined,
+          ...filter,
           limit: q.get('limit') ? Number(q.get('limit')) : p.endsWith('.adi') ? undefined : 500,
           offset: q.get('offset') ? Number(q.get('offset')) : undefined,
         });
         if (p.endsWith('.adi')) return send(res, 200, writeAdif(rows.map((r) => Log.fullFields(r))), 'text/plain');
+        res.setHeader('X-Total-Count', String(log.countQsos(filter)));
         return send(res, 200, rows.map(qsoJson));
       }
       const one = p.match(/^\/api\/qsos\/(\d+)$/);
@@ -191,6 +208,7 @@ export function createApp(cfg: Config, log: Log) {
         const r = await runSync(cfg, log, { upload: url.searchParams.get('upload') !== 'false' });
         return send(res, 200, r);
       }
+      if (req.method === 'GET' && !p.startsWith('/api/') && serveStatic(WEB_ROOT, p, res)) return;
       return send(res, 404, { error: 'not found' });
     } catch (e) {
       return send(res, 500, { error: (e as Error).message });

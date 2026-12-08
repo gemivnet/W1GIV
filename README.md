@@ -1,17 +1,43 @@
-# w1giv
+# W1GIV
 
-A self-hosted backend for running a ham radio station: one log for every QSO you have ever made, split by the
-station location you made it from, kept in step with ARRL's **Logbook of The World** in both directions, and
-served over a small HTTP API for whatever front end you put on top.
+A self-hosted, catch-all station manager for a ham radio station: operating, logging, QSLs, awards, rigs,
+memories, antennas, station profiles, spots, satellites and nets, in one web app. Under it sits one log for every
+QSO you have ever made, split by the station location you made it from, kept in step with ARRL's
+**Logbook of The World** in both directions and served over a small HTTP API.
 
-It is the first piece of a catch-all station manager (rigs, logging, QSLs, awards, spots). Today it does the
-log and LoTW.
+![Operate](docs/screenshots/web/operate.png)
+
+| | |
+|---|---|
+| ![Logbook](docs/screenshots/web/logbook.png) | ![Awards](docs/screenshots/web/awards.png) |
+| ![QSO detail](docs/screenshots/web/qso.png) | ![Station profiles](docs/screenshots/web/stations.png) |
+| ![Contest](docs/screenshots/web/contest.png) | ![QSL cards](docs/screenshots/web/qsl.png) |
+
+More: [digital](docs/screenshots/web/digital.png), [rigs](docs/screenshots/web/rigs.png),
+[memories](docs/screenshots/web/memories.png), [scanner](docs/screenshots/web/scanner.png),
+[antenna lab](docs/screenshots/web/antenna-lab.png), [spots](docs/screenshots/web/spots.png),
+[satellites](docs/screenshots/web/satellites.png), [nets](docs/screenshots/web/nets.png), and on a phone:
+[operate](docs/screenshots/web/operate-phone.png), [logbook](docs/screenshots/web/logbook-phone.png).
+
+*Screenshots are rendered from invented demo data by `yarn screenshots` and refreshed by CI on every push.*
+
+## The web app
+
+`w1giv serve` serves it at `/`. Live today, on real data: **Operate** (log a contact, recent QSOs, worked-before),
+**Logbook** (search, filters, ADIF import and export, LoTW pull), **QSO detail**, **QSL cards** (LoTW
+confirmations), **Awards** (DXCC and WAS from the log), **Contest** (the
+[WA7BNM contest calendar](https://www.contestcalendar.com/)) and **Station profiles** (with LoTW certificate
+state). Screens whose backend does not exist yet (rig control, digital modes, scanner, spots, satellites, nets,
+antenna lab, memories, contest logging, paper QSLs) show example data marked **Sample data**, so the whole app
+can be used and judged while those pieces are built.
+
+Web code: `web/src` (React, bundled by esbuild with `yarn build:web`; `yarn dev:web` rebuilds on change).
+
+## The backend
 
 ![w1giv status](docs/screenshots/status.svg)
 
 ![w1giv qsos](docs/screenshots/qsos.svg)
-
-*Screenshots are generated from sample data by `yarn screenshots` and refreshed by CI on every push.*
 
 ## What it does
 
@@ -48,7 +74,7 @@ docker exec w1giv w1giv import /data/old-log.adi
 docker exec w1giv w1giv status
 ```
 
-The API has no login: publish it on localhost or a private network only.
+The web app and API have no login: publish them on localhost or a private network only.
 
 | Variable | |
 |---|---|
@@ -77,7 +103,10 @@ back into the inbox folder.
 | `GET /healthz` | liveness |
 | `GET /api/status` | per-station counts, certificate state, watermarks, last sync, recent events |
 | `GET /api/stations` | station profiles |
-| `GET /api/qsos` | QSOs as JSON, newest first: `?station= &since= &until= &call= &lotw= &limit= &offset=` |
+| `GET /api/qsos` | QSOs as JSON, newest first: `?station= &since= &until= &call= &lotw= &q= &band= &mode= &confirmed= &archive=false &sort=qsl &limit= &offset=`; total in `X-Total-Count` |
+| `GET /api/facets` | bands and modes in the log |
+| `GET /api/awards` | DXCC and WAS progress (`?station=`), from QSOs whose DXCC entity is known |
+| `GET /api/contests` | the WA7BNM contest calendar, next 8 days, cached 6 h |
 | `GET /api/qsos.adi` | the same, as ADIF |
 | `GET /api/qsos/:id` | one QSO with every ADIF field |
 | `POST /api/qsos` | log QSOs: JSON (an object or array of ADIF fields) or an ADIF body. Refused whole (422) if any QSO would land on an archive or on no station |

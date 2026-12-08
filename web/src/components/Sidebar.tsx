@@ -1,0 +1,63 @@
+// Left navigation from the canvas's Sidebar component, with live log counts and sync state.
+import { Link, useRouter } from '../router';
+import { Icon, type IconName } from './Icon';
+import { ago, n } from '../format';
+import type { Status } from '../api';
+
+export interface NavItem { key: IconName; label: string; to: string }
+export const NAV: { label: string; items: NavItem[] }[] = [
+  { label: 'OPERATE', items: [{ key: 'operate', label: 'Operate', to: '/' }, { key: 'digital', label: 'Digital', to: '/digital' }, { key: 'contest', label: 'Contest', to: '/contest' }] },
+  { label: 'LOG', items: [{ key: 'logbook', label: 'Logbook', to: '/logbook' }, { key: 'qsl', label: 'QSL Cards', to: '/qsl' }, { key: 'awards', label: 'Awards', to: '/awards' }] },
+  { label: 'STATION', items: [{ key: 'rigs', label: 'Rigs', to: '/rigs' }, { key: 'memories', label: 'Memories', to: '/memories' }, { key: 'scanner', label: 'Scanner', to: '/scanner' }, { key: 'lab', label: 'Antenna Lab', to: '/antenna-lab' }, { key: 'stations', label: 'Station Profiles', to: '/stations' }] },
+  { label: 'ACTIVITY', items: [{ key: 'spots', label: 'Spots & Propagation', to: '/spots' }, { key: 'sats', label: 'Satellites', to: '/satellites' }, { key: 'nets', label: 'Nets & Skeds', to: '/nets' }] },
+];
+
+export function activeKey(path: string): IconName {
+  const p = path.split('?')[0]!;
+  if (p.startsWith('/qso/')) return 'logbook';
+  for (const g of NAV) for (const it of g.items) if (it.to !== '/' && p.startsWith(it.to)) return it.key;
+  return 'operate';
+}
+
+export function Sidebar({ status, open, onNavigate }: { status?: Status; open: boolean; onNavigate: () => void }) {
+  const { path } = useRouter();
+  const active = activeKey(path);
+  const total = status?.stations.reduce((a, s) => a + s.total, 0);
+  const certs = status && Array.isArray(status.certificates) ? status.certificates : [];
+  const cert = certs.find((c) => c.status === 'active') ?? certs[0];
+  const sync = status?.lastSync;
+  return (
+    <nav aria-label="Main" className={open ? 'side open' : 'side'}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '0 8px' }}>
+        <div style={{ width: 32, height: 32, borderRadius: 9, background: 'var(--ink)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12, letterSpacing: '-0.02em' }}>W1</div>
+        <div><div style={{ fontWeight: 700, fontSize: 15, letterSpacing: '-0.01em' }}>W1GIV</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>Station console</div></div>
+      </div>
+      {NAV.map((g) => (
+        <div key={g.label} style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)', padding: '0 10px 4px', letterSpacing: '0.02em' }}>{g.label}</div>
+          {g.items.map((it) => {
+            const on = it.key === active;
+            const badge = it.key === 'logbook' && total !== undefined ? n(total) : '';
+            return (
+              <Link key={it.key} to={it.to} className="nav" aria-current={on ? 'page' : undefined} onClick={onNavigate}>
+                <Icon name={it.key} color={on ? 'var(--link)' : 'var(--muted)'} />
+                <span style={{ flex: 1 }}>{it.label}</span>
+                <span style={{ fontSize: 11, color: 'var(--muted)' }}>{badge}</span>
+              </Link>
+            );
+          })}
+        </div>
+      ))}
+      <div style={{ flex: 1 }} />
+      <div style={{ background: '#fff', border: '1px solid var(--line)', borderRadius: 10, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+          <span style={{ width: 7, height: 7, borderRadius: '50%', background: status ? 'var(--green)' : '#C7C7CC' }} />
+          <span style={{ fontWeight: 600 }}>w1giv server</span>
+          <span style={{ color: 'var(--muted)', marginLeft: 'auto' }}>{status ? 'online' : 'connecting'}</span>
+        </div>
+        <div style={{ color: 'var(--muted)' }}>LoTW {sync ? `${sync.ok ? 'synced' : 'sync failed'} ${ago(sync.finished)}` : 'not synced yet'}</div>
+        <div style={{ color: 'var(--muted)' }}>{cert ? `Certificate ${cert.call}: ${cert.status.replace('-', ' ')}` : 'No LoTW certificate'}</div>
+      </div>
+    </nav>
+  );
+}

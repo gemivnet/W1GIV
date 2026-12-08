@@ -1,0 +1,129 @@
+// Renders every web app screen into docs/screenshots/web/*.png from invented demo data (no real log, no
+// network), at a frozen date so the images only change when the UI does. CI runs it on every push to main.
+//
+//   yarn build:web && tsx scripts/web-screenshots.ts
+
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { AddressInfo } from 'node:net';
+
+const NOW = '2025-06-14T18:30:00Z';
+const tmp = mkdtempSync(join(tmpdir(), 'w1giv-shots-'));
+
+// A stand-in for tqsl-crq that reports one active certificate.
+const helper = join(tmp, 'tqsl-crq');
+writeFileSync(helper, '#!/bin/sh\nprintf "N0CALL\\tdxcc=291\\tstatus=active\\tserial=1001\\tqso_from=2015-01-01\\tqso_to=\\texpires=2028-06-30\\n"\n');
+chmodSync(helper, 0o755);
+
+// Contest calendar around the demo date.
+const rss = [
+  ['Demo QSO Party', '1800Z, Jun 14 to 0400Z, Jun 15'], ['Example Sprint', '0000Z-0400Z, Jun 15'],
+  ['Sample VHF Contest', '1800Z, Jun 14 to 0300Z, Jun 16'], ['Mock CW Weekly', '1300Z-1400Z, Jun 17'],
+  ['Placeholder RTTY Cup', '1200Z, Jun 20 to 1200Z, Jun 21'], ['Invented Field Day', '1800Z, Jun 28 to 2059Z, Jun 29'],
+].map(([t, w], i) => `<item><title>${t}</title><link>https://example.org/contest/${i}</link><description>${w}</description></item>`).join('');
+writeFileSync(join(tmp, 'contests.rss'), `<rss><channel>${rss}</channel></rss>`);
+
+Object.assign(process.env, {
+  W1GIV_DATA: tmp, W1GIV_STATIONS: new URL('../test/fixtures/stations.yaml', import.meta.url).pathname,
+  TQSLDIR: join(tmp, 'tqsl'), TQSL_CRQ_BIN: helper, W1GIV_CONTESTS_FILE: join(tmp, 'contests.rss'), W1GIV_FAKE_NOW: NOW,
+});
+
+const { loadConfig } = await import('../src/config.ts');
+const { Log } = await import('../src/db.ts');
+const { writeAdif } = await import('../src/adif.ts');
+const { importAdifText } = await import('../src/importer.ts');
+const { applyLotwRecord } = await import('../src/sync.ts');
+const { createApp } = await import('../src/server.ts');
+
+const cfg = loadConfig();
+const log = new Log(cfg.dbPath, cfg.stations);
+
+// Deterministic demo log: invented calls, real DXCC entity numbers so the awards screen has something to count.
+let seed = 7;
+const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+const pick = <T,>(a: T[]) => a[Math.floor(rnd() * a.length)]!;
+const ENT: [string, string, string][] = [
+  ['K', '291', 'UNITED STATES OF AMERICA'], ['W', '291', 'UNITED STATES OF AMERICA'], ['N', '291', 'UNITED STATES OF AMERICA'],
+  ['VE3', '1', 'CANADA'], ['VE7', '1', 'CANADA'], ['G', '223', 'ENGLAND'], ['DL', '230', 'FEDERAL REPUBLIC OF GERMANY'],
+  ['F', '227', 'FRANCE'], ['EA', '281', 'SPAIN'], ['I', '248', 'ITALY'], ['JA', '339', 'JAPAN'], ['VK', '150', 'AUSTRALIA'],
+  ['PY', '108', 'BRAZIL'], ['LU', '100', 'ARGENTINA'], ['XE', '50', 'MEXICO'], ['CO', '70', 'CUBA'], ['OH', '224', 'FINLAND'],
+  ['SM', '284', 'SWEDEN'], ['LA', '266', 'NORWAY'], ['PA', '263', 'NETHERLANDS'], ['ON', '209', 'BELGIUM'], ['OK', '503', 'CZECH REPUBLIC'],
+  ['SP', '269', 'POLAND'], ['HA', '239', 'HUNGARY'], ['YO', '275', 'ROMANIA'], ['ZS', '462', 'SOUTH AFRICA'], ['EA8', '29', 'CANARY ISLANDS'],
+  ['KP4', '202', 'PUERTO RICO'], ['KH6', '110', 'HAWAII'], ['ZL', '170', 'NEW ZEALAND'],
+];
+const STATES = ['CA', 'TX', 'FL', 'NY', 'OH', 'MI', 'WA', 'CO', 'GA', 'NC', 'VA', 'PA', 'MN', 'WI', 'AZ', 'TN', 'MA', 'MO', 'OR', 'IN', 'KY', 'AL', 'SC', 'LA', 'UT', 'NM', 'ME', 'NH', 'VT', 'IA', 'KS', 'NE'];
+const BANDS: [string, number][] = [['40M', 7.074], ['20M', 14.074], ['17M', 18.1], ['15M', 21.074], ['10M', 28.074], ['80M', 3.573], ['2M', 146.52]];
+const MODES: (readonly [string, string])[] = [['FT8', ''], ['FT8', ''], ['SSB', 'USB'], ['CW', ''], ['FT4', '']];
+const L = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+function demo(station: 'home' | 'oldqth', count: number, from: number, to: number) {
+  const grid = station === 'home' ? 'EN52wa' : 'FN42aa';
+  const recs: Record<string, string>[] = [];
+  for (let i = 0; i < count; i++) {
+    const t = new Date(from + rnd() * (to - from));
+    const [band, f] = pick(BANDS);
+    // VHF FM stays local: 2 m contacts are US stations only.
+    const [pfx, dxcc, country] = band === '2M' ? pick(ENT.slice(0, 3)) : pick(ENT);
+    const call = `${pfx}${pfx.match(/\d$/) ? '' : Math.floor(rnd() * 10)}${pick([...L])}${pick([...L])}${pick([...L])}`;
+    const [mode, submode] = band === '2M' ? (['FM', ''] as const) : pick([...MODES]);
+    const digital = mode.startsWith('FT');
+    const rst = () => (digital ? `${rnd() < 0.5 ? '-' : '+'}${String(Math.floor(rnd() * 20)).padStart(2, '0')}` : mode === 'CW' ? '599' : '59');
+    recs.push({
+      CALL: call, QSO_DATE: t.toISOString().slice(0, 10).replace(/-/g, ''), TIME_ON: t.toISOString().slice(11, 19).replace(/:/g, ''),
+      BAND: band, MODE: mode, ...(submode ? { SUBMODE: submode } : {}), FREQ: (f + rnd() * 0.002).toFixed(6),
+      RST_SENT: rst(), RST_RCVD: rst(), MY_GRIDSQUARE: grid, STATION_CALLSIGN: 'N0CALL', DXCC: dxcc, COUNTRY: country,
+      ...(dxcc === '291' ? { STATE: pick(STATES) } : {}), ...(station === 'home' ? { TX_PWR: digital ? '35' : '100' } : {}),
+    });
+  }
+  importAdifText(log, writeAdif(recs), `import:demo-${station}.adi`);
+  // LoTW has most of them; about half are confirmed.
+  for (const r of recs) {
+    if (station === 'home' && Date.parse(`${r.QSO_DATE!.slice(0, 4)}-${r.QSO_DATE!.slice(4, 6)}-${r.QSO_DATE!.slice(6, 8)}`) > Date.parse('2025-06-01')) continue;
+    const qsl = rnd() < 0.55;
+    applyLotwRecord(log, {
+      ...r, APP_LOTW_OWNCALL: 'N0CALL', MY_GRIDSQUARE: grid.toUpperCase(), APP_LOTW_MODEGROUP: r.MODE === 'SSB' ? 'PHONE' : r.MODE === 'CW' ? 'CW' : 'DATA',
+      QSL_RCVD: qsl ? 'Y' : 'N', ...(qsl ? { QSLRDATE: r.QSO_DATE! } : {}),
+    });
+  }
+}
+demo('oldqth', 260, Date.parse('2019-03-01'), Date.parse('2023-11-30'));
+demo('home', 240, Date.parse('2024-02-01'), Date.parse('2025-06-14T18:00:00Z'));
+log.setState('sync.last', JSON.stringify({ started: '2025-06-14T08:30:00Z', finished: '2025-06-14T08:31:12Z', ok: true }));
+log.setState('lotw.qsos.since', '2025-06-14 08:30:40');
+log.setState('lotw.qsls.since', '2025-06-14 08:30:55');
+
+const server = createApp(cfg, log).listen(0, '127.0.0.1');
+await new Promise((r) => server.once('listening', r));
+const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+const { chromium } = await import('playwright');
+const browser = await chromium.launch();
+const out = new URL('../docs/screenshots/web/', import.meta.url).pathname;
+mkdirSync(out, { recursive: true });
+const firstQso = (log.qsos({ station: 'home', limit: 1 })[0])!.id;
+const PAGES: [string, string][] = [
+  ['operate', '/'], ['digital', '/digital'], ['contest', '/contest'], ['logbook', '/logbook'], ['qso', `/qso/${firstQso}`],
+  ['qsl', '/qsl'], ['awards', '/awards'], ['rigs', '/rigs'], ['memories', '/memories'], ['scanner', '/scanner'],
+  ['antenna-lab', '/antenna-lab'], ['stations', '/stations'], ['spots', '/spots'], ['satellites', '/satellites'], ['nets', '/nets'],
+];
+const errors: string[] = [];
+for (const [name, path] of PAGES) {
+  for (const [suffix, width, height] of [['', 1440, 960], ['-phone', 390, 844]] as const) {
+    if (suffix && !['operate', 'logbook', 'stations'].includes(name)) continue;
+    const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+    await page.clock.setFixedTime(new Date(NOW));
+    // Fonts come from Google; block them so the system fallback renders the same on every run.
+    await page.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
+    page.on('pageerror', (e) => errors.push(`${path}: ${e.message}`));
+    await page.goto(base + path, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: join(out, `${name}${suffix}.png`) });
+    await page.close();
+  }
+}
+await browser.close();
+server.close();
+rmSync(tmp, { recursive: true, force: true });
+if (errors.length) { console.error(errors.join('\n')); process.exit(1); }
+console.log(`wrote ${out}`);

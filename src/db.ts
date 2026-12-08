@@ -16,6 +16,35 @@ import { assignStation, stationDefaults, UNASSIGNED } from './stations.js';
 
 export type LotwStatus = 'new' | 'uploaded' | 'in_lotw' | 'not_for_upload';
 
+export interface QsoFilter {
+  station?: string; since?: string; until?: string; lotwStatus?: string; call?: string; notStations?: string[];
+  /** Free text: matches the call, or the grid, name, QTH, comment or notes fields. */
+  q?: string; band?: string; mode?: string; confirmed?: boolean; sort?: 'time' | 'qsl';
+  limit?: number; offset?: number;
+}
+
+function qsoWhere(f: QsoFilter): { where: string[]; args: (string | number)[] } {
+  const where: string[] = [];
+  const args: (string | number)[] = [];
+  if (f.station) { where.push('station = ?'); args.push(f.station); }
+  if (f.notStations?.length) { where.push(`station NOT IN (${f.notStations.map(() => '?').join(',')})`); args.push(...f.notStations); }
+  if (f.since) { where.push('ts >= ?'); args.push(f.since); }
+  if (f.until) { where.push('ts <= ?'); args.push(f.until); }
+  if (f.lotwStatus) { where.push('lotw_status = ?'); args.push(f.lotwStatus); }
+  if (f.call) { where.push('call = ?'); args.push(f.call.toUpperCase()); }
+  if (f.band) { where.push('band = ?'); args.push(f.band.toUpperCase()); }
+  if (f.mode) { where.push('(mode = ? OR submode = ?)'); args.push(f.mode.toUpperCase(), f.mode.toUpperCase()); }
+  if (f.confirmed !== undefined) { where.push('lotw_qsl = ?'); args.push(f.confirmed ? 1 : 0); }
+  if (f.q && f.q.trim()) {
+    const like = `%${f.q.trim().replace(/[%_\\]/g, (c) => '\\' + c)}%`;
+    const fields = ['GRIDSQUARE', 'NAME', 'QTH', 'COMMENT', 'NOTES', 'COUNTRY', 'STATE']
+      .map((k) => `json_extract(fields, '$.${k}') LIKE ? ESCAPE '\\'`);
+    where.push(`(call LIKE ? ESCAPE '\\' OR ${fields.join(' OR ')})`);
+    for (let i = 0; i <= fields.length; i++) args.push(like);
+  }
+  return { where, args };
+}
+
 export interface QsoRow {
   id: number;
   station: string;
@@ -123,9 +152,11 @@ export class Log {
       const merged = JSON.parse(existing.fields) as AdifRecord;
       for (const [k, v] of Object.entries(rec)) if (!merged[k]) merged[k] = v;
       const status = opts.lotwStatus === 'in_lotw' ? 'in_lotw' : existing.lotw_status;
+      // Defaults only fill what no source said, so they shrink as sources fill in fields.
+      const defaults = defaultsFor(merged, this.station(existing.station));
       this.db
-        .prepare('UPDATE qsos SET fields = ?, lotw_status = ?, freq = COALESCE(freq, ?), updated_at = ? WHERE id = ?')
-        .run(JSON.stringify(sortKeys(merged)), status, rec.FREQ ?? null, now, existing.id);
+        .prepare('UPDATE qsos SET fields = ?, defaults = ?, lotw_status = ?, freq = COALESCE(freq, ?), updated_at = ? WHERE id = ?')
+        .run(JSON.stringify(sortKeys(merged)), JSON.stringify(defaults), status, rec.FREQ ?? null, now, existing.id);
       return { id: existing.id, created: false, station: existing.station };
     }
     const st = this.station(stationId);
@@ -166,18 +197,24 @@ export class Log {
     return { ...(JSON.parse(r.defaults || '{}') as AdifRecord), ...(JSON.parse(r.fields) as AdifRecord) };
   }
 
-  qsos(filter: { station?: string; since?: string; until?: string; lotwStatus?: string; call?: string; limit?: number; offset?: number } = {}): QsoRow[] {
-    const where: string[] = [];
-    const args: (string | number)[] = [];
-    if (filter.station) { where.push('station = ?'); args.push(filter.station); }
-    if (filter.since) { where.push('ts >= ?'); args.push(filter.since); }
-    if (filter.until) { where.push('ts <= ?'); args.push(filter.until); }
-    if (filter.lotwStatus) { where.push('lotw_status = ?'); args.push(filter.lotwStatus); }
-    if (filter.call) { where.push('call = ?'); args.push(filter.call.toUpperCase()); }
-    const sql = `SELECT * FROM qsos ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY ts DESC
+  qsos(filter: QsoFilter = {}): QsoRow[] {
+    const { where, args } = qsoWhere(filter);
+    const order = filter.sort === 'qsl' ? 'lotw_qsl_date DESC, ts DESC' : 'ts DESC';
+    const sql = `SELECT * FROM qsos ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY ${order}
       LIMIT ? OFFSET ?`;
     args.push(filter.limit ?? -1, filter.offset ?? 0);
     return this.db.prepare(sql).all(...args) as unknown as QsoRow[];
+  }
+
+  countQsos(filter: QsoFilter = {}): number {
+    const { where, args } = qsoWhere(filter);
+    return (this.db.prepare(`SELECT COUNT(*) n FROM qsos ${where.length ? 'WHERE ' + where.join(' AND ') : ''}`).get(...args) as { n: number }).n;
+  }
+
+  /** Bands and modes in the log, for filter menus. */
+  facets(): { bands: string[]; modes: string[] } {
+    const col = (c: string) => (this.db.prepare(`SELECT DISTINCT ${c} v FROM qsos WHERE ${c} != '' ORDER BY ${c}`).all() as { v: string }[]).map((r) => r.v);
+    return { bands: col('band'), modes: col('mode') };
   }
 
   qso(id: number): QsoRow | undefined {

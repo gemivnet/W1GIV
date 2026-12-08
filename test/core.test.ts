@@ -1,3 +1,4 @@
+import { awards, contestTimes, parseContestRss } from '../src/extras.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -140,7 +141,7 @@ stations:
     upload: true
     tqsl_location: Home
   - id: park
-    grid: EM58aa
+    grid: EN72aa
     upload: true
     tqsl_location: Park
   - id: club
@@ -153,7 +154,7 @@ stations:
 test('never merges across stations or callsigns', () => {
   const log = new Log(':memory:', twoLive);
   importAdifText(log, writeAdif([
-    { CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20M', MODE: 'FT8', MY_GRIDSQUARE: 'EM58aa', STATION_CALLSIGN: 'N0CALL' },
+    { CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20M', MODE: 'FT8', MY_GRIDSQUARE: 'EN72aa', STATION_CALLSIGN: 'N0CALL' },
     { CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1225', BAND: '20M', MODE: 'FT8', MY_GRIDSQUARE: 'EN52wa', STATION_CALLSIGN: 'N0CALL' },
     { CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1210', BAND: '20M', MODE: 'FT8', MY_GRIDSQUARE: 'EN52wa', STATION_CALLSIGN: 'K1CLB' },
   ]), 't');
@@ -179,12 +180,12 @@ test('turning upload on later, and fixing dates, are applied by reassign', () =>
   const log = new Log(':memory:', off);
   importAdifText(log, writeAdif([{ CALL: 'K1ABC', QSO_DATE: '20120101', TIME_ON: '1200', BAND: '20M', MODE: 'FT8' }]), 't');
   assert.equal(log.qsos()[0]!.lotw_status, 'not_for_upload');
-  const on = parseStations('callsign: N0CALL\nstations:\n  - id: home\n    grid: EN52wa\n    from: 2015-01-01\n    upload: true\n    tqsl_location: Home\n  - id: old\n    grid: FN44aa\n    from: 2010-01-01\n    to: 2014-12-31\n    archive: true\n');
+  const on = parseStations('callsign: N0CALL\nstations:\n  - id: home\n    grid: EN52wa\n    from: 2015-01-01\n    upload: true\n    tqsl_location: Home\n  - id: old\n    grid: FN20aa\n    from: 2010-01-01\n    to: 2014-12-31\n    archive: true\n');
   const log2 = Object.assign(Object.create(Object.getPrototypeOf(log)), log, { stations: on }) as Log;
   assert.equal(log2.reassign(), 1);
   const r = log2.qsos()[0]!;
   assert.equal(r.station, 'old', 'a grid filled in by default does not pin the QSO');
-  assert.equal(Log.fullFields(r).MY_GRIDSQUARE, 'FN44aa');
+  assert.equal(Log.fullFields(r).MY_GRIDSQUARE, 'FN20aa');
 });
 
 test('ADIF lengths are bytes; impossible dates are skipped, not fatal; BOM and no header', () => {
@@ -221,4 +222,64 @@ test('scheduler across spring-forward keeps the wall-clock time', () => {
   assert.equal(next.getDate(), 9);
   assert.equal(next.getHours(), 2);
   assert.equal(next.getMinutes(), 30);
+});
+
+test('defaults shrink when a later source supplies the field, so reassign has nothing to fix', () => {
+  const log = new Log(':memory:', stations);
+  importAdifText(log, writeAdif([{ CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20M', MODE: 'FT8', MY_GRIDSQUARE: 'EN52wa' }]), 'a');
+  importAdifText(log, writeAdif([{ CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20M', MODE: 'FT8', MY_GRIDSQUARE: 'EN52wa', MY_RIG: 'Other rig' }]), 'b');
+  const r = log.qsos()[0]!;
+  assert.equal(JSON.parse(r.defaults).MY_RIG, undefined);
+  assert.equal(Log.fullFields(r).MY_RIG, 'Other rig');
+  assert.equal(log.reassign(), 0);
+});
+
+// ── web app endpoints ─────────────────────────────────────────────────────────────────────────────────
+
+test('contest feed times: same-day, overnight and multi-day, year rollover', () => {
+  const now = new Date('2026-12-30T12:00:00Z');
+  assert.deepEqual(contestTimes('0100Z-0300Z, Dec 31', now), { start: '2026-12-31T01:00:00.000Z', end: '2026-12-31T03:00:00.000Z' });
+  assert.deepEqual(contestTimes('2300Z-0100Z, Dec 31', now), { start: '2026-12-31T23:00:00.000Z', end: '2027-01-01T01:00:00.000Z' });
+  assert.deepEqual(contestTimes('1800Z, Dec 31 to 0600Z, Jan 2', now), { start: '2026-12-31T18:00:00.000Z', end: '2027-01-02T06:00:00.000Z' });
+  assert.deepEqual(contestTimes('see rules', now), {});
+  const items = parseContestRss('<rss><channel><item><title>Test &amp; Sprint</title><link>https://x/y?a=1&amp;b=2</link><description>0100Z-0300Z, Dec 31</description></item></channel></rss>', now);
+  assert.equal(items[0]!.title, 'Test & Sprint');
+  assert.equal(items[0]!.link, 'https://x/y?a=1&b=2');
+  assert.equal(items[0]!.start, '2026-12-31T01:00:00.000Z');
+});
+
+test('awards count DXCC and WAS from known entities only, per station', () => {
+  const log = new Log(':memory:', stations);
+  importAdifText(log, writeAdif([
+    { CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20M', MODE: 'FT8', MY_GRIDSQUARE: 'EN52wa', DXCC: '291', COUNTRY: 'UNITED STATES OF AMERICA', STATE: 'CT' },
+    { CALL: 'K2ABC', QSO_DATE: '20250101', TIME_ON: '1300', BAND: '40M', MODE: 'CW', MY_GRIDSQUARE: 'EN52wa', DXCC: '291', STATE: 'NY' },
+    { CALL: 'G3ABC', QSO_DATE: '20250101', TIME_ON: '1400', BAND: '20M', MODE: 'SSB', MY_GRIDSQUARE: 'EN52wa', DXCC: '223', COUNTRY: 'ENGLAND', STATE: 'XX' },
+    { CALL: 'VE3ABC', QSO_DATE: '20250101', TIME_ON: '1500', BAND: '20M', MODE: 'SSB', MY_GRIDSQUARE: 'EN52wa' },
+  ]), 't');
+  applyLotwRecord(log, { APP_LOTW_OWNCALL: 'N0CALL', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'EN52WA', CALL: 'K1ABC', BAND: '20M', MODE: 'FT8', APP_LOTW_MODEGROUP: 'DATA', QSO_DATE: '20250101', TIME_ON: '120000', QSL_RCVD: 'Y', QSLRDATE: '20250105', DXCC: '291', STATE: 'CT' });
+  const a = awards(log, 'home');
+  assert.equal(a.dxcc.worked, 2);
+  assert.equal(a.dxcc.confirmed, 1);
+  assert.deepEqual(a.dxcc.byBand['20M'], { worked: 2, confirmed: 1 });
+  assert.equal(a.dxcc.entities.find((e) => e.dxcc === '223')!.country, 'England');
+  assert.deepEqual(a.was, { worked: 2, confirmed: 1, states: [{ state: 'CT', confirmed: true }, { state: 'NY', confirmed: false }] });
+  assert.equal(a.totals.qsos, 4);
+  assert.equal(awards(log, 'oldqth').totals.qsos, 0);
+});
+
+test('QSO search, filters and counts for the logbook', () => {
+  const log = new Log(':memory:', stations);
+  importAdifText(log, writeAdif([
+    { CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20M', MODE: 'FT8', MY_GRIDSQUARE: 'EN52wa', NAME: 'Pat' },
+    { CALL: 'K2XYZ', QSO_DATE: '20250102', TIME_ON: '1200', BAND: '40M', MODE: 'SSB', SUBMODE: 'USB', MY_GRIDSQUARE: 'EN52wa', GRIDSQUARE: 'FN20ab' },
+    { CALL: 'W1OLD', QSO_DATE: '20140102', TIME_ON: '1200', BAND: '40M', MODE: 'CW', MY_GRIDSQUARE: 'FN42aa' },
+  ]), 't');
+  assert.deepEqual(log.qsos({ q: 'pat' }).map((r) => r.call), ['K1ABC']);
+  assert.deepEqual(log.qsos({ q: 'fn20' }).map((r) => r.call), ['K2XYZ']);
+  assert.deepEqual(log.qsos({ q: '%' }).map((r) => r.call), [], 'LIKE wildcards are literal');
+  assert.deepEqual(log.qsos({ mode: 'usb' }).map((r) => r.call), ['K2XYZ']);
+  assert.equal(log.countQsos({ band: '40m' }), 2);
+  assert.deepEqual(log.qsos({ notStations: ['oldqth'] }).map((r) => r.call).sort(), ['K1ABC', 'K2XYZ']);
+  assert.equal(log.countQsos({ confirmed: false }), 3);
+  assert.deepEqual(log.facets(), { bands: ['20M', '40M'], modes: ['CW', 'FT8', 'SSB'] });
 });

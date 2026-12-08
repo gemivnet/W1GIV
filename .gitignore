@@ -10,3 +10,4 @@ dist/
 *.p12
 .env
 /stations.yaml
+/web/dist/

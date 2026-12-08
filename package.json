@@ -10,12 +10,14 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node web/build.mjs",
     "start": "node dist/cli.js serve",
     "cli": "tsx src/cli.ts",
     "test": "tsx --test test/*.test.ts",
-    "typecheck": "tsc --noEmit",
-    "screenshots": "tsx scripts/screenshots.ts"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web",
+    "screenshots": "tsx scripts/screenshots.ts && node web/build.mjs && tsx scripts/web-screenshots.ts",
+    "build:web": "node web/build.mjs",
+    "dev:web": "node web/build.mjs --watch"
   },
   "dependencies": {
     "commander": "^14.0.0",
@@ -23,6 +25,12 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "esbuild": "^0.28.2",
+    "playwright": "^1.65.2",
+    "react": "^19",
+    "react-dom": "^19",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0"
   }

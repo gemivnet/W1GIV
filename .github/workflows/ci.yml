@@ -20,6 +20,7 @@ jobs:
       - run: yarn install --immutable
       - run: yarn typecheck
       - run: yarn test
+      - run: yarn build:web
 
   docker:
     runs-on: ubuntu-latest
@@ -43,6 +44,7 @@ jobs:
           node-version: 24
       - run: corepack enable
       - run: yarn install --immutable
+      - run: npx playwright install --with-deps chromium
       - run: yarn screenshots
       - name: commit if changed
         run: |

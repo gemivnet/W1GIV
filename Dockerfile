@@ -1,4 +1,4 @@
-# w1giv backend: Node API + nightly LoTW sync, with ARRL's TQSL for signing (run headless under Xvfb).
+# W1GIV: web app + Node API + nightly LoTW sync, with ARRL's TQSL for signing (run headless under Xvfb).
 
 # ── tqsl-crq helper: built against tqsllib from the distro's trustedqsl package ─────────────────
 FROM node:24-trixie-slim AS native
@@ -22,6 +22,7 @@ COPY package.json yarn.lock .yarnrc.yml ./
 RUN yarn install --immutable
 COPY tsconfig.json ./
 COPY src/ ./src/
+COPY web/ ./web/
 RUN yarn build && yarn workspaces focus --production
 
 # ── runtime ─────────────────────────────────────────────────────────────────────────────────────
@@ -32,6 +33,7 @@ COPY --from=native /src/tqsl-crq /usr/local/bin/tqsl-crq
 WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+COPY --from=build /app/web/dist ./web/dist
 COPY package.json stations.example.yaml ./
 RUN ln -s /app/dist/cli.js /usr/local/bin/w1giv && chmod +x /app/dist/cli.js
 ENV NODE_ENV=production W1GIV_DATA=/data TQSLDIR=/data/tqsl PORT=8080 HOST=0.0.0.0
