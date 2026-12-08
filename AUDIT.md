@@ -79,7 +79,7 @@ with the reason).
 | S4 | Old commits held real location data and a personal author email | CONFIRMED | History rewritten and force-pushed; commits use a noreply address |
 | S5 | Grids and the QSL return address readable by GET | REFUTED | The name resolves only on the house LAN and tailnet, and the data is the owner's own |
 | S6 | The Docker-bridge binding is reachable from other containers | PARTLY | Only the owner's containers run there; writes still need the header. Accepted |
-| S7 | TQSL key password on the command line | PARTLY | TQSL has no other way to take it; the process list is visible only inside the container and to the host's own users. Accepted |
+| S7 | TQSL key password on the command line | CONFIRMED | Fixed the same day: the TQSL program crashed on the first real upload anyway, so signing moved into the tqsllib helper, which reads the password from its environment |
 | S8 | Rig address SSRF | CONFIRMED | See R13 |
 | S9 | DNS rebinding | CONFIRMED | `W1GIV_HOSTS` Host allowlist, 421 |
 | S10 | Screenshot script inherited real credentials from the shell | CONFIRMED | Environment cleared first |
@@ -125,8 +125,8 @@ with the reason).
 ## Counts
 
 Six auditors, 81 findings (operations 11, maths 10, rig control 14, security 10, log and LoTW 20, UI 16), plus the
-five earlier claims in the table above. Confirmed 73, partly 6 (M6, M10, S6, S7, L18, L20), refuted 2 (O6, S5).
-Fixed: all 73 confirmed and the narrower form of all 6 partly. Coverage: every feature module, every page at two
+five earlier claims in the table above. Confirmed 74, partly 5 (M6, M10, S6, L18, L20), refuted 2 (O6, S5).
+Fixed: all 74 confirmed and the narrower form of all 5 partly. Coverage: every feature module, every page at two
 widths, the live proxy and the production container.
 
 One mistake made during the fixing: the proxy admin password was printed into the session transcript while reading a
