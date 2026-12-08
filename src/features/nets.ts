@@ -573,7 +573,7 @@ export const nets: Feature = {
   ],
   start(_cfg, log) {
     if (!process.env.W1GIV_NET_DIRECTORY_CSV && !process.env.W1GIV_HAMFEST_CSV) return;
-    const tick = () => { void refresh(log, 'directory').then(() => refresh(log, 'hamfests')); };
+    const tick = () => { void refresh(log, 'directory').then(() => refresh(log, 'hamfests')).catch((e: Error) => console.error(`nets: ${e.message}`)); };
     tick();
     const t = setInterval(tick, 30 * 60000);
     t.unref();

@@ -22,10 +22,21 @@ program.command('serve').description('run the API and the nightly LoTW sync').ac
   writeStationData(cfg);
   const changed = log.reassign();
   if (changed) console.log(`stations.yaml applied: ${changed} QSOs changed station or upload state`);
-  startFeatures(cfg, log);
-  createApp(cfg, log).listen(cfg.port, cfg.host, () => {
+  const stop = startFeatures(cfg, log);
+  const server = createApp(cfg, log).listen(cfg.port, cfg.host, () => {
     console.log(`w1giv listening on ${cfg.host}:${cfg.port}, nightly sync at ${cfg.syncAt} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`);
   });
+  // A stray rejection in a background job is logged, not fatal: one feed failing must not take the log down.
+  process.on('unhandledRejection', (e) => console.error('unhandled:', e instanceof Error ? e.stack ?? e.message : e));
+  // docker stop: let the features stop (scanner, Doppler, WSJT-X socket) and close the database before exiting
+  for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+    process.once(sig, () => {
+      try { stop?.(); } catch (e) { console.error('stop:', (e as Error).message); }
+      server.close();
+      try { log.close(); } catch { /* already closed */ }
+      process.exit(0);
+    });
+  }
   schedule(cfg, log);
   watchInbox(cfg, log);
 });

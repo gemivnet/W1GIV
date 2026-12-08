@@ -520,7 +520,11 @@ export class Worked {
 }
 
 // ─── Feeds ────────────────────────────────────────────────────────────────────────────────────────────────────────
-interface SourceStatus { enabled: boolean; connected: boolean; target?: string; lastSpot: string | null; lastError: string | null; since: string | null }
+interface SourceStatus {
+  enabled: boolean; connected: boolean; target?: string; lastSpot: string | null; lastError: string | null; since: string | null;
+  /** Last time the feed demonstrably worked: a parsed spot line (cluster, RBN, kept or not) or a successful poll (POTA). */
+  okAt?: string | null;
+}
 const status: Record<SpotSource, SourceStatus> = {
   cluster: { enabled: false, connected: false, lastSpot: null, lastError: null, since: null },
   rbn: { enabled: false, connected: false, lastSpot: null, lastError: null, since: null },
@@ -614,13 +618,14 @@ function startFeeds(cfg: Config, log: Log): () => void {
   const cl = process.env.W1GIV_DXCLUSTER ?? 'dxc.ve7cc.net:23';
   if (call && cl && cl !== 'off' && cl !== '0') {
     const [h, p] = hostPort(cl, 23);
-    stops.push(telnetFeed('cluster', h, p, call, (line) => { const s = parseDxLine(line, 'cluster'); if (s) addSpot(s); }));
+    stops.push(telnetFeed('cluster', h, p, call, (line) => { const s = parseDxLine(line, 'cluster'); if (s) { status.cluster.okAt = new Date().toISOString(); addSpot(s); } }));
   }
 
   if (call && process.env.W1GIV_RBN === '1') {
     stops.push(telnetFeed('rbn', 'telnet.reversebeacon.net', 7000, call, (line) => {
       const s = parseDxLine(line, 'rbn');
       if (!s) return;
+      status.rbn.okAt = new Date().toISOString();
       const keep = rbnFilter(s, home, myBase);
       if (keep === 'near') addSpot(s);
       else if (keep === 'me') { heardMe.push(s); status.rbn.lastSpot = new Date().toISOString(); }
@@ -635,7 +640,7 @@ function startFeeds(cfg: Config, log: Log): () => void {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const list = parsePotaSpots(await res.json());
         buffer.replace('pota', list);
-        status.pota.connected = true; status.pota.lastError = null;
+        status.pota.connected = true; status.pota.lastError = null; status.pota.okAt = new Date().toISOString();
         if (list.length) status.pota.lastSpot = list.map((s) => s.time).sort().at(-1)!;
       } catch (e) {
         status.pota.connected = false; status.pota.lastError = (e as Error).message;

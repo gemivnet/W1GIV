@@ -407,7 +407,7 @@ export const sats: Feature = {
         if (r.tle) console.log(`sats: ${r.tle} element sets from CelesTrak`);
         if (r.tx) console.log(`sats: ${r.tx} transmitters from SatNOGS`);
         for (const e of r.errors) console.error(`sats: ${e}`);
-      } finally { busy = false; }
+      } catch (e) { console.error(`sats: ${(e as Error).message}`); } finally { busy = false; }
     };
     void tick();
     const timer = setInterval(() => void tick(), 15 * 60_000);

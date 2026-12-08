@@ -1,6 +1,6 @@
 // GET /api/health: every outside feed's last success, judged against how often it should succeed. A feed is "stale"
 // when it has not worked within its maximum age (counted from server start when it never has), so one failed fetch
-// is not an outage. The reply is 503 when any feed that alerts is stale: Uptime Kuma watches that. The nightly LoTW
+// is not an outage. `summary` is "ok" or "stale: <feeds>" for any feed that alerts: Uptime Kuma 152 checks it. The nightly LoTW
 // sync has its own push monitor and the contest calendar is only fetched when a page asks, so those two are
 // reported but never alert.
 import { existsSync, readdirSync } from 'node:fs';
@@ -45,9 +45,10 @@ export function feeds(cfg: Config, log: Log, now = clock().getTime()): FeedHealt
   add({ id: 'solar', label: 'Solar (HamQSL)', enabled: true, okAt: sol.okAt, error: sol.error, maxAgeH: 4, alert: true });
 
   const sp = spotSources();
-  add({ id: 'cluster', label: 'DX cluster', enabled: sp.cluster.enabled, okAt: sp.cluster.lastSpot, error: sp.cluster.connected ? null : sp.cluster.lastError ?? 'not connected', maxAgeH: 1, alert: true });
-  add({ id: 'rbn', label: 'Reverse Beacon Network', enabled: sp.rbn.enabled, okAt: sp.rbn.connected ? clock().toISOString() : sp.rbn.since, error: sp.rbn.connected ? null : sp.rbn.lastError ?? 'not connected', maxAgeH: 1, alert: true });
-  add({ id: 'pota', label: 'POTA spots', enabled: sp.pota.enabled, okAt: sp.pota.connected ? sp.pota.lastSpot ?? clock().toISOString() : null, error: sp.pota.lastError, maxAgeH: 2, alert: true });
+  // okAt is the last parsed spot line (cluster, RBN) or successful poll (POTA, every 90 s; an empty list still counts)
+  add({ id: 'cluster', label: 'DX cluster', enabled: sp.cluster.enabled, okAt: sp.cluster.okAt ?? null, error: sp.cluster.connected ? null : sp.cluster.lastError ?? 'not connected', maxAgeH: 1, alert: true });
+  add({ id: 'rbn', label: 'Reverse Beacon Network', enabled: sp.rbn.enabled, okAt: sp.rbn.okAt ?? null, error: sp.rbn.connected ? null : sp.rbn.lastError ?? 'not connected', maxAgeH: 1, alert: true });
+  add({ id: 'pota', label: 'POTA spots', enabled: sp.pota.enabled, okAt: sp.pota.okAt ?? null, error: sp.pota.lastError, maxAgeH: 1, alert: true });
 
   const sats = satsStatus(log);
   const satErr = sats.error;
@@ -55,11 +56,12 @@ export function feeds(cfg: Config, log: Log, now = clock().getTime()): FeedHealt
   add({ id: 'satnogs', label: 'Satellite transmitters (SatNOGS)', enabled: env.SATS_TX_URL !== 'off', okAt: sats.txUpdated, error: satErr, maxAgeH: 96, alert: true });
 
   const cty = ctyInfo(log);
-  add({ id: 'cty', label: 'Country file (cty.csv)', enabled: env.W1GIV_CTY_URL?.trim() !== 'off', okAt: cty.checkedAt ?? null, error: null, maxAgeH: 9 * 24, alert: true });
+  add({ id: 'cty', label: 'Country file (cty.csv)', enabled: env.W1GIV_CTY_URL?.trim() !== 'off', okAt: cty.checkedAt ?? null, error: null, maxAgeH: 8 * 24, alert: true });
 
   for (const [id, label] of [['directory', 'Net directory sheet'], ['hamfests', 'Hamfest sheet']] as const) {
     const s = sourceState(log, id);
-    add({ id, label, enabled: s.configured, okAt: s.okAt, error: s.error, maxAgeH: 12, alert: true });
+    // refetched once a day, retried every 3 h after a failure (nets.ts due())
+    add({ id, label, enabled: s.configured, okAt: s.okAt, error: s.error, maxAgeH: 30, alert: true });
   }
 
   add({ id: 'contests', label: 'Contest calendar (WA7BNM)', enabled: !env.W1GIV_CONTESTS_FILE, okAt: contestsHealth.okAt, error: contestsHealth.error, maxAgeH: null, alert: false });
@@ -78,11 +80,14 @@ export function feeds(cfg: Config, log: Log, now = clock().getTime()): FeedHealt
 export const health: Feature = {
   name: 'health',
   routes: [{
-    method: 'GET', path: '/api/health', handle: ({ cfg, log }) => {
+    method: 'GET', path: '/api/health', handle: ({ cfg, log, url }) => {
       const list = feeds(cfg, log);
       const bad = list.filter((f) => f.alert && f.stale);
-      const body = { ok: bad.length === 0, checkedAt: clock().toISOString(), stale: bad.map((f) => f.id), feeds: list };
-      return bad.length ? new Reply(503, body) : body;
+      // Kuma 152 is a JSON query on `summary`: its alert then quotes the value, which names the stale feeds.
+      // ?strict=1 answers 503 instead, for checks that only look at the status code.
+      const summary = bad.length ? `stale: ${bad.map((f) => f.id).join(', ')}` : 'ok';
+      const body = { ok: bad.length === 0, summary, checkedAt: clock().toISOString(), stale: bad.map((f) => f.id), feeds: list };
+      return bad.length && url.searchParams.get('strict') === '1' ? new Reply(503, body) : body;
     },
   }],
 };
