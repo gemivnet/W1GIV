@@ -4,6 +4,7 @@
 //
 // Env: W1GIV_DXCLUSTER=host:port (default dxc.ve7cc.net:23, "off" to disable), W1GIV_RBN=1 (telnet.reversebeacon.net:7000),
 // W1GIV_POTA=0 to stop POTA polling. The cluster and RBN logins use the first live station's callsign.
+import { liveStation } from '../stations.js';
 import { Socket } from 'node:net';
 import type { Feature } from './types.js';
 import type { Config, Station } from '../config.js';
@@ -575,11 +576,6 @@ function telnetFeed(name: SpotSource, host: string, port: number, call: string, 
 function hostPort(v: string, fallbackPort: number): [string, number] {
   const i = v.lastIndexOf(':');
   return i > 0 ? [v.slice(0, i), Number(v.slice(i + 1)) || fallbackPort] : [v, fallbackPort];
-}
-
-function liveStation(stations: Station[]): Station | undefined {
-  const today = new Date().toISOString().slice(0, 10);
-  return stations.find((s) => !s.archive && (!s.from || s.from <= today) && (!s.to || s.to >= today)) ?? stations.find((s) => !s.archive);
 }
 
 function addSpot(s: Spot): void {

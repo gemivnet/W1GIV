@@ -14,6 +14,7 @@
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { awards, contests, serveStatic } from './extras.js';
+import { stationsJson } from './features/profiles.js';
 import { FEATURES } from './features/index.js';
 import { Reply, type Ctx } from './features/types.js';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -153,7 +154,7 @@ export function createApp(cfg: Config, log: Log) {
     try {
       if (req.method === 'GET' && p === '/healthz') return send(res, 200, { ok: true });
       if (req.method === 'GET' && p === '/api/status') return send(res, 200, await statusReport(cfg, log));
-      if (req.method === 'GET' && p === '/api/stations') return send(res, 200, cfg.stations);
+      if (req.method === 'GET' && p === '/api/stations') return send(res, 200, stationsJson(cfg, log));
       if (req.method === 'GET' && p === '/api/facets') return send(res, 200, log.facets());
       if (req.method === 'GET' && p === '/api/awards') return send(res, 200, awards(log, url.searchParams.get('station') || undefined));
       if (req.method === 'GET' && p === '/api/contests') return send(res, 200, await contests());

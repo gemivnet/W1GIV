@@ -5,7 +5,8 @@ import type { Config, Station as StationProfile } from '../config.js';
 import type { Log } from '../db.js';
 import { clock, contests } from '../extras.js';
 import { bandFromFreq } from '../qso.js';
-import { newQsoProblems } from '../stations.js';
+import { liveStation, newQsoProblems } from '../stations.js';
+import { positionOf } from './profiles.js';
 import { CONTESTS, contestDef, cabrilloName, defForTitle, US_STATES, type ContestDef, type Fam, type Field, type Q, type Station } from './contest/defs.js';
 import { resolveCall } from './dxcc.js';
 import { currentSpots } from './spots.js';
@@ -44,11 +45,6 @@ export function getSession(log: Log, id: number): Session | undefined {
 export function listSessions(log: Log): (Session & { qsos: number })[] {
   return (log.db.prepare('SELECT s.*, (SELECT COUNT(*) FROM contest_qsos q WHERE q.session = s.id) AS n FROM contest_sessions s ORDER BY started_at DESC').all() as unknown as (SessionRow & { n: number })[])
     .map((r) => ({ ...toSession(r), qsos: r.n }));
-}
-
-function liveStation(stations: StationProfile[]): StationProfile | undefined {
-  const today = new Date().toISOString().slice(0, 10);
-  return stations.find((s) => !s.archive && (!s.from || s.from <= today) && (!s.to || s.to >= today)) ?? stations.find((s) => !s.archive);
 }
 
 const cleanFields = (fields: Field[], v: unknown): Record<string, string> => {
@@ -199,12 +195,14 @@ function adifMode(mode: string): Record<string, string> {
 }
 
 /** The main-log record for a contest QSO (ADIF fields the exchange carries are filled in too). */
-export function adifFor(d: ContestDef, s: Session, st: StationProfile, q: { ts: string; call: string; band: string; mode: string; freq: number | null; sent: Record<string, string>; rcvd: Record<string, string> }): Record<string, string> {
+export function adifFor(d: ContestDef, s: Session, st: StationProfile & { here?: { grid: string; state?: string; county?: string } }, q: { ts: string; call: string; band: string; mode: string; freq: number | null; sent: Record<string, string>; rcvd: Record<string, string> }): Record<string, string> {
   const t = new Date(q.ts);
   const rec: Record<string, string> = {
     CALL: q.call, QSO_DATE: t.toISOString().slice(0, 10).replace(/-/g, ''), TIME_ON: t.toISOString().slice(11, 19).replace(/:/g, ''),
-    BAND: q.band, ...adifMode(q.mode), STATION_CALLSIGN: s.callsign, MY_GRIDSQUARE: st.grid, CONTEST_ID: s.cabrillo,
+    BAND: q.band, ...adifMode(q.mode), STATION_CALLSIGN: s.callsign, MY_GRIDSQUARE: st.here?.grid ?? st.grid, CONTEST_ID: s.cabrillo,
   };
+  if (st.kind === 'mobile' && st.here?.state) rec.MY_STATE = st.here.state;
+  if (st.kind === 'mobile' && st.here?.county) rec.MY_CNTY = st.here.state ? `${st.here.state},${st.here.county}` : st.here.county;
   if (q.freq) rec.FREQ = (q.freq / 1000).toFixed(6);
   const exch = (fields: Field[], x: Record<string, string>) => fields.map((fl) => x[fl.key]).filter(Boolean).join(' ');
   for (const [side, fields, x] of [['S', d.sent, q.sent], ['R', d.rcvd, q.rcvd]] as const) {
@@ -270,7 +268,7 @@ export function logQso(cfg: Config, log: Log, s: Session, b: Record<string, unkn
   const q = qsoInput(d, s, b, n + 1, log);
   const st = cfg.stations.find((x) => x.id === s.station);
   if (!st) throw new Bad(`station ${s.station} is no longer in stations.yaml`);
-  const rec = adifFor(d, s, st, q);
+  const rec = adifFor(d, s, { ...st, here: positionOf(log, st) }, q);
   const problems = newQsoProblems(cfg, [rec]);
   if (problems.length) throw new Bad(problems[0]!.reason);
   const added = log.addQso(rec, 'contest');
@@ -305,7 +303,7 @@ export function editQso(cfg: Config, log: Log, s: Session, qid: number, b: Recor
   const local = row.qso_id && row.created_main && log.db.prepare("SELECT 1 FROM qsos WHERE id = ? AND lotw_uploaded_at IS NULL AND lotw_status IN ('new', 'not_for_upload')").get(row.qso_id);
   if (local) {
     dropMain(log, row);
-    const added = log.addQso(adifFor(d, s, st, q), 'contest');
+    const added = log.addQso(adifFor(d, s, { ...st, here: positionOf(log, st) }, q), 'contest');
     qsoId = added?.id ?? null; created = added?.created ? 1 : 0;
   }
   log.db.prepare('UPDATE contest_qsos SET ts = ?, call = ?, band = ?, mode = ?, freq = ?, sent = ?, rcvd = ?, qso_id = ?, created_main = ? WHERE id = ?')

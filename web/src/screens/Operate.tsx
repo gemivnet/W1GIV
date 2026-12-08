@@ -143,8 +143,11 @@ export default function Operate() {
       TIME_ON: `${pad(t.getUTCHours())}${pad(t.getUTCMinutes())}${pad(t.getUTCSeconds())}`,
       FREQ: mhz.toFixed(6),
       STATION_CALLSIGN: live.callsign,
-      MY_GRIDSQUARE: live.grid,
+      MY_GRIDSQUARE: live.here?.grid ?? live.grid,
     };
+    // A mobile station stamps where it is now on each QSO
+    if (live.kind === 'mobile' && live.here?.state) rec.MY_STATE = live.here.state;
+    if (live.kind === 'mobile' && live.here?.county) rec.MY_CNTY = live.here.state ? `${live.here.state},${live.here.county}` : live.here.county;
     if (bnd) rec.BAND = bnd.adif;
     if (md === 'LSB' || md === 'USB') { rec.MODE = 'SSB'; rec.SUBMODE = md; } else rec.MODE = md === 'DATA' ? 'FT8' : md;
     const opt: Record<string, string | undefined> = {
@@ -169,13 +172,13 @@ export default function Operate() {
     } finally { setBusy(false); }
   }
 
-  const stationLabel = live ? `Home · ${live.grid}` : 'No station';
+  const stationLabel = live ? `${live.name} · ${live.here?.grid ?? live.grid}` : 'No station';
   const dateLabel = now.toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
   const utcLabel = now.toLocaleTimeString('en-GB', { timeZone: 'UTC', hour12: false });
   const localLabel = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' });
   const L = look.data?.found ? look.data : undefined;
   const theirGrid = f.grid.trim() || prev?.fields.GRIDSQUARE || L?.grid || '';
-  const dist = live && theirGrid ? path(live.grid, theirGrid) : undefined;
+  const dist = live && theirGrid ? path(live.here?.grid ?? live.grid, theirGrid) : undefined;
   const theirName = f.name.trim() || L?.name || prev?.fields.NAME || '';
   const theirQth = f.qth.trim() || (L ? [L.city, L.state, L.state ? '' : L.country].filter(Boolean).join(', ') : '') || prev?.fields.QTH || '';
   const today = now.toISOString().slice(0, 10);

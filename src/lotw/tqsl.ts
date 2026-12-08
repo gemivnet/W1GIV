@@ -83,10 +83,14 @@ export function stationDataXml(stations: Station[]): string {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<StationDataFile>\n${blocks.join('\n')}\n</StationDataFile>\n`;
 }
 
-export function writeStationData(cfg: Config): string {
+/** Write station_data; `extra` adds locations made on the fly (a mobile profile's location for one grid). */
+export function writeStationData(cfg: Config, extra: Station[] = []): string {
   mkdirSync(cfg.tqslDir, { recursive: true });
   const path = join(cfg.tqslDir, 'station_data');
-  const xml = stationDataXml(cfg.stations);
+  // A mobile profile has no single location of its own; its per-grid locations come in as `extra`.
+  const base = cfg.stations.filter((s) => s.kind !== 'mobile');
+  const names = new Set(base.map((s) => s.tqslLocation));
+  const xml = stationDataXml([...base, ...extra.filter((s) => !names.has(s.tqslLocation))]);
   if (!existsSync(path) || readFileSync(path, 'utf8') !== xml) writeFileSync(path, xml, { mode: 0o600 });
   return path;
 }
@@ -111,7 +115,7 @@ export interface UploadOutcome {
 export async function signAndUpload(cfg: Config, station: Station, records: AdifRecord[]): Promise<UploadOutcome> {
   if (!station.tqslLocation) throw new Error(`station ${station.id} has no tqsl_location`);
   if (!cfg.tqsl.keyPassword) throw new Error('TQSL_KEY_PASSWORD is not set');
-  writeStationData(cfg);
+  writeStationData(cfg, [station]);
   const dir = mkdtempSync(join(tmpdir(), 'w1giv-upload-'));
   try {
     const file = join(dir, `${station.id}.adi`);

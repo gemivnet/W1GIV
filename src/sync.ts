@@ -1,7 +1,8 @@
 // The nightly job: pull from LoTW, fold it into the local log, upload what LoTW is missing, pull again.
 
-import type { Config } from './config.js';
-import { Log } from './db.js';
+import type { Config, Station } from './config.js';
+import { Log, type QsoRow } from './db.js';
+import { usCqZone } from './features/dxcc.js';
 import { fetchReport, lotwKey, type ReportResult } from './lotw/report.js';
 import { signAndUpload, listCertificates } from './lotw/tqsl.js';
 import type { AdifRecord } from './adif.js';
@@ -93,11 +94,16 @@ export async function upload(cfg: Config, log: Log, opts: { dryRun?: boolean } =
       continue;
     }
     rows.splice(0, rows.length, ...covered);
-    const res = await signAndUpload(cfg, st, rows.map((r) => Log.fullFields(r)));
-    const now = new Date().toISOString();
-    if (res.ok) for (const r of rows) log.setLotw(r.id, { status: 'uploaded', uploadedAt: now });
-    log.event('upload', res.ok, `${st.id}: ${rows.length} QSOs, TQSL ${res.meaning}`, { code: res.code, output: res.output.slice(-4000) });
-    out.push({ station: st.id, count: rows.length, ok: res.ok, sent: res.code === 0 || res.code === 9, meaning: res.meaning });
+    // A mobile profile signs each grid (and state, county) under its own TQSL location, as rovers do.
+    const groups = st.kind === 'mobile' ? mobileGroups(log, st, rows) : [{ loc: st, rows }];
+    for (const g of groups) {
+      const res = await signAndUpload(cfg, g.loc, g.rows.map((r) => Log.fullFields(r)));
+      const now = new Date().toISOString();
+      if (res.ok) for (const r of g.rows) log.setLotw(r.id, { status: 'uploaded', uploadedAt: now });
+      const label = g.loc === st ? st.id : `${st.id} ${g.loc.grid}`;
+      log.event('upload', res.ok, `${label}: ${g.rows.length} QSOs, TQSL ${res.meaning}`, { code: res.code, output: res.output.slice(-4000) });
+      out.push({ station: st.id, count: g.rows.length, ok: res.ok, sent: res.code === 0 || res.code === 9, meaning: g.loc === st ? res.meaning : `${g.loc.grid}: ${res.meaning}` });
+    }
   }
   return out;
 }
@@ -150,4 +156,26 @@ export async function sync(cfg: Config, log: Log, opts: { upload?: boolean } = {
     log.event('sync', false, (e as Error).message);
     throw e;
   }
+}
+
+/** A mobile profile's queued QSOs by where they were made: one TQSL location per grid, state and county. */
+export function mobileGroups(log: Log, st: Station, rows: QsoRow[]): { loc: Station; rows: QsoRow[] }[] {
+  const by = new Map<string, { loc: Station; rows: QsoRow[] }>();
+  let missing = 0;
+  for (const r of rows) {
+    const f = Log.fullFields(r);
+    const grid = (f.MY_GRIDSQUARE ?? '').trim();
+    if (!/^[A-R]{2}\d{2}([A-X]{2})?$/i.test(grid)) { missing++; continue; }
+    const state = (f.MY_STATE ?? '').trim().toUpperCase() || undefined;
+    const county = (f.MY_CNTY ?? '').replace(/^[A-Z]{2},/i, '').trim() || undefined;
+    const g = grid.slice(0, 4).toUpperCase() + grid.slice(4, 6).toLowerCase();
+    const key = `${g}|${state ?? ''}|${county ?? ''}`;
+    if (!by.has(key)) {
+      const name = [st.tqslLocation ?? `${st.callsign} mobile`, g, state, county].filter(Boolean).join(' ');
+      by.set(key, { loc: { ...st, grid: g, state, county, cqZone: (state && usCqZone(state)) || st.cqZone, tqslLocation: name }, rows: [] });
+    }
+    by.get(key)!.rows.push(r);
+  }
+  if (missing) log.event('upload', false, `${st.id}: ${missing} mobile QSOs have no MY_GRIDSQUARE and stay queued`);
+  return [...by.values()];
 }

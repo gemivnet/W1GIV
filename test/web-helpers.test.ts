@@ -25,3 +25,10 @@ test('rigs: a spot as a tune request', () => {
   assert.deepEqual(spotTune(14025.5, 'CW'), { freq: 14_025_500, mode: 'CW' });
   assert.deepEqual(spotTune(146520, ''), { freq: 146_520_000, mode: undefined });
 });
+
+test('toGrid: latitude and longitude to a 6 character locator', async () => {
+  const { toGrid } = await import('../web/src/api/stations.ts');
+  assert.equal(toGrid(51.4769, -0.0005), 'IO91xl'); // Greenwich
+  assert.equal(toGrid(-33.8568, 151.2153), 'QF56od'); // Sydney Opera House
+  assert.equal(toGrid(40.75, -74.0), 'FN30as');
+});

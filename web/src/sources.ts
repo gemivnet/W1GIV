@@ -62,7 +62,7 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
   ] },
   stations: { file: 'Stations.tsx', route: '/stations', panels: [
     { panel: 'Configured profiles, counts, certificate', real: '/api/stations, /api/status' },
-    { panel: 'Planned /P, /M, /AM profiles', mock: 'profiles not yet in stations.yaml' },
+    { panel: 'New, edit, archive profiles; portable and mobile; position', real: 'POST/PUT/DELETE /api/stations, PUT /api/stations/:id/position (stations.yaml)' },
   ] },
   spots: { file: 'Spots.tsx', route: '/spots', panels: [
     { panel: 'Live spots, filters, sources, band activity', real: '/api/spots, /api/spots/bands, /api/spots/status (DX cluster, POTA, RBN)' },

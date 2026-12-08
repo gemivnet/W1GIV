@@ -1,10 +1,14 @@
 // Typed client for the w1giv backend (same origin). Shapes mirror src/server.ts and src/extras.ts.
 import { useCallback, useEffect, useState } from 'react';
 
+export type StationKind = 'fixed' | 'portable' | 'mobile';
+export interface Position { grid: string; state?: string; county?: string; at?: string; source?: string }
 export interface Station {
-  id: string; name: string; callsign: string; grid: string; from?: string; to?: string; dxcc?: number; state?: string;
+  id: string; kind: StationKind; name: string; callsign: string; grid: string; from?: string; to?: string; dxcc?: number; state?: string;
   county?: string; cqZone?: number; ituZone?: number; rig?: string; antenna?: string; upload: boolean; archive: boolean;
   tqslLocation?: string;
+  /** Where it is now: a mobile profile's last position, else its own grid. */
+  here?: Position;
 }
 export type LotwStatus = 'new' | 'uploaded' | 'in_lotw' | 'not_for_upload';
 export interface Qso {

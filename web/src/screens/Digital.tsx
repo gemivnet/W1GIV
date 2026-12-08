@@ -22,7 +22,7 @@ export default function Digital() {
   const { stations } = useApp();
   const live = liveStation(stations);
   const me = live?.callsign ?? 'W1GIV';
-  const grid4 = live?.grid.slice(0, 4) ?? 'EN52';
+  const grid4 = (live?.here?.grid ?? live?.grid)?.slice(0, 4) ?? 'EN52';
 
   const [md, setMd] = useState<DigiMode>('FT8');
   const [txOn, setTxOn] = useState(false);

@@ -20,7 +20,7 @@ ticked in the commit that finishes it. `web/src/sources.ts` is the source of tru
 - [x] Contest logging: Field Day, Winter Field Day, state QSO parties, ARRL VHF and the big HF contests; exchange per
       contest, serials, dupe check, rate, band map from spots, Cabrillo export
 - [x] Paper QSLs: sent and received cards, bureau or direct, postage, card scans
-- [ ] Station profiles: planned portable and mobile profiles from the UI
+- [x] Station profiles: planned portable and mobile profiles from the UI
 - [ ] Scanner: step a rig through a memory group or a range over rigctld, stop on signal (S meter)
 - [ ] Satellites: Doppler tracking that retunes the rig through rigctld during a pass
 - [ ] Memories: write a radio's channel plan over rigctld where hamlib supports it

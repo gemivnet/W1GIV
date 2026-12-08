@@ -7,9 +7,14 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import YAML from 'yaml';
 
+/** fixed: a home station. portable: an outing at one place (Field Day, a park), usually dated. mobile: the grid
+ * changes from QSO to QSO (driving, flying); each QSO carries its own MY_GRIDSQUARE. */
+export type StationKind = 'fixed' | 'portable' | 'mobile';
+
 export interface Station {
   /** Short stable id, used in the database and the API. */
   id: string;
+  kind: StationKind;
   name: string;
   callsign: string;
   /** 4 or 6 character Maidenhead locator. QSOs whose MY_GRIDSQUARE matches it belong here. */
@@ -35,6 +40,8 @@ export interface Station {
 export interface Config {
   dataDir: string;
   dbPath: string;
+  /** stations.yaml: the profiles page writes it. */
+  stationsPath: string;
   /** Folder watched for ARRL's .tq6 (and .p12 backups); optional. */
   inboxDir?: string;
   p12Password?: string;
@@ -53,6 +60,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const stationsPath = env.W1GIV_STATIONS ?? join(dataDir, 'stations.yaml');
   return {
     dataDir,
+    stationsPath,
     dbPath: env.W1GIV_DB ?? join(dataDir, 'w1giv.sqlite'),
     inboxDir: env.W1GIV_INBOX || undefined,
     p12Password: env.P12_PASSWORD || undefined,
@@ -98,8 +106,11 @@ export function parseStations(text: string): Station[] {
       return str;
     };
     const num = (k: string) => (get(k) === undefined ? undefined : Number(get(k)));
+    const kind = String(get('kind') ?? 'fixed').trim().toLowerCase();
+    if (!['fixed', 'portable', 'mobile'].includes(kind)) throw new Error(`stations[${i}].kind must be fixed, portable or mobile`);
     return {
       id,
+      kind: kind as StationKind,
       name: String(get('name') ?? id),
       callsign,
       grid: grid.slice(0, 4).toUpperCase() + grid.slice(4).toLowerCase(),

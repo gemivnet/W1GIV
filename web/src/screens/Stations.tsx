@@ -1,14 +1,12 @@
-// Station profiles: live from stations.yaml (/api/stations) with per-station counts from /api/status.
-// The planned /P, /M and /AM profiles are canvas mocks; editing happens in stations.yaml on the server for now.
-import { Fragment, useState, type ReactNode } from 'react';
-import type { CertInfo, Station, StationSummary } from '../api';
+// Station profiles: stations.yaml through /api/stations (create, edit, archive, delete), per-station counts from
+// /api/status, and a mobile profile's current position (typed or from the browser's GPS).
+import { Fragment, useState, type FormEvent, type ReactNode } from 'react';
+import type { CertInfo, Station, StationKind, StationSummary } from '../api';
+import { gpsGrid, profilesApi, type ProfileInput } from '../api/stations';
 import { liveStation, useApp } from '../app';
 import { Link } from '../router';
-import { Loading, PageHeader, Mock } from '../components/ui';
+import { Loading, PageHeader, Seg } from '../components/ui';
 import { date, n } from '../format';
-import { PLANNED } from '../mock/stations';
-
-const EDIT_NOTE = 'Profiles live in stations.yaml on the server for now. Editing them here is not built yet.';
 const SETS = ['Call suffix', 'Grid', 'County / state', 'CQ + ITU zones', 'LoTW station location', 'Which awards a QSO counts toward'];
 
 function Kv({ rows }: { rows: [string, ReactNode, boolean?][] }) {
@@ -27,15 +25,21 @@ function certLine(certs: CertInfo[] | { error: string } | undefined, call: strin
   return { text: `${c.status}${c.expires ? ` · expires ${date(c.expires)}` : ''}`, title: c.qsoFrom ? `Covers QSOs ${date(c.qsoFrom)} to ${c.qsoTo ? date(c.qsoTo) : 'open'}` : undefined };
 }
 
-function ProfileCard({ s, sum, live, certs }: { s: Station; sum?: StationSummary; live: boolean; certs?: CertInfo[] | { error: string } }) {
-  const st = s.archive ? { label: 'Legacy archive', cls: 'chip' } : live ? { label: 'Active', cls: 'chip ok' } : { label: 'Not current', cls: 'chip' };
+const KIND: Record<StationKind, string> = { fixed: 'Home', portable: 'Portable', mobile: 'Mobile' };
+const today = () => new Date().toISOString().slice(0, 10);
+
+function ProfileCard({ s, sum, live, certs, onEdit }: { s: Station; sum?: StationSummary; live: boolean; certs?: CertInfo[] | { error: string }; onEdit: () => void }) {
+  const planned = !s.archive && !!s.from && s.from > today();
+  const over = !s.archive && !!s.to && s.to < today();
+  const st = s.archive ? { label: 'Legacy archive', cls: 'chip' } : live ? { label: 'Active', cls: 'chip ok' } : planned ? { label: `Planned · ${date(s.from!)}`, cls: 'chip info' } : over ? { label: 'Over', cls: 'chip' } : { label: 'Not current', cls: 'chip' };
   const loc = [s.county && `${s.county} County`, s.state].filter(Boolean).join(', ');
   const zones = [s.cqZone && `CQ ${s.cqZone}`, s.ituZone && `ITU ${s.ituZone}`].filter(Boolean).join(' · ');
   const since = sum?.first ? sum.first.slice(0, 4) : s.from?.slice(0, 4);
-  const qsos = sum ? `${n(sum.total)}${since && !s.archive ? ` · since ${since}` : ''}` : '';
+  const qsos = sum ? `${n(sum.total)}${since && !s.archive ? ` · since ${since}` : ''}` : 'None yet';
   const lotw = s.archive ? 'Imported, read-only' : s.upload ? (s.tqslLocation ? `Location “${s.tqslLocation}”` : 'Uploads, no location set') : 'Not uploaded';
   const cert = certLine(certs, s.callsign);
-  const rows: [string, ReactNode, boolean?][] = [['Grid', s.grid, true], ['Location', loc], ['Zones', zones], ['LoTW', lotw], ['Contacts', qsos, true]];
+  const rows: [string, ReactNode, boolean?][] = [['Kind', KIND[s.kind ?? 'fixed']], ['Grid', s.kind === 'mobile' ? `${s.here?.grid ?? s.grid} now · per QSO` : s.grid, true], ['Location', loc], ['Zones', zones], ['LoTW', s.kind === 'mobile' && s.upload ? 'One location per grid, made at upload' : lotw], ['Contacts', qsos, true]];
+  if ((s.from || s.to) && !s.archive) rows.splice(1, 0, ['Dates', `${s.from ? date(s.from) : 'open'} to ${s.to ? date(s.to) : 'open'}`, true]);
   if (s.archive && sum?.first) rows.push(['Dates', `${date(sum.first)} to ${date(sum.last ?? sum.first)}`, true]);
   if (!s.archive && s.upload) {
     rows.push(['Upload', sum ? (
@@ -46,12 +50,12 @@ function ProfileCard({ s, sum, live, certs }: { s: Station; sum?: StationSummary
         {sum.confirmed > 0 && <span className="chip ok">{n(sum.confirmed)} confirmed</span>}
         {sum.total === 0 && <span className="chip">Nothing logged yet</span>}
       </span>
-    ) : '']);
+    ) : <span className="chip">Nothing logged yet</span>]);
     rows.push(['Certificate', <span title={cert.title}>{cert.text}</span>]);
   }
   const note = s.archive
     ? 'Pulled from LoTW. Kept as history: no rig, antenna or power fields, nothing new can be logged to it, and it is never uploaded.'
-    : `${live ? 'Default profile. New QSOs are logged here.' : 'Not the current profile: its dates do not cover today.'}${s.rig || s.antenna ? ` ${[s.rig, s.antenna].filter(Boolean).join(' on ')}.` : ''}`;
+    : `${live ? 'New QSOs are logged here.' : planned ? 'Takes over as the live profile on its first day.' : s.kind !== 'fixed' && !s.from && !s.to ? 'Not live: give it the days you will be out, and it takes over on those days.' : 'Not the current profile: its dates do not cover today.'}${s.rig || s.antenna ? ` ${[s.rig, s.antenna].filter(Boolean).join(' on ')}.` : ''}`;
   return (
     <section className="card" aria-label={s.name} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12, borderColor: live ? '#0071E3' : undefined }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
@@ -62,25 +66,116 @@ function ProfileCard({ s, sum, live, certs }: { s: Station; sum?: StationSummary
         <span className={st.cls}>{st.label}</span>
       </div>
       <Kv rows={rows} />
+      {s.kind === 'mobile' && !s.archive && <MobilePosition s={s} />}
       <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5, borderTop: '1px solid var(--line2)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 6, marginTop: 'auto' }}>
         <span>{note}</span>
-        <Link to="/logbook" style={{ fontWeight: 500, alignSelf: 'flex-start' }}>Open in logbook</Link>
+        <span style={{ display: 'flex', gap: 14 }}><Link to="/logbook" style={{ fontWeight: 500 }}>Open in logbook</Link><button type="button" onClick={onEdit} style={{ border: 0, background: 'none', padding: 0, font: 'inherit', fontWeight: 500, color: 'var(--blue)', cursor: 'pointer' }}>Edit</button></span>
       </div>
     </section>
   );
 }
 
-export default function Stations() {
-  const { stations, status } = useApp();
+function MobilePosition({ s }: { s: Station }) {
+  const { refresh } = useApp();
+  const [grid, setGrid] = useState(s.here?.grid ?? s.grid);
+  const [state, setState] = useState(s.here?.state ?? '');
+  const [county, setCounty] = useState(s.here?.county ?? '');
   const [note, setNote] = useState('');
+  async function save(src: 'gps' | 'typed', g = grid) {
+    try { const p = await profilesApi.position(s.id, { grid: g, state, county, source: src }); setGrid(p.grid); setNote(`Now ${p.grid}${src === 'gps' ? ' from GPS' : ''}. New QSOs carry it.`); refresh(); } catch (e) { setNote((e as Error).message); }
+  }
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); void save('typed'); }} style={{ display: 'flex', flexDirection: 'column', gap: 8, background: 'var(--soft)', borderRadius: 10, padding: 10 }}>
+      <span className="lbl">WHERE YOU ARE NOW{s.here?.at ? ` · SET ${s.here.at.slice(11, 16)} UTC ${s.here.at.slice(0, 10)}` : ''}</span>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <input className="inp m" aria-label="Grid now" value={grid} onChange={(e) => setGrid(e.target.value)} style={{ width: 90 }} />
+        <input className="inp" aria-label="State now" placeholder="State" value={state} onChange={(e) => setState(e.target.value.toUpperCase())} style={{ width: 62 }} />
+        <input className="inp" aria-label="County now" placeholder="County" value={county} onChange={(e) => setCounty(e.target.value)} style={{ flex: 1, minWidth: 90 }} />
+      </div>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <button className="btn" type="submit" style={{ height: 30 }}>Set</button>
+        <button className="btn" type="button" style={{ height: 30 }} onClick={() => gpsGrid().then((g) => { setGrid(g); return save('gps', g); }, (e: Error) => setNote(e.message))}>Use my location</button>
+      </div>
+      {note && <span role="status" style={{ fontSize: 12, color: 'var(--ink2)' }}>{note}</span>}
+    </form>
+  );
+}
+
+const BLANK: Record<StationKind, ProfileInput> = {
+  fixed: { kind: 'fixed', name: '', grid: '' },
+  portable: { kind: 'portable', name: '', grid: '', from: today(), to: today() },
+  mobile: { kind: 'mobile', name: 'Mobile', grid: '', from: today(), to: today() },
+};
+
+function ProfileForm({ s, kind, qsos, onDone }: { s?: Station; kind: StationKind; qsos: number; onDone: (msg?: string) => void }) {
+  const { stations } = useApp();
+  const [f, setF] = useState<ProfileInput>(s ? { ...s, cqZone: s.cqZone ?? '', ituZone: s.ituZone ?? '' } : { ...BLANK[kind], callsign: stations.find((x) => !x.archive)?.callsign ?? '' });
+  const [err, setErr] = useState('');
+  const set = (k: keyof ProfileInput) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  const k = f.kind ?? 'fixed';
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    const body: ProfileInput = { ...f, cqZone: f.cqZone === '' ? undefined : Number(f.cqZone), ituZone: f.ituZone === '' ? undefined : Number(f.ituZone) };
+    try {
+      const r = s ? await profilesApi.update(s.id, body) : await profilesApi.create(body);
+      onDone(`${r.name} saved to stations.yaml${r.tqslLocation && r.upload ? `, LoTW location "${r.tqslLocation}"` : ''}.`);
+    } catch (x) { setErr((x as Error).message); }
+  }
+  const field = (label: string, key: keyof ProfileInput, opts: { mono?: boolean; type?: string; ph?: string; w?: number } = {}) => (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: `1 1 ${opts.w ?? 140}px` }}><span className="lbl">{label}</span>
+      <input className={opts.mono ? 'inp m' : 'inp'} type={opts.type ?? 'text'} placeholder={opts.ph} value={String(f[key] ?? '')} onChange={set(key)} /></label>
+  );
+  return (
+    <form className="card" aria-label={s ? `Edit ${s.name}` : 'New profile'} onSubmit={submit} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <h2>{s ? `Edit ${s.name}` : 'New profile'}</h2>
+        <Seg label="Kind" value={k} options={(Object.keys(KIND) as StationKind[]).map((x) => ({ value: x, label: KIND[x] }))} onChange={(v) => setF({ ...f, kind: v, ...(v === 'portable' && !f.from ? { from: today(), to: today() } : {}) })} />
+        <div style={{ flex: 1 }} />
+        <span style={{ fontSize: 12, color: 'var(--muted)' }}>{k === 'portable' ? 'One place for a while: Field Day, a park, a trip. It is the live profile on its days.' : k === 'mobile' ? 'The grid changes per QSO; set where you are as you go. It is the live profile on its days.' : 'A home station.'}</span>
+      </div>
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+        {field('NAME', 'name', { ph: k === 'portable' ? 'Field Day 2027' : '', w: 200 })}
+        {field('CALLSIGN', 'callsign', { mono: true, ph: k === 'mobile' ? 'with /M if you sign it' : '' })}
+        {field(k === 'mobile' ? 'STARTING GRID' : 'GRID', 'grid', { mono: true, ph: 'EN52wa', w: 110 })}
+        {field('FIRST DAY', 'from', { type: 'date', w: 150 })}
+        {field('LAST DAY', 'to', { type: 'date', w: 150 })}
+      </div>
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+        {k !== 'mobile' && field('STATE', 'state', { ph: 'IL', w: 70 })}
+        {k !== 'mobile' && field('COUNTY', 'county', { w: 150 })}
+        {field('CQ ZONE', 'cqZone', { mono: true, ph: 'from state', w: 90 })}
+        {field('ITU ZONE', 'ituZone', { mono: true, ph: 'from grid', w: 90 })}
+        {field('RIG', 'rig', { w: 140 })}
+        {field('ANTENNA', 'antenna', { w: 140 })}
+      </div>
+      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', fontSize: 13 }}>
+        <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={f.upload ?? true} disabled={!!f.archive} onChange={set('upload')} /> Upload to LoTW</label>
+        {s && <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={!!f.archive} onChange={set('archive')} /> Archive (history only)</label>}
+        {(f.upload ?? true) && !f.archive && <label style={{ display: 'flex', gap: 6, alignItems: 'center', flex: '1 1 260px' }}><span style={{ color: 'var(--muted)' }}>TQSL location</span><input className="inp" value={f.tqslLocation ?? ''} placeholder="made from the call and grid" onChange={set('tqslLocation')} style={{ flex: 1 }} /></label>}
+      </div>
+      {err && <div role="status" className="chip bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{err}</div>}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button className="btn bp" type="submit">{s ? 'Save' : 'Add profile'}</button>
+        <button className="btn" type="button" onClick={() => onDone()}>Cancel</button>
+        {s && qsos === 0 && <button className="btn" type="button" onClick={() => { if (confirm(`Delete ${s.name}? It has no QSOs.`)) void profilesApi.drop(s.id).then(() => onDone(`${s.name} deleted.`), (x: Error) => setErr(x.message)); }}>Delete</button>}
+      </div>
+    </form>
+  );
+}
+
+export default function Stations() {
+  const { stations, status, refresh } = useApp();
+  const [note, setNote] = useState('');
+  const [editing, setEditing] = useState<{ s?: Station; kind: StationKind } | null>(null);
   const live = liveStation(stations);
   const sums = new Map(status?.stations.map((x) => [x.station, x]));
-  const showNote = () => setNote(EDIT_NOTE);
+  const done = (msg?: string) => { setEditing(null); if (msg) { setNote(msg); refresh(); } };
+  const order = [...stations].sort((a, b) => Number(a.archive) - Number(b.archive) || Number(b.id === live?.id) - Number(a.id === live?.id) || (b.from ?? '').localeCompare(a.from ?? ''));
 
   return (
     <>
       <PageHeader title="Station Profiles" sub="Where you were when you made the contact">
-        <button className="btn bp" onClick={showNote}>New profile</button>
+        <button className="btn bp" onClick={() => setEditing({ kind: 'portable' })}>New profile</button>
       </PageHeader>
 
       {note && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{note}</div>}
@@ -90,27 +185,17 @@ export default function Stations() {
         {SETS.map((x, i) => <Fragment key={x}>{i > 0 && <span style={{ color: '#C7C7CC' }}>·</span>}<span>{x}</span></Fragment>)}
       </div>
 
+      {editing && <ProfileForm key={editing.s?.id ?? editing.kind} s={editing.s} kind={editing.kind} qsos={editing.s ? sums.get(editing.s.id)?.total ?? 0 : 0} onDone={done} />}
+
       {stations.length === 0 ? <div className="card"><Loading what="Loading station profiles" /></div> : (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(300px, 100%), 1fr))', gap: 16 }}>
-          {stations.map((s) => <ProfileCard key={s.id} s={s} sum={sums.get(s.id)} live={s.id === live?.id} certs={status?.certificates} />)}
-          {PLANNED.map((p) => (
-            <section key={p.call} className="card" aria-label={`${p.n} (planned, not configured)`} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12, borderStyle: 'dashed' }}>
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 17, fontWeight: 700, color: 'var(--ink2)' }}>{p.n}</div>
-                  <div className="m" style={{ fontSize: 13, color: 'var(--muted)', marginTop: 2 }}>{p.call}</div>
-                </div>
-                <span className="chip info">Planned</span>
-                <Mock what="This planned profile" />
-              </div>
-              <Kv rows={[['Grid', p.grid, true], ['Location', p.loc], ['Zones', p.zones], ['LoTW', p.lotw], ['Contacts', 'Not configured']]} />
-              <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5, borderTop: '1px solid var(--line2)', paddingTop: 10, marginTop: 'auto' }}>{p.note} Not set up in stations.yaml yet.</div>
-            </section>
+          {order.map((s) => <ProfileCard key={s.id} s={s} sum={sums.get(s.id)} live={s.id === live?.id} certs={status?.certificates} onEdit={() => setEditing({ s, kind: s.kind ?? 'fixed' })} />)}
+          {([['portable', 'Plan an outing', 'Field Day, a park, a trip: one grid for some days'], ['mobile', 'Mobile', 'The grid follows you, QSO by QSO']] as const).map(([k, t, sub]) => (
+            <button key={k} onClick={() => setEditing({ kind: k })} style={{ border: '1.5px dashed #C7C7CC', borderRadius: 14, background: '#fff', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, font: 'inherit', color: 'var(--ink2)', cursor: 'pointer', minHeight: 200, padding: 16, textAlign: 'center' }}>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0066CC" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14 M5 12h14" /></svg>
+              <span style={{ fontSize: 14, fontWeight: 600 }}>{t}</span><span style={{ fontSize: 12, color: 'var(--muted)' }}>{sub}</span>
+            </button>
           ))}
-          <button onClick={showNote} style={{ border: '1.5px dashed #C7C7CC', borderRadius: 14, background: '#fff', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, font: 'inherit', color: 'var(--ink2)', cursor: 'pointer', minHeight: 240 }}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0066CC" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14 M5 12h14" /></svg>
-            <span style={{ fontSize: 14, fontWeight: 600 }}>New profile</span><span style={{ fontSize: 12, color: 'var(--muted)' }}>Field Day, a trip, a new house</span>
-          </button>
         </div>
       )}
     </>
