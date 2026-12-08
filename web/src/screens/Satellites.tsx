@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { useLoad } from '../api';
 import { doppler, rangeRateAt, satsApi, type LinkInfo, type SatInfo, type SatPass } from '../api/sats';
 import { Failed, Loading, Mock } from '../components/ui';
+import { remindersApi, useNotifyPermission } from '../api/reminders';
 
 const HOURS = 12;
 const MIN_EL = [0, 15, 30] as const;
@@ -103,6 +104,8 @@ export default function Satellites() {
   const [modeF, setModeF] = useState<ModeF>('FM + linear');
   const [selId, setSel] = useState<string>();
   const [note, setNote] = useState('');
+  const rem = useLoad(() => remindersApi.settings(), []);
+  const [perm, askPerm] = useNotifyPermission();
 
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
   // Refetch every 5 minutes so the window keeps moving and fresh elements are picked up.
@@ -169,8 +172,17 @@ export default function Satellites() {
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   <button className="btn bp" onClick={() => setNote(`Rig control is not connected yet, so Doppler tracking for ${sel.sat} was not armed.`)}>Arm Doppler tracking</button>
-                  <button className="btn" onClick={() => setNote('Reminders are not connected yet, so no reminder was set.')}>Remind me 5 min before</button>
-                  <Mock what="Doppler tracking and reminders (rig control)" />
+                  {(() => {
+                    const set = rem.data?.sats.find((r) => r.norad === sel.norad && r.aos === new Date(sel.aos).toISOString());
+                    const toggle = () => {
+                      if (perm === 'default') askPerm();
+                      (set ? remindersApi.removeSat(set.id) : remindersApi.addSat({ norad: sel.norad, sat: sel.sat, aos: sel.aos, los: sel.los, leadMin: 5 }))
+                        .then(() => { rem.reload(); setNote(set ? `Reminder for the ${sel.sat} pass removed.` : `You will get a notification 5 min before ${sel.sat} rises${perm === 'denied' ? ', once notifications are allowed for this site' : ''}.`); },
+                          (e: Error) => setNote(`Could not save the reminder: ${e.message}`));
+                    };
+                    return <button className="btn" aria-pressed={!!set} onClick={toggle}>{set ? 'Reminder set · remove' : 'Remind me 5 min before'}</button>;
+                  })()}
+                  <Mock what="Doppler tracking (rig control)" />
                 </div>
               </div>
             </section>

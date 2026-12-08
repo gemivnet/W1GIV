@@ -1,5 +1,5 @@
 // Tiny pathname router: links push history, the server answers every path with index.html.
-import { createContext, useContext, useEffect, useState, type AnchorHTMLAttributes, type MouseEvent } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type AnchorHTMLAttributes, type MouseEvent } from 'react';
 
 const Ctx = createContext<{ path: string; go: (to: string) => void }>({ path: '/', go: () => {} });
 
@@ -10,12 +10,12 @@ export function RouterProvider({ children }: { children: React.ReactNode }) {
     addEventListener('popstate', on);
     return () => removeEventListener('popstate', on);
   }, []);
-  const go = (to: string) => {
+  const go = useCallback((to: string) => {
     if (to === location.pathname + location.search) return;
     history.pushState(null, '', to);
     setPath(to);
     scrollTo(0, 0);
-  };
+  }, []);
   return <Ctx.Provider value={{ path, go }}>{children}</Ctx.Provider>;
 }
 

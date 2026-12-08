@@ -7,8 +7,9 @@ import { sats } from './sats.js';
 import { nets } from './nets.js';
 import { rigs } from './rigs.js';
 import { dxcc } from './dxcc.js';
+import { reminders } from './reminders.js';
 
-export const FEATURES: Feature[] = [lookup, solar, spots, sats, nets, rigs, dxcc];
+export const FEATURES: Feature[] = [lookup, solar, spots, sats, nets, rigs, dxcc, reminders];
 
 /** Create every feature's tables (idempotent). Called wherever a Log is opened for real use. */
 export function applySchemas(log: import('../db.js').Log): void {

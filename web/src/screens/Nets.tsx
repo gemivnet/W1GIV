@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useLoad } from '../api';
 import { Link } from '../router';
+import { remindersApi, useNotifyPermission } from '../api/reminders';
 import { Failed, Loading, Seg } from '../components/ui';
 import { band as fmtBand } from '../format';
 import { netsApi, type CalEvent, type Calendar, type DirectoryNet, type Hamfest, type Kind, type MyNet, type MyNetInput, type SourceState } from '../api/nets';
@@ -109,6 +110,26 @@ function Boxes({ items }: { items: [string, ReactNode, boolean?][] }) {
   );
 }
 
+/** Reminder for a followed directory net: off, or a notification some minutes before it starts. */
+function DirReminder({ netKey, note }: { netKey: string; note: (s: string) => void }) {
+  const st = useLoad(() => remindersApi.settings(), [netKey]);
+  const [perm, ask] = useNotifyPermission();
+  const cur = st.data?.nets[netKey];
+  const pick = (v: string) => {
+    const m = v === '' ? null : Number(v);
+    if (m !== null && perm === 'default') ask();
+    remindersApi.setNet(netKey, m).then(() => { st.reload(); note(m === null ? 'Reminder off.' : `Reminder set: ${m} min before.`); }, (err: Error) => note(`Not saved: ${err.message}`));
+  };
+  return (
+    <div className="kv"><span>Reminder</span><span>
+      <select className="inp" aria-label="Reminder" value={cur === undefined ? '' : String(cur)} onChange={(ev) => pick(ev.target.value)} disabled={!st.data} style={{ height: 30, width: 'auto' }}>
+        <option value="">Off</option>{[0, 5, 10, 15, 30, 60].map((m) => <option key={m} value={m}>{m === 0 ? 'At the start' : `${m} min before`}</option>)}
+      </select>
+      {perm === 'denied' && <span style={{ fontSize: 12, color: 'var(--muted)', marginLeft: 8 }}>Notifications are blocked for this site in the browser.</span>}
+    </span></div>
+  );
+}
+
 function NetDetail({ e, cal, now, onChange, note, edit }: { e: CalEvent; cal: Calendar; now: number; onChange: () => void; note: (s: string) => void; edit: (id: number) => void }) {
   const [heardOpen, setHeardOpen] = useState(false);
   const [heard, setHeard] = useState(e.checkedIn?.heard ?? '');
@@ -128,7 +149,7 @@ function NetDetail({ e, cal, now, onChange, note, edit }: { e: CalEvent; cal: Ca
       <Boxes items={[
         mine ? ['NET CONTROL', e.ncs || 'Not set', true] : ['SPONSOR', e.sponsor || 'Not listed'],
         stats && stats.count ? ['YOUR CHECK-INS', `${stats.count} of last ${stats.of}`, true] : ['YOUR CHECK-INS', 'None yet'],
-        mine ? ['REMINDER', e.reminderMin ? `${e.reminderMin} min before` : 'Off'] : ['SCHEDULE', e.schedule || 'Not listed'],
+        mine ? ['REMINDER', e.reminderMin != null ? `${e.reminderMin} min before` : 'Off'] : ['SCHEDULE', e.schedule || 'Not listed'],
       ]} />
       {!mine && (e.location || e.type || (e.freqs?.length ?? 0) > 1) && (
         <div className="kv">
@@ -138,6 +159,7 @@ function NetDetail({ e, cal, now, onChange, note, edit }: { e: CalEvent; cal: Ca
         </div>
       )}
       {mine && (tone || e.mode) && <div className="kv"><span>Mode</span><span>{[e.mode, tone].filter(Boolean).join(' · ')}</span></div>}
+      {!mine && <DirReminder netKey={e.ref} note={note} />}
       {about && <div style={{ fontSize: 13, color: 'var(--ink2)', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{about}</div>}
       <Links links={e.links} />
       {e.checkedIn && <div className="soft" style={{ padding: '8px 12px', fontSize: 13 }}>Checked in at {localHM(e.checkedIn.at, cal.zone)}{e.checkedIn.heard ? ` · stations heard: ${e.checkedIn.heard.split(/[\s,]+/).filter(Boolean).length}` : ''}</div>}
@@ -201,7 +223,7 @@ function Detail({ it, cal, now, onChange, note, edit }: { it: Item | undefined; 
       {e.kind === 'net' && <NetDetail e={e} cal={cal} now={now} onChange={onChange} note={note} edit={edit} />}
       {e.kind === 'sked' && (
         <>
-          <Boxes items={[['WITH', e.title, true], ['REPEATS', isoDate(e.schedule ?? '') ? 'Once' : e.schedule], ['REMINDER', e.reminderMin ? `${e.reminderMin} min before` : 'Off']]} />
+          <Boxes items={[['WITH', e.title, true], ['REPEATS', isoDate(e.schedule ?? '') ? 'Once' : e.schedule], ['REMINDER', e.reminderMin != null ? `${e.reminderMin} min before` : 'Off']]} />
           {e.notes && <div style={{ fontSize: 13, color: 'var(--ink2)', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{e.notes}</div>}
           <div style={{ display: 'flex', gap: 8 }}><button className="btn" onClick={() => edit(Number(e.ref))}>Edit</button></div>
         </>

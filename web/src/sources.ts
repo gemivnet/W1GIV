@@ -69,13 +69,15 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
   sats: { file: 'Satellites.tsx', route: '/satellites', panels: [
     { panel: 'Passes, sky plot, countdown', real: '/api/sats/passes (CelesTrak elements, SGP4)' },
     { panel: 'Uplink, downlink, Doppler', real: '/api/sats (SatNOGS DB transmitters), range rate from the pass track' },
-    { panel: 'Arm Doppler tracking, reminders', mock: 'rig control (rigctld) and reminders' },
+    { panel: 'Remind me before a pass', real: 'POST /api/reminders/sats (browser notification)' },
+    { panel: 'Arm Doppler tracking', mock: 'Doppler retuning over rigctld' },
   ] },
   nets: { file: 'Nets.tsx', route: '/nets', panels: [
     { panel: 'Week and month calendar, detail card, check-in', real: '/api/nets/calendar, POST /api/nets/checkins (net directory sheet, your nets, hamfests, /api/contests, good satellite passes)' },
     { panel: 'New net, New sked, Skeds, Your nets', real: '/api/nets/mine (POST, PUT, DELETE)' },
     { panel: 'Browse directory', real: '/api/nets/directory, POST/DELETE /api/nets/directory/:key/follow' },
     { panel: 'Upcoming hamfests', real: '/api/hamfests?upcoming=1 (hamfest sheet)' },
+    { panel: 'Reminders (your nets, followed nets)', real: '/api/reminders (browser notification)' },
   ] },
 };
 

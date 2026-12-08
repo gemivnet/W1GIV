@@ -1,4 +1,5 @@
 // Left navigation from the canvas's Sidebar component, with live log counts and sync state.
+import { useNotifyPermission } from '../api/reminders';
 import { Link, useRouter } from '../router';
 import { Icon, type IconName } from './Icon';
 import { ago, n } from '../format';
@@ -57,7 +58,17 @@ export function Sidebar({ status, open, onNavigate }: { status?: Status; open: b
         </div>
         <div style={{ color: 'var(--muted)' }}>LoTW {sync ? `${sync.ok ? 'synced' : 'sync failed'} ${ago(sync.finished)}` : 'not synced yet'}</div>
         <div style={{ color: 'var(--muted)' }}>{cert ? `Certificate ${cert.call}: ${cert.status.replace('-', ' ')}` : 'No LoTW certificate'}</div>
+        <Notify />
       </div>
     </nav>
   );
+}
+
+/** Reminder notifications for this browser: on, off (ask), blocked, or not available. */
+function Notify() {
+  const [st, ask] = useNotifyPermission();
+  if (st === 'unsupported') return <div style={{ color: 'var(--muted)' }}>Reminders: this browser has no notifications</div>;
+  if (st === 'granted') return <div style={{ color: 'var(--muted)' }}>Reminders: notifications on</div>;
+  if (st === 'denied') return <div style={{ color: 'var(--muted)' }}>Reminders: notifications blocked in browser settings</div>;
+  return <div style={{ color: 'var(--muted)' }}>Reminders: <button type="button" onClick={ask} style={{ border: 0, background: 'none', padding: 0, font: 'inherit', color: 'var(--link)', cursor: 'pointer' }}>turn on notifications</button></div>;
 }

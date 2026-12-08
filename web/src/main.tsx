@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { useState, type ComponentType } from 'react';
 import { RouterProvider, useRouter } from './router';
 import { AppProvider, useApp } from './app';
+import { useReminderScheduler } from './api/reminders';
 import { Sidebar, NAV, activeKey } from './components/Sidebar';
 import { Icon } from './components/Icon';
 import Operate from './screens/Operate';
@@ -38,8 +39,9 @@ function Page() {
 
 function Shell() {
   const { status } = useApp();
-  const { path } = useRouter();
+  const { path, go } = useRouter();
   const [open, setOpen] = useState(false);
+  useReminderScheduler(go);
   const current = NAV.flatMap((g) => g.items).find((i) => i.key === activeKey(path));
   return (
     <div className="app">
