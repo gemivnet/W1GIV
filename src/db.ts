@@ -158,6 +158,7 @@ export class Log {
       this.db.exec("UPDATE qsos SET qrz_status = 'skip' WHERE json_extract(fields, '$.APP_W1GIV_BUSTED') = 'Y'");
     }
     this.db.exec('CREATE INDEX IF NOT EXISTS qsos_station_qrz ON qsos(station, qrz_status)');
+    this.qrzRefresh();
     // A QSO QRZ already has that leaves its station (deleted, or moved to another station's book) must come off the
     // old book too: remember its QRZ log id, and the next QRZ run sends DELETE for it.
     this.db.exec(`CREATE TABLE IF NOT EXISTS qrz_deletes (id INTEGER PRIMARY KEY, station TEXT NOT NULL, logid TEXT NOT NULL, at TEXT NOT NULL);
@@ -170,6 +171,12 @@ export class Log {
           qrz_uploaded_at = NULL, qrz_confirmed_at = NULL, qrz_hash = NULL, qrz_error = NULL WHERE id = NEW.id;
       END;`);
   }
+
+  /**
+   * The first day QSOs go to QRZ (QRZ_FROM, YYYY-MM-DD): older ones stay home. The owner chose "today onward" when
+   * the books were made (2026-12-08).
+   */
+  qrzFrom: string = /^\d{4}-\d{2}-\d{2}$/.test(process.env.QRZ_FROM ?? '') ? process.env.QRZ_FROM! : '2026-12-08';
 
   /** What reassign() did last: rows changed, and rows already sent to LoTW that it left on their station. */
   lastReassign: { changed: number; held: number } = { changed: 0, held: 0 };
@@ -223,6 +230,7 @@ export class Log {
       )
       .run(stationId, c.call, c.band, c.mode, c.submode, c.modeGroup, c.ts, rec.FREQ ?? null, source, source,
         statusFor(opts.lotwStatus ?? 'new', st), JSON.stringify(sortKeys(rec)), JSON.stringify(defaultsFor(rec, st)), now, now);
+    this.qrzRefresh([Number(r.lastInsertRowid)]);
     return { id: Number(r.lastInsertRowid), created: true, station: stationId };
   }
 
@@ -418,8 +426,10 @@ export class Log {
     let changed = 0;
     const scope = ids ? ` AND id IN (${ids.map(() => '?').join(',') || 'NULL'})` : '';
     const args = ids ?? [];
-    changed += Number(this.db.prepare(`UPDATE qsos SET qrz_status = 'skip' WHERE qrz_status != 'skip' AND json_extract(fields, '$.APP_W1GIV_BUSTED') = 'Y'${scope}`).run(...args).changes);
-    changed += Number(this.db.prepare(`UPDATE qsos SET qrz_status = 'new' WHERE qrz_status = 'skip' AND json_extract(fields, '$.APP_W1GIV_BUSTED') IS NOT 'Y'${scope}`).run(...args).changes);
+    // Not for QRZ: busted calls, and QSOs dated before qrzFrom that QRZ never got (QRZ takes today onward only)
+    const out = `(json_extract(fields, '$.APP_W1GIV_BUSTED') = 'Y' OR (ts < '${this.qrzFrom}' AND qrz_logid IS NULL))`;
+    changed += Number(this.db.prepare(`UPDATE qsos SET qrz_status = 'skip' WHERE qrz_status != 'skip' AND ${out}${scope}`).run(...args).changes);
+    changed += Number(this.db.prepare(`UPDATE qsos SET qrz_status = 'new' WHERE qrz_status = 'skip' AND NOT ${out}${scope}`).run(...args).changes);
     const rows = this.db.prepare(`SELECT id, station, call, band, mode, fields, defaults, qrz_hash FROM qsos
       WHERE qrz_status IN ('uploaded', 'confirmed', 'error') AND qrz_hash IS NOT NULL${scope}`).all(...args) as unknown as
       (Pick<QsoRow, 'id' | 'station' | 'call' | 'band' | 'mode' | 'fields' | 'defaults' | 'qrz_hash'>)[];

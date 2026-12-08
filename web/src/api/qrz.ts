@@ -52,7 +52,7 @@ export function qrzChip(q: Qso): { label: string; short: string; cls: string; ti
     case 'confirmed': return { label: 'Confirmed', short: 'QRZ', cls: 'chip ok', title: `Confirmed on QRZ${z.confirmedOn ? ` ${z.confirmedOn}` : ''}` };
     case 'uploaded': return { label: 'Uploaded', short: 'QRZ', cls: 'chip info', title: `In the QRZ logbook${z.logid ? `, log id ${z.logid}` : ''}` };
     case 'error': return { label: 'Error', short: 'QRZ', cls: 'chip bad', title: `QRZ refused it: ${z.error ?? 'no reason given'}` };
-    case 'skip': return { label: 'Skipped', short: 'QRZ', cls: 'chip', title: 'A busted call: not sent to QRZ' };
+    case 'skip': return { label: 'Not for QRZ', short: 'QRZ', cls: 'chip', title: 'Not sent to QRZ: dated before QRZ logging began, or a busted call' };
     default: return { label: 'To upload', short: 'QRZ', cls: 'chip warn', title: z.logid ? 'Changed since it went up: QRZ gets the new version next sync' : 'Goes to QRZ with the next sync' };
   }
 }

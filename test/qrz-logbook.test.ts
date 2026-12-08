@@ -48,6 +48,7 @@ function setup(keys = `home=${KEY_HOME},old=${KEY_OLD}`) {
     lotw: { baseUrl: 'https://lotw.invalid' }, tqsl: { helper: '/bin/false' }, dataDir: '/nonexistent',
   } as unknown as Config;
   const log = new Log(':memory:', stations);
+  log.qrzFrom = '2000-01-01'; // these tests use 2025 QSOs
   return { cfg, log };
 }
 
@@ -412,4 +413,17 @@ test("records carry the book's own call (a /M profile with a book made for the b
   const sent = q.inserts().filter((c) => c.key === KEY_HOME);
   assert.equal(sent.length, 1);
   assert.equal(sent[0]!.adif!.STATION_CALLSIGN, 'N0CALL', 'STATUS said the book is N0CALL');
+});
+
+test('QSOs dated before qrzFrom never go to QRZ; from that day on they do', async () => {
+  const { cfg, log } = setup();
+  log.qrzFrom = '2025-03-02';
+  const old = log.addQso(rec({}), 'import')!; // 2025-03-01
+  const fresh = log.addQso(rec({ CALL: 'K2YYY', QSO_DATE: '20250302' }), 'import')!;
+  assert.equal(log.qso(old.id)!.qrz_status, 'skip');
+  assert.equal(log.qso(fresh.id)!.qrz_status, 'new');
+  const q = fakeQrz();
+  await qrzSync(cfg, log, { ...fast, fetchImpl: q.impl });
+  assert.deepEqual(q.inserts().map((c) => c.adif!.CALL), ['K2YYY']);
+  assert.equal(log.qso(old.id)!.qrz_status, 'skip');
 });
