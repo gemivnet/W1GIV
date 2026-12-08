@@ -1,0 +1,326 @@
+// WSJT-X (and JTDX, which speaks the same protocol) over its UDP reporting link. WSJT-X sends heartbeats, status,
+// decodes and logged QSOs to the address in Settings > Reporting > UDP Server; this listens there (W1GIV_WSJTX_PORT,
+// default 2237, "off" to disable), keeps the last decodes and status per instance, logs each QSO WSJT-X logs into
+// the main log, and sends Reply (answer a CQ, as a double-click would), Halt Tx and Free Text back to the instance.
+// Messages are Qt QDataStream, big-endian: magic 0xadbccbda, schema, type, id, then the type's fields
+// (NetworkMessage.hpp in the WSJT-X source).
+import { createSocket, type Socket } from 'node:dgram';
+import type { Config } from '../config.js';
+import type { Log } from '../db.js';
+import { parseAdif } from '../adif.js';
+import { clock } from '../extras.js';
+import { bandFromFreq } from '../qso.js';
+import { newQsoProblems } from '../stations.js';
+import { activeRigId, getRig } from './rigs/index.js';
+import { neededFor } from './spots.js';
+import { Reply as HttpReply, type Ctx, type Feature } from './types.js';
+
+export const MAGIC = 0xadbccbda;
+export const T = { Heartbeat: 0, Status: 1, Decode: 2, Clear: 3, Reply: 4, QSOLogged: 5, Close: 6, Replay: 7, HaltTx: 8, FreeText: 9, WSPRDecode: 10, Location: 11, LoggedADIF: 12 } as const;
+
+// ── QDataStream ─────────────────────────────────────────────────────────────────────────────────────────────
+
+export class Reader {
+  private o = 0;
+  constructor(private b: Buffer) {}
+  get left() { return this.b.length - this.o; }
+  u8() { const v = this.b.readUInt8(this.o); this.o += 1; return v; }
+  bool() { return this.u8() !== 0; }
+  u32() { const v = this.b.readUInt32BE(this.o); this.o += 4; return v; }
+  i32() { const v = this.b.readInt32BE(this.o); this.o += 4; return v; }
+  u64() { const v = this.b.readBigUInt64BE(this.o); this.o += 8; return Number(v); }
+  i64() { const v = this.b.readBigInt64BE(this.o); this.o += 8; return Number(v); }
+  f64() { const v = this.b.readDoubleBE(this.o); this.o += 8; return v; }
+  /** QByteArray holding UTF-8; 0xffffffff is null. */
+  str() { const n = this.u32(); if (n === 0xffffffff) return ''; const v = this.b.toString('utf8', this.o, this.o + n); this.o += n; return v; }
+  /** QTime: ms since midnight. */
+  time() { return this.u32(); }
+  /** QDateTime: Julian day, ms of day, time spec (2 = offset from UTC follows). Returns an ISO time. */
+  dateTime() {
+    const jd = this.i64(), ms = this.u32(), spec = this.u8();
+    if (spec === 2) this.i32();
+    return new Date((jd - 2440587.5) * 86400_000 + 43200_000 + ms).toISOString();
+  }
+  // optional trailing fields of older versions
+  has(n: number) { return this.left >= n; }
+}
+
+export class Writer {
+  private parts: Buffer[] = [];
+  private push(n: number, f: (b: Buffer) => void) { const b = Buffer.alloc(n); f(b); this.parts.push(b); return this; }
+  u8(v: number) { return this.push(1, (b) => b.writeUInt8(v)); }
+  bool(v: boolean) { return this.u8(v ? 1 : 0); }
+  u32(v: number) { return this.push(4, (b) => b.writeUInt32BE(v >>> 0)); }
+  i32(v: number) { return this.push(4, (b) => b.writeInt32BE(v)); }
+  f64(v: number) { return this.push(8, (b) => b.writeDoubleBE(v)); }
+  str(s: string) { const d = Buffer.from(s, 'utf8'); this.u32(d.length); this.parts.push(d); return this; }
+  done() { return Buffer.concat(this.parts); }
+}
+
+const header = (type: number, id: string) => new Writer().u32(MAGIC).u32(2).u32(type).str(id);
+
+// ── Messages ────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface WStatus {
+  dialHz: number; mode: string; dxCall: string; report: string; txMode: string; txEnabled: boolean; transmitting: boolean;
+  decoding: boolean; rxDf: number; txDf: number; deCall: string; deGrid: string; dxGrid: string; txWatchdog: boolean;
+  subMode: string; fastMode: boolean; trPeriod: number | null; config: string; txMessage: string;
+}
+export interface WDecode { isNew: boolean; timeMs: number; snr: number; dt: number; df: number; mode: string; message: string; lowConfidence: boolean; offAir: boolean }
+
+export type Parsed =
+  | { type: 'heartbeat'; id: string; maxSchema: number; version: string; revision: string }
+  | { type: 'status'; id: string; status: WStatus }
+  | { type: 'decode'; id: string; decode: WDecode }
+  | { type: 'clear'; id: string }
+  | { type: 'close'; id: string }
+  | { type: 'adif'; id: string; adif: string }
+  | { type: 'other'; id: string; kind: number };
+
+export function parse(buf: Buffer): Parsed | null {
+  if (buf.length < 16 || buf.readUInt32BE(0) !== MAGIC) return null;
+  const r = new Reader(buf);
+  r.u32(); r.u32();
+  const kind = r.u32();
+  const id = r.str();
+  try {
+    switch (kind) {
+      case T.Heartbeat: return { type: 'heartbeat', id, maxSchema: r.u32(), version: r.has(4) ? r.str() : '', revision: r.has(4) ? r.str() : '' };
+      case T.Status: {
+        const s: WStatus = {
+          dialHz: r.u64(), mode: r.str(), dxCall: r.str(), report: r.str(), txMode: r.str(), txEnabled: r.bool(), transmitting: r.bool(),
+          decoding: r.bool(), rxDf: r.u32(), txDf: r.u32(), deCall: r.str(), deGrid: r.str(), dxGrid: r.str(),
+          txWatchdog: r.has(1) ? r.bool() : false, subMode: r.has(4) ? r.str() : '', fastMode: r.has(1) ? r.bool() : false,
+          trPeriod: null, config: '', txMessage: '',
+        };
+        if (r.has(1)) r.u8(); // special operation mode
+        if (r.has(4)) r.u32(); // frequency tolerance
+        if (r.has(4)) { const p = r.u32(); s.trPeriod = p === 0xffffffff ? null : p; }
+        if (r.has(4)) s.config = r.str();
+        if (r.has(4)) s.txMessage = r.str();
+        return { type: 'status', id, status: s };
+      }
+      case T.Decode:
+        return { type: 'decode', id, decode: { isNew: r.bool(), timeMs: r.time(), snr: r.i32(), dt: r.f64(), df: r.u32(), mode: r.str(), message: r.str(), lowConfidence: r.has(1) ? r.bool() : false, offAir: r.has(1) ? r.bool() : false } };
+      case T.Clear: return { type: 'clear', id };
+      case T.Close: return { type: 'close', id };
+      case T.LoggedADIF: return { type: 'adif', id, adif: r.str() };
+      default: return { type: 'other', id, kind };
+    }
+  } catch {
+    return null; // truncated
+  }
+}
+
+export const encode = {
+  reply: (id: string, d: WDecode, modifiers = 0) => {
+    const w = header(T.Reply, id);
+    w.u32(d.timeMs).i32(d.snr).f64(d.dt).u32(d.df).str(d.mode).str(d.message).bool(d.lowConfidence).u8(modifiers);
+    return w.done();
+  },
+  haltTx: (id: string, autoOnly: boolean) => header(T.HaltTx, id).bool(autoOnly).done(),
+  freeText: (id: string, text: string, send: boolean) => header(T.FreeText, id).str(text).bool(send).done(),
+  replay: (id: string) => header(T.Replay, id).done(),
+  // for tests and the simulator
+  heartbeat: (id: string, version = '2.7.0') => header(T.Heartbeat, id).u32(3).str(version).str('').done(),
+  decode: (id: string, d: WDecode) => header(T.Decode, id).bool(d.isNew).u32(d.timeMs).i32(d.snr).f64(d.dt).u32(d.df).str(d.mode).str(d.message).bool(d.lowConfidence).bool(d.offAir).done(),
+  status: (id: string, s: WStatus) => {
+    const w = header(T.Status, id);
+    w.u32(Math.floor(s.dialHz / 2 ** 32)).u32(s.dialHz % 2 ** 32).str(s.mode).str(s.dxCall).str(s.report).str(s.txMode).bool(s.txEnabled).bool(s.transmitting)
+      .bool(s.decoding).u32(s.rxDf).u32(s.txDf).str(s.deCall).str(s.deGrid).str(s.dxGrid).bool(s.txWatchdog).str(s.subMode).bool(s.fastMode)
+      .u8(0).u32(0).u32(s.trPeriod ?? 0xffffffff).str(s.config).str(s.txMessage);
+    return w.done();
+  },
+  adif: (id: string, adif: string) => header(T.LoggedADIF, id).str(adif).done(),
+};
+
+// ── State ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** A decode with what the page needs: who is calling, their grid, and whether the log still needs them. */
+export interface DecodeOut extends WDecode { seq: number; utc: string; at: string; cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: string | null }
+export interface Instance {
+  id: string; address: string; port: number; version: string; lastSeen: string; status: WStatus | null;
+  decodes: DecodeOut[]; logged: { at: string; call: string; band: string; mode: string; id: number | null; error?: string }[];
+}
+
+const GRID = /^[A-R]{2}\d{2}$/;
+/** Caller and grid from a free-form FT8/FT4 message: "CQ DX K1ABC FN42", "W1XYZ K1ABC -12", "K1ABC W1XYZ RR73". */
+export function parseMessage(msg: string, me: string): { cq: boolean; call: string | null; grid: string | null; toMe: boolean } {
+  const w = msg.trim().toUpperCase().split(/\s+/);
+  const cq = w[0] === 'CQ';
+  const toMe = !!me && w[0] === me.toUpperCase();
+  let call: string | null = null, grid: string | null = null;
+  if (cq) {
+    const rest = w.slice(1).filter((x) => !/^[A-Z]{2,4}$/.test(x) || /\d/.test(x)); // drop "DX", "POTA", "NA"
+    call = rest[0] ?? null;
+    grid = rest[1] && GRID.test(rest[1]) && rest[1] !== 'RR73' ? rest[1] : null;
+  } else if (w.length >= 2) {
+    call = w[1]!;
+    grid = w[2] && GRID.test(w[2]) && w[2] !== 'RR73' ? w[2] : null;
+  }
+  // hashed calls come as <K1ABC>; anything without a digit ("<...>", a word) is not a call
+  if (call) { call = call.replace(/[<>]/g, ''); if (!/\d/.test(call) || !/[A-Z]/.test(call) || call.length < 3) call = null; }
+  return { cq, call, grid, toMe };
+}
+
+/** "20M" from a dial frequency in Hz. */
+export const bandOf = (hz: number) => (bandFromFreq(String(hz / 1e6)) ?? '').toUpperCase();
+
+const MAX_DECODES = 400;
+const STALE_MS = 60_000;
+
+export class Hub {
+  instances = new Map<string, Instance>();
+  private seq = 0;
+  /** Set when this logged a QSO, so the next decode re-reads what is worked. */
+  private logChanged = false;
+  sock: Socket | null = null;
+  listening: { port: number; error: string | null } = { port: 0, error: null };
+
+  constructor(private log: Log, private cfg: Config) {}
+
+  handle(buf: Buffer, from: { address: string; port: number }): void {
+    const m = parse(buf);
+    if (!m) return;
+    const now = clock().toISOString();
+    let inst = this.instances.get(m.id);
+    if (!inst) {
+      inst = { id: m.id, address: from.address, port: from.port, version: '', lastSeen: now, status: null, decodes: [], logged: [] };
+      this.instances.set(m.id, inst);
+    }
+    inst.address = from.address; inst.port = from.port; inst.lastSeen = now;
+    switch (m.type) {
+      case 'heartbeat': inst.version = m.version; break;
+      case 'status': inst.status = m.status; break;
+      case 'clear': inst.decodes = []; break;
+      case 'close': this.instances.delete(m.id); break;
+      case 'decode': {
+        const d = m.decode;
+        const me = inst.status?.deCall ?? '';
+        const p = parseMessage(d.message, me);
+        const band = inst.status ? bandOf(inst.status.dialHz) : '';
+        const needed = p.call && band ? neededFor(this.log, p.call, band, d.mode === '~' ? 'FT8' : d.mode === '+' ? 'FT4' : inst.status?.mode ?? 'FT8', p.grid, this.logChanged) : null;
+        const hh = Math.floor(d.timeMs / 3600_000), mm = Math.floor(d.timeMs / 60_000) % 60, ss = Math.floor(d.timeMs / 1000) % 60;
+        const utc = [hh, mm, ss].map((x) => String(x).padStart(2, '0')).join('');
+        this.logChanged = false;
+        inst.decodes.push({ ...d, seq: ++this.seq, utc, at: now, ...p, needed });
+        if (inst.decodes.length > MAX_DECODES) inst.decodes.splice(0, inst.decodes.length - MAX_DECODES);
+        break;
+      }
+      case 'adif': this.logAdif(inst, m.adif); break;
+    }
+  }
+
+  /** Put a QSO WSJT-X logged into the main log, with the active rig when WSJT-X did not say. */
+  logAdif(inst: Instance, adif: string): void {
+    const at = clock().toISOString();
+    for (const rec of parseAdif(adif).records) {
+      const call = rec.CALL ?? '?';
+      if (!rec.MY_RIG) {
+        const rid = activeRigId(this.log);
+        const rig = rid ? getRig(this.log, rid) : null;
+        if (rig) rec.MY_RIG = rig.model || rig.name;
+      }
+      const problems = newQsoProblems(this.cfg, [rec]);
+      if (problems.length) { inst.logged.unshift({ at, call, band: rec.BAND ?? '', mode: rec.MODE ?? '', id: null, error: problems[0]!.reason }); continue; }
+      const added = this.log.addQso(rec, 'wsjtx');
+      inst.logged.unshift({ at, call, band: rec.BAND ?? '', mode: rec.MODE ?? '', id: added?.id ?? null });
+      this.logChanged = true;
+    }
+    inst.logged.splice(20);
+  }
+
+  /** The instance to talk to: the one asked for, else the one heard from most recently. */
+  pick(id?: string): Instance | undefined {
+    if (id) return this.instances.get(id);
+    return [...this.instances.values()].sort((a, b) => b.lastSeen.localeCompare(a.lastSeen))[0];
+  }
+
+  send(inst: Instance, buf: Buffer): Promise<void> {
+    return new Promise((res, rej) => {
+      if (!this.sock) return rej(new Error('the WSJT-X link is not listening'));
+      this.sock.send(buf, inst.port, inst.address, (e) => (e ? rej(e) : res()));
+    });
+  }
+
+  json(since = 0) {
+    const now = clock().getTime();
+    return {
+      // where WSJT-X should send (the host's LAN address, from the stack's env; the container cannot see it)
+      listening: { ...this.listening, advertise: process.env.W1GIV_WSJTX_ADVERTISE || null },
+      instances: [...this.instances.values()].map((i) => ({
+        id: i.id, address: i.address, version: i.version, lastSeen: i.lastSeen, online: now - Date.parse(i.lastSeen) < STALE_MS,
+        status: i.status, band: i.status ? bandOf(i.status.dialHz) : null,
+        decodes: i.decodes.filter((d) => d.seq > since), lastSeq: i.decodes.at(-1)?.seq ?? since, logged: i.logged,
+      })).sort((a, b) => b.lastSeen.localeCompare(a.lastSeen)),
+    };
+  }
+
+  listen(port: number, host = '0.0.0.0'): Promise<void> {
+    return new Promise((res) => {
+      const s = createSocket({ type: 'udp4', reuseAddr: true });
+      s.on('message', (b, r) => { try { this.handle(b, r); } catch (e) { console.error('wsjtx:', (e as Error).message); } });
+      s.on('error', (e) => { this.listening = { port, error: e.message }; console.error('wsjtx:', e.message); res(); });
+      s.bind(port, host, () => { this.sock = s; this.listening = { port: s.address().port, error: null }; res(); });
+    });
+  }
+
+  close(): void { try { this.sock?.close(); } catch { /* closed */ } this.sock = null; }
+}
+
+const hubs = new WeakMap<Log, Hub>();
+export const hubFor = (log: Log, cfg: Config) => { let h = hubs.get(log); if (!h) { h = new Hub(log, cfg); hubs.set(log, h); } return h; };
+
+class Bad extends Error {}
+const obj = async (c: Ctx) => { const b = await c.body(); return (b && typeof b === 'object' ? b : {}) as Record<string, unknown>; };
+const wrap = (fn: (c: Ctx) => unknown) => async (c: Ctx) => {
+  try { return await fn(c); } catch (e) { if (e instanceof Bad) return new HttpReply(422, { error: e.message }); throw e; }
+};
+const target = (c: Ctx, b: Record<string, unknown>) => {
+  const inst = hubFor(c.log, c.cfg).pick(typeof b.id === 'string' ? b.id : undefined);
+  if (!inst) throw new Bad('no WSJT-X has been heard from: set its UDP Server to this server');
+  return inst;
+};
+
+export const wsjtx: Feature = {
+  name: 'wsjtx',
+  routes: [
+    { method: 'GET', path: '/api/wsjtx', handle: ({ log, cfg, url }) => hubFor(log, cfg).json(Number(url.searchParams.get('since') ?? 0) || 0) },
+    {
+      // Answer a decode, as a double-click on it in WSJT-X would
+      method: 'POST', path: '/api/wsjtx/reply', handle: wrap(async (c) => {
+        const b = await obj(c);
+        const inst = target(c, b);
+        const d = inst.decodes.find((x) => x.seq === Number(b.seq));
+        if (!d) throw new Bad('that decode is gone (WSJT-X cleared its band activity)');
+        await hubFor(c.log, c.cfg).send(inst, encode.reply(inst.id, d, 0));
+        return { ok: true };
+      }),
+    },
+    {
+      method: 'POST', path: '/api/wsjtx/halt', handle: wrap(async (c) => {
+        const b = await obj(c);
+        const inst = target(c, b);
+        await hubFor(c.log, c.cfg).send(inst, encode.haltTx(inst.id, b.autoOnly === true));
+        return { ok: true };
+      }),
+    },
+    {
+      method: 'POST', path: '/api/wsjtx/freetext', handle: wrap(async (c) => {
+        const b = await obj(c);
+        const inst = target(c, b);
+        const text = String(b.text ?? '').toUpperCase().slice(0, 13);
+        if (!text.trim()) throw new Bad('free text is empty');
+        await hubFor(c.log, c.cfg).send(inst, encode.freeText(inst.id, text, b.send === true));
+        return { ok: true };
+      }),
+    },
+  ],
+  start: (cfg, log) => {
+    const p = process.env.W1GIV_WSJTX_PORT ?? '2237';
+    if (p === 'off') return;
+    const hub = hubFor(log, cfg);
+    void hub.listen(Number(p) || 2237);
+    return () => hub.close();
+  },
+};

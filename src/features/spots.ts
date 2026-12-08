@@ -529,6 +529,12 @@ const status: Record<SpotSource, SourceStatus> = {
 
 const buffer = new SpotBuffer(500);
 const worked = new Worked();
+
+/** Whether the log still needs this call on this band and mode (for WSJT-X decodes); the grid counts on VHF. */
+export function neededFor(log: Log, call: string, band: string, mode: string, grid: string | null, fresh = false): Needed {
+  worked.refresh(log, fresh);
+  return worked.needed({ source: 'cluster', call, freq: 0, band: band.toUpperCase(), mode, spotter: '', time: '', comment: grid ?? '' } as Spot);
+}
 /** RBN spots of our own call: who hears us (any distance), last 30 minutes. */
 const heardMe: Spot[] = [];
 

@@ -24,7 +24,7 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
   ] },
   digital: { file: 'Digital.tsx', route: '/digital', panels: [
     { panel: 'Recent FT8 in the log', real: '/api/qsos?mode=FT8' },
-    { panel: 'Waterfall, decodes, TX', mock: 'WSJT-X UDP link' },
+    { panel: 'Passband, band activity, QSO, logged', real: '/api/wsjtx (WSJT-X UDP link: decodes, status, Reply, Halt Tx, logged ADIF)' },
   ] },
   contest: { file: 'Contest.tsx', route: '/contest', panels: [
     { panel: 'Contest calendar', real: '/api/contests (WA7BNM RSS)' },

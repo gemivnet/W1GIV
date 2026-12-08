@@ -24,7 +24,7 @@ ticked in the commit that finishes it. `web/src/sources.ts` is the source of tru
 - [x] Scanner: step a rig through a memory group or a range over rigctld, stop on signal (S meter)
 - [x] Satellites: Doppler tracking that retunes the rig through rigctld during a pass
 - [x] Memories: write a radio's channel plan over rigctld where hamlib supports it
-- [ ] Digital: WSJT-X UDP link (decodes, status, logged QSOs) from WSJT-X next to the radio
+- [x] Digital: WSJT-X UDP link (decodes, status, logged QSOs) from WSJT-X next to the radio
 
 ## Run it
 

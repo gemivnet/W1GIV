@@ -1,7 +1,7 @@
 // Keeps web/src/sources.ts honest: what it says is mock or real must match what each screen file does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { SOURCES, isMock } from '../web/src/sources.ts';
 
 const dir = new URL('../web/src/screens/', import.meta.url);
@@ -29,5 +29,6 @@ for (const [key, s] of Object.entries(SOURCES)) {
 
 test('mock files carry the banner', () => {
   const mdir = new URL('../web/src/mock/', import.meta.url);
-  for (const f of readdirSync(mdir)) assert.match(readFileSync(new URL(f, mdir), 'utf8'), /^\/\/ ═══ MOCK DATA ═══/, f);
+  // every mock has been replaced; if one comes back it must say so
+  for (const f of existsSync(mdir) ? readdirSync(mdir) : []) assert.match(readFileSync(new URL(f, mdir), 'utf8'), /^\/\/ ═══ MOCK DATA ═══/, f);
 });

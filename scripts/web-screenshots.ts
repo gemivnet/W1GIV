@@ -130,6 +130,29 @@ log.setState('sync.last', JSON.stringify({ started: '2025-06-14T08:30:00Z', fini
 log.setState('lotw.qsos.since', '2025-06-14 08:30:40');
 log.setState('lotw.qsls.since', '2025-06-14 08:30:55');
 
+// A WSJT-X instance on 20 m FT8, fed through the same parser the UDP link uses. Invented calls.
+{
+  const { encode, hubFor } = await import('../src/features/wsjtx.ts');
+  const hub = hubFor(log, cfg);
+  const from = { address: '127.0.0.1', port: 52237 };
+  hub.handle(encode.heartbeat('WSJT-X', '2.7.0'), from);
+  hub.handle(encode.status('WSJT-X', {
+    dialHz: 14_074_000, mode: 'FT8', dxCall: 'CT1EHX', report: '-14', txMode: 'FT8', txEnabled: true, transmitting: false, decoding: true,
+    rxDf: 1412, txDf: 1690, deCall: 'N0CALL', deGrid: 'EN52', dxGrid: 'IM58', txWatchdog: false, subMode: '', fastMode: false,
+    trPeriod: 15, config: 'Default', txMessage: 'CT1EHX N0CALL R-09',
+  }), from);
+  const t0 = (Date.parse(NOW) % 86400_000) - 60_000;
+  const periods: [number, string, number, number][][] = [
+    [[-14, 'CQ CT1EHX IM58', 1412, 0.2], [-3, 'CQ K9JM EN52', 612, 0.1], [-19, 'JA1QOW VK2DX R-11', 1890, 0.4], [-8, 'CQ DX EA7HG IM76', 2240, 0.0], [-21, 'CQ ZL1BYZ RF73', 330, 0.3]],
+    [[-12, 'N0CALL CT1EHX -14', 1690, 0.2], [-6, 'N0AX W4GJ EM73', 980, 0.1], [-17, 'CQ PJ4MM FK52', 2510, 0.5], [-10, 'KD8RTL VE7CC RR73', 1130, 0.2]],
+    [[-2, 'CQ K9JM EN52', 612, 0.1], [-15, 'CQ OH8X KP34', 2780, 0.3], [-9, 'W5KFT HK3W -07', 1505, 0.1], [-13, 'CQ POTA KI5ZZQ EM10', 420, 0.2]],
+    [[-11, 'N0CALL CT1EHX RR73', 1690, 0.2], [-7, 'CQ W4GJ EM73', 980, 0.1], [-16, 'VK2DX JA1QOW RR73', 1890, 0.3]],
+  ];
+  periods.forEach((list, i) => list.forEach(([snr, message, df, dt]) => hub.handle(encode.decode('WSJT-X', {
+    isNew: true, timeMs: t0 + i * 15_000, snr, dt, df, mode: '~', message, lowConfidence: false, offAir: false,
+  }), from)));
+}
+
 const server = createApp(cfg, log).listen(0, '127.0.0.1');
 await new Promise((r) => server.once('listening', r));
 const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

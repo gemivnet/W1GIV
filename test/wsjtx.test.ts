@@ -1,0 +1,117 @@
+// WSJT-X UDP link: the QDataStream codec, message parsing, the hub's state, logging, and a real UDP round trip
+// (a fake WSJT-X on a random port sends a heartbeat and a decode, the server answers it with a Reply).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createSocket } from 'node:dgram';
+import { Log } from '../src/db.ts';
+import { parseStations, type Config } from '../src/config.ts';
+import { applySchemas } from '../src/features/index.ts';
+import { bandOf, encode, Hub, parse, parseMessage, Reader, T, wsjtx, type WDecode, type WStatus } from '../src/features/wsjtx.ts';
+
+const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
+const live = stations.find((s) => !s.archive)!;
+const cfg = { stations } as Config;
+const status: WStatus = {
+  dialHz: 14_074_000, mode: 'FT8', dxCall: '', report: '', txMode: 'FT8', txEnabled: false, transmitting: false, decoding: true,
+  rxDf: 1500, txDf: 1200, deCall: live.callsign, deGrid: live.grid.slice(0, 4), dxGrid: '', txWatchdog: false, subMode: '', fastMode: false,
+  trPeriod: 15, config: 'Default', txMessage: '',
+};
+const dec = (message: string, df = 1000, snr = -10): WDecode => ({ isNew: true, timeMs: (12 * 3600 + 30 * 60 + 15) * 1000, snr, dt: 0.2, df, mode: '~', message, lowConfidence: false, offAir: false });
+
+test('wsjtx: codec round trip and message parsing', () => {
+  const s = parse(encode.status('WSJT-X', status));
+  assert.equal(s?.type, 'status');
+  assert.deepEqual(s?.type === 'status' && s.status, status);
+  const d = parse(encode.decode('WSJT-X', dec('CQ DX K1ABC FN42')));
+  assert.deepEqual(d?.type === 'decode' && d.decode, dec('CQ DX K1ABC FN42'));
+  const h = parse(encode.heartbeat('JTDX', '2.2.159'));
+  assert.deepEqual(h, { type: 'heartbeat', id: 'JTDX', maxSchema: 3, version: '2.2.159', revision: '' });
+  assert.equal(parse(Buffer.from('not wsjtx at all, just some bytes')), null);
+  assert.equal(parse(encode.decode('X', dec('CQ K1ABC')).subarray(0, 30)), null, 'truncated');
+
+  assert.deepEqual(parseMessage('CQ DX K1ABC FN42', 'W9XX'), { cq: true, call: 'K1ABC', grid: 'FN42', toMe: false });
+  assert.deepEqual(parseMessage('CQ POTA KI5ZZQ EM10', 'W9XX'), { cq: true, call: 'KI5ZZQ', grid: 'EM10', toMe: false });
+  assert.deepEqual(parseMessage('W9XX K1ABC -12', 'W9XX'), { cq: false, call: 'K1ABC', grid: null, toMe: true });
+  assert.deepEqual(parseMessage('K1ABC W9XX RR73', 'N0NE'), { cq: false, call: 'W9XX', grid: null, toMe: false });
+  assert.deepEqual(parseMessage('K1ABC <PJ4/W9XX> R-07', ''), { cq: false, call: 'PJ4/W9XX', grid: null, toMe: false });
+  assert.equal(parseMessage('TNX 73 GL', '').call, null);
+  assert.equal(bandOf(14_074_000), '20M');
+  assert.equal(bandOf(50_313_000), '6M');
+});
+
+test('wsjtx: the hub keeps status and decodes, clears, and logs WSJT-X QSOs', () => {
+  const log = new Log(':memory:', stations);
+  applySchemas(log);
+  const hub = new Hub(log, cfg);
+  const from = { address: '127.0.0.1', port: 50000 };
+  hub.handle(encode.heartbeat('WSJT-X'), from);
+  hub.handle(encode.status('WSJT-X', status), from);
+  hub.handle(encode.decode('WSJT-X', dec('CQ K1ABC FN42', 800)), from);
+  hub.handle(encode.decode('WSJT-X', dec(`${live.callsign} K1ABC -05`, 1200)), from);
+  let j = hub.json();
+  assert.equal(j.instances.length, 1);
+  const i = j.instances[0]!;
+  assert.equal(i.version, '2.7.0');
+  assert.equal(i.band, '20M');
+  assert.equal(i.online, true);
+  assert.deepEqual(i.decodes.map((d) => [d.utc, d.call, d.cq, d.toMe, d.needed]), [['123015', 'K1ABC', true, false, 'entity'], ['123015', 'K1ABC', false, true, 'entity']]);
+  assert.equal(hub.json(i.lastSeq).instances[0]!.decodes.length, 0, 'since');
+  hub.handle(encode.adif('WSJT-X', `<CALL:5>K1ABC <QSO_DATE:8>20261208 <TIME_ON:6>123100 <BAND:3>20m <MODE:3>FT8 <FREQ:9>14.075200 <RST_SENT:3>-05 <RST_RCVD:3>-12 <STATION_CALLSIGN:${live.callsign.length}>${live.callsign} <MY_GRIDSQUARE:${live.grid.length}>${live.grid} <EOR>`), from);
+  j = hub.json();
+  const lg = j.instances[0]!.logged[0]!;
+  assert.equal(lg.call, 'K1ABC');
+  assert.equal(lg.error, undefined);
+  assert.ok(lg.id);
+  assert.equal(log.qso(lg.id!)?.call, 'K1ABC');
+  // a QSO from a grid no profile has is refused, with the reason
+  hub.handle(encode.adif('WSJT-X', '<CALL:5>K2XYZ <QSO_DATE:8>20261208 <TIME_ON:6>123300 <BAND:3>20m <MODE:3>FT8 <STATION_CALLSIGN:4>N0NE <MY_GRIDSQUARE:6>AA00aa <EOR>'), from);
+  assert.match(hub.json().instances[0]!.logged[0]!.error ?? '', /no station profile/);
+  // worked now: K1ABC no longer needed on 20m FT8
+  hub.handle(encode.decode('WSJT-X', dec('CQ K1ABC FN42', 800)), from);
+  assert.equal(hub.json().instances[0]!.decodes.at(-1)!.needed, null);
+  hub.handle(Buffer.concat([new Uint8Array([0xad, 0xbc, 0xcb, 0xda]), new Uint8Array([0, 0, 0, 2, 0, 0, 0, T.Clear]), new Uint8Array([0, 0, 0, 6]), Buffer.from('WSJT-X')]), from);
+  assert.equal(hub.json().instances[0]!.decodes.length, 0, 'cleared');
+});
+
+test('wsjtx: a reply goes back over UDP to the instance, echoing the decode', async () => {
+  const log = new Log(':memory:', stations);
+  applySchemas(log);
+  const hub = new Hub(log, cfg);
+  await hub.listen(0, '127.0.0.1');
+  const port = hub.listening.port;
+  const fake = createSocket('udp4');
+  await new Promise<void>((r) => fake.bind(0, '127.0.0.1', () => r()));
+  const got: Buffer[] = [];
+  fake.on('message', (b) => got.push(b));
+  const sendTo = (b: Buffer) => new Promise<void>((r) => fake.send(b, port, '127.0.0.1', () => r()));
+  try {
+    await sendTo(encode.heartbeat('WSJT-X'));
+    await sendTo(encode.status('WSJT-X', status));
+    await sendTo(encode.decode('WSJT-X', dec('CQ K1ABC FN42', 812, -14)));
+    for (let n = 0; n < 100 && !hub.json().instances[0]?.decodes.length; n++) await new Promise((r) => setTimeout(r, 10));
+    const d = hub.json().instances[0]!.decodes[0]!;
+    // through the route, as the page calls it (hubFor needs the same log, so register this hub)
+    const route = (p: string) => wsjtx.routes!.find((x) => x.path === p)!;
+    const { hubFor } = await import('../src/features/wsjtx.ts');
+    const h2 = hubFor(log, cfg);
+    h2.sock = hub.sock; h2.instances = hub.instances;
+    const res = await route('/api/wsjtx/reply').handle({ log, cfg, body: async () => ({ seq: d.seq }) } as never);
+    assert.deepEqual(res, { ok: true });
+    await route('/api/wsjtx/halt').handle({ log, cfg, body: async () => ({}) } as never);
+    for (let n = 0; n < 100 && got.length < 2; n++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(got.length, 2);
+    const r = new Reader(got[0]!);
+    assert.equal(r.u32(), 0xadbccbda); r.u32();
+    assert.equal(r.u32(), T.Reply);
+    assert.equal(r.str(), 'WSJT-X');
+    assert.deepEqual([r.time(), r.i32(), r.f64(), r.u32(), r.str(), r.str(), r.bool(), r.u8()], [d.timeMs, -14, 0.2, 812, '~', 'CQ K1ABC FN42', false, 0]);
+    const h = new Reader(got[1]!); h.u32(); h.u32();
+    assert.equal(h.u32(), T.HaltTx);
+    const bad = await route('/api/wsjtx/reply').handle({ log, cfg, body: async () => ({ seq: 99999 }) } as never) as { status: number };
+    assert.equal(bad.status, 422);
+  } finally {
+    fake.close();
+    hub.close();
+  }
+});
