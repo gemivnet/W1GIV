@@ -1,5 +1,7 @@
-// QSO detail: one contact from /api/qsos/<id>, every ADIF field, its LoTW history and other contacts with the call.
+// QSO detail: one contact from /api/qsos/<id>, every ADIF field, its LoTW history, other contacts with the call,
+// and a callsign lookup (/api/lookup/<call>) with each field's source.
 import { api, ApiError, useLoad, type Qso, type Station } from '../api';
+import { lookupApi, SOURCE_LABEL, type Lookup, type LookupField } from '../api/lookup';
 import { useApp } from '../app';
 import { Link, useRouter } from '../router';
 import { Failed, Loading } from '../components/ui';
@@ -84,6 +86,7 @@ function Detail({ q, crumb }: { q: Qso; crumb: React.ReactNode }) {
   const { stations } = useApp();
   const { go } = useRouter();
   const others = useLoad(() => api.qsos({ call: q.call, limit: 20 }), [q.call]);
+  const lk = useLoad(() => lookupApi.lookup(q.call), [q.call]);
   const f = q.fields;
   const st: Station | undefined = stations.find((s) => s.id === q.station);
   const l = lotw(q);
@@ -105,7 +108,8 @@ function Detail({ q, crumb }: { q: Qso; crumb: React.ReactNode }) {
     ['Band · mode', `${band(q.band)} · ${mode(q)}`],
     ['RST sent / rcvd', rstS || rstR ? `${rstS || '?'} / ${rstR || '?'}` : '', true],
     ['Distance', path(myGrid || st?.grid, grid), true],
-    ['DXCC', dxcc ? `${country || 'Entity'} (${dxcc})` : country],
+    ['DXCC', dxcc ? `${country || 'Entity'} (${dxcc})` : country || (lk.data?.dxcc
+      ? <>{lk.data.entity} ({lk.data.dxcc}) <span style={{ color: 'var(--muted)' }}>· from the callsign</span></> : '')],
     ['County', v('CNTY')],
     ['Zones', [cq && `CQ ${Number(cq)}`, itu && `ITU ${Number(itu)}`].filter(Boolean).join(' · ')],
   ];
@@ -178,6 +182,7 @@ function Detail({ q, crumb }: { q: Qso; crumb: React.ReactNode }) {
         </section>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+          <LookupCard call={q.call} state={lk} />
           <section className="card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 8 }}>
             <h2>Notes</h2>
             {notes.length ? notes.map((t, i) => <p key={i} style={{ margin: 0, fontSize: 13, color: 'var(--ink2)', lineHeight: 1.5 }}>{t}</p>)
@@ -212,5 +217,51 @@ function Detail({ q, crumb }: { q: Qso; crumb: React.ReactNode }) {
         @media (max-width: 520px) { .qd-kv { grid-template-columns: minmax(0,1fr) !important; gap: 2px 0 !important; } .qd-kv > span:nth-child(even) { margin-bottom: 8px; } }
       `}</style>
     </>
+  );
+}
+
+const LK_ROWS: [string, LookupField[], (l: Lookup) => string][] = [
+  ['Name', ['name'], (l) => l.name ?? ''],
+  ['Location', ['city', 'state', 'zip'], (l) => [l.city, [l.state, l.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')],
+  ['Country', ['country'], (l) => l.country ?? ''],
+  ['Grid', ['grid'], (l) => l.grid ?? ''],
+  ['License', ['licenseClass', 'licenseStatus'], (l) => [l.licenseClass, l.licenseStatus].filter(Boolean).join(' · ')],
+  ['Granted / expires', ['granted', 'expires'], (l) => (l.granted || l.expires ? `${l.granted ?? '?'} / ${l.expires ?? '?'}` : '')],
+  ['Previous call', ['previousCall'], (l) => l.previousCall ?? ''],
+  ['Zones', ['cqz', 'ituz'], (l) => [l.cqz && `CQ ${l.cqz}`, l.ituz && `ITU ${l.ituz}`].filter(Boolean).join(' · ')],
+];
+
+/** Who holds the call, from /api/lookup: each row says which provider it came from. */
+function LookupCard({ call, state }: { call: string; state: { data?: Lookup; error?: string; reload: () => void } }) {
+  const l = state.data;
+  const rows = l ? LK_ROWS.map(([k, fields, val]) => {
+    const v = val(l);
+    const srcs = [...new Set(fields.map((f) => l.from[f]).filter(Boolean))].map((s) => SOURCE_LABEL[s!]);
+    const note = fields.map((f) => l.notes[f]).filter(Boolean).join('; ');
+    return { k, v, src: srcs.join(', '), note };
+  }).filter((r) => r.v) : [];
+  const failed = l?.sources.filter((s) => s.status === 'error') ?? [];
+  return (
+    <section className="card" aria-label={`Lookup for ${call}`} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><h2>Lookup</h2><div style={{ flex: 1 }} />
+        {l?.homeCall && <span className="m" style={{ fontSize: 12, color: 'var(--muted)' }}>as {l.homeCall}</span>}</div>
+      {state.error ? <Failed error={state.error} retry={state.reload} /> : !l ? <Loading /> : (
+        <>
+          {!l.found && <div style={{ fontSize: 13, color: 'var(--muted)' }}>No license record found for {l.homeCall ?? call}.{rows.length ? ' Country from the callsign prefix.' : ''}</div>}
+          {rows.length > 0 && (
+            <div className="kv" style={{ gridTemplateColumns: 'minmax(96px,max-content) minmax(0,1fr)' }}>
+              {rows.flatMap((r) => [
+                <span key={r.k}>{r.k}</span>,
+                <span key={`${r.k}=`} style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                  {r.v}
+                  <span style={{ display: 'block', fontSize: 11, color: 'var(--muted)' }}>{r.src}{r.note ? ` · ${r.note}` : ''}</span>
+                </span>,
+              ])}
+            </div>
+          )}
+          {failed.length > 0 && <div style={{ fontSize: 12, color: 'var(--muted)' }}>{failed.map((s) => `${SOURCE_LABEL[s.source]} unavailable: ${s.detail ?? 'error'}`).join('. ')}</div>}
+        </>
+      )}
+    </section>
   );
 }

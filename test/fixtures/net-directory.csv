@@ -1,0 +1,24 @@
+,,XAND / Example Area Net Directory,,,,,,,,,"Updated as of Mar 3, 2026",
+Day,Time CST,Name Of Net,Sponsor ,Location,Type,Rec. Audio,Freq,Offset,PL,Internet Link,Site/Info,Last checked
+Daily,7:00AM,Morning Coffee Net,ARC1,"Anytown, XX",General ,,145.110,-,100.0,"AS: 12345
+EL: N0CALL-R",https://example.org/,
+,,,,,,,442.100,+,100.0,,,
+Weekdays,12:00PM,Lunch Net,ARC2,"Othertown, XX",Roundtable,,146.520,,Smplx,,,
+,,Backup Repeater for Lunch Net,,,,,147.000,+,123.0,,,
+Daily - Except Fridays,8:00PM,AM Gathering,ARC3,Somewhere,Roundtable,,144.400,,AM,,,
+Monday - Saturday,10:00AM,Mobile Net,ARC4,Region,Informal,,1.900,,,,www.example.net,
+,,,,,,,,,,,,
+1st 3rd 5th Saturday,8:00PM,Music Net,,County X,Music,,147.045,+,131.8,,,
+First & Third Tuesday,8:00PM,Emcomm Net,ARC5,"Anytown, XX",EMA,,145.430,-,107.2,,,
+"2nd & 4th
+Wednesday",7:30PM,Builders Net,ARC6,,Tech,,146.640,-,107.2,,,
+1st Thurs (Oct to Feb) @ 7:00PM,,Winter Net,ARC7,,Club,,146.880,-,114.8,,,
+?,,RTTY Autostart Net,,,,,145.030,,,,,
+Dec 26,8:00PM,Boxing Day Net,ARC8,,,,147.045,+,131.8,,,
+Every blue moon,8:00PM,Mystery Net,,,,,146.000,,,,,
+,,"Directory History
+This list was started by volunteers long ago.
+
+Email the editor to help.",,,,,,,,,"Change Log:
+Mar 3, 2026
+Added a net"

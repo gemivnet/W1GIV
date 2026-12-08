@@ -1,110 +1,95 @@
-// Memories: one channel library, pushed to every radio. Sample data in local state until rig control exists.
-import { useRef, useState, type DragEvent } from 'react';
-import { PageHeader, Sample, Seg } from '../components/ui';
-import { DEFAULT_RADIO, DEFAULT_SELECTED, GROUPS, LIBRARY, MODES, RADIOS, RADIO_KEYS, initialSlots, type MemEntry, type Slot, type SlotState } from '../sample/memories';
+// Memories: one channel library (database), planned per radio, CHIRP CSV in and out through the backend.
+// Writing channels straight into a radio needs rigctld memory support: that action is still mock.
+import { useRef, useState, type DragEvent, type FormEvent } from 'react';
+import { useLoad } from '../api';
+import { PageHeader, Mock, Seg, Loading, Failed } from '../components/ui';
+import { rigsApi, fmtMhz, fmtOffset, type Memory, type Rig } from '../api/rigs';
 
-const CHIP: Record<SlotState, string> = { Synced: 'chip ok', Changed: 'chip warn', New: 'chip warn', Local: 'chip info', Removed: 'chip bad' };
-const PENDING = (s: Slot) => s.st === 'Changed' || s.st === 'New' || s.st === 'Removed';
-const blank = { n: '', f: '', mode: 'FM', off: '', tone: '', group: 'Simplex' };
-
-/** Minimal CHIRP CSV reader: Name, Frequency, Duplex, Offset, Tone, rToneFreq, Mode. */
-function parseChirp(text: string): Omit<MemEntry, 'id' | 'radios'>[] {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim());
-  if (lines.length < 2) return [];
-  const split = (l: string) => l.split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
-  const head = split(lines[0]!).map((h) => h.toLowerCase());
-  const col = (row: string[], name: string) => row[head.indexOf(name)] ?? '';
-  return lines.slice(1).map(split).flatMap((row) => {
-    const f = Number(col(row, 'frequency'));
-    if (!f) return [];
-    const dup = col(row, 'duplex');
-    const off = Number(col(row, 'offset'));
-    const tone = col(row, 'tone') ? col(row, 'rtonefreq') : '';
-    const mode = col(row, 'mode') === 'NFM' ? 'FM' : col(row, 'mode') || 'FM';
-    return [{
-      n: col(row, 'name') || `${f.toFixed(3)}`, f: f.toFixed(3), mode,
-      off: (dup === '+' || dup === '-') && off ? `${dup === '-' ? '−' : '+'}${off}` : '',
-      tone: tone ? Number(tone).toFixed(1) : '', group: dup === '+' || dup === '-' ? 'Repeaters' : 'Simplex',
-    }];
-  });
-}
+const GROUPS = ['Repeaters', 'Airports', 'Nets', 'Simplex', 'Satellites', 'Weather', 'Broadcast'];
+const MODES = ['FM', 'AM', 'USB', 'LSB', 'CW', 'DV'];
+interface Draft { n: string; f: string; mode: string; off: string; tone: string; group: string }
+const blank: Draft = { n: '', f: '', mode: 'FM', off: '', tone: '', group: 'Simplex' };
+const toDraft = (m: Memory): Draft => ({ n: m.name, f: fmtMhz(m.freq, m.freq % 1000 ? 4 : 3), mode: m.mode, off: m.offset ? String(m.offset / 1e6) : '', tone: m.tone?.toFixed(1) ?? '', group: m.group });
+const fromDraft = (d: Draft) => ({
+  name: d.n.trim(), freq: Math.round(Number(d.f) * 1e6), mode: d.mode,
+  offset: Math.round(Number(d.off.replace('−', '-') || 0) * 1e6), tone: d.tone ? Number(d.tone) : null, group: d.group,
+});
+const radioLabel = (r: Rig) => r.model || r.name;
 
 export default function Memories() {
-  const [lib, setLib] = useState<MemEntry[]>(LIBRARY);
-  const [slots, setSlots] = useState<Record<string, Slot[]>>(initialSlots);
-  const [lastRead, setLastRead] = useState<Record<string, string>>(() => Object.fromEntries(RADIOS.map((r) => [r.key, r.lastRead])));
-  const [radio, setRadio] = useState(DEFAULT_RADIO);
+  const mems = useLoad(rigsApi.memories);
+  const rigs = useLoad(rigsApi.list);
+  const [radioId, setRadio] = useState<number | null>(null);
   const [group, setGroup] = useState('All');
-  const [selId, setSel] = useState<string | null>(DEFAULT_SELECTED);
-  const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState(blank);
+  const [selId, setSel] = useState<number | null>(null);
+  const [form, setForm] = useState<{ id: number | null; d: Draft } | null>(null);
   const [note, setNote] = useState('');
   const [dropping, setDropping] = useState(false);
   const file = useRef<HTMLInputElement>(null);
 
-  const r = RADIOS.find((x) => x.key === radio)!;
-  const rs = slots[radio] ?? [];
-  const pending = rs.filter(PENDING).length;
-  const used = rs.filter((s) => s.st !== 'Removed').length;
+  if (mems.error || rigs.error) return <><PageHeader title="Memories" /><Failed error={(mems.error ?? rigs.error)!} retry={() => { mems.reload(); rigs.reload(); }} /></>;
+  if (!mems.data || !rigs.data) return <><PageHeader title="Memories" /><Loading /></>;
+  const lib = mems.data;
+  const radios = rigs.data.filter((r) => r.kind !== 'accessory');
+  const r = radios.find((x) => x.id === radioId) ?? radios.find((x) => x.active) ?? radios[0];
+  const nameOf = (id: number) => { const x = radios.find((y) => y.id === id); return x ? radioLabel(x) : `#${id}`; };
+  const slots = r ? lib.flatMap((m) => m.radios.filter((s) => s.rig === r.id).map((s) => ({ ch: s.channel, m }))).sort((a, b) => a.ch - b.ch) : [];
   const rows = group === 'All' ? lib : lib.filter((e) => e.group === group);
   const sel = lib.find((e) => e.id === selId);
-  const inRadios = (e: MemEntry) => (RADIO_KEYS.every((k) => e.radios.includes(k)) ? `All ${RADIO_KEYS.length}` : e.radios.join(', '));
+  const groups = [...new Set([...GROUPS.filter((g) => lib.some((e) => e.group === g)), ...lib.map((e) => e.group).filter(Boolean)])];
+  const inRadios = (e: Memory) => (radios.length > 1 && radios.every((x) => e.radios.some((s) => s.rig === x.id)) ? `All ${radios.length}` : e.radios.map((s) => nameOf(s.rig)).join(', '));
 
-  function assign(id: string, key = radio) {
+  async function act(fn: () => Promise<unknown>, done?: string) {
+    try { await fn(); if (done !== undefined) setNote(done); mems.reload(); } catch (e) { setNote((e as Error).message); }
+  }
+  function assign(id: number) {
+    if (!r) return;
     const e = lib.find((x) => x.id === id);
-    if (!e) return;
-    const cur = slots[key] ?? [];
-    const existing = cur.find((s) => s.entry === id);
-    if (existing && existing.st !== 'Removed') { setNote(`${e.n} is already in ${RADIOS.find((x) => x.key === key)!.name} on channel ${String(existing.ch).padStart(3, '0')}.`); return; }
-    const taken = new Set(cur.filter((s) => s.st !== 'Removed' || s.entry === id).map((s) => s.ch));
-    let ch = existing?.ch ?? 1;
-    if (!existing) while (taken.has(ch)) ch++;
-    const slot: Slot = { ch, entry: id, n: e.n, f: e.f, st: existing ? 'Changed' : 'New' };
-    setSlots({ ...slots, [key]: [...cur.filter((s) => s.ch !== ch), slot].sort((a, b) => a.ch - b.ch) });
-    setLib(lib.map((x) => (x.id === id && !x.radios.includes(key) ? { ...x, radios: [...x.radios, key] } : x)));
-    setNote('');
+    const have = e?.radios.find((s) => s.rig === r.id);
+    if (have) { setNote(`${e!.name} is already in ${radioLabel(r)} on channel ${String(have.channel).padStart(3, '0')}.`); return; }
+    void act(async () => { const s = await rigsApi.assign(id, r.id); setNote(`${e?.name} planned for ${radioLabel(r)} channel ${String(s.channel).padStart(3, '0')}.`); });
   }
-  function remove(id: string) {
-    setLib(lib.filter((e) => e.id !== id));
-    setSlots(Object.fromEntries(Object.entries(slots).map(([k, list]) => [k, list.map((s) => (s.entry === id ? { ...s, st: 'Removed' as const } : s))])));
-    if (selId === id) setSel(null);
+  async function save(ev: FormEvent) {
+    ev.preventDefault();
+    if (!form) return;
+    const body = fromDraft(form.d);
+    await act(async () => {
+      const m = form.id ? await rigsApi.updateMemory(form.id, body) : await rigsApi.createMemory(body);
+      setSel(m.id); setForm(null); setNote('');
+      if (group !== 'All' && group !== m.group) setGroup('All');
+    });
   }
-  function add() {
-    const f = Number(draft.f);
-    if (!draft.n.trim() || !f) return;
-    const id = `m${Date.now()}`;
-    const off = draft.off.trim().replace(/^-/, '−');
-    setLib([...lib, { id, n: draft.n.trim(), f: f.toFixed(3), mode: draft.mode, off, tone: draft.tone.trim(), group: draft.group, radios: [] }]);
-    setSel(id); setAdding(false); setDraft(blank);
-    if (group !== 'All' && group !== draft.group) setGroup('All');
+  async function remove(e: Memory) {
+    if (!window.confirm(`Delete ${e.name} from the library and from every radio's channel plan?`)) return;
+    await act(() => rigsApi.removeMemory(e.id), `${e.name} deleted.`);
+    setSel(null);
   }
   async function importCsv(f: File) {
-    const got = parseChirp(await f.text());
-    const stamp = Date.now();
-    setLib((x) => [...x, ...got.map((e, i) => ({ ...e, id: `c${stamp}-${i}`, radios: [] }))]);
-    setNote(got.length ? `${f.name}: ${got.length} entries added to the library.` : `${f.name}: no channels found. Expected a CHIRP CSV export.`);
+    const text = await f.text();
     if (file.current) file.current.value = '';
-  }
-  function write() {
-    setSlots({ ...slots, [radio]: rs.filter((s) => s.st !== 'Removed').map((s) => (s.st === 'Changed' || s.st === 'New' ? { ...s, st: 'Synced' } : s)) });
-    setLastRead({ ...lastRead, [radio]: 'just now' });
+    await act(async () => {
+      const res = await rigsApi.importChirp(text);
+      setNote(res.rows ? `${f.name}: ${res.added} entries added to the library${res.skipped ? `, ${res.skipped} already there` : ''}.` : `${f.name}: no channels found. Expected a CHIRP CSV export.`);
+    });
   }
   function onDrop(e: DragEvent) {
     e.preventDefault(); setDropping(false);
-    const id = e.dataTransfer.getData('text/plain');
+    const id = Number(e.dataTransfer.getData('text/plain'));
     if (id) assign(id);
   }
 
-  const groupLinks = [['All', lib.length] as const, ...GROUPS.map((g) => [g, lib.filter((e) => e.group === g).length] as const)];
-  const shownSlots = [...rs, ...(used < r.capacity ? [{ ch: Math.max(0, ...rs.map((s) => s.ch)) + 1, n: 'Empty', f: '', st: '' as const }] : [])];
+  const groupLinks = [['All', lib.length] as const, ...groups.map((g) => [g, lib.filter((e) => e.group === g).length] as const)];
+  const valid = form && form.d.n.trim() && Number(form.d.f) > 0;
+  const nextFree = (() => { let c = 1; const t = new Set(slots.map((s) => s.ch)); while (t.has(c)) c++; return c; })();
+  const set = (k: keyof Draft) => (e: { target: { value: string } }) => form && setForm({ ...form, d: { ...form.d, [k]: e.target.value } });
 
   return (
     <>
       <PageHeader title="Memories" sub="One library, pushed to every radio">
-        <Sample what="Radio memory sync" />
         <input ref={file} type="file" accept=".csv,text/csv" hidden onChange={(e) => e.target.files?.[0] && importCsv(e.target.files[0])} />
         <button className="btn" onClick={() => file.current?.click()}>Import CHIRP CSV</button>
-        <button className="btn bp" onClick={() => setAdding(true)}>New entry</button>
+        <a className="btn" href={rigsApi.chirpUrl()} download style={{ textDecoration: 'none' }}>Export CHIRP CSV</a>
+        <button className="btn bp" onClick={() => setForm({ id: null, d: blank })}>New entry</button>
       </PageHeader>
 
       {note && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{note}</div>}
@@ -123,42 +108,44 @@ export default function Memories() {
         <section className="card" aria-label="Library entries" style={{ flex: '1 1 480px', minWidth: 0, overflow: 'hidden' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 14px 6px', flexWrap: 'wrap' }}>
             <h2>{group === 'All' ? 'All entries' : group}</h2><div style={{ flex: 1 }} />
-            <span style={{ fontSize: 12, color: 'var(--muted)' }}>Drag rows onto a radio to assign</span>
+            {r && <span style={{ fontSize: 12, color: 'var(--muted)' }}>Drag rows onto a radio to assign</span>}
           </div>
-          {adding && (
-            <form onSubmit={(e) => { e.preventDefault(); add(); }} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', padding: '8px 14px 12px', borderBottom: '1px solid var(--line2)' }}>
-              <label style={{ flex: '2 1 160px', display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">NAME</span><input className="inp" autoFocus value={draft.n} onChange={(e) => setDraft({ ...draft, n: e.target.value })} /></label>
-              <label style={{ flex: '1 1 90px', display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">FREQ (MHZ)</span><input className="inp m" inputMode="decimal" value={draft.f} onChange={(e) => setDraft({ ...draft, f: e.target.value })} placeholder="146.520" /></label>
+          {form && (
+            <form onSubmit={save} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', padding: '8px 14px 12px', borderBottom: '1px solid var(--line2)' }}>
+              <label style={{ flex: '2 1 160px', display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">NAME</span><input className="inp" autoFocus value={form.d.n} onChange={set('n')} /></label>
+              <label style={{ flex: '1 1 90px', display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">FREQ (MHZ)</span><input className="inp m" inputMode="decimal" value={form.d.f} onChange={set('f')} placeholder="146.520" /></label>
               <label style={{ flex: '0 1 80px', display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">MODE</span>
-                <select className="inp" value={draft.mode} onChange={(e) => setDraft({ ...draft, mode: e.target.value })}>{MODES.map((m) => <option key={m}>{m}</option>)}</select></label>
-              <label style={{ flex: '0 1 80px', display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">OFFSET</span><input className="inp m" value={draft.off} onChange={(e) => setDraft({ ...draft, off: e.target.value })} placeholder="+0.6" /></label>
-              <label style={{ flex: '0 1 80px', display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">TONE</span><input className="inp m" value={draft.tone} onChange={(e) => setDraft({ ...draft, tone: e.target.value })} placeholder="100.0" /></label>
+                <select className="inp" value={form.d.mode} onChange={set('mode')}>{[...new Set([form.d.mode, ...MODES])].map((m) => <option key={m}>{m}</option>)}</select></label>
+              <label style={{ flex: '0 1 80px', display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">OFFSET</span><input className="inp m" value={form.d.off} onChange={set('off')} placeholder="+0.6" /></label>
+              <label style={{ flex: '0 1 80px', display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">TONE</span><input className="inp m" value={form.d.tone} onChange={set('tone')} placeholder="100.0" /></label>
               <label style={{ flex: '1 1 110px', display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">GROUP</span>
-                <select className="inp" value={draft.group} onChange={(e) => setDraft({ ...draft, group: e.target.value })}>{GROUPS.map((g) => <option key={g}>{g}</option>)}</select></label>
-              <button type="button" className="btn" onClick={() => { setAdding(false); setDraft(blank); }}>Cancel</button>
-              <button type="submit" className="btn bp" disabled={!draft.n.trim() || !Number(draft.f)}>Add</button>
+                <input className="inp" list="mem-groups" value={form.d.group} onChange={set('group')} />
+                <datalist id="mem-groups">{[...new Set([...GROUPS, ...groups])].map((g) => <option key={g} value={g} />)}</datalist></label>
+              <button type="button" className="btn" onClick={() => setForm(null)}>Cancel</button>
+              <button type="submit" className="btn bp" disabled={!valid}>{form.id ? 'Save' : 'Add'}</button>
             </form>
           )}
           {sel && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', margin: '4px 14px 8px', background: '#F3F8FE', border: '1px solid #D6E8FB', borderRadius: 10, padding: '5px 6px 5px 12px', fontSize: 13 }}>
-              <span style={{ fontWeight: 600, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sel.n}</span>
-              <button className="btn" style={{ height: 26, fontSize: 12, padding: '0 10px' }} onClick={() => assign(sel.id)}>Add to {r.key}</button>
-              <button className="btn br" style={{ height: 26, fontSize: 12, padding: '0 10px' }} onClick={() => remove(sel.id)}>Remove</button>
+              <span style={{ fontWeight: 600, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sel.name}</span>
+              {r && <button className="btn" style={{ height: 26, fontSize: 12, padding: '0 10px' }} onClick={() => assign(sel.id)}>Add to {radioLabel(r)}</button>}
+              <button className="btn" style={{ height: 26, fontSize: 12, padding: '0 10px' }} onClick={() => setForm({ id: sel.id, d: toDraft(sel) })}>Edit</button>
+              <button className="btn br" style={{ height: 26, fontSize: 12, padding: '0 10px' }} onClick={() => remove(sel)}>Remove</button>
               <button className="btn" style={{ height: 26, fontSize: 12, padding: '0 10px' }} onClick={() => setSel(null)}>Clear</button>
             </div>
           )}
           <div style={{ overflowX: 'auto' }}>
-            {rows.length === 0 ? <div className="empty">No entries in {group}.</div> : (
+            {rows.length === 0 ? <div className="empty">{lib.length ? `No entries in ${group}.` : 'The library is empty. Add an entry or import a CHIRP CSV.'}</div> : (
               <table>
                 <thead><tr><th>Name</th><th>Freq</th><th>Mode</th><th>Offset</th><th>Tone</th><th>In radios</th></tr></thead>
                 <tbody>
                   {rows.map((e) => (
                     <tr key={e.id} className="click" draggable aria-selected={e.id === selId} tabIndex={0}
-                      onDragStart={(ev) => { ev.dataTransfer.setData('text/plain', e.id); ev.dataTransfer.effectAllowed = 'copy'; }}
+                      onDragStart={(ev) => { ev.dataTransfer.setData('text/plain', String(e.id)); ev.dataTransfer.effectAllowed = 'copy'; }}
                       onClick={() => setSel(e.id === selId ? null : e.id)}
                       onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); setSel(e.id === selId ? null : e.id); } }}
                       style={{ background: e.id === selId ? '#F3F8FE' : 'transparent' }}>
-                      <td style={{ fontWeight: 500 }}>{e.n}</td><td className="m">{e.f}</td><td>{e.mode}</td><td className="m">{e.off}</td><td className="m">{e.tone}</td>
+                      <td style={{ fontWeight: 500 }}>{e.name}</td><td className="m">{fmtMhz(e.freq, e.freq % 1000 ? 4 : 3)}</td><td>{e.mode}</td><td className="m">{fmtOffset(e.offset)}</td><td className="m">{e.tone?.toFixed(1) ?? ''}</td>
                       <td style={{ color: 'var(--muted)', fontSize: 12 }}>{inRadios(e)}</td>
                     </tr>
                   ))}
@@ -170,26 +157,40 @@ export default function Memories() {
 
         <section className="card" aria-label="Radio memory" onDragOver={(e) => { e.preventDefault(); setDropping(true); }} onDragLeave={() => setDropping(false)} onDrop={onDrop}
           style={{ flex: '0 1 380px', minWidth: 'min(320px, 100%)', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12, outline: dropping ? '2px dashed var(--blue)' : undefined, outlineOffset: -4 }}>
-          <Seg label="Radio" value={radio} options={RADIO_KEYS} onChange={setRadio} />
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <h2>{r.name}</h2><div style={{ flex: 1 }} />
-            {pending ? <span className="chip warn">{pending} pending</span> : <span className="chip ok">In sync</span>}
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--muted)' }}>Last read from radio {lastRead[radio]} · {r.capacity} channels · {used} used</div>
-          <div style={{ display: 'flex', flexDirection: 'column' }}>
-            {shownSlots.map((s) => (
-              <div key={s.ch} style={{ display: 'flex', alignItems: 'center', gap: 10, height: 34, borderTop: '1px solid var(--line2)', fontSize: 13 }}>
-                <span className="m" style={{ width: 26, color: 'var(--muted)', fontSize: 12 }}>{String(s.ch).padStart(3, '0')}</span>
-                <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 500, color: s.n === 'Empty' && !s.st ? 'var(--muted)' : 'var(--ink)', textDecoration: s.st === 'Removed' ? 'line-through' : undefined }}>{s.n}</span>
-                <span className="m" style={{ fontSize: 12, color: 'var(--ink2)' }}>{s.f}</span>
-                {s.st ? <span className={CHIP[s.st]} style={{ width: 64, justifyContent: 'center' }}>{s.st}</span> : <span style={{ width: 64 }} />}
+          {!r ? <div className="empty">No radios in the inventory yet. Add them on the Rigs screen.</div> : (
+            <>
+              <Seg label="Radio" value={String(r.id)} options={radios.map((x) => ({ value: String(x.id), label: radioLabel(x) }))} onChange={(v) => setRadio(Number(v))} />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <h2>{r.name}</h2><div style={{ flex: 1 }} />
+                <span className="chip info">{slots.length} planned</span>
               </div>
-            ))}
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button className="btn" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setLastRead({ ...lastRead, [radio]: 'just now' })}>Read from radio</button>
-            <button className="btn bp" style={{ flex: 1, justifyContent: 'center' }} disabled={!pending} onClick={write}>{pending ? `Write ${pending} change${pending === 1 ? '' : 's'}` : 'Nothing to write'}</button>
-          </div>
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>Channel plan{r.channels ? ` · ${r.channels} channels` : ''} · {slots.length} used</div>
+              <div style={{ display: 'flex', flexDirection: 'column' }}>
+                {slots.map((s) => (
+                  <div key={s.ch} style={{ display: 'flex', alignItems: 'center', gap: 10, height: 34, borderTop: '1px solid var(--line2)', fontSize: 13 }}>
+                    <span className="m" style={{ width: 26, color: 'var(--muted)', fontSize: 12 }}>{String(s.ch).padStart(3, '0')}</span>
+                    <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 500 }}>{s.m.name}</span>
+                    <span className="m" style={{ fontSize: 12, color: 'var(--ink2)' }}>{fmtMhz(s.m.freq)}</span>
+                    <button className="btn" aria-label={`Take ${s.m.name} out of ${radioLabel(r)}`} style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => act(() => rigsApi.unassign(s.m.id, r.id))}>Remove</button>
+                  </div>
+                ))}
+                {(!r.channels || slots.length < r.channels) && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, height: 34, borderTop: '1px solid var(--line2)', fontSize: 13 }}>
+                    <span className="m" style={{ width: 26, color: 'var(--muted)', fontSize: 12 }}>{String(nextFree).padStart(3, '0')}</span>
+                    <span style={{ flex: 1, color: 'var(--muted)' }}>Empty</span>
+                  </div>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <a className="btn" href={rigsApi.chirpUrl(r.id)} download style={{ flex: 1, justifyContent: 'center', textDecoration: 'none' }}>Export for CHIRP</a>
+                <button className="btn bp" style={{ flex: 1, justifyContent: 'center' }} disabled={!slots.length}
+                  onClick={() => setNote('Writing channels straight into the radio over rigctld is not built yet. Export for CHIRP and program the radio with CHIRP.')}>Write to radio</button>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--muted)' }}>
+                <Mock what="Writing memories to the radio" /><span>Read and write over rigctld are not connected yet.</span>
+              </div>
+            </>
+          )}
         </section>
       </div>
     </>

@@ -1,12 +1,12 @@
 // Station profiles: live from stations.yaml (/api/stations) with per-station counts from /api/status.
-// The planned /P, /M and /AM profiles are canvas samples; editing happens in stations.yaml on the server for now.
+// The planned /P, /M and /AM profiles are canvas mocks; editing happens in stations.yaml on the server for now.
 import { Fragment, useState, type ReactNode } from 'react';
 import type { CertInfo, Station, StationSummary } from '../api';
 import { liveStation, useApp } from '../app';
 import { Link } from '../router';
-import { Loading, PageHeader, Sample } from '../components/ui';
+import { Loading, PageHeader, Mock } from '../components/ui';
 import { date, n } from '../format';
-import { PLANNED } from '../sample/stations';
+import { PLANNED } from '../mock/stations';
 
 const EDIT_NOTE = 'Profiles live in stations.yaml on the server for now. Editing them here is not built yet.';
 const SETS = ['Call suffix', 'Grid', 'County / state', 'CQ + ITU zones', 'LoTW station location', 'Which awards a QSO counts toward'];
@@ -101,7 +101,7 @@ export default function Stations() {
                   <div className="m" style={{ fontSize: 13, color: 'var(--muted)', marginTop: 2 }}>{p.call}</div>
                 </div>
                 <span className="chip info">Planned</span>
-                <Sample what="This planned profile" />
+                <Mock what="This planned profile" />
               </div>
               <Kv rows={[['Grid', p.grid, true], ['Location', p.loc], ['Zones', p.zones], ['LoTW', p.lotw], ['Contacts', 'Not configured']]} />
               <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5, borderTop: '1px solid var(--line2)', paddingTop: 10, marginTop: 'auto' }}>{p.note} Not set up in stations.yaml yet.</div>

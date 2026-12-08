@@ -1,10 +1,11 @@
-// Awards: DXCC and WAS progress counted live by /api/awards, per station or all. VUCC, WAZ and rigs are sample.
+// Awards: DXCC, WAS, WAZ, VUCC and contacts by rig, counted live by /api/awards, per station or all. The entity
+// is the record's DXCC field, else the callsign through the cty resolver; confirmed means confirmed in LoTW.
 import { useState } from 'react';
-import { api, useLoad } from '../api';
+import { useLoad } from '../api';
+import { dxccApi } from '../api/dxcc';
 import { useApp } from '../app';
-import { Failed, Loading, Sample, Seg } from '../components/ui';
+import { Failed, Loading, Seg } from '../components/ui';
 import { band, n } from '../format';
-import { SAMPLE_RIGS, SAMPLE_TILES } from '../sample/awards';
 
 const DXCC_CURRENT = 340;
 const STATES = 'AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split(' ');
@@ -40,7 +41,7 @@ export default function Awards() {
   const { stations } = useApp();
   const [station, setStation] = useState('');
   const [basis, setBasis] = useState<Basis>('Confirmed');
-  const aw = useLoad(() => api.awards(station || undefined), [station]);
+  const aw = useLoad(() => dxccApi.awards(station || undefined), [station]);
   const d = aw.data;
 
   const dx = d?.dxcc;
@@ -52,7 +53,17 @@ export default function Awards() {
   const bandRows = dx ? Object.entries(dx.byBand).sort(([a], [b]) => bandIdx(a) - bandIdx(b)) : [];
   const entities = (dx?.entities ?? []).filter((e) => basis === 'Worked' || e.confirmed)
     .slice().sort((a, b) => (a.country || '~').localeCompare(b.country || '~'));
-  const maxRig = Math.max(...SAMPLE_RIGS.map(([, c]) => c));
+  const rigs = d?.rigs ?? [];
+  const maxRig = Math.max(1, ...rigs.map((r) => r.qsos));
+  // VUCC: the band with the most grids (6 m when nothing above 6 m has a grid yet).
+  const vuccBand = d ? Object.entries(d.vucc).sort(([a, x], [b, y]) => y.worked - x.worked || bandIdx(a) - bandIdx(b))[0] : undefined;
+  const vucc = vuccBand ? { band: vuccBand[0], ...vuccBand[1] } : { band: '6M', worked: 0, confirmed: 0, goal: 100, grids: [] };
+  const vuccWaiting = vucc.grids.filter((g) => !g.confirmed).length;
+  const zConf = new Set(d?.waz.zones.filter((z) => z.confirmed).map((z) => z.zone));
+  const zWorked = new Set(d?.waz.zones.map((z) => z.zone));
+  const zNeeded = Array.from({ length: 40 }, (_, i) => i + 1).filter((z) => !zWorked.has(z));
+  const zWaiting = [...zWorked].filter((z) => !zConf.has(z)).sort((a, b) => a - b);
+  const list = (xs: (string | number)[], max = 6) => `${xs.slice(0, max).join(', ')}${xs.length > max ? ` and ${xs.length - max} more` : ''}`;
 
   return (
     <>
@@ -79,7 +90,6 @@ export default function Awards() {
         <div style={{ flex: 1 }} />
         {d && <span style={{ fontSize: 13, color: 'var(--muted)' }}>{n(d.totals.qsos)} contacts · {n(d.totals.confirmed)} confirmed · {d.totals.bands} bands · {d.totals.modes} modes</span>}
       </header>
-      <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: -8 }}>Counts only include contacts whose DXCC entity is known (LoTW adds it on confirmation).</div>
 
       {aw.error ? <section className="card"><Failed error={aw.error} retry={aw.reload} /></section> : !d || !dx ? <section className="card"><Loading /></section> : (
         <>
@@ -89,7 +99,12 @@ export default function Awards() {
             <Tile name="WORKED ALL STATES" conf={wasConf} worked={wasWorked} goal={50}
               tag={wasConf >= 50 ? <span className="chip ok">Earned</span> : <span className="chip warn">{50 - wasConf} to go</span>}
               next={needed.length ? `${needed.slice(0, 6).join(', ')}${needed.length > 6 ? ` and ${needed.length - 6} more` : ''} still needed` : waiting.length ? `${waiting.join(', ')} worked, awaiting QSL` : 'All 50 states confirmed'} />
-            {SAMPLE_TILES.map((t) => <Tile key={t.name} {...t} tag={<Sample what={t.name} />} />)}
+            <Tile name={`VUCC · ${band(vucc.band).toUpperCase()}`} conf={vucc.confirmed} worked={vucc.worked} goal={vucc.goal}
+              tag={vucc.confirmed >= vucc.goal ? <span className="chip ok">Earned</span> : <span className="chip info">{vucc.goal - vucc.confirmed} to go</span>}
+              next={vucc.worked === 0 ? `No grids logged on ${band(vucc.band)} yet` : vuccWaiting ? `${vuccWaiting} ${vuccWaiting === 1 ? 'grid' : 'grids'} awaiting confirmation` : 'Every worked grid confirmed'} />
+            <Tile name="WAZ" conf={zConf.size} worked={zWorked.size} goal={40}
+              tag={zConf.size >= 40 ? <span className="chip ok">Earned</span> : <span className="chip warn">{40 - zConf.size} to go</span>}
+              next={zNeeded.length ? `${zNeeded.length === 40 ? 'No zones worked yet' : `Zones ${list(zNeeded)} never worked`}` : zWaiting.length ? `Zones ${list(zWaiting)} awaiting QSL` : 'All 40 zones confirmed'} />
           </div>
 
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
@@ -164,12 +179,12 @@ export default function Awards() {
               </section>
 
               <section className="card" aria-label="By rig" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><h2>Contacts by rig</h2><div style={{ flex: 1 }} /><Sample what="Contacts by rig" /></div>
-                {SAMPLE_RIGS.map(([r, c]) => (
-                  <div key={r} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
-                    <span style={{ width: 84 }}>{r}</span>
-                    <div style={{ flex: 1, height: 8, borderRadius: 4, background: '#EEEEF0', overflow: 'hidden' }}><div style={{ height: '100%', width: `${Math.max(2, (c / maxRig) * 100)}%`, background: 'var(--blue)', borderRadius: 4 }} /></div>
-                    <span className="m" style={{ width: 44, textAlign: 'right' }}>{n(c)}</span>
+                <h2>Contacts by rig</h2>
+                {rigs.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>No contacts yet.</div> : rigs.map(({ rig, qsos }) => (
+                  <div key={rig ?? ''} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
+                    <span style={{ width: 84, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: rig ? undefined : 'var(--muted)' }} title={rig ?? 'No rig recorded'}>{rig ?? 'Not recorded'}</span>
+                    <div style={{ flex: 1, height: 8, borderRadius: 4, background: '#EEEEF0', overflow: 'hidden' }}><div style={{ height: '100%', width: `${Math.max(2, (qsos / maxRig) * 100)}%`, background: 'var(--blue)', borderRadius: 4 }} /></div>
+                    <span className="m" style={{ width: 44, textAlign: 'right' }}>{n(qsos)}</span>
                   </div>
                 ))}
               </section>

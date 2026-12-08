@@ -1,127 +1,546 @@
-// Nets & skeds: canvas sample calendar (week and month views) until a calendar backend exists.
-import { useState } from 'react';
-import { Sample, Seg } from '../components/ui';
-import { EVENTS, KIND_BG, MONTH, SKEDS, TODAY, WEEK, YEAR, type Ev } from '../sample/nets';
+// Nets & skeds: week and month calendar of followed directory nets, your own nets and skeds, hamfests and contests
+// (all from /api/nets/calendar), the detail card with check-in, the area net directory and upcoming hamfests.
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useLoad } from '../api';
+import { Failed, Loading, Seg } from '../components/ui';
+import { band as fmtBand } from '../format';
+import { netsApi, type CalEvent, type Calendar, type DirectoryNet, type Hamfest, type Kind, type MyNet, type MyNetInput, type SourceState } from '../api/nets';
 
 type Range = 'Week' | 'Month';
+const KIND_BG: Record<Kind, string> = { net: '#E8F1FC', sked: '#E6F4EA', contest: '#FFF0E0', hamfest: '#F2F2F4' };
 const DOW = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
-const monIdx = (d: number) => (new Date(YEAR, MONTH, d).getDay() + 6) % 7;
-const NOT_YET = 'Nets and skeds are not connected yet, so nothing was saved.';
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const BANDS = ['160M', '80M', '40M', '20M', '10M', '6M', '2M', '1.25M', '70CM', '23CM'];
+const box = { background: 'var(--soft)', borderRadius: 10, padding: '10px 12px' } as const;
 
-function EventButton({ e, on, pick, compact }: { e: Ev; on: boolean; pick: (e: Ev) => void; compact?: boolean }) {
+// ─── Date helpers on "YYYY-MM-DD" ────────────────────────────────────────────
+const utcOf = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
+const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const addDays = (d: string, n: number) => iso(utcOf(d) + n * 86400000);
+const wday = (d: string) => new Date(utcOf(d)).getUTCDay();
+const monday = (d: string) => addDays(d, -((wday(d) + 6) % 7));
+const monthStart = (d: string) => `${d.slice(0, 8)}01`;
+const monthEnd = (d: string) => addDays(monthStart(addDays(monthStart(d), 40)), -1);
+const dnum = (d: string) => Number(d.slice(8, 10));
+const short = (d: string) => `${MON[+d.slice(5, 7) - 1]} ${dnum(d)}`;
+const span = (a: string, b: string) => Math.round((utcOf(b) - utcOf(a)) / 86400000);
+const isoDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const ZONES: Record<string, string> = { 'America/Chicago': 'Central time', 'America/New_York': 'Eastern time', 'America/Denver': 'Mountain time', 'America/Los_Angeles': 'Pacific time' };
+const zoneLabel = (z: string) => ZONES[z] ?? z;
+const zoneAbbr = (ms: number, zone: string) => new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'short' }).formatToParts(new Date(ms)).find((p) => p.type === 'timeZoneName')?.value ?? '';
+const localHM = (t: string, zone: string) => new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(t));
+const statusCls = (s: string) => `chip ${s === 'confirmed' ? 'ok' : s === 'cancelled' ? 'bad' : 'warn'}`;
+function rangeLabel(r: Range, from: string, to: string) {
+  if (r === 'Month') return `${MONTH_NAMES[+from.slice(5, 7) - 1]} ${from.slice(0, 4)}`;
+  return `${short(from)} - ${from.slice(0, 7) === to.slice(0, 7) ? dnum(to) : short(to)}, ${to.slice(0, 4)}`;
+}
+
+// ─── What a day shows ────────────────────────────────────────────────────────
+type Item = { id: string; kind: Kind; t: string; n: string; f: string; cancelled?: boolean; e?: CalEvent; contests?: CalEvent[] };
+
+function itemsFor(day: string, events: CalEvent[]): Item[] {
+  const on = events.filter((e) => e.date <= day && (e.endDate ?? e.date) >= day);
+  const label = (e: CalEvent) => {
+    if (!e.endDate || day === e.date) return e.time ?? 'All day';
+    if (day === e.endDate && e.endTime) return `Until ${e.endTime}`;
+    return 'All day';
+  };
+  const sub = (e: CalEvent) => {
+    if (e.kind === 'hamfest') return e.cancelled ? 'Cancelled' : e.location ?? '';
+    if (e.kind === 'contest') return e.timeText ?? '';
+    return [e.freq, e.mode].filter(Boolean).join(' ') || e.location || '';
+  };
+  const items: Item[] = [];
+  // A busy contest weekend would bury the nets: several contests on one day become one entry.
+  const contests = on.filter((e) => e.kind === 'contest');
+  if (contests.length > 1) {
+    items.push({ id: `contests:${day}`, kind: 'contest', t: label(contests[0]!), n: `${contests.length} contests`, f: contests.slice(0, 2).map((c) => c.title).join(', ') + (contests.length > 2 ? '...' : ''), contests });
+  }
+  for (const e of on) {
+    if (e.kind === 'contest' && contests.length > 1) continue;
+    items.push({ id: e.id, kind: e.kind, t: label(e), n: e.kind === 'sked' ? `Sked · ${e.title}` : e.title, f: sub(e), cancelled: e.cancelled, e });
+  }
+  return items;
+}
+
+function EventButton({ it, on, pick, compact }: { it: Item; on: boolean; pick: (it: Item) => void; compact?: boolean }) {
   return (
-    <button type="button" aria-pressed={on} onClick={() => pick(e)}
-      style={{ display: 'flex', flexDirection: 'column', gap: 1, padding: compact ? '4px 6px' : '7px 8px', borderRadius: compact ? 6 : 8, border: 0, font: 'inherit', textAlign: 'left', cursor: 'pointer', color: 'var(--ink)', background: KIND_BG[e.kind], boxShadow: on ? 'inset 0 0 0 2px #0071E3' : undefined, minWidth: 0 }}>
-      <span className="m" style={{ fontSize: 11, color: 'var(--ink2)' }}>{e.t}</span>
-      <span style={{ fontSize: compact ? 11 : 12, fontWeight: 600, lineHeight: 1.3 }}>{e.n}</span>
-      {!compact && <span style={{ fontSize: 11, color: 'var(--ink2)' }}>{e.f}</span>}
+    <button type="button" aria-pressed={on} onClick={() => pick(it)}
+      style={{ display: 'flex', flexDirection: 'column', gap: 1, padding: compact ? '4px 6px' : '7px 8px', borderRadius: compact ? 6 : 8, border: 0, font: 'inherit', textAlign: 'left', cursor: 'pointer', color: 'var(--ink)', background: KIND_BG[it.kind], boxShadow: on ? 'inset 0 0 0 2px #0071E3' : undefined, minWidth: 0 }}>
+      <span className="m" style={{ fontSize: 11, color: 'var(--ink2)' }}>{it.t}</span>
+      <span style={{ fontSize: compact ? 11 : 12, fontWeight: 600, lineHeight: 1.3, textDecoration: it.cancelled ? 'line-through' : undefined, overflowWrap: 'anywhere' }}>{it.n}</span>
+      {!compact && it.f && <span style={{ fontSize: 11, color: 'var(--ink2)', overflowWrap: 'anywhere' }}>{it.f}</span>}
     </button>
   );
 }
 
-function Detail({ e, note }: { e: Ev; note: (s: string) => void }) {
-  const box = { background: 'var(--soft)', borderRadius: 10, padding: '10px 12px' } as const;
+// ─── Detail card ─────────────────────────────────────────────────────────────
+
+function whenLine(e: CalEvent, cal: Calendar, now: number): string {
+  let head = DAY_NAMES[wday(e.date)]!.toUpperCase();
+  if (span(cal.from, cal.to) > 7) head += ` ${short(e.date).toUpperCase()}`;
+  if (e.endDate) head += ` - ${short(e.endDate).toUpperCase()}`;
+  const parts = [head];
+  if (e.start && e.kind !== 'contest') {
+    parts.push(`${e.time} ${zoneAbbr(Date.parse(e.start), cal.zone)}`);
+    const h = (Date.parse(e.start) - now) / 3600000;
+    if (h > 0 && h < 48) parts.push(h < 1 ? `IN ${Math.max(1, Math.round(h * 60))} MIN` : `IN ${Math.round(h)} H`);
+  } else if (e.kind === 'contest' && e.start) parts.push(`${e.time} ${zoneAbbr(Date.parse(e.start), cal.zone)}`);
+  else if (e.timeText) parts.push(e.timeText.toUpperCase());
+  else if (e.time) parts.push(e.time);
+  return parts.join(' · ');
+}
+
+function Links({ links }: { links?: string[] }) {
+  if (!links?.length) return null;
+  return <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 13 }}>{links.map((l) => <a key={l} href={l} target="_blank" rel="noreferrer">{l.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')}</a>)}</div>;
+}
+
+function Boxes({ items }: { items: [string, ReactNode, boolean?][] }) {
   return (
-    <section className="card" aria-label={e.n} style={{ flex: '1 1 560px', minWidth: 0, padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <div><div className="lbl">{e.when}</div><div style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>{e.n}</div></div>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 10 }}>
+      {items.map(([l, v, mono]) => <div key={l} style={box}><div className="lbl">{l}</div><div className={mono ? 'm' : undefined} style={{ fontSize: 15, fontWeight: 600 }}>{v}</div></div>)}
+    </div>
+  );
+}
+
+function NetDetail({ e, cal, now, onChange, note, edit }: { e: CalEvent; cal: Calendar; now: number; onChange: () => void; note: (s: string) => void; edit: (id: number) => void }) {
+  const [heardOpen, setHeardOpen] = useState(false);
+  const [heard, setHeard] = useState(e.checkedIn?.heard ?? '');
+  const [busy, setBusy] = useState(false);
+  const opensAt = e.start ? Date.parse(e.start) - 30 * 60000 : Date.parse(`${e.date}T00:00:00`);
+  const open = now >= opensAt;
+  const run = async (f: () => Promise<unknown>, ok: string) => {
+    setBusy(true);
+    try { await f(); note(ok); setHeardOpen(false); onChange(); } catch (err) { note(`Not saved: ${(err as Error).message}`); } finally { setBusy(false); }
+  };
+  const mine = e.source === 'mine';
+  const stats = e.checkins;
+  const tone = e.tone ? (/^\d+(\.\d+)?$/.test(e.tone) ? `${e.tone} Hz` : e.tone) : '';
+  const about = mine ? e.notes : e.info && !/^\S+$/.test(e.info) ? e.info : '';
+  return (
+    <>
+      <Boxes items={[
+        mine ? ['NET CONTROL', e.ncs || 'Not set', true] : ['SPONSOR', e.sponsor || 'Not listed'],
+        stats && stats.count ? ['YOUR CHECK-INS', `${stats.count} of last ${stats.of}`, true] : ['YOUR CHECK-INS', 'None yet'],
+        mine ? ['REMINDER', e.reminderMin ? `${e.reminderMin} min before` : 'Off'] : ['SCHEDULE', e.schedule || 'Not listed'],
+      ]} />
+      {!mine && (e.location || e.type || (e.freqs?.length ?? 0) > 1) && (
+        <div className="kv">
+          {e.location && <><span>Location</span><span>{e.location}</span></>}
+          {e.type && <><span>Type</span><span>{e.type}</span></>}
+          {(e.freqs?.length ?? 0) > 1 && <><span>Frequencies</span><span className="m">{e.freqs!.join(', ')}</span></>}
+        </div>
+      )}
+      {mine && (tone || e.mode) && <div className="kv"><span>Mode</span><span>{[e.mode, tone].filter(Boolean).join(' · ')}</span></div>}
+      {about && <div style={{ fontSize: 13, color: 'var(--ink2)', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{about}</div>}
+      <Links links={e.links} />
+      {e.checkedIn && <div className="soft" style={{ padding: '8px 12px', fontSize: 13 }}>Checked in at {localHM(e.checkedIn.at, cal.zone)}{e.checkedIn.heard ? ` · stations heard: ${e.checkedIn.heard.split(/[\s,]+/).filter(Boolean).length}` : ''}</div>}
+      {heardOpen && (
+        <form onSubmit={(ev) => { ev.preventDefault(); void run(() => netsApi.checkIn(e, { heard }), 'Stations heard saved with the check-in.'); }} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <label className="lbl" htmlFor="heard">STATIONS HEARD (calls, one per line or separated by spaces)</label>
+          <textarea id="heard" className="inp m" value={heard} onChange={(ev) => setHeard(ev.target.value)} rows={4} style={{ height: 'auto', padding: 10 }} />
+          <div style={{ display: 'flex', gap: 8 }}><button className="btn bp" disabled={busy || !heard.trim()}>Save list</button><button type="button" className="btn" onClick={() => setHeardOpen(false)}>Cancel</button></div>
+        </form>
+      )}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button className="btn bp" disabled={busy || !open || !!e.checkedIn} title={open ? undefined : 'Check-in opens 30 minutes before the net'}
+          onClick={() => void run(() => netsApi.checkIn(e), 'Check-in recorded.')}>{e.checkedIn ? 'Checked in' : 'Check in'}</button>
+        <button className="btn" disabled={busy || !open} title={open ? undefined : 'Opens 30 minutes before the net'} onClick={() => setHeardOpen(true)}>Log list of stations heard</button>
         <div style={{ flex: 1 }} />
-        <span className="chip m">{e.net?.freq ?? e.f}</span>
-        {e.net && <span className="chip">{e.net.rig}</span>}
+        {mine
+          ? <button className="btn" onClick={() => edit(Number(e.ref))}>Edit</button>
+          : <button className="btn" disabled={busy} onClick={() => void run(() => netsApi.follow(e.ref, false), `${e.title} is off your calendar.`)}>Unfollow</button>}
       </div>
-      {e.net ? (
+    </>
+  );
+}
+
+function Detail({ it, cal, now, onChange, note, edit }: { it: Item | undefined; cal: Calendar; now: number; onChange: () => void; note: (s: string) => void; edit: (id: number) => void }) {
+  const card = (label: string, body: ReactNode) => (
+    <section id="nets-detail" className="card" aria-label={label} style={{ flex: '1 1 560px', minWidth: 0, padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>{body}</section>
+  );
+  if (!it) return card('Details', <div className="empty">Nothing on the calendar in this range. Follow nets in Browse directory, or add your own with New net or New sked.</div>);
+  if (it.contests) {
+    return card('Contests', (
+      <>
+        <div><div className="lbl">{it.contests[0] ? DAY_NAMES[wday(it.id.slice(9))]!.toUpperCase() : ''} · CONTESTS</div><div style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>{it.n}</div></div>
+        <div>
+          {it.contests.map((c) => (
+            <div key={c.id} style={{ display: 'flex', gap: 12, padding: '8px 0', borderTop: '1px solid var(--line2)', alignItems: 'baseline' }}>
+              <span className="m" style={{ fontSize: 12, color: 'var(--muted)', width: 46, flex: '0 0 auto' }}>{c.time}</span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                {c.links?.[0] ? <a href={c.links[0]} target="_blank" rel="noreferrer" style={{ fontSize: 13, fontWeight: 600 }}>{c.title}</a> : <span style={{ fontSize: 13, fontWeight: 600 }}>{c.title}</span>}
+                <div className="m" style={{ fontSize: 12, color: 'var(--muted)' }}>{c.timeText}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div style={{ fontSize: 12, color: 'var(--muted)' }}>Local start times. From the WA7BNM contest calendar, which covers the next 8 days.</div>
+      </>
+    ));
+  }
+  const e = it.e!;
+  return card(e.title, (
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ minWidth: 0 }}><div className="lbl">{whenLine(e, cal, now)}</div><div style={{ fontSize: 18, fontWeight: 700, marginTop: 2, textDecoration: e.cancelled ? 'line-through' : undefined }}>{it.n}</div></div>
+        <div style={{ flex: 1 }} />
+        {(e.kind === 'net' || e.kind === 'sked') && e.freq && <span className="chip m">{e.freq}{e.kind === 'sked' && e.mode ? ` ${e.mode}` : ''}</span>}
+        {e.kind === 'net' && <span className="chip">{e.source === 'mine' ? 'Your net' : 'Directory net'}</span>}
+        {e.kind === 'sked' && e.status && <span className={statusCls(e.status)}>{cap(e.status)}</span>}
+        {e.kind === 'hamfest' && (e.cancelled ? <span className="chip bad">Cancelled</span> : <span className="chip">Hamfest</span>)}
+        {e.kind === 'contest' && <span className="chip warn">Contest</span>}
+      </div>
+      {e.kind === 'net' && <NetDetail e={e} cal={cal} now={now} onChange={onChange} note={note} edit={edit} />}
+      {e.kind === 'sked' && (
         <>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 10 }}>
-            <div style={box}><div className="lbl">NET CONTROL</div><div className="m" style={{ fontSize: 15, fontWeight: 600 }}>{e.net.ncs}</div></div>
-            <div style={box}><div className="lbl">YOUR CHECK-INS</div><div className="m" style={{ fontSize: 15, fontWeight: 600 }}>{e.net.checkins}</div></div>
-            <div style={box}><div className="lbl">REMINDER</div><div style={{ fontSize: 15, fontWeight: 600 }}>{e.net.reminder}</div></div>
-          </div>
-          <div style={{ fontSize: 13, color: 'var(--ink2)', lineHeight: 1.5 }}>{e.net.about}</div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button className="btn bp" onClick={() => note(NOT_YET)}>Check in</button>
-            <button className="btn" onClick={() => note(NOT_YET)}>Log list of stations heard</button>
-          </div>
+          <Boxes items={[['WITH', e.title, true], ['REPEATS', isoDate(e.schedule ?? '') ? 'Once' : e.schedule], ['REMINDER', e.reminderMin ? `${e.reminderMin} min before` : 'Off']]} />
+          {e.notes && <div style={{ fontSize: 13, color: 'var(--ink2)', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{e.notes}</div>}
+          <div style={{ display: 'flex', gap: 8 }}><button className="btn" onClick={() => edit(Number(e.ref))}>Edit</button></div>
         </>
+      )}
+      {e.kind === 'hamfest' && (
+        <>
+          <Boxes items={[['DATE', e.schedule], ['HOURS', e.timeText || 'Not listed'], ['AT THE DOOR', e.price || 'Not listed']]} />
+          <div className="kv">
+            <span>Location</span><span>{e.location || 'Not listed'}</span>
+            {e.address && <><span>Address</span><span>{e.address}</span></>}
+            {e.info && <><span>Note</span><span>{e.info}</span></>}
+          </div>
+          <Links links={e.links} />
+        </>
+      )}
+      {e.kind === 'contest' && (
+        <>
+          <div className="kv"><span>When (UTC)</span><span className="m">{e.timeText}</span></div>
+          <Links links={e.links} />
+        </>
+      )}
+    </>
+  ));
+}
+
+// ─── New net / New sked form ─────────────────────────────────────────────────
+
+type FormState = { kind: 'net' | 'sked'; net?: MyNet };
+
+function NetForm({ st, today, done, cancel }: { st: FormState; today: string; done: (msg: string) => void; cancel: () => void }) {
+  const n = st.net;
+  const sked = st.kind === 'sked';
+  const [v, setV] = useState({
+    name: n?.name ?? '', freq: n?.freq ?? '', mode: n?.mode ?? '', tone: n?.tone ?? '', recurrence: n?.recurrence ?? (sked ? today : ''),
+    time: n?.time ?? '', ncs: n?.ncs ?? '', notes: n?.notes ?? '', status: n?.status || (sked ? 'proposed' : ''), following: n?.following ?? true,
+    reminder: n ? (n.reminderMin != null ? String(n.reminderMin) : '') : '10',
+  });
+  const [once, setOnce] = useState(sked && (!n || isoDate(n.recurrence)));
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const set = (k: keyof typeof v) => (ev: { target: { value: string } }) => setV({ ...v, [k]: ev.target.value });
+  async function submit(ev: FormEvent) {
+    ev.preventDefault();
+    setBusy(true); setErr('');
+    const body: MyNetInput = {
+      kind: st.kind, name: v.name, freq: v.freq, mode: v.mode, tone: v.tone, recurrence: v.recurrence, time: v.time, ncs: v.ncs,
+      notes: v.notes, status: v.status, following: v.following, reminderMin: v.reminder.trim() === '' ? null : Number(v.reminder),
+    };
+    try {
+      const saved = n ? await netsApi.update(n.id, body) : await netsApi.create(body);
+      done(`${saved.name} saved.`);
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  }
+  async function del() {
+    if (!n || !confirm(`Delete ${n.name}?`)) return;
+    try { await netsApi.remove(n.id); done(`${n.name} deleted.`); } catch (e) { setErr((e as Error).message); }
+  }
+  const field = (label: string, input: ReactNode, wide = false) => (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, gridColumn: wide ? '1 / -1' : undefined, minWidth: 0 }}><span className="lbl">{label}</span>{input}</label>
+  );
+  return (
+    <form className="card" aria-label={n ? `Edit ${n.name}` : sked ? 'New sked' : 'New net'} onSubmit={submit} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <h2>{n ? `Edit ${sked ? 'sked' : 'net'}` : sked ? 'New sked' : 'New net'}</h2>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(180px,1fr))', gap: 12 }}>
+        {field(sked ? 'STATION OR GROUP' : 'NAME', <input className="inp" value={v.name} onChange={set('name')} required placeholder={sked ? 'K1ABC' : 'Club 2 m net'} />)}
+        {field('FREQUENCY (MHz)', <input className="inp m" value={v.freq} onChange={set('freq')} placeholder="146.940" />)}
+        {field('MODE', <input className="inp" value={v.mode} onChange={set('mode')} placeholder={sked ? 'SSB' : 'FM'} />)}
+        {!sked && field('TONE (Hz)', <input className="inp m" value={v.tone} onChange={set('tone')} placeholder="103.5" />)}
+        {sked && once
+          ? field('DATE', <input className="inp" type="date" value={isoDate(v.recurrence) ? v.recurrence : ''} onChange={set('recurrence')} required />)
+          : field('DAYS', <input className="inp" value={v.recurrence} onChange={set('recurrence')} required placeholder="Tuesday, Weekdays, 1st & 3rd Sunday" />)}
+        {field('TIME (24 h)', <input className="inp m" value={v.time} onChange={set('time')} placeholder="20:00" />)}
+        {!sked && field('NET CONTROL', <input className="inp m" value={v.ncs} onChange={set('ncs')} placeholder="N0CALL" />)}
+        {sked && field('STATUS', <select className="inp" value={v.status} onChange={set('status')}><option value="proposed">Proposed</option><option value="confirmed">Confirmed</option><option value="cancelled">Cancelled</option></select>)}
+        {field('REMINDER (min before)', <input className="inp m" inputMode="numeric" value={v.reminder} onChange={set('reminder')} placeholder="10" />)}
+        {field('NOTES', <textarea className="inp" value={v.notes} onChange={set('notes')} rows={2} style={{ height: 'auto', padding: 10 }} />, true)}
+      </div>
+      <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
+        <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={v.following} onChange={(ev) => setV({ ...v, following: ev.target.checked })} /> Show on my calendar</label>
+        {sked && <button type="button" className="btn" onClick={() => { setOnce(!once); setV({ ...v, recurrence: once ? '' : today }); }}>{once ? 'Repeats instead' : 'One date instead'}</button>}
+      </div>
+      {err && <div role="alert" style={{ fontSize: 13, color: '#B0001A' }}>{err}</div>}
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button className="btn bp" disabled={busy}>Save</button>
+        <button type="button" className="btn" onClick={cancel}>Cancel</button>
+        <div style={{ flex: 1 }} />
+        {n && <button type="button" className="btn br" onClick={() => void del()}>Delete</button>}
+      </div>
+    </form>
+  );
+}
+
+// ─── Browse directory ────────────────────────────────────────────────────────
+
+const fmtDay = (t: string) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+function sourceLine(s: SourceState, what: string): string {
+  if (!s.configured) return `No ${what} is configured.`;
+  if (!s.okAt) return s.error ? `Could not fetch the ${what} yet: ${s.error}` : `The ${what} has not been fetched yet.`;
+  const base = `${s.updated ? `Sheet updated ${s.updated} · ` : ''}fetched ${fmtDay(s.okAt)}`;
+  return s.error ? `${base}. The last fetch failed (${s.error}), so this is that copy.` : base;
+}
+
+function Directory({ note }: { note: (s: string) => void }) {
+  const [q, setQ] = useState('');
+  const [qd, setQd] = useState('');
+  const [day, setDay] = useState('All');
+  const [bandSel, setBand] = useState('');
+  useEffect(() => { const t = setTimeout(() => setQd(q), 250); return () => clearTimeout(t); }, [q]);
+  const dir = useLoad(() => netsApi.directory({ q: qd, day: day === 'All' ? undefined : day, band: bandSel || undefined }), [qd, day, bandSel]);
+  const [busy, setBusy] = useState('');
+  async function toggle(n: DirectoryNet) {
+    setBusy(n.key);
+    try { await netsApi.follow(n.key, !n.following); note(n.following ? `${n.name} is off your calendar.` : `${n.name} is on your calendar.`); dir.reload(); }
+    catch (e) { note(`Not saved: ${(e as Error).message}`); } finally { setBusy(''); }
+  }
+  const d = dir.data;
+  return (
+    <section className="card" aria-label="Net directory" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' }}>
+        <h2>Area net directory</h2>
+        {d && <span style={{ fontSize: 12, color: 'var(--muted)' }}>{sourceLine(d.source, 'net directory')}</span>}
+      </div>
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <input className="inp" style={{ flex: '1 1 220px', width: 'auto' }} placeholder="Search name, club, place or frequency" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search the directory" />
+        <Seg label="Day" value={day} options={['All', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const} onChange={setDay} />
+        <select className="inp" style={{ width: 'auto' }} value={bandSel} onChange={(e) => setBand(e.target.value)} aria-label="Band">
+          <option value="">All bands</option>
+          {BANDS.map((b) => <option key={b} value={b}>{fmtBand(b)}</option>)}
+        </select>
+      </div>
+      {dir.error ? <Failed error={dir.error} retry={dir.reload} /> : !d ? <Loading what="Loading the directory" /> : !d.nets.length ? (
+        <div className="empty">{d.source.okAt ? 'No nets match.' : sourceLine(d.source, 'net directory')}</div>
       ) : (
-        <div style={{ fontSize: 13, color: 'var(--ink2)', lineHeight: 1.5 }}>
-          {e.kind === 'sked' ? 'A sked with one station. At sked time the rig tunes itself and the QSO form opens with the call filled in.'
-            : e.kind === 'contest' ? 'Contest weekend. The Contest screen switches on at the start with the exchange and dupe checking ready.'
-              : 'Satellite pass. The Satellites screen has the sky plot and Doppler tracking for it.'}
+        <div>
+          <div className="lbl" style={{ fontSize: 12, padding: '0 0 6px' }}>{d.nets.length} nets · {d.nets.filter((n) => n.following).length} followed</div>
+          {d.nets.map((n) => (
+            <div key={n.key} style={{ display: 'flex', gap: 12, padding: '10px 0', borderTop: '1px solid var(--line2)', alignItems: 'center', flexWrap: 'wrap' }}>
+              <div style={{ width: 150, flex: '0 0 auto' }}>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>{n.day || 'No day listed'}</div>
+                <div className="m" style={{ fontSize: 12, color: 'var(--muted)' }}>{n.at ?? (n.time || 'No time listed')}</div>
+              </div>
+              <div style={{ flex: '1 1 240px', minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  {n.name}
+                  {n.flagged && <span className="chip warn" title="The day or time in the sheet could not be read, so it is not on the calendar">Schedule not understood</span>}
+                  {n.schedule === 'unscheduled' && <span className="chip">Unscheduled</span>}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--muted)' }}>{[n.sponsor, n.location, n.type].filter(Boolean).join(' · ')}</div>
+              </div>
+              <div className="m" style={{ flex: '1 1 200px', fontSize: 12, color: 'var(--ink2)', minWidth: 0 }}>{n.freqs.map((f, i) => <div key={i}>{f.text}{f.label ? ` (${f.label})` : ''}</div>)}</div>
+              <button className={n.following ? 'btn' : 'btn bp'} style={{ width: 96, justifyContent: 'center' }} disabled={busy === n.key} aria-pressed={n.following} onClick={() => void toggle(n)}>{n.following ? 'Following' : 'Follow'}</button>
+            </div>
+          ))}
         </div>
       )}
     </section>
   );
 }
 
+// ─── Side panels ─────────────────────────────────────────────────────────────
+
+function Skeds({ list, today, edit }: { list: MyNet[]; today: string; edit: (id: number) => void }) {
+  const sortKey = (n: MyNet) => `${isoDate(n.recurrence) ? n.recurrence : '9'} ${n.time}`;
+  const skeds = list.filter((n) => n.kind === 'sked' && !(isoDate(n.recurrence) && n.recurrence < today)).sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+  const nets = list.filter((n) => n.kind === 'net');
+  const when = (r: string) => (isoDate(r) ? (span(today, r) >= 0 && span(today, r) < 7 ? `${DAY_NAMES[wday(r)]!.slice(0, 3)} ${dnum(r)}` : short(r)) : r);
+  const row = (n: MyNet, right: ReactNode) => (
+    <button key={n.id} type="button" onClick={() => edit(n.id)} title={`Edit ${n.name}`} style={{ display: 'flex', gap: 12, padding: '9px 0', border: 0, borderTop: '1px solid var(--line2)', background: 'none', font: 'inherit', color: 'inherit', textAlign: 'left', cursor: 'pointer', width: '100%', alignItems: 'flex-start' }}>
+      <div style={{ width: 74, flex: '0 0 auto' }}><div style={{ fontSize: 13, fontWeight: 600 }}>{when(n.recurrence)}</div><div className="m" style={{ fontSize: 12, color: 'var(--muted)' }}>{n.time || 'Any time'}</div></div>
+      <div style={{ flex: 1, minWidth: 0 }}><div className={n.kind === 'sked' ? 'm' : undefined} style={{ fontSize: 13, fontWeight: 600 }}>{n.name}</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>{[`${n.freq} ${n.mode}`.trim(), n.notes].filter(Boolean).join(' · ')}</div></div>
+      {right}
+    </button>
+  );
+  return (
+    <section className="card" aria-label="Skeds" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <h2 style={{ marginBottom: 8 }}>Skeds</h2>
+      {!skeds.length && <div className="empty" style={{ padding: '12px 0' }}>No skeds yet. New sked adds one.</div>}
+      {skeds.map((s) => row(s, s.status ? <span className={statusCls(s.status)}>{cap(s.status)}</span> : null))}
+      {nets.length > 0 && <>
+        <h2 style={{ margin: '14px 0 8px' }}>Your nets</h2>
+        {nets.map((n) => row(n, <span className={n.following ? 'chip info' : 'chip'}>{n.following ? 'On calendar' : 'Hidden'}</span>))}
+      </>}
+    </section>
+  );
+}
+
+function Hamfests({ list, source }: { list: Hamfest[]; source: SourceState }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? list : list.slice(0, 6);
+  const dates = (h: Hamfest) => (h.start && h.end && h.end !== h.start ? `${short(h.start)} - ${h.end.slice(5, 7) === h.start.slice(5, 7) ? dnum(h.end) : short(h.end)}` : h.start ? short(h.start) : h.dateText);
+  return (
+    <section className="card" aria-label="Upcoming hamfests" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <h2 style={{ marginBottom: 2 }}>Upcoming hamfests</h2>
+      <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 6 }}>{sourceLine(source, 'hamfest list')}</div>
+      {!list.length && source.okAt && <div className="empty" style={{ padding: '12px 0' }}>No upcoming hamfests in the list.</div>}
+      {shown.map((h) => (
+        <div key={h.key} style={{ display: 'flex', gap: 12, padding: '9px 0', borderTop: '1px solid var(--line2)', alignItems: 'flex-start' }}>
+          <div style={{ width: 74, flex: '0 0 auto' }}>
+            <div style={{ fontSize: 13, fontWeight: 600 }}>{dates(h)}</div>
+            <div className="m" style={{ fontSize: 12, color: 'var(--muted)' }}>{h.start?.slice(0, 4)}</div>
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 13, fontWeight: 600, textDecoration: h.cancelled ? 'line-through' : undefined }}>
+              {h.link ? <a href={h.link} target="_blank" rel="noreferrer" style={{ color: 'inherit' }}>{h.name}</a> : h.name}
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>{[h.location, h.state].filter(Boolean).join(', ')}{h.price ? ` · ${h.price}` : ''}</div>
+            {h.cancelled && h.comment && <div style={{ fontSize: 12, color: 'var(--muted)' }}>{h.comment}</div>}
+          </div>
+          {h.cancelled && <span className="chip bad">Cancelled</span>}
+        </div>
+      ))}
+      {list.length > 6 && <button className="btn" style={{ alignSelf: 'flex-start', marginTop: 6 }} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${list.length}`}</button>}
+    </section>
+  );
+}
+
+// ─── Screen ──────────────────────────────────────────────────────────────────
+
 export default function Nets() {
   const [range, setRange] = useState<Range>('Week');
-  const [selId, setSel] = useState(EVENTS.find((e) => e.day === 8 && e.kind === 'net')!.id);
+  const [anchor, setAnchor] = useState<string | null>(null);
+  const [browsing, setBrowsing] = useState(false);
+  const [form, setForm] = useState<FormState | null>(null);
+  const [selId, setSel] = useState<string | null>(null);
   const [msg, setMsg] = useState('');
-  const sel = EVENTS.find((e) => e.id === selId)!;
-  const pick = (e: Ev) => setSel(e.id);
-  const byDay = (d: number) => EVENTS.filter((e) => e.day === d);
-  const week = Array.from({ length: WEEK.to - WEEK.from + 1 }, (_, i) => WEEK.from + i);
-  const lead = monIdx(1);
-  const month = [...Array<number | null>(lead).fill(null), ...Array.from({ length: 31 }, (_, i) => i + 1)];
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 60000); return () => clearInterval(t); }, []);
+
+  const from = anchor ? (range === 'Week' ? monday(anchor) : monthStart(anchor)) : undefined;
+  const to = from ? (range === 'Week' ? addDays(from, 6) : monthEnd(from)) : undefined;
+  const cal = useLoad(() => netsApi.calendar(from ? { from, to } : { view: range === 'Week' ? 'week' : 'month' }), [from, to, range]);
+  const mineL = useLoad(() => netsApi.mine());
+  const ham = useLoad(() => netsApi.hamfests(true));
+  // The first load asks the server for "this week", so today follows the server's zone (and its demo clock).
+  useEffect(() => { if (!anchor && cal.data) setAnchor(cal.data.today); }, [anchor, cal.data]);
+  const refresh = () => { cal.reload(); mineL.reload(); };
+
+  const c = cal.data;
+  const days = useMemo(() => {
+    const out: string[] = [];
+    if (c) for (let d = c.from; d <= c.to; d = addDays(d, 1)) out.push(d);
+    return out;
+  }, [c]);
+  const byDay = useMemo(() => new Map(days.map((d) => [d, itemsFor(d, c?.events ?? [])])), [days, c]);
+  const allItems = useMemo(() => [...byDay.values()].flat(), [byDay]);
+  // Default selection: the next net or sked from now, else the first thing in view.
+  const sel = allItems.find((i) => i.id === selId)
+    ?? allItems.find((i) => i.e && (i.kind === 'net' || i.kind === 'sked') && (i.e.start ? Date.parse(i.e.start) > now - 3600000 : i.e.date >= (c?.today ?? '')))
+    ?? allItems.find((i) => i.kind === 'net' || i.kind === 'sked')
+    ?? allItems[0];
+
+  const step = (dir: number) => {
+    if (!anchor) return;
+    setSel(null);
+    setAnchor(range === 'Week' ? addDays(anchor, 7 * dir) : monthStart(addDays(monthStart(anchor), dir > 0 ? 32 : -1)));
+  };
+  const edit = (id: number) => { const n = mineL.data?.find((x) => x.id === id); if (n) { setForm({ kind: n.kind, net: n }); setBrowsing(false); window.scrollTo({ top: 0, behavior: 'smooth' }); } };
+  const pick = (it: Item) => {
+    setSel(it.id);
+    if (window.innerWidth <= 760) setTimeout(() => document.getElementById('nets-detail')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
+  };
+  const lead = c && range === 'Month' ? (wday(c.from) + 6) % 7 : 0;
 
   return (
     <>
       <style>{`
         .nets-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
         .nets-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; min-width: 680px; }
-        @media (max-width: 760px) { .nets-week { grid-template-columns: 1fr; } .nets-week > div { min-height: 0 !important; } }
+        .nets-side { flex: 0 1 380px; min-width: min(300px, 100%); display: flex; flex-direction: column; gap: 16px; }
+        @media (max-width: 760px) { .nets-week { grid-template-columns: 1fr; } .nets-week > div { min-height: 0 !important; } .nets-side { flex: 1 1 100%; } }
       `}</style>
       <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <h1>Nets &amp; Skeds</h1>
-        <Seg label="Range" value={range} options={['Week', 'Month'] as const} onChange={setRange} large />
-        <span style={{ fontSize: 14, color: 'var(--muted)' }}>{range === 'Week' ? 'Dec 7 - 13, 2026' : 'December 2026'} · Central time</span>
-        <Sample what="The net and sked calendar" />
+        {!browsing && <Seg label="Range" value={range} options={['Week', 'Month'] as const} onChange={(r) => { setRange(r); setSel(null); }} large />}
+        {!browsing && c && (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <button className="btn" style={{ padding: '0 10px' }} aria-label={`Previous ${range.toLowerCase()}`} onClick={() => step(-1)}>‹</button>
+            <button className="btn" style={{ padding: '0 10px' }} aria-label={`Next ${range.toLowerCase()}`} onClick={() => step(1)}>›</button>
+            {(c.today < c.from || c.today > c.to) && <button className="btn" onClick={() => { setAnchor(c.today); setSel(null); }}>Today</button>}
+          </span>
+        )}
+        {!browsing && c && <span style={{ fontSize: 14, color: 'var(--muted)' }}>{rangeLabel(range, c.from, c.to)} · {zoneLabel(c.zone)}</span>}
         <div style={{ flex: 1 }} />
-        <button className="btn" onClick={() => setMsg(NOT_YET)}>New net</button>
-        <button className="btn bp" onClick={() => setMsg(NOT_YET)}>New sked</button>
+        <button className="btn" aria-pressed={browsing} onClick={() => { if (browsing) refresh(); setBrowsing(!browsing); setForm(null); }}>{browsing ? 'Back to calendar' : 'Browse directory'}</button>
+        <button className="btn" onClick={() => { setForm({ kind: 'net' }); setBrowsing(false); }}>New net</button>
+        <button className="btn bp" onClick={() => { setForm({ kind: 'sked' }); setBrowsing(false); }}>New sked</button>
       </header>
 
-      {msg && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{msg}</div>}
-
-      {range === 'Week' ? (
-        <section className="card nets-week" aria-label="Week" style={{ padding: 12 }}>
-          {week.map((d) => (
-            <div key={d} style={{ display: 'flex', flexDirection: 'column', gap: 6, minHeight: 230, borderRadius: 10, padding: 8, background: d === TODAY ? '#F5F9FF' : '#FAFAFB' }}>
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, padding: '0 2px 4px' }}>
-                <span className="lbl">{DOW[monIdx(d)]}</span>
-                <span style={{ fontSize: 17, fontWeight: d === TODAY ? 700 : 600, color: d === TODAY ? '#0058B0' : 'var(--ink)' }}>{d}</span>
-              </div>
-              {byDay(d).map((e) => <EventButton key={e.id} e={e} on={e.id === selId} pick={pick} />)}
-            </div>
-          ))}
-        </section>
-      ) : (
-        <section className="card" aria-label="Month" style={{ padding: 12, overflowX: 'auto' }}>
-          <div className="nets-month">
-            {DOW.map((d) => <span key={d} className="lbl" style={{ padding: '0 4px' }}>{d}</span>)}
-            {month.map((d, i) => d === null ? <div key={`x${i}`} /> : (
-              <div key={d} style={{ display: 'flex', flexDirection: 'column', gap: 4, minHeight: 92, borderRadius: 8, padding: 6, background: d === TODAY ? '#F5F9FF' : '#FAFAFB' }}>
-                <span style={{ fontSize: 13, fontWeight: d === TODAY ? 700 : 600, color: d === TODAY ? '#0058B0' : 'var(--ink)' }}>{d}</span>
-                {byDay(d).map((e) => <EventButton key={e.id} e={e} on={e.id === selId} pick={pick} compact />)}
-              </div>
-            ))}
-          </div>
-        </section>
+      {msg && (
+        <div className="soft" role="status" style={{ padding: '6px 8px 6px 12px', fontSize: 13, display: 'flex', gap: 8, alignItems: 'center' }}>
+          <span style={{ flex: 1 }}>{msg}</span><button className="btn" style={{ height: 26 }} onClick={() => setMsg('')}>Dismiss</button>
+        </div>
       )}
 
-      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-        <Detail e={sel} note={setMsg} />
-        <section className="card" aria-label="Skeds" style={{ flex: '0 1 380px', minWidth: 'min(300px, 100%)', padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <h2 style={{ marginBottom: 8 }}>Skeds</h2>
-          {SKEDS.map((s) => (
-            <div key={s.d + s.t} style={{ display: 'flex', gap: 12, padding: '9px 0', borderTop: '1px solid var(--line2)' }}>
-              <div style={{ width: 58 }}><div style={{ fontSize: 13, fontWeight: 600 }}>{s.d}</div><div className="m" style={{ fontSize: 12, color: 'var(--muted)' }}>{s.t}</div></div>
-              <div style={{ flex: 1, minWidth: 0 }}><div className="m" style={{ fontSize: 13, fontWeight: 600 }}>{s.call}</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>{s.f}</div></div>
-              <span className={s.cls}>{s.st}</span>
+      {form && <NetForm key={`${form.kind}-${form.net?.id ?? 'new'}`} st={form} today={c?.today ?? ''} cancel={() => setForm(null)} done={(m) => { setForm(null); setMsg(m); refresh(); }} />}
+
+      {browsing ? <Directory note={setMsg} /> : cal.error ? <Failed error={cal.error} retry={cal.reload} /> : !c ? <Loading what="Loading the calendar" /> : (
+        <>
+          {range === 'Week' ? (
+            <section className="card nets-week" aria-label="Week" style={{ padding: 12 }}>
+              {days.map((d) => (
+                <div key={d} style={{ display: 'flex', flexDirection: 'column', gap: 6, minHeight: 230, borderRadius: 10, padding: 8, background: d === c.today ? '#F5F9FF' : '#FAFAFB', minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, padding: '0 2px 4px' }}>
+                    <span className="lbl">{DOW[(wday(d) + 6) % 7]}</span>
+                    <span style={{ fontSize: 17, fontWeight: d === c.today ? 700 : 600, color: d === c.today ? '#0058B0' : 'var(--ink)' }}>{dnum(d)}</span>
+                  </div>
+                  {byDay.get(d)!.map((it) => <EventButton key={it.id} it={it} on={it.id === sel?.id} pick={pick} />)}
+                </div>
+              ))}
+            </section>
+          ) : (
+            <section className="card" aria-label="Month" style={{ padding: 12, overflowX: 'auto' }}>
+              <div className="nets-month">
+                {DOW.map((d) => <span key={d} className="lbl" style={{ padding: '0 4px' }}>{d}</span>)}
+                {Array.from({ length: lead }, (_, i) => <div key={`x${i}`} />)}
+                {days.map((d) => (
+                  <div key={d} style={{ display: 'flex', flexDirection: 'column', gap: 4, minHeight: 92, borderRadius: 8, padding: 6, background: d === c.today ? '#F5F9FF' : '#FAFAFB', minWidth: 0 }}>
+                    <span style={{ fontSize: 13, fontWeight: d === c.today ? 700 : 600, color: d === c.today ? '#0058B0' : 'var(--ink)' }}>{dnum(d)}</span>
+                    {byDay.get(d)!.map((it) => <EventButton key={it.id} it={it} on={it.id === sel?.id} pick={pick} compact />)}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+          {(c.contestsError || !c.directory.configured) && (
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+              {c.contestsError && `Contests are missing: ${c.contestsError}. `}
+              {!c.directory.configured && 'No net directory is configured, so only your own nets and skeds can go on the calendar.'}
             </div>
-          ))}
-        </section>
-      </div>
+          )}
+        </>
+      )}
+
+      {!browsing && (
+        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+          {c && <Detail key={sel?.id ?? 'none'} it={sel} cal={c} now={now} onChange={refresh} note={setMsg} edit={edit} />}
+          <div className="nets-side">
+            {mineL.error ? <Failed error={mineL.error} retry={mineL.reload} /> : mineL.data && <Skeds list={mineL.data} today={c?.today ?? ''} edit={edit} />}
+            {ham.error ? <Failed error={ham.error} retry={ham.reload} /> : ham.data && <Hamfests list={ham.data.hamfests} source={ham.data.source} />}
+          </div>
+        </div>
+      )}
     </>
   );
 }

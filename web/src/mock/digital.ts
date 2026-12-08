@@ -1,4 +1,6 @@
-// Sample data for the Digital screen until a WSJT-X / JS8Call / fldigi link exists. The screen shows <Sample />.
+// ═══ MOCK DATA ═══ Invented: not from the log, a feed or a radio. Every screen that renders it shows <Mock />.
+// Delete what a real API replaces; web/src/sources.ts lists what is real and what is mock, panel by panel.
+// Sample data for the Digital screen until a WSJT-X / JS8Call / fldigi link exists. The screen shows <Mock />.
 
 export const MODES = ['FT8', 'FT4', 'JS8', 'PSK31', 'RTTY', 'Olivia', 'WSPR', 'CW'] as const;
 export type DigiMode = (typeof MODES)[number];

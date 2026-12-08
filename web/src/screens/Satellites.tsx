@@ -1,53 +1,65 @@
-// Satellites: canvas sample passes. The sky plot is inline SVG drawn from each pass's rise, peak and set.
-import { useState } from 'react';
-import { liveStation, useApp } from '../app';
-import { Sample } from '../components/ui';
-import { PASSES, SAMPLE_NOW, SATS, type Link, type Pass } from '../sample/satellites';
+// Satellites: real pass predictions for the live station (CelesTrak elements, SGP4 on the server), the sky plot drawn
+// from each pass's computed track, the countdown from the browser clock, and uplink/downlink from the SatNOGS DB with
+// Doppler from the range rate. Arming Doppler tracking needs rig control, so that action is still a mock.
+import { useEffect, useState } from 'react';
+import { useLoad } from '../api';
+import { doppler, rangeRateAt, satsApi, type LinkInfo, type SatInfo, type SatPass } from '../api/sats';
+import { Failed, Loading, Mock } from '../components/ui';
 
+const HOURS = 12;
 const MIN_EL = [0, 15, 30] as const;
 const MODES = ['FM + linear', 'FM only', 'Linear only', 'All modes'] as const;
 type ModeF = (typeof MODES)[number];
 const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const dir = (az: number) => DIRS[Math.round(az / 45) % 8];
+const pad = (n: number) => String(n).padStart(2, '0');
+const hhmm = (iso: string) => iso.slice(11, 16);
 
-const secs = (hms: string) => { const [h, m, s = '0'] = hms.split(':'); return Number(h) * 3600 + Number(m) * 60 + Number(s); };
-const hhmm = (s: number) => `${String(Math.floor(s / 3600) % 24).padStart(2, '0')}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}`;
-function aosIn(p: Pass) {
-  const d = secs(p.t) - secs(SAMPLE_NOW);
-  if (d <= 0) return 'Now';
-  if (d >= 3600) return `${Math.floor(d / 3600)} h ${String(Math.floor(d / 60) % 60).padStart(2, '0')}`;
-  return `${String(Math.floor(d / 60)).padStart(2, '0')}:${String(d % 60).padStart(2, '0')}`;
+/** Seconds to a "mm:ss" or "h hh" countdown. */
+function countdown(s: number) {
+  if (s >= 3600) return `${Math.floor(s / 3600)} h ${pad(Math.floor(s / 60) % 60)}`;
+  return `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
 }
-const peakAt = (p: Pass) => hhmm(secs(p.t) + Math.round((p.dur * 60) / 2));
+/** How long ago an ISO time was, in words. */
+function ago(iso: string | null, now: number) {
+  if (!iso) return 'never';
+  const h = (now - Date.parse(iso)) / 3600_000;
+  if (h < 1) return 'within the hour';
+  if (h < 24) return `${Math.floor(h)} h ago`;
+  return `${Math.floor(h / 24)} d ago`;
+}
+/** Hz as the design writes frequencies: 436.795 (nominal) or 436.805.0 (tuned, to 100 Hz). */
+const mhz = (hz: number) => (hz / 1e6).toFixed(3);
+function tuned(hz: number) {
+  const h = Math.round(hz / 100);
+  return `${Math.floor(h / 10000)}.${String(Math.floor(h / 10) % 1000).padStart(3, '0')}.${h % 10}`;
+}
+const signed = (n: number, digits = 1) => `${n >= 0 ? '+' : '−'}${Math.abs(n).toFixed(digits)}`;
 
-/** Shortest signed turn from a to b, in degrees. */
-const turn = (a: number, b: number) => ((b - a + 540) % 360) - 180;
 /** Sky position (az, el) to plot coordinates: zenith in the middle, horizon on the outer ring, north up. */
 function xy(az: number, el: number) {
-  const r = (108 * (90 - el)) / 90, a = (az * Math.PI) / 180;
+  const r = (108 * (90 - Math.max(0, el))) / 90, a = (az * Math.PI) / 180;
   return [120 + r * Math.sin(a), 120 - r * Math.cos(a)] as const;
 }
-/** The pass as a smooth arc: rise and set on the horizon, through the peak point halfway between them. */
-function track(p: Pass) {
-  const half = turn(p.riseAz, p.setAz) / 2;
-  const mid = p.riseAz + half;
-  const peakAz = Math.abs(turn(mid, p.peakAz)) <= 90 ? mid : mid + 180;
-  const [rx, ry] = xy(p.riseAz, 0), [sx, sy] = xy(p.setAz, 0), [px, py] = xy(peakAz, p.el);
-  const cx = 2 * px - (rx + sx) / 2, cy = 2 * py - (ry + sy) / 2;
-  const pts: (readonly [number, number])[] = [];
-  for (let i = 0; i <= 40; i++) {
-    const t = i / 40, a = (1 - t) * (1 - t), b = 2 * (1 - t) * t, c = t * t;
-    pts.push([a * rx + b * cx + c * sx, a * ry + b * cy + c * sy] as const);
-  }
-  return pts;
+
+/** Where the satellite is now along the track, if the pass is in progress. */
+function liveAt(p: SatPass, now: number) {
+  const ts = p.track.map((x) => Date.parse(x.t));
+  const i = ts.findIndex((x) => x > now);
+  if (i <= 0) return undefined;
+  const a = p.track[i - 1]!, b = p.track[i]!, f = (now - ts[i - 1]!) / (ts[i]! - ts[i - 1]!);
+  const daz = ((b.az - a.az + 540) % 360) - 180;
+  return { az: (a.az + daz * f + 360) % 360, el: a.el + (b.el - a.el) * f };
 }
 
-function SkyPlot({ p }: { p: Pass }) {
-  const pts = track(p);
+function SkyPlot({ p, now }: { p: SatPass; now: number }) {
+  const pts = p.track.map((s) => xy(s.az, s.el));
   const d = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
-  const [rx, ry] = pts[0]!, [sx, sy] = pts[pts.length - 1]!, [px, py] = pts[20]!;
+  const [rx, ry] = pts[0]!, [sx, sy] = pts[pts.length - 1]!, [px, py] = xy(p.maxAz, p.maxEl);
+  const cur = liveAt(p, now);
+  const [cx, cy] = cur ? xy(cur.az, cur.el) : [0, 0];
   return (
-    <svg viewBox="0 0 240 240" role="img" aria-label={`Sky plot: ${p.sat} rises in the ${dir(p.riseAz)}, peaks at ${p.el} degrees, sets in the ${dir(p.setAz)}`} style={{ width: 240, height: 240, flex: 'none', maxWidth: '100%' }}>
+    <svg viewBox="0 0 240 240" role="img" aria-label={`Sky plot: ${p.sat} rises in the ${dir(p.aosAz)}, peaks at ${Math.round(p.maxEl)} degrees, sets in the ${dir(p.losAz)}`} style={{ width: 240, height: 240, flex: 'none', maxWidth: '100%' }}>
       <circle cx="120" cy="120" r="108" fill="#F5F7FA" stroke="#D2D2D7" />
       <circle cx="120" cy="120" r="72" fill="none" stroke="#E5E5EA" />
       <circle cx="120" cy="120" r="36" fill="none" stroke="#E5E5EA" />
@@ -57,41 +69,67 @@ function SkyPlot({ p }: { p: Pass }) {
       <circle cx={rx} cy={ry} r="5" fill="#28A745" />
       <circle cx={sx} cy={sy} r="5" fill="#fff" stroke="#6E6E73" strokeWidth="2" />
       <circle cx={px} cy={py} r="4" fill="#0071E3" />
+      {cur && <circle cx={cx} cy={cy} r="7" fill="none" stroke="#0071E3" strokeWidth="2.5"><title>{`Now: ${Math.round(cur.az)}° az, ${Math.round(cur.el)}° el`}</title></circle>}
     </svg>
   );
 }
 
-function LinkCard({ label, l }: { label: string; l?: Link }) {
+function LinkCard({ label, l, p, now, up }: { label: string; l?: LinkInfo; p: SatPass; now: number; up: boolean }) {
+  // During the pass: the Doppler right now. Before it: what to tune at AOS.
+  const aos = Date.parse(p.aos), los = Date.parse(p.los);
+  const { rr, rate } = rangeRateAt(p, Math.min(Math.max(now, aos), los));
+  const at = now < aos ? 'at AOS' : 'now';
+  const f = l ? doppler(l.hz, rr, up ? 'up' : 'down') : 0;
+  // How fast the Doppler moves, Hz/s, from the change in range rate (km/s per second).
+  const drift = l ? ((up ? 1 : -1) * l.hz * rate * 1000) / 299_792_458 : 0;
   return (
     <section className="card" aria-label={label} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><span className="lbl">{label.toUpperCase()}</span><div style={{ flex: 1 }} />{l && <span className="chip ok">{l.rig}</span>}</div>
-      <div className="m" style={{ fontSize: 30, fontWeight: 500, letterSpacing: '-0.02em' }}>{l?.now ?? ''}</div>
-      <div style={{ fontSize: 12, color: 'var(--muted)' }}>{l ? `Nominal ${l.nominal} · Doppler ${l.doppler} · steps every ${l.step}` : 'No transponder data'}</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><span className="lbl">{label.toUpperCase()}</span><div style={{ flex: 1 }} />{l?.mode && <span className="chip ok">{l.mode}</span>}</div>
+      <div className="m" style={{ fontSize: 30, fontWeight: 500, letterSpacing: '-0.02em' }}>{l ? tuned(f) : ''}</div>
+      <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+        {l
+          ? `Nominal ${mhz(l.hz)}${l.lowHz && l.highHz ? ` (${mhz(l.lowHz)} to ${mhz(l.highHz)})` : ''} · Doppler ${signed((f - l.hz) / 1000)} kHz ${at} · drifting ${signed(drift, 0)} Hz/s`
+          : 'No transponder data'}
+      </div>
     </section>
   );
 }
 
 export default function Satellites() {
-  const { stations } = useApp();
-  const live = liveStation(stations);
+  const passesQ = useLoad(() => satsApi.passes(HOURS, 0));
+  const satsQ = useLoad(() => satsApi.list());
+  const [now, setNow] = useState(() => Date.now());
   const [minEl, setMinEl] = useState<number>(15);
   const [modeF, setModeF] = useState<ModeF>('FM + linear');
-  const [selId, setSel] = useState(PASSES[0]!.id);
+  const [selId, setSel] = useState<string>();
   const [note, setNote] = useState('');
 
-  const passes = PASSES.filter((p) => p.el >= minEl && (modeF === 'All modes' || (modeF === 'FM + linear' ? p.kind !== 'Other' : modeF === 'FM only' ? p.kind === 'FM' : p.kind === 'Linear')));
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  // Refetch every 5 minutes so the window keeps moving and fresh elements are picked up.
+  const { reload } = passesQ;
+  useEffect(() => { const t = setInterval(reload, 5 * 60_000); return () => clearInterval(t); }, [reload]);
+
+  const r = passesQ.data;
+  const info = new Map<number, SatInfo>((satsQ.data?.sats ?? []).map((s) => [s.norad, s]));
+  const passes = (r?.passes ?? []).filter((p) => Date.parse(p.los) > now && p.maxEl >= minEl &&
+    (modeF === 'All modes' || (modeF === 'FM + linear' ? p.kind !== 'Other' : modeF === 'FM only' ? p.kind === 'FM' : p.kind === 'Linear')));
   const sel = passes.find((p) => p.id === selId) ?? passes[0];
-  const info = sel ? SATS[sel.sat] : undefined;
+  const si = sel ? info.get(sel.norad) : undefined;
   const nextMinEl = () => setMinEl(MIN_EL[(MIN_EL.indexOf(minEl as 0) + 1) % MIN_EL.length]!);
   const nextMode = () => setModeF(MODES[(MODES.indexOf(modeF) + 1) % MODES.length]!);
+  const inPass = sel ? Date.parse(sel.aos) <= now : false;
+  const secsTo = sel ? Math.max(0, Math.round((Date.parse(inPass ? sel.los : sel.aos) - now) / 1000)) : 0;
+
+  let empty = `No passes above ${minEl}° for this mode in the next ${HOURS} hours.`;
+  if (r && !r.grid) empty = 'No live station with a grid in stations.yaml, so there is nowhere to predict passes for.';
+  else if (r && !r.tleUpdated) empty = r.error ? `No orbital elements yet: ${r.error}` : 'No orbital elements yet. They load from CelesTrak when the server starts.';
 
   return (
     <>
-      <style>{`@media (max-width: 820px) { .sat-passes { flex: 1 1 100% !important; } }`}</style>
+      <style>{`@media (max-width: 820px) { .sat-passes { flex: 1 1 100% !important; } .sat-list { max-height: 330px !important; } }`}</style>
       <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <h1>Satellites</h1>
-        <span style={{ fontSize: 14, color: 'var(--muted)' }}>Passes over {live?.grid ?? 'your grid'} · elements updated today</span>
-        <Sample what="Pass prediction" />
+        <span style={{ fontSize: 14, color: 'var(--muted)' }}>Passes over {r?.grid ?? 'your grid'} · elements updated {ago(r?.tleUpdated ?? null, now)}</span>
         <div style={{ flex: 1 }} />
         <button className="btn" onClick={nextMinEl} title="Click to change">Min elevation: {minEl}°</button>
         <button className="btn" onClick={nextMode} title="Click to change">{modeF}</button>
@@ -101,46 +139,51 @@ export default function Satellites() {
 
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <section className="card sat-passes" aria-label="Upcoming passes" style={{ flex: '0 1 330px', minWidth: 'min(280px, 100%)', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 2 }}>
-          <div style={{ display: 'flex', alignItems: 'center', padding: '2px 2px 8px' }}><h2>Next 12 hours</h2></div>
-          {passes.length === 0 && <div className="empty">No passes above {minEl}° for this mode.</div>}
+          <div style={{ display: 'flex', alignItems: 'center', padding: '2px 2px 8px' }}><h2>Next {HOURS} hours</h2></div>
+          {passesQ.loading && !r && <Loading what="Predicting passes" />}
+          {passesQ.error && <Failed error={passesQ.error} retry={reload} />}
+          {r && passes.length === 0 && <div className="empty">{empty}</div>}
+          <div className="sat-list" style={{ display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 'min(760px, calc(100vh - 170px))', overflowY: 'auto' }}>
           {passes.map((p) => (
             <button key={p.id} type="button" aria-pressed={p.id === sel?.id} onClick={() => setSel(p.id)}
               style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '9px 10px', borderRadius: 8, border: 0, font: 'inherit', textAlign: 'left', cursor: 'pointer', color: 'var(--ink)', background: p.id === sel?.id ? '#E8F1FC' : 'transparent' }}>
-              <div style={{ width: 46 }}><div className="m" style={{ fontSize: 13, fontWeight: 600 }}>{p.t}</div><div style={{ fontSize: 11, color: 'var(--muted)' }}>UTC</div></div>
-              <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 13, fontWeight: 600 }}>{p.sat}</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>{p.mode} · {p.dur} min</div></div>
-              <span className="m" style={{ fontSize: 13, fontWeight: 600, color: p.el >= 45 ? '#1E6B34' : p.el >= 25 ? 'var(--ink)' : 'var(--muted)' }}>{p.el}°</span>
+              <div style={{ width: 46 }}><div className="m" style={{ fontSize: 13, fontWeight: 600 }}>{hhmm(p.aos)}</div><div style={{ fontSize: 11, color: 'var(--muted)' }}>UTC</div></div>
+              <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 13, fontWeight: 600 }}>{p.sat}</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>{p.mode || 'No transmitter data'} · {Math.round(p.durationS / 60)} min</div></div>
+              <span className="m" style={{ fontSize: 13, fontWeight: 600, color: p.maxEl >= 45 ? '#1E6B34' : p.maxEl >= 25 ? 'var(--ink)' : 'var(--muted)' }}>{Math.round(p.maxEl)}°</span>
             </button>
           ))}
+          </div>
         </section>
 
         {sel && (
           <div style={{ flex: '1 1 620px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
             <section className="card" aria-label={`${sel.sat} pass`} style={{ padding: '18px 20px', display: 'flex', gap: 24, flexWrap: 'wrap', alignItems: 'center' }}>
-              <SkyPlot p={sel} />
+              <SkyPlot p={sel} now={now} />
               <div style={{ flex: 1, minWidth: 'min(260px, 100%)', display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><span style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.01em' }}>{sel.sat}</span>{info && <span className="chip">{info.chip}</span>}</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><span style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.01em' }}>{sel.sat}</span>{si?.primary && <span className="chip" style={{ whiteSpace: 'normal', height: 'auto', minHeight: 22, padding: '3px 8px' }}>{si.primary.description}</span>}</div>
                 <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
-                  <div><div className="lbl">AOS IN</div><div className="m" style={{ fontSize: 30, fontWeight: 600 }}>{aosIn(sel)}</div></div>
-                  <div><div className="lbl">RISES</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{sel.riseAz}° {dir(sel.riseAz)}</div></div>
-                  <div><div className="lbl">PEAK</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{sel.el}° · {peakAt(sel)}</div></div>
-                  <div><div className="lbl">LENGTH</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{sel.dur} min</div></div>
+                  <div><div className="lbl">{inPass ? 'LOS IN' : 'AOS IN'}</div><div className="m" style={{ fontSize: 30, fontWeight: 600 }}>{countdown(secsTo)}</div></div>
+                  <div><div className="lbl">RISES</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{sel.aosAz}° {dir(sel.aosAz)}</div></div>
+                  <div><div className="lbl">PEAK</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{Math.round(sel.maxEl)}° · {hhmm(sel.tca)}</div></div>
+                  <div><div className="lbl">LENGTH</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{Math.round(sel.durationS / 60)} min</div></div>
                 </div>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   <button className="btn bp" onClick={() => setNote(`Rig control is not connected yet, so Doppler tracking for ${sel.sat} was not armed.`)}>Arm Doppler tracking</button>
                   <button className="btn" onClick={() => setNote('Reminders are not connected yet, so no reminder was set.')}>Remind me 5 min before</button>
+                  <Mock what="Doppler tracking and reminders (rig control)" />
                 </div>
               </div>
             </section>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(260px, 100%),1fr))', gap: 16 }}>
-              <LinkCard label="Uplink" l={info?.up} />
-              <LinkCard label="Downlink" l={info?.down} />
+              <LinkCard label="Uplink" l={si?.primary?.uplink} p={sel} now={now} up />
+              <LinkCard label="Downlink" l={si?.primary?.downlink} p={sel} now={now} up={false} />
             </div>
 
             <section className="card" style={{ padding: '14px 18px', display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0066CC" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 5h11a3 3 0 0 1 3 3v12H7a3 3 0 0 1-3-3z M4 16a3 3 0 0 1 3-3h11" /></svg>
-              <span style={{ fontSize: 13, flex: '1 1 240px' }}>QSOs logged during the pass get satellite name and SAT propagation mode, so LoTW matches them.</span>
-              <span className="chip" style={{ whiteSpace: 'normal', height: 'auto', minHeight: 22, padding: '3px 8px' }}>Both rigs on the CI-V bus: polling alternates every 250 ms</span>
+              <span style={{ fontSize: 13, flex: '1 1 240px' }}>Log satellite QSOs with the satellite name and SAT propagation mode, so LoTW matches them.</span>
+              <span className="chip" style={{ whiteSpace: 'normal', height: 'auto', minHeight: 22, padding: '3px 8px' }}>Frequencies from the SatNOGS DB, updated {ago(satsQ.data?.txUpdated ?? null, now)}</span>
             </section>
           </div>
         )}

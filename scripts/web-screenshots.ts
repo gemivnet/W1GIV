@@ -27,6 +27,8 @@ writeFileSync(join(tmp, 'contests.rss'), `<rss><channel>${rss}</channel></rss>`)
 Object.assign(process.env, {
   W1GIV_DATA: tmp, W1GIV_STATIONS: new URL('../test/fixtures/stations.yaml', import.meta.url).pathname,
   TQSLDIR: join(tmp, 'tqsl'), TQSL_CRQ_BIN: helper, W1GIV_CONTESTS_FILE: join(tmp, 'contests.rss'), W1GIV_FAKE_NOW: NOW,
+  W1GIV_NET_DIRECTORY_CSV: new URL('../test/fixtures/net-directory.csv', import.meta.url).pathname,
+  W1GIV_HAMFEST_CSV: new URL('../test/fixtures/hamfests.csv', import.meta.url).pathname, TZ: 'America/Chicago',
 });
 
 const { loadConfig } = await import('../src/config.ts');
@@ -38,6 +40,26 @@ const { createApp } = await import('../src/server.ts');
 
 const cfg = loadConfig();
 const log = new Log(cfg.dbPath, cfg.stations);
+const { applySchemas } = await import('../src/features/index.ts');
+applySchemas(log);
+
+// Invented feeds so the nets, spots and conditions panels have something to show (no network in this script).
+const fx = (f: string) => readFileSync(new URL(`../test/fixtures/${f}`, import.meta.url), 'utf8');
+const { storeDirectory, storeHamfests } = await import('../src/features/nets.ts');
+storeDirectory(log, fx('net-directory.csv'), new Date(NOW));
+storeHamfests(log, fx('hamfests.csv'), new Date(NOW));
+for (const name of ['Morning Coffee Net', 'Emcomm Net', 'Builders Net']) {
+  const key = (log.db.prepare('SELECT key FROM nets_directory WHERE name = ?').get(name) as { key: string } | undefined)?.key;
+  if (key) log.db.prepare('INSERT OR IGNORE INTO nets_follows (key, name, followed_at) VALUES (?, ?, ?)').run(key, name, NOW);
+}
+log.db.prepare('INSERT OR REPLACE INTO solar_cache (id, fetched_at, xml) VALUES (1, ?, ?)').run(new Date().toISOString(), fx('solar.xml'));
+const { seedSpots } = await import('../src/features/spots.ts');
+const spotAt = (min: number) => new Date(Date.parse(NOW) - min * 60_000).toISOString();
+seedSpots([
+  ['3B8ZZA', 14025, 'CW', 'cluster', 2], ['VK6ZZB', 21074, 'FT8', 'cluster', 4], ['TI2ZZC', 7165, 'SSB', 'cluster', 6],
+  ['ZS6ZZD', 28480, 'SSB', 'cluster', 9], ['JA7ZZE', 10136, 'FT8', 'cluster', 12], ['K0ZZF', 14062, 'CW', 'pota', 3],
+  ['OH2ZZG', 18080, 'CW', 'cluster', 15], ['PY2ZZH', 24950, 'SSB', 'cluster', 20],
+].map(([call, freq, mode, source, ago]) => ({ call: call as string, freq: freq as number, mode: mode as string, source: source as 'cluster' | 'pota', time: spotAt(ago as number) })));
 
 // Deterministic demo log: invented calls, real DXCC entity numbers so the awards screen has something to count.
 let seed = 7;
@@ -96,6 +118,31 @@ log.setState('lotw.qsls.since', '2025-06-14 08:30:55');
 const server = createApp(cfg, log).listen(0, '127.0.0.1');
 await new Promise((r) => server.once('listening', r));
 const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+// Invented station gear (made-up model names) through the same import route a real seed uses.
+const gear = {
+  antennas: [
+    { name: 'Dipole', type: 'Fan dipole', bands: ['40m', '20m', '15m', '10m'], status: 'up', notes: '' },
+    { name: 'Vertical', type: 'Dual-band vertical', bands: ['2m', '70cm'], status: 'up', notes: '' },
+    { name: 'Loop', type: 'Small magnetic loop', bands: ['30m', '20m', '17m'], status: 'stored', notes: '' },
+  ],
+  rigs: [
+    { name: 'Example 100', maker: 'Example', model: 'EX-100', kind: 'transceiver', bands: ['80m', '40m', '20m', '15m', '10m', '6m', '2m', '70cm'],
+      modes: ['SSB', 'CW', 'AM', 'FM'], maxPower: 100, channels: 500, control: 'rigctld', rigctld: '', preset: { antenna: 'Dipole', power: 100 }, active: true, sort: 1 },
+    { name: 'Sample 2', maker: 'Sample', model: 'SM-2', kind: 'transceiver', bands: ['2m'], modes: ['FM', 'SSB', 'CW'], maxPower: 25,
+      channels: 99, control: 'manual', rigctld: '', preset: { antenna: 'Vertical', power: 25 }, sort: 2 },
+    { name: 'Demo Boatanchor', maker: 'Demo', model: 'DB-1', kind: 'transceiver', bands: ['80m', '40m', '20m', '15m', '10m'], modes: ['SSB', 'CW'],
+      maxPower: 100, control: 'manual', rigctld: '', notes: 'Tube rig, no CAT.', sort: 3 },
+  ],
+  memories: [
+    { name: 'Calling FM', freq: 146.52, mode: 'FM', group: 'Simplex' },
+    { name: 'Club repeater', freq: 147.0, mode: 'FM', offset: 0.6, tone: 100, group: 'Repeaters' },
+    { name: 'APRS', freq: 144.39, mode: 'FM', group: 'Digital' },
+    { name: 'Weather 1', freq: 162.55, mode: 'FM', group: 'Weather' },
+  ],
+};
+const gr = await fetch(`${base}/api/rigs/import`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(gear) });
+if (!gr.ok) throw new Error(`rig import: ${gr.status} ${await gr.text()}`);
 
 const { chromium } = await import('playwright');
 const browser = await chromium.launch();

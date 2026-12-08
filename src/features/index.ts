@@ -1,0 +1,22 @@
+// Every feature module. Add a new one here; server.ts mounts their routes, db schema and background work.
+import type { Feature } from './types.js';
+import { lookup } from './lookup.js';
+import { solar } from './solar.js';
+import { spots } from './spots.js';
+import { sats } from './sats.js';
+import { nets } from './nets.js';
+import { rigs } from './rigs.js';
+import { dxcc } from './dxcc.js';
+
+export const FEATURES: Feature[] = [lookup, solar, spots, sats, nets, rigs, dxcc];
+
+/** Create every feature's tables (idempotent). Called wherever a Log is opened for real use. */
+export function applySchemas(log: import('../db.js').Log): void {
+  for (const f of FEATURES) if (f.schema) log.db.exec(f.schema);
+}
+
+/** Start every feature's background work (feeds, polling) for `w1giv serve`. */
+export function startFeatures(cfg: import('../config.js').Config, log: import('../db.js').Log): () => void {
+  const stops = FEATURES.map((f) => f.start?.(cfg, log)).filter((s): s is () => void => typeof s === 'function');
+  return () => stops.forEach((s) => s());
+}

@@ -1,101 +1,214 @@
-// Rigs: controllable and manual rigs plus accessories. Sample data until rig control exists; the station's own rig
-// name and antenna come from the live station profile.
-import { useEffect, useRef, useState } from 'react';
-import { liveStation, useApp } from '../app';
-import { PageHeader, Sample } from '../components/ui';
-import { DEFAULT_ACTIVE, DEFAULT_SELECTED, GROUPS, RIGS, type Rig, type RigGroup } from '../sample/rigs';
+// Rigs: the station's real rig inventory (database), with live frequency, mode, S meter, power and SWR from hamlib's
+// rigctld (usually on the shack Pi) for rigs set to control = rigctld. Manual rigs are logged by name.
+import { useRef, useState, type FormEvent } from 'react';
+import { useLoad } from '../api';
+import { PageHeader, Loading, Failed } from '../components/ui';
+import { rigsApi, useAllRigStates, fmtFreq, fmtS, type Rig, type RigInput, type RigState, type Antenna } from '../api/rigs';
 
-const G = '#28A745', Y = '#E8A400', N = '#C7C7CC';
-const dot = (r: Rig) => (r.power === 'live' ? G : r.power === 'scan' ? Y : N);
+const G = '#28A745', N = '#C7C7CC', Y = '#E8A400';
 const tile = { background: '#F5F5F7', borderRadius: 10, padding: '10px 12px' } as const;
-const STATION_RIG = 'ic7100';
+const fld = { display: 'flex', flexDirection: 'column', gap: 4 } as const;
+const MODES = ['USB', 'LSB', 'CW', 'CWR', 'AM', 'FM', 'RTTY', 'PKTUSB', 'PKTLSB', 'PKTFM'];
+
+type Group = 'ctl' | 'manual' | 'acc';
+const GROUPS: { key: Group; label: string; sub: string }[] = [
+  { key: 'ctl', label: 'COMPUTER CONTROLLED', sub: 'rigctld on the shack Pi' },
+  { key: 'manual', label: 'MANUAL', sub: 'Picked when logging' },
+  { key: 'acc', label: 'ACCESSORIES', sub: 'Logged as part of chain' },
+];
+const groupOf = (r: Rig): Group => (r.kind === 'accessory' ? 'acc' : r.control === 'rigctld' ? 'ctl' : 'manual');
+const KIND: Record<string, string> = { transceiver: 'Transceiver', receiver: 'Receiver', accessory: 'Accessory' };
+
+function listState(r: Rig, s?: RigState): { text: string; dot: string } {
+  if (r.kind === 'accessory') return { text: 'Accessory', dot: N };
+  if (r.control !== 'rigctld') return { text: 'Manual', dot: N };
+  if (!r.rigctld || s?.status === 'unconfigured') return { text: 'No Pi address', dot: Y };
+  if (s?.status === 'online' && s.freq) return { text: `${fmtFreq(s.freq)}${s.mode ? ` ${s.mode}` : ''}`, dot: G };
+  if (s?.status === 'offline') return { text: 'Offline', dot: N };
+  return { text: 'Connecting', dot: N };
+}
+
+const shortDate = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: '2-digit', timeZone: 'UTC' });
+
+interface Draft { name: string; maker: string; model: string; kind: string; control: string; rigctld: string; hamlibModel: string; civ: string; maxPower: string; bands: string; modes: string; channels: string; notes: string }
+const blank: Draft = { name: '', maker: '', model: '', kind: 'transceiver', control: 'manual', rigctld: '', hamlibModel: '', civ: '', maxPower: '', bands: '', modes: '', channels: '', notes: '' };
+const toDraft = (r: Rig): Draft => ({
+  name: r.name, maker: r.maker, model: r.model, kind: r.kind, control: r.control, rigctld: r.rigctld, hamlibModel: r.hamlibModel?.toString() ?? '',
+  civ: r.civ, maxPower: r.maxPower?.toString() ?? '', bands: r.bands.join(', '), modes: r.modes.join(', '), channels: r.channels?.toString() ?? '', notes: r.notes,
+});
+const fromDraft = (d: Draft): RigInput => ({
+  name: d.name.trim(), maker: d.maker.trim(), model: d.model.trim(), kind: d.kind as Rig['kind'], control: d.control as Rig['control'], rigctld: d.rigctld.trim(),
+  hamlibModel: d.hamlibModel ? Number(d.hamlibModel) : null, civ: d.civ.trim(), maxPower: d.maxPower ? Number(d.maxPower) : null,
+  bands: d.bands.split(',').map((s) => s.trim()).filter(Boolean), modes: d.modes.split(',').map((s) => s.trim()).filter(Boolean),
+  channels: d.channels ? Number(d.channels) : null, notes: d.notes,
+});
+
+function RigForm({ title, initial, onCancel, onSave }: { title: string; initial: Draft; onCancel: () => void; onSave: (d: Draft) => Promise<void> }) {
+  const [d, setD] = useState(initial);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const set = (k: keyof Draft) => (e: { target: { value: string } }) => setD({ ...d, [k]: e.target.value });
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true); setErr('');
+    try { await onSave(d); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+  }
+  const input = (k: keyof Draft, label: string, ph = '', extra: object = {}) => (
+    <label style={{ ...fld, flex: '1 1 140px' }}><span className="lbl">{label}</span><input className="inp" value={d[k]} onChange={set(k)} placeholder={ph} {...extra} /></label>
+  );
+  return (
+    <form className="card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }} onSubmit={submit}>
+      <h2>{title}</h2>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+        {input('name', 'NAME', 'Yaesu FT-101E', { autoFocus: true })}
+        {input('maker', 'MAKER', 'Yaesu')}
+        {input('model', 'MODEL', 'FT-101E')}
+      </div>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+        <label style={{ ...fld, flex: '1 1 140px' }}><span className="lbl">KIND</span>
+          <select className="inp" value={d.kind} onChange={set('kind')}><option value="transceiver">Transceiver</option><option value="receiver">Receiver</option><option value="accessory">Accessory</option></select></label>
+        <label style={{ ...fld, flex: '1 1 140px' }}><span className="lbl">CONTROL</span>
+          <select className="inp" value={d.control} onChange={set('control')}><option value="rigctld">rigctld (computer controlled)</option><option value="manual">Manual (picked when logging)</option><option value="none">None</option></select></label>
+        {input('maxPower', 'MAX POWER (W)', '100', { inputMode: 'decimal' })}
+      </div>
+      {d.control === 'rigctld' && (
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          {input('rigctld', 'RIGCTLD ADDRESS', 'shack-pi.lan:4532')}
+          {input('hamlibModel', 'HAMLIB MODEL', '3070', { inputMode: 'numeric' })}
+          {input('civ', 'SERIAL / CI-V', 'CI-V 88h, 19200 baud')}
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+        {input('bands', 'BANDS', '80m, 40m, 20m')}
+        {input('modes', 'MODES', 'SSB, CW')}
+        {input('channels', 'MEMORY CHANNELS', '99', { inputMode: 'numeric' })}
+      </div>
+      <label style={fld}><span className="lbl">NOTES</span><input className="inp" value={d.notes} onChange={set('notes')} /></label>
+      {err && <div role="alert" style={{ fontSize: 12, color: '#B0001A' }}>{err}</div>}
+      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+        <button type="button" className="btn" onClick={onCancel}>Cancel</button>
+        <button type="submit" className="btn bp" disabled={!d.name.trim() || busy}>{busy ? 'Saving…' : 'Save'}</button>
+      </div>
+    </form>
+  );
+}
+
+function Tune({ rig, state }: { rig: Rig; state: RigState }) {
+  const [f, setF] = useState('');
+  const [m, setM] = useState(state.mode ?? 'USB');
+  const [msg, setMsg] = useState('');
+  async function go(e: FormEvent) {
+    e.preventDefault();
+    const mhz = Number(f.replace(/\.(?=.*\.)/g, ''));
+    try {
+      await rigsApi.set(rig.id, { ...(mhz > 0 ? { freq: Math.round(mhz * 1e6) } : {}), mode: m });
+      setMsg(''); setF('');
+    } catch (x) { setMsg((x as Error).message); }
+  }
+  return (
+    <form onSubmit={go} style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+      <label style={{ ...fld, flex: '1 1 120px' }}><span className="lbl">TUNE TO (MHZ)</span><input className="inp m" inputMode="decimal" value={f} onChange={(e) => setF(e.target.value)} placeholder="14.074" /></label>
+      <label style={{ ...fld, flex: '0 1 110px' }}><span className="lbl">MODE</span>
+        <select className="inp" value={m} onChange={(e) => setM(e.target.value)}>{[...new Set([...(state.mode ? [state.mode] : []), ...MODES])].map((x) => <option key={x}>{x}</option>)}</select></label>
+      <button type="submit" className="btn">Set</button>
+      {msg && <span role="alert" style={{ fontSize: 12, color: '#B0001A', flexBasis: '100%' }}>{msg}</span>}
+    </form>
+  );
+}
 
 export default function Rigs() {
-  const { stations } = useApp();
-  const live = liveStation(stations);
-  const [rigs, setRigs] = useState<Rig[]>(RIGS);
-  const [selId, setSel] = useState(DEFAULT_SELECTED);
-  const [activeId, setActive] = useState(DEFAULT_ACTIVE);
-  const [scanning, setScanning] = useState(false);
-  const [note, setNote] = useState('');
+  const rigs = useLoad(rigsApi.list);
+  const ants = useLoad(rigsApi.antennas);
+  const live = useAllRigStates();
+  const [selId, setSel] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState({ name: '', sub: '', group: 'manual' as RigGroup });
   const [editing, setEditing] = useState(false);
-  const [preset, setPreset] = useState({ antenna: '', power: '', amp: '' });
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
-
-  // The USB rig is the station rig: show the live station's rig and antenna there when the profile has them.
-  const shown = rigs.map((r) => {
-    if (r.id !== STATION_RIG || !live) return r;
-    const name = live.rig && !r.name.endsWith(live.rig) ? live.rig : r.name;
-    const base = RIGS.find((x) => x.id === STATION_RIG)!.presets.antenna;
-    // Only stand in for the sample antenna; a preset edited on this page wins.
-    const antenna = r.presets.antenna === base && live.antenna ? live.antenna : r.presets.antenna;
-    return { ...r, name, presets: { ...r.presets, antenna } };
-  });
-  const sel = shown.find((r) => r.id === selId) ?? shown[0];
-
-  const controllable = shown.filter((r) => (r.group === 'usb' || r.group === 'civ') && r.power !== 'off').length;
-  const manual = shown.filter((r) => r.group === 'manual').length;
-  const accCount = shown.filter((r) => r.group === 'acc').length;
-
+  const [presetEdit, setPresetEdit] = useState<{ antennaId: string; power: string } | null>(null);
+  const [note, setNote] = useState('');
   const detail = useRef<HTMLElement>(null);
-  function pick(id: string) {
-    setSel(id); setEditing(false);
-    // On a phone the detail sits under the long list: bring it into view.
+
+  if (rigs.error) return <><PageHeader title="Rigs" /><Failed error={rigs.error} retry={rigs.reload} /></>;
+  if (!rigs.data) return <><PageHeader title="Rigs" /><Loading /></>;
+  const list = rigs.data;
+  const antennas: Antenna[] = ants.data ?? [];
+  const sel = list.find((r) => r.id === selId) ?? list.find((r) => r.active) ?? list[0];
+  const st = sel ? live[sel.id] : undefined;
+
+  const controllable = list.filter((r) => groupOf(r) === 'ctl').length;
+  const manual = list.filter((r) => groupOf(r) === 'manual').length;
+  const accCount = list.filter((r) => groupOf(r) === 'acc').length;
+
+  function pick(id: number) {
+    setSel(id); setEditing(false); setPresetEdit(null);
     if (window.matchMedia('(max-width: 820px)').matches) requestAnimationFrame(() => detail.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
-  function rescan() {
-    setScanning(true); setNote('');
-    timer.current = setTimeout(() => {
-      const bus = shown.filter((r) => r.group === 'civ');
-      const off = bus.filter((r) => r.power === 'off');
-      setNote(`CI-V bus rescanned: ${bus.length - off.length} of ${bus.length} radios answered${off.length ? `. No answer from ${off.map((r) => r.name).join(', ')}.` : '.'}`);
-      setScanning(false);
-    }, 900);
+  async function act(fn: () => Promise<unknown>, done?: string) {
+    try { await fn(); setNote(done ?? ''); rigs.reload(); } catch (e) { setNote((e as Error).message); }
   }
-  function addRig() {
-    const name = draft.name.trim();
-    if (!name) return;
-    const id = `rig-${Date.now()}`;
-    const acc = draft.group === 'acc';
-    const sub = draft.sub.trim();
-    const r: Rig = {
-      id, group: draft.group, name, sub: sub || (acc ? 'Accessory' : 'Manual rig'), state: acc ? 'Inline' : 'Manual', power: 'manual',
-      desc: sub || (acc ? 'Logged as part of the chain' : 'Picked when logging'),
-      note: acc ? 'Logged as part of the chain.' : 'Logged by name. Frequency and mode come from the QSO.',
-      connection: [['Interface', 'None'], ['Control', 'Not computer controlled']],
-      can: [{ label: 'Logged by name', ok: true }, { label: 'No freq read', ok: false }, { label: 'No power read', ok: false }],
-      presets: { antenna: '', power: '', amp: 'None', qsos: '0' },
-    };
-    setRigs((x) => [...x, r]); setSel(id); setAdding(false); setDraft({ name: '', sub: '', group: 'manual' });
-  }
-  function removeRig(id: string) {
-    const rest = rigs.filter((r) => r.id !== id);
-    setRigs(rest); setEditing(false);
-    if (selId === id) setSel(rest[0]?.id ?? '');
-  }
-  function startEdit() { setPreset({ antenna: sel!.presets.antenna, power: sel!.presets.power, amp: sel!.presets.amp }); setEditing(true); }
-  function saveEdit() {
-    setRigs((x) => x.map((r) => (r.id === sel!.id ? { ...r, presets: { ...r.presets, ...preset } } : r)));
-    setEditing(false);
+  async function remove(r: Rig) {
+    if (!window.confirm(`Remove ${r.name} from the inventory? Its memory channel plan goes with it.`)) return;
+    await act(() => rigsApi.remove(r.id), `${r.name} removed.`);
+    setSel(null);
   }
 
-  const controlled = !!sel && (sel.group === 'usb' || sel.group === 'civ');
-  const status = !sel ? null : sel.power === 'live' ? <span className="chip ok">Live · polled every 250 ms</span>
-    : sel.power === 'scan' ? <span className="chip warn">Scanning · driven by Scanner</span>
-    : sel.power === 'off' ? <span className="chip">Powered off</span>
-    : <span className="chip">{sel.group === 'acc' ? 'Accessory' : 'Manual · not controlled'}</span>;
-  const tiles: [string, string, boolean][] = sel ? [['ANTENNA', sel.presets.antenna, false], ['POWER', sel.presets.power, true], ['AMP', sel.presets.amp, false], ['QSOS', sel.presets.qsos, true]] : [];
-  const visibleTiles = tiles.filter(([, v]) => v);
+  const status = !sel ? null
+    : sel.kind === 'accessory' ? <span className="chip">Accessory</span>
+    : sel.control !== 'rigctld' ? <span className="chip">Manual · not controlled</span>
+    : !sel.rigctld || st?.status === 'unconfigured' ? <span className="chip warn">Set the Pi address</span>
+    : st?.status === 'online' ? <span className="chip ok">{st.ptt ? 'Transmitting' : 'Live · polled every second'}</span>
+    : st?.status === 'offline' ? <span className="chip warn">Offline</span>
+    : <span className="chip">Connecting</span>;
+
+  const can: { label: string; ok: boolean }[] = !sel ? []
+    : sel.control === 'rigctld' && st?.status === 'online' ? [
+      { label: 'Read / set freq', ok: true }, { label: st.mode ? 'Read / set mode' : 'No mode read', ok: !!st.mode },
+      { label: st.strength !== undefined ? 'S-meter read' : 'No S-meter read', ok: st.strength !== undefined },
+      { label: st.powerLevel !== undefined ? 'Power read' : 'No power read', ok: st.powerLevel !== undefined },
+      { label: st.swr !== undefined ? 'SWR read' : 'No SWR read', ok: st.swr !== undefined },
+    ]
+    : sel.control === 'rigctld' ? [{ label: 'Freq and mode once rigctld answers', ok: false }]
+    : sel.kind === 'accessory' ? [{ label: 'Logged as part of the chain', ok: true }]
+    : [{ label: 'Logged by name', ok: true }, { label: 'No freq read', ok: false }, { label: 'No mode read', ok: false }, { label: 'No power read', ok: false }];
+
+  const conn: [string, string, boolean?][] = !sel ? [] : [
+    ['Control', sel.control === 'rigctld' ? 'rigctld (hamlib)' : sel.control === 'manual' ? 'Manual' : 'None'],
+    ...(sel.control === 'rigctld' ? [
+      ['rigctld', sel.rigctld || 'Not set', !!sel.rigctld] as [string, string, boolean],
+      ['Hamlib model', sel.hamlibModel?.toString() ?? 'Not set', true] as [string, string, boolean],
+    ] : []),
+    ...(sel.civ ? [['Serial / CI-V', sel.civ] as [string, string]] : []),
+    ...(sel.maxPower ? [['Max power', `${sel.maxPower} W`, true] as [string, string, boolean]] : []),
+    ...(sel.bands.length ? [['Bands', sel.bands.join(' ')] as [string, string]] : []),
+    ...(sel.modes.length ? [['Modes', sel.modes.join(' ')] as [string, string]] : []),
+    ...(sel.channels ? [['Memories', `${sel.channels} channels`, true] as [string, string, boolean]] : []),
+  ];
+  const desc = sel ? [KIND[sel.kind], sel.maker && sel.model ? `${sel.maker} ${sel.model}` : sel.model, sel.maxPower ? `${sel.maxPower} W` : ''].filter(Boolean).join(' · ') : '';
+
+  const liveBox = !sel ? null : sel.control === 'rigctld' && st?.status === 'online' && st.freq ? (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, background: '#F5F5F7', borderRadius: 12, padding: '14px 16px' }}>
+      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap' }}>
+        <div><div className="lbl">FREQUENCY</div><div className="m" style={{ fontSize: 36, fontWeight: 500, letterSpacing: '-0.02em' }}>{fmtFreq(st.freq)}</div></div>
+        {st.mode && <div><div className="lbl">MODE</div><div style={{ fontSize: 18, fontWeight: 600, paddingBottom: 4 }}>{st.mode}</div></div>}
+        {st.strength !== undefined && <div><div className="lbl">S METER</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingBottom: 4 }}>{fmtS(st.strength)}</div></div>}
+        {st.powerLevel !== undefined && <div><div className="lbl">POWER SET</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingBottom: 4 }}>{st.power !== undefined ? `${st.power} W` : `${Math.round(st.powerLevel * 100)}%`}</div></div>}
+        {st.swr !== undefined && <div><div className="lbl">SWR</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingBottom: 4 }}>{st.swr.toFixed(1)}</div></div>}
+      </div>
+      <Tune key={sel.id} rig={sel} state={st} />
+    </div>
+  ) : (
+    <div style={{ background: '#F5F5F7', borderRadius: 12, padding: '14px 16px', fontSize: 13, color: 'var(--ink2)', lineHeight: 1.5 }}>
+      {sel.kind === 'accessory' ? 'Logged as part of the chain.'
+        : sel.control !== 'rigctld' ? 'Logged by name. Frequency and mode come from the QSO.'
+        : !sel.rigctld ? 'This rig is set up for rigctld but has no address yet. Edit it and enter the shack Pi\'s address and port, for example shack-pi.lan:4532.'
+        : st?.status === 'offline' ? `rigctld at ${sel.rigctld} did not answer${st.error ? `: ${st.error}` : ''}. Check that the radio is on and the rigctld service is running on the Pi.`
+        : `Connecting to rigctld at ${sel.rigctld}.`}
+    </div>
+  );
 
   return (
     <>
       <PageHeader title="Rigs" sub={`${controllable} controllable · ${manual} manual · ${accCount} accessories`}>
-        <Sample what="Rig control" />
-        <button className="btn" disabled={scanning} onClick={rescan}>{scanning ? 'Rescanning…' : 'Rescan CI-V bus'}</button>
-        <button className="btn bp" onClick={() => setAdding(true)}>Add rig</button>
+        <button className="btn bp" onClick={() => { setAdding(true); setEditing(false); }}>Add rig</button>
       </PageHeader>
 
       {note && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{note}</div>}
@@ -103,124 +216,114 @@ export default function Rigs() {
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <section aria-label="Rig list" style={{ flex: '0 1 400px', minWidth: 'min(320px, 100%)', display: 'flex', flexDirection: 'column', gap: 16 }}>
           {adding && (
-            <form className="card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }} onSubmit={(e) => { e.preventDefault(); addRig(); }}>
-              <h2>Add rig</h2>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">NAME</span>
-                <input className="inp" autoFocus value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="Yaesu FT-101E" /></label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">NOTE</span>
-                <input className="inp" value={draft.sub} onChange={(e) => setDraft({ ...draft, sub: e.target.value })} placeholder="Tube hybrid" /></label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">KIND</span>
-                <select className="inp" value={draft.group} onChange={(e) => setDraft({ ...draft, group: e.target.value as RigGroup })}>
-                  <option value="manual">Manual rig (picked when logging)</option><option value="acc">Accessory (part of the chain)</option>
-                </select></label>
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>Controllable rigs show up by themselves after a CI-V rescan.</div>
-              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-                <button type="button" className="btn" onClick={() => setAdding(false)}>Cancel</button>
-                <button type="submit" className="btn bp" disabled={!draft.name.trim()}>Add</button>
-              </div>
-            </form>
+            <RigForm title="Add rig" initial={blank} onCancel={() => setAdding(false)}
+              onSave={async (d) => { const r = await rigsApi.create(fromDraft(d)); setAdding(false); setSel(r.id); setNote(''); rigs.reload(); }} />
           )}
           {GROUPS.map((g) => {
-            const list = shown.filter((r) => r.group === g.key);
-            if (!list.length) return null;
+            const rows = list.filter((r) => groupOf(r) === g.key);
+            if (!rows.length) return null;
             return (
               <div key={g.key} className="card" style={{ overflow: 'hidden' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', background: '#FAFAFB', borderBottom: '1px solid var(--line2)' }}>
                   <span className="lbl">{g.label}</span><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>{g.sub}</span>
                 </div>
-                {list.map((r) => (
-                  <a key={r.id} href={`#${r.id}`} aria-current={r.id === sel?.id ? 'true' : undefined} onClick={(e) => { e.preventDefault(); pick(r.id); }}
-                    style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderTop: '1px solid var(--line2)', textDecoration: 'none', color: 'var(--ink)', background: r.id === sel?.id ? '#F3F8FE' : 'transparent' }}>
-                    <span style={{ width: 8, height: 8, borderRadius: '50%', flex: 'none', background: dot(r) }} />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 14, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>{r.name}{r.id === activeId && <span className="chip info" style={{ height: 18, fontSize: 11 }}>Active</span>}</div>
-                      <div style={{ fontSize: 12, color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.sub}</div>
-                    </div>
-                    <span className="m" style={{ fontSize: 12, color: 'var(--ink2)' }}>{r.state}</span>
-                  </a>
-                ))}
+                {rows.map((r) => {
+                  const ls = listState(r, live[r.id]);
+                  const sub = [r.model && r.model !== r.name ? r.model : '', r.control === 'rigctld' ? r.rigctld || 'rigctld, no address' : '', r.bands.slice(0, 4).join(' ')].filter(Boolean).join(' · ') || KIND[r.kind];
+                  return (
+                    <a key={r.id} href={`#rig-${r.id}`} aria-current={r.id === sel?.id ? 'true' : undefined} onClick={(e) => { e.preventDefault(); pick(r.id); }}
+                      style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderTop: '1px solid var(--line2)', textDecoration: 'none', color: 'var(--ink)', background: r.id === sel?.id ? '#F3F8FE' : 'transparent' }}>
+                      <span style={{ width: 8, height: 8, borderRadius: '50%', flex: 'none', background: ls.dot }} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 14, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>{r.name}{r.active && <span className="chip info" style={{ height: 18, fontSize: 11 }}>Active</span>}</div>
+                        <div style={{ fontSize: 12, color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sub}</div>
+                      </div>
+                      <span className="m" style={{ fontSize: 12, color: 'var(--ink2)' }}>{ls.text}</span>
+                    </a>
+                  );
+                })}
               </div>
             );
           })}
         </section>
 
-        {sel ? (
+        {sel && editing ? (
+          <section ref={detail} aria-label={`Edit ${sel.name}`} style={{ scrollMarginTop: 64, flex: '1 1 520px', minWidth: 0 }}>
+            <RigForm key={sel.id} title={`Edit ${sel.name}`} initial={toDraft(sel)} onCancel={() => setEditing(false)}
+              onSave={async (d) => { await rigsApi.update(sel.id, fromDraft(d)); setEditing(false); rigs.reload(); }} />
+          </section>
+        ) : sel ? (
           <section ref={detail} aria-label={sel.name} style={{ scrollMarginTop: 64, flex: '1 1 520px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
             <div className="card" style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                 <div>
                   <div style={{ fontSize: 22, fontWeight: 700, letterSpacing: '-0.01em' }}>{sel.name}</div>
-                  <div style={{ fontSize: 13, color: 'var(--muted)' }}>{sel.desc}</div>
+                  <div style={{ fontSize: 13, color: 'var(--muted)' }}>{desc}</div>
                 </div>
                 <div style={{ flex: 1 }} />
-                {sel.id === STATION_RIG && live && <span className="chip info">Station rig</span>}
                 {status}
-                {controlled && sel.power !== 'off' && (
-                  sel.id === activeId
-                    ? <button className="btn" disabled>Active</button>
-                    : <button className="btn bp" onClick={() => setActive(sel.id)}>Make active</button>
-                )}
-                {!controlled && <button className="btn br" onClick={() => removeRig(sel.id)}>Remove</button>}
+                {sel.kind !== 'accessory' && (sel.active
+                  ? <button className="btn" disabled>Active</button>
+                  : <button className="btn bp" onClick={() => act(() => rigsApi.activate(sel.id), `${sel.name} is the active rig.`)}>Make active</button>)}
+                <button className="btn" onClick={() => { setEditing(true); setAdding(false); }}>Edit</button>
+                <button className="btn br" onClick={() => remove(sel)}>Remove</button>
               </div>
-              {sel.freq ? (
-                <div style={{ display: 'flex', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap', background: '#F5F5F7', borderRadius: 12, padding: '14px 16px' }}>
-                  <div><div className="lbl">FREQUENCY</div><div className="m" style={{ fontSize: 36, fontWeight: 500, letterSpacing: '-0.02em' }}>{sel.freq}</div></div>
-                  <div><div className="lbl">MODE</div><div style={{ fontSize: 18, fontWeight: 600, paddingBottom: 4 }}>{sel.mode}</div></div>
-                  <div><div className="lbl">MEMORY</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingBottom: 4 }}>{sel.memory}</div></div>
-                  <div style={{ flex: 1 }} />
-                  <span style={{ fontSize: 12, color: 'var(--muted)', paddingBottom: 6 }}>{sel.note}</span>
-                </div>
-              ) : (
-                <div style={{ background: '#F5F5F7', borderRadius: 12, padding: '14px 16px', fontSize: 13, color: 'var(--ink2)' }}>{sel.note}</div>
-              )}
+              {liveBox}
+              {sel.notes && <div style={{ fontSize: 13, color: 'var(--ink2)' }}>{sel.notes}</div>}
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(260px,1fr))', gap: 16 }}>
               <div className="card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <h2>Connection</h2>
                 <div className="kv" style={{ gridTemplateColumns: '130px 1fr' }}>
-                  {sel.connection.flatMap(([k, v, mono]) => [<span key={`k${k}`}>{k}</span>, <span key={`v${k}`} className={mono ? 'm' : undefined}>{v}</span>])}
+                  {conn.flatMap(([k, v, mono]) => [<span key={`k${k}`}>{k}</span>, <span key={`v${k}`} className={mono ? 'm' : undefined}>{v}</span>])}
                 </div>
               </div>
               <div className="card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <h2>Can do</h2>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  {sel.can.map((c) => <span key={c.label} className={c.ok ? 'chip ok' : 'chip'}>{c.label}</span>)}
+                  {can.map((c) => <span key={c.label} className={c.ok ? 'chip ok' : 'chip'}>{c.label}</span>)}
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5 }}>Unsupported values come from your session presets when you log.</div>
               </div>
             </div>
 
-            {(visibleTiles.length > 0 || editing) && (
+            {sel.kind !== 'accessory' && (
               <div className="card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <h2>Logging presets</h2><div style={{ flex: 1 }} />
-                  {editing ? (
+                  {presetEdit ? (
                     <>
-                      <button className="btn" style={{ height: 28 }} onClick={() => setEditing(false)}>Cancel</button>
-                      <button className="btn bp" style={{ height: 28 }} onClick={saveEdit}>Save</button>
+                      <button className="btn" style={{ height: 28 }} onClick={() => setPresetEdit(null)}>Cancel</button>
+                      <button className="btn bp" style={{ height: 28 }} onClick={() => act(async () => {
+                        await rigsApi.update(sel.id, { preset: { antennaId: presetEdit.antennaId ? Number(presetEdit.antennaId) : null, power: presetEdit.power ? Number(presetEdit.power) : null } });
+                        setPresetEdit(null);
+                      })}>Save</button>
                     </>
-                  ) : <button className="btn" style={{ height: 28 }} onClick={startEdit}>Edit</button>}
+                  ) : <button className="btn" style={{ height: 28 }} onClick={() => setPresetEdit({ antennaId: sel.preset.antennaId?.toString() ?? '', power: sel.preset.power?.toString() ?? '' })}>Edit</button>}
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 10 }}>
-                  {editing ? (
+                  {presetEdit ? (
                     <>
-                      {(['antenna', 'power', 'amp'] as const).map((k) => (
-                        <label key={k} style={{ ...tile, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          <span className="lbl">{k.toUpperCase()}</span>
-                          <input className="inp" style={{ height: 30, fontSize: 13 }} value={preset[k]} onChange={(e) => setPreset({ ...preset, [k]: e.target.value })} />
-                        </label>
-                      ))}
-                      <div style={tile}><div className="lbl">QSOS</div><div className="m" style={{ fontSize: 14, fontWeight: 600 }}>{sel.presets.qsos || '0'}</div></div>
+                      <label style={{ ...tile, ...fld }}><span className="lbl">ANTENNA</span>
+                        <select className="inp" style={{ height: 30, fontSize: 13 }} value={presetEdit.antennaId} onChange={(e) => setPresetEdit({ ...presetEdit, antennaId: e.target.value })}>
+                          <option value="">None</option>{antennas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                        </select></label>
+                      <label style={{ ...tile, ...fld }}><span className="lbl">POWER (W)</span>
+                        <input className="inp m" style={{ height: 30, fontSize: 13 }} inputMode="decimal" value={presetEdit.power} onChange={(e) => setPresetEdit({ ...presetEdit, power: e.target.value })} /></label>
                     </>
-                  ) : visibleTiles.map(([k, v, mono]) => (
-                    <div key={k} style={tile}><div className="lbl">{k}</div><div className={mono ? 'm' : undefined} style={{ fontSize: 14, fontWeight: 600 }}>{v}</div></div>
-                  ))}
+                  ) : (
+                    <>
+                      <div style={tile}><div className="lbl">ANTENNA</div><div style={{ fontSize: 14, fontWeight: 600 }}>{sel.preset.antenna ?? 'None'}</div></div>
+                      <div style={tile}><div className="lbl">POWER</div><div className="m" style={{ fontSize: 14, fontWeight: 600 }}>{sel.preset.power ? `${sel.preset.power} W` : 'Not set'}</div></div>
+                    </>
+                  )}
+                  <div style={tile}><div className="lbl">QSOS</div><div className="m" style={{ fontSize: 14, fontWeight: 600 }}>{sel.qsos.count.toLocaleString('en-US')}{sel.qsos.last ? ` · last ${shortDate(sel.qsos.last)}` : ''}</div></div>
                 </div>
               </div>
             )}
           </section>
-        ) : <div className="card empty" style={{ flex: '1 1 520px' }}>No rigs. Add one or rescan the CI-V bus.</div>}
+        ) : <div className="card empty" style={{ flex: '1 1 520px' }}>No rigs yet. Add one, or send your inventory to POST /api/rigs/import.</div>}
       </div>
     </>
   );

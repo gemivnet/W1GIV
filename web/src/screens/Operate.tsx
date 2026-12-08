@@ -1,17 +1,29 @@
-// Operate: the main station screen. Header, Recent, the log form and the worked-before lookup are live; the radio
-// panel, spots, conditions and part of "Up next" are sample data until rig control and the feeds exist.
+// Operate: the main station screen. REAL: header, Recent, log form, worked-before, lookup (/api/lookup), next net, spots (/api/spots), conditions
+// (/api/solar), next contest and satellite pass. The radio panel is live through rigctld when the active rig answers, else set by hand.
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, useLoad, type Qso } from '../api';
 import { liveStation, useApp } from '../app';
 import { Link, useRouter } from '../router';
 import { Icon } from '../components/Icon';
-import { Failed, Loading, Sample } from '../components/ui';
+import { Failed, Loading } from '../components/ui';
 import { band, date, freq as fmtFreq, lotw, mode, rst, utc } from '../format';
-import { BANDS, CONDITIONS, MODES, RADIO, SPOTS, UP_NEXT, type ModeKey } from '../sample/operate';
+import { BANDS, MODES, type ModeKey } from '../bandplan';
+import { rigsApi, setActiveRig, useActiveRigState, fmtS } from '../api/rigs';
+import { spotsApi, spotFreq, usePoll, why } from '../api/spots';
+import { solarApi, conditionCls } from '../api/solar';
+import { useNextPass } from '../api/sats';
+import { lookupApi, lookupSources } from '../api/lookup';
+import { nextFollowedNet } from '../api/nets';
 
 const pad = (x: number) => String(x).padStart(2, '0');
 const bandOf = (mhz: number) => BANDS.find((b) => mhz >= b.lo && mhz <= b.hi);
 const defRst = (m: ModeKey) => (m === 'CW' ? '599' : m === 'DATA' ? '' : '59');
+/** hamlib mode names to the panel's buttons, and back. */
+const fromHamlib = (m?: string): ModeKey | undefined =>
+  !m ? undefined : m === 'USB' || m === 'LSB' || m === 'AM' ? m : m.startsWith('CW') ? 'CW' : m.includes('FM') ? 'FM' : m.startsWith('PKT') || m.startsWith('RTTY') ? 'DATA' : undefined;
+const toHamlib = (m: ModeKey) => (m === 'DATA' ? 'PKTUSB' : m);
+/** S meter: dB over S9 to lit segments out of 20 (S1-S9 fill 12, +60 dB fills the rest). */
+const segs = (db: number) => Math.max(0, Math.min(20, db <= 0 ? Math.round(((db + 54) / 54) * 12) : 12 + Math.round((db / 60) * 8)));
 
 /** Maidenhead locator (4 or 6 characters) to the centre of its square, in degrees. */
 function gridLL(g: string): [number, number] | undefined {
@@ -56,6 +68,17 @@ export default function Operate() {
   const [md, setMd] = useState<ModeKey>('USB');
   const [editing, setEditing] = useState(false);
   const [freqText, setFreqText] = useState('');
+  // Rig control: the active rig through rigctld on the shack Pi. When it answers, the radio is the source of truth.
+  const rig = useLoad(() => rigsApi.active().catch(() => undefined), []);
+  const rs = useActiveRigState();
+  const online = rs?.status === 'online';
+  useEffect(() => {
+    if (!online) return;
+    if (rs!.freq) setMhz(Math.round(rs!.freq) / 1e6);
+    const m = fromHamlib(rs!.mode);
+    if (m) setMd(m);
+  }, [online, rs?.freq, rs?.mode]);
+  const tune = (v: { freq?: number; mode?: string }) => { if (online) setActiveRig(v).catch(() => undefined); };
   const bnd = bandOf(mhz);
 
   // Log form
@@ -71,15 +94,16 @@ export default function Operate() {
     if (sent === defRst(md)) setSent(defRst(m));
     if (rcvd === defRst(md)) setRcvd(defRst(m));
     setMd(m);
+    tune({ mode: toHamlib(m) });
   }
   function pickBand(label: string) {
     const b = BANDS.find((x) => x.label === label)!;
-    if (bnd !== b) setMhz(b.def);
+    if (bnd !== b) { setMhz(b.def); tune({ freq: Math.round(b.def * 1e6) }); }
   }
   function commitFreq() {
     const parts = freqText.replace(/,/g, '.').replace(/[^\d.]/g, '').split('.');
     const v = Number(parts.length > 1 ? `${parts[0]}.${parts.slice(1).join('')}` : parts[0]);
-    if (Number.isFinite(v) && v >= 0.1 && v < 1300) setMhz(Math.round(v * 1e6) / 1e6);
+    if (Number.isFinite(v) && v >= 0.1 && v < 1300) { setMhz(Math.round(v * 1e6) / 1e6); tune({ freq: Math.round(v * 1e6) }); }
     setEditing(false);
   }
 
@@ -91,6 +115,14 @@ export default function Operate() {
   useEffect(() => { const t = setTimeout(() => setLookCall(f.call.trim()), 300); return () => clearTimeout(t); }, [f.call]);
   const worked = useLoad(() => (lookCall.length >= 3 ? api.qsos({ call: lookCall, limit: 5 }) : Promise.resolve(undefined)), [lookCall]);
   const prev = worked.data?.rows[0];
+  // Callsign lookup: local FCC license data, then callook, QRZ when configured, cty for the entity
+  const look = useLoad(() => (lookCall.length >= 3 ? lookupApi.lookup(lookCall) : Promise.resolve(undefined)), [lookCall]);
+  const net = usePoll(() => nextFollowedNet(), [], 300_000);
+
+  // Live feeds: needed spots, solar conditions, the next satellite pass
+  const spots = usePoll(() => spotsApi.list({ needed: true, limit: 6 }), [], 30_000);
+  const solar = usePoll(() => solarApi.get(), [], 600_000);
+  const pass = useNextPass({ minEl: 15, kinds: ['FM', 'Linear'] });
 
   // Up next: the next contest that has not started
   const contests = useLoad(() => api.contests());
@@ -141,21 +173,28 @@ export default function Operate() {
   const dateLabel = now.toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
   const utcLabel = now.toLocaleTimeString('en-GB', { timeZone: 'UTC', hour12: false });
   const localLabel = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' });
-  const theirGrid = f.grid.trim() || prev?.fields.GRIDSQUARE || '';
+  const L = look.data?.found ? look.data : undefined;
+  const theirGrid = f.grid.trim() || prev?.fields.GRIDSQUARE || L?.grid || '';
   const dist = live && theirGrid ? path(live.grid, theirGrid) : undefined;
-  const theirName = prev?.fields.NAME || f.name.trim();
-  const theirQth = prev?.fields.QTH || f.qth.trim();
+  const theirName = f.name.trim() || L?.name || prev?.fields.NAME || '';
+  const theirQth = f.qth.trim() || (L ? [L.city, L.state, L.state ? '' : L.country].filter(Boolean).join(', ') : '') || prev?.fields.QTH || '';
   const today = now.toISOString().slice(0, 10);
   const freqLabel = fmtFreq(String(mhz));
+  const rigName = rig.data?.name ?? live?.rig ?? 'No rig';
+  const linkText = online ? 'connected' : rs?.status === 'offline' ? 'offline' : rs?.status === 'unconfigured' ? 'no Pi address' : 'manual';
+  const linkNote = online ? 'Live from the radio. Band, mode and frequency changes tune it.'
+    : rs?.status === 'offline' ? `Radio not answering${rs.error ? ` (${rs.error})` : ''}. Set by hand.`
+    : rs?.status === 'unconfigured' ? 'Set the Pi address in Rigs to control this radio. Set by hand for now.'
+    : rs?.status === 'none' ? 'No active rig. Set by hand.' : 'Manual rig. Set by hand.';
   const bigFreq = { fontSize: 52, fontWeight: 500, letterSpacing: '-0.03em', lineHeight: 1.05, color: 'var(--ink)', padding: 0, background: 'transparent' } as const;
 
   return (
     <>
       <header style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <Link to="/rigs" className="btn" aria-label={`Station rig ${live?.rig ?? 'not set'}, ${md}. Rig control is not connected yet`}>
-          <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#C7C7CC' }} />
-          <span style={{ fontWeight: 600 }}>{live?.rig ?? 'No rig'}</span>
-          <span style={muted}>{md} · manual</span>
+        <Link to="/rigs" className="btn" aria-label={`Rig ${rigName}, ${md}, ${linkText}`}>
+          <span style={{ width: 8, height: 8, borderRadius: '50%', background: online ? 'var(--green, #34C759)' : '#C7C7CC' }} />
+          <span style={{ fontWeight: 600 }}>{rigName}</span>
+          <span style={muted}>{md} · {linkText}</span>
           <Icon name="chevron" size={12} color="var(--muted)" width={2.4} />
         </Link>
         <Link to="/stations" className="btn"><Icon name="stations" size={14} color="var(--link)" width={2} />{stationLabel}</Link>
@@ -173,7 +212,7 @@ export default function Operate() {
             <div style={{ display: 'flex', alignItems: 'flex-end', gap: 14, flexWrap: 'wrap' }}>
               <div style={{ minWidth: 0 }}>
                 <div className="lbl" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  VFO A · {bnd ? band(bnd.adif).toUpperCase() : 'OUT OF BAND'} · {md}<Sample what="Rig control" />
+                  VFO A · {bnd ? band(bnd.adif).toUpperCase() : 'OUT OF BAND'} · {md}
                 </div>
                 {editing ? (
                   <input className="m" autoFocus aria-label="Frequency in MHz" value={freqText} onChange={(e) => setFreqText(e.target.value)}
@@ -190,19 +229,20 @@ export default function Operate() {
               <div style={{ fontSize: 15, color: 'var(--muted)', paddingBottom: 8 }}>MHz</div>
               <div style={{ flex: 1 }} />
               <div style={{ display: 'grid', gridTemplateColumns: 'auto auto auto auto', gap: '4px 14px', fontSize: 12, paddingBottom: 8 }}>
-                <span style={muted}>Power</span><span className="m">{RADIO.power}</span>
-                <span style={muted}>SWR</span><span className="m">{RADIO.swr}</span>
-                <span style={muted}>Filter</span><span className="m">{RADIO.filter}</span>
-                <span style={muted}>AGC</span><span className="m">{RADIO.agc}</span>
+                <span style={muted}>Power</span><span className="m">{online && rs!.power != null ? `${Math.round(rs!.power)} W` : rig.data?.preset.power ? `${rig.data.preset.power} W` : '?'}</span>
+                <span style={muted}>SWR</span><span className="m">{online && rs!.swr != null ? rs!.swr.toFixed(1) : '?'}</span>
+                <span style={muted}>Filter</span><span className="m">{online && rs!.passband ? `${(rs!.passband / 1000).toFixed(1)} kHz` : '?'}</span>
+                <span style={muted}>PTT</span><span className="m">{online ? (rs!.ptt ? 'TX' : 'RX') : '?'}</span>
               </div>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <span className="lbl" style={{ width: 14 }}>S</span>
               <div style={{ flex: 1, display: 'flex', gap: 3 }} aria-hidden="true">
-                {Array.from({ length: 20 }, (_, i) => <div key={i} style={{ flex: 1, height: 8, borderRadius: 2, background: i < RADIO.meter ? 'var(--blue)' : 'var(--line)' }} />)}
+                {Array.from({ length: 20 }, (_, i) => <div key={i} style={{ flex: 1, height: 8, borderRadius: 2, background: online && rs!.strength != null && i < segs(rs!.strength) ? 'var(--blue)' : 'var(--line)' }} />)}
               </div>
-              <span className="m" style={{ fontSize: 12, width: 44, textAlign: 'right' }}>{RADIO.s}</span>
+              <span className="m" style={{ fontSize: 12, width: 44, textAlign: 'right' }}>{online && rs!.strength != null ? fmtS(rs!.strength) : ''}</span>
             </div>
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: -6 }}>{linkNote}</div>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
               <div className="seg" role="group" aria-label="Mode">
                 {MODES.map((m) => <button key={m} type="button" className={m === md ? 'on' : ''} aria-pressed={m === md} onClick={() => pickMode(m)}>{m}</button>)}
@@ -242,7 +282,7 @@ export default function Operate() {
             </form>
             <div aria-live="polite" style={{ flex: '0 1 250px', minWidth: 0, background: 'var(--soft)', borderRadius: 12, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 9 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <span className="lbl">QRZ LOOKUP</span>
+                <span className="lbl">LOOKUP</span>
                 {lookCall.length >= 3 && worked.data && (worked.data.total > 0
                   ? <span className="chip ok">Worked {worked.data.total}×</span>
                   : <span className="chip info">New call</span>)}
@@ -253,8 +293,10 @@ export default function Operate() {
                 <>
                   <div style={{ fontSize: 17, fontWeight: 600 }}>{theirName || <span className="m">{lookCall}</span>}</div>
                   {theirQth && <div style={{ fontSize: 13, color: 'var(--ink2)', marginTop: -6 }}>{theirQth}</div>}
-                  {(theirGrid || prev) && (
+                  {(theirGrid || prev || L) && (
                     <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '5px 12px', fontSize: 12 }}>
+                      {L?.licenseClass && <><span style={muted}>License</span><span>{L.licenseClass}{L.licenseStatus && L.licenseStatus !== 'Active' ? ` · ${L.licenseStatus}` : ''}</span></>}
+                      {L?.entity && <><span style={muted}>Entity</span><span>{L.entity}{L.cqz ? ` · CQ ${L.cqz}` : ''}</span></>}
                       {theirGrid && <><span style={muted}>Grid</span><span className="m">{theirGrid}</span></>}
                       {dist && <><span style={muted}>Distance</span><span className="m">{dist.km.toLocaleString('en-US')} km</span></>}
                       {dist && <><span style={muted}>Bearing</span><span className="m">{dist.deg}° SP</span></>}
@@ -266,7 +308,9 @@ export default function Operate() {
                       ? <>Worked {worked.data.total === 1 ? 'once' : `${worked.data.total} times`}, last on <Link to={`/qso/${prev.id}`}>{date(prev.time)}</Link>.</>
                       : 'Never worked from any station.'}
                   </div>
-                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>QRZ is not connected yet: details come from your log and this form.</div>
+                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                    {look.error ? 'Lookup unavailable.' : !look.data ? 'Looking up…' : look.data.found ? `From ${lookupSources(look.data)}.` : 'No license record found.'}
+                  </div>
                 </>
               )}
             </div>
@@ -304,32 +348,43 @@ export default function Operate() {
         <aside style={{ flex: '0 1 330px', minWidth: 280, display: 'flex', flexDirection: 'column', gap: 18 }}>
           <section className="card" aria-label="Spots" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 4 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
-              <h2>Spots</h2><span className="chip">Needed only</span><Sample what="DX cluster spots" /><div style={{ flex: 1 }} />
+              <h2>Spots</h2><span className="chip">Needed only</span><div style={{ flex: 1 }} />
               <Link to="/spots" style={{ fontSize: 13, textDecoration: 'none' }}>All</Link>
             </div>
-            {SPOTS.map((s) => (
-              <Link key={s.call} to="/spots" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderTop: '1px solid var(--line2)', textDecoration: 'none', color: 'var(--ink)' }}>
-                <span className="m" style={{ fontSize: 12, width: 64 }}>{s.f}</span>
-                <span className="m" style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>{s.call}</span>
-                <span style={{ fontSize: 12, color: 'var(--muted)' }}>{s.mode}</span>
-                <span className={s.cls}>{s.tag}</span>
-              </Link>
-            ))}
+            {spots.error ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>Spot feed unavailable.</div>
+              : !spots.data ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>Loading spots…</div>
+              : spots.data.length === 0 ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>No needed spots right now.</div>
+              : spots.data.map((s) => {
+                const w = why(s);
+                return (
+                  <Link key={`${s.source}-${s.call}-${s.band}`} to="/spots" title={s.comment || s.parkName || ''} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderTop: '1px solid var(--line2)', textDecoration: 'none', color: 'var(--ink)' }}>
+                    <span className="m" style={{ fontSize: 12, width: 64 }}>{spotFreq(s.freq)}</span>
+                    <span className="m" style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>{s.call}</span>
+                    <span style={{ fontSize: 12, color: 'var(--muted)' }}>{s.mode}</span>
+                    <span className={w.cls}>{w.label}</span>
+                  </Link>
+                );
+              })}
           </section>
 
           <section className="card" aria-label="Conditions" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><h2>Conditions</h2><div style={{ flex: 1 }} /><Sample what="Propagation data" /></div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 8 }}>
-              {([['SFI', CONDITIONS.sfi], ['A', CONDITIONS.a], ['K', CONDITIONS.k]] as const).map(([k, v]) => (
-                <div key={k} style={{ background: 'var(--soft)', borderRadius: 10, padding: '8px 10px' }}><div className="lbl">{k}</div><div className="m" style={{ fontSize: 20, fontWeight: 600 }}>{v}</div></div>
-              ))}
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: '6px 10px', fontSize: 12, alignItems: 'center' }}>
-              <span className="lbl" /><span className="lbl">DAY</span><span className="lbl">NIGHT</span>
-              {CONDITIONS.bands.map((b) => (
-                <span key={b.b} style={{ display: 'contents' }}><span>{b.b}</span><span className={b.day[1]}>{b.day[0]}</span><span className={b.night[1]}>{b.night[0]}</span></span>
-              ))}
-            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><h2>Conditions</h2><div style={{ flex: 1 }} />
+              {solar.data && <span style={{ fontSize: 11, color: 'var(--muted)' }}>N0NBH · {solar.data.updatedText}</span>}</div>
+            {!solar.data ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>{solar.error ? 'No solar data yet.' : 'Loading…'}</div> : (
+              <>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 8 }}>
+                  {([['SFI', solar.data.sfi], ['A', solar.data.a], ['K', solar.data.k]] as const).map(([k, v]) => (
+                    <div key={k} style={{ background: 'var(--soft)', borderRadius: 10, padding: '8px 10px' }}><div className="lbl">{k}</div><div className="m" style={{ fontSize: 20, fontWeight: 600 }}>{v ?? '?'}</div></div>
+                  ))}
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: '6px 10px', fontSize: 12, alignItems: 'center' }}>
+                  <span className="lbl" /><span className="lbl">DAY</span><span className="lbl">NIGHT</span>
+                  {solar.data.bands.map((b) => (
+                    <span key={b.band} style={{ display: 'contents' }}><span>{b.band.replace(/m-/, '–').replace(/m$/, ' m')}</span><span className={conditionCls(b.day)}>{b.day ?? '?'}</span><span className={conditionCls(b.night)}>{b.night ?? '?'}</span></span>
+                  ))}
+                </div>
+              </>
+            )}
           </section>
 
           <section className="card" aria-label="Up next" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -352,15 +407,26 @@ export default function Operate() {
                 {contests.error ? 'Contest calendar unavailable.' : !contests.data ? 'Loading contests…' : 'No upcoming contests in the calendar.'}
               </div>
             )}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, borderTop: '1px solid var(--line2)', paddingTop: 8 }}>
-              <span className="lbl">PASSES AND NETS</span><div style={{ flex: 1 }} /><Sample what="Satellite passes and nets" />
-            </div>
-            {UP_NEXT.map((u) => (
-              <Link key={u.title} to={u.to} style={{ display: 'flex', gap: 10, textDecoration: 'none', color: 'var(--ink)' }}>
-                <span className="m" style={{ fontSize: 12, color: 'var(--muted)', width: 44, flex: '0 0 44px', paddingTop: 1 }}>{u.t}</span>
-                <span style={{ fontSize: 13 }}><span style={{ fontWeight: 600 }}>{u.title}</span><br /><span style={muted}>{u.sub}</span></span>
-              </Link>
-            ))}
+            {pass.data && (() => {
+              const a = new Date(pass.data.aos);
+              const on = a.getTime() <= now.getTime();
+              return (
+                <Link to="/satellites" style={{ display: 'flex', gap: 10, textDecoration: 'none', color: 'var(--ink)', borderTop: '1px solid var(--line2)', paddingTop: 8 }}>
+                  <span className="m" style={{ fontSize: 12, color: 'var(--muted)', width: 44, flex: '0 0 44px', paddingTop: 1 }}>{on ? 'now' : a.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span>
+                  <span style={{ fontSize: 13 }}><span style={{ fontWeight: 600 }}>{pass.data.sat} pass</span><br /><span style={muted}>Max {Math.round(pass.data.maxEl)}° · {pass.data.mode || pass.data.kind}</span></span>
+                </Link>
+              );
+            })()}
+            {net.data?.start && (() => {
+              const st = new Date(net.data.start!);
+              const sameDay = st.toDateString() === now.toDateString();
+              return (
+                <Link to="/nets" style={{ display: 'flex', gap: 10, textDecoration: 'none', color: 'var(--ink)', borderTop: '1px solid var(--line2)', paddingTop: 8 }}>
+                  <span className="m" style={{ fontSize: 12, color: 'var(--muted)', width: 44, flex: '0 0 44px', paddingTop: 1 }}>{sameDay ? net.data!.time : st.toLocaleDateString('en-US', { weekday: 'short' })}</span>
+                  <span style={{ fontSize: 13 }}><span style={{ fontWeight: 600 }}>{net.data!.title}</span><br /><span style={muted}>{[net.data!.time + ' local', net.data!.freq, net.data!.mode].filter(Boolean).join(' · ')}</span></span>
+                </Link>
+              );
+            })()}
           </section>
         </aside>
       </div>

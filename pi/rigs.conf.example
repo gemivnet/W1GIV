@@ -1,0 +1,18 @@
+# One line per radio that rigctld should serve. Copy to rigs.conf next to setup.sh and edit.
+#
+#   name     a short id, used for the systemd unit (rigctld-<name>.service)
+#   model    hamlib model number (rigctl -l lists them)
+#   device   a /dev/serial/by-id/... path, or auto:<text> to pick the one by-id entry containing <text>
+#   baud     serial speed; must match the radio's own CI-V / USB baud setting
+#   civ      CI-V address in hex (Icom), or - for radios without one
+#   port     TCP port rigctld listens on (4532 is the usual one; give every radio its own)
+#
+# name     model  device                    baud   civ   port
+ic7100     3070   auto:CP210x               19200  0x88  4532
+
+# Older Icoms, once a CI-V interface (CT-17 or a USB CI-V cable) is cabled. With one USB CI-V cable per radio,
+# give each its own by-id path. Radios sharing one bus share one device: setup.sh lets only one of them run at a time.
+# ic735    3019   auto:FTDI                 1200   0x04  4533
+# ic275h   3004   auto:FTDI                 1200   0x10  4534
+# ic475h   3007   auto:FTDI                 1200   0x14  4535
+# ic1275a  3002   auto:FTDI                 1200   0x18  4536

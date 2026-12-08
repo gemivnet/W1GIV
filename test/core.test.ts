@@ -283,3 +283,13 @@ test('QSO search, filters and counts for the logbook', () => {
   assert.equal(log.countQsos({ confirmed: false }), 3);
   assert.deepEqual(log.facets(), { bands: ['20M', '40M'], modes: ['CW', 'FT8', 'SSB'] });
 });
+
+test('grid squares to coordinates and paths', async () => {
+  const { gridToLatLon, pathTo } = await import('../src/geo.ts');
+  assert.deepEqual(gridToLatLon('FN20'), { lat: 40.5, lon: -75 });
+  const p = gridToLatLon('JJ00aa')!;
+  assert.ok(Math.abs(p.lat - 0.0208) < 0.001 && Math.abs(p.lon - 0.0417) < 0.001);
+  assert.equal(gridToLatLon('ZZ99'), null);
+  const d = pathTo(gridToLatLon('FN20')!, gridToLatLon('IO91')!);
+  assert.ok(d.km > 5400 && d.km < 5800 && d.bearing > 45 && d.bearing < 56, JSON.stringify(d));
+});

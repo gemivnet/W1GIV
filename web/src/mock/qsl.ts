@@ -1,3 +1,5 @@
+// ═══ MOCK DATA ═══ Invented: not from the log, a feed or a radio. Every screen that renders it shows <Mock />.
+// Delete what a real API replaces; web/src/sources.ts lists what is real and what is mock, panel by panel.
 // Sample data for the QSL Cards screen: paper, bureau and scan tracking has no backend yet.
 export interface CardRow {
   call: string; qso: string; route: 'Direct' | 'Bureau'; ret: string; addr: string;

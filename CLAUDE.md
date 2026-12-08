@@ -25,8 +25,11 @@ call-free identifiers you know from memory>'` must be empty. The project name an
 | `src/sync.ts` | pull, upload, confirm pull, stuck-upload check |
 | `src/inbox.ts` | installs `.tq6`/`.p12` dropped in `W1GIV_INBOX`, writes a `.p12` backup |
 | `src/server.ts` | HTTP API, serves `web/dist` at `/` (index.html for unknown paths), nightly scheduler, inbox watcher, push heartbeat |
-| `src/extras.ts` | awards (DXCC/WAS from `fields.DXCC`/`STATE`), WA7BNM contest RSS (6 h cache), static file serving |
-| `web/src` | React web app. `main.tsx` routes, `app.tsx` shared status/stations, `api.ts` typed client, `screens/` one file per canvas screen, `sample/` invented data for screens without a backend yet |
+| `src/extras.ts` | awards (DXCC entity from the ADIF field, else the cty resolver; WAS, WAZ, VUCC, by rig), WA7BNM contest RSS (6 h cache), `clock()` (honours `W1GIV_FAKE_NOW`), static file serving |
+| `src/features/` | one module per feature (`types.ts`: `schema`, `routes`, `start`), listed in `index.ts`, mounted by server.ts, schemas applied by the CLI. lookup (local FCC build, callook, QRZ XML, cty), dxcc (AD1C cty.csv), solar (N0NBH), spots (DX cluster, POTA, RBN), sats (CelesTrak + SatNOGS, satellite.js), nets (net directory and hamfest sheets, own nets, check-ins), rigs/ (inventory, memories, rigctld client, antenna lab, WSPR A/B) |
+| `src/geo.ts` | Maidenhead to lat/lon, great-circle distance and bearing |
+| `pi/` | shack Pi kit: `setup.sh` writes one rigctld systemd unit per radio in `rigs.conf` |
+| `web/src` | React web app. `main.tsx` routes, `app.tsx` shared status/stations, `api.ts` typed client, `api/<feature>.ts` feature clients, `screens/` one file per canvas screen, `mock/` invented data for panels without a backend yet, `sources.ts` the real/mock registry |
 | `scripts/screenshots.ts` | README CLI captures from fixtures |
 | `scripts/web-screenshots.ts` | every web screen as PNG from a seeded invented log at a frozen date (`W1GIV_FAKE_NOW`, `W1GIV_CONTESTS_FILE`, fake `TQSL_CRQ_BIN`); CI commits both on push to main |
 
@@ -57,10 +60,14 @@ call-free identifiers you know from memory>'` must be empty. The project name an
 
 - The UI follows the owner's design canvas screen for screen (layout, sizes, colours, copy). Shared classes live in
   `web/src/styles.css`; per-screen styles stay inline in that screen.
-- Real data wherever the backend has it. A screen or panel without a backend shows example data from
-  `web/src/sample/` and the `<Sample />` chip, never invented numbers passed off as real. When a backend lands,
-  replace the sample import and drop the chip.
-- Sample and demo data are invented, like the fixtures: no real grid, address or name.
+- Real data wherever the backend has it. A panel without a backend shows invented data from `web/src/mock/` (each
+  file starts with the `═══ MOCK DATA ═══` banner) and the `<Mock />` chip, never invented numbers passed off as
+  real. `web/src/sources.ts` lists every panel of every screen as `real` (with its API) or `mock` (with what it
+  waits for); `test/sources.test.ts` fails when the code and the list disagree. When a backend lands: wire the
+  panel, delete the mock data, drop the chip, update sources.ts. Reference data (band plan) is not mock.
+- Owner-specific data (his area's net sheets, his radios, his gear) lives in env or the database, never in code.
+  Mock, fixture and demo data are invented: no real grid, address, name or real person's callsign record.
+- Honest empty states ("No spots yet", "Set the Pi address"), not placeholders.
 - No em dashes and no exclamation marks in UI copy.
 
 ## Work

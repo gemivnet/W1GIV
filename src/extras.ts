@@ -3,45 +3,94 @@ import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname, normalize } from 'node:path';
 import type { ServerResponse } from 'node:http';
 import type { Log } from './db.js';
+import { ctyFor, usCqZone } from './features/dxcc.js';
 
 export interface AwardProgress {
   station: string | null;
-  dxcc: { worked: number; confirmed: number; byBand: Record<string, { worked: number; confirmed: number }>; entities: { dxcc: string; country: string; confirmed: boolean; bands: string[] }[] };
+  dxcc: {
+    worked: number; confirmed: number; byBand: Record<string, { worked: number; confirmed: number }>;
+    entities: { dxcc: string; country: string; confirmed: boolean; bands: string[] }[];
+    /** QSOs whose entity came from the callsign (cty resolver) because the record had no DXCC field. */
+    resolved: number;
+    /** QSOs with no entity at all (no DXCC field and the call resolves to none, e.g. /MM). */
+    unknown: number;
+  };
   was: { worked: number; confirmed: number; states: { state: string; confirmed: boolean }[] };
+  waz: { worked: number; confirmed: number; zones: { zone: number; confirmed: boolean }[] };
+  /** VUCC per band (6 m and up): distinct 4-character grids from GRIDSQUARE. */
+  vucc: Record<string, { worked: number; confirmed: number; goal: number; grids: { grid: string; confirmed: boolean }[] }>;
+  /** Contacts per MY_RIG (the record's, else the station default); rig null = not recorded. */
+  rigs: { rig: string | null; qsos: number }[];
   totals: { qsos: number; confirmed: number; bands: number; modes: number };
 }
 
+/** VUCC bands and the grids each award needs. */
+const VUCC_GOAL: Record<string, number> = {
+  '6M': 100, '2M': 100, '1.25M': 50, '70CM': 50, '33CM': 25, '23CM': 25, '13CM': 10, '9CM': 10, '6CM': 10, '3CM': 10,
+};
+
 /**
- * DXCC and WAS progress. Only QSOs whose DXCC entity is known count (LoTW sends it with every QSL; loggers often
- * do too); a QSO without one is in the log but not in these numbers.
+ * DXCC, WAS, WAZ, VUCC and rig counts. The entity is the record's DXCC field when it has one (LoTW sends it with
+ * every QSL), else the callsign resolved with the cty country file (src/features/dxcc.ts). The CQ zone is the
+ * record's CQZ, else the US state's zone, else the resolver's (never the resolver's for the USA, where cty has one
+ * zone for all states). Confirmed always means confirmed in LoTW.
  */
 export function awards(log: Log, station?: string): AwardProgress {
   const where = station ? 'WHERE station = ?' : '';
   const args = station ? [station] : [];
   const rows = log.db.prepare(
-    `SELECT band, mode_group, lotw_qsl, json_extract(fields, '$.DXCC') dxcc, json_extract(fields, '$.COUNTRY') country,
-            json_extract(fields, '$.STATE') state FROM qsos ${where}`,
-  ).all(...args) as { band: string; mode_group: string; lotw_qsl: number; dxcc: string | null; country: string | null; state: string | null }[];
-  const ent = new Map<string, { country: string; confirmed: boolean; bands: Set<string> }>();
+    `SELECT call, band, mode_group, lotw_qsl, json_extract(fields, '$.DXCC') dxcc, json_extract(fields, '$.COUNTRY') country,
+            json_extract(fields, '$.STATE') state, json_extract(fields, '$.CQZ') cqz, json_extract(fields, '$.GRIDSQUARE') grid,
+            COALESCE(json_extract(fields, '$.MY_RIG'), json_extract(defaults, '$.MY_RIG')) rig FROM qsos ${where}`,
+  ).all(...args) as {
+    call: string; band: string; mode_group: string; lotw_qsl: number; dxcc: string | null; country: string | null; state: string | null;
+    cqz: string | null; grid: string | null; rig: string | null;
+  }[];
+  const cty = ctyFor(log);
+  const ent = new Map<string, { country: string; fromAdif: boolean; confirmed: boolean; bands: Set<string> }>();
   const byBand: Record<string, { w: Set<string>; c: Set<string> }> = {};
   const states = new Map<string, boolean>();
+  const zones = new Map<number, boolean>();
+  const vucc = new Map<string, Map<string, boolean>>();
+  const rigs = new Map<string | null, number>();
+  let resolvedN = 0, unknownN = 0;
   for (const r of rows) {
-    const d = r.dxcc ? String(Number(r.dxcc)) : null;
-    if (d && d !== '0' && d !== 'NaN') {
-      const e = ent.get(d) ?? { country: r.country ?? '', confirmed: false, bands: new Set<string>() };
-      if (!e.country && r.country) e.country = r.country;
-      e.confirmed ||= r.lotw_qsl === 1;
+    const qsl = r.lotw_qsl === 1;
+    const adif = r.dxcc ? String(Number(r.dxcc)) : null;
+    const adifD = adif && adif !== '0' && adif !== 'NaN' ? adif : null;
+    const res = cty && (!adifD || !r.cqz) ? cty.resolve(r.call) : null;
+    const d = adifD ?? (res ? String(res.dxcc) : null);
+    if (!adifD && res) resolvedN++;
+    if (!d) unknownN++;
+    const state = r.state?.trim().toUpperCase() ?? '';
+    if (d) {
+      const e = ent.get(d) ?? { country: '', fromAdif: false, confirmed: false, bands: new Set<string>() };
+      if (r.country && !e.fromAdif) { e.country = r.country; e.fromAdif = true; }
+      else if (!e.country && res && String(res.dxcc) === d) e.country = res.entity;
+      e.confirmed ||= qsl;
       e.bands.add(r.band);
       ent.set(d, e);
       const b = (byBand[r.band] ??= { w: new Set(), c: new Set() });
       b.w.add(d);
-      if (r.lotw_qsl === 1) b.c.add(d);
+      if (qsl) b.c.add(d);
     }
     // WAS counts US states only (DXCC 291 USA, 6 Alaska, 110 Hawaii).
-    if (r.state && /^[A-Z]{2}$/.test(r.state.trim()) && (!d || ['291', '6', '110'].includes(d))) {
-      const s = r.state.trim();
-      states.set(s, (states.get(s) ?? false) || r.lotw_qsl === 1);
+    if (/^[A-Z]{2}$/.test(state) && (!d || ['291', '6', '110'].includes(d))) states.set(state, (states.get(state) ?? false) || qsl);
+    // WAZ
+    let zone = r.cqz ? Number(r.cqz) : NaN;
+    if (!(zone >= 1 && zone <= 40) && d === '291' && state) zone = usCqZone(state) ?? NaN;
+    if (!(zone >= 1 && zone <= 40) && res && d === String(res.dxcc) && d !== '291') zone = res.cqz;
+    if (zone >= 1 && zone <= 40) zones.set(zone, (zones.get(zone) ?? false) || qsl);
+    // VUCC
+    const band = r.band.toUpperCase();
+    if (VUCC_GOAL[band] && r.grid && /^[A-R]{2}\d{2}/i.test(r.grid.trim())) {
+      const g = r.grid.trim().slice(0, 4).toUpperCase();
+      const m = vucc.get(band) ?? new Map<string, boolean>();
+      m.set(g, (m.get(g) ?? false) || qsl);
+      vucc.set(band, m);
     }
+    const rig = r.rig?.trim() || null;
+    rigs.set(rig, (rigs.get(rig) ?? 0) + 1);
   }
   const entities = [...ent].map(([dxcc, e]) => ({ dxcc, country: titleCase(e.country), confirmed: e.confirmed, bands: [...e.bands] }))
     .sort((a, b) => a.country.localeCompare(b.country));
@@ -52,12 +101,24 @@ export function awards(log: Log, station?: string): AwardProgress {
       confirmed: entities.filter((e) => e.confirmed).length,
       byBand: Object.fromEntries(Object.entries(byBand).map(([b, s]) => [b, { worked: s.w.size, confirmed: s.c.size }])),
       entities,
+      resolved: resolvedN,
+      unknown: unknownN,
     },
     was: {
       worked: states.size,
       confirmed: [...states.values()].filter(Boolean).length,
       states: [...states].map(([state, confirmed]) => ({ state, confirmed })).sort((a, b) => a.state.localeCompare(b.state)),
     },
+    waz: {
+      worked: zones.size,
+      confirmed: [...zones.values()].filter(Boolean).length,
+      zones: [...zones].map(([zone, confirmed]) => ({ zone, confirmed })).sort((a, b) => a.zone - b.zone),
+    },
+    vucc: Object.fromEntries([...vucc].map(([band, m]) => [band, {
+      worked: m.size, confirmed: [...m.values()].filter(Boolean).length, goal: VUCC_GOAL[band]!,
+      grids: [...m].map(([grid, confirmed]) => ({ grid, confirmed })).sort((a, b) => a.grid.localeCompare(b.grid)),
+    }])),
+    rigs: [...rigs].map(([rig, qsos]) => ({ rig, qsos })).sort((a, b) => b.qsos - a.qsos || (a.rig ?? '~').localeCompare(b.rig ?? '~')),
     totals: {
       qsos: rows.length,
       confirmed: rows.filter((r) => r.lotw_qsl === 1).length,
@@ -67,7 +128,9 @@ export function awards(log: Log, station?: string): AwardProgress {
   };
 }
 
+/** "UNITED STATES OF AMERICA" to "United States Of America"; mixed case (cty names) is kept. */
 function titleCase(s: string): string {
+  if (s !== s.toUpperCase()) return s;
   return s.toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase());
 }
 

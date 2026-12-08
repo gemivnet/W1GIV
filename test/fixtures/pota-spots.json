@@ -1,0 +1,9 @@
+[
+  {"spotId": 1, "activator": "K1ABC", "frequency": "14243", "mode": "SSB", "reference": "US-0001", "parkName": null,
+   "spotTime": "2025-03-03T15:01:09", "spotter": "N0CALL", "comments": "QRT soon", "source": "Web", "invalid": null,
+   "name": "Example State Park", "locationDesc": "US-IL", "grid4": "EN52", "grid6": "EN52wa", "latitude": 42.0, "longitude": -88.0, "count": 4, "expire": 1500},
+  {"spotId": 2, "activator": "DL9XYZ/P", "frequency": "7032", "mode": "", "reference": "DE-0001", "parkName": null,
+   "spotTime": "2025-03-03T14:55:00", "spotter": "DL1AA-#", "comments": "RBN 12 dB 22 WPM", "source": "RBN", "invalid": null,
+   "name": "Example Forest", "locationDesc": "DE-BY", "grid4": "JN58", "grid6": "JN58aa", "latitude": 48.0, "longitude": 11.0, "count": 2, "expire": 900},
+  {"spotId": 3, "activator": "N0CALL", "frequency": "not a number", "mode": "CW", "reference": "US-0002", "spotTime": "2025-03-03T14:50:00"}
+]

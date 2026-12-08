@@ -1,12 +1,12 @@
-// Digital: weak-signal and keyboard modes. Sample data until a WSJT-X / JS8Call / fldigi link exists; the
+// Digital: weak-signal and keyboard modes. mock data until a WSJT-X / JS8Call / fldigi link exists; the
 // "Recent FT8" card is real, from the log.
 import { useState, type MouseEvent } from 'react';
 import { api, useLoad } from '../api';
 import { liveStation, useApp } from '../app';
 import { Link } from '../router';
-import { Seg, Sample } from '../components/ui';
+import { Seg, Mock } from '../components/ui';
 import { rst } from '../format';
-import { ENGINES, MODES, SIGNALS, decodes, exchange, txMessages, type Decode, type DigiMode } from '../sample/digital';
+import { ENGINES, MODES, SIGNALS, decodes, exchange, txMessages, type Decode, type DigiMode } from '../mock/digital';
 
 const DEFAULT_DX = { call: 'CT1EHX', grid: 'IM58', tag: 'New DXCC' };
 
@@ -65,7 +65,7 @@ export default function Digital() {
       <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <h1>Digital</h1>
         <Seg label="Mode" value={md} options={MODES} onChange={setMd} />
-        <Sample what="WSJT-X link" />
+        <Mock what="WSJT-X link" />
         <div style={{ flex: 1 }} />
         <span className="chip ok"><span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--green)' }} />{eng.engine}</span>
         <span className="chip m">{live?.rig ?? 'IC-7100'} · {eng.dial} · {md === 'CW' ? 'CW' : 'USB-D'}</span>

@@ -1,13 +1,15 @@
+// ═══ MOCK DATA ═══ Invented: not from the log, a feed or a radio. Every screen that renders it shows <Mock />.
+// Delete what a real API replaces; web/src/sources.ts lists what is real and what is mock, panel by panel.
 // Sample data for contest logging on the Contest screen: there is no contest logging backend yet.
 export interface ContestQso { n: number; t: string; call: string; f: string; mode: string; rx: string; mult: string; pts: number }
 
-export const SAMPLE_CONTEST = { name: 'ARRL 10 Meter', category: 'Single op · High power · Mixed', left: '31 h 12 m left', rig: 'IC-7100 · 28.025.40 · CW', tag: 'ARRL-10', sent: '599 IL' };
+export const MOCK_CONTEST = { name: 'ARRL 10 Meter', category: 'Single op · High power · Mixed', left: '31 h 12 m left', rig: 'IC-7100 · 28.025.40 · CW', tag: 'ARRL-10', sent: '599 IL' };
 
-export const SAMPLE_STATS = { qsos: 412, mults: 96, score: 118272, rate10: 84, rate60: 61 };
+export const MOCK_STATS = { qsos: 412, mults: 96, score: 118272, rate10: 84, rate60: 61 };
 
 export const KEYS: [string, string][] = [['F1', 'CQ'], ['F2', 'Exchange'], ['F3', 'TU'], ['F4', 'My call'], ['F5', 'His call'], ['F6', 'Repeat'], ['F7', 'AGN?'], ['F8', 'QRZ?']];
 
-export const SAMPLE_LOG: ContestQso[] = [
+export const MOCK_LOG: ContestQso[] = [
   { n: 412, t: '19:21', call: 'W9RE', f: '28.025.4', mode: 'CW', rx: '599 IN', mult: '', pts: 4 },
   { n: 411, t: '19:20', call: 'XE1H', f: '28.025.4', mode: 'CW', rx: '599 DF', mult: 'XE', pts: 4 },
   { n: 410, t: '19:19', call: 'N4AF', f: '28.025.4', mode: 'CW', rx: '599 NC', mult: '', pts: 4 },

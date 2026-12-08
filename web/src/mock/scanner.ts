@@ -1,3 +1,5 @@
+// ═══ MOCK DATA ═══ Invented: not from the log, a feed or a radio. Every screen that renders it shows <Mock />.
+// Delete what a real API replaces; web/src/sources.ts lists what is real and what is mock, panel by panel.
 // Sample data for the Scanner screen. No SDR or rig control backend yet.
 export const SOURCES: { key: string; note: string }[] = [
   { key: 'RTL-SDR', note: 'Wideband, 2.4 MHz window, rigs stay free' },

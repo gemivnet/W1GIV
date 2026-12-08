@@ -23,13 +23,20 @@ More: [digital](docs/screenshots/web/digital.png), [rigs](docs/screenshots/web/r
 
 ## The web app
 
-`w1giv serve` serves it at `/`. Live today, on real data: **Operate** (log a contact, recent QSOs, worked-before),
-**Logbook** (search, filters, ADIF import and export, LoTW pull), **QSO detail**, **QSL cards** (LoTW
-confirmations), **Awards** (DXCC and WAS from the log), **Contest** (the
-[WA7BNM contest calendar](https://www.contestcalendar.com/)) and **Station profiles** (with LoTW certificate
-state). Screens whose backend does not exist yet (rig control, digital modes, scanner, spots, satellites, nets,
-antenna lab, memories, contest logging, paper QSLs) show example data marked **Sample data**, so the whole app
-can be used and judged while those pieces are built.
+`w1giv serve` serves it at `/`. Live on real data:
+
+- **Operate**: log a contact, recent QSOs, worked-before, callsign lookup, needed spots, solar conditions, the next
+  contest, satellite pass and net, and the radio panel (live through rigctld when the active rig answers).
+- **Logbook**, **QSO detail** (with lookup and DXCC entity), **QSL cards** (LoTW), **Awards** (DXCC, WAS, WAZ,
+  VUCC, contacts by rig), **Station profiles** (LoTW certificate state).
+- **Spots & Propagation** (DX cluster, POTA, optional RBN, N0NBH solar), **Satellites** (CelesTrak passes, sky
+  plot, Doppler), **Nets & Skeds** (a net directory sheet, hamfests, your own nets and skeds, check-ins),
+  **Rigs**, **Memories** (CHIRP import and export) and **Antenna Lab** (antennas, NanoVNA sweeps, WSPR A/B).
+- Radios are controlled through hamlib's `rigctld` on a small computer next to them: see [`pi/`](pi/README.md).
+
+Still invented, and marked **Mock data** on screen: digital modes, the scanner, contest logging, paper QSLs,
+planned station profiles, writing memories to a radio, and a few actions (Doppler tracking, reminders).
+`web/src/sources.ts` lists every panel as real or mock, and a test keeps it honest.
 
 Web code: `web/src` (React, bundled by esbuild with `yarn build:web`; `yarn dev:web` rebuilds on change).
 
@@ -85,6 +92,22 @@ The web app and API have no login: publish them on localhost or a private networ
 | `SYNC_AT` | nightly sync time, `HH:MM` in `TZ` (default `03:30`) |
 | `KUMA_PUSH_URL` | push-monitor URL, called with `status=up/down` after each sync |
 | `W1GIV_DATA` | data directory (default `/data` in the image): `w1giv.sqlite`, `stations.yaml`, `tqsl/` |
+| `SATS_TLE_URL` | satellite elements, TLE format (default: CelesTrak's amateur group), fetched at most every 12 h |
+| `SATS_TX_URL` | satellite transmitters JSON (default: the SatNOGS DB), fetched daily; `off` skips it |
+| `W1GIV_DXCLUSTER` | DX cluster for live spots, `host:port` (default `dxc.ve7cc.net:23`), logged in with the first live station's callsign; `off` disables it |
+| `W1GIV_RBN` | `1` adds the Reverse Beacon Network (`telnet.reversebeacon.net:7000`): skimmer spots heard within 2000 km, and who hears the station |
+| `W1GIV_POTA` | `0` stops polling POTA activator spots (`api.pota.app`, every 90 s) |
+| `W1GIV_LICENSES_DIR` | callsign lookup: a local FCC amateur license build (`manifest.json` + sharded `.json.gz`), read from disk, mount read-only |
+| `QRZ_USERNAME`, `QRZ_PASSWORD` | callsign lookup through QRZ XML (needs a QRZ XML subscription); unused when unset |
+| `W1GIV_CALLOOK` | `off` stops callook.info lookups (otherwise used for US calls the local license build does not have) |
+| `W1GIV_CTY_URL` | DXCC country file (default AD1C's `https://www.country-files.com/cty/cty.csv`), checked weekly; `off` keeps the built-in copy |
+| `W1GIV_NET_DIRECTORY_CSV` | a net directory sheet in CAND format, as a CSV URL (a published Google Sheet's `export?format=csv` link) or a file path: Day, Time, Name, Sponsor, Location, Type, Freq, Offset, PL, links; fetched at most daily, the last good copy is kept when a fetch fails |
+| `W1GIV_HAMFEST_CSV` | a hamfest list sheet in the same family (State, Date, Time, Name, Location, Address, Price, Website, Comment), CSV URL or file path, fetched at most daily |
+| `RIGS_POLL_MS` | how often a watched rig is read through rigctld (default `1000`, minimum 250) |
+| `RIGS_TIMEOUT_MS` | rigctld connect and reply timeout (default `1500`); a rig that does not answer shows as offline and is retried every 5 s |
+| `RIGS_WSPR_CALL` | callsign whose WSPR spots count in Antenna Lab A/B tests (default: the first live station's callsign) |
+| `RIGS_WSPR_URL` | wspr.live ClickHouse endpoint (default `https://db1.wspr.live/`) |
+| `W1GIV_DIRECTORY_TZ` | time zone the two sheets are written in (default `America/Chicago`); your own nets and the calendar use `TZ` (same default) |
 
 ### A new LoTW certificate
 
@@ -105,12 +128,41 @@ back into the inbox folder.
 | `GET /api/stations` | station profiles |
 | `GET /api/qsos` | QSOs as JSON, newest first: `?station= &since= &until= &call= &lotw= &q= &band= &mode= &confirmed= &archive=false &sort=qsl &limit= &offset=`; total in `X-Total-Count` |
 | `GET /api/facets` | bands and modes in the log |
-| `GET /api/awards` | DXCC and WAS progress (`?station=`), from QSOs whose DXCC entity is known |
+| `GET /api/awards` | DXCC, WAS, WAZ, VUCC (6 m and up) and contacts per rig (`?station=`); the entity is the QSO's DXCC field, else the call through the cty resolver; confirmed = LoTW |
+| `GET /api/dxcc/:call` | DXCC entity, CQ/ITU zones, continent for a call (cty.csv: exact calls, prefixes, /P /M /MM, VP2E/W1AW, call areas, zone overrides); `GET /api/dxcc` says which file is in use |
+| `GET /api/lookup/:call` | who holds a call: QRZ, local FCC license data, callook.info, cty, merged with each field's source in `from`; cached 30 days (not found 3 days), `?refresh=1` skips the cache |
 | `GET /api/contests` | the WA7BNM contest calendar, next 8 days, cached 6 h |
 | `GET /api/qsos.adi` | the same, as ADIF |
 | `GET /api/qsos/:id` | one QSO with every ADIF field |
 | `POST /api/qsos` | log QSOs: JSON (an object or array of ADIF fields) or an ADIF body. Refused whole (422) if any QSO would land on an archive or on no station |
 | `POST /api/sync` | run the LoTW sync now (`?upload=false` to only pull) |
+| `GET /api/sats` | tracked amateur satellites: elements epoch, kind (FM, linear, other), main uplink and downlink from SatNOGS |
+| `GET /api/sats/passes` | passes over the first non-archive station's grid: `?hours=24 &minEl=0 &norad=`; AOS, LOS, peak, azimuths and an az/el/range-rate track every 15 s |
+| `GET /api/sats/:norad/doppler` | live az/el, range rate and Doppler-corrected uplink and downlink (`?at=` ISO time) |
+| `GET /api/spots` | live spots, newest first: `?band=20M,40M &mode=CW &source=cluster,pota,rbn &needed=true &limit=200`; each marked `needed` (`entity`, `call`, `band` or null) against the log |
+| `GET /api/spots/status` | per source: enabled, connected, last spot, last error |
+| `GET /api/spots/bands` | spot count per band in the buffer (`?source=`) |
+| `GET /api/spots/heard` | RBN skimmers that heard the live station in the last 30 min, per band |
+| `GET /api/solar` | N0NBH solar data (SFI, A, K, X-ray, sunspots, HF band conditions day/night, VHF phenomena), fetched hourly; 503 until the first fetch |
+| `GET /api/nets/calendar` | occurrences of followed directory nets, your nets and skeds, hamfests and contests: `?from=YYYY-MM-DD &to=` (default: this week; `?view=month`); dates and times in `TZ`, check-in stats per net |
+| `GET /api/nets/next` | the next followed nets and skeds from now (`?limit=3`), 14 days ahead |
+| `GET /api/nets/directory` | the whole net directory: `?q= &day=mon..sun &band=2m`; recurrence it could not read is `flagged` |
+| `POST`/`DELETE /api/nets/directory/:key/follow` | put a directory net on your calendar, or take it off |
+| `GET`/`POST /api/nets/mine`, `PUT`/`DELETE /api/nets/mine/:id` | your own nets and skeds: `kind` (net, sked), `name`, `freq`, `mode`, `tone`, `recurrence` (the directory's vocabulary: "Tuesday", "Weekdays", "1st & 3rd Sunday", "Dec 26", or a date), `time`, `ncs`, `reminderMin`, `notes`, `status`, `following` |
+| `GET`/`POST /api/nets/checkins` | check in to a net occurrence (`source`, `ref`, `occurrence`); posting `heard` again for the same occurrence stores the stations heard with it |
+| `GET /api/hamfests` | the hamfest list (`?upcoming=1`), dates parsed, cancelled ones marked |
+| `GET`/`POST /api/rigs`, `PUT`/`DELETE /api/rigs/:id` | rig inventory: `name`, `maker`, `model`, `kind` (transceiver, receiver, accessory), `bands`, `modes`, `maxPower`, `control` (rigctld, manual, none), `rigctld` (`host:port` of hamlib's rigctld, see `pi/`), `hamlibModel`, `civ`, `notes`, `channels`, `sort`, `preset: { antennaId, power }`; QSO counts from `MY_RIG` |
+| `POST /api/rigs/:id/activate`, `GET /api/rigs/active` | the active rig (one at a time) |
+| `POST /api/rigs/import` | seed or update the inventory: a JSON list of rigs, or `{ antennas, rigs, memories }`; upserts by name, a rig's `preset.antenna` may name an antenna; all or nothing |
+| `GET /api/rigs/:id/state` | live state through rigctld (`:id` may be `active`): `status` (online, offline, unconfigured, manual, none), `freq` Hz, `mode`, `strength` (dB over S9), `powerLevel`, `power` W, `swr`, `ptt`, `error`. Polled about once a second while watched, stopped ~5 s after the last watcher |
+| `GET /api/rigs/:id/stream`, `GET /api/rigs/stream` | the same as server-sent events, for one rig (`active` follows the active rig) or all rigs keyed by id |
+| `POST /api/rigs/:id/set` | tune through rigctld: `{ freq: Hz, mode: "USB", passband: Hz }`; 503 when rigctld does not answer |
+| `GET`/`POST /api/rigs/antennas`, `PUT`/`DELETE /api/rigs/antennas/:id` | antennas: `name`, `type`, `bands`, `status` (up, stored, planned, retired), `notes` |
+| `GET`/`POST /api/rigs/memories`, `PUT`/`DELETE /api/rigs/memories/:id` | memory channel library: `name`, `freq` Hz, `mode`, `offset` Hz, `toneMode`, `tone`, `group`, `notes`, `radios: [{ rig, channel }]` |
+| `POST /api/rigs/memories/:id/radios`, `DELETE /api/rigs/memories/:id/radios/:rig` | put an entry in a radio's channel plan (`{ rig, channel? }`, next free channel by default) or take it out |
+| `POST /api/rigs/memories/import`, `GET /api/rigs/memories.csv` | CHIRP CSV in (body; `?group= &rig=`; duplicates by name and frequency skipped) and out (`?rig=` for one radio's channel plan) |
+| `GET /api/rigs/sweeps`, `POST /api/rigs/antennas/:id/sweeps`, `GET /api/rigs/sweeps/:id.s1p`, `DELETE /api/rigs/sweeps/:id` | NanoVNA sweeps: a Touchstone `.s1p` body (`?name=`), stored with SWR points |
+| `GET`/`POST /api/rigs/abtests`, `DELETE /api/rigs/abtests/:id`, `GET /api/rigs/abtests/:id/result` | WSPR A/B tests (`a`, `b` antenna ids, `band`, `method` sequential or alternating, `days`, `start`): spots, reporters, power-normalised median SNR difference over common reporters, per UTC hour, from the station's own spots on wspr.live (cached 10 min while running, kept once finished) |
 
 ## CLI
 

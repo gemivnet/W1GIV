@@ -1,0 +1,701 @@
+// Live spots: DX cluster (telnet), POTA activators (api.pota.app) and, optionally, the Reverse Beacon Network.
+// Everything is kept in memory: a deduplicated ring of the last ~500 spots. Each spot is marked "needed" against the
+// log at read time, from a precomputed set of worked call|band (refreshed when the log changes).
+//
+// Env: W1GIV_DXCLUSTER=host:port (default dxc.ve7cc.net:23, "off" to disable), W1GIV_RBN=1 (telnet.reversebeacon.net:7000),
+// W1GIV_POTA=0 to stop POTA polling. The cluster and RBN logins use the first live station's callsign.
+import { Socket } from 'node:net';
+import type { Feature } from './types.js';
+import type { Config, Station } from '../config.js';
+import type { Log } from '../db.js';
+import { bandFromFreq } from '../qso.js';
+import { gridToLatLon, pathTo } from '../geo.js';
+import { clock } from '../extras.js';
+
+export type SpotSource = 'cluster' | 'rbn' | 'pota';
+export type Needed = 'entity' | 'call' | 'band' | null;
+
+export interface Spot {
+  source: SpotSource;
+  call: string;
+  /** kHz */
+  freq: number;
+  band: string;
+  mode: string;
+  spotter: string;
+  /** ISO time of the (latest) spot. */
+  time: string;
+  comment: string;
+  entity?: string;
+  /** POTA: park reference, name and location ("US-CT"). */
+  park?: string;
+  parkName?: string;
+  location?: string;
+  snr?: number;
+  wpm?: number;
+  /** How many times this call was spotted on this band by this source (RBN: skimmer reports in the last 15 min). */
+  count: number;
+}
+
+// ─── Callsign regions ─────────────────────────────────────────────────────────────────────────────────────────────
+// A compact prefix table: entity name and a rough centre, enough for the Entity column and RBN skimmer distance.
+// Not a full cty.dat: odd prefixes and special-event calls fall back to the closest shorter match or nothing.
+// Format: "regex prefixes|entity|lat|lon". Longest match wins; on a tie the earlier line wins.
+const PREFIXES = `
+[AKNW]H6 [AKNW]H7|Hawaii|20.8|-156.3
+[AKNW]L7|Alaska|61.2|-149.9
+[KNW]P4|Puerto Rico|18.2|-66.5
+[KNW]P2|US Virgin Islands|18.3|-64.9
+[AKNW]H2|Guam|13.4|144.8
+[KNW][0-9] [KNW][A-Z][0-9] A[A-L][0-9]|United States|39|-98
+V[AE][0-9] VO[12] VY[0-2]|Canada|50|-90
+XE XF 4[A-C] 6[D-J]|Mexico|23|-102
+T[IE]|Costa Rica|10|-84
+YN H[67]|Nicaragua|12.9|-85.2
+H[QR]|Honduras|15|-86.5
+T[GD]|Guatemala|15.5|-90.3
+YS HU|El Salvador|13.8|-88.9
+H[OP] 3[EF] H[389]|Panama|8.5|-80
+C[MO] T4|Cuba|21.5|-79
+HI|Dominican Republic|19|-70.5
+HH|Haiti|19|-72.4
+6Y|Jamaica|18.1|-77.3
+C6|Bahamas|24.5|-77.5
+VP9|Bermuda|32.3|-64.8
+J3|Grenada|12.1|-61.7
+J6|Saint Lucia|13.9|-61
+J7|Dominica|15.4|-61.4
+J8|Saint Vincent|13.2|-61.2
+8P|Barbados|13.2|-59.5
+9[YZ]|Trinidad and Tobago|10.5|-61.3
+PJ2|Curacao|12.2|-69
+PJ4|Bonaire|12.2|-68.3
+PJ7|Sint Maarten|18|-63.1
+P4|Aruba|12.5|-70
+FM|Martinique|14.6|-61
+FG|Guadeloupe|16.2|-61.6
+FS|Saint Martin|18.1|-63.1
+V2|Antigua and Barbuda|17.1|-61.8
+V4|Saint Kitts and Nevis|17.3|-62.7
+VP2E|Anguilla|18.2|-63.1
+VP2M|Montserrat|16.7|-62.2
+VP2V|British Virgin Islands|18.4|-64.6
+ZF|Cayman Islands|19.3|-81.3
+V3|Belize|17.2|-88.7
+H[JK] 5[JK]|Colombia|4.5|-74
+Y[V-Y] 4M|Venezuela|7|-66
+H[CD]|Ecuador|-1.5|-78
+H[CD]8|Galapagos Islands|-0.7|-90.3
+O[A-C] 4T|Peru|-10|-76
+CP|Bolivia|-17|-65
+C[A-E] X[QR] 3G|Chile|-33|-71
+L[O-W] A[YZ] L[2-9]|Argentina|-34|-64
+C[VX]|Uruguay|-33|-56
+ZP|Paraguay|-23|-58
+P[P-Y] Z[V-Z]|Brazil|-15|-48
+8R|Guyana|6.8|-58.2
+PZ|Suriname|5.8|-55.2
+FY|French Guiana|4.9|-52.3
+VP8|Falkland Islands|-51.7|-59
+G M 2E|England|52|-1.5
+G[MS] M[MS] 2[MS]|Scotland|56.5|-4
+GW MW 2W|Wales|52.3|-3.6
+GI MI 2I|Northern Ireland|54.6|-6.7
+GD MD 2D|Isle of Man|54.2|-4.5
+GJ MJ 2J|Jersey|49.2|-2.1
+GU MU 2U|Guernsey|49.5|-2.6
+E[IJ]|Ireland|53|-8
+F|France|46.5|2.5
+D[A-R]|Germany|51|10
+O[N-T]|Belgium|50.8|4.5
+P[A-I]|Netherlands|52.2|5.5
+LX|Luxembourg|49.8|6.1
+HB[1-9]|Switzerland|46.8|8.2
+HB0|Liechtenstein|47.1|9.5
+OE|Austria|47.5|14
+I|Italy|42.5|12.5
+I[SM]0|Sardinia|40|9
+E[A-H]|Spain|40|-4
+E[A-H]6|Balearic Islands|39.6|2.9
+E[A-H]8|Canary Islands|28.3|-15.6
+E[A-H]9|Ceuta and Melilla|35.9|-5.3
+C[QST]|Portugal|39.5|-8
+C[QST]3|Madeira|32.7|-16.9
+CU|Azores|38.5|-28
+S[A-M] [78]S|Sweden|62|15
+L[A-N]|Norway|61|9
+O[F-I]|Finland|62.5|26
+OH0|Aland Islands|60.2|20
+O[U-Z] 5[PQ]|Denmark|56|10
+OY|Faroe Islands|62|-6.8
+OX|Greenland|64|-51
+TF|Iceland|65|-18
+S[N-R] 3Z HF|Poland|52|19.5
+O[KL]|Czech Republic|49.8|15.5
+OM|Slovakia|48.7|19.5
+H[AG]|Hungary|47|19.5
+Y[O-R]|Romania|46|25
+LZ|Bulgaria|42.7|25.5
+S[V-Z] J4|Greece|39|22
+S[V-Z]9 J49|Crete|35.2|24.9
+Y[TU]|Serbia|44|20.9
+9A|Croatia|45.2|15.5
+S5|Slovenia|46|15
+E7|Bosnia and Herzegovina|44|17.8
+Z3|North Macedonia|41.6|21.7
+ZA|Albania|41|20
+4O|Montenegro|42.7|19.3
+U[A-I] R|European Russia|55.7|37.6
+U[A-I][089] R[089] R[A-Z][089]|Asiatic Russia|55|83
+U[A-I]2 R[A-Z]2|Kaliningrad|54.7|20.5
+U[R-Z] E[M-O]|Ukraine|49|32
+E[U-W]|Belarus|53.7|28
+ES|Estonia|58.6|25
+YL|Latvia|56.9|24.6
+LY|Lithuania|55.2|23.9
+ER|Moldova|47|28.4
+4L|Georgia|42.3|43.4
+EK|Armenia|40.2|44.5
+4[JK]|Azerbaijan|40.4|47.6
+T[A-C] YM|Turkey|39|35
+5B C4 H2 P3|Cyprus|35|33
+9H|Malta|35.9|14.4
+T7|San Marino|43.9|12.4
+3A|Monaco|43.7|7.4
+C3|Andorra|42.5|1.5
+HV|Vatican|41.9|12.5
+ZB2|Gibraltar|36.1|-5.4
+J[A-S] 7[J-N] 8[J-N]|Japan|36|138
+HL D[ST] 6[K-N]|South Korea|36.5|127.8
+B[A-L] B[R-T] B[YZ]|China|35|105
+B[M-Q] B[U-X]|Taiwan|23.7|121
+VR2|Hong Kong|22.3|114.2
+XX9|Macao|22.2|113.5
+D[U-Z] 4[D-I]|Philippines|12|122
+HS E2|Thailand|15|101
+9M[24]|West Malaysia|3|102
+9M[68]|East Malaysia|3|113
+9V|Singapore|1.35|103.8
+Y[B-H]|Indonesia|-2|118
+XV 3W|Vietnam|16|106
+VU A[T-W] 8[T-Y]|India|21|78
+A[P-S] 6[P-S]|Pakistan|30|70
+4[XZ]|Israel|31.5|35
+A4|Oman|21|57
+A6|United Arab Emirates|24|54
+A7|Qatar|25.3|51.2
+A9|Bahrain|26|50.5
+HZ 7Z 8Z|Saudi Arabia|24|45
+9K|Kuwait|29.3|47.9
+E[PQ]|Iran|32|53
+U[N-Q]|Kazakhstan|48|68
+EX|Kyrgyzstan|41.5|74.5
+EY|Tajikistan|38.8|71
+EZ|Turkmenistan|39|59.5
+UK|Uzbekistan|41.3|64.5
+JT|Mongolia|47|104
+4S|Sri Lanka|7.9|80.7
+S2|Bangladesh|23.7|90.4
+9N|Nepal|28|84
+OD|Lebanon|33.9|35.8
+JY|Jordan|31|36
+YK|Syria|35|38
+YI|Iraq|33|44
+V[KH] AX|Australia|-25|134
+Z[LM]|New Zealand|-41|174
+FK|New Caledonia|-21.3|165.5
+FO|French Polynesia|-17.6|-149.4
+P2|Papua New Guinea|-6|147
+YJ|Vanuatu|-16|167
+3D2|Fiji|-17.8|178
+5W|Samoa|-13.8|-172
+A3|Tonga|-21.2|-175.2
+E5|Cook Islands|-21.2|-159.8
+T2|Tuvalu|-8.5|179.2
+T3|Kiribati|1.4|173
+V7|Marshall Islands|7.1|171.2
+H4|Solomon Islands|-9.4|160
+Z[R-U]|South Africa|-29|24
+5H|Tanzania|-6.4|34.9
+5Z|Kenya|0|37.9
+5N|Nigeria|9|8.7
+9J|Zambia|-13.1|27.8
+Z2|Zimbabwe|-19|29.2
+A2|Botswana|-22.3|24.7
+V5|Namibia|-22.6|17.1
+7Q|Malawi|-13.3|34.3
+C9|Mozambique|-18.7|35.5
+5R|Madagascar|-18.8|46.9
+3B8|Mauritius|-20.3|57.6
+FR|Reunion|-21.1|55.5
+SU|Egypt|26.8|30.8
+CN 5[C-G]|Morocco|32|-6
+7X|Algeria|28|2.6
+3V|Tunisia|34|9
+5A|Libya|27|17
+ST|Sudan|15.6|32.5
+ET|Ethiopia|9|38.7
+6W|Senegal|14.7|-17.4
+9G|Ghana|7.9|-1
+TU|Ivory Coast|7.5|-5.5
+TZ|Mali|17.6|-4
+5U|Niger|17.6|8.1
+TJ|Cameroon|5.7|12.4
+TR|Gabon|-0.8|11.6
+TN|Republic of the Congo|-0.2|15.8
+9Q|DR Congo|-4|21.8
+D2|Angola|-11.2|17.9
+5X|Uganda|1.4|32.3
+9X|Rwanda|-1.9|29.9
+J2|Djibouti|11.8|42.6
+6O|Somalia|5.2|46.2
+D4|Cape Verde|16|-24
+S7|Seychelles|-4.7|55.5
+ZD8|Ascension Island|-7.9|-14.4
+ZD7|Saint Helena|-15.9|-5.7
+3X|Guinea|9.9|-9.7
+EL|Liberia|6.4|-9.4
+9L|Sierra Leone|8.5|-11.8
+C5|Gambia|13.4|-15.3
+J5|Guinea-Bissau|11.8|-15.2
+TY|Benin|9.3|2.3
+5V|Togo|8.6|0.8
+XT|Burkina Faso|12.2|-1.6
+TT|Chad|15.5|18.7
+TL|Central African Republic|6.6|20.9
+3C|Equatorial Guinea|1.6|10.3
+S9|Sao Tome and Principe|0.2|6.6
+D6|Comoros|-11.9|43.9
+TK|Corsica|42|9
+FP|Saint Pierre and Miquelon|46.8|-56.2
+FJ|Saint Barthelemy|17.9|-62.8
+FH|Mayotte|-12.8|45.2
+[AKNW]H8|American Samoa|-14.3|-170.7
+[AKNW]H0|Mariana Islands|15.2|145.7
+VP5|Turks and Caicos|21.7|-71.8
+A5|Bhutan|27.5|90.4
+XU|Cambodia|12.6|104.9
+XW|Laos|18|102.6
+XZ|Myanmar|19.7|96.1
+8Q|Maldives|3.2|73.2
+YA|Afghanistan|34.5|69.2
+9U|Burundi|-3.4|29.9
+7P|Lesotho|-29.6|28.2
+3DA|Eswatini|-26.5|31.5
+`;
+
+// US and Canadian call areas: the digit says roughly where the licensee lives, which is good enough for 2000 km.
+const US_AREAS: Record<string, [number, number]> = {
+  0: [41, -98], 1: [43, -71.5], 2: [41.5, -74.5], 3: [40.5, -77], 4: [34, -83],
+  5: [33, -97], 6: [37, -120], 7: [42, -114], 8: [40.5, -82.5], 9: [41.5, -88],
+};
+const VE_AREAS: Record<string, [number, number]> = {
+  1: [45, -63], 2: [47, -72], 3: [45, -79], 4: [50, -98], 5: [52, -106], 6: [53, -114], 7: [50, -123], 8: [62, -114], 9: [46.5, -66], 0: [64, -90],
+};
+
+const TABLE = PREFIXES.trim().split('\n').flatMap((line) => {
+  const [pre, entity, lat, lon] = line.split('|');
+  return pre.split(' ').map((p) => ({ re: new RegExp(`^(?:${p})`), entity, lat: Number(lat), lon: Number(lon) }));
+});
+
+const SUFFIX = /^(P|M|MM|AM|QRP|QRPP|A|R|B|LH|\d)$/;
+/** The part of a call that is the station (W1AW/P -> W1AW, VP2E/K1ABC -> K1ABC) and the part that says where. */
+export function splitCall(raw: string): { base: string; where: string } {
+  const parts = raw.toUpperCase().replace(/-\S*$/, '').split('/').filter(Boolean);
+  if (parts.length === 0) return { base: '', where: '' };
+  const callish = (p: string) => /[A-Z]/.test(p) && /\d/.test(p) && p.length >= 3;
+  const base = parts.filter(callish).sort((a, b) => b.length - a.length)[0] ?? parts[0];
+  const prefix = parts.find((p) => p !== base && p.length <= 4 && !SUFFIX.test(p));
+  return { base, where: prefix ?? base };
+}
+
+const regionCache = new Map<string, { entity: string; lat: number; lon: number } | null>();
+/** Entity and an approximate position for a callsign, from its prefix. Null when the prefix is unknown. */
+export function callRegion(call: string): { entity: string; lat: number; lon: number } | null {
+  const { where } = splitCall(call);
+  if (!where) return null;
+  const hit = regionCache.get(where);
+  if (hit !== undefined) return hit;
+  let best: (typeof TABLE)[number] | undefined, len = 0;
+  for (const t of TABLE) {
+    const m = t.re.exec(where);
+    if (m && m[0].length > len) { best = t; len = m[0].length; }
+  }
+  let out: { entity: string; lat: number; lon: number } | null = null;
+  if (best) {
+    const digit = where.match(/\d/)?.[0];
+    const area = digit === undefined ? undefined : best.entity === 'United States' ? US_AREAS[digit] : best.entity === 'Canada' ? VE_AREAS[digit] : undefined;
+    out = { entity: best.entity, lat: area?.[0] ?? best.lat, lon: area?.[1] ?? best.lon };
+  }
+  if (regionCache.size > 20_000) regionCache.clear();
+  regionCache.set(where, out);
+  return out;
+}
+
+// ─── Parsing ──────────────────────────────────────────────────────────────────────────────────────────────────────
+const FT8: Record<string, number> = { '160M': 1840, '80M': 3573, '60M': 5357, '40M': 7074, '30M': 10136, '20M': 14074, '17M': 18100, '15M': 21074, '12M': 24915, '10M': 28074, '6M': 50313, '2M': 144174 };
+const FT4: Record<string, number> = { '80M': 3575, '40M': 7047.5, '30M': 10140, '20M': 14080, '17M': 18104, '15M': 21140, '12M': 24919, '10M': 28180, '6M': 50318 };
+export const BAND_ORDER = ['2190M', '630M', '160M', '80M', '60M', '40M', '30M', '20M', '17M', '15M', '12M', '10M', '6M', '4M', '2M', '1.25M', '70CM', '33CM', '23CM'];
+// [CW top, SSB bottom] in kHz: below the first is CW, above the second phone.
+const SEGMENTS: Record<string, [number, number]> = {
+  '160M': [1840, 1843], '80M': [3600, 3600], '40M': [7060, 7125], '30M': [10150, 99999], '20M': [14070, 14150], '17M': [18095, 18110],
+  '15M': [21070, 21200], '12M': [24915, 24930], '10M': [28070, 28300], '6M': [50100, 50100],
+};
+const MODE_WORDS: [RegExp, string][] = [
+  [/\bFT8\b/, 'FT8'], [/\bFT4\b/, 'FT4'], [/\bCW\b/, 'CW'], [/\b(SSB|USB|LSB)\b/, 'SSB'], [/\bRTTY\b/, 'RTTY'], [/\bPSK(31|63)?\b/, 'PSK'],
+  [/\bJT65\b/, 'JT65'], [/\bJS8\b/, 'JS8'], [/\bQ65\b/, 'Q65'], [/\bMSK144\b/, 'MSK144'], [/\bSSTV\b/, 'SSTV'], [/\bFM\b/, 'FM'], [/\bAM\b/, 'AM'],
+];
+
+/** Mode from the spot comment, else from where it sits in the band. '' when unsure. */
+export function guessMode(khz: number, comment = ''): string {
+  const c = comment.toUpperCase();
+  for (const [re, mode] of MODE_WORDS) if (re.test(c)) return mode;
+  const band = bandFromFreq(String(khz / 1000));
+  if (!band) return '';
+  if (FT8[band] !== undefined && khz >= FT8[band] && khz <= FT8[band] + 3) return 'FT8';
+  if (FT4[band] !== undefined && khz >= FT4[band] && khz <= FT4[band] + 3) return 'FT4';
+  const seg = SEGMENTS[band];
+  if (seg && khz < seg[0]) return 'CW';
+  if (seg && khz >= seg[1] && !(band === '10M' && khz >= 29000)) return 'SSB';
+  return '';
+}
+
+/** The time on a "DX de" line (HHMM UTC), on the day that puts it closest to now. */
+function lineTime(hhmm: string, now: Date): string {
+  const t = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), Number(hhmm.slice(0, 2)), Number(hhmm.slice(2))));
+  if (t.getTime() - now.getTime() > 30 * 60_000) t.setUTCDate(t.getUTCDate() - 1);
+  return t.toISOString();
+}
+
+/** One "DX de" line (DX cluster or RBN). Null for anything else (announcements, WWV, prompts). */
+export function parseDxLine(line: string, source: 'cluster' | 'rbn', now = new Date()): Spot | null {
+  const m = line.match(/^DX de ([A-Z0-9/#-]+?):?\s+(\d+(?:\.\d+)?)\s+([A-Z0-9/]+)\s+(.*?)\s*(\d{4})Z(?:\s+([A-R]{2}\d{2}))?\s*$/i);
+  if (!m) return null;
+  const freq = Number(m[2]);
+  const band = bandFromFreq(String(freq / 1000));
+  if (!band) return null;
+  const comment = m[4].replace(/\s+/g, ' ').trim();
+  const spot: Spot = {
+    source, call: m[3].toUpperCase(), freq, band, mode: guessMode(freq, comment), spotter: m[1].toUpperCase(),
+    time: lineTime(m[5], now), comment, entity: callRegion(m[3])?.entity, count: 1,
+  };
+  if (source === 'rbn') {
+    const snr = comment.match(/(-?\d+) dB/), wpm = comment.match(/(\d+) WPM/);
+    if (snr) spot.snr = Number(snr[1]);
+    if (wpm) spot.wpm = Number(wpm[1]);
+  }
+  return spot;
+}
+
+interface PotaSpot {
+  activator?: string; frequency?: string; mode?: string; reference?: string; spotTime?: string; spotter?: string;
+  comments?: string; name?: string; locationDesc?: string; count?: number;
+}
+
+/** api.pota.app/spot/activator JSON. Spot times there are UTC without a zone. */
+export function parsePotaSpots(json: unknown): Spot[] {
+  if (!Array.isArray(json)) return [];
+  return (json as PotaSpot[]).flatMap((p) => {
+    const freq = Number(p.frequency);
+    const band = bandFromFreq(String(freq / 1000));
+    if (!p.activator || !band || !p.spotTime) return [];
+    const comment = p.comments ?? '';
+    const t = p.spotTime.endsWith('Z') ? p.spotTime : p.spotTime + 'Z';
+    return [{
+      source: 'pota' as const, call: p.activator.toUpperCase(), freq, band, mode: (p.mode || guessMode(freq, comment)).toUpperCase(),
+      spotter: (p.spotter ?? '').toUpperCase(), time: new Date(t).toISOString(), comment, entity: callRegion(p.activator)?.entity,
+      park: p.reference, parkName: p.name, location: p.locationDesc, count: p.count ?? 1,
+    }];
+  });
+}
+
+// ─── The buffer ───────────────────────────────────────────────────────────────────────────────────────────────────
+const MAX_AGE: Record<SpotSource, number> = { cluster: 60 * 60_000, pota: 60 * 60_000, rbn: 15 * 60_000 };
+
+/** Newest-last map of source|call|band, capped at `max`; a repeat moves the spot to the front and counts it. */
+export class SpotBuffer {
+  private map = new Map<string, Spot>();
+  constructor(private max = 500) {}
+
+  add(s: Spot): void {
+    const key = `${s.source}|${s.call}|${s.band}`;
+    const old = this.map.get(key);
+    if (old) {
+      this.map.delete(key);
+      if (s.source === 'rbn') s = { ...s, count: old.count + 1, snr: Math.max(old.snr ?? -99, s.snr ?? -99) };
+      else if (s.source === 'cluster') s = { ...s, count: old.count + 1 };
+      if (old.time > s.time) s = { ...s, time: old.time };
+    }
+    this.map.set(key, s);
+    while (this.map.size > this.max) this.map.delete(this.map.keys().next().value!);
+  }
+
+  /** Replace every spot of one source with the given list (POTA: the API returns the whole current list). */
+  replace(source: SpotSource, list: Spot[]): void {
+    for (const [k, s] of this.map) if (s.source === source) this.map.delete(k);
+    for (const s of [...list].sort((a, b) => a.time.localeCompare(b.time))) this.add(s);
+  }
+
+  prune(now = clock().getTime()): void {
+    for (const [k, s] of this.map) if (now - Date.parse(s.time) > MAX_AGE[s.source]) this.map.delete(k);
+  }
+
+  /** Newest first. */
+  list(): Spot[] {
+    return [...this.map.values()].sort((a, b) => b.time.localeCompare(a.time));
+  }
+
+  get size(): number { return this.map.size; }
+}
+
+// ─── Needed ───────────────────────────────────────────────────────────────────────────────────────────────────────
+/** What the log has worked: calls, call|band and entities. Rebuilt only when the qsos table changes. */
+export class Worked {
+  calls = new Set<string>();
+  callBand = new Set<string>();
+  entities = new Set<string>();
+  private sig = '';
+  private checked = 0;
+
+  refresh(log: Log, force = false): void {
+    if (!force && Date.now() - this.checked < 30_000) return;
+    this.checked = Date.now();
+    const s = log.db.prepare('SELECT COUNT(*) AS n, MAX(updated_at) AS u FROM qsos').get() as { n: number; u: string | null };
+    const sig = `${s.n}|${s.u}`;
+    if (sig === this.sig) return;
+    this.sig = sig;
+    this.calls.clear(); this.callBand.clear(); this.entities.clear();
+    for (const r of log.db.prepare('SELECT DISTINCT call, band FROM qsos').all() as { call: string; band: string }[]) {
+      const base = splitCall(r.call).base;
+      this.calls.add(base);
+      this.callBand.add(`${base}|${r.band.toUpperCase()}`);
+      const e = callRegion(r.call)?.entity;
+      if (e) this.entities.add(e);
+    }
+  }
+
+  needed(s: Spot): Needed {
+    const base = splitCall(s.call).base;
+    if (s.entity && !this.entities.has(s.entity)) return 'entity';
+    if (!this.calls.has(base)) return 'call';
+    if (!this.callBand.has(`${base}|${s.band}`)) return 'band';
+    return null;
+  }
+}
+
+// ─── Feeds ────────────────────────────────────────────────────────────────────────────────────────────────────────
+interface SourceStatus { enabled: boolean; connected: boolean; target?: string; lastSpot: string | null; lastError: string | null; since: string | null }
+const status: Record<SpotSource, SourceStatus> = {
+  cluster: { enabled: false, connected: false, lastSpot: null, lastError: null, since: null },
+  rbn: { enabled: false, connected: false, lastSpot: null, lastError: null, since: null },
+  pota: { enabled: false, connected: false, lastSpot: null, lastError: null, since: null },
+};
+
+const buffer = new SpotBuffer(500);
+const worked = new Worked();
+/** RBN spots of our own call: who hears us (any distance), last 30 minutes. */
+const heardMe: Spot[] = [];
+
+/** A telnet line feed that logs in with a callsign and reconnects with backoff. */
+function telnetFeed(name: SpotSource, host: string, port: number, call: string, onLine: (line: string) => void): () => void {
+  const st = status[name];
+  st.enabled = true; st.target = `${host}:${port}`;
+  let sock: Socket | undefined, retry: NodeJS.Timeout | undefined, idle: NodeJS.Timeout | undefined;
+  let delay = 5_000, stopped = false;
+
+  const connect = () => {
+    if (stopped) return;
+    let partial = '', loggedIn = false, openedAt = 0;
+    const s = sock = new Socket();
+    s.setEncoding('latin1');
+    const login = () => { if (!loggedIn) { loggedIn = true; s.write(`${call}\r\n`); } };
+    const bump = () => { clearTimeout(idle); idle = setTimeout(() => s.destroy(new Error('no data for 10 minutes')), 10 * 60_000); };
+    s.connect(port, host, () => {
+      openedAt = Date.now(); st.connected = true; st.since = new Date().toISOString(); st.lastError = null;
+      setTimeout(login, 5_000); // some nodes print no prompt
+      bump();
+    });
+    s.on('data', (chunk: string) => {
+      bump();
+      const text = partial + chunk.replace(/\xff[\xfb-\xfe][\s\S]|\xff[\s\S]/g, '');
+      const lines = text.split(/\r?\n/);
+      partial = lines.pop() ?? '';
+      if (!loggedIn && /(call|login)\s*:?\s*$/i.test(text.trimEnd())) login();
+      for (const l of lines) onLine(l.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ''));
+      if (partial.length > 4096) partial = '';
+    });
+    s.on('error', (e) => { st.lastError = e.message; });
+    s.on('close', () => {
+      st.connected = false; clearTimeout(idle);
+      if (stopped) return;
+      // A connection that lasted a while was fine: start the backoff over. Otherwise double it, up to 10 minutes.
+      delay = openedAt && Date.now() - openedAt > 5 * 60_000 ? 5_000 : Math.min(delay * 2, 10 * 60_000);
+      retry = setTimeout(connect, delay);
+    });
+  };
+  connect();
+  return () => { stopped = true; clearTimeout(retry); clearTimeout(idle); sock?.destroy(); st.connected = false; };
+}
+
+function hostPort(v: string, fallbackPort: number): [string, number] {
+  const i = v.lastIndexOf(':');
+  return i > 0 ? [v.slice(0, i), Number(v.slice(i + 1)) || fallbackPort] : [v, fallbackPort];
+}
+
+function liveStation(stations: Station[]): Station | undefined {
+  const today = new Date().toISOString().slice(0, 10);
+  return stations.find((s) => !s.archive && (!s.from || s.from <= today) && (!s.to || s.to >= today)) ?? stations.find((s) => !s.archive);
+}
+
+function addSpot(s: Spot): void {
+  buffer.add(s);
+  status[s.source].lastSpot = new Date().toISOString();
+}
+
+/** Keep an RBN spot only if the skimmer is within 2000 km of the station; our own call is kept for "who hears me". */
+export function rbnFilter(spot: Spot, home: { lat: number; lon: number } | null, myBase: string): 'near' | 'me' | null {
+  if (splitCall(spot.call).base === myBase) return 'me';
+  const sk = callRegion(spot.spotter);
+  if (!home || !sk) return null;
+  return pathTo(home, sk).km <= 2000 ? 'near' : null;
+}
+
+function startFeeds(cfg: Config, log: Log): () => void {
+  const station = liveStation(cfg.stations);
+  const stops: (() => void)[] = [];
+  worked.refresh(log, true);
+  if (!station) {
+    status.cluster.lastError = status.rbn.lastError = 'no live station in stations.yaml';
+  }
+  const call = station?.callsign ?? '';
+  const home = station ? gridToLatLon(station.grid) : null;
+  const myBase = splitCall(call).base;
+
+  const cl = process.env.W1GIV_DXCLUSTER ?? 'dxc.ve7cc.net:23';
+  if (call && cl && cl !== 'off' && cl !== '0') {
+    const [h, p] = hostPort(cl, 23);
+    stops.push(telnetFeed('cluster', h, p, call, (line) => { const s = parseDxLine(line, 'cluster'); if (s) addSpot(s); }));
+  }
+
+  if (call && process.env.W1GIV_RBN === '1') {
+    stops.push(telnetFeed('rbn', 'telnet.reversebeacon.net', 7000, call, (line) => {
+      const s = parseDxLine(line, 'rbn');
+      if (!s) return;
+      const keep = rbnFilter(s, home, myBase);
+      if (keep === 'near') addSpot(s);
+      else if (keep === 'me') { heardMe.push(s); status.rbn.lastSpot = new Date().toISOString(); }
+    }));
+  }
+
+  if (process.env.W1GIV_POTA !== '0') {
+    status.pota.enabled = true; status.pota.target = 'api.pota.app';
+    const poll = async () => {
+      try {
+        const res = await fetch('https://api.pota.app/spot/activator', { headers: { 'User-Agent': 'w1giv-station-manager' }, signal: AbortSignal.timeout(20_000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const list = parsePotaSpots(await res.json());
+        buffer.replace('pota', list);
+        status.pota.connected = true; status.pota.lastError = null;
+        if (list.length) status.pota.lastSpot = list.map((s) => s.time).sort().at(-1)!;
+      } catch (e) {
+        status.pota.connected = false; status.pota.lastError = (e as Error).message;
+      }
+    };
+    void poll();
+    const t = setInterval(poll, 90_000);
+    stops.push(() => clearInterval(t));
+  }
+
+  const pruner = setInterval(() => {
+    buffer.prune();
+    const cut = Date.now() - 30 * 60_000;
+    while (heardMe.length && Date.parse(heardMe[0].time) < cut) heardMe.shift();
+    if (heardMe.length > 5000) heardMe.splice(0, heardMe.length - 5000);
+  }, 60_000);
+  stops.push(() => clearInterval(pruner));
+  return () => stops.forEach((s) => s());
+}
+
+// ─── API ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+export interface SpotOut extends Spot { needed: Needed }
+
+export function querySpots(list: Spot[], w: Pick<Worked, 'needed'>, q: URLSearchParams): SpotOut[] {
+  const set = (k: string) => { const v = q.get(k); return v ? new Set(v.toUpperCase().split(',').map((x) => x.trim()).filter(Boolean)) : null; };
+  const bands = set('band'), modes = set('mode'), sources = set('source');
+  const onlyNeeded = q.get('needed') === 'true';
+  const limit = Math.min(Math.max(Number(q.get('limit')) || 200, 1), 500);
+  const out: SpotOut[] = [];
+  for (const s of list) {
+    if (bands && !bands.has(s.band)) continue;
+    if (modes && !modes.has(s.mode)) continue;
+    if (sources && !sources.has(s.source.toUpperCase())) continue;
+    const needed = w.needed(s);
+    if (onlyNeeded && !needed) continue;
+    out.push({ ...s, needed });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/** Put spots straight into the buffer (the screenshot script's invented demo feed; never called by the server). */
+export function seedSpots(list: { call: string; freq: number; mode: string; source: SpotSource; time: string }[]): void {
+  for (const x of list) {
+    buffer.add({ ...x, band: bandFromFreq(String(x.freq / 1000)) ?? '', spotter: 'N0CALL', comment: '', count: 1, entity: callRegion(x.call)?.entity });
+  }
+  for (const src of new Set(list.map((x) => x.source))) {
+    const last = list.filter((x) => x.source === src).map((x) => x.time).sort().at(-1) ?? null;
+    status[src] = { ...status[src], enabled: true, connected: true, lastSpot: last, since: last };
+  }
+}
+
+export const spots: Feature = {
+  name: 'spots',
+  routes: [
+    {
+      method: 'GET', path: '/api/spots',
+      handle: ({ log, url }) => {
+        buffer.prune();
+        worked.refresh(log);
+        return querySpots(buffer.list(), worked, url.searchParams);
+      },
+    },
+    {
+      method: 'GET', path: '/api/spots/status',
+      handle: () => {
+        const last = Object.values(status).map((s) => s.lastSpot).filter((x): x is string => !!x).sort().at(-1) ?? null;
+        return { sources: status, spots: buffer.size, lastSpot: last };
+      },
+    },
+    {
+      method: 'GET', path: '/api/spots/bands',
+      handle: ({ url }) => {
+        buffer.prune();
+        const sources = url.searchParams.get('source')?.split(',').filter(Boolean);
+        const counts: Record<string, number> = {};
+        for (const s of buffer.list()) if (!sources || sources.includes(s.source)) counts[s.band] = (counts[s.band] ?? 0) + 1;
+        return counts;
+      },
+    },
+    {
+      method: 'GET', path: '/api/spots/heard',
+      handle: ({ cfg }) => {
+        const home = (() => { const st = liveStation(cfg.stations); return st ? gridToLatLon(st.grid) : null; })();
+        const cut = Date.now() - 30 * 60_000;
+        const by = new Map<string, { band: string; reporters: Set<string>; farthestKm: number | null; bestSnr: number | null }>();
+        for (const s of heardMe) {
+          if (Date.parse(s.time) < cut) continue;
+          const b = by.get(s.band) ?? { band: s.band, reporters: new Set<string>(), farthestKm: null, bestSnr: null };
+          b.reporters.add(s.spotter);
+          const sk = callRegion(s.spotter);
+          if (home && sk) b.farthestKm = Math.max(b.farthestKm ?? 0, Math.round(pathTo(home, sk).km));
+          if (s.snr !== undefined) b.bestSnr = Math.max(b.bestSnr ?? -99, s.snr);
+          by.set(s.band, b);
+        }
+        const bands = [...by.values()].map((b) => ({ band: b.band, reporters: b.reporters.size, farthestKm: b.farthestKm, bestSnr: b.bestSnr }))
+          .sort((a, b) => BAND_ORDER.indexOf(a.band) - BAND_ORDER.indexOf(b.band));
+        return { enabled: status.rbn.enabled, connected: status.rbn.connected, minutes: 30, bands };
+      },
+    },
+  ],
+  start: (cfg, log) => startFeeds(cfg, log),
+};

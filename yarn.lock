@@ -498,6 +498,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"satellite.js@npm:^7.2.0":
+  version: 7.2.0
+  resolution: "satellite.js@npm:7.2.0"
+  checksum: 10c0/959e79c3525e8e2ce1c7a940973de8944a9cb6172caa61d97f291de99be1b0771536fa449a35f0bca64d9ca6e57641c1824b7991a8f01de9033c727525f750df
+  languageName: node
+  linkType: hard
+
 "scheduler@npm:^0.28.0":
   version: 0.28.0
   resolution: "scheduler@npm:0.28.0"
@@ -598,6 +605,7 @@ __metadata:
     playwright: "npm:^1.65.2"
     react: "npm:^19"
     react-dom: "npm:^19"
+    satellite.js: "npm:^7.2.0"
     tsx: "npm:^4.20.0"
     typescript: "npm:^5.9.0"
     yaml: "npm:^2.8.0"

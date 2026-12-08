@@ -1,0 +1,60 @@
+// Client for src/features/sats.ts: amateur satellite passes (CelesTrak elements, SGP4), transmitters (SatNOGS DB)
+// and Doppler from the range rate.
+import { ApiError, useLoad } from '../api';
+
+export type SatKind = 'FM' | 'Linear' | 'Other';
+export interface TrackPoint { t: string; az: number; el: number; /** Range rate, km/s (positive = moving away). */ rr: number }
+export interface SatPass {
+  id: string; norad: number; sat: string; name: string; kind: SatKind; mode: string;
+  aos: string; los: string; tca: string; maxEl: number; aosAz: number; losAz: number; maxAz: number;
+  durationS: number; track: TrackPoint[];
+}
+export interface LinkInfo { hz: number; lowHz?: number; highHz?: number; mode: string | null }
+export interface SatInfo {
+  norad: number; sat: string; name: string; epoch: string; kind: SatKind; mode: string; transmitters: number;
+  primary?: { description: string; uplink?: LinkInfo; downlink?: LinkInfo; invert: boolean };
+}
+interface Meta { tleUpdated: string | null; txUpdated: string | null; error: string | null; grid: string | null }
+export interface PassesReply extends Meta { now: string; passes: SatPass[] }
+export interface SatsReply extends Meta { sats: SatInfo[] }
+
+async function get<T>(path: string): Promise<T> {
+  const res = await fetch(path);
+  const body = await res.json().catch(() => undefined);
+  if (!res.ok) throw new ApiError(res.status, (body as { error?: string } | undefined)?.error ?? `HTTP ${res.status}`, body);
+  return body as T;
+}
+
+export const satsApi = {
+  list: () => get<SatsReply>('/api/sats'),
+  passes: (hours = 24, minEl = 0) => get<PassesReply>(`/api/sats/passes?hours=${hours}&minEl=${minEl}`),
+};
+
+/** The next pass (in progress or upcoming) at or above `minEl` degrees, optionally of one kind ('FM', 'Linear').
+ *  Undefined when there is none in the next 24 hours or no elements yet. For Operate's "Up next". */
+export async function nextPass(opts: { minEl?: number; kinds?: SatKind[] } = {}): Promise<SatPass | undefined> {
+  const r = await satsApi.passes(24, opts.minEl ?? 15);
+  const now = Date.now();
+  return r.passes.find((p) => Date.parse(p.los) > now && (!opts.kinds || opts.kinds.includes(p.kind)));
+}
+
+/** Hook form of nextPass: `{ data, error, loading, reload }`. */
+export const useNextPass = (opts: { minEl?: number; kinds?: SatKind[] } = {}) =>
+  useLoad(() => nextPass(opts), [opts.minEl, opts.kinds?.join()]);
+
+/** Speed of light, km/s. */
+const C = 299_792.458;
+/** Doppler-corrected frequency: what you hear for a downlink, what to transmit so the satellite hears the nominal uplink. */
+export const doppler = (hz: number, rangeRate: number, dir: 'up' | 'down') => (dir === 'down' ? hz * (1 - rangeRate / C) : hz / (1 - rangeRate / C));
+
+/** Range rate (km/s) at time t, interpolated along the pass track; clamped to the ends outside the pass. */
+export function rangeRateAt(p: SatPass, t: number): { rr: number; rate: number } {
+  const tr = p.track;
+  const ts = tr.map((x) => Date.parse(x.t));
+  let i = ts.findIndex((x) => x > t);
+  if (i <= 0) i = i === 0 ? 1 : tr.length - 1;
+  const a = tr[i - 1]!, b = tr[i]!, ta = ts[i - 1]!, tb = ts[i]!;
+  const f = Math.min(1, Math.max(0, (t - ta) / (tb - ta || 1)));
+  // rate: change in range rate per second, km/s², used for how fast the Doppler moves.
+  return { rr: a.rr + (b.rr - a.rr) * f, rate: (b.rr - a.rr) / ((tb - ta) / 1000 || 1) };
+}

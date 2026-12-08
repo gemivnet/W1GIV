@@ -1,0 +1,138 @@
+// Spots and solar: feed parsers on invented fixture text (no network), the buffer, "needed" marking.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { parseSolarXml } from '../src/features/solar.ts';
+import {
+  parseDxLine, parsePotaSpots, guessMode, callRegion, splitCall, SpotBuffer, Worked, querySpots, rbnFilter, type Spot,
+} from '../src/features/spots.ts';
+import { Log } from '../src/db.ts';
+import { importAdifText } from '../src/importer.ts';
+import { writeAdif } from '../src/adif.ts';
+import { parseStations } from '../src/config.ts';
+
+const fx = (f: string) => readFileSync(new URL(`./fixtures/${f}`, import.meta.url), 'utf8');
+const NOW = new Date('2025-03-03T15:10:00Z');
+
+test('solar: N0NBH XML', () => {
+  const s = parseSolarXml(fx('solar.xml'));
+  assert.equal(s.sfi, 148);
+  assert.equal(s.a, 6);
+  assert.equal(s.k, 2);
+  assert.equal(s.xray, 'B7.1');
+  assert.equal(s.sunspots, 112);
+  assert.equal(s.bz, -1.5);
+  assert.equal(s.updated, '2025-03-03T15:00:00.000Z');
+  assert.equal(s.muf, 'NoRpt');
+  assert.deepEqual(s.bands[0], { band: '80m-40m', day: 'Fair', night: 'Good' });
+  assert.deepEqual(s.bands[3], { band: '12m-10m', day: 'Fair', night: 'Poor' });
+  assert.equal(s.vhf.length, 3);
+  assert.deepEqual(s.vhf[2], { name: 'E-Skip', location: 'north_america', value: '50MHz ES' });
+  assert.throws(() => parseSolarXml('<html>error</html>'));
+});
+
+test('spots: DX cluster lines', () => {
+  const s = parseDxLine('DX de K1ABC:     14025.0  3B8FA        CW 599 up 1                 1503Z', 'cluster', NOW)!;
+  assert.equal(s.call, '3B8FA');
+  assert.equal(s.freq, 14025);
+  assert.equal(s.band, '20M');
+  assert.equal(s.mode, 'CW');
+  assert.equal(s.spotter, 'K1ABC');
+  assert.equal(s.entity, 'Mauritius');
+  assert.equal(s.time, '2025-03-03T15:03:00.000Z');
+  const ft8 = parseDxLine('DX de N0CALL-2:  21074.5  VK6ABC       -12 dB                     1459Z EN52', 'cluster', NOW)!;
+  assert.equal(ft8.mode, 'FT8');
+  assert.equal(ft8.entity, 'Australia');
+  // A spot from just before midnight read just after it belongs to yesterday.
+  const late = parseDxLine('DX de K1ABC:     7165.0  TI2XX        SSB                        2359Z', 'cluster', new Date('2025-03-04T00:02:00Z'))!;
+  assert.equal(late.time, '2025-03-03T23:59:00.000Z');
+  assert.equal(late.mode, 'SSB');
+  assert.equal(parseDxLine('WWV de VE7CC <15>: SFI=148, A=6, K=2', 'cluster', NOW), null);
+  assert.equal(parseDxLine('DX de K1ABC:   12345.0  K2ABC  out of band  1500Z', 'cluster', NOW), null);
+});
+
+test('spots: RBN lines and the 2000 km filter', () => {
+  const s = parseDxLine('DX de W9XX-#:    14025.1  3B8FA          CW    24 dB  25 WPM  CQ      1503Z', 'rbn', NOW)!;
+  assert.equal(s.snr, 24);
+  assert.equal(s.wpm, 25);
+  assert.equal(s.spotter, 'W9XX-#');
+  const home = { lat: 42, lon: -88 }; // EN52-ish
+  assert.equal(rbnFilter(s, home, 'N0CALL'), 'near');
+  assert.equal(rbnFilter({ ...s, spotter: 'DL1AA-#' }, home, 'N0CALL'), null);
+  assert.equal(rbnFilter({ ...s, spotter: 'W6XX-#' }, home, 'N0CALL'), null); // California is too far
+  assert.equal(rbnFilter({ ...s, call: 'N0CALL', spotter: 'DL1AA-#' }, home, 'N0CALL'), 'me');
+});
+
+test('spots: POTA activators', () => {
+  const list = parsePotaSpots(JSON.parse(fx('pota-spots.json')));
+  assert.equal(list.length, 2);
+  assert.equal(list[0].call, 'K1ABC');
+  assert.equal(list[0].park, 'US-0001');
+  assert.equal(list[0].parkName, 'Example State Park');
+  assert.equal(list[0].time, '2025-03-03T15:01:09.000Z');
+  assert.equal(list[0].band, '20M');
+  assert.equal(list[1].mode, 'CW'); // empty mode: guessed from the comment
+  assert.equal(list[1].entity, 'Germany');
+  assert.deepEqual(parsePotaSpots({ error: 'x' }), []);
+});
+
+test('spots: calls, regions, modes', () => {
+  assert.deepEqual(splitCall('W1AW/P'), { base: 'W1AW', where: 'W1AW' });
+  assert.deepEqual(splitCall('VP2E/K1ABC'), { base: 'K1ABC', where: 'VP2E' });
+  assert.deepEqual(splitCall('DL/K1ABC'), { base: 'K1ABC', where: 'DL' });
+  assert.equal(callRegion('KH6ABC')?.entity, 'Hawaii');
+  assert.equal(callRegion('AH6AB')?.entity, 'Hawaii');
+  assert.equal(callRegion('K9ABC')?.entity, 'United States');
+  assert.deepEqual([callRegion('W9ABC')?.lat, callRegion('W9ABC')?.lon], [41.5, -88]);
+  assert.equal(callRegion('UA9ABC')?.entity, 'Asiatic Russia');
+  assert.equal(callRegion('UA3ABC')?.entity, 'European Russia');
+  assert.equal(callRegion('GM4ABC')?.entity, 'Scotland');
+  assert.equal(callRegion('PJ4ABC')?.entity, 'Bonaire');
+  assert.equal(callRegion('VE3ABC')?.entity, 'Canada');
+  assert.equal(callRegion('JA1ABC')?.entity, 'Japan');
+  assert.equal(callRegion('QQ1ABC'), null);
+  assert.equal(guessMode(14074.5), 'FT8');
+  assert.equal(guessMode(7010), 'CW');
+  assert.equal(guessMode(14250), 'SSB');
+  assert.equal(guessMode(14095), '');
+  assert.equal(guessMode(14250, 'RTTY contest'), 'RTTY');
+});
+
+const spot = (call: string, band: string, source: Spot['source'] = 'cluster', time = '2025-03-03T15:00:00.000Z'): Spot =>
+  ({ source, call, freq: 14025, band, mode: 'CW', spotter: 'K1ABC', time, comment: '', entity: callRegion(call)?.entity, count: 1 });
+
+test('spots: buffer dedupes, caps and prunes', () => {
+  const b = new SpotBuffer(3);
+  b.add(spot('K2AA', '20M'));
+  b.add(spot('K2AA', '20M', 'cluster', '2025-03-03T15:02:00.000Z'));
+  assert.equal(b.size, 1);
+  assert.equal(b.list()[0].count, 2);
+  b.add(spot('K2AA', '20M', 'pota')); // another source is its own entry
+  b.add(spot('K2AA', '40M'));
+  b.add(spot('K3AA', '40M'));
+  assert.equal(b.size, 3); // the oldest fell out
+  b.replace('pota', []);
+  assert.equal(b.list().some((s) => s.source === 'pota'), false);
+  b.prune(Date.parse('2025-03-03T17:00:00Z'));
+  assert.equal(b.size, 0);
+});
+
+test('spots: needed against the log', () => {
+  const log = new Log(':memory:', parseStations(fx('stations.yaml')));
+  importAdifText(log, writeAdif([
+    { CALL: 'K2AA', QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20m', MODE: 'CW', MY_GRIDSQUARE: 'EN52wa' },
+    { CALL: 'DL1AA', QSO_DATE: '20250101', TIME_ON: '1300', BAND: '40m', MODE: 'SSB', MY_GRIDSQUARE: 'EN52wa' },
+  ]), 'test');
+  const w = new Worked();
+  w.refresh(log, true);
+  assert.equal(w.needed(spot('K2AA', '20M')), null);
+  assert.equal(w.needed(spot('K2AA/P', '20M')), null);
+  assert.equal(w.needed(spot('K2AA', '40M')), 'band');
+  assert.equal(w.needed(spot('K3ZZ', '20M')), 'call');
+  assert.equal(w.needed(spot('JA1ZZ', '20M')), 'entity');
+  const list = [spot('K2AA', '20M'), spot('K3ZZ', '40M'), spot('JA1ZZ', '20M', 'pota')];
+  assert.deepEqual(querySpots(list, w, new URLSearchParams('needed=true')).map((s) => s.call), ['K3ZZ', 'JA1ZZ']);
+  assert.deepEqual(querySpots(list, w, new URLSearchParams('band=20m&source=pota')).map((s) => s.call), ['JA1ZZ']);
+  assert.equal(querySpots(list, w, new URLSearchParams('limit=1')).length, 1);
+  log.close();
+});

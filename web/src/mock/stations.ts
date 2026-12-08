@@ -1,3 +1,5 @@
+// ═══ MOCK DATA ═══ Invented: not from the log, a feed or a radio. Every screen that renders it shows <Mock />.
+// Delete what a real API replaces; web/src/sources.ts lists what is real and what is mock, panel by panel.
 // Planned station profiles from the design canvas. None of these exist in stations.yaml yet.
 export interface PlannedProfile { n: string; call: string; grid: string; loc: string; zones: string; lotw: string; note: string }
 

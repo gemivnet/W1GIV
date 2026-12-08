@@ -6,6 +6,7 @@ import { loadConfig } from './config.js';
 import { Log } from './db.js';
 import { importAdifFile } from './importer.js';
 import { pull, upload } from './sync.js';
+import { applySchemas, startFeatures } from './features/index.js';
 import { createApp, schedule, runSync, statusReport, watchInbox, withLock } from './server.js';
 import { processInbox } from './inbox.js';
 import { writeAdif, type AdifRecord } from './adif.js';
@@ -13,7 +14,7 @@ import { createCertRequest, importCertificate, listCertificates, exportBackup, w
 import { renderStatus, renderQsos } from './render.js';
 
 const cfg = loadConfig();
-const open = () => new Log(cfg.dbPath, cfg.stations);
+const open = () => { const l = new Log(cfg.dbPath, cfg.stations); applySchemas(l); return l; };
 const program = new Command('w1giv').description('Ham station manager backend: local log, LoTW sync, API');
 
 program.command('serve').description('run the API and the nightly LoTW sync').action(() => {
@@ -21,6 +22,7 @@ program.command('serve').description('run the API and the nightly LoTW sync').ac
   writeStationData(cfg);
   const changed = log.reassign();
   if (changed) console.log(`stations.yaml applied: ${changed} QSOs changed station or upload state`);
+  startFeatures(cfg, log);
   createApp(cfg, log).listen(cfg.port, cfg.host, () => {
     console.log(`w1giv listening on ${cfg.host}:${cfg.port}, nightly sync at ${cfg.syncAt} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`);
   });

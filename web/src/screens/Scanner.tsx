@@ -1,7 +1,7 @@
-// Scanner: what the scan is hearing now, the hit log and the scan lists. Sample data until the SDR / rig backend exists.
+// Scanner: what the scan is hearing now, the hit log and the scan lists. mock data until the SDR / rig backend exists.
 import { useEffect, useMemo, useState } from 'react';
-import { Sample, Seg } from '../components/ui';
-import { CHANNELS, HITS, LISTS, SOURCES, SPEC_BARS, SPEC_START, SPEC_STEP, SPEC_TICKS, spectrum, type Hit, type ScanList } from '../sample/scanner';
+import { Mock, Seg } from '../components/ui';
+import { CHANNELS, HITS, LISTS, SOURCES, SPEC_BARS, SPEC_START, SPEC_STEP, SPEC_TICKS, spectrum, type Hit, type ScanList } from '../mock/scanner';
 
 type SortKey = 't' | 'ch' | 'f' | 'd' | 'src';
 const secs = (d: string) => d.split(':').reduce((a, x) => a * 60 + Number(x), 0);
@@ -79,7 +79,7 @@ export default function Scanner() {
         <Seg label="Source" value={src} options={SOURCES.map((s) => s.key)} onChange={setSrc} />
         <span style={{ fontSize: 13, color: 'var(--muted)' }}>{note}</span>
         <div style={{ flex: 1 }} />
-        <Sample what="Scanner" />
+        <Mock what="Scanner" />
         <button className="btn" onClick={() => setAdding(true)}>New scan list</button>
       </header>
 

@@ -1,4 +1,4 @@
-// Small shared pieces: segmented control, sample-data marker, loading and error states.
+// Small shared pieces: segmented control, mock-data marker, loading and error states.
 import type { ReactNode } from 'react';
 
 export function Seg<T extends string>({ value, options, onChange, label, large }: { value: T; options: readonly T[] | { value: T; label: string }[]; onChange: (v: T) => void; label: string; large?: boolean }) {
@@ -12,9 +12,13 @@ export function Seg<T extends string>({ value, options, onChange, label, large }
   );
 }
 
-/** Marks screens or panels that show invented data until the backend for them exists. */
-export function Sample({ what }: { what?: string }) {
-  return <span className="sample" title={what ? `${what} is not connected yet: this is example data` : 'Not connected yet: this is example data'}>Sample data</span>;
+/**
+ * MOCK MARKER. Every screen or panel that renders data from web/src/mock/ must show this chip in its header, so
+ * nobody mistakes invented data for the real log. When the panel switches to a real API, remove the chip and the
+ * mock import together (and update web/src/sources.ts).
+ */
+export function Mock({ what }: { what?: string }) {
+  return <span className="mock" title={what ? `${what} is not connected yet: this is mock data` : 'Not connected yet: this is mock data'}>Mock data</span>;
 }
 
 export function Loading({ what = 'Loading' }: { what?: string }) {

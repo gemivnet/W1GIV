@@ -14,6 +14,8 @@
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { awards, contests, serveStatic } from './extras.js';
+import { FEATURES } from './features/index.js';
+import { Reply, type Ctx } from './features/types.js';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Config } from './config.js';
 import { Log, type QsoFilter, type QsoRow } from './db.js';
@@ -207,6 +209,22 @@ export function createApp(cfg: Config, log: Log) {
         if (running) return send(res, 409, { error: 'a sync is already running' });
         const r = await runSync(cfg, log, { upload: url.searchParams.get('upload') !== 'false' });
         return send(res, 200, r);
+      }
+      for (const f of FEATURES) for (const r of f.routes ?? []) {
+        if (r.method !== req.method) continue;
+        const m = typeof r.path === 'string' ? (r.path === p ? { groups: {} } : null) : p.match(r.path);
+        if (!m) continue;
+        const ctx: Ctx = {
+          cfg, log, req, res, url, params: { ...(m.groups ?? {}) },
+          body: async () => {
+            const text = await readBody(req);
+            return (req.headers['content-type'] ?? '').includes('json') ? JSON.parse(text || 'null') : text;
+          },
+        };
+        const out = await r.handle(ctx);
+        if (res.headersSent || res.writableEnded) return;
+        if (out instanceof Reply) return send(res, out.status, out.body, out.type);
+        return send(res, 200, out ?? { ok: true });
       }
       if (req.method === 'GET' && !p.startsWith('/api/') && serveStatic(WEB_ROOT, p, res)) return;
       return send(res, 404, { error: 'not found' });

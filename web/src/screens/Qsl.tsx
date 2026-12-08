@@ -1,11 +1,11 @@
-// QSL Cards: LoTW confirmations are live (/api/qsos?confirmed=true&sort=qsl). Paper, bureau and scans are sample.
+// QSL Cards: LoTW confirmations are live (/api/qsos?confirmed=true&sort=qsl). Paper, bureau and scans are mock.
 import { useState } from 'react';
 import { api, useLoad } from '../api';
 import { useApp } from '../app';
 import { useRouter, Link } from '../router';
-import { Failed, Loading, Sample, Seg } from '../components/ui';
+import { Failed, Loading, Mock, Seg } from '../components/ui';
 import { band, date, mode, n } from '../format';
-import { AWAITING, PAPER_STATS, RECEIVED, SCANS, TO_SEND, type CardRow } from '../sample/qsl';
+import { AWAITING, PAPER_STATS, RECEIVED, SCANS, TO_SEND, type CardRow } from '../mock/qsl';
 
 const PAGE = 50;
 const adifDate = (d?: string) => (d && /^\d{8}$/.test(d) ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}` : d ?? '');
@@ -58,7 +58,7 @@ export default function Qsl() {
         </div>
         {PAPER_STATS.map((s) => (
           <div key={s.lbl} className="card" style={{ padding: '12px 14px', minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span className="lbl" style={{ whiteSpace: 'nowrap' }}>{s.lbl}</span><div style={{ flex: 1 }} /><Sample what="Paper card tracking" /></div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span className="lbl" style={{ whiteSpace: 'nowrap' }}>{s.lbl}</span><div style={{ flex: 1 }} /><Mock what="Paper card tracking" /></div>
             <div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{s.val}</div>
             <div style={{ fontSize: 12, color: 'var(--muted)' }}>{s.sub}</div>
           </div>
@@ -105,7 +105,7 @@ export default function Qsl() {
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 4 }}>
         <h2 style={{ fontSize: 18 }}>Paper and bureau cards</h2>
-        <Sample what="Paper card tracking" />
+        <Mock what="Paper card tracking" />
         <Seg label="Queue" value={tab} options={TABS} onChange={setTab} />
         <div style={{ flex: 1 }} />
         <button className="btn">Scan received cards</button>

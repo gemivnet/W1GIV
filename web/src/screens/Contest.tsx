@@ -1,11 +1,11 @@
-// Contest: the calendar is live (/api/contests, WA7BNM feed). Contest logging below is sample UI until it has a backend.
+// Contest: the calendar is live (/api/contests, WA7BNM feed). Contest logging below is mock UI until it has a backend.
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, useLoad, type Contest as ContestItem } from '../api';
 import { liveStation, useApp } from '../app';
 import { Icon } from '../components/Icon';
-import { Failed, Loading, Sample } from '../components/ui';
+import { Failed, Loading, Mock } from '../components/ui';
 import { n } from '../format';
-import { BANDMAP, EARLIER, KEYS, NEEDED, RATE, SAMPLE_CONTEST, SAMPLE_LOG, SAMPLE_STATS, type ContestQso } from '../sample/contest';
+import { BANDMAP, EARLIER, KEYS, NEEDED, RATE, MOCK_CONTEST, MOCK_LOG, MOCK_STATS, type ContestQso } from '../mock/contest';
 
 const localFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const localTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -86,7 +86,7 @@ function Calendar() {
 export default function Contest() {
   const { stations } = useApp();
   const sent = `599 ${liveStation(stations)?.state ?? ''}`.trim();
-  const [log, setLog] = useState<ContestQso[]>(SAMPLE_LOG);
+  const [log, setLog] = useState<ContestQso[]>(MOCK_LOG);
   const [call, setCall] = useState('K5ZD');
   const [rst, setRst] = useState('599');
   const [exch, setExch] = useState('MA');
@@ -94,7 +94,7 @@ export default function Contest() {
   const C = call.trim().toUpperCase();
   const dupeIn = log.find((q) => q.call === C);
   const dupe = C ? (dupeIn ? `${dupeIn.f} ${dupeIn.mode} at ${dupeIn.t} UTC` : EARLIER[C]) : undefined;
-  const stats = { ...SAMPLE_STATS, qsos: SAMPLE_STATS.qsos + log.length - SAMPLE_LOG.length, score: SAMPLE_STATS.score + (log.length - SAMPLE_LOG.length) * 4 * SAMPLE_STATS.mults };
+  const stats = { ...MOCK_STATS, qsos: MOCK_STATS.qsos + log.length - MOCK_LOG.length, score: MOCK_STATS.score + (log.length - MOCK_LOG.length) * 4 * MOCK_STATS.mults };
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -102,7 +102,7 @@ export default function Contest() {
     const d = new Date();
     const t = `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
     setLog((l) => [{ n: (l[0]?.n ?? 0) + 1, t, call: C, f: '28.025.4', mode: 'CW', rx: `${rst} ${exch.toUpperCase()}`.trim(), mult: '', pts: dupe ? 0 : 4 }, ...l]);
-    setMsg(`${C} logged${dupe ? ' as a dupe, 0 points' : ''}. Sample log only, nothing was saved.`);
+    setMsg(`${C} logged${dupe ? ' as a dupe, 0 points' : ''}. Mock log only, nothing was saved.`);
     setCall(''); setExch('');
   }
 
@@ -118,14 +118,14 @@ export default function Contest() {
       <Calendar />
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 4 }}>
-        <button className="btn" type="button" aria-label={`Contest: ${SAMPLE_CONTEST.name}, ${SAMPLE_CONTEST.category}`}>
-          <span style={{ fontWeight: 600 }}>{SAMPLE_CONTEST.name}</span><span style={{ color: 'var(--muted)' }}>{SAMPLE_CONTEST.category}</span>
+        <button className="btn" type="button" aria-label={`Contest: ${MOCK_CONTEST.name}, ${MOCK_CONTEST.category}`}>
+          <span style={{ fontWeight: 600 }}>{MOCK_CONTEST.name}</span><span style={{ color: 'var(--muted)' }}>{MOCK_CONTEST.category}</span>
           <Icon name="chevron" size={12} color="var(--muted)" width={2.4} />
         </button>
-        <span className="chip ok">Running · {SAMPLE_CONTEST.left}</span>
-        <Sample what="Contest logging" />
+        <span className="chip ok">Running · {MOCK_CONTEST.left}</span>
+        <Mock what="Contest logging" />
         <div style={{ flex: 1 }} />
-        <span className="chip m">{SAMPLE_CONTEST.rig}</span>
+        <span className="chip m">{MOCK_CONTEST.rig}</span>
         <button className="btn" type="button">Export Cabrillo</button>
       </div>
 
@@ -164,7 +164,7 @@ export default function Contest() {
           </form>
 
           <section className="card" aria-label="Contest log" style={{ overflow: 'hidden' }}>
-            <div style={{ display: 'flex', alignItems: 'center', padding: '12px 14px 6px', gap: 8, flexWrap: 'wrap' }}><h2>Log</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>Also written to the main logbook, tagged {SAMPLE_CONTEST.tag}</span></div>
+            <div style={{ display: 'flex', alignItems: 'center', padding: '12px 14px 6px', gap: 8, flexWrap: 'wrap' }}><h2>Log</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>Also written to the main logbook, tagged {MOCK_CONTEST.tag}</span></div>
             <div style={{ overflowX: 'auto' }}><table className="ct-t">
               <thead><tr><th>#</th><th>UTC</th><th>Call</th><th>Freq</th><th>Mode</th><th>Sent</th><th>Rcvd</th><th>Mult</th><th>Pts</th></tr></thead>
               <tbody>
