@@ -131,6 +131,9 @@ export function parseReply(lines: string[]): Reply {
   return { lines: body, values };
 }
 
+/** The first value of a reply, without its key ("Frequency: 146520000" and a bare "146520000" both give the number). */
+export const first = (r: Reply): string => (r.lines[0] ?? '').replace(/^[A-Za-z][\w ]*?:\s*/, '').trim();
+
 const HAMLIB_ERR: Record<number, string> = {
   [-1]: 'invalid parameter', [-2]: 'invalid configuration', [-4]: 'not implemented', [-5]: 'communication timed out',
   [-6]: 'IO error', [-8]: 'protocol error', [-9]: 'command rejected by the rig', [-11]: 'not available',

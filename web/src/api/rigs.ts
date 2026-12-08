@@ -168,3 +168,17 @@ export function spotTune(khz: number, mode: string): { freq: number; mode?: stri
   const m = fam === 'CW' ? 'CW' : fam === 'SSB' ? sideband : fam === 'DATA' ? 'PKTUSB' : fam || undefined;
   return { freq: Math.round(khz * 1000), mode: m };
 }
+
+// ── Reading and writing a radio's memories over rigctld (a job on the server, polled) ──
+export interface ChannelResult { channel: number; name?: string; freq?: number; ok: boolean; verified?: boolean; warnings: string[]; error?: string }
+export interface ReadChannel { channel: number; freq: number; mode: string; offset: number; toneMode: '' | 'Tone' | 'TSQL'; tone: number | null }
+export interface RadioJob {
+  rig: number; kind: 'write' | 'read'; status: 'running' | 'done' | 'error'; error?: string;
+  total: number; done: number; results: ChannelResult[]; read: ReadChannel[]; startedAt: string; endedAt: string | null;
+}
+export const radioApi = {
+  job: (rig: number) => req<{ job: RadioJob | null }>(`/api/rigs/${rig}/radio`),
+  write: (rig: number) => req<RadioJob>(`/api/rigs/${rig}/radio/write`, { method: 'POST', json: {} }),
+  read: (rig: number) => req<RadioJob>(`/api/rigs/${rig}/radio/read`, { method: 'POST', json: {} }),
+  importRead: (rig: number) => req<{ added: number; skipped: number }>(`/api/rigs/${rig}/radio/import`, { method: 'POST', json: {} }),
+};

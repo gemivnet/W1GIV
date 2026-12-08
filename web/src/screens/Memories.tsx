@@ -1,9 +1,9 @@
 // Memories: one channel library (database), planned per radio, CHIRP CSV in and out through the backend.
-// Writing channels straight into a radio needs rigctld memory support: that action is still mock.
-import { useRef, useState, type DragEvent, type FormEvent } from 'react';
+// Write to radio / Read from radio run as a job on the server over rigctld (radio-memories.ts).
+import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { useLoad } from '../api';
-import { PageHeader, Mock, Seg, Loading, Failed } from '../components/ui';
-import { rigsApi, fmtMhz, fmtOffset, type Memory, type Rig } from '../api/rigs';
+import { PageHeader, Seg, Loading, Failed } from '../components/ui';
+import { radioApi, rigsApi, fmtMhz, fmtOffset, type Memory, type RadioJob, type Rig } from '../api/rigs';
 
 const GROUPS = ['Repeaters', 'Airports', 'Nets', 'Simplex', 'Satellites', 'Weather', 'Broadcast'];
 const MODES = ['FM', 'AM', 'USB', 'LSB', 'CW', 'DV'];
@@ -15,6 +15,54 @@ const fromDraft = (d: Draft) => ({
   offset: Math.round(Number(d.off.replace('−', '-') || 0) * 1e6), tone: d.tone ? Number(d.tone) : null, group: d.group,
 });
 const radioLabel = (r: Rig) => r.model || r.name;
+
+/** Write the plan into the radio or read its memories, over rigctld. Disabled with the reason when the radio has no link. */
+function RadioLink({ r, planned, onImported }: { r: Rig; planned: number; onImported: (msg: string) => void }) {
+  const [job, setJob] = useState<RadioJob | null>(null);
+  const [err, setErr] = useState('');
+  const running = job?.status === 'running';
+  useEffect(() => { setJob(null); setErr(''); void radioApi.job(r.id).then((x) => setJob(x.job), () => {}); }, [r.id]);
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => void radioApi.job(r.id).then((x) => setJob(x.job), () => {}), 500);
+    return () => clearInterval(t);
+  }, [running, r.id]);
+  const why = r.control !== 'rigctld' ? 'This radio is not computer controlled (set Control on the Rigs page).' : !r.rigctld ? 'Set the rigctld address for this radio on the Rigs page first.' : '';
+  const go = (f: (id: number) => Promise<RadioJob>) => { setErr(''); f(r.id).then(setJob, (e: Error) => setErr(e.message)); };
+  const failed = job?.kind === 'write' ? job.results.filter((x) => !x.ok) : [];
+  const warned = job?.kind === 'write' ? job.results.filter((x) => x.ok && x.warnings.length) : [];
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button className="btn" style={{ flex: 1, justifyContent: 'center' }} disabled={!!why || running} onClick={() => go(radioApi.read)}>Read from radio</button>
+        <button className="btn bp" style={{ flex: 1, justifyContent: 'center' }} disabled={!!why || running || !planned} onClick={() => go(radioApi.write)}>Write to radio</button>
+      </div>
+      {why && <div style={{ fontSize: 12, color: 'var(--muted)' }}>{why} Export for CHIRP works without it.</div>}
+      {err && <div role="alert" style={{ fontSize: 12, color: '#9A3D00' }}>{err}</div>}
+      {job && (
+        <div role="status" className="soft" style={{ padding: '8px 10px', fontSize: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {running ? (
+            <>
+              <span>{job.kind === 'write' ? 'Writing' : 'Reading'} channel {job.done + 1} of {job.total}</span>
+              <div style={{ height: 4, background: 'var(--line2)', borderRadius: 2 }}><div style={{ height: 4, width: `${(job.done / job.total) * 100}%`, background: 'var(--blue)', borderRadius: 2 }} /></div>
+            </>
+          ) : job.status === 'error' ? <span style={{ color: '#9A3D00' }}>Stopped after {job.done} of {job.total}: {job.error}</span>
+            : job.kind === 'write' ? <span>Wrote {job.results.filter((x) => x.ok).length} of {job.total} channels, {job.results.filter((x) => x.verified).length} read back and checked. Names stay as they were: hamlib cannot set them.</span>
+            : <span>Read {job.read.length} channels with something in them out of {job.total}.</span>}
+          {failed.map((x) => <span key={x.channel} style={{ color: '#9A3D00' }}>{String(x.channel).padStart(3, '0')} {x.name}: {x.error}</span>)}
+          {warned.map((x) => <span key={x.channel} style={{ color: 'var(--muted)' }}>{String(x.channel).padStart(3, '0')} {x.name}: {x.warnings.join(', ')}</span>)}
+          {job.kind === 'read' && job.status === 'done' && job.read.length > 0 && (
+            <>
+              {job.read.slice(0, 8).map((c) => <span key={c.channel} className="m">{String(c.channel).padStart(3, '0')} {fmtMhz(c.freq, 4)} {c.mode}{c.offset ? ` ${fmtOffset(c.offset)}` : ''}{c.tone ? ` ${c.toneMode} ${c.tone.toFixed(1)}` : ''}</span>)}
+              {job.read.length > 8 && <span style={{ color: 'var(--muted)' }}>and {job.read.length - 8} more</span>}
+              <button className="btn" style={{ alignSelf: 'flex-start', height: 26, fontSize: 12 }} onClick={() => radioApi.importRead(r.id).then((x) => onImported(`Added ${x.added} channels from ${radioLabel(r)} to the library and its plan${x.skipped ? `; ${x.skipped} were already planned` : ''}.`), (e: Error) => setErr(e.message))}>Add to the library</button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function Memories() {
   const mems = useLoad(rigsApi.memories);
@@ -183,12 +231,8 @@ export default function Memories() {
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <a className="btn" href={rigsApi.chirpUrl(r.id)} download style={{ flex: 1, justifyContent: 'center', textDecoration: 'none' }}>Export for CHIRP</a>
-                <button className="btn bp" style={{ flex: 1, justifyContent: 'center' }} disabled={!slots.length}
-                  onClick={() => setNote('Writing channels straight into the radio over rigctld is not built yet. Export for CHIRP and program the radio with CHIRP.')}>Write to radio</button>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--muted)' }}>
-                <Mock what="Writing memories to the radio" /><span>Read and write over rigctld are not connected yet.</span>
-              </div>
+              <RadioLink r={r} planned={slots.length} onImported={(msg) => { setNote(msg); mems.reload(); }} />
             </>
           )}
         </section>

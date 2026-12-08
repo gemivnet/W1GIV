@@ -6,7 +6,7 @@ import type { Config } from '../config.js';
 import type { Log } from '../db.js';
 import { clock } from '../extras.js';
 import { activeRigId, target, watcher } from './rigs/index.js';
-import { parseAddress, RigctldError } from './rigs/rigctld.js';
+import { first, parseAddress, RigctldError } from './rigs/rigctld.js';
 import { allPasses, doppler, loadTle, loadTransmitters, look, observerFor, satInfo } from './sats.js';
 import type { ScanLink } from './scanner.js';
 import { Reply, type Ctx, type Feature } from './types.js';
@@ -85,7 +85,7 @@ export class Tracker {
         const c = await this.link();
         // Never retune under the operator's transmission
         let ptt = false;
-        try { ptt = (await c.command('t')).lines[0] === '1'; } catch { /* a rig without PTT read: carry on */ }
+        try { ptt = first(await c.command('t')) === '1'; } catch { /* a rig without PTT read: carry on */ }
         if (!ptt) {
           if (s.down && Math.abs(s.down.hz - lastDown) >= minStep(s.down.mode ?? 'FM')) {
             await c.command(`F ${s.down.hz}`);

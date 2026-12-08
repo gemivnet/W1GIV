@@ -4,7 +4,7 @@
 import type { Log } from '../db.js';
 import { clock } from '../extras.js';
 import { activeRigId, target, watcher } from './rigs/index.js';
-import { parseAddress, RigctldError, type RigctldClient } from './rigs/rigctld.js';
+import { first, parseAddress, RigctldError, type RigctldClient } from './rigs/rigctld.js';
 import { Reply, type Ctx, type Feature } from './types.js';
 
 class Bad extends Error {}
@@ -98,7 +98,7 @@ export class Scanner {
 
   private async strength(c: ScanLink): Promise<number> {
     const r = await c.command('l STRENGTH');
-    const v = Number(r.lines[0]);
+    const v = Number(first(r));
     if (!Number.isFinite(v)) throw new RigctldError('the rig gave no signal strength');
     return v;
   }

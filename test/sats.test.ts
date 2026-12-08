@@ -166,7 +166,7 @@ test('Doppler tracking: waits for AOS, retunes down and up over a fake rig, leav
   let ptt = false, refuseSplit = false;
   const link = async () => ({
     command: async (cmd: string) => {
-      if (cmd === 't') return { lines: [ptt ? '1' : '0'], values: {} };
+      if (cmd === 't') return { lines: [`PTT: ${ptt ? 1 : 0}`], values: {} }; // extended reply, as rigctld sends it
       if (refuseSplit && cmd.startsWith('S ')) throw new RigctldError('not available', -11);
       sent.push(cmd);
       return { lines: [], values: {} };
