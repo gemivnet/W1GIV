@@ -34,5 +34,6 @@ ticked in the commit that finishes it. `web/src/sources.ts` is the source of tru
 ## Waiting on something outside the code
 
 - [ ] Shack computer: run `pi/setup.sh`, set the IC-7100's rigctld address in Rigs (needs its address and access)
-- [ ] QRZ XML: credentials once the subscription exists
+- [x] QRZ XML: credentials once the subscription exists (lookups, QSL details, links live 2026-12-08)
+- [ ] QRZ Logbook: one book per station profile; waiting for the books' API keys, then upload the history
 - [x] LoTW: the new certificate from ARRL (installed 2026-12-08, valid to 2029-12-07; first upload accepted)
