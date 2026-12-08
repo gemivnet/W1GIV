@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.yarn/
+data/
+*.sqlite
+*.sqlite-*
+*.tq5
+*.tq6
+*.tq8
+*.p12
+.env
+stations.yaml

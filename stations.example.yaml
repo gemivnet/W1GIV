@@ -1,0 +1,34 @@
+# Station locations. Copy to <data dir>/stations.yaml and edit.
+#
+# Every QSO belongs to exactly one station. The grid it was logged from (MY_GRIDSQUARE) decides; a QSO with no
+# grid falls back to the from/to dates. A QSO that matches nothing stays "unassigned" and is never uploaded.
+# Only stations with upload: true are ever sent to LoTW, signed with the TQSL location named in tqsl_location
+# (w1giv writes TQSL's station_data from this file).
+
+callsign: N0CALL            # default for every station below
+
+stations:
+  - id: home                # short id used in the database and API
+    name: Home station
+    grid: EN52wa
+    from: 2024-06-01        # first day at this location (inclusive)
+    dxcc: 291               # 291 = United States
+    state: IL
+    county: Lake
+    cq_zone: 4
+    itu_zone: 8
+    rig: Example 100        # filled into MY_RIG / MY_ANTENNA when a logger leaves them out
+    antenna: Dipole
+    upload: true
+    tqsl_location: Home EN52wa
+
+  - id: oldqth
+    name: Previous QTH (archive)
+    grid: FN42aa
+    to: 2024-05-31          # last day there
+    dxcc: 291
+    state: MA
+    county: Middlesex
+    cq_zone: 5
+    itu_zone: 8
+    archive: true           # history only: never uploaded, nothing new can be logged to it

@@ -1,0 +1,47 @@
+# CLAUDE.md
+
+Backend of a self-hosted ham station manager. Node 24 + TypeScript, `node:sqlite`, ARRL TQSL in Docker.
+
+## PUBLIC REPO: no personal data, ever
+
+This repository is public. Never commit the operator's real name, address, email, grid squares, counties, log
+contents, QSO counts, passwords, certificate files, or anything from the live database or `stations.yaml`.
+Tests, fixtures, examples and screenshots use invented data only (`N0CALL`, `EN52wa`, `K1ABC`...). Commit
+messages and PR text follow the same rule. Before every push: `git log origin/main..HEAD -p | grep -iE '<real
+call-free identifiers you know from memory>'` must be empty. The project name and the callsign in it are fine.
+
+## Map
+
+| | |
+|---|---|
+| `src/adif.ts` | ADIF reader/writer (length-delimited; ignores LoTW's trailing `// notes`) |
+| `src/config.ts` | env + `stations.yaml` (profiles: grid, dates, zones, rig, antenna, `upload`, `archive`, `tqsl_location`) |
+| `src/stations.ts` | which station a QSO belongs to: grid first, dates only without a grid, else `unassigned` |
+| `src/qso.ts` | normalising, mode groups, the 30-minute same-contact rule |
+| `src/db.ts` | the log (`qsos`), LoTW's copy (`lotw_records`), watermarks (`state`), `events` |
+| `src/lotw/report.ts` | `lotwreport.adi` download; HTML = auth error, NUMREC mismatch = truncated |
+| `src/lotw/tqsl.ts` | TQSL: `station_data` from stations.yaml, sign+upload (`tqsl -x -d -u -a compliant`), certs via helper |
+| `native/tqsl-crq.cpp` | tqsllib helper: `request` (.tq5), `list`, `export` (.p12), `import` (.tq6/.p12) |
+| `src/sync.ts` | pull, upload, confirm pull, stuck-upload check |
+| `src/inbox.ts` | installs `.tq6`/`.p12` dropped in `W1GIV_INBOX`, writes a `.p12` backup |
+| `src/server.ts` | HTTP API, nightly scheduler, inbox watcher, push heartbeat |
+| `scripts/screenshots.ts` | README screenshots from fixtures; CI commits them on push to main |
+
+## Facts the code relies on
+
+- LoTW report: `qso_qsl=no` + `qso_qsorxsince` = accepted QSOs, `qso_qsl=yes` + `qso_qslsince` = QSLs; header
+  `APP_LoTW_LASTQSORX` / `APP_LoTW_LASTQSL` are the next watermarks; `APP_LoTW_NUMREC` must equal the records.
+  Wrong login = an HTML page with "Username/password incorrect" and HTTP 200.
+- LoTW can hold the same contact twice (uploaded once with seconds and once rounded); the log merges them.
+- TQSL is wxWidgets even with `-x`: it needs `xvfb-run`, and some paths (`-i` import) open a dialog and hang
+  forever, so certificate import goes through the helper and every TQSL run has a timeout. Exit codes:
+  `TQSL_EXIT` in `src/lotw/tqsl.ts` (0 ok; 8, 9, 14 = already there).
+- TQSL reads `station_data` XML from `TQSLDIR`; w1giv rewrites it from `stations.yaml` on serve and before uploads.
+- A `.tq6` only holds the signed certificate: the private key is the one `cert request` made in `TQSLDIR/keys`.
+  Losing `TQSLDIR` without a `.p12` backup means a new certificate request.
+- Archive stations never upload and the API refuses new QSOs for them; imports and LoTW downloads may still fill them.
+
+## Work
+
+`yarn test`, `yarn typecheck`, `yarn screenshots`. Changing what the CLI prints changes the screenshots: run it.
+Deploying an image with an unchanged tag: remove the old container before redeploying, or compose keeps it.

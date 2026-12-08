@@ -1,0 +1,131 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { parseAdif, writeAdif, adifTimestamp } from '../src/adif.ts';
+import { parseStations } from '../src/config.ts';
+import { assignStation } from '../src/stations.ts';
+import { Log } from '../src/db.ts';
+import { parseReport, LotwAuthError } from '../src/lotw/report.ts';
+import { applyLotwRecord } from '../src/sync.ts';
+import { importAdifText } from '../src/importer.ts';
+import { stationDataXml, uploadRecord } from '../src/lotw/tqsl.ts';
+import { bandFromFreq, modeGroup } from '../src/qso.ts';
+import { msUntil } from '../src/server.ts';
+
+const fx = (f: string) => readFileSync(new URL(`./fixtures/${f}`, import.meta.url), 'utf8');
+const stations = parseStations(fx('stations.yaml'));
+
+test('ADIF parse is length-delimited and ignores trailing notes', () => {
+  const { header, records } = parseAdif(fx('lotw-report.adi'));
+  assert.equal(header.APP_LOTW_NUMREC, '3');
+  assert.equal(records.length, 3);
+  assert.equal(records[0]!.MY_STATE, 'MA');
+  assert.equal(records[0]!.CALL, 'K1ABC');
+});
+
+test('ADIF round trip', () => {
+  const recs = [{ CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1200', NOTES: 'a <b> c' }];
+  assert.deepEqual(parseAdif(writeAdif(recs)).records, recs);
+});
+
+test('timestamps', () => {
+  assert.equal(adifTimestamp('20250102', '0012'), '2025-01-02T00:12:00Z');
+  assert.equal(adifTimestamp('2025010', '0012'), null);
+});
+
+test('station assignment: grid first, date only without a grid, unknown grid unassigned', () => {
+  assert.equal(assignStation({ MY_GRIDSQUARE: 'EN52WA', QSO_DATE: '20100101' }, stations), 'home');
+  assert.equal(assignStation({ MY_GRIDSQUARE: 'FN42', QSO_DATE: '20250101' }, stations), 'oldqth');
+  assert.equal(assignStation({ QSO_DATE: '20190704' }, stations), 'oldqth');
+  assert.equal(assignStation({ QSO_DATE: '20250704' }, stations), 'home');
+  assert.equal(assignStation({ MY_GRIDSQUARE: 'DM79', QSO_DATE: '20250704' }, stations), 'unassigned');
+  assert.equal(assignStation({ STATION_CALLSIGN: 'K0OTHER', QSO_DATE: '20250704' }, stations), 'unassigned');
+});
+
+test('stations.yaml validation', () => {
+  assert.throws(() => parseStations('stations:\n  - id: x\n    grid: ZZ99\n    callsign: N0CALL\n'), /locator/);
+  assert.throws(() => parseStations('stations:\n  - id: x\n    grid: EN52\n'), /callsign/);
+});
+
+test('report parsing: bad login is an error, never an empty report', () => {
+  assert.throws(() => parseReport('<html>Username/password incorrect</html>'), LotwAuthError);
+  assert.throws(() => parseReport('<html>maintenance</html>'), /not an ADIF/);
+  const r = parseReport(fx('lotw-report.adi'));
+  assert.equal(r.watermark, '2020-05-21 00:07:09');
+  assert.throws(() => parseReport(fx('lotw-report.adi').replace('<APP_LoTW_NUMREC:1>3', '<APP_LoTW_NUMREC:1>4')), /truncated/);
+});
+
+test('merge: logger export and LoTW report become one log, by station, with upload state', () => {
+  const log = new Log(':memory:', stations);
+  const imp = importAdifText(log, fx('logger.adi'), 'import:logger.adi');
+  assert.equal(imp.added, 4);
+  assert.equal(imp.skipped, 1);
+  assert.equal(log.qsos({ lotwStatus: 'new' }).length, 3, 'three home QSOs wait for upload');
+  assert.equal(log.qsos({ station: 'unassigned' })[0]!.call, 'G4XX');
+  assert.equal(log.qsos({ station: 'unassigned' })[0]!.lotw_status, 'not_for_upload');
+  const k9 = log.qsos({ call: 'K9ZZ' })[0]!;
+  assert.equal(k9.band, '20M', 'band derived from frequency');
+  const f = JSON.parse(k9.fields);
+  assert.equal(f.MY_RIG, 'Example 100', 'station defaults fill rig');
+  assert.equal(f.MY_ANTENNA, 'Dipole');
+
+  for (const rec of parseReport(fx('lotw-report.adi')).records) applyLotwRecord(log, rec);
+  const ve3 = log.qsos({ call: 'VE3QQ' });
+  assert.equal(ve3.length, 1, 'LoTW copy merged into the logged QSO (12 minutes apart)');
+  assert.equal(ve3[0]!.lotw_status, 'in_lotw');
+  const k1 = log.qsos({ call: 'K1ABC' })[0]!;
+  assert.equal(k1.station, 'oldqth');
+  assert.equal(k1.lotw_qsl, 1);
+  assert.equal(log.qsos({ call: 'W2XYZ' })[0]!.station, 'oldqth', 'no grid, dated before the move');
+  // re-applying is idempotent
+  for (const rec of parseReport(fx('lotw-report.adi')).records) applyLotwRecord(log, rec);
+  assert.equal(log.qsos().length, 6);
+  const sum = Object.fromEntries(log.summary().map((s) => [s.station, s]));
+  assert.equal(sum.home!.to_upload, 2);
+  assert.equal(sum.oldqth!.confirmed, 1);
+});
+
+test('QSOs more than 30 minutes apart stay separate', () => {
+  const log = new Log(':memory:', stations);
+  importAdifText(log, writeAdif([
+    { CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20M', MODE: 'FT8' },
+    { CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1240', BAND: '20M', MODE: 'FT4' },
+    { CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1205', BAND: '20M', MODE: 'SSB' },
+  ]), 't');
+  assert.equal(log.qsos().length, 3);
+});
+
+test('TQSL station locations only for uploading stations', () => {
+  const xml = stationDataXml(stations);
+  assert.match(xml, /<StationData name="Home EN52wa">/);
+  assert.match(xml, /<GRIDSQUARE>EN52wa<\/GRIDSQUARE>/);
+  assert.match(xml, /<US_COUNTY>Lake<\/US_COUNTY>/);
+  assert.doesNotMatch(xml, /FN42/);
+});
+
+test('upload records carry only what LoTW needs', () => {
+  assert.deepEqual(uploadRecord({ CALL: 'K1ABC', BAND: '20M', MODE: 'FT8', QSO_DATE: '20250101', TIME_ON: '1200', MY_RIG: 'x', COMMENT: 'y' }),
+    { CALL: 'K1ABC', BAND: '20M', MODE: 'FT8', QSO_DATE: '20250101', TIME_ON: '1200' });
+});
+
+test('bands and mode groups', () => {
+  assert.equal(bandFromFreq('7.074'), '40M');
+  assert.equal(bandFromFreq('146.52'), '2M');
+  assert.equal(modeGroup('MFSK', 'FT4'), 'DATA');
+  assert.equal(modeGroup('SSB'), 'PHONE');
+  assert.equal(modeGroup('CW'), 'CW');
+});
+
+test('scheduler picks the next occurrence', () => {
+  const now = new Date(2026, 0, 1, 4, 0, 0);
+  assert.equal(msUntil('03:30', now), 23.5 * 3600 * 1000);
+  assert.equal(msUntil('05:00', now), 3600 * 1000);
+});
+
+test('API refuses new QSOs for archive or unknown stations', async () => {
+  const { newQsoProblems } = await import('../src/server.ts');
+  const cfg = { stations } as never;
+  assert.deepEqual(newQsoProblems(cfg, [{ CALL: 'K1A', QSO_DATE: '20250101', MY_GRIDSQUARE: 'EN52wa' }]), []);
+  assert.match(newQsoProblems(cfg, [{ CALL: 'K1A', QSO_DATE: '20190101' }])[0]!.reason, /archive/);
+  assert.match(newQsoProblems(cfg, [{ CALL: 'K1A', QSO_DATE: '20250101', MY_GRIDSQUARE: 'DM79' }])[0]!.reason, /no station/);
+});

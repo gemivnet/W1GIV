@@ -1,0 +1,76 @@
+// Normalising a QSO and deciding whether two records are the same contact.
+//
+// Two records match the way LoTW matches a QSL: same station worked, same band, same mode group, and start times
+// within 30 minutes of each other.
+
+import { adifTimestamp, type AdifRecord } from './adif.js';
+
+export type ModeGroup = 'CW' | 'PHONE' | 'DATA' | 'IMAGE';
+
+const PHONE = new Set(['SSB', 'USB', 'LSB', 'AM', 'FM', 'DIGITALVOICE', 'DV', 'C4FM', 'DMR', 'DSTAR', 'FREEDV', 'PHONE']);
+const IMAGE = new Set(['SSTV', 'ATV', 'FAX', 'IMAGE']);
+
+export function modeGroup(mode: string | undefined, submode?: string): ModeGroup {
+  const m = (mode ?? '').trim().toUpperCase();
+  const s = (submode ?? '').trim().toUpperCase();
+  if (m === 'CW') return 'CW';
+  if (PHONE.has(m) || PHONE.has(s)) return 'PHONE';
+  if (IMAGE.has(m)) return 'IMAGE';
+  return 'DATA';
+}
+
+export const MATCH_WINDOW_MS = 30 * 60 * 1000;
+
+export interface QsoCore {
+  call: string;
+  band: string;
+  mode: string;
+  submode: string;
+  modeGroup: ModeGroup;
+  ts: string;
+  qsoDate: string;
+  timeOn: string;
+}
+
+export function core(rec: AdifRecord): QsoCore | null {
+  const call = (rec.CALL ?? '').trim().toUpperCase();
+  const ts = adifTimestamp(rec.QSO_DATE, rec.TIME_ON);
+  const band = (rec.BAND ?? bandFromFreq(rec.FREQ) ?? '').trim().toUpperCase();
+  if (!call || !ts || !band) return null;
+  const mode = (rec.MODE ?? '').trim().toUpperCase();
+  const submode = (rec.SUBMODE ?? '').trim().toUpperCase();
+  return {
+    call,
+    band,
+    mode,
+    submode,
+    modeGroup: (rec.APP_LOTW_MODEGROUP as ModeGroup | undefined) ?? modeGroup(mode, submode),
+    ts,
+    qsoDate: rec.QSO_DATE!.trim(),
+    timeOn: (rec.TIME_ON ?? '').trim().padEnd(6, '0'),
+  };
+}
+
+export function sameContact(a: QsoCore, b: QsoCore): boolean {
+  return (
+    a.call === b.call &&
+    a.band === b.band &&
+    a.modeGroup === b.modeGroup &&
+    Math.abs(Date.parse(a.ts) - Date.parse(b.ts)) <= MATCH_WINDOW_MS
+  );
+}
+
+// ADIF band plan edges in MHz.
+const BANDS: [number, number, string][] = [
+  [0.1357, 0.1378, '2190M'], [0.472, 0.479, '630M'], [1.8, 2.0, '160M'], [3.5, 4.0, '80M'],
+  [5.06, 5.45, '60M'], [7.0, 7.3, '40M'], [10.1, 10.15, '30M'], [14.0, 14.35, '20M'],
+  [18.068, 18.168, '17M'], [21.0, 21.45, '15M'], [24.89, 24.99, '12M'], [28.0, 29.7, '10M'],
+  [50, 54, '6M'], [144, 148, '2M'], [222, 225, '1.25M'], [420, 450, '70CM'], [902, 928, '33CM'],
+  [1240, 1300, '23CM'],
+];
+
+export function bandFromFreq(freq: string | undefined): string | undefined {
+  const f = Number(freq);
+  if (!freq || !Number.isFinite(f)) return undefined;
+  return BANDS.find(([lo, hi]) => f >= lo && f <= hi)?.[2];
+}

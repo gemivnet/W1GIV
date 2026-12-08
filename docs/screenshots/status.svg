@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="822" height="264" viewBox="0 0 822 264" role="img" aria-label="w1giv status">
+  <rect width="822" height="264" rx="10" fill="#0D1117"/>
+  <circle cx="20" cy="18" r="6" fill="#FF5F57"/><circle cx="40" cy="18" r="6" fill="#FEBC2E"/><circle cx="60" cy="18" r="6" fill="#28C840"/>
+  <text x="411" y="22" fill="#8B949E" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" text-anchor="middle">w1giv status</text>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14">
+  <text x="20" y="59" fill="#7EE787" xml:space="preserve">$ w1giv status</text>
+  <text x="20" y="79" fill="#E6EDF3" xml:space="preserve">Station                     QSOs       First        Last  In LoTW  Confirmed  To upload  Held</text>
+  <text x="20" y="99" fill="#E6EDF3" xml:space="preserve">──────────────────────────  ────  ──────────  ──────────  ───────  ─────────  ─────────  ────</text>
+  <text x="20" y="119" fill="#E6EDF3" xml:space="preserve">unassigned (unassigned)        1  2025-01-04  2025-01-04        0          0          0     1</text>
+  <text x="20" y="139" fill="#E6EDF3" xml:space="preserve">home (New home)                3  2025-01-02  2025-01-03        1          0          2     0</text>
+  <text x="20" y="159" fill="#E6EDF3" xml:space="preserve">oldqth (Old QTH (archive))     2  2019-07-04  2020-05-20        2          1          0     0</text>
+  <text x="20" y="179" fill="#E6EDF3" xml:space="preserve"></text>
+  <text x="20" y="199" fill="#E6EDF3" xml:space="preserve">Certificate: N0CALL active, expires 2029-06-30, QSOs from 2015-01-01</text>
+  <text x="20" y="219" fill="#E6EDF3" xml:space="preserve">LoTW watermarks: QSOs since 2025-01-03 18:52:10, QSLs since 2025-01-04 09:12:44</text>
+  <text x="20" y="239" fill="#E6EDF3" xml:space="preserve">Last sync: 2025-01-05T09:30:12.000Z ok</text>
+  </g>
+</svg>

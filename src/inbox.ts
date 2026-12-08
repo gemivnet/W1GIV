@@ -1,0 +1,49 @@
+// Certificate inbox: drop ARRL's signed certificate (.tq6) or a .p12 backup into the inbox folder and the server
+// installs it, writes a fresh .p12 backup of certificate + key, and runs an upload. Files are never modified or
+// deleted (the inbox may be a read-only mount); a file is handled once, remembered by its SHA-256.
+
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync, statSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Config } from './config.js';
+import type { Log } from './db.js';
+import { importCertificate, exportBackup, listCertificates } from './lotw/tqsl.js';
+
+export interface InboxResult {
+  file: string;
+  ok: boolean;
+  detail: string;
+}
+
+export async function processInbox(cfg: Config, log: Log, opts: { p12Password?: string; backupDir?: string } = {}): Promise<InboxResult[]> {
+  const dir = cfg.inboxDir;
+  if (!dir) return [];
+  let names: string[];
+  try { names = readdirSync(dir); } catch { return []; }
+  const out: InboxResult[] = [];
+  for (const name of names.filter((n) => /\.(tq6|p12)$/i.test(n)).sort()) {
+    const path = join(dir, name);
+    if (!statSync(path).isFile()) continue;
+    const sha = createHash('sha256').update(readFileSync(path)).digest('hex');
+    const key = `inbox.${sha}`;
+    if (log.getState(key)) continue;
+    const r = await importCertificate(cfg, path);
+    const text = (r.stdout + r.stderr).trim().slice(-2000);
+    const certs = await listCertificates(cfg).catch(() => []);
+    const active = certs.filter((c) => c.status === 'active');
+    const ok = r.code === 0 && active.length > 0;
+    log.setState(key, JSON.stringify({ name, at: new Date().toISOString(), ok, code: r.code }));
+    log.event('certificate', ok, ok ? `installed ${name}: ${active.map((c) => `${c.call} until ${c.expires}`).join(', ')}` : `could not install ${name} (TQSL exit ${r.code})`, { output: text });
+    let detail = ok ? 'installed' : `TQSL exit ${r.code}: ${text}`;
+    if (ok && opts.p12Password) {
+      const backupDir = opts.backupDir ?? join(cfg.dataDir, 'backup');
+      mkdirSync(backupDir, { recursive: true });
+      const target = join(backupDir, `${active[0]!.call}-${new Date().toISOString().slice(0, 10)}.p12`);
+      const b = await exportBackup(cfg, target, opts.p12Password);
+      log.event('certificate', b.code === 0, b.code === 0 ? `backup written: ${target}` : `backup failed: ${b.stderr.trim()}`);
+      detail += b.code === 0 ? `, backup ${target}` : ', backup FAILED';
+    }
+    out.push({ file: name, ok, detail });
+  }
+  return out;
+}

@@ -1,0 +1,124 @@
+#!/usr/bin/env node
+// w1giv command line. Every command reads the same data directory and environment as the server.
+
+import { Command } from 'commander';
+import { loadConfig } from './config.js';
+import { Log } from './db.js';
+import { importAdifFile } from './importer.js';
+import { pull, upload } from './sync.js';
+import { createApp, schedule, runSync, statusReport, watchInbox } from './server.js';
+import { processInbox } from './inbox.js';
+import { writeAdif, type AdifRecord } from './adif.js';
+import { createCertRequest, importCertificate, listCertificates, exportBackup, writeStationData } from './lotw/tqsl.js';
+import { renderStatus, renderQsos } from './render.js';
+
+const cfg = loadConfig();
+const open = () => new Log(cfg.dbPath, cfg.stations);
+const program = new Command('w1giv').description('Ham station manager backend: local log, LoTW sync, API');
+
+program.command('serve').description('run the API and the nightly LoTW sync').action(() => {
+  const log = open();
+  writeStationData(cfg);
+  createApp(cfg, log).listen(cfg.port, cfg.host, () => {
+    console.log(`w1giv listening on ${cfg.host}:${cfg.port}, nightly sync at ${cfg.syncAt} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`);
+  });
+  schedule(cfg, log);
+  watchInbox(cfg, log);
+});
+
+program.command('inbox').description('install any new certificate file from the inbox folder now').action(async () => {
+  console.log(JSON.stringify(await processInbox(cfg, open(), { p12Password: cfg.p12Password }), null, 2));
+});
+
+program.command('sync').description('pull from LoTW, upload what it is missing, pull again')
+  .option('--no-upload', 'only pull')
+  .action(async (o: { upload: boolean }) => {
+    const log = open();
+    const r = await runSync(cfg, log, { upload: o.upload });
+    console.log(JSON.stringify(r, null, 2));
+    process.exitCode = r.ok ? 0 : 1;
+  });
+
+program.command('pull').description('download new QSOs and QSLs from LoTW').action(async () => {
+  console.log(JSON.stringify(await pull(cfg, open()), null, 2));
+});
+
+program.command('upload').description('sign and upload QSOs LoTW does not have yet')
+  .option('--dry-run', 'only count them')
+  .action(async (o: { dryRun?: boolean }) => {
+    const r = await upload(cfg, open(), { dryRun: o.dryRun });
+    console.log(JSON.stringify(r, null, 2));
+    process.exitCode = r.every((u) => u.ok) ? 0 : 1;
+  });
+
+program.command('import').description('import ADIF files into the log (duplicates merge)')
+  .argument('<files...>')
+  .action((files: string[]) => {
+    const log = open();
+    for (const f of files) console.log(JSON.stringify(importAdifFile(log, f)));
+  });
+
+program.command('status').description('per-station summary').option('--json').action(async (o: { json?: boolean }) => {
+  const s = await statusReport(cfg, open());
+  console.log(o.json ? JSON.stringify(s, null, 2) : renderStatus(s));
+});
+
+program.command('qsos').description('list QSOs, newest first')
+  .option('-s, --station <id>').option('-n, --limit <n>', 'how many', '20').option('--call <call>')
+  .action((o: { station?: string; limit: string; call?: string }) => {
+    console.log(renderQsos(open().qsos({ station: o.station, call: o.call, limit: Number(o.limit) })));
+  });
+
+program.command('export').description('write QSOs as ADIF to stdout').option('-s, --station <id>')
+  .action((o: { station?: string }) => {
+    process.stdout.write(writeAdif(open().qsos({ station: o.station }).reverse().map((r) => JSON.parse(r.fields) as AdifRecord)));
+  });
+
+program.command('stations').description('show station profiles and write TQSL station locations').action(() => {
+  const path = writeStationData(cfg);
+  for (const s of cfg.stations) {
+    console.log(`${s.id.padEnd(10)} ${s.callsign} ${s.grid}  ${s.name}  ${s.from ?? '…'} to ${s.to ?? 'now'}  ${s.upload ? `uploads as TQSL location "${s.tqslLocation}"` : 'archive, no upload'}`);
+  }
+  console.log(`TQSL station locations: ${path}`);
+});
+
+program.command('reassign').description('re-run station assignment after editing stations.yaml').action(() => {
+  console.log(`${open().reassign()} QSOs moved`);
+});
+
+const cert = program.command('cert').description('LoTW callsign certificate');
+cert.command('list').action(async () => console.log(JSON.stringify(await listCertificates(cfg), null, 2)));
+cert.command('request').description('make a new key pair and a .tq5 request for ARRL (fields from CRQ_* env)')
+  .argument('<out.tq5>')
+  .action(async (out: string) => {
+    const e = process.env;
+    const need = ['CRQ_CALL', 'CRQ_NAME', 'CRQ_ADDR1', 'CRQ_CITY', 'CRQ_STATE', 'CRQ_ZIP', 'CRQ_EMAIL', 'CRQ_NOT_BEFORE'];
+    const missing = need.filter((k) => !e[k]);
+    if (missing.length) throw new Error(`missing ${missing.join(', ')}`);
+    const r = await createCertRequest(cfg, {
+      call: e.CRQ_CALL!, name: e.CRQ_NAME!, addr1: e.CRQ_ADDR1!, addr2: e.CRQ_ADDR2, city: e.CRQ_CITY!,
+      state: e.CRQ_STATE!, zip: e.CRQ_ZIP!, country: e.CRQ_COUNTRY, email: e.CRQ_EMAIL!,
+      dxcc: Number(e.CRQ_DXCC ?? 291), notBefore: e.CRQ_NOT_BEFORE!, notAfter: e.CRQ_NOT_AFTER,
+    }, out);
+    process.stdout.write(r.stdout); process.stderr.write(r.stderr);
+    process.exitCode = r.code;
+  });
+cert.command('import').description('install the .tq6 ARRL sends back (or a .p12 backup)').argument('<file>')
+  .action(async (file: string) => {
+    const r = await importCertificate(cfg, file);
+    process.stdout.write(r.stdout); process.stderr.write(r.stderr);
+    process.exitCode = r.code;
+  });
+cert.command('backup').description('export certificate + key as .p12 (password from P12_PASSWORD)').argument('<out.p12>')
+  .action(async (out: string) => {
+    if (!process.env.P12_PASSWORD) throw new Error('P12_PASSWORD is not set');
+    const r = await exportBackup(cfg, out, process.env.P12_PASSWORD);
+    process.stdout.write(r.stdout); process.stderr.write(r.stderr);
+    process.exitCode = r.code;
+  });
+
+program.parseAsync().catch((e: Error) => {
+  console.error(`w1giv: ${e.message}`);
+  process.exit(1);
+});
+

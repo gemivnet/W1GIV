@@ -1,0 +1,29 @@
+{
+  "name": "w1giv",
+  "version": "0.1.0",
+  "description": "Catch-all ham radio station manager: one log per station location, LoTW download and TQSL upload, API for your own tools",
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "packageManager": "yarn@4.13.0",
+  "bin": "dist/cli.js",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/cli.js serve",
+    "cli": "tsx src/cli.ts",
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "screenshots": "tsx scripts/screenshots.ts"
+  },
+  "dependencies": {
+    "commander": "^14.0.0",
+    "yaml": "^2.8.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  }
+}

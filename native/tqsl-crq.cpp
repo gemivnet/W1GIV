@@ -1,0 +1,164 @@
+// tqsl-crq: headless helper around tqsllib for the jobs TQSL only offers in its GUI.
+//
+//   tqsl-crq request <out.tq5>      create a callsign certificate request (new key pair)
+//   tqsl-crq list                   list certificates in the TQSL store (call, serial, dates, status)
+//   tqsl-crq export <out.p12>       back up the active certificate and its private key as PKCS#12
+//   tqsl-crq import <file>          install a .tq6 from ARRL, or a .p12 backup (TQSL's own -i opens a dialog)
+//
+// Inputs come from environment variables so no secret ever appears on a command line:
+//   TQSLDIR             TQSL data directory (keys, certs, station_data)
+//   CRQ_CALL CRQ_NAME CRQ_ADDR1 [CRQ_ADDR2] CRQ_CITY CRQ_STATE CRQ_ZIP [CRQ_COUNTRY=USA]
+//   CRQ_EMAIL CRQ_DXCC CRQ_NOT_BEFORE (YYYY-MM-DD) [CRQ_NOT_AFTER]
+//   TQSL_KEY_PASSWORD   passphrase that encrypts the new private key (request) / unlocks it (export)
+//   P12_PASSWORD        passphrase for the exported .p12 (export)
+//
+// SPDX-License-Identifier: AGPL-3.0-only
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+#include "tqsllib.h"
+#include "tqslerrno.h"
+
+static const char *env(const char *name, bool required = true) {
+	const char *v = getenv(name);
+	if ((v == nullptr || *v == '\0') && required) {
+		fprintf(stderr, "tqsl-crq: missing environment variable %s\n", name);
+		exit(2);
+	}
+	return v ? v : "";
+}
+
+static int fail(const char *what) {
+	fprintf(stderr, "tqsl-crq: %s: %s\n", what, tqsl_getErrorString());
+	return 1;
+}
+
+static void copy(char *dst, size_t size, const char *src) {
+	strncpy(dst, src, size - 1);
+	dst[size - 1] = '\0';
+}
+
+static int cmd_request(const char *out) {
+	TQSL_CERT_REQ crq;
+	memset(&crq, 0, sizeof crq);
+
+	int n = 0;
+	if (tqsl_getNumProviders(&n) || n < 1)
+		return fail("no certificate provider in TQSL config");
+	TQSL_PROVIDER prov;
+	if (tqsl_getProvider(0, &prov))
+		return fail("reading provider");
+	copy(crq.providerName, sizeof crq.providerName, prov.organizationName);
+	copy(crq.providerUnit, sizeof crq.providerUnit, prov.organizationalUnitName);
+
+	copy(crq.callSign, sizeof crq.callSign, env("CRQ_CALL"));
+	copy(crq.name, sizeof crq.name, env("CRQ_NAME"));
+	copy(crq.address1, sizeof crq.address1, env("CRQ_ADDR1"));
+	copy(crq.address2, sizeof crq.address2, env("CRQ_ADDR2", false));
+	copy(crq.city, sizeof crq.city, env("CRQ_CITY"));
+	copy(crq.state, sizeof crq.state, env("CRQ_STATE"));
+	copy(crq.postalCode, sizeof crq.postalCode, env("CRQ_ZIP"));
+	const char *country = env("CRQ_COUNTRY", false);
+	copy(crq.country, sizeof crq.country, *country ? country : "USA");
+	copy(crq.emailAddress, sizeof crq.emailAddress, env("CRQ_EMAIL"));
+	copy(crq.password, sizeof crq.password, env("TQSL_KEY_PASSWORD"));
+	crq.dxccEntity = atoi(env("CRQ_DXCC"));
+	if (tqsl_initDate(&crq.qsoNotBefore, env("CRQ_NOT_BEFORE")))
+		return fail("CRQ_NOT_BEFORE");
+	const char *notAfter = env("CRQ_NOT_AFTER", false);
+	if (*notAfter && tqsl_initDate(&crq.qsoNotAfter, notAfter))
+		return fail("CRQ_NOT_AFTER");
+	crq.signer = 0;
+	crq.renew = 0;
+
+	if (tqsl_createCertRequest(out, &crq, 0, 0))
+		return fail("creating request");
+	printf("request written: %s (call %s, provider %s / %s)\n", out, crq.callSign,
+		crq.providerName, crq.providerUnit);
+	return 0;
+}
+
+static int cmd_list() {
+	tQSL_Cert *certs = nullptr;
+	int ncerts = 0;
+	int flags = TQSL_SELECT_CERT_WITHKEYS | TQSL_SELECT_CERT_EXPIRED | TQSL_SELECT_CERT_SUPERCEDED;
+	if (tqsl_selectCertificates(&certs, &ncerts, 0, 0, 0, 0, flags))
+		return fail("listing certificates");
+	for (int i = 0; i < ncerts; i++) {
+		char call[64] = "", nb[16] = "", na[16] = "", exp[16] = "";
+		long serial = 0;
+		int dxcc = 0, pending = 0, expired = 0, superceded = 0, keyonly = 0;
+		tqsl_getCertificateKeyOnly(certs[i], &keyonly);
+		tqsl_getCertificateCallSign(certs[i], call, sizeof call);
+		tqsl_getCertificateDXCCEntity(certs[i], &dxcc);
+		if (keyonly) {
+			printf("%s\tdxcc=%d\tstatus=pending-request\n", call, dxcc);
+			continue;
+		}
+		tQSL_Date d;
+		if (!tqsl_getCertificateQSONotBeforeDate(certs[i], &d)) tqsl_convertDateToText(&d, nb, sizeof nb);
+		if (!tqsl_getCertificateQSONotAfterDate(certs[i], &d)) tqsl_convertDateToText(&d, na, sizeof na);
+		if (!tqsl_getCertificateNotAfterDate(certs[i], &d)) tqsl_convertDateToText(&d, exp, sizeof exp);
+		tqsl_getCertificateSerial(certs[i], &serial);
+		tqsl_isCertificateExpired(certs[i], &expired);
+		tqsl_isCertificateSuperceded(certs[i], &superceded);
+		(void)pending;
+		printf("%s\tdxcc=%d\tserial=%ld\tqso_from=%s\tqso_to=%s\texpires=%s\tstatus=%s\n", call, dxcc, serial,
+			nb, na, exp, expired ? "expired" : superceded ? "superseded" : "active");
+	}
+	tqsl_freeCertificateList(certs, ncerts);
+	return 0;
+}
+
+static int cmd_export(const char *out) {
+	tQSL_Cert *certs = nullptr;
+	int ncerts = 0;
+	if (tqsl_selectCertificates(&certs, &ncerts, 0, 0, 0, 0, 0))
+		return fail("listing certificates");
+	if (ncerts < 1) {
+		fprintf(stderr, "tqsl-crq: no active certificate to export\n");
+		return 1;
+	}
+	if (tqsl_beginSigning(certs[0], const_cast<char *>(env("TQSL_KEY_PASSWORD")), 0, 0))
+		return fail("unlocking private key");
+	if (tqsl_exportPKCS12File(certs[0], out, env("P12_PASSWORD")))
+		return fail("exporting PKCS#12");
+	tqsl_endSigning(certs[0]);
+	tqsl_freeCertificateList(certs, ncerts);
+	printf("exported: %s\n", out);
+	return 0;
+}
+
+static int import_cb(int type, const char *message, void *) {
+	printf("%s: %s\n", type == TQSL_CERT_CB_RESULT ? "result" : "note", message ? message : "");
+	return 0;
+}
+
+static int cmd_import(const char *file) {
+	std::string f = file;
+	bool p12 = f.size() > 4 && (f.substr(f.size() - 4) == ".p12" || f.substr(f.size() - 4) == ".P12");
+	int rc;
+	if (p12)
+		rc = tqsl_importPKCS12File(file, env("P12_PASSWORD"), env("TQSL_KEY_PASSWORD"), 0, import_cb, 0);
+	else
+		rc = tqsl_importTQSLFile(file, import_cb, 0);
+	if (rc)
+		return fail("import");
+	printf("imported: %s\n", file);
+	return 0;
+}
+
+int main(int argc, char **argv) {
+	if (tqsl_init())
+		return fail("tqsl_init");
+	std::string cmd = argc > 1 ? argv[1] : "";
+	if (cmd == "request" && argc == 3) return cmd_request(argv[2]);
+	if (cmd == "list" && argc == 2) return cmd_list();
+	if (cmd == "export" && argc == 3) return cmd_export(argv[2]);
+	if (cmd == "import" && argc == 3) return cmd_import(argv[2]);
+	fprintf(stderr, "usage: tqsl-crq request <out.tq5> | list | export <out.p12> | import <file>\n");
+	return 2;
+}
