@@ -1,0 +1,88 @@
+// GET /api/health: every outside feed's last success, judged against how often it should succeed. A feed is "stale"
+// when it has not worked within its maximum age (counted from server start when it never has), so one failed fetch
+// is not an outage. The reply is 503 when any feed that alerts is stale: Uptime Kuma watches that. The nightly LoTW
+// sync has its own push monitor and the contest calendar is only fetched when a page asks, so those two are
+// reported but never alert.
+import { existsSync, readdirSync } from 'node:fs';
+import type { Config } from '../config.js';
+import type { Log } from '../db.js';
+import { clock, contestsHealth } from '../extras.js';
+import { ctyInfo } from './dxcc.js';
+import { sourceState } from './nets.js';
+import { satsStatus } from './sats.js';
+import { solarHealth } from './solar.js';
+import { spotSources } from './spots.js';
+import { hubFor } from './wsjtx.js';
+import { Reply, type Feature } from './types.js';
+
+export interface FeedHealth {
+  id: string; label: string; enabled: boolean;
+  /** Last success, ISO; null if never since the data began. */
+  okAt: string | null; error: string | null;
+  /** Hours it may go without a success; null when age does not matter. */
+  maxAgeH: number | null; alert: boolean; stale: boolean;
+}
+
+const STARTED = Date.now();
+
+export function feeds(cfg: Config, log: Log, now = clock().getTime()): FeedHealth[] {
+  const out: FeedHealth[] = [];
+  const add = (f: Omit<FeedHealth, 'stale'> & { down?: boolean }) => {
+    const since = f.okAt ? Date.parse(f.okAt) : null;
+    // never worked: allow the server its first maxAge to get going
+    const base = since ?? STARTED;
+    const stale = f.enabled && (f.down === true || (f.maxAgeH !== null && now - base > f.maxAgeH * 3600_000));
+    const { down: _d, ...rest } = f;
+    out.push({ ...rest, stale });
+  };
+  const env = process.env;
+
+  const last = log.getState('sync.last');
+  const sync = last ? JSON.parse(last) as { finished?: string; ok?: boolean; error?: string } : null;
+  add({ id: 'lotw', label: 'LoTW sync', enabled: !!cfg.lotw?.username, okAt: sync?.ok ? sync.finished ?? null : null, error: sync && !sync.ok ? sync.error ?? 'last sync failed' : null, maxAgeH: 30, alert: false });
+
+  const sol = solarHealth();
+  add({ id: 'solar', label: 'Solar (HamQSL)', enabled: true, okAt: sol.okAt, error: sol.error, maxAgeH: 4, alert: true });
+
+  const sp = spotSources();
+  add({ id: 'cluster', label: 'DX cluster', enabled: sp.cluster.enabled, okAt: sp.cluster.lastSpot, error: sp.cluster.connected ? null : sp.cluster.lastError ?? 'not connected', maxAgeH: 1, alert: true });
+  add({ id: 'rbn', label: 'Reverse Beacon Network', enabled: sp.rbn.enabled, okAt: sp.rbn.connected ? clock().toISOString() : sp.rbn.since, error: sp.rbn.connected ? null : sp.rbn.lastError ?? 'not connected', maxAgeH: 1, alert: true });
+  add({ id: 'pota', label: 'POTA spots', enabled: sp.pota.enabled, okAt: sp.pota.connected ? sp.pota.lastSpot ?? clock().toISOString() : null, error: sp.pota.lastError, maxAgeH: 2, alert: true });
+
+  const sats = satsStatus(log);
+  const satErr = sats.error;
+  add({ id: 'tle', label: 'Satellite elements (CelesTrak)', enabled: true, okAt: sats.tleUpdated, error: satErr, maxAgeH: 48, alert: true });
+  add({ id: 'satnogs', label: 'Satellite transmitters (SatNOGS)', enabled: env.SATS_TX_URL !== 'off', okAt: sats.txUpdated, error: satErr, maxAgeH: 96, alert: true });
+
+  const cty = ctyInfo(log);
+  add({ id: 'cty', label: 'Country file (cty.csv)', enabled: env.W1GIV_CTY_URL?.trim() !== 'off', okAt: cty.checkedAt ?? null, error: null, maxAgeH: 9 * 24, alert: true });
+
+  for (const [id, label] of [['directory', 'Net directory sheet'], ['hamfests', 'Hamfest sheet']] as const) {
+    const s = sourceState(log, id);
+    add({ id, label, enabled: s.configured, okAt: s.okAt, error: s.error, maxAgeH: 12, alert: true });
+  }
+
+  add({ id: 'contests', label: 'Contest calendar (WA7BNM)', enabled: !env.W1GIV_CONTESTS_FILE, okAt: contestsHealth.okAt, error: contestsHealth.error, maxAgeH: null, alert: false });
+
+  const dir = env.W1GIV_LICENSES_DIR?.trim();
+  let licenses = false;
+  try { licenses = !!dir && existsSync(dir) && readdirSync(dir).length > 0; } catch { /* unreadable */ }
+  add({ id: 'licenses', label: 'FCC license build', enabled: !!dir, okAt: licenses ? clock().toISOString() : null, error: licenses ? null : 'the license folder is missing or empty', maxAgeH: null, alert: true, down: !licenses });
+
+  const w = env.W1GIV_WSJTX_PORT === 'off' ? null : hubFor(log, cfg).listening;
+  add({ id: 'wsjtx', label: 'WSJT-X UDP listener', enabled: !!w, okAt: w && !w.error && w.port ? clock().toISOString() : null, error: w?.error ?? null, maxAgeH: null, alert: true, down: !!w?.error });
+
+  return out;
+}
+
+export const health: Feature = {
+  name: 'health',
+  routes: [{
+    method: 'GET', path: '/api/health', handle: ({ cfg, log }) => {
+      const list = feeds(cfg, log);
+      const bad = list.filter((f) => f.alert && f.stale);
+      const body = { ok: bad.length === 0, checkedAt: clock().toISOString(), stale: bad.map((f) => f.id), feeds: list };
+      return bad.length ? new Reply(503, body) : body;
+    },
+  }],
+};

@@ -527,6 +527,9 @@ const status: Record<SpotSource, SourceStatus> = {
   pota: { enabled: false, connected: false, lastSpot: null, lastError: null, since: null },
 };
 
+/** For /api/health. */
+export const spotSources = () => status;
+
 const buffer = new SpotBuffer(500);
 const worked = new Worked();
 

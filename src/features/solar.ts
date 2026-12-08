@@ -82,6 +82,8 @@ export function parseSolarXml(xml: string): Solar {
 
 let current: { data: Solar; fetchedAt: string } | null = null;
 let lastError: string | null = null;
+/** For /api/health: when the last fetch worked, and the error since if any. */
+export const solarHealth = () => ({ okAt: current?.fetchedAt ?? null, error: lastError });
 
 function load(log: Log): void {
   const row = log.db.prepare('SELECT fetched_at, xml FROM solar_cache WHERE id = 1').get() as { fetched_at: string; xml: string } | undefined;

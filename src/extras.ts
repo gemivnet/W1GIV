@@ -164,17 +164,25 @@ export const isMajorContest = (title: string) => MAJOR.some((r) => r.test(title)
 
 const FEED = 'https://www.contestcalendar.com/calendar.rss';
 let cache: { at: number; items: Contest[] } | null = null;
+/** For /api/health: the calendar is fetched when a page asks for it, so only its last result counts. */
+export const contestsHealth = { okAt: null as string | null, error: null as string | null };
 
 /** WA7BNM's contest calendar (next 8 days), cached for 6 hours. */
 export async function contests(fetchImpl: typeof fetch = fetch, now = clock()): Promise<Contest[]> {
   // W1GIV_CONTESTS_FILE: read the feed from a file instead (screenshots and tests stay offline and stable).
   if (process.env.W1GIV_CONTESTS_FILE) return parseContestRss(readFileSync(process.env.W1GIV_CONTESTS_FILE, 'utf8'), now);
   if (cache && now.getTime() - cache.at < 6 * 3600 * 1000) return cache.items;
-  const res = await fetchImpl(FEED, { headers: { 'User-Agent': 'w1giv-station-manager' }, signal: AbortSignal.timeout(20_000) });
-  if (!res.ok) throw new Error(`contest calendar HTTP ${res.status}`);
-  const items = parseContestRss(await res.text(), now);
-  cache = { at: now.getTime(), items };
-  return items;
+  try {
+    const res = await fetchImpl(FEED, { headers: { 'User-Agent': 'w1giv-station-manager' }, signal: AbortSignal.timeout(20_000) });
+    if (!res.ok) throw new Error(`contest calendar HTTP ${res.status}`);
+    const items = parseContestRss(await res.text(), now);
+    cache = { at: now.getTime(), items };
+    contestsHealth.okAt = now.toISOString(); contestsHealth.error = null;
+    return items;
+  } catch (e) {
+    contestsHealth.error = (e as Error).message;
+    throw e;
+  }
 }
 
 export function parseContestRss(xml: string, now = new Date()): Contest[] {

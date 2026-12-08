@@ -338,7 +338,7 @@ export function allPasses(log: Log, obs: Observer, hours: number, now: number): 
   return passes;
 }
 
-function status(log: Log) {
+export function satsStatus(log: Log) {
   return {
     tleUpdated: meta(log, 'tle_fetched') ?? null, txUpdated: meta(log, 'tx_fetched') ?? null,
     error: [meta(log, 'tle_error'), meta(log, 'tx_error')].filter(Boolean).join('; ') || null,
@@ -358,7 +358,7 @@ export const sats: Feature = {
       method: 'GET', path: '/api/sats',
       handle: ({ log, cfg }) => {
         const txs = loadTransmitters(log);
-        return { ...status(log), grid: observerFor(cfg)?.grid ?? null, sats: loadTle(log).map((t) => satInfo(t, txs.get(t.norad) ?? [])) };
+        return { ...satsStatus(log), grid: observerFor(cfg)?.grid ?? null, sats: loadTle(log).map((t) => satInfo(t, txs.get(t.norad) ?? [])) };
       },
     },
     {
@@ -370,9 +370,9 @@ export const sats: Feature = {
         const norad = q.get('norad');
         const now = clock().getTime();
         const o = observerFor(cfg);
-        if (!o) return { ...status(log), grid: null, now: iso(now), passes: [] };
+        if (!o) return { ...satsStatus(log), grid: null, now: iso(now), passes: [] };
         const passes = allPasses(log, o.obs, hours, now).filter((p) => p.maxEl >= minEl && (!norad || String(p.norad) === norad));
-        return { ...status(log), grid: o.grid, now: iso(now), passes };
+        return { ...satsStatus(log), grid: o.grid, now: iso(now), passes };
       },
     },
     {
