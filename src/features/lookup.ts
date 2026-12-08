@@ -19,10 +19,12 @@ import { Reply, type Feature } from './types.js';
 export type LookupSource = 'qrz' | 'fcc' | 'callook' | 'cty';
 
 export interface LookupFields {
-  name?: string; city?: string; state?: string; zip?: string; county?: string; country?: string;
+  name?: string; street?: string; city?: string; state?: string; zip?: string; county?: string; country?: string;
   grid?: string; lat?: number; lon?: number;
   licenseClass?: string; licenseStatus?: string; granted?: string; expires?: string; previousCall?: string;
   dxcc?: number; entity?: string; cqz?: number; ituz?: number; continent?: string;
+  /** QSL manager or route the station asks for (QRZ qslmgr). */
+  qslVia?: string;
 }
 export type LookupField = keyof LookupFields;
 
@@ -159,6 +161,7 @@ export class LicenseStore {
     const fields: LookupFields = {
       name: name ? titleCase(name) : undefined,
       // A licensee who asked the FCC to withhold the address keeps only the state.
+      street: !rec.withheld && a.st ? titleCase(a.st) : undefined,
       city: !rec.withheld && a.c ? titleCase(a.c) : undefined,
       state: a.s || undefined,
       zip: !rec.withheld && a.z ? a.z : undefined,
@@ -184,7 +187,7 @@ function licenseStore(dir: string): LicenseStore {
 export function parseCallook(json: unknown): Hit | null {
   const j = json as {
     status?: string; name?: string; current?: { callsign?: string; operClass?: string }; previous?: { callsign?: string };
-    address?: { line2?: string }; location?: { latitude?: string; longitude?: string; gridsquare?: string };
+    address?: { line1?: string; line2?: string }; location?: { latitude?: string; longitude?: string; gridsquare?: string };
     otherInfo?: { grantDate?: string; expiryDate?: string };
   };
   if (j?.status === 'INVALID') return null;
@@ -195,6 +198,7 @@ export function parseCallook(json: unknown): Hit | null {
   const lat = Number(j.location?.latitude), lon = Number(j.location?.longitude);
   const fields: LookupFields = {
     name: j.name ? titleCase(j.name) : undefined,
+    street: j.address?.line1 ? titleCase(j.address.line1) : undefined,
     city: m ? titleCase(m[1]!) : undefined, state: m?.[2], zip: m?.[3],
     grid: j.location?.gridsquare || undefined,
     lat: Number.isFinite(lat) && j.location?.latitude ? lat : undefined,
@@ -245,6 +249,7 @@ export function qrzFields(c: Record<string, string>): Hit {
   const name = c.name_fmt || [c.nickname || c.fname, c.name].filter(Boolean).join(' ');
   const fields: LookupFields = {
     name: name ? titleCase(name) : undefined,
+    street: c.addr1 || undefined, qslVia: c.qslmgr || undefined,
     city: c.addr2 || undefined, state: c.state || undefined, zip: c.zip || undefined, county: c.county || undefined,
     country: c.country || c.land || undefined,
     grid: c.grid || undefined, lat: flt(c.lat), lon: flt(c.lon),

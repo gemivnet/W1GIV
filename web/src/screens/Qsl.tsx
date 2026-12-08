@@ -1,41 +1,250 @@
-// QSL Cards: LoTW confirmations are live (/api/qsos?confirmed=true&sort=qsl). Paper, bureau and scans are mock.
-import { useState } from 'react';
+// QSL Cards: LoTW confirmations (/api/qsos?confirmed=true&sort=qsl) and paper cards (/api/qsl: queue, mail, receive,
+// postage, scans matched to QSOs, suggestions from unconfirmed entities, printable labels).
+import { useEffect, useRef, useState } from 'react';
 import { api, useLoad } from '../api';
 import { useApp } from '../app';
 import { useRouter, Link } from '../router';
-import { Failed, Loading, Mock, Seg } from '../components/ui';
+import { Failed, Loading, Seg } from '../components/ui';
 import { band, date, mode, n } from '../format';
-import { AWAITING, PAPER_STATS, RECEIVED, SCANS, TO_SEND, type CardRow } from '../mock/qsl';
+import { dollars, qslApi, shrinkImage, type Card, type Route, type Tab } from '../api/qsl';
 
-const PAGE = 50;
+const PAGE = 20;
 const adifDate = (d?: string) => (d && /^\d{8}$/.test(d) ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}` : d ?? '');
 const title = (s?: string) => (s && s === s.toUpperCase() ? s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\b(Of|And|The)\b/g, (w) => w.toLowerCase()) : s ?? '');
 
-type Tab = 'send' | 'await' | 'recv' | 'archive';
-const TABS: { value: Tab; label: string }[] = [
-  { value: 'send', label: `To send · ${TO_SEND.length}` }, { value: 'await', label: `Awaiting · ${AWAITING.length}` },
-  { value: 'recv', label: 'Received' }, { value: 'archive', label: 'Archive' },
-];
-const TAB_VIEW: Record<Tab, { title: string; rows: CardRow[]; cols: [string, string, string]; note: string }> = {
-  send: { title: 'To send', rows: TO_SEND, cols: ['Return', 'Address', 'Why'], note: 'Grouped by route' },
-  await: { title: 'Awaiting reply', rows: AWAITING, cols: ['Sent', 'Waiting', 'Why'], note: 'Oldest first' },
-  recv: { title: 'Received', rows: RECEIVED, cols: ['Arrived', 'Scan', 'Note'], note: 'Newest first' },
-  archive: { title: 'Archive', rows: [], cols: ['Return', 'Address', 'Why'], note: '' },
-};
+const ROUTE: Record<Route, string> = { direct: 'Direct', bureau: 'Bureau', manager: 'Manager' };
+const qsoLine = (c: Card) => `${date(c.qso.ts)} · ${band(c.qso.band)} ${c.qso.mode}`;
+
+function CardDetail({ c, onChange }: { c: Card; onChange: () => void }) {
+  const [via, setVia] = useState(c.via);
+  const [reason, setReason] = useState(c.reason);
+  const [postage, setPostage] = useState('');
+  const [err, setErr] = useState('');
+  useEffect(() => { setVia(c.via); setReason(c.reason); setPostage(''); setErr(''); }, [c.id, c.via, c.reason]);
+  const act = (p: Promise<unknown>) => p.then(() => { setErr(''); onChange(); }, (e: Error) => setErr(e.message));
+  const cents = postage ? Math.round(Number(postage) * 100) : undefined;
+  return (
+    <section className="card" aria-label="Selected card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <Link to={`/qso/${c.qsoId}`} className="m" style={{ fontSize: 18, fontWeight: 600, color: 'var(--ink)', textDecoration: 'none' }}>{c.qso.call}</Link>
+        <span className={c.route === 'bureau' ? 'chip' : 'chip info'}>{ROUTE[c.route]}</span><div style={{ flex: 1 }} />
+        <span style={{ fontSize: 12, color: 'var(--muted)' }}>{title(c.entity ?? '')}</span>
+      </div>
+      {c.scans.length > 0 ? (
+        <a href={qslApi.scanUrl(c.scans[0]!)} target="_blank" rel="noreferrer"><img src={qslApi.scanUrl(c.scans[0]!)} alt={`QSL card from ${c.qso.call}`} style={{ width: '100%', borderRadius: 10, border: '1px solid var(--line2)' }} /></a>
+      ) : (
+        <div style={{ borderRadius: 10, background: 'var(--soft)', border: '1px dashed #C7C7CC', padding: 12, fontSize: 12, color: 'var(--muted)', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 3 }}>
+          <span style={{ fontWeight: 600, color: 'var(--ink2)' }}>Back of the card</span>
+          <span className="m">{c.qso.call} · {c.qso.ts.slice(0, 10)} {c.qso.ts.slice(11, 16)} UTC · {c.qso.freq ? Number(c.qso.freq).toFixed(3) : band(c.qso.band)} {c.qso.mode}{c.qso.rstSent ? ` · ${c.qso.rstSent}` : ''}</span>
+        </div>
+      )}
+      <div style={{ display: 'grid', gridTemplateColumns: '90px 1fr', gap: '8px 12px', fontSize: 13, alignItems: 'center' }}>
+        <span style={{ color: 'var(--muted)' }}>Route</span>
+        <select className="inp" value={c.route} onChange={(e) => act(qslApi.update(c.id, { route: e.target.value as Route }))}>{(Object.keys(ROUTE) as Route[]).map((r) => <option key={r} value={r}>{ROUTE[r]}</option>)}</select>
+        <span style={{ color: 'var(--muted)' }}>Via</span>
+        <input className="inp m" value={via} placeholder="QSL manager" onChange={(e) => setVia(e.target.value.toUpperCase())} onBlur={() => via !== c.via && act(qslApi.update(c.id, { via }))} />
+        <span style={{ color: 'var(--muted)' }}>Why</span>
+        <input className="inp" value={reason} onChange={(e) => setReason(e.target.value)} onBlur={() => reason !== c.reason && act(qslApi.update(c.id, { reason }))} />
+        <span style={{ color: 'var(--muted)' }}>Sent</span>
+        <span>{c.sentAt ? `${c.sentAt.slice(0, 10)}${c.postageCents ? ` · ${dollars(c.postageCents)}` : ''}${c.waitingDays !== null ? ` · ${c.waitingDays} days ago` : ''}` : c.queuedAt ? 'Not yet' : 'Not sending'}</span>
+        <span style={{ color: 'var(--muted)' }}>Received</span><span>{c.rcvdAt ? `${c.rcvdAt.slice(0, 10)}${c.rcvdRoute ? ` · ${ROUTE[c.rcvdRoute as Route] ?? c.rcvdRoute}` : ''}` : 'No'}</span>
+        <span style={{ color: 'var(--muted)' }}>LoTW</span><span>{c.lotwConfirmed ? `${title(c.entity ?? '')} is confirmed on LoTW` : 'Entity not confirmed on LoTW'}</span>
+      </div>
+      {!c.sentAt && c.queuedAt && c.route !== 'bureau' && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}><span style={{ color: 'var(--muted)', width: 90 }}>Postage $</span>
+          <input className="inp m" inputMode="decimal" value={postage} placeholder={c.domestic ? 'domestic default' : 'international default'} onChange={(e) => setPostage(e.target.value.replace(/[^\d.]/g, ''))} style={{ flex: 1 }} /></label>
+      )}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {!c.sentAt && c.queuedAt && <button className="btn bp" type="button" onClick={() => act(qslApi.update(c.id, { sent: cents !== undefined ? { postageCents: cents } : {} }))}>Mark mailed</button>}
+        {c.sentAt && !c.rcvdAt && <button className="btn" type="button" onClick={() => act(qslApi.update(c.id, { sent: false }))}>Not mailed yet</button>}
+        {!c.rcvdAt ? <button className="btn" type="button" onClick={() => act(qslApi.update(c.id, { rcvd: {} }))}>Their card arrived</button>
+          : <button className="btn" type="button" onClick={() => act(qslApi.update(c.id, { rcvd: false }))}>Not received</button>}
+        {c.queuedAt && !c.sentAt && <button className="btn" type="button" onClick={() => act(qslApi.update(c.id, { skip: true }))}>Not sending</button>}
+        {!c.queuedAt && !c.sentAt && <button className="btn" type="button" onClick={() => act(qslApi.queue({ qsoId: c.qsoId }))}>Send a reply</button>}
+        <button className="btn" type="button" onClick={() => { if (confirm(`Forget the card record for ${c.qso.call}? The QSO stays in the log.`)) void act(qslApi.drop(c.id)); }}>Forget</button>
+      </div>
+      {err && <div role="status" style={{ fontSize: 12, color: '#9A3D00' }}>{err}</div>}
+    </section>
+  );
+}
+
+function ScanInbox({ onChange }: { onChange: () => void }) {
+  const scans = useLoad(() => qslApi.scans(), []);
+  const [calls, setCalls] = useState<Record<number, string>>({});
+  const [busy, setBusy] = useState('');
+  const file = useRef<HTMLInputElement>(null);
+  async function upload(files: FileList | null) {
+    if (!files?.length) return;
+    for (const [i, f] of [...files].entries()) {
+      setBusy(`Uploading ${i + 1} of ${files.length}`);
+      try { await qslApi.addScan(await shrinkImage(f), ''); } catch (e) { setBusy(`${f.name}: ${(e as Error).message}`); return; }
+    }
+    setBusy(''); scans.reload(); onChange();
+    if (file.current) file.current.value = '';
+  }
+  async function setCall(id: number) {
+    const call = (calls[id] ?? '').trim();
+    if (call) await qslApi.setScanCall(id, call).catch(() => {});
+    scans.reload();
+  }
+  return (
+    <section className="card" aria-label="Scan inbox" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><h2>Card scans</h2>{scans.data && scans.data.length > 0 && <span className="chip warn">{scans.data.length} to match</span>}<div style={{ flex: 1 }} />
+        <button className="btn" type="button" onClick={() => file.current?.click()}>Add scans</button>
+        <input ref={file} type="file" accept="image/*" multiple hidden onChange={(e) => void upload(e.target.files)} aria-label="Card images" /></div>
+      {busy && <div role="status" style={{ fontSize: 12, color: 'var(--muted)' }}>{busy}</div>}
+      {scans.error ? <Failed error={scans.error} retry={scans.reload} /> : !scans.data ? <Loading /> : scans.data.length === 0 ? (
+        <div style={{ fontSize: 13, color: 'var(--muted)' }}>Photograph or scan received cards and add them here, then match each to its QSO.</div>
+      ) : scans.data.map((s) => (
+        <div key={s.id} style={{ display: 'flex', gap: 12, paddingTop: 10, borderTop: '1px solid var(--line2)', alignItems: 'flex-start' }}>
+          <a href={qslApi.scanUrl(s.id)} target="_blank" rel="noreferrer" style={{ flex: 'none' }}><img src={qslApi.scanUrl(s.id)} alt="Card scan" style={{ width: 84, height: 56, objectFit: 'cover', borderRadius: 5, border: '1px solid #E0E4EA' }} /></a>
+          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {s.call ? <button type="button" className="m" title="Change the call" onClick={() => void qslApi.setScanCall(s.id, '').then(scans.reload)} style={{ fontSize: 13, fontWeight: 600, border: 0, background: 'none', padding: 0, textAlign: 'left', cursor: 'pointer', color: 'var(--ink)' }}>{s.call}</button> : (
+              <form onSubmit={(e) => { e.preventDefault(); void setCall(s.id); }} style={{ display: 'flex', gap: 6 }}>
+                <input className="inp m" placeholder="Call on the card" value={calls[s.id] ?? ''} onChange={(e) => setCalls({ ...calls, [s.id]: e.target.value.toUpperCase() })} style={{ flex: 1, height: 30 }} />
+                <button className="btn" type="submit" style={{ height: 30 }}>Find</button>
+              </form>
+            )}
+            {s.call && (s.candidates.length === 0 ? <span style={{ fontSize: 12, color: 'var(--muted)' }}>No QSO with {s.call} in the log.</span> : s.candidates.map((q) => (
+              <button key={q.qsoId} className="btn" type="button" style={{ height: 28, fontSize: 12, justifyContent: 'flex-start' }} onClick={() => void qslApi.match(s.id, q.qsoId).then(() => { scans.reload(); onChange(); })}>
+                Match {q.ts.slice(0, 10)} · {band(q.band)} {q.mode}
+              </button>
+            )))}
+          </div>
+          <button className="btn" type="button" aria-label="Delete scan" style={{ height: 28, fontSize: 12 }} onClick={() => void qslApi.dropScan(s.id).then(scans.reload)}>Delete</button>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function Paper() {
+  const [tab, setTab] = useState<Tab>('send');
+  const sum = useLoad(() => qslApi.summary(), []);
+  const cards = useLoad(() => qslApi.cards(tab), [tab]);
+  const sug = useLoad(() => qslApi.suggest(), []);
+  const [pick, setPick] = useState<number | null>(null);
+  const [sel, setSel] = useState<Set<number>>(new Set());
+  const [msg, setMsg] = useState('');
+  const [setup, setSetup] = useState(false);
+  const reload = () => { sum.reload(); cards.reload(); sug.reload(); window.dispatchEvent(new Event('w1giv:qsl')); };
+  useEffect(() => { setSel(new Set()); setPick(null); }, [tab]);
+  const list = cards.data ?? [];
+  const cur = list.find((c) => c.id === pick) ?? list[0];
+  const s = sum.data;
+  const tabs: { value: Tab; label: string }[] = [
+    { value: 'send', label: `To send${s ? ` · ${s.toSend}` : ''}` }, { value: 'await', label: `Awaiting${s ? ` · ${s.awaiting}` : ''}` },
+    { value: 'recv', label: `Received${s ? ` · ${s.received}` : ''}` },
+  ];
+  const chosen = sel.size ? [...sel] : list.map((c) => c.id);
+  async function mailed() {
+    if (!chosen.length) return;
+    const r = await qslApi.markSent(chosen);
+    setMsg(`${r.sent} card${r.sent === 1 ? '' : 's'} marked mailed${r.postageCents ? `, ${dollars(r.postageCents)} postage` : ''}.`);
+    setSel(new Set()); reload();
+  }
+  const cols = tab === 'send' ? ['Why', 'Entity'] : tab === 'await' ? ['Sent', 'Waiting'] : ['Arrived', 'Scan'];
+
+  return (
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 4 }}>
+        <h2 style={{ fontSize: 18 }}>Paper and bureau cards</h2>
+        <Seg label="Queue" value={tab} options={tabs} onChange={setTab} />
+        <div style={{ flex: 1 }} />
+        {tab === 'send' && list.length > 0 && <>
+          <a className="btn" href={qslApi.labelsUrl(chosen, 'qso')} target="_blank" rel="noreferrer">Print QSO labels</a>
+          <a className="btn" href={qslApi.labelsUrl(chosen.filter((id) => list.find((c) => c.id === id)?.route !== 'bureau'), 'address')} target="_blank" rel="noreferrer">Print address labels</a>
+          <button className="btn bp" type="button" onClick={() => void mailed()}>{sel.size ? `Mark ${sel.size} mailed` : 'Mark all mailed'}</button>
+        </>}
+        <button className="btn" type="button" onClick={() => setSetup(!setup)} aria-expanded={setup}>Postage and return address</button>
+      </div>
+      {msg && <div role="status" style={{ fontSize: 13, color: 'var(--ink2)' }}>{msg}</div>}
+      {setup && s && <Setup s={s.settings} onSaved={sum.reload} />}
+
+      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        <div style={{ flex: '1 1 600px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <section className="card" aria-label={tabs.find((t) => t.value === tab)!.label} style={{ overflow: 'hidden' }}>
+            {cards.error ? <Failed error={cards.error} retry={cards.reload} /> : !cards.data ? <Loading /> : list.length === 0 ? (
+              <div className="empty">{tab === 'send' ? 'No cards queued. Queue one from a QSO, or from the suggestions below.' : tab === 'await' ? 'No cards out waiting for a reply.' : 'No cards received yet.'}</div>
+            ) : (
+              <div style={{ overflowX: 'auto' }}><table>
+                <thead><tr>{tab === 'send' && <th style={{ width: 28 }}><input type="checkbox" aria-label="Select all" checked={sel.size === list.length} onChange={(e) => setSel(e.target.checked ? new Set(list.map((c) => c.id)) : new Set())} /></th>}<th>Call</th><th>QSO</th><th>Route</th>{cols.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+                <tbody>
+                  {list.map((c) => (
+                    <tr key={c.id} className="click" style={{ background: cur?.id === c.id ? '#F3F8FE' : undefined }} onClick={() => setPick(c.id)} aria-selected={cur?.id === c.id}>
+                      {tab === 'send' && <td onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${c.qso.call}`} checked={sel.has(c.id)} onChange={(e) => { const n = new Set(sel); if (e.target.checked) n.add(c.id); else n.delete(c.id); setSel(n); }} /></td>}
+                      <td className="m" style={{ fontWeight: 600 }}>{c.qso.call}</td>
+                      <td style={{ color: 'var(--ink2)' }}>{qsoLine(c)}</td>
+                      <td><span className={c.route === 'bureau' ? 'chip' : 'chip info'}>{ROUTE[c.route]}{c.via ? ` · ${c.via}` : ''}</span></td>
+                      {tab === 'send' && <><td style={{ color: 'var(--muted)' }}>{c.reason || '·'}</td><td>{title(c.entity ?? '')}{!c.lotwConfirmed && <span className="chip warn" style={{ marginLeft: 6 }}>Needed</span>}</td></>}
+                      {tab === 'await' && <><td className="m">{c.sentAt?.slice(0, 10)}</td><td>{c.waitingDays !== null && <span className={c.waitingDays > 180 ? 'chip warn' : 'chip'}>{c.waitingDays} days</span>}</td></>}
+                      {tab === 'recv' && <><td className="m">{c.rcvdAt?.slice(0, 10)}</td><td>{c.scans.length ? <span className="chip ok">Scanned</span> : <span className="chip">No scan</span>}</td></>}
+                    </tr>
+                  ))}
+                </tbody>
+              </table></div>
+            )}
+          </section>
+
+          <section className="card" aria-label="Worth a card" style={{ overflow: 'hidden' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px 6px', flexWrap: 'wrap' }}><h2>Worth a card</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>Entities worked but not confirmed on LoTW or by a card</span></div>
+            {sug.error ? <Failed error={sug.error} retry={sug.reload} /> : !sug.data ? <Loading /> : sug.data.length === 0 ? <div className="empty">Every entity worked is confirmed or already has a card on the way.</div> : (
+              <div style={{ overflowX: 'auto' }}><table>
+                <thead><tr><th>Entity</th><th>Call</th><th>Latest QSO</th><th>QSOs</th><th></th></tr></thead>
+                <tbody>
+                  {sug.data.slice(0, 12).map((x) => (
+                    <tr key={x.qsoId}>
+                      <td>{title(x.entity ?? '')}</td>
+                      <td className="m" style={{ fontWeight: 600 }}><Link to={`/qso/${x.qsoId}`} style={{ color: 'var(--ink)', textDecoration: 'none' }}>{x.call}</Link></td>
+                      <td style={{ color: 'var(--ink2)' }}>{date(x.ts)} · {band(x.band)} {x.mode}</td>
+                      <td className="m">{x.qsos}</td>
+                      <td><button className="btn" type="button" style={{ height: 26, fontSize: 12 }} onClick={() => void qslApi.queue({ qsoId: x.qsoId, reason: x.reason }).then(reload)}>Queue a card</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table></div>
+            )}
+          </section>
+        </div>
+
+        <div style={{ flex: '0 1 360px', minWidth: 'min(300px, 100%)', display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {cur && <CardDetail c={cur} onChange={reload} />}
+          <ScanInbox onChange={reload} />
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Setup({ s, onSaved }: { s: { returnAddress: string; postageUs: number; postageIntl: number }; onSaved: () => void }) {
+  const [ret, setRet] = useState(s.returnAddress);
+  const [us, setUs] = useState((s.postageUs / 100).toFixed(2));
+  const [intl, setIntl] = useState((s.postageIntl / 100).toFixed(2));
+  const [note, setNote] = useState('');
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    try { await qslApi.settings({ returnAddress: ret, postageUs: Math.round(Number(us) * 100), postageIntl: Math.round(Number(intl) * 100) }); setNote('Saved.'); onSaved(); } catch (x) { setNote((x as Error).message); }
+  }
+  return (
+    <form className="card" aria-label="Postage and return address" onSubmit={save} style={{ padding: '14px 16px', display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">DOMESTIC STAMP $</span><input className="inp m" value={us} onChange={(e) => setUs(e.target.value)} style={{ width: 110 }} /></label>
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">INTERNATIONAL $</span><input className="inp m" value={intl} onChange={(e) => setIntl(e.target.value)} style={{ width: 110 }} /></label>
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 280px' }}><span className="lbl">RETURN ADDRESS (FOR ADDRESS LABELS)</span><textarea className="inp" rows={3} value={ret} onChange={(e) => setRet(e.target.value)} style={{ height: 'auto', padding: 8 }} /></label>
+      <button className="btn bp" type="submit">Save</button>
+      {note && <span role="status" style={{ fontSize: 12, color: 'var(--muted)' }}>{note}</span>}
+    </form>
+  );
+}
 
 export default function Qsl() {
   const { stations, status } = useApp();
   const { go } = useRouter();
   const [page, setPage] = useState(0);
-  const [tab, setTab] = useState<Tab>('send');
-  const [pick, setPick] = useState('3B8FA');
   const list = useLoad(() => api.qsos({ confirmed: true, sort: 'qsl', limit: PAGE, offset: page * PAGE }), [page]);
   const per = status?.stations ?? [];
   const confirmed = per.reduce((a, s) => a + s.confirmed, 0);
   const awaiting = per.reduce((a, s) => a + Math.max(0, s.in_lotw + s.uploaded - s.confirmed), 0);
   const stName = (id: string) => stations.find((s) => s.id === id);
-  const view = TAB_VIEW[tab];
-  const sel = view.rows.find((r) => r.call === pick) ?? view.rows[0];
   const rows = list.data?.rows ?? [];
 
   return (
@@ -56,13 +265,7 @@ export default function Qsl() {
           <div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{status ? n(awaiting) : '…'}</div>
           <div style={{ fontSize: 12, color: 'var(--muted)' }}>In LoTW, the other station has not uploaded</div>
         </div>
-        {PAPER_STATS.map((s) => (
-          <div key={s.lbl} className="card" style={{ padding: '12px 14px', minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><span className="lbl" style={{ whiteSpace: 'nowrap' }}>{s.lbl}</span><div style={{ flex: 1 }} /><Mock what="Paper card tracking" /></div>
-            <div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{s.val}</div>
-            <div style={{ fontSize: 12, color: 'var(--muted)' }}>{s.sub}</div>
-          </div>
-        ))}
+        <PaperStat />
       </div>
 
       <section className="card" aria-label="LoTW confirmations" style={{ overflow: 'hidden' }}>
@@ -103,71 +306,30 @@ export default function Qsl() {
         )}
       </section>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 4 }}>
-        <h2 style={{ fontSize: 18 }}>Paper and bureau cards</h2>
-        <Mock what="Paper card tracking" />
-        <Seg label="Queue" value={tab} options={TABS} onChange={setTab} />
-        <div style={{ flex: 1 }} />
-        <button className="btn">Scan received cards</button>
-        <button className="btn bp">Mark batch mailed</button>
-      </div>
-
-      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-        <section className="card" aria-label={view.title} style={{ flex: '1 1 600px', minWidth: 0, overflow: 'hidden' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px 6px' }}><h2>{view.title}</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>{view.note}</span></div>
-          {view.rows.length === 0 ? <div className="empty">No archived cards yet.</div> : (
-            <div style={{ overflowX: 'auto' }}><table>
-              <thead><tr><th>Call</th><th>QSO</th><th>Route</th>{view.cols.map((c) => <th key={c}>{c}</th>)}</tr></thead>
-              <tbody>
-                {view.rows.map((q) => (
-                  <tr key={q.call} className="click" style={{ background: sel?.call === q.call ? '#F3F8FE' : undefined }} onClick={() => setPick(q.call)} aria-selected={sel?.call === q.call}>
-                    <td className="m" style={{ fontWeight: 600 }}>{q.call}</td>
-                    <td style={{ color: 'var(--ink2)' }}>{q.qso}</td>
-                    <td><span className={q.route === 'Direct' ? 'chip info' : 'chip'}>{q.route}</span></td>
-                    <td>{q.ret}</td>
-                    <td>{q.ac ? <span className={q.ac}>{q.addr}</span> : q.addr}</td>
-                    <td style={{ color: 'var(--muted)' }}>{q.why}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table></div>
-          )}
-        </section>
-
-        <div style={{ flex: '0 1 360px', minWidth: 'min(300px, 100%)', display: 'flex', flexDirection: 'column', gap: 16 }}>
-          {sel && (
-            <section className="card" aria-label="Selected card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><span className="m" style={{ fontSize: 18, fontWeight: 600 }}>{sel.call}</span><span className={sel.route === 'Direct' ? 'chip info' : 'chip'}>{sel.route}</span><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>{sel.country}</span></div>
-              <div style={{ aspectRatio: '1.55', borderRadius: 10, background: 'var(--soft)', border: '1px dashed #C7C7CC', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12, color: 'var(--muted)', textAlign: 'center', padding: 12 }}>
-                <span style={{ fontWeight: 600, color: 'var(--ink2)' }}>W1GIV QSL · back</span>
-                <span className="m">{sel.back}</span>
-                <span>TS-520S · G5RV Jr · 100 W</span>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr', gap: '8px 12px', fontSize: 13 }}>
-                <span style={{ color: 'var(--muted)' }}>Via</span><span>{sel.via}</span>
-                <span style={{ color: 'var(--muted)' }}>Return</span><span>{sel.ret || 'None'}</span>
-                <span style={{ color: 'var(--muted)' }}>Address</span><span>{sel.verified}</span>
-                <span style={{ color: 'var(--muted)' }}>Postage</span><span className="m">{sel.postage}</span>
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button className="btn">Print envelope</button><button className="btn">Print SAE</button><button className="btn">Mark sent</button></div>
-            </section>
-          )}
-
-          <section className="card" aria-label="Scan inbox" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><h2>Scan inbox</h2><span className="chip warn">{SCANS.length} to match</span></div>
-            {SCANS.map((s) => (
-              <div key={s.call} style={{ display: 'flex', alignItems: 'center', gap: 12, paddingTop: 8, borderTop: '1px solid var(--line2)' }}>
-                <div style={{ width: 58, height: 38, borderRadius: 5, background: '#EEF1F5', border: '1px solid #E0E4EA', flex: 'none' }} />
-                <div style={{ flex: 1, minWidth: 0 }}><div className="m" style={{ fontSize: 13, fontWeight: 600 }}>{s.call}</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>{s.match}</div></div>
-                <button className="btn" style={{ height: 28 }}>{s.act}</button>
-              </div>
-            ))}
-          </section>
-        </div>
-      </div>
+      <Paper />
       <style>{`
         @media (max-width: 1000px) { .qsl-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } }
       `}</style>
+    </>
+  );
+}
+
+function PaperStat() {
+  const sum = useLoad(() => qslApi.summary(), []);
+  useEffect(() => { const f = () => sum.reload(); window.addEventListener('w1giv:qsl', f); return () => window.removeEventListener('w1giv:qsl', f); }, [sum.reload]);
+  const s = sum.data;
+  return (
+    <>
+      <div className="card" style={{ padding: '12px 14px', minWidth: 0 }}>
+        <div className="lbl">CARDS TO SEND</div>
+        <div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{s ? n(s.toSend) : '…'}</div>
+        <div style={{ fontSize: 12, color: 'var(--muted)' }}>{s ? `${s.toSendDirect} direct · ${s.toSend - s.toSendDirect} bureau · ${s.awaiting} awaiting reply` : ''}</div>
+      </div>
+      <div className="card" style={{ padding: '12px 14px', minWidth: 0 }}>
+        <div className="lbl">POSTAGE {s?.year ?? ''}</div>
+        <div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{s ? dollars(s.postageYear) : '…'}</div>
+        <div style={{ fontSize: 12, color: 'var(--muted)' }}>{s ? `${s.received} card${s.received === 1 ? "" : "s"} received · ${dollars(s.postageAll)} all time` : ''}</div>
+      </div>
     </>
   );
 }

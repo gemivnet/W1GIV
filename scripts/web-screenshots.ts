@@ -171,6 +171,18 @@ const VQ: [string, number, string, string][] = [
 for (const [i, [call, freq, mode, grid]] of VQ.entries())
   await post(`/api/contest/sessions/${cs.id}/qsos`, { call, freq, mode, rcvd: { grid }, ts: new Date(Date.parse(NOW) - (VQ.length - i) * 4 * 60_000).toISOString() });
 
+// Paper cards on the invented log: queue the suggested ones, mail two, one reply arrived.
+const sugg = await fetch(base + '/api/qsl/suggest').then((r) => r.json() as Promise<{ qsoId: number; reason: string }[]>);
+const qc: { id: number }[] = [];
+const recentJ = await fetch(base + '/api/qsos?limit=40').then((r) => r.json() as Promise<{ id: number }[] | { rows: { id: number }[] }>);
+const recent = { rows: Array.isArray(recentJ) ? recentJ : recentJ.rows };
+const cardPick = [...sugg.map((x) => ({ qsoId: x.qsoId, reason: x.reason })), ...recent.rows.filter((_, i) => i % 7 === 3).map((r) => ({ qsoId: r.id, reason: 'Asked for a card' }))].slice(0, 6);
+for (const x of cardPick) qc.push(await post('/api/qsl/cards', x));
+if (qc.length >= 3) {
+  await post('/api/qsl/cards/sent', { ids: [qc[0]!.id, qc[1]!.id], at: new Date(Date.parse(NOW) - 40 * 86_400_000).toISOString() });
+  await fetch(`${base}/api/qsl/cards/${qc[0]!.id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ rcvd: { at: new Date(Date.parse(NOW) - 3 * 86_400_000).toISOString() } }) });
+}
+
 const { chromium } = await import('playwright');
 const browser = await chromium.launch();
 const out = new URL('../docs/screenshots/web/', import.meta.url).pathname;

@@ -36,10 +36,11 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
   qso: { file: 'QsoDetail.tsx', route: '/qso/:id', panels: [
     { panel: 'Contact, station, confirmations, fields', real: '/api/qsos/:id, /api/qsos?call=' },
     { panel: 'Lookup, resolved DXCC entity', real: '/api/lookup/:call (QRZ, FCC license data, callook, cty)' },
+    { panel: 'Paper card', real: '/api/qsl/qso/:id' },
   ] },
   qsl: { file: 'Qsl.tsx', route: '/qsl', panels: [
     { panel: 'LoTW confirmations and counts', real: '/api/qsos?confirmed=true&sort=qsl, /api/status' },
-    { panel: 'Paper and bureau cards, postage, scans', mock: 'paper QSL tracking' },
+    { panel: 'Paper and bureau cards, postage, scans, suggestions, labels', real: '/api/qsl (cards, scans, labels)' },
   ] },
   awards: { file: 'Awards.tsx', route: '/awards', panels: [
     { panel: 'DXCC, WAS, by band, entities', real: '/api/awards (DXCC field, else the cty resolver; confirmed = LoTW)' },

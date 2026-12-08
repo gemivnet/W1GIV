@@ -71,7 +71,7 @@ test('license build: picks the person and record for the call', () => {
   const s = new LicenseStore(makeBuild());
   const k = s.lookup('K0TST')!.fields;
   assert.deepEqual(k, {
-    name: 'Pat Q Doe', city: 'Exampleville', state: 'IL', zip: '00001', licenseClass: 'Amateur Extra', licenseStatus: 'Active',
+    name: 'Pat Q Doe', street: '1 Elm St', city: 'Exampleville', state: 'IL', zip: '00001', licenseClass: 'Amateur Extra', licenseStatus: 'Active',
     granted: '2020-02-03', expires: '2030-02-03', previousCall: 'N0OLD',
   });
   assert.equal(s.lookup('N0OLD')!.fields.licenseStatus, 'Cancelled');
@@ -94,7 +94,7 @@ const CALLOOK = {
 test('callook: VALID parsed, INVALID is not found, anything else is an error', () => {
   const h = parseCallook(CALLOOK)!;
   assert.deepEqual(h.fields, {
-    name: 'Robin Example', city: 'Sampletown', state: 'IA', zip: '00004', grid: 'EN31am', lat: 41.5, lon: -93.5,
+    name: 'Robin Example', street: '1 Sample Rd', city: 'Sampletown', state: 'IA', zip: '00004', grid: 'EN31am', lat: 41.5, lon: -93.5,
     licenseClass: 'Amateur Extra', licenseStatus: 'Active', granted: '2021-03-04', expires: '2031-03-04', previousCall: 'N0WEB',
   });
   assert.equal(h.notes!.grid, 'from geocoded address');
@@ -119,7 +119,7 @@ test('QRZ XML: session key, errors and the Callsign record', () => {
   const p = parseQrz(QRZ_RECORD);
   const f = qrzFields(p.callsign!).fields;
   assert.deepEqual(f, {
-    name: 'Kim Beispiel', city: 'Musterstadt', state: undefined, zip: undefined, county: undefined, country: 'Germany', grid: 'JO40bc',
+    name: 'Kim Beispiel', street: 'Musterweg 1', qslVia: undefined, city: 'Musterstadt', state: undefined, zip: undefined, county: undefined, country: 'Germany', grid: 'JO40bc',
     lat: 50.1, lon: 8.6, licenseClass: 'Advanced', granted: '2010-01-01', expires: undefined, previousCall: 'DL9OLD', dxcc: 230, cqz: 14, ituz: 28,
   });
   assert.equal(qrzFields({ ...p.callsign!, geoloc: 'geocode' }).notes!.grid, 'QRZ location from geocode');

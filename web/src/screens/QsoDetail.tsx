@@ -2,6 +2,8 @@
 // and a callsign lookup (/api/lookup/<call>) with each field's source.
 import { api, ApiError, useLoad, type Qso, type Station } from '../api';
 import { lookupApi, SOURCE_LABEL, type Lookup, type LookupField } from '../api/lookup';
+import { dollars, qslApi, type Route } from '../api/qsl';
+import { useState } from 'react';
 import { useApp } from '../app';
 import { Link, useRouter } from '../router';
 import { Failed, Loading } from '../components/ui';
@@ -183,6 +185,7 @@ function Detail({ q, crumb }: { q: Qso; crumb: React.ReactNode }) {
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
           <LookupCard call={q.call} state={lk} />
+          <PaperCard qsoId={q.id} />
           <section className="card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 8 }}>
             <h2>Notes</h2>
             {notes.length ? notes.map((t, i) => <p key={i} style={{ margin: 0, fontSize: 13, color: 'var(--ink2)', lineHeight: 1.5 }}>{t}</p>)
@@ -262,6 +265,43 @@ function LookupCard({ call, state }: { call: string; state: { data?: Lookup; err
           {failed.length > 0 && <div style={{ fontSize: 12, color: 'var(--muted)' }}>{failed.map((s) => `${SOURCE_LABEL[s.source]} unavailable: ${s.detail ?? 'error'}`).join('. ')}</div>}
         </>
       )}
+    </section>
+  );
+}
+
+/** The paper card for this QSO: queue one, mark it mailed or received (/api/qsl). */
+function PaperCard({ qsoId }: { qsoId: number }) {
+  const st = useLoad(() => qslApi.forQso(qsoId), [qsoId]);
+  const [err, setErr] = useState('');
+  const c = st.data?.card;
+  const act = (p: Promise<unknown>) => p.then(() => { setErr(''); st.reload(); }, (e: Error) => setErr(e.message));
+  const ROUTE: Record<Route, string> = { direct: 'Direct', bureau: 'Bureau', manager: 'Manager' };
+  return (
+    <section className="card" aria-label="Paper card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><h2>Paper card</h2><div style={{ flex: 1 }} /><Link to="/qsl" style={{ fontSize: 12 }}>QSL Cards</Link></div>
+      {st.error ? <Failed error={st.error} retry={st.reload} /> : !st.data ? <Loading /> : !c ? (
+        <>
+          <div style={{ fontSize: 13, color: 'var(--muted)' }}>No card sent or received for this contact.</div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button className="btn" type="button" onClick={() => act(qslApi.queue({ qsoId }))}>Queue a card</button>
+            <button className="btn" type="button" onClick={() => act(qslApi.received(qsoId))}>Their card arrived</button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div style={{ display: 'grid', gridTemplateColumns: '90px 1fr', gap: '6px 12px', fontSize: 13 }}>
+            <span style={{ color: 'var(--muted)' }}>Route</span><span>{ROUTE[c.route]}{c.via ? ` via ${c.via}` : ''}</span>
+            <span style={{ color: 'var(--muted)' }}>Sent</span><span>{c.sentAt ? `${c.sentAt.slice(0, 10)}${c.postageCents ? ` · ${dollars(c.postageCents)}` : ''}` : c.queuedAt ? 'Queued to send' : 'Not sending'}</span>
+            <span style={{ color: 'var(--muted)' }}>Received</span><span>{c.rcvdAt ? c.rcvdAt.slice(0, 10) : c.waitingDays !== null ? `Waiting ${c.waitingDays} days` : 'No'}</span>
+          </div>
+          {c.scans.length > 0 && <a href={qslApi.scanUrl(c.scans[0]!)} target="_blank" rel="noreferrer"><img src={qslApi.scanUrl(c.scans[0]!)} alt={`QSL card from ${c.qso.call}`} style={{ width: '100%', borderRadius: 8, border: '1px solid var(--line2)' }} /></a>}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {!c.sentAt && c.queuedAt && <button className="btn" type="button" onClick={() => act(qslApi.update(c.id, { sent: {} }))}>Mark mailed</button>}
+            {!c.rcvdAt && <button className="btn" type="button" onClick={() => act(qslApi.update(c.id, { rcvd: {} }))}>Their card arrived</button>}
+          </div>
+        </>
+      )}
+      {err && <div role="status" style={{ fontSize: 12, color: '#9A3D00' }}>{err}</div>}
     </section>
   );
 }

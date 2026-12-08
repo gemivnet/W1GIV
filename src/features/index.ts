@@ -9,8 +9,9 @@ import { rigs } from './rigs.js';
 import { dxcc } from './dxcc.js';
 import { reminders } from './reminders.js';
 import { contest } from './contest.js';
+import { qsl } from './qsl.js';
 
-export const FEATURES: Feature[] = [lookup, solar, spots, sats, nets, rigs, dxcc, reminders, contest];
+export const FEATURES: Feature[] = [lookup, solar, spots, sats, nets, rigs, dxcc, reminders, contest, qsl];
 
 /** Create every feature's tables (idempotent). Called wherever a Log is opened for real use. */
 export function applySchemas(log: import('../db.js').Log): void {
