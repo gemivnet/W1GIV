@@ -71,7 +71,7 @@ export function feeds(cfg: Config, log: Log, now = clock().getTime()): FeedHealt
   try { licenses = !!dir && existsSync(dir) && readdirSync(dir).length > 0; } catch { /* unreadable */ }
   add({ id: 'licenses', label: 'FCC license build', enabled: !!dir, okAt: licenses ? clock().toISOString() : null, error: licenses ? null : 'the license folder is missing or empty', maxAgeH: null, alert: true, down: !licenses });
 
-  const w = env.W1GIV_WSJTX_PORT === 'off' ? null : hubFor(log, cfg).listening;
+  const w = env.W1GIV_WSJTX_PORT === 'off' || env.W1GIV_WSJTX_PORT === '0' ? null : hubFor(log, cfg).listening;
   add({ id: 'wsjtx', label: 'WSJT-X UDP listener', enabled: !!w, okAt: w && !w.error && w.port ? clock().toISOString() : null, error: w?.error ?? null, maxAgeH: null, alert: true, down: !!w?.error });
 
   return out;

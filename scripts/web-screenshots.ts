@@ -179,11 +179,11 @@ const gear = {
     { name: 'Weather 1', freq: 162.55, mode: 'FM', group: 'Weather' },
   ],
 };
-const gr = await fetch(`${base}/api/rigs/import`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(gear) });
+const gr = await fetch(`${base}/api/rigs/import`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-w1giv': '1' }, body: JSON.stringify(gear) });
 if (!gr.ok) throw new Error(`rig import: ${gr.status} ${await gr.text()}`);
 
 // A VHF contest under way: invented calls and grids, logged through the API like the Contest screen does.
-const post = (path: string, body: unknown) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json() as Promise<{ id: number }>);
+const post = (path: string, body: unknown) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-w1giv': '1' }, body: JSON.stringify(body) }).then((r) => r.json() as Promise<{ id: number }>);
 const cs = await post('/api/contest/sessions', { def: 'ARRL-VHF', title: 'ARRL June VHF Contest', sent: { grid: 'EN52' }, category: { operator: 'SINGLE-OP', power: 'LOW', mode: 'MIXED' } });
 const VQ: [string, number, string, string][] = [
   ['K9ZZA', 50313, 'FT8', 'EN51'], ['N9ZZB', 50125, 'USB', 'EM69'], ['W8ZZC', 50313, 'FT8', 'EN82'], ['K0ZZD', 144174, 'FT8', 'EN34'],
@@ -203,7 +203,7 @@ const cardPick = [...sugg.map((x) => ({ qsoId: x.qsoId, reason: x.reason })), ..
 for (const x of cardPick) qc.push(await post('/api/qsl/cards', x));
 if (qc.length >= 3) {
   await post('/api/qsl/cards/sent', { ids: [qc[0]!.id, qc[1]!.id], at: new Date(Date.parse(NOW) - 40 * 86_400_000).toISOString() });
-  await fetch(`${base}/api/qsl/cards/${qc[0]!.id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ rcvd: { at: new Date(Date.parse(NOW) - 3 * 86_400_000).toISOString() } }) });
+  await fetch(`${base}/api/qsl/cards/${qc[0]!.id}`, { method: 'PUT', headers: { 'content-type': 'application/json', 'x-w1giv': '1' }, body: JSON.stringify({ rcvd: { at: new Date(Date.parse(NOW) - 3 * 86_400_000).toISOString() } }) });
 }
 
 const { chromium } = await import('playwright');

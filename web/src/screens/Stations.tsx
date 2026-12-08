@@ -115,7 +115,8 @@ function ProfileForm({ s, kind, qsos, onDone }: { s?: Station; kind: StationKind
   const k = f.kind ?? 'fixed';
   async function submit(e: FormEvent) {
     e.preventDefault();
-    const body: ProfileInput = { ...f, cqZone: f.cqZone === '' ? undefined : Number(f.cqZone), ituZone: f.ituZone === '' ? undefined : Number(f.ituZone) };
+    // '' asks the server to derive the zone from the state and grid
+    const body = { ...f, cqZone: f.cqZone === '' ? '' : Number(f.cqZone), ituZone: f.ituZone === '' ? '' : Number(f.ituZone) } as unknown as ProfileInput;
     try {
       const r = s ? await profilesApi.update(s.id, body) : await profilesApi.create(body);
       onDone(`${r.name} saved to stations.yaml${r.tqslLocation && r.upload ? `, LoTW location "${r.tqslLocation}"` : ''}.`);

@@ -115,3 +115,19 @@ test('mobile: any grid on its dates, position stamps QSOs, LoTW locations per gr
     assert.doesNotMatch(stationDataXml([...t.cfg.stations.filter((s) => s.kind !== 'mobile'), groups[0]!.loc]), /name="N0CALL\/M mobile"/);
   } finally { t.done(); }
 });
+
+test('profiles: zones follow a move unless typed by hand ("" re-derives)', () => {
+  const t = setup();
+  try {
+    const p = createProfile(t.cfg, t.log, { kind: 'portable', name: 'Trip', grid: 'FN44pr', from: '2026-07-01', state: 'CT' });
+    assert.deepEqual([p.cqZone, p.ituZone], [5, 8]);
+    // the form sends the stored zones back; a move re-derives them
+    const moved = updateProfile(t.cfg, t.log, p.id, { grid: 'DM79lr', state: 'CO', cqZone: 5, ituZone: 8 });
+    assert.deepEqual([moved.cqZone, moved.ituZone], [4, 7]);
+    // a typed zone stays through a move
+    const typed = updateProfile(t.cfg, t.log, p.id, { cqZone: 3 });
+    assert.equal(typed.cqZone, 3);
+    assert.equal(updateProfile(t.cfg, t.log, p.id, { grid: 'EN52wa', state: 'IL', cqZone: 3 }).cqZone, 3);
+    assert.equal(updateProfile(t.cfg, t.log, p.id, { cqZone: '' }).cqZone, 4);
+  } finally { t.done(); }
+});

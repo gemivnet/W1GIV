@@ -1,4 +1,18 @@
 import { createRoot } from 'react-dom/client';
+
+// Every change to the server carries X-W1GIV: 1 (src/server.ts guard): another web page cannot send that header
+// without a CORS preflight the server never answers, so it cannot make the radio transmit or write the log.
+{
+  const raw = window.fetch.bind(window);
+  window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+    if (method === 'GET' || method === 'HEAD' || url.origin !== location.origin) return raw(input, init);
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    headers.set('X-W1GIV', '1');
+    return raw(input, { ...init, headers });
+  };
+}
 import { useState, type ComponentType } from 'react';
 import { RouterProvider, useRouter } from './router';
 import { AppProvider, useApp } from './app';

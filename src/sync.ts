@@ -3,6 +3,7 @@
 import type { Config, Station } from './config.js';
 import { Log, type QsoRow } from './db.js';
 import { usCqZone } from './features/dxcc.js';
+import { usItuZone } from './features/profiles.js';
 import { fetchReport, lotwKey, type ReportResult } from './lotw/report.js';
 import { signAndUpload, listCertificates } from './lotw/tqsl.js';
 import type { AdifRecord } from './adif.js';
@@ -172,7 +173,7 @@ export function mobileGroups(log: Log, st: Station, rows: QsoRow[]): { loc: Stat
     const key = `${g}|${state ?? ''}|${county ?? ''}`;
     if (!by.has(key)) {
       const name = [st.tqslLocation ?? `${st.callsign} mobile`, g, state, county].filter(Boolean).join(' ');
-      by.set(key, { loc: { ...st, grid: g, state, county, cqZone: (state && usCqZone(state)) || st.cqZone, tqslLocation: name }, rows: [] });
+      by.set(key, { loc: { ...st, grid: g, state, county, cqZone: (state && usCqZone(state)) || st.cqZone, ituZone: (st.dxcc === 291 && usItuZone(g)) || st.ituZone, tqslLocation: name }, rows: [] });
     }
     by.get(key)!.rows.push(r);
   }

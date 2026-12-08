@@ -30,7 +30,7 @@ const fmtGrid = (g: string) => g.slice(0, 4).toUpperCase() + g.slice(4).toLowerC
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** ITU zone for the 48 states by longitude (zones 6, 7, 8 split at 110 W and 90 W). */
-function usItuZone(grid: string): number | undefined {
+export function usItuZone(grid: string): number | undefined {
   const ll = gridToLatLon(grid);
   if (!ll) return undefined;
   return ll.lon < -110 ? 6 : ll.lon < -90 ? 7 : 8;
@@ -55,6 +55,14 @@ function fieldsFrom(b: Record<string, unknown>, old: Station | undefined, defaul
   const state = (str('state', 2) ?? old?.state ?? '').toUpperCase();
   const us = dxcc === 291;
   const num = (k: string, oldV?: number) => { const v = b[k] === undefined || b[k] === '' ? oldV : Number(b[k]); return v && Number.isInteger(v) ? v : undefined; };
+  // A zone follows the state and grid unless it was typed: '' means derive it; a value equal to the stored one that
+  // was itself derived (the form sends the stored zone back) is re-derived, so moving a profile moves its zones.
+  const zone = (k: string, oldV: number | undefined, oldDerived: number | undefined, derived: number | undefined) => {
+    if (b[k] === '') return derived;
+    const v = b[k] === undefined ? oldV : Number(b[k]);
+    if (!v || !Number.isInteger(v)) return derived;
+    return v === oldV && oldV === oldDerived ? derived : v;
+  };
   const archive = b.archive !== undefined ? b.archive === true : old?.archive ?? false;
   const name = str('name', 60) ?? old?.name ?? '';
   const out: Record<string, unknown> = {
@@ -67,8 +75,8 @@ function fieldsFrom(b: Record<string, unknown>, old: Station | undefined, defaul
     state: state || undefined,
     county: (str('county', 40) ?? old?.county) || undefined,
     // a mobile profile's zones change with it; only what is typed is kept
-    cq_zone: num('cqZone', old?.cqZone) ?? (us && state && kind !== 'mobile' ? usCqZone(state) : undefined),
-    itu_zone: num('ituZone', old?.ituZone) ?? (us && kind !== 'mobile' ? usItuZone(grid) : undefined),
+    cq_zone: zone('cqZone', old?.cqZone, old && us && old.state ? usCqZone(old.state) : undefined, us && state && kind !== 'mobile' ? usCqZone(state) : undefined),
+    itu_zone: zone('ituZone', old?.ituZone, old && us ? usItuZone(old.grid) : undefined, us && kind !== 'mobile' ? usItuZone(grid) : undefined),
     rig: (str('rig', 60) ?? old?.rig) || undefined,
     antenna: (str('antenna', 60) ?? old?.antenna) || undefined,
     upload: archive ? undefined : b.upload !== undefined ? b.upload === true : old ? old.upload : true,

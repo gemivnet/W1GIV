@@ -39,7 +39,8 @@ export class Reader {
   dateTime() {
     const jd = this.i64(), ms = this.u32(), spec = this.u8();
     if (spec === 2) this.i32();
-    return new Date((jd - 2440587.5) * 86400_000 + 43200_000 + ms).toISOString();
+    // Julian Day Number 2440588 is 1970-01-01 (QDate counts whole days, no half-day offset)
+    return new Date((jd - 2440588) * 86400_000 + ms).toISOString();
   }
   // optional trailing fields of older versions
   has(n: number) { return this.left >= n; }
@@ -85,7 +86,7 @@ export function parse(buf: Buffer): Parsed | null {
   const id = r.str();
   try {
     switch (kind) {
-      case T.Heartbeat: return { type: 'heartbeat', id, maxSchema: r.u32(), version: r.has(4) ? r.str() : '', revision: r.has(4) ? r.str() : '' };
+      case T.Heartbeat: return { type: 'heartbeat', id, maxSchema: r.has(4) ? r.u32() : 2, version: r.has(4) ? r.str() : '', revision: r.has(4) ? r.str() : '' };
       case T.Status: {
         const s: WStatus = {
           dialHz: r.u64(), mode: r.str(), dxCall: r.str(), report: r.str(), txMode: r.str(), txEnabled: r.bool(), transmitting: r.bool(),
@@ -146,17 +147,28 @@ export interface Instance {
 const GRID = /^[A-R]{2}\d{2}$/;
 /** Caller and grid from a free-form FT8/FT4 message: "CQ DX K1ABC FN42", "W1XYZ K1ABC -12", "K1ABC W1XYZ RR73". */
 export function parseMessage(msg: string, me: string): { cq: boolean; call: string | null; grid: string | null; toMe: boolean } {
+  const bare = (x: string | undefined) => (x ?? '').replace(/[<>]/g, '');
   const w = msg.trim().toUpperCase().split(/\s+/);
   const cq = w[0] === 'CQ';
-  const toMe = !!me && w[0] === me.toUpperCase();
+  const mine = me.toUpperCase();
+  let toMe = !!me && bare(w[0]) === mine;
   let call: string | null = null, grid: string | null = null;
+  const gridAt = (i: number) => {
+    const g = w[i] === 'R' ? w[i + 1] : w[i]; // "K1ABC W9XYZ R FN42"
+    return g && GRID.test(g) && g !== 'RR73' ? g : null;
+  };
   if (cq) {
-    const rest = w.slice(1).filter((x) => !/^[A-Z]{2,4}$/.test(x) || /\d/.test(x)); // drop "DX", "POTA", "NA"
+    // drop the directed-CQ word: "DX", "POTA", "NA", a single letter, or a 3-digit number ("CQ 290 K1ABC FN42")
+    const rest = w.slice(1).filter((x) => !/^(\d{3}|[A-Z]{1,4})$/.test(x));
     call = rest[0] ?? null;
     grid = rest[1] && GRID.test(rest[1]) && rest[1] !== 'RR73' ? rest[1] : null;
+  } else if (w.length >= 4 && w[1]!.endsWith(';')) {
+    // Fox/Hound multi-stream: "K1ABC RR73; W9XYZ <KH1/KH7Z> -12": the fox is w[3], it calls w[0] and w[2]
+    call = w[3]!;
+    toMe = !!me && (bare(w[0]) === mine || bare(w[2]) === mine);
   } else if (w.length >= 2) {
     call = w[1]!;
-    grid = w[2] && GRID.test(w[2]) && w[2] !== 'RR73' ? w[2] : null;
+    grid = gridAt(2);
   }
   // hashed calls come as <K1ABC>; anything without a digit ("<...>", a word) is not a call
   if (call) { call = call.replace(/[<>]/g, ''); if (!/\d/.test(call) || !/[A-Z]/.test(call) || call.length < 3) call = null; }
@@ -167,6 +179,27 @@ export function parseMessage(msg: string, me: string): { cq: boolean; call: stri
 export const bandOf = (hz: number) => (bandFromFreq(String(hz / 1e6)) ?? '').toUpperCase();
 
 const MAX_DECODES = 400;
+const MAX_INSTANCES = 8;
+const MAX_PACKET = 16_384;
+
+/**
+ * Who may talk to the link: W1GIV_WSJTX_ALLOW, a comma list of addresses or IPv4 CIDRs, "!" to exclude
+ * ("10.1.2.0/24,!10.1.2.3"). Default: loopback and the private ranges. Anything else is dropped unread.
+ */
+export function allowed(address: string, spec = process.env.W1GIV_WSJTX_ALLOW || '127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16'): boolean {
+  const ip = address.replace(/^::ffff:/, '');
+  const n = (a: string) => a.split('.').reduce((x, o) => x * 256 + Number(o), 0);
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip)) return false;
+  const match = (rule: string) => {
+    const [base, bits] = rule.split('/');
+    if (!bits) return base === ip;
+    const span = 2 ** (32 - Number(bits)); // plain division: JS bit operators are signed 32-bit
+    return Math.floor(n(ip) / span) === Math.floor(n(base!) / span);
+  };
+  const rules = spec.split(',').map((x) => x.trim()).filter(Boolean);
+  if (rules.some((r) => r.startsWith('!') && match(r.slice(1)))) return false;
+  return rules.some((r) => !r.startsWith('!') && match(r));
+}
 const STALE_MS = 60_000;
 
 export class Hub {
@@ -180,11 +213,20 @@ export class Hub {
   constructor(private log: Log, private cfg: Config) {}
 
   handle(buf: Buffer, from: { address: string; port: number }): void {
+    if (buf.length > MAX_PACKET || !allowed(from.address)) return;
     const m = parse(buf);
-    if (!m) return;
+    if (!m || !m.id || m.id.length > 64) return;
     const now = clock().toISOString();
+    this.evict(Date.parse(now));
     let inst = this.instances.get(m.id);
+    // An instance stays with the address it was first heard from while it is alive: a packet from elsewhere with
+    // the same id cannot redirect Halt Tx or replies
+    if (inst && inst.address !== from.address && Date.parse(now) - Date.parse(inst.lastSeen) < 120_000) return;
     if (!inst) {
+      if (this.instances.size >= MAX_INSTANCES) {
+        const oldest = [...this.instances.values()].sort((a, b) => a.lastSeen.localeCompare(b.lastSeen))[0]!;
+        this.instances.delete(oldest.id);
+      }
       inst = { id: m.id, address: from.address, port: from.port, version: '', lastSeen: now, status: null, decodes: [], logged: [] };
       this.instances.set(m.id, inst);
     }
@@ -209,6 +251,11 @@ export class Hub {
       }
       case 'adif': this.logAdif(inst, m.adif); break;
     }
+  }
+
+  /** Forget instances not heard from for 10 minutes. */
+  private evict(now: number): void {
+    for (const [id, i] of this.instances) if (now - Date.parse(i.lastSeen) > 600_000) this.instances.delete(id);
   }
 
   /** Put a QSO WSJT-X logged into the main log, with the active rig when WSJT-X did not say. */
@@ -318,9 +365,11 @@ export const wsjtx: Feature = {
   ],
   start: (cfg, log) => {
     const p = process.env.W1GIV_WSJTX_PORT ?? '2237';
-    if (p === 'off') return;
+    if (p === 'off' || p === '0') return;
+    const port = Number(p);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) { console.error(`wsjtx: W1GIV_WSJTX_PORT ${p} is not a port; the link is off`); return; }
     const hub = hubFor(log, cfg);
-    void hub.listen(Number(p) || 2237);
+    void hub.listen(port);
     return () => hub.close();
   },
 };

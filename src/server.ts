@@ -147,11 +147,39 @@ async function readBody(req: IncomingMessage, max = 20 * 1024 * 1024): Promise<s
 /** The built web app (web/dist), next to dist/ in the image and next to src/ in a checkout. */
 const WEB_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', 'web', 'dist');
 
+/**
+ * The app has no login, so a request that changes anything must prove it came from this app's own page or a local
+ * tool: it carries the header `X-W1GIV: 1`. A browser sends a custom header cross-site only after a CORS preflight,
+ * which this server never answers, so another web page cannot forge it (form posts and text/plain fetches included).
+ * Cross-site Sec-Fetch-Site or a foreign Origin is refused as well, and W1GIV_HOSTS (comma list) pins the Host header
+ * against DNS rebinding. Returns the refusal, or null to go on.
+ */
+export function guard(req: { method?: string; headers: Record<string, string | string[] | undefined> }): { status: number; error: string } | null {
+  const h = (k: string) => { const v = req.headers[k]; return Array.isArray(v) ? v[0] : v; };
+  const host = (h('host') ?? '').toLowerCase();
+  const allowed = (process.env.W1GIV_HOSTS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const hostName = host.replace(/:\d+$/, '');
+  if (allowed.length && !['localhost', '127.0.0.1', '172.17.0.1', ''].includes(hostName) && !allowed.includes(hostName)) return { status: 421, error: `unknown host ${hostName}` };
+  if (req.method === 'GET' || req.method === 'HEAD') return null;
+  if (h('sec-fetch-site') === 'cross-site') return { status: 403, error: 'cross-site request refused' };
+  const origin = h('origin');
+  if (origin && origin !== 'null') {
+    try { if (new URL(origin).host.toLowerCase() !== host) return { status: 403, error: 'cross-origin request refused' }; } catch { return { status: 403, error: 'bad Origin' }; }
+  } else if (origin === 'null') return { status: 403, error: 'opaque origin refused' };
+  if (h('x-w1giv') !== '1') return { status: 403, error: 'changes need the X-W1GIV: 1 header (the web app sends it)' };
+  return null;
+}
+
+/** "application/json; charset=utf-8" is JSON; "text/plain; x=json" is not. */
+export const isJson = (ct: string | undefined) => (ct ?? '').split(';')[0]!.trim().toLowerCase() === 'application/json';
+
 export function createApp(cfg: Config, log: Log) {
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://local');
     const p = url.pathname;
     try {
+      const refused = guard(req);
+      if (refused) return send(res, refused.status, { error: refused.error });
       if (req.method === 'GET' && p === '/healthz') return send(res, 200, { ok: true });
       if (req.method === 'GET' && p === '/api/status') return send(res, 200, await statusReport(cfg, log));
       if (req.method === 'GET' && p === '/api/stations') return send(res, 200, stationsJson(cfg, log));
@@ -185,7 +213,7 @@ export function createApp(cfg: Config, log: Log) {
       if (req.method === 'POST' && p === '/api/qsos') {
         const body = await readBody(req);
         let adif = body;
-        if ((req.headers['content-type'] ?? '').includes('json')) {
+        if (isJson(req.headers['content-type'])) {
           const parsed = JSON.parse(body) as AdifRecord | AdifRecord[];
           const list = (Array.isArray(parsed) ? parsed : [parsed]).map((r) =>
             Object.fromEntries(Object.entries(r).map(([k, v]) => [k.toUpperCase(), String(v)])));
@@ -208,7 +236,7 @@ export function createApp(cfg: Config, log: Log) {
           cfg, log, req, res, url, params: { ...(m.groups ?? {}) },
           body: async () => {
             const text = await readBody(req);
-            return (req.headers['content-type'] ?? '').includes('json') ? JSON.parse(text || 'null') : text;
+            return isJson(req.headers['content-type']) ? JSON.parse(text || 'null') : text;
           },
         };
         const out = await r.handle(ctx);
