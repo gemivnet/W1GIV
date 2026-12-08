@@ -9,6 +9,7 @@ import type { Config } from '../config.js';
 import type { Log } from '../db.js';
 import { clock } from '../extras.js';
 import { gridToLatLon } from '../geo.js';
+import { liveStation } from '../stations.js';
 import { type Feature, Reply } from './types.js';
 
 const TLE_URL = () => process.env.SATS_TLE_URL || 'https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=tle';
@@ -249,7 +250,7 @@ export function storeTransmitters(log: Log, list: Transmitter[], at = new Date()
 export const loadTle = (log: Log): Tle[] =>
   log.db.prepare('SELECT norad, name, line1, line2 FROM sats_tle ORDER BY name').all() as unknown as Tle[];
 
-function loadTransmitters(log: Log): Map<number, Transmitter[]> {
+export function loadTransmitters(log: Log): Map<number, Transmitter[]> {
   const m = new Map<number, Transmitter[]>();
   for (const r of log.db.prepare('SELECT data FROM sats_tx').all() as { data: string }[]) {
     const t = JSON.parse(r.data) as Transmitter;
@@ -315,9 +316,9 @@ export function satInfo(t: Tle, txs: Transmitter[]): SatInfo {
   };
 }
 
-/** The live station's position: the first non-archive station's grid. */
+/** The live station's position: the profile new QSOs go to today (stations.ts rules). */
 export function observerFor(cfg: Config): { grid: string; obs: Observer } | null {
-  const st = cfg.stations.find((s) => !s.archive);
+  const st = liveStation(cfg.stations);
   const ll = st ? gridToLatLon(st.grid) : null;
   return st && ll ? { grid: st.grid, obs: ll } : null;
 }

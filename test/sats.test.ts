@@ -145,3 +145,67 @@ test('refresh stores elements and transmitters, then waits 12 h and a day', asyn
     delete process.env.W1GIV_FAKE_NOW;
   }
 });
+
+test('Doppler tracking: waits for AOS, retunes down and up over a fake rig, leaves PTT alone, ends at LOS', async () => {
+  const { storeTle, storeTransmitters } = await import('../src/features/sats.ts');
+  const { arm, minStep, rigMode } = await import('../src/features/doppler.ts');
+  const { saveRig } = await import('../src/features/rigs/index.ts');
+  const { RigctldError } = await import('../src/features/rigs/rigctld.ts');
+  assert.equal(rigMode('FM'), 'FM');
+  assert.equal(rigMode('LSB'), 'LSB');
+  assert.equal(minStep('USB'), 20);
+  const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
+  const log = new Log(':memory:', stations);
+  applySchemas(log);
+  storeTle(log, parseTle(TLE));
+  storeTransmitters(log, parseTransmitters(TX));
+  const cfg = { stations } as Config;
+  const rig = saveRig(log, { name: 'Sat rig', control: 'rigctld', rigctld: '127.0.0.1:1' });
+  const pass = findPasses(parseTle(TLE)[0]!, obs, T0, T0 + 24 * 3600_000)[0]!;
+  const sent: string[] = [];
+  let ptt = false, refuseSplit = false;
+  const link = async () => ({
+    command: async (cmd: string) => {
+      if (cmd === 't') return { lines: [ptt ? '1' : '0'], values: {} };
+      if (refuseSplit && cmd.startsWith('S ')) throw new RigctldError('not available', -11);
+      sent.push(cmd);
+      return { lines: [], values: {} };
+    },
+  });
+  try {
+    process.env.W1GIV_FAKE_NOW = new Date(Date.parse(pass.aos) - 10 * 60_000).toISOString();
+    const s = arm(cfg, log, { norad: 25544, rig: rig.id, intervalS: 1 }, link);
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(s.status, 'waiting');
+    assert.equal(sent.length, 0, 'nothing tuned before AOS');
+    process.env.W1GIV_FAKE_NOW = pass.tca;
+    await new Promise((r) => setTimeout(r, 1300));
+    assert.equal(s.status, 'tracking');
+    const f = sent.find((c) => c.startsWith('F '));
+    assert.ok(f && Math.abs(Number(f.slice(2)) - 437_800_000) < 12_000, `downlink near 437.8 MHz: ${f}`);
+    assert.ok(sent.includes('S 1 VFOB'));
+    assert.ok(sent.some((c) => c.startsWith('I ') && Math.abs(Number(c.slice(2)) - 145_990_000) < 5_000));
+    assert.equal(s.split, true);
+    // keyed up: no retune
+    ptt = true;
+    const n = sent.length;
+    process.env.W1GIV_FAKE_NOW = new Date(Date.parse(pass.tca) + 60_000).toISOString();
+    await new Promise((r) => setTimeout(r, 1200));
+    assert.equal(sent.length, n);
+    ptt = false;
+    process.env.W1GIV_FAKE_NOW = new Date(Date.parse(pass.los) + 31_000).toISOString();
+    await new Promise((r) => setTimeout(r, 1200));
+    assert.equal(s.status, 'done');
+    // a rig without split: downlink only, with a note
+    refuseSplit = true;
+    process.env.W1GIV_FAKE_NOW = pass.tca;
+    const s2 = arm(cfg, log, { norad: 25544, rig: rig.id, intervalS: 1, aos: pass.aos }, link);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(s2.split, false);
+    assert.match(s2.note ?? '', /only the downlink/);
+    const { currentTrack } = await import('../src/features/doppler.ts');
+    await currentTrack(log)!.stop();
+  } finally {
+    delete process.env.W1GIV_FAKE_NOW;
+  }
+});

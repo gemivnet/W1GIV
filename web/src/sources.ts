@@ -73,7 +73,7 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
     { panel: 'Passes, sky plot, countdown', real: '/api/sats/passes (CelesTrak elements, SGP4)' },
     { panel: 'Uplink, downlink, Doppler', real: '/api/sats (SatNOGS DB transmitters), range rate from the pass track' },
     { panel: 'Remind me before a pass', real: 'POST /api/reminders/sats (browser notification)' },
-    { panel: 'Arm Doppler tracking', mock: 'Doppler retuning over rigctld' },
+    { panel: 'Arm Doppler tracking', real: '/api/sats/track (retunes the rig over rigctld, AOS to LOS)' },
   ] },
   nets: { file: 'Nets.tsx', route: '/nets', panels: [
     { panel: 'Week and month calendar, detail card, check-in', real: '/api/nets/calendar, POST /api/nets/checkins (net directory sheet, your nets, hamfests, /api/contests, good satellite passes)' },

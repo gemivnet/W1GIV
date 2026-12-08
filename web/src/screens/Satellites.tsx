@@ -1,10 +1,10 @@
 // Satellites: real pass predictions for the live station (CelesTrak elements, SGP4 on the server), the sky plot drawn
 // from each pass's computed track, the countdown from the browser clock, and uplink/downlink from the SatNOGS DB with
-// Doppler from the range rate. Arming Doppler tracking needs rig control, so that action is still a mock.
+// Doppler from the range rate. Arming Doppler tracking retunes the rig over rigctld from AOS to LOS (/api/sats/track).
 import { useEffect, useState } from 'react';
 import { useLoad } from '../api';
-import { doppler, rangeRateAt, satsApi, type LinkInfo, type SatInfo, type SatPass } from '../api/sats';
-import { Failed, Loading, Mock } from '../components/ui';
+import { doppler, rangeRateAt, satsApi, trackApi, tracking, type LinkInfo, type SatInfo, type SatPass, type TrackState } from '../api/sats';
+import { Failed, Loading } from '../components/ui';
 import { remindersApi, useNotifyPermission } from '../api/reminders';
 
 const HOURS = 12;
@@ -96,6 +96,42 @@ function LinkCard({ label, l, p, now, up }: { label: string; l?: LinkInfo; p: Sa
   );
 }
 
+const TRACK_LABEL: Record<TrackState['status'], [string, string]> = {
+  waiting: ['Armed, waiting for AOS', 'chip info'], tracking: ['Tracking', 'chip ok'], done: ['Pass over', 'chip'], stopped: ['Stopped', 'chip'], error: ['Stopped on an error', 'chip bad'],
+};
+
+/** What the Doppler tracker is doing to the rig right now. */
+function TrackPanel({ t, reload }: { t: TrackState; reload: () => void }) {
+  const [l, cls] = TRACK_LABEL[t.status];
+  const side = (label: string, s: TrackState['down']) => s && (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <span className="lbl">{label}{s.mode ? ` · ${s.mode}` : ''}</span>
+      <span className="m" style={{ fontSize: 18, fontWeight: 600 }}>{(s.hz / 1e6).toFixed(4)}</span>
+      <span style={{ fontSize: 12, color: 'var(--muted)' }}>{s.hz - s.nominalHz >= 0 ? '+' : ''}{((s.hz - s.nominalHz) / 1000).toFixed(2)} kHz from {(s.nominalHz / 1e6).toFixed(4)}{s.set === null && t.status === 'tracking' ? ' · not set' : ''}</span>
+    </div>
+  );
+  const nudge = (d: number) => void trackApi.offset(t.offsetHz + d).then(reload);
+  return (
+    <section className="card" aria-label="Doppler tracking" style={{ padding: '14px 18px', display: 'flex', gap: 20, flexWrap: 'wrap', alignItems: 'center' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><span style={{ fontWeight: 700 }}>{t.sat}</span><span className={cls}>{l}</span></div>
+        <span style={{ fontSize: 12, color: 'var(--muted)' }}>{t.status === 'waiting' ? `AOS ${hhmm(t.aos)} UTC, LOS ${hhmm(t.los)} UTC, peak ${Math.round(t.maxEl)}°` : t.el !== null ? `Az ${t.az}° · El ${t.el}° · ${t.updates} updates` : ''}</span>
+      </div>
+      {side('RECEIVE', t.down)}
+      {t.split !== false && side('TRANSMIT', t.up)}
+      {t.up && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <span className="lbl">PASSBAND OFFSET {t.offsetHz >= 0 ? '+' : ''}{t.offsetHz} HZ</span>
+          <span style={{ display: 'flex', gap: 4 }}>{[-1000, -100, 100, 1000].map((d) => <button key={d} className="btn" type="button" style={{ height: 26, padding: '0 8px', fontSize: 12 }} onClick={() => nudge(d)}>{d > 0 ? '+' : ''}{d}</button>)}</span>
+        </div>
+      )}
+      <div style={{ flex: 1 }} />
+      {(t.note || t.error) && <span style={{ fontSize: 12, color: t.error ? '#9A3D00' : 'var(--ink2)', maxWidth: 360 }}>{t.error ?? t.note}</span>}
+      {tracking(t) && <button className="btn" type="button" onClick={() => void trackApi.stop().then(reload)}>Stop</button>}
+    </section>
+  );
+}
+
 export default function Satellites() {
   const passesQ = useLoad(() => satsApi.passes(HOURS, 0));
   const satsQ = useLoad(() => satsApi.list());
@@ -104,6 +140,9 @@ export default function Satellites() {
   const [modeF, setModeF] = useState<ModeF>('FM + linear');
   const [selId, setSel] = useState<string>();
   const [note, setNote] = useState('');
+  const [track, setTrack] = useState<TrackState | null>(null);
+  const loadTrack = () => trackApi.get().then((r) => setTrack(r.track), () => {});
+  useEffect(() => { void loadTrack(); const t = setInterval(loadTrack, tracking(track) ? 1000 : 10_000); return () => clearInterval(t); }, [tracking(track)]);
   const rem = useLoad(() => remindersApi.settings(), []);
   const [perm, askPerm] = useNotifyPermission();
 
@@ -139,6 +178,7 @@ export default function Satellites() {
       </header>
 
       {note && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{note}</div>}
+      {track && track.status !== 'stopped' && <TrackPanel t={track} reload={loadTrack} />}
 
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <section className="card sat-passes" aria-label="Upcoming passes" style={{ flex: '0 1 330px', minWidth: 'min(280px, 100%)', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -171,7 +211,9 @@ export default function Satellites() {
                   <div><div className="lbl">LENGTH</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{Math.round(sel.durationS / 60)} min</div></div>
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <button className="btn bp" onClick={() => setNote(`Rig control is not connected yet, so Doppler tracking for ${sel.sat} was not armed.`)}>Arm Doppler tracking</button>
+                  {tracking(track) && track!.norad === sel.norad
+                    ? <button className="btn" onClick={() => trackApi.stop().then(loadTrack, (e: Error) => setNote(e.message))}>Stop Doppler tracking</button>
+                    : <button className="btn bp" onClick={() => trackApi.arm(sel.norad, sel.aos).then((t) => { setTrack(t); setNote(`Doppler tracking armed for ${sel.sat}: the rig follows it from AOS at ${hhmm(sel.aos)} UTC to LOS.`); }, (e: Error) => setNote(`Not armed: ${e.message}`))}>Arm Doppler tracking</button>}
                   {(() => {
                     const set = rem.data?.sats.find((r) => r.norad === sel.norad && r.aos === new Date(sel.aos).toISOString());
                     const toggle = () => {
@@ -182,7 +224,6 @@ export default function Satellites() {
                     };
                     return <button className="btn" aria-pressed={!!set} onClick={toggle}>{set ? 'Reminder set · remove' : 'Remind me 5 min before'}</button>;
                   })()}
-                  <Mock what="Doppler tracking (rig control)" />
                 </div>
               </div>
             </section>

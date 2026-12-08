@@ -58,3 +58,25 @@ export function rangeRateAt(p: SatPass, t: number): { rr: number; rate: number }
   // rate: change in range rate per second, km/s², used for how fast the Doppler moves.
   return { rr: a.rr + (b.rr - a.rr) * f, rate: (b.rr - a.rr) / ((tb - ta) / 1000 || 1) };
 }
+
+// ── Doppler tracking (runs on the server, retunes the rig over rigctld) ──
+export interface TrackSide { nominalHz: number; hz: number; mode: string | null; set: number | null }
+export interface TrackState {
+  norad: number; sat: string; rig: number; aos: string; los: string; maxEl: number;
+  status: 'waiting' | 'tracking' | 'done' | 'stopped' | 'error'; error?: string; note?: string;
+  az: number | null; el: number | null; down: TrackSide | null; up: TrackSide | null; split: boolean | null;
+  offsetHz: number; intervalS: number; updates: number; lastAt: string | null;
+}
+async function send<T>(path: string, method: string, body: unknown): Promise<T> {
+  const res = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await res.json().catch(() => undefined);
+  if (!res.ok) throw new Error((j as { error?: string } | undefined)?.error ?? `HTTP ${res.status}`);
+  return j as T;
+}
+export const trackApi = {
+  get: () => get<{ track: TrackState | null }>('/api/sats/track'),
+  arm: (norad: number, aos?: string) => send<TrackState>('/api/sats/track', 'POST', { norad, aos }),
+  offset: (offsetHz: number) => send<TrackState>('/api/sats/track', 'PUT', { offsetHz }),
+  stop: () => send<TrackState>('/api/sats/track/stop', 'POST', {}),
+};
+export const tracking = (t: TrackState | null | undefined) => !!t && (t.status === 'waiting' || t.status === 'tracking');
