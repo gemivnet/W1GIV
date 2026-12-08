@@ -8,6 +8,7 @@ import { fetchReport, lotwKey, type ReportResult } from './lotw/report.js';
 import { signAndUpload, listCertificates, type CertInfo } from './lotw/tqsl.js';
 import { baseCall, localDay } from './stations.js';
 import type { AdifRecord } from './adif.js';
+import { linkedStations, qrzSync, type QrzRunSummary } from './qrzlog/sync.js';
 
 export interface PullSummary {
   qsos: number;
@@ -172,9 +173,26 @@ export interface SyncSummary {
   confirm?: PullSummary;
   stuck: number;
   ok: boolean;
+  /** The QRZ Logbook run chained after it (opts.qrz). It never changes `ok`, which is LoTW's. */
+  qrz?: QrzRunSummary | { error: string };
 }
 
-export async function sync(cfg: Config, log: Log, opts: { upload?: boolean; fetchImpl?: typeof fetch } = {}): Promise<SyncSummary> {
+/** LoTW, then (opts.qrz, the nightly run) the QRZ logbooks, whether or not LoTW worked. */
+export async function sync(cfg: Config, log: Log, opts: { upload?: boolean; fetchImpl?: typeof fetch; qrz?: boolean } = {}): Promise<SyncSummary> {
+  let res: SyncSummary | undefined, failed: unknown;
+  try { res = await lotwSync(cfg, log, opts); } catch (e) { failed = e; }
+  let qrz: SyncSummary['qrz'];
+  if (opts.qrz && linkedStations(cfg).length) {
+    try { qrz = await qrzSync(cfg, log, { fetchImpl: opts.fetchImpl }); } catch (e) {
+      qrz = { error: (e as Error).message };
+      log.event('qrz', false, `QRZ sync: ${(e as Error).message}`);
+    }
+  }
+  if (failed) throw failed;
+  return { ...res!, ...(qrz ? { qrz } : {}) };
+}
+
+async function lotwSync(cfg: Config, log: Log, opts: { upload?: boolean; fetchImpl?: typeof fetch }): Promise<SyncSummary> {
   try {
     const first = await pull(cfg, log, opts.fetchImpl);
     let uploads: UploadSummary[] = [];

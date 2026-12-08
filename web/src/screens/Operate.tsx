@@ -12,7 +12,8 @@ import { rigsApi, setActiveRig, spotTune, useActiveRigState, fmtS } from '../api
 import { spotsApi, spotFreq, usePoll, why } from '../api/spots';
 import { solarApi, conditionCls, bandRange } from '../api/solar';
 import { useNextPass } from '../api/sats';
-import { lookupApi, lookupSources } from '../api/lookup';
+import { localTime, lookupApi, lookupSources, qslLine } from '../api/lookup';
+import { CallLink, qrzUrl } from '../components/CallLink';
 import { nextFollowedNet } from '../api/nets';
 
 const pad = (x: number) => String(x).padStart(2, '0');
@@ -131,6 +132,12 @@ export default function Operate() {
   const nextContest = contests.data
     ?.filter((c) => c.major && c.start && Date.parse(c.start) > now.getTime())
     .sort((a, b) => Date.parse(a.start!) - Date.parse(b.start!))[0];
+
+  /** A spot row: tune the radio to it when the radio answers, else open the Spots screen. */
+  function pickSpot(s: { freq: number; mode: string }) {
+    if (!online) { go('/spots'); return; }
+    const t = spotTune(s.freq, s.mode); setMhz(t.freq / 1e6); const m = fromHamlib(t.mode); if (m) setMd(m); tune(t);
+  }
 
   function clear() { setF(EMPTY); setSent(defRst(md)); setRcvd(defRst(md)); }
 
@@ -299,8 +306,19 @@ export default function Operate() {
                 <div style={{ fontSize: 13, color: 'var(--muted)' }}>Type a callsign to see what the log knows about it.</div>
               ) : (
                 <>
-                  <div style={{ fontSize: 17, fontWeight: 600 }}>{theirName || <span className="m">{lookCall}</span>}</div>
-                  {theirQth && <div style={{ fontSize: 13, color: 'var(--ink2)', marginTop: -6 }}>{theirQth}</div>}
+                  <div style={{ display: 'flex', gap: 10, alignItems: 'center', minWidth: 0 }}>
+                    {L?.photo && (
+                      <a href={L.photo} target="_blank" rel="noreferrer" title="QRZ photo, full size" style={{ flex: 'none' }}>
+                        <img src={L.photo} alt={`${lookCall} on QRZ`} referrerPolicy="no-referrer" loading="lazy"
+                          style={{ width: 48, height: 48, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--line2)', display: 'block', background: 'var(--line2)' }} />
+                      </a>
+                    )}
+                    <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <div style={{ fontSize: 17, fontWeight: 600, overflowWrap: 'anywhere' }}>{theirName || <CallLink call={lookCall} />}</div>
+                      {theirName && <CallLink call={lookCall} style={{ fontSize: 13, color: 'var(--link)' }} />}
+                    </div>
+                  </div>
+                  {theirQth && <div style={{ fontSize: 13, color: 'var(--ink2)', marginTop: -4 }}>{theirQth}</div>}
                   {(theirGrid || prev || L) && (
                     <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '5px 12px', fontSize: 12 }}>
                       {L?.licenseClass && <><span style={muted}>License</span><span>{L.licenseClass}{L.licenseStatus && L.licenseStatus !== 'Active' ? ` · ${L.licenseStatus}` : ''}</span></>}
@@ -309,6 +327,22 @@ export default function Operate() {
                       {dist && <><span style={muted}>Distance</span><span className="m">{dist.km.toLocaleString('en-US')} km</span></>}
                       {dist && <><span style={muted}>Bearing</span><span className="m">{dist.deg}° SP</span></>}
                       {prev && <><span style={muted}>Last</span><span>{band(prev.band)} {mode(prev)}</span></>}
+                      {L?.iota && <><span style={muted}>IOTA</span><span className="m">{L.iota}</span></>}
+                      {L?.utcOffset !== undefined && <><span style={muted}>Local</span><span className="m">{localTime(L.utcOffset, now)}</span></>}
+                    </div>
+                  )}
+                  {L && qslLine(L.qsl) && (
+                    <div style={{ fontSize: 12 }}><span style={muted}>QSL: </span><span style={{ color: L.qsl.paper === false ? '#9A3D00' : 'var(--ink)' }}>{qslLine(L.qsl)}</span></div>
+                  )}
+                  {L?.address && (
+                    <div aria-label="Mailing address" style={{ fontSize: 12, lineHeight: 1.4, color: 'var(--ink2)' }}>
+                      {L.address.lines.map((line, i) => <div key={i} style={i === 0 && L.attn ? { color: 'var(--muted)' } : undefined}>{line}</div>)}
+                    </div>
+                  )}
+                  {(L?.email || L?.web) && (
+                    <div style={{ fontSize: 12, display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                      {L.email && <a href={`mailto:${L.email}`} style={{ overflowWrap: 'anywhere' }}>{L.email}</a>}
+                      {L.web && <a href={L.web} target="_blank" rel="noreferrer" style={{ overflowWrap: 'anywhere' }}>{L.web.replace(/^https?:\/\//, '').replace(/\/$/, '')}</a>}
                     </div>
                   )}
                   <div style={{ fontSize: 12, color: 'var(--muted)' }}>
@@ -318,6 +352,7 @@ export default function Operate() {
                   </div>
                   <div style={{ fontSize: 11, color: 'var(--muted)' }}>
                     {look.error ? 'Lookup unavailable.' : !look.data ? 'Looking up…' : look.data.found ? `From ${lookupSources(look.data)}.` : 'No license record found.'}
+                    {' '}<a href={look.data?.qrzUrl ?? qrzUrl(lookCall)} target="_blank" rel="noreferrer">Open on QRZ</a>
                   </div>
                 </>
               )}
@@ -339,7 +374,7 @@ export default function Operate() {
                       return (
                         <tr key={r.id} className="click" onClick={() => go(`/qso/${r.id}`)}>
                           {!narrow && <td className="m">{date(r.time) === today ? utc(r.time) : <><span style={muted}>{date(r.time)}</span> {utc(r.time)}</>}</td>}
-                          <td className="m" style={{ fontWeight: 600 }}><a href={`/qso/${r.id}`} onClick={(e) => e.preventDefault()} style={{ color: 'var(--ink)', textDecoration: 'none' }}>{r.call}</a></td>
+                          <td style={{ color: 'var(--ink)' }}><CallLink call={r.call} /></td>
                           <td>{band(r.band)}</td><td>{mode(r)}</td><td className="m">{rst(r)}</td>
                           {!narrow && <><td>{r.fields.MY_RIG ?? ''}</td><td>{r.fields.MY_ANTENNA ?? ''}</td></>}
                           {showPwr && <td className="m">{r.fields.TX_PWR ? `${Math.round(Number(r.fields.TX_PWR))} W` : ''}</td>}
@@ -366,13 +401,15 @@ export default function Operate() {
               : spots.data.map((s) => {
                 const w = why(s);
                 return (
-                  <Link key={`${s.source}-${s.call}-${s.band}`} to="/spots" title={online ? `Tune to ${s.call}` : s.comment || s.parkName || ''}
-                    onClick={(e) => { if (!online) return; e.preventDefault(); const t = spotTune(s.freq, s.mode); setMhz(t.freq / 1e6); const m = fromHamlib(t.mode); if (m) setMd(m); tune(t); }} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderTop: '1px solid var(--line2)', textDecoration: 'none', color: 'var(--ink)' }}>
+                  // A row, not a link: the call inside is its own link to QRZ. Online the row tunes, else it opens Spots.
+                  <div key={`${s.source}-${s.call}-${s.band}`} role="button" tabIndex={0} className="click" title={online ? `Tune to ${s.call}` : s.comment || s.parkName || ''}
+                    onClick={() => pickSpot(s)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickSpot(s); } }}
+                    style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderTop: '1px solid var(--line2)', color: 'var(--ink)', cursor: 'pointer' }}>
                     <span className="m" style={{ fontSize: 12, width: 84, flex: 'none' }}>{spotFreq(s.freq)}</span>
-                    <span className="m" style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>{s.call}</span>
+                    <span style={{ fontSize: 13, flex: 1, minWidth: 0 }}><CallLink call={s.call} /></span>
                     <span style={{ fontSize: 12, color: 'var(--muted)' }}>{s.mode}</span>
                     <span className={w.cls}>{w.label}</span>
-                  </Link>
+                  </div>
                 );
               })}
           </section>

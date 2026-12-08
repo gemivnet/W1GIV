@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useLoad } from '../api';
 import { Link } from '../router';
+import { CallLink } from '../components/CallLink';
 import { remindersApi, useNotifyPermission } from '../api/reminders';
 import { Failed, Loading, Seg } from '../components/ui';
 import { band as fmtBand } from '../format';
@@ -133,6 +134,9 @@ function Links({ links }: { links?: string[] }) {
   return <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 13 }}>{links.map((l) => <a key={l} href={l} target="_blank" rel="noreferrer">{l.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')}</a>)}</div>;
 }
 
+/** Net control is free text ("W1ABC", "rotating"): only a single callsign becomes a QRZ link. */
+const isCall = (s: string) => /^[A-Z0-9]{1,3}\d[A-Z0-9]{0,3}[A-Z](\/[A-Z0-9]+)?$/i.test(s.trim());
+
 function Boxes({ items }: { items: [string, ReactNode, boolean?][] }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 10 }}>
@@ -178,7 +182,7 @@ function NetDetail({ e, cal, now, onChange, note, edit }: { e: CalEvent; cal: Ca
   return (
     <>
       <Boxes items={[
-        mine ? ['NET CONTROL', e.ncs || 'Not set', true] : ['SPONSOR', e.sponsor || 'Not listed'],
+        mine ? ['NET CONTROL', e.ncs ? (isCall(e.ncs) ? <CallLink call={e.ncs.trim().toUpperCase()} /> : e.ncs) : 'Not set', true] : ['SPONSOR', e.sponsor || 'Not listed'],
         stats && stats.count ? ['YOUR CHECK-INS', `${stats.count} of last ${stats.of}`, true] : ['YOUR CHECK-INS', 'None yet'],
         mine ? ['REMINDER', e.reminderMin != null ? `${e.reminderMin} min before` : 'Off'] : ['SCHEDULE', e.schedule || 'Not listed'],
       ]} />

@@ -67,6 +67,11 @@ Web code: `web/src` (React, bundled by esbuild with `yarn build:web`; `yarn dev:
   (the key never leaves it); drop ARRL's `.tq6` in the inbox folder and it is installed, backed up as `.p12`, and
   the waiting QSOs go up within minutes.
 - **Nightly sync** at `SYNC_AT` local time, with an optional push-monitor heartbeat (Uptime Kuma and friends).
+- **QRZ Logbook.** One QRZ logbook per station profile, each with its own API key. After the nightly LoTW sync (or
+  on demand) every QSO a linked book is missing goes up one at a time (archive profiles included, busted calls
+  never), an edited QSO replaces QRZ's copy, and QRZ confirmations are pulled and matched (QRZ log id, else call,
+  band, mode group and 15 minutes). They show next to LoTW and never count for awards; a QRZ record the log lacks
+  is only counted. At most 1000 uploads a run, the rest the next night; a refused key stops that book.
 
 ## Run it
 
@@ -91,6 +96,7 @@ The web app and API have no login: publish them on localhost or a private networ
 | `W1GIV_INBOX` | folder watched for `.tq6` / `.p12` files (mount it read-only) |
 | `SYNC_AT` | nightly sync time, `HH:MM` in `TZ` (default `03:30`) |
 | `KUMA_PUSH_URL` | push-monitor URL, called with `status=up/down` after each sync |
+| `QRZ_LOGBOOKS` | QRZ Logbook API keys, one per station profile: `home=XXXX-XXXX-XXXX-XXXX,field=YYYY-...` (comma list of `stationId=APIKEY`). A profile without one is not linked. Keys are never logged or served, the API shows only the last four characters |
 | `W1GIV_DATA` | data directory (default `/data` in the image): `w1giv.sqlite`, `stations.yaml`, `tqsl/` |
 | `SATS_TLE_URL` | satellite elements, TLE format (default: CelesTrak's amateur group), fetched at most every 12 h |
 | `SATS_TX_URL` | satellite transmitters JSON (default: the SatNOGS DB), fetched daily; `off` skips it |
@@ -132,7 +138,7 @@ radio or write the log. Requests from a foreign `Origin` are refused too, and `W
 | `GET /healthz` | liveness |
 | `GET /api/status` | per-station counts, certificate state, watermarks, last sync, recent events |
 | `GET /api/stations` | station profiles |
-| `GET /api/qsos` | QSOs as JSON, newest first: `?station= &since= &until= &call= &lotw= &q= &band= &mode= &confirmed= &archive=false &sort=qsl &limit= &offset=`; total in `X-Total-Count` |
+| `GET /api/qsos` | QSOs as JSON, newest first: `?station= &since= &until= &call= &lotw= &qrz= &q= &band= &mode= &confirmed= &archive=false &sort=qsl &limit= &offset=`; total in `X-Total-Count`. Each QSO has `lotw` and `qrz` (`status`, `linked`, `logid`, `uploadedAt`, `confirmedOn`, `error`); `?qrz=` only lists stations with a QRZ logbook |
 | `GET /api/facets` | bands and modes in the log |
 | `GET /api/awards` | DXCC, WAS, WAZ, VUCC (6 m and up) and contacts per rig (`?station=`); the entity is the QSO's DXCC field, else the call through the cty resolver; confirmed = LoTW |
 | `GET /api/dxcc/:call` | DXCC entity, CQ/ITU zones, continent for a call (cty.csv: exact calls, prefixes, /P /M /MM, VP2E/W1AW, call areas, zone overrides); `GET /api/dxcc` says which file is in use |
@@ -142,6 +148,8 @@ radio or write the log. Requests from a foreign `Origin` are refused too, and `W
 | `GET /api/qsos/:id` | one QSO with every ADIF field |
 | `POST /api/qsos` | log QSOs: JSON (an object or array of ADIF fields) or an ADIF body. Refused whole (422) if any QSO would land on an archive or on no station |
 | `POST /api/sync` | run the LoTW sync now (`?upload=false` to only pull) |
+| `GET /api/qrz` | QRZ Logbook per station profile: `linked`, `keyHint` (last four characters), counts (`new` to upload, `uploaded`, `confirmed`, `error`, `skip`), the book's call and size from QRZ, the pull watermark, the last run and its error; `running` |
+| `POST /api/qrz/sync` | run the QRZ Logbook sync now (`?station=` one book, `?retry=errors` sends refused QSOs again): the result, or 202 `{ running: true }` when it takes longer than 20 s (poll `GET /api/qrz`); 409 while one runs |
 | `GET /api/sats` | tracked amateur satellites: elements epoch, kind (FM, linear, other), main uplink and downlink from SatNOGS |
 | `GET /api/sats/passes` | passes over the first non-archive station's grid: `?hours=24 &minEl=0 &norad=`; AOS, LOS, peak, azimuths and an az/el/range-rate track every 15 s |
 | `GET /api/sats/:norad/doppler` | live az/el, range rate and Doppler-corrected uplink and downlink (`?at=` ISO time) |
@@ -175,7 +183,7 @@ radio or write the log. Requests from a foreign `Origin` are refused too, and `W
 | `GET`/`POST`/`PUT /api/sats/track`, `POST /api/sats/track/stop` | Doppler tracking: arm for a satellite's pass (`norad`, optional `aos`, `rig`, `intervalS`); from AOS to LOS the server sets the rig's receive frequency to the shifted downlink and, through split (VFO B), the transmit frequency to the pre-shifted uplink. It never retunes while PTT is on; `PUT { offsetHz }` moves within a linear passband |
 | `GET /api/rigs/:id/radio`, `POST /api/rigs/:id/radio/write`, `read`, `import` | the radio's memories over rigctld, as a job the page polls: `write` puts the radio's channel plan into its memories (frequency, mode, shift and offset, tone; names cannot be set through hamlib) and reads each one back; `read` (`from`, `to`) lists what is in them; `import` adds what was read to the library and the plan |
 | `GET /api/wsjtx`, `POST /api/wsjtx/reply`, `halt`, `freetext` | WSJT-X or JTDX over its UDP link: set its UDP Server to this server, port `W1GIV_WSJTX_PORT` (default 2237, `off` or `0` to disable). Only senders in `W1GIV_WSJTX_ALLOW` are heard (addresses or IPv4 CIDRs, `!` excludes; default loopback and the private ranges). Status, the last decodes (each marked with what the log still needs) and the QSOs it logged, which go into the main log with the active rig. `reply` `{ seq }` answers a decode like a double-click; `halt` `{ autoOnly }`; `freetext` `{ text, send }`. `W1GIV_WSJTX_ADVERTISE` is the address the page tells you to enter. Use unicast (the server's address); a multicast group (224.0.0.x) does not cross the container's port mapping. QSOs WSJT-X logged while this server was down never arrive over UDP: import WSJT-X's own `wsjtx_log.adi` on the Logbook page and the duplicates merge. A QSO no live profile takes is held, not lost: `GET /api/wsjtx/pending`, `POST /api/wsjtx/pending/retry` `{ id? }`, `DELETE /api/wsjtx/pending/:id` |
-| `GET /api/health` | every outside feed (solar, cluster, RBN, POTA, satellite elements and transmitters, cty.csv, the net and hamfest sheets, the FCC build, the WSJT-X listener, LoTW, contests) with its last success and whether it is stale. `summary` is `ok` or `stale: <feeds>` for feeds that alert (Uptime Kuma reads it); `?strict=1` answers 503 instead when one is stale |
+| `GET /api/health` | every outside feed (solar, cluster, RBN, POTA, satellite elements and transmitters, cty.csv, the net and hamfest sheets, the FCC build, the WSJT-X listener, LoTW, QRZ Logbook, contests) with its last success and whether it is stale. `summary` is `ok` or `stale: <feeds>` for feeds that alert (Uptime Kuma reads it); `?strict=1` answers 503 instead when one is stale |
 | `GET /api/reminders/settings`, `PUT /api/reminders/nets/:key`, `POST /api/reminders/sats`, `DELETE /api/reminders/sats/:id` | reminder choices: a followed directory net's `leadMin` (or null), a chosen pass (`norad`, `sat`, `aos`, `los`, `leadMin`); your own nets keep theirs in `reminderMin` |
 | `GET`/`POST /api/rigs`, `PUT`/`DELETE /api/rigs/:id` | rig inventory: `name`, `maker`, `model`, `kind` (transceiver, receiver, accessory), `bands`, `modes`, `maxPower`, `control` (rigctld, manual, none), `rigctld` (`host:port` of hamlib's rigctld, see `pi/`), `hamlibModel`, `civ`, `notes`, `channels`, `sort`, `preset: { antennaId, power }`; QSO counts from `MY_RIG` |
 | `POST /api/rigs/:id/activate`, `GET /api/rigs/active` | the active rig (one at a time) |
@@ -193,7 +201,8 @@ radio or write the log. Requests from a foreign `Origin` are refused too, and `W
 ## CLI
 
 `w1giv serve | sync [--no-upload] | pull | upload [--dry-run] | requeue | import <files...> | status [--json] |
-qsos [-s station] [-n N] | export [-s station] | stations | reassign | inbox | cert list|request|import|backup`
+qsos [-s station] [-n N] | export [-s station] | stations | reassign | inbox | cert list|request|import|backup |
+qrz sync [-s station] [--retry-errors] | qrz status [--json]`
 
 ## Develop
 

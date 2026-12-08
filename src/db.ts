@@ -6,6 +6,11 @@
 // lotw_records  LoTW's own view of each contact, as last downloaded, linked to its qsos row.
 // state         small key/value store (download watermarks).
 // events        what the backend did and when (imports, pulls, uploads, errors), newest last.
+//
+// Each qsos row also carries its QRZ Logbook state (src/qrzlog): qrz_status new | uploaded | confirmed | error |
+// skip, the QRZ log id, when it went up and was confirmed, the last error, and qrz_hash, the hash of the record as
+// last sent. An uploaded row whose record no longer hashes the same (an edit, a merge that filled a field) goes back
+// to 'new' with its log id kept, and is sent again with OPTION=REPLACE. Busted calls are 'skip'.
 
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
@@ -14,11 +19,14 @@ import type { AdifRecord } from './adif.js';
 import type { Station } from './config.js';
 import { core, sameContact, MATCH_WINDOW_MS, type QsoCore } from './qso.js';
 import { assignStation, localDay, stationDefaults, UNASSIGNED } from './stations.js';
+import { qrzAdif, qrzFields, qrzHash } from './qrzlog/record.js';
 
 export type LotwStatus = 'new' | 'uploaded' | 'in_lotw' | 'not_for_upload';
+export type QrzStatus = 'new' | 'uploaded' | 'confirmed' | 'error' | 'skip';
 
 export interface QsoFilter {
   station?: string; since?: string; until?: string; lotwStatus?: string; call?: string; notStations?: string[];
+  qrzStatus?: string;
   /** Free text: matches the call, or the grid, name, QTH, comment or notes fields. */
   q?: string; band?: string; mode?: string; confirmed?: boolean; sort?: 'time' | 'qsl';
   limit?: number; offset?: number;
@@ -32,6 +40,7 @@ function qsoWhere(f: QsoFilter): { where: string[]; args: (string | number)[] } 
   if (f.since) { where.push('ts >= ?'); args.push(f.since); }
   if (f.until) { where.push('ts <= ?'); args.push(f.until); }
   if (f.lotwStatus) { where.push('lotw_status = ?'); args.push(f.lotwStatus); }
+  if (f.qrzStatus) { where.push('qrz_status = ?'); args.push(f.qrzStatus); }
   if (f.call) { where.push('call = ?'); args.push(f.call.toUpperCase()); }
   if (f.band) { where.push('band = ?'); args.push(f.band.toUpperCase()); }
   if (f.mode) { where.push('(mode = ? OR submode = ?)'); args.push(f.mode.toUpperCase(), f.mode.toUpperCase()); }
@@ -63,6 +72,14 @@ export interface QsoRow {
   lotw_uploaded_at: string | null;
   lotw_qsl: number;
   lotw_qsl_date: string | null;
+  qrz_status: QrzStatus;
+  qrz_logid: string | null;
+  qrz_uploaded_at: string | null;
+  /** The QSL date QRZ reported (YYYY-MM-DD). */
+  qrz_confirmed_at: string | null;
+  qrz_error: string | null;
+  /** Hash of the record as last sent (or tried), to see edits. */
+  qrz_hash: string | null;
   /** ADIF exactly as the sources reported it (merged). Station assignment reads only this. */
   fields: string;
   /** Fields filled from the station profile because no source had them (MY_GRIDSQUARE, MY_RIG, ...). */
@@ -133,6 +150,25 @@ export class Log {
     this.db.exec(SCHEMA);
     const cols = (this.db.prepare('PRAGMA table_info(qsos)').all() as { name: string }[]).map((c) => c.name);
     if (!cols.includes('sources')) this.db.exec("ALTER TABLE qsos ADD COLUMN sources TEXT NOT NULL DEFAULT ''");
+    if (!cols.includes('qrz_status')) {
+      this.db.exec(`ALTER TABLE qsos ADD COLUMN qrz_status TEXT NOT NULL DEFAULT 'new';
+        ALTER TABLE qsos ADD COLUMN qrz_logid TEXT; ALTER TABLE qsos ADD COLUMN qrz_uploaded_at TEXT;
+        ALTER TABLE qsos ADD COLUMN qrz_confirmed_at TEXT; ALTER TABLE qsos ADD COLUMN qrz_error TEXT;
+        ALTER TABLE qsos ADD COLUMN qrz_hash TEXT;`);
+      this.db.exec("UPDATE qsos SET qrz_status = 'skip' WHERE json_extract(fields, '$.APP_W1GIV_BUSTED') = 'Y'");
+    }
+    this.db.exec('CREATE INDEX IF NOT EXISTS qsos_station_qrz ON qsos(station, qrz_status)');
+    // A QSO QRZ already has that leaves its station (deleted, or moved to another station's book) must come off the
+    // old book too: remember its QRZ log id, and the next QRZ run sends DELETE for it.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS qrz_deletes (id INTEGER PRIMARY KEY, station TEXT NOT NULL, logid TEXT NOT NULL, at TEXT NOT NULL);
+      CREATE TRIGGER IF NOT EXISTS qsos_qrz_deleted AFTER DELETE ON qsos WHEN OLD.qrz_logid IS NOT NULL BEGIN
+        INSERT INTO qrz_deletes (station, logid, at) VALUES (OLD.station, OLD.qrz_logid, strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+      END;
+      CREATE TRIGGER IF NOT EXISTS qsos_qrz_moved AFTER UPDATE OF station ON qsos WHEN OLD.qrz_logid IS NOT NULL AND NEW.station IS NOT OLD.station BEGIN
+        INSERT INTO qrz_deletes (station, logid, at) VALUES (OLD.station, OLD.qrz_logid, strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+        UPDATE qsos SET qrz_logid = NULL, qrz_status = CASE WHEN qrz_status = 'skip' THEN 'skip' ELSE 'new' END,
+          qrz_uploaded_at = NULL, qrz_confirmed_at = NULL, qrz_hash = NULL, qrz_error = NULL WHERE id = NEW.id;
+      END;`);
   }
 
   /** What reassign() did last: rows changed, and rows already sent to LoTW that it left on their station. */
@@ -176,6 +212,7 @@ export class Log {
       this.db
         .prepare('UPDATE qsos SET fields = ?, defaults = ?, lotw_status = ?, freq = COALESCE(freq, ?), sources = ?, updated_at = ? WHERE id = ?')
         .run(JSON.stringify(sortKeys(merged)), JSON.stringify(defaults), status, rec.FREQ ?? null, sources.join(','), now, existing.id);
+      this.qrzRefresh([existing.id]);
       return { id: existing.id, created: false, station: existing.station };
     }
     const st = this.station(stationId);
@@ -368,7 +405,53 @@ export class Log {
     f.APP_W1GIV_BUSTED = 'Y';
     f.APP_W1GIV_CORRECTED_BY = String(correctedId);
     this.db.prepare('UPDATE qsos SET fields = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(sortKeys(f)), new Date().toISOString(), id);
+    this.qrzRefresh([id]);
     this.event('busted', true, `QSO ${id} (${r.call}, ${r.lotw_status}) was a busted call; corrected as QSO ${correctedId}`, { id, correctedId, call: r.call });
+  }
+
+  /**
+   * Bring QRZ state in line with the rows (all rows, or the ids given): busted calls become 'skip' (and an
+   * un-busted row 'new' again); a row sent (or tried) whose record no longer hashes the same goes back to 'new',
+   * keeping its log id so the upload replaces QRZ's copy. Returns how many rows changed.
+   */
+  qrzRefresh(ids?: number[]): number {
+    let changed = 0;
+    const scope = ids ? ` AND id IN (${ids.map(() => '?').join(',') || 'NULL'})` : '';
+    const args = ids ?? [];
+    changed += Number(this.db.prepare(`UPDATE qsos SET qrz_status = 'skip' WHERE qrz_status != 'skip' AND json_extract(fields, '$.APP_W1GIV_BUSTED') = 'Y'${scope}`).run(...args).changes);
+    changed += Number(this.db.prepare(`UPDATE qsos SET qrz_status = 'new' WHERE qrz_status = 'skip' AND json_extract(fields, '$.APP_W1GIV_BUSTED') IS NOT 'Y'${scope}`).run(...args).changes);
+    const rows = this.db.prepare(`SELECT id, station, call, band, mode, fields, defaults, qrz_hash FROM qsos
+      WHERE qrz_status IN ('uploaded', 'confirmed', 'error') AND qrz_hash IS NOT NULL${scope}`).all(...args) as unknown as
+      (Pick<QsoRow, 'id' | 'station' | 'call' | 'band' | 'mode' | 'fields' | 'defaults' | 'qrz_hash'>)[];
+    const reset = this.db.prepare("UPDATE qsos SET qrz_status = 'new', qrz_error = NULL WHERE id = ?");
+    for (const r of rows) {
+      const st = this.station(r.station);
+      if (!st) continue;
+      if (qrzHash(qrzAdif(qrzFields(r, st.callsign))) !== r.qrz_hash) { reset.run(r.id); changed++; }
+    }
+    return changed;
+  }
+
+  setQrz(id: number, patch: { status: QrzStatus; logid?: string | null; uploadedAt?: string; confirmedAt?: string | null; error?: string | null; hash?: string }): void {
+    const row = this.qso(id);
+    if (!row) return;
+    this.db.prepare('UPDATE qsos SET qrz_status = ?, qrz_logid = ?, qrz_uploaded_at = ?, qrz_confirmed_at = ?, qrz_error = ?, qrz_hash = ? WHERE id = ?')
+      .run(
+        patch.status,
+        patch.logid === undefined ? row.qrz_logid : patch.logid,
+        patch.uploadedAt ?? row.qrz_uploaded_at,
+        patch.confirmedAt === undefined ? row.qrz_confirmed_at : patch.confirmedAt,
+        patch.error === undefined ? row.qrz_error : patch.error,
+        patch.hash ?? row.qrz_hash,
+        id,
+      );
+  }
+
+  /** Per-station QRZ counts. */
+  qrzSummary(): { station: string; total: number; new: number; uploaded: number; confirmed: number; error: number; skip: number }[] {
+    return this.db.prepare(`SELECT station, COUNT(*) total, SUM(qrz_status = 'new') new, SUM(qrz_status = 'uploaded') uploaded,
+        SUM(qrz_status = 'confirmed') confirmed, SUM(qrz_status = 'error') error, SUM(qrz_status = 'skip') skip
+      FROM qsos GROUP BY station`).all() as never;
   }
 
   /** Put QSOs TQSL called uploaded, that LoTW never showed, back in the upload queue. */

@@ -1,7 +1,9 @@
 // Paper QSL cards: a card per QSO that moves from "to send" to "awaiting reply" to "received", direct or through
 // the bureau or a manager, with postage, the return enclosed, and card scans matched to QSOs. Suggestions come from
-// the log: entities worked but confirmed neither on LoTW nor by a card. Labels for the back of a card (or an
-// envelope) print from an HTML page. A card received also counts as a confirmation on this screen; LoTW stays the
+// the log: entities worked but confirmed neither on LoTW nor by a card. The callsign lookup (QRZ first) says how a
+// station confirms: a QSL manager sets the route, a station that does not return paper cards is never suggested for
+// a direct card, and LoTW or eQSL users are flagged as the alternative. Labels for the back of a card (or an
+// envelope, with the attention line and the QRZ address) print from an HTML page. A card received also counts as a confirmation on this screen; LoTW stays the
 // source the awards page reads.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,7 +11,7 @@ import type { Log, QsoRow } from '../db.js';
 import { clock } from '../extras.js';
 import { utcTime } from './contest.js';
 import { resolveCall } from './dxcc.js';
-import { lookupCall } from './lookup.js';
+import { lookupCall, type LookupOptions, type LookupSource } from './lookup.js';
 import { Reply, type Ctx, type Feature } from './types.js';
 
 export type Route = 'direct' | 'bureau' | 'manager';
@@ -82,6 +84,66 @@ function toCard(log: Log, c: CardRow, conf?: { lotw: Set<number> }): Card {
   };
 }
 
+// ── route advice from the lookup ───────────────────────────────────────
+
+/** How a station confirms, and the card route that fits. */
+export interface QslAdvice {
+  call: string;
+  /** QSL manager: the QSO's QSL_VIA, else the lookup's (QRZ qslmgr). */
+  manager: string | null;
+  managerFrom: 'log' | LookupSource | null;
+  /** Accepts LoTW, accepts eQSL, returns paper cards (QRZ lotw / eqsl / mqsl). Null when unknown. */
+  lotw: boolean | null; eqsl: boolean | null; paper: boolean | null;
+  route: Route;
+  /** A direct card makes sense (false when the station does not return paper cards). */
+  direct: boolean;
+  /** Where the envelope goes: the manager's address when there is one, else the station's; attention line first. */
+  address: { to: string; lines: string[]; from: LookupSource } | null;
+  /** Ways to confirm without a card, for stations that use them. */
+  alternatives: ('LoTW' | 'eQSL')[];
+  notes: string[];
+  qrzUrl: string;
+  /** The lookup failed; the advice comes from the log alone. */
+  error?: string;
+}
+
+/**
+ * Advice for a card to `call` (DXCC entity `dxcc`, QSL_VIA `via` from the log). Looks the call up (and the
+ * manager, for the address); a failed lookup falls back to the log's own rules.
+ */
+export async function adviseCard(log: Log, call: string, dxcc: number | null, via = '', opts: LookupOptions = {}): Promise<QslAdvice> {
+  const l = await lookupCall(log, call, opts).catch((e: Error) => e);
+  const ok = l instanceof Error ? null : l;
+  const logVia = via.trim().toUpperCase();
+  const manager = logVia || ok?.qsl.manager?.toUpperCase() || null;
+  const paper = ok?.qsl.paper ?? null;
+  const domestic = dxcc !== null && US_POST.has(dxcc);
+  const route: Route = manager && paper !== false ? 'manager' : paper === false ? 'bureau' : domestic ? 'direct' : 'bureau';
+  const alternatives = [...(ok?.qsl.lotw ? ['LoTW' as const] : []), ...(ok?.qsl.eqsl ? ['eQSL' as const] : [])];
+  const notes: string[] = [];
+  if (paper === false) notes.push('Does not return paper cards');
+  if (manager) notes.push(`QSL via ${manager}`);
+  if (alternatives.length) notes.push(`Confirms on ${alternatives.join(' and ')}, an alternative to a card`);
+  let address: QslAdvice['address'] = null;
+  const to = manager && manager !== ok?.call ? manager : call.toUpperCase();
+  const src = to === call.toUpperCase() ? ok : await lookupCall(log, to, opts).catch(() => null);
+  if (src?.address) address = { to, lines: src.address.lines, from: src.address.from };
+  return {
+    call: call.toUpperCase(), manager, managerFrom: logVia ? 'log' : manager ? ok!.from.qslVia ?? null : null,
+    lotw: ok?.qsl.lotw ?? null, eqsl: ok?.qsl.eqsl ?? null, paper, route, direct: paper !== false, address, alternatives, notes,
+    qrzUrl: ok?.qrzUrl ?? `https://www.qrz.com/db/${encodeURIComponent(call.toUpperCase())}`,
+    ...(l instanceof Error ? { error: l.message } : {}),
+  };
+}
+
+/** Run `fn` over `items`, at most `n` at a time, keeping the order. */
+async function pool<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]!); } }));
+  return out;
+}
+
 const cardRow = (log: Log, id: number) => log.db.prepare('SELECT * FROM qsl_cards WHERE id = ?').get(id) as unknown as CardRow | undefined;
 const cardFor = (log: Log, qsoId: number) => log.db.prepare('SELECT * FROM qsl_cards WHERE qso_id = ?').get(qsoId) as unknown as CardRow | undefined;
 
@@ -109,8 +171,12 @@ export function summary(log: Log) {
   };
 }
 
-/** One QSO per entity that neither LoTW nor a card has confirmed, the newest contact, and not already on a card. */
-export function suggestions(log: Log, limit = 30) {
+/**
+ * One QSO per entity that neither LoTW nor a card has confirmed, the newest contact, and not already on a card. Each
+ * carries the lookup's advice: the route (manager when there is one, never direct for a station that does not
+ * return paper cards) and the LoTW or eQSL alternative.
+ */
+export async function suggestions(log: Log, limit = 30, opts: LookupOptions = {}) {
   const conf = confirmedEntities(log);
   const carded = new Set((log.db.prepare('SELECT qso_id FROM qsl_cards').all() as { qso_id: number }[]).map((r) => r.qso_id));
   const cardedEntities = new Set<number>();
@@ -122,11 +188,13 @@ export function suggestions(log: Log, limit = 30) {
     const b = best.get(e.dxcc);
     if (b) b.n++; else best.set(e.dxcc, { qso: q, entity: e.entity, n: 1 });
   }
-  return [...best.entries()].filter(([d]) => !cardedEntities.has(d)).slice(0, limit).map(([dxcc, b]) => {
+  const picks = [...best.entries()].filter(([d]) => !cardedEntities.has(d)).slice(0, limit);
+  return pool(picks, 4, async ([dxcc, b]) => {
     const f = JSON.parse(b.qso.fields) as Record<string, string>;
+    const advice = await adviseCard(log, b.qso.call, dxcc, f.QSL_VIA ?? '', opts);
     return {
       qsoId: b.qso.id, call: b.qso.call, ts: b.qso.ts, band: b.qso.band, mode: b.qso.submode || b.qso.mode, entity: b.entity, dxcc, qsos: b.n,
-      via: f.QSL_VIA ?? '', reason: `${b.entity ?? 'Entity'} not confirmed`, route: (US_POST.has(dxcc) ? 'direct' : 'bureau') as Route,
+      via: advice.manager ?? '', reason: `${b.entity ?? 'Entity'} not confirmed`, route: advice.route, advice,
     };
   });
 }
@@ -155,6 +223,36 @@ export function queueCard(log: Log, b: Record<string, unknown>): Card {
   const r = log.db.prepare('INSERT INTO qsl_cards (qso_id, route, via, reason, queued_at, enclosed, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .run(qsoId, route, via, reason, now, '', '', now);
   return toCard(log, cardRow(log, Number(r.lastInsertRowid))!, confirmedEntities(log));
+}
+
+/**
+ * Queue a card, filling the route and via the caller left out from the lookup: the manager when there is one, and
+ * not direct for a station that does not return paper cards. A card already there keeps its own.
+ */
+export async function queueCardAdvised(log: Log, b: Record<string, unknown>, opts: LookupOptions = {}): Promise<Card> {
+  const q = log.qso(Number(b.qsoId));
+  if (!q || cardFor(log, q.id) || (b.route !== undefined && b.via !== undefined)) return queueCard(log, b);
+  const f = JSON.parse(q.fields) as Record<string, string>;
+  const a = await adviseCard(log, q.call, entityOf(log, q).dxcc, f.QSL_VIA ?? '', opts);
+  return queueCard(log, { ...b, route: b.route ?? a.route, via: b.via ?? a.manager ?? '' });
+}
+
+/**
+ * Advice for a card on file: its own via when set, else what the lookup says. The address is the one the address
+ * label prints: the manager's on a manager card with a via, else the station's.
+ */
+export async function cardAdvice(log: Log, id: number, opts: LookupOptions = {}): Promise<QslAdvice> {
+  const c = cardRow(log, id);
+  if (!c) throw new Bad('no such card');
+  const q = log.qso(c.qso_id)!;
+  const f = JSON.parse(q.fields) as Record<string, string>;
+  const a = await adviseCard(log, q.call, entityOf(log, q).dxcc, c.via || f.QSL_VIA || '', opts);
+  const to = c.route === 'manager' && c.via ? c.via : q.call;
+  if (a.address?.to !== to) {
+    const l = await lookupCall(log, to, opts).catch(() => null);
+    a.address = l?.address ? { to, lines: l.address.lines, from: l.address.from } : null;
+  }
+  return a;
 }
 
 function defaultPostage(log: Log, c: CardRow): number {
@@ -260,7 +358,7 @@ const mhz = (freq: string | null) => (freq ? Number(freq).toFixed(3) : '');
  * A printable page of labels on a 30-up sheet (2 5/8 x 1 in, Avery 5160 layout): "qso" labels for the back of a
  * card, "address" labels for envelopes (from the lookup; a card with no address found says so).
  */
-export async function labels(log: Log, myCall: string, ids: number[], kind: 'qso' | 'address'): Promise<string> {
+export async function labels(log: Log, myCall: string, ids: number[], kind: 'qso' | 'address', opts: LookupOptions = {}): Promise<string> {
   const cards = ids.map((id) => cardRow(log, id)).filter((c): c is CardRow => !!c).map((c) => toCard(log, c));
   const cells: string[] = [];
   for (const c of cards) {
@@ -269,9 +367,10 @@ export async function labels(log: Log, myCall: string, ids: number[], kind: 'qso
     if (kind === 'qso') {
       cells.push(`<b>To: ${esc(to)}</b><br>${esc(myCall)} confirms our QSO<br>${t.toISOString().slice(0, 10)} ${t.toISOString().slice(11, 16)} UTC · ${esc(mhz(c.qso.freq) || c.qso.band.toLowerCase())} ${c.qso.freq ? 'MHz' : ''} · ${esc(c.qso.mode)}${c.qso.rstSent ? ` · RST ${esc(c.qso.rstSent)}` : ''}<br>${c.rcvdAt ? 'TNX QSL' : 'PSE QSL'} · 73`);
     } else {
+      // The manager's address for a manager card, else the station's: attention line first, all from one provider.
       const who = c.route === 'manager' && c.via ? c.via : c.qso.call;
-      const l = await lookupCall(log, who).catch(() => null);
-      const lines = l?.street ? [l.name ?? who, l.street, [l.city, l.state, l.zip].filter(Boolean).join(' '), l.country && !/united states/i.test(l.country) ? l.country : ''].filter(Boolean) : [];
+      const l = await lookupCall(log, who, opts).catch(() => null);
+      const lines = l?.address?.lines ?? [];
       cells.push(lines.length ? `<b>${esc(who)}</b><br>${lines.map(esc).join('<br>')}` : `<b>${esc(who)}</b><br><i>No address in the lookup. Check QRZ.</i>`);
     }
   }
@@ -310,7 +409,8 @@ CREATE TABLE IF NOT EXISTS qsl_scans (
     { method: 'GET', path: '/api/qsl/summary', handle: ({ log }) => summary(log) },
     { method: 'GET', path: '/api/qsl/cards', handle: ({ log, url }) => listCards(log, (['send', 'await', 'recv'].includes(url.searchParams.get('tab') ?? '') ? url.searchParams.get('tab') : 'send') as Tab) },
     { method: 'GET', path: '/api/qsl/suggest', handle: ({ log }) => suggestions(log) },
-    { method: 'POST', path: '/api/qsl/cards', handle: wrap(async (c) => queueCard(c.log, await obj(c))) },
+    { method: 'POST', path: '/api/qsl/cards', handle: wrap(async (c) => queueCardAdvised(c.log, await obj(c))) },
+    { method: 'GET', path: /^\/api\/qsl\/cards\/(?<id>\d+)\/advice$/, handle: wrap(({ log, params }) => cardAdvice(log, Number(params.id))) },
     { method: 'POST', path: '/api/qsl/cards/sent', handle: wrap(async (c) => { const b = await obj(c); return markSent(c.log, (Array.isArray(b.ids) ? b.ids : []).map(Number).filter((n) => cardRow(c.log, n)), b.at); }) },
     {
       method: 'GET', path: /^\/api\/qsl\/qso\/(?<id>\d+)$/, handle: ({ log, params }) => {

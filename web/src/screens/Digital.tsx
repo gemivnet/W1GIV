@@ -3,7 +3,8 @@
 // double-click in WSJT-X would. "Recent FT8" is from the log.
 import { useEffect, useState } from 'react';
 import { api, useLoad } from '../api';
-import { Link } from '../router';
+import { useRouter } from '../router';
+import { CallLink } from '../components/CallLink';
 import { Seg } from '../components/ui';
 import { rst } from '../format';
 import { dial, NEEDED_LABEL, wsjtxApi, type WDecode, type WInstance, type WPending, type WsjtxReply } from '../api/wsjtx';
@@ -12,6 +13,21 @@ const big = (d: WDecode) => d.needed === 'entity' || d.needed === 'grid';
 /** You, then a new DXCC or grid; a new band, call or mode only on a CQ (on every reply it would be noise). */
 const tagOf = (d: WDecode): [string, string] | null =>
   d.toMe ? ['You', 'chip warn'] : big(d) ? [NEEDED_LABEL[d.needed!], 'chip info'] : d.needed && d.cq ? [NEEDED_LABEL[d.needed], 'chip'] : null;
+/** A decode's text with the sending call as a QRZ link (also inside <> for a hashed call); the rest stays text. */
+function Message({ d }: { d: WDecode }) {
+  if (!d.call) return <>{d.message}</>;
+  return <>{d.message.split(/(\s+)/).map((tok, i) => (tok.replace(/[<>]/g, '') === d.call ? <CallLink key={i} call={d.call!} style={{ fontWeight: 'inherit' }} /> : tok))}</>;
+}
+
+/** A row that opens a QSO: a div, so the call inside can be its own link. */
+function QsoRow({ id, children, style }: { id: number; children: React.ReactNode; style: React.CSSProperties }) {
+  const { go } = useRouter();
+  return (
+    <div role="link" tabIndex={0} className="click" onClick={() => go(`/qso/${id}`)} onKeyDown={(e) => { if (e.key === 'Enter') go(`/qso/${id}`); }}
+      style={{ cursor: 'pointer', color: 'var(--ink)', ...style }}>{children}</div>
+  );
+}
+
 const canAnswer = (d: WDecode) => !!d.call && (d.cq || d.toMe);
 
 export default function Digital() {
@@ -94,7 +110,7 @@ export default function Digital() {
                             <td className="m">{d.snr > 0 ? `+${d.snr}` : d.snr}</td>
                             <td className="m" style={{ color: 'var(--muted)' }}>{d.dt.toFixed(1)}</td>
                             <td className="m">{d.df}</td>
-                            <td className="m" style={{ fontWeight: hi ? 600 : 400, color: d.lowConfidence ? 'var(--muted)' : undefined }}>{d.message}</td>
+                            <td className="m" style={{ fontWeight: hi ? 600 : 400, color: d.lowConfidence ? 'var(--muted)' : undefined }}>{<Message d={d} />}</td>
                             <td>{tag && <span className={tag[1]}>{tag[0]}</span>}</td>
                           </tr>
                         );
@@ -109,7 +125,7 @@ export default function Digital() {
               <section className="card" aria-label="Current QSO" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <h2>In QSO</h2>
-                  <span className="m" style={{ fontSize: 15, fontWeight: 600, color: '#0058B0' }}>{st?.dxCall || 'nobody yet'}</span>
+                  {st?.dxCall ? <CallLink call={st.dxCall} style={{ fontSize: 15, color: '#0058B0' }} /> : <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--muted)' }}>nobody yet</span>}
                   {st?.dxGrid && <span className="chip m">{st.dxGrid}</span>}<div style={{ flex: 1 }} />
                   {st && <span className={st.transmitting ? 'chip bad' : st.txEnabled ? 'chip warn' : 'chip'}>{st.transmitting ? 'Transmitting' : st.txEnabled ? 'TX enabled' : 'TX off'}</span>}
                 </div>
@@ -118,7 +134,7 @@ export default function Digital() {
                     <div>RX {st.rxDf} Hz · TX {st.txDf} Hz{st.report ? ` · report ${st.report}` : ''}</div>
                     {st.txMessage && <div style={{ color: '#B0001A' }}>Next: {st.txMessage}</div>}
                     {st.txWatchdog && <div style={{ color: '#9A3D00' }}>The TX watchdog stopped transmitting.</div>}
-                    {st.config && <div style={{ color: 'var(--muted)' }}>Configuration {st.config}{st.deCall ? ` · ${st.deCall} ${st.deGrid}` : ''}</div>}
+                    {st.config && <div style={{ color: 'var(--muted)' }}>Configuration {st.config}{st.deCall ? <> · <CallLink call={st.deCall} style={{ fontWeight: 400 }} /> {st.deGrid}</> : ''}</div>}
                   </div>
                 )}
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -135,8 +151,8 @@ export default function Digital() {
                 <h2>Logged from WSJT-X</h2>
                 {inst.logged.length === 0 ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>QSOs you log in WSJT-X land in the logbook here, with the active rig.</div>
                   : inst.logged.map((l, i) => l.id
-                    ? <Link key={i} to={`/qso/${l.id}`} style={{ fontSize: 13, display: 'flex', justifyContent: 'space-between', gap: 10, textDecoration: 'none', color: 'var(--ink)' }}><span className="m" style={{ fontWeight: 600 }}>{l.call}</span><span style={{ color: 'var(--muted)' }}>{l.band.toLowerCase()} {l.mode} · {l.at.slice(11, 16)} UTC</span></Link>
-                    : <div key={i} style={{ fontSize: 12, color: '#9A3D00' }}><span className="m" style={{ fontWeight: 600 }}>{l.call}</span> held, not logged yet: {l.error}</div>)}
+                    ? <QsoRow key={i} id={l.id} style={{ fontSize: 13, display: 'flex', justifyContent: 'space-between', gap: 10 }}><CallLink call={l.call} /><span style={{ color: 'var(--muted)' }}>{l.band.toLowerCase()} {l.mode} · {l.at.slice(11, 16)} UTC</span></QsoRow>
+                    : <div key={i} style={{ fontSize: 12, color: '#9A3D00' }}><CallLink call={l.call} /> held, not logged yet: {l.error}</div>)}
               </section>
 
               <RecentFt8 />
@@ -159,10 +175,10 @@ export default function Digital() {
           : ft8.data.rows.map((q) => {
             const parts = [rst(q), q.fields.TX_PWR ? `${Math.round(Number(q.fields.TX_PWR))} W` : '', q.fields.MY_ANTENNA ?? ''].filter(Boolean);
             return (
-              <Link key={q.id} to={`/qso/${q.id}`} style={{ fontSize: 13, display: 'flex', justifyContent: 'space-between', gap: 10, textDecoration: 'none', color: 'var(--ink)' }}>
-                <span className="m" style={{ fontWeight: 600 }}>{q.call}</span>
+              <QsoRow key={q.id} id={q.id} style={{ fontSize: 13, display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+                <CallLink call={q.call} />
                 <span style={{ color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{parts.length ? parts.join(' · ') : q.time.slice(0, 10)}</span>
-              </Link>
+              </QsoRow>
             );
           })}
       </section>
@@ -213,7 +229,7 @@ function Held({ list, reload, setNote }: { list: WPending[]; reload: () => void;
       <div style={{ fontSize: 12, color: 'var(--ink2)' }}>No live station profile matched them, so they are not in the log yet. Fix the profile (or the grid and call in WSJT-X), then try again.</div>
       {list.slice(0, 10).map((p) => (
         <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12, flexWrap: 'wrap' }}>
-          <span className="m" style={{ fontWeight: 600 }}>{p.call}</span>
+          <CallLink call={p.call} />
           <span className="m" style={{ color: 'var(--muted)' }}>{p.date.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3')} {p.time.replace(/^(\d{2})(\d{2}).*/, '$1:$2')} UTC · {p.band.toLowerCase()} {p.mode}{p.myGrid ? ` · from ${p.myGrid}` : ''}{p.stationCall ? ` as ${p.stationCall}` : ''}</span>
           <span style={{ color: '#9A3D00', flex: 1, minWidth: 200 }}>{p.reason}</span>
           <button className="btn" style={{ height: 24, fontSize: 12, padding: '0 8px' }} onClick={() => void retry(p.id)}>Retry</button>

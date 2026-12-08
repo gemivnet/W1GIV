@@ -20,7 +20,8 @@ call-free identifiers you know from memory>'` must be empty. The project name an
 | `src/qso.ts` | normalising, mode groups, the 30-minute same-contact rule |
 | `src/db.ts` | the log (`qsos`: `fields` = what sources said, `defaults` = filled from the station), LoTW's copy (`lotw_records`), watermarks and locks (`state`), `events` |
 | `src/lotw/report.ts` | `lotwreport.adi` download; HTML = auth error, NUMREC mismatch = truncated |
-| `src/lotw/tqsl.ts` | TQSL: `station_data` from stations.yaml, sign+upload (`tqsl -x -d -u -a compliant`), certs via helper |
+| `src/lotw/tqsl.ts` | `station_data` from stations.yaml; `tqsl-crq sign` then gzip + POST to LoTW; certs via the helper |
+| `src/qrzlog/` | QRZ Logbook: one book per station (`QRZ_LOGBOOKS=station=key,...`), INSERT/REPLACE/DELETE per QSO, FETCH confirmed; `qrz_*` columns and `qrz_deletes` (trigger on delete or station move). QRZ confirmations never count for awards |
 | `native/tqsl-crq.cpp` | tqsllib helper: `request` (.tq5), `list`, `export` (.p12), `import` (.tq6/.p12) |
 | `src/sync.ts` | pull, upload, confirm pull, stuck-upload check |
 | `src/inbox.ts` | installs `.tq6`/`.p12` dropped in `W1GIV_INBOX`, writes a `.p12` backup |
@@ -76,3 +77,7 @@ call-free identifiers you know from memory>'` must be empty. The project name an
 
 `yarn test`, `yarn typecheck`, `yarn screenshots`. Changing what the CLI prints changes the screenshots: run it.
 Deploying an image with an unchanged tag: remove the old container before redeploying, or compose keeps it.
+
+- QRZ Logbook API (logbook.qrz.com/api, form POST KEY/ACTION/ADIF/OPTION, URL-encoded replies, ADIF HTML-escaped in
+  FETCH): QRZ's doc page refuses automated fetches; the protocol was confirmed from the Wavelog and KLog clients.
+  STATION_CALLSIGN must be the book's own call (from STATUS), or QRZ answers "wrong station_callsign".

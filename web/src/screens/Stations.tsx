@@ -1,12 +1,15 @@
 // Station profiles: stations.yaml through /api/stations (create, edit, archive, delete), per-station counts from
-// /api/status, and a mobile profile's current position (typed or from the browser's GPS).
-import { Fragment, useState, type FormEvent, type ReactNode } from 'react';
+// /api/status, and a mobile profile's current position (typed or from the browser's GPS). Each profile's QRZ logbook
+// (/api/qrz: linked or not, counts) and "Sync QRZ now".
+import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { CertInfo, Station, StationKind, StationSummary } from '../api';
 import { gpsGrid, profilesApi, type ProfileInput } from '../api/stations';
 import { liveStation, useApp } from '../app';
 import { Link } from '../router';
 import { Loading, PageHeader, Seg, useNarrow } from '../components/ui';
 import { date, n } from '../format';
+import { useLoad } from '../api';
+import { qrzApi, runLine, type QrzStation } from '../api/qrz';
 const SETS = ['Call suffix', 'Grid', 'County / state', 'CQ + ITU zones', 'LoTW station location', 'Which awards a QSO counts toward'];
 
 function Kv({ rows }: { rows: [string, ReactNode, boolean?][] }) {
@@ -28,7 +31,24 @@ function certLine(certs: CertInfo[] | { error: string } | undefined, call: strin
 const KIND: Record<StationKind, string> = { fixed: 'Home', portable: 'Portable', mobile: 'Mobile' };
 const today = () => new Date().toISOString().slice(0, 10);
 
-function ProfileCard({ s, sum, live, certs, onEdit }: { s: Station; sum?: StationSummary; live: boolean; certs?: CertInfo[] | { error: string }; onEdit: () => void }) {
+/** "linked (…1234) · 12 uploaded · 3 confirmed", or how to link it. */
+function qrzRow(z: QrzStation | undefined): ReactNode {
+  if (!z) return <span className="dim">Checking…</span>;
+  if (!z.linked) return <span className="dim" title="QRZ_LOGBOOKS on the server: stationId=APIKEY, comma separated">Not linked: add its API key</span>;
+  const c = z.counts;
+  return (
+    <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+      <span title={z.book?.callsign ? `QRZ logbook of ${z.book.callsign}${z.book.count !== undefined ? `, ${n(z.book.count)} QSOs on QRZ` : ''}` : undefined}>Linked ({z.keyHint})</span>
+      <span className="chip info">{n(c.uploaded + c.confirmed)} uploaded</span>
+      <span className="chip ok">{n(c.confirmed)} confirmed</span>
+      {c.new > 0 && <span className="chip warn">{n(c.new)} to upload</span>}
+      {c.error > 0 && <span className="chip bad" title="Open the logbook with the QRZ error filter to see why">{n(c.error)} refused</span>}
+      {z.lastError && <span className="chip bad" title={z.lastError}>Last run stopped</span>}
+    </span>
+  );
+}
+
+function ProfileCard({ s, sum, live, certs, qrz, onEdit }: { s: Station; sum?: StationSummary; live: boolean; certs?: CertInfo[] | { error: string }; qrz?: QrzStation | null; onEdit: () => void }) {
   const planned = !s.archive && !!s.from && s.from > today();
   const over = !s.archive && !!s.to && s.to < today();
   const st = s.archive ? { label: 'Legacy archive', cls: 'chip' } : live ? { label: 'Active', cls: 'chip ok' } : planned ? { label: `Planned · ${date(s.from!)}`, cls: 'chip info' } : over ? { label: 'Over', cls: 'chip' } : { label: 'Not current', cls: 'chip' };
@@ -53,8 +73,10 @@ function ProfileCard({ s, sum, live, certs, onEdit }: { s: Station; sum?: Statio
     ) : <span className="chip">Nothing logged yet</span>]);
     rows.push(['Certificate', <span title={cert.title}>{cert.text}</span>]);
   }
+  // null: /api/qrz failed, so say nothing rather than guess
+  if (qrz !== null) rows.push(['QRZ logbook', qrzRow(qrz)]);
   const note = s.archive
-    ? 'Pulled from LoTW. Kept as history: no rig, antenna or power fields, nothing new can be logged to it, and it is never uploaded.'
+    ? 'Pulled from LoTW. Kept as history: no rig, antenna or power fields, nothing new can be logged to it, and nothing goes to LoTW again. Its QRZ logbook still gets the whole history.'
     : `${live ? 'New QSOs are logged here.' : planned ? 'Takes over as the live profile on its first day.' : s.kind !== 'fixed' && !s.from && !s.to ? 'Not live: give it the days you will be out, and it takes over on those days.' : 'Not the current profile: its dates do not cover today.'}${s.rig || s.antenna ? ` ${[s.rig, s.antenna].filter(Boolean).join(' on ')}.` : ''}`;
   return (
     <section className="card" aria-label={s.name} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12, borderColor: live ? '#0071E3' : undefined }}>
@@ -169,6 +191,33 @@ export default function Stations() {
   const narrow = useNarrow();
   const [note, setNote] = useState('');
   const [editing, setEditing] = useState<{ s?: Station; kind: StationKind } | null>(null);
+  const qrz = useLoad(() => qrzApi.state());
+  const [qrzNote, setQrzNote] = useState('');
+  const [qrzBusy, setQrzBusy] = useState(false);
+  const qrzById = new Map(qrz.data?.stations.map((z) => [z.station, z]));
+  const anyLinked = !!qrz.data?.stations.some((z) => z.linked);
+  const syncing = qrzBusy || !!qrz.data?.running;
+  // a long run answers 202: poll until it is done, then say how it went
+  useEffect(() => {
+    if (!qrz.data?.running) return;
+    const t = setTimeout(qrz.reload, 3000);
+    return () => clearTimeout(t);
+  }, [qrz.data, qrz.reload]);
+  useEffect(() => {
+    if (qrzBusy && qrz.data && !qrz.data.running && qrzNote.startsWith('QRZ sync running')) {
+      setQrzBusy(false);
+      if (qrz.data.lastRun) setQrzNote(runLine(qrz.data.lastRun));
+    }
+  }, [qrz.data, qrzBusy, qrzNote]);
+  async function syncQrz() {
+    setQrzBusy(true); setQrzNote('');
+    try {
+      const r = await qrzApi.sync();
+      if (r.status === 202) { setQrzNote('QRZ sync running: a long queue takes a few minutes. This page updates when it is done.'); qrz.reload(); return; }
+      setQrzNote(runLine(r.body as Parameters<typeof runLine>[0]));
+      setQrzBusy(false); qrz.reload();
+    } catch (e) { setQrzNote(`QRZ sync failed: ${(e as Error).message}`); setQrzBusy(false); qrz.reload(); }
+  }
   const live = liveStation(stations);
   const sums = new Map(status?.stations.map((x) => [x.station, x]));
   const done = (msg?: string) => { setEditing(null); if (msg) { setNote(msg); refresh(); } };
@@ -177,10 +226,12 @@ export default function Stations() {
   return (
     <>
       <PageHeader title="Station Profiles" sub="Where you were when you made the contact">
+        {anyLinked && <button className="btn" disabled={syncing} onClick={syncQrz}>{syncing ? 'Syncing QRZ…' : 'Sync QRZ now'}</button>}
         <button className="btn bp" onClick={() => setEditing({ kind: 'portable' })}>New profile</button>
       </PageHeader>
 
       {note && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{note}</div>}
+      {qrzNote && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{qrzNote}</div>}
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 14, background: 'var(--soft)', borderRadius: 12, padding: '12px 16px', fontSize: 13, color: 'var(--ink2)', flexWrap: 'wrap' }}>
         <span className="lbl">A PROFILE SETS</span>
@@ -192,7 +243,7 @@ export default function Stations() {
 
       {stations.length === 0 ? <div className="card"><Loading what="Loading station profiles" /></div> : (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(300px, 100%), 1fr))', gap: 16 }}>
-          {order.map((s) => <ProfileCard key={s.id} s={s} sum={sums.get(s.id)} live={s.id === live?.id} certs={status?.certificates} onEdit={() => setEditing({ s, kind: s.kind ?? 'fixed' })} />)}
+          {order.map((s) => <ProfileCard key={s.id} s={s} sum={sums.get(s.id)} live={s.id === live?.id} certs={status?.certificates} qrz={qrz.error ? null : qrzById.get(s.id) ?? (qrz.data ? { linked: false } as QrzStation : undefined)} onEdit={() => setEditing({ s, kind: s.kind ?? 'fixed' })} />)}
           {([['portable', 'Plan an outing', 'Field Day, a park, a trip: one grid for some days'], ['mobile', 'Mobile', 'The grid follows you, QSO by QSO']] as const).map(([k, t, sub]) => (
             <button key={k} onClick={() => setEditing({ kind: k })} style={{ border: '1.5px dashed #C7C7CC', borderRadius: 14, background: '#fff', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, font: 'inherit', color: 'var(--ink2)', cursor: 'pointer', minHeight: 200, padding: 16, textAlign: 'center' }}>
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0066CC" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14 M5 12h14" /></svg>

@@ -54,6 +54,8 @@ export interface Config {
   port: number;
   host: string;
   kumaPushUrl?: string;
+  /** QRZ Logbook API keys by station id (QRZ_LOGBOOKS). Secrets: never logged, never served. */
+  qrzLogbooks: Record<string, string>;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -80,7 +82,25 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port: Number(env.PORT ?? 8080),
     host: env.HOST ?? '0.0.0.0',
     kumaPushUrl: env.KUMA_PUSH_URL || undefined,
+    qrzLogbooks: parseQrzLogbooks(env.QRZ_LOGBOOKS),
   };
+}
+
+/**
+ * QRZ_LOGBOOKS: a comma list of `stationId=APIKEY`, one QRZ logbook per station profile. A key may hold dashes; only
+ * the first `=` splits. A profile without an entry is not linked. Malformed entries are dropped (the key is never
+ * echoed in an error).
+ */
+export function parseQrzLogbooks(text: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of (text ?? '').split(',')) {
+    const i = part.indexOf('=');
+    if (i <= 0) continue;
+    const id = part.slice(0, i).trim();
+    const key = part.slice(i + 1).trim();
+    if (id && key) out[id] = key;
+  }
+  return out;
 }
 
 export function parseStations(text: string): Station[] {

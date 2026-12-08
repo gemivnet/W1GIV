@@ -1,13 +1,15 @@
 // QSO detail: one contact from /api/qsos/<id>, every ADIF field, its LoTW history, other contacts with the call,
-// and a callsign lookup (/api/lookup/<call>) with each field's source.
+// and a callsign lookup (/api/lookup/<call>) with each field's source. QRZ Logbook state sits beside LoTW's.
 import { api, ApiError, useLoad, type Qso, type Station } from '../api';
-import { lookupApi, SOURCE_LABEL, type Lookup, type LookupField } from '../api/lookup';
+import { lookupApi, qslLine, SOURCE_LABEL, type Lookup, type LookupField } from '../api/lookup';
 import { dollars, qslApi, type Route } from '../api/qsl';
 import { useState } from 'react';
 import { useApp } from '../app';
 import { Link, useRouter } from '../router';
 import { Failed, Loading } from '../components/ui';
 import { band, date, freq, lotw, mode, n, utc } from '../format';
+import { CallLink } from '../components/CallLink';
+import { qrzChip } from '../api/qrz';
 
 /** ADIF date "20261204" or "2026-12-04 12:24:17" to "2026-12-04". */
 const adifDate = (d?: string) => (!d ? '' : /^\d{8}$/.test(d) ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}` : d.slice(0, 10));
@@ -51,6 +53,15 @@ function timeline(q: Qso): Ev[] {
   if (q.lotw.confirmed) out.push({ title: 'Confirmed in LoTW', sub: `${q.call} uploaded a matching record`, d: adifDate(q.lotw.confirmedOn), c: G });
   else if (q.lotw.status === 'uploaded' || q.lotw.status === 'in_lotw') out.push({ title: 'Awaiting confirmation', sub: `No matching record from ${q.call} yet`, d: '', c: N });
   if (f.QSL_RCVD === 'Y' && !q.lotw.confirmed) out.push({ title: 'QSL received', sub: f.QSL_RCVD_VIA ? `Via ${f.QSL_RCVD_VIA}` : 'Marked received in the log', d: adifDate(f.QSLRDATE), c: G });
+  const z = q.qrz;
+  if (z && z.linked !== false) {
+    const Q = '#7A5AF8';
+    if (z.uploadedAt) out.push({ title: 'QRZ uploaded', sub: z.logid ? `In the QRZ logbook, log id ${z.logid}` : 'In the QRZ logbook', d: adifDate(z.uploadedAt), c: Q });
+    if (z.status === 'new') out.push({ title: z.logid ? 'QRZ update waiting' : 'Not on QRZ yet', sub: z.logid ? 'Changed since it went up: QRZ gets the new version next sync' : 'Goes to QRZ with the next sync', d: '', c: N });
+    if (z.status === 'error') out.push({ title: 'QRZ refused it', sub: z.error ?? 'No reason given', d: '', c: '#B0001A' });
+    if (z.status === 'skip') out.push({ title: 'Not sent to QRZ', sub: 'A busted call', d: '', c: N });
+    if (z.confirmedOn) out.push({ title: 'Confirmed on QRZ', sub: 'Shown only: awards count LoTW and cards', d: z.confirmedOn, c: G });
+  }
   if (f.QSL_SENT === 'Y') out.push({ title: 'QSL sent', sub: f.QSL_SENT_VIA ? `Via ${f.QSL_SENT_VIA}` : 'Marked sent in the log', d: adifDate(f.QSLSDATE), c: B });
   return out;
 }
@@ -92,6 +103,7 @@ function Detail({ q, crumb }: { q: Qso; crumb: React.ReactNode }) {
   const f = q.fields;
   const st: Station | undefined = stations.find((s) => s.id === q.station);
   const l = lotw(q);
+  const z = qrzChip(q);
   const used = new Set<string>();
   const v = (...keys: string[]) => { for (const k of keys) used.add(k); for (const k of keys) if (f[k]) return f[k]!; return ''; };
 
@@ -129,6 +141,8 @@ function Detail({ q, crumb }: { q: Qso; crumb: React.ReactNode }) {
     ['Operator', v('OPERATOR', 'STATION_CALLSIGN') || st?.callsign || '', true],
     ['My grid', myGrid, true],
     ['Logged via', source(q.source)],
+    ['QRZ logbook', z ? <span title={z.title}>{z.label}{q.qrz?.status === 'error' && q.qrz.error ? `: ${q.qrz.error}` : ''}</span> : q.qrz?.linked === false ? 'This profile has no QRZ logbook' : ''],
+    ['QRZ log id', q.qrz?.logid ?? '', true],
   ];
   const notes = [v('COMMENT'), v('NOTES')].filter(Boolean);
   const rest = Object.keys(f).filter((k) => !used.has(k)).sort((a, b) => Number(a.startsWith('APP_')) - Number(b.startsWith('APP_')) || a.localeCompare(b));
@@ -140,11 +154,12 @@ function Detail({ q, crumb }: { q: Qso; crumb: React.ReactNode }) {
       {crumb}
       <header style={{ display: 'flex', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap' }}>
         <div style={{ minWidth: 0 }}>
-          <h1 className="m" style={{ fontSize: 38, fontWeight: 600, letterSpacing: '-0.02em', lineHeight: 1 }}>{q.call}</h1>
+          <h1 className="m" style={{ fontSize: 38, fontWeight: 600, letterSpacing: '-0.02em', lineHeight: 1 }}><CallLink call={q.call} className="" /></h1>
           {sub && <div style={{ fontSize: 15, color: 'var(--ink2)', marginTop: 6 }}>{sub}</div>}
         </div>
         <div style={{ display: 'flex', gap: 6, paddingBottom: 4, flexWrap: 'wrap' }}>
           <span className={l.cls}>{l.label}{q.lotw.confirmed ? ' · LoTW' : ''}</span>
+          {z && <span className={z.cls} title={z.title}>QRZ · {z.label}</span>}
           {st?.archive && <span className="chip">Archive station</span>}
           {f.CONTEST_ID && <span className="chip info">{f.CONTEST_ID}</span>}
         </div>
@@ -267,6 +282,14 @@ function LookupCard({ call, state }: { call: string; state: { data?: Lookup; err
               ])}
             </div>
           )}
+          {qslLine(l.qsl) && <div style={{ fontSize: 13 }}><span style={{ color: 'var(--muted)' }}>QSL: </span>{qslLine(l.qsl)}</div>}
+          {l.address && l.address.lines.length > 0 && (
+            <div style={{ fontSize: 13, lineHeight: 1.45 }}>
+              <div className="lbl" style={{ marginBottom: 2 }}>Mailing address</div>
+              {l.address.lines.map((line, i) => <div key={i}>{line}</div>)}
+            </div>
+          )}
+          {l.found && <a href={l.qrzUrl} target="_blank" rel="noreferrer" style={{ fontSize: 13 }}>Open on QRZ</a>}
           {failed.length > 0 && <div style={{ fontSize: 12, color: 'var(--muted)' }}>{failed.map((s) => `${SOURCE_LABEL[s.source]} unavailable: ${s.detail ?? 'error'}`).join('. ')}</div>}
         </>
       )}

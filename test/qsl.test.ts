@@ -53,7 +53,7 @@ test('qsl: a card that arrives first queues a reply; skip clears it', () => {
   assert.equal(listCards(log, 'send').length, 0);
 });
 
-test('qsl: suggestions are entities neither LoTW nor a card confirmed', () => {
+test('qsl: suggestions are entities neither LoTW nor a card confirmed', async () => {
   const log = fresh();
   add(log, 'JA1ZZZ', '20250301');
   add(log, 'JA2ZZZ', '20250305');
@@ -61,7 +61,7 @@ test('qsl: suggestions are entities neither LoTW nor a card confirmed', () => {
   const g = add(log, 'G0ZZZ', '20250304');
   log.setLotw(dl, { qsl: true });
   receiveCard(log, g);
-  const s = suggestions(log);
+  const s = await suggestions(log, 30, { licensesDir: '', callook: false, qrz: null });
   assert.deepEqual(s.map((x) => x.call), ['JA2ZZZ']); // newest JA, Germany on LoTW, England by card
   assert.equal(s[0]!.qsos, 2);
   assert.equal(s[0]!.reason, 'Japan not confirmed');

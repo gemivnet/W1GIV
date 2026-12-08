@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, useLoad, type Contest as ContestItem } from '../api';
 import { Icon } from '../components/Icon';
+import { CallLink } from '../components/CallLink';
 import { Failed, Loading, Seg, useNarrow } from '../components/ui';
 import { n } from '../format';
 import { contestApi, sendCw, stopCw, type Check, type ContestDef, type ContestQso, type Session, type SessionView } from '../api/contest';
@@ -194,6 +195,13 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
   const sentNow = { ...s.sent, ...Object.fromEntries(d.sent.filter((f) => f.kind === 'serial').map((f) => [f.key, String(view.nextSerial)])), ...Object.fromEntries(d.sent.filter((f) => f.kind === 'rst').map((f) => [f.key, mode === 'CW' ? '5NN' : '59'])) };
   const sentText = exch(d, sentNow, 'sent');
 
+  /** A band map spot: into the entry, and the radio tuned to it when it answers. */
+  function pickSpot(b: { call: string; freq: number }) {
+    setCall(b.call); setRcvd({});
+    if (online) void setActiveRig({ freq: Math.round(b.freq * 1000) }).catch((x: Error) => setMsg(`Not tuned: ${x.message}`));
+    callRef.current?.focus();
+  }
+
   function clear() { setCall(''); setRcvd({}); setEditing(null); setChk(undefined); callRef.current?.focus(); }
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -272,7 +280,7 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
             {dupe ? (
               <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#FFF0E0', borderRadius: 10, padding: '10px 12px', fontSize: 13, color: '#7A3100' }}>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9A3D00" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 3l10 18H2z M12 10v5 M12 18h.01" /></svg>
-                <span><span style={{ fontWeight: 600 }}>Dupe.</span> {C} worked on {dupe.band.toLowerCase()} {dupe.mode} at {hhmmZ(dupe.ts)} UTC. Press Enter to log anyway (0 points).</span>
+                <span><span style={{ fontWeight: 600 }}>Dupe.</span> <CallLink call={C} /> worked on {dupe.band.toLowerCase()} {dupe.mode} at {hhmmZ(dupe.ts)} UTC. Press Enter to log anyway (0 points).</span>
               </div>
             ) : chk && C.length >= 3 ? (
               <div role="status" className="soft" style={{ padding: '10px 12px', fontSize: 13 }}>
@@ -298,7 +306,7 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
                 <tbody>
                   {view.qsos.slice(0, 200).map((q) => (
                     <tr key={q.id} style={{ opacity: q.dupe ? 0.55 : 1 }}>
-                      <td className="m" style={{ color: 'var(--muted)' }}>{q.n}</td><td className="m">{hhmmZ(q.ts)}</td><td className="m" style={{ fontWeight: 600 }}>{q.call}</td>
+                      <td className="m" style={{ color: 'var(--muted)' }}>{q.n}</td><td className="m">{hhmmZ(q.ts)}</td><td><CallLink call={q.call} /></td>
                       <td className="m">{q.freq ? rigFreq(q.freq * 1000) : q.band.toLowerCase()}</td><td>{q.mode}</td><td className="m">{exch(d, q.sent, 'sent')}</td><td className="m">{exch(d, q.rcvd, 'rcvd')}</td>
                       <td>{q.dupe ? <span className="chip">Dupe</span> : q.newMults.map((m) => <span key={m} className="chip info" style={{ marginRight: 3 }}>{m.replace(/^[^:]*:/, '')}</span>)}</td><td className="m">{q.points}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>
@@ -325,12 +333,13 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
           <section className="card" aria-label="Band map" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 2 }}>
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}><h2>Band map · {band.toLowerCase()}</h2><div style={{ flex: 1 }} /><span className="chip">{mode}</span></div>
             {bm.error ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>Spots unavailable.</div> : !bm.data ? <Loading /> : bm.data.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>No spots on {band.toLowerCase()} right now.</div> : bm.data.map((b) => (
-              <button key={b.call} type="button" onClick={() => { setCall(b.call); setRcvd({}); if (online) void setActiveRig({ freq: Math.round(b.freq * 1000) }).catch((x: Error) => setMsg(`Not tuned: ${x.message}`)); callRef.current?.focus(); }}
-                style={{ display: 'flex', alignItems: 'center', gap: 10, height: 30, border: 0, borderTop: '1px solid var(--line2)', background: 'transparent', font: 'inherit', fontSize: 13, color: 'var(--ink)', opacity: b.tag === 'Dupe' ? 0.6 : 1, padding: 0, textAlign: 'left', cursor: 'pointer' }}>
+              // A row, not a button: the call inside is its own QRZ link. The row puts the call in the entry and tunes.
+              <div key={b.call} role="button" tabIndex={0} onClick={() => pickSpot(b)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickSpot(b); } }}
+                style={{ display: 'flex', alignItems: 'center', gap: 10, height: 30, borderTop: '1px solid var(--line2)', fontSize: 13, color: 'var(--ink)', opacity: b.tag === 'Dupe' ? 0.6 : 1, cursor: 'pointer' }}>
                 <span className="m" style={{ fontSize: 12, color: 'var(--muted)', width: 62 }}>{(b.freq / 1000).toFixed(3)}</span>
-                <span className="m" style={{ fontWeight: 600, flex: 1 }}>{b.call}</span>
+                <span style={{ flex: 1, minWidth: 0 }}><CallLink call={b.call} /></span>
                 <span className={b.tag === 'Mult' ? 'chip info' : b.tag === 'New' ? 'chip ok' : 'chip'}>{b.tag}</span>
-              </button>
+              </div>
             ))}
           </section>
 

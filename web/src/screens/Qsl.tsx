@@ -6,7 +6,8 @@ import { useApp } from '../app';
 import { useRouter, Link } from '../router';
 import { Failed, Loading, Seg, useNarrow } from '../components/ui';
 import { band, date, mode, n } from '../format';
-import { dollars, qslApi, shrinkImage, type Card, type Route, type Tab } from '../api/qsl';
+import { dollars, qslApi, shrinkImage, type Card, type QslAdvice, type Route, type Tab } from '../api/qsl';
+import { CallLink } from '../components/CallLink';
 
 const PAGE = 20;
 const adifDate = (d?: string) => (d && /^\d{8}$/.test(d) ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}` : d ?? '');
@@ -14,6 +15,39 @@ const title = (s?: string) => (s && s === s.toUpperCase() ? s.toLowerCase().repl
 
 const ROUTE: Record<Route, string> = { direct: 'Direct', bureau: 'Bureau', manager: 'Manager' };
 const qsoLine = (c: Card) => `${date(c.qso.ts)} · ${band(c.qso.band)} ${c.qso.mode}`;
+
+/** LoTW and eQSL chips for a station that confirms there, the alternative to a paper card. */
+function Alternatives({ a }: { a: QslAdvice }) {
+  return <>{a.alternatives.map((x) => <span key={x} className="chip ok" title={`Confirms on ${x}`}>{x}</span>)}</>;
+}
+
+/** What the lookup says about confirming with this station: paper or not, manager, alternatives, envelope address. */
+function Advice({ c, onChange }: { c: Card; onChange: () => void }) {
+  const adv = useLoad(() => qslApi.advice(c.id), [c.id, c.via]);
+  const a = adv.data;
+  if (adv.error) return <div style={{ fontSize: 12, color: 'var(--muted)' }}>Lookup unavailable: {adv.error}</div>;
+  if (!a) return <div style={{ fontSize: 12, color: 'var(--muted)' }}>Looking up how {c.qso.call} confirms…</div>;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
+      {(a.paper === false || a.alternatives.length > 0) && (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          {a.paper === false && <span className="chip warn">Does not return paper cards</span>}
+          <Alternatives a={a} />
+          {a.alternatives.length > 0 && <span style={{ fontSize: 12, color: 'var(--muted)' }}>an alternative to a card</span>}
+        </div>
+      )}
+      {a.manager && !c.via && <div style={{ fontSize: 12 }}>QSL via <CallLink call={a.manager} /> on QRZ. <button type="button" className="btn" style={{ height: 24, fontSize: 12, padding: '0 8px' }} onClick={() => void qslApi.update(c.id, { route: 'manager', via: a.manager! }).then(onChange)}>Use the manager</button></div>}
+      {c.route !== 'bureau' && (
+        <div>
+          <div className="lbl" style={{ marginBottom: 4 }}>MAIL TO{a.address && a.address.to !== c.qso.call ? ` ${a.address.to}` : ''}</div>
+          {a.address ? (
+            <div aria-label="Mailing address" style={{ fontSize: 13, lineHeight: 1.45, color: 'var(--ink2)' }}>{a.address.lines.map((l, i) => <div key={i}>{l}</div>)}</div>
+          ) : <div style={{ fontSize: 12, color: 'var(--muted)' }}>No address in the lookup. <a href={a.qrzUrl} target="_blank" rel="noreferrer">Check QRZ</a>.</div>}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function CardDetail({ c, onChange }: { c: Card; onChange: () => void }) {
   const [via, setVia] = useState(c.via);
@@ -26,8 +60,9 @@ function CardDetail({ c, onChange }: { c: Card; onChange: () => void }) {
   return (
     <section className="card" aria-label="Selected card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <Link to={`/qso/${c.qsoId}`} className="m" style={{ fontSize: 18, fontWeight: 600, color: 'var(--ink)', textDecoration: 'none' }}>{c.qso.call}</Link>
-        <span className={c.route === 'bureau' ? 'chip' : 'chip info'}>{ROUTE[c.route]}</span><div style={{ flex: 1 }} />
+        <CallLink call={c.qso.call} style={{ fontSize: 18, color: 'var(--ink)' }} />
+        <span className={c.route === 'bureau' ? 'chip' : 'chip info'}>{ROUTE[c.route]}</span>
+        <Link to={`/qso/${c.qsoId}`} style={{ fontSize: 12, textDecoration: 'none' }}>QSO</Link><div style={{ flex: 1 }} />
         <span style={{ fontSize: 12, color: 'var(--muted)' }}>{title(c.entity ?? '')}</span>
       </div>
       {c.scans.length > 0 ? (
@@ -50,6 +85,7 @@ function CardDetail({ c, onChange }: { c: Card; onChange: () => void }) {
         <span style={{ color: 'var(--muted)' }}>Received</span><span>{c.rcvdAt ? `${c.rcvdAt.slice(0, 10)}${c.rcvdRoute ? ` · ${ROUTE[c.rcvdRoute as Route] ?? c.rcvdRoute}` : ''}` : 'No'}</span>
         <span style={{ color: 'var(--muted)' }}>LoTW</span><span>{c.lotwConfirmed ? `${title(c.entity ?? '')} is confirmed on LoTW` : 'Entity not confirmed on LoTW'}</span>
       </div>
+      <Advice c={c} onChange={onChange} />
       {!c.sentAt && c.queuedAt && c.route !== 'bureau' && (
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}><span style={{ color: 'var(--muted)', width: 90 }}>Postage $</span>
           <input className="inp m" inputMode="decimal" value={postage} placeholder={c.domestic ? 'domestic default' : 'international default'} onChange={(e) => setPostage(e.target.value.replace(/[^\d.]/g, ''))} style={{ flex: 1 }} /></label>
@@ -99,7 +135,8 @@ function ScanInbox({ onChange }: { onChange: () => void }) {
         <div key={s.id} style={{ display: 'flex', gap: 12, paddingTop: 10, borderTop: '1px solid var(--line2)', alignItems: 'flex-start' }}>
           <a href={qslApi.scanUrl(s.id)} target="_blank" rel="noreferrer" style={{ flex: 'none' }}><img src={qslApi.scanUrl(s.id)} alt="Card scan" style={{ width: 84, height: 56, objectFit: 'cover', borderRadius: 5, border: '1px solid #E0E4EA' }} /></a>
           <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {s.call ? <button type="button" className="m" title="Change the call" onClick={() => void qslApi.setScanCall(s.id, '').then(scans.reload)} style={{ fontSize: 13, fontWeight: 600, border: 0, background: 'none', padding: 0, textAlign: 'left', cursor: 'pointer', color: 'var(--ink)' }}>{s.call}</button> : (
+            {s.call ? <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}><CallLink call={s.call} style={{ color: 'var(--ink)' }} />
+              <button type="button" title="Change the call" onClick={() => void qslApi.setScanCall(s.id, '').then(scans.reload)} style={{ fontSize: 12, border: 0, background: 'none', padding: 0, cursor: 'pointer', color: 'var(--link)' }}>Change</button></span> : (
               <form onSubmit={(e) => { e.preventDefault(); void setCall(s.id); }} style={{ display: 'flex', gap: 6 }}>
                 <input className="inp m" placeholder="Call on the card" value={calls[s.id] ?? ''} onChange={(e) => setCalls({ ...calls, [s.id]: e.target.value.toUpperCase() })} style={{ flex: 1, height: 30 }} />
                 <button className="btn" type="submit" style={{ height: 30 }}>Find</button>
@@ -174,7 +211,7 @@ function Paper() {
                   {list.map((c) => (
                     <tr key={c.id} className="click" style={{ background: cur?.id === c.id ? '#F3F8FE' : undefined }} onClick={() => setPick(c.id)} aria-selected={cur?.id === c.id}>
                       {tab === 'send' && <td onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${c.qso.call}`} checked={sel.has(c.id)} onChange={(e) => { const n = new Set(sel); if (e.target.checked) n.add(c.id); else n.delete(c.id); setSel(n); }} /></td>}
-                      <td className="m" style={{ fontWeight: 600 }}>{c.qso.call}</td>
+                      <td><CallLink call={c.qso.call} style={{ color: 'var(--ink)' }} /></td>
                       <td style={{ color: 'var(--ink2)' }}>{qsoLine(c)}</td>
                       <td><span className={c.route === 'bureau' ? 'chip' : 'chip info'}>{ROUTE[c.route]}{c.via ? ` · ${c.via}` : ''}</span></td>
                       {tab === 'send' && <><td style={{ color: 'var(--muted)' }}>{c.reason || '·'}</td><td>{title(c.entity ?? '')}{!c.lotwConfirmed && <span className="chip warn" style={{ marginLeft: 6 }}>Needed</span>}</td></>}
@@ -191,15 +228,21 @@ function Paper() {
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px 6px', flexWrap: 'wrap' }}><h2>Worth a card</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>Entities worked but not confirmed on LoTW or by a card</span></div>
             {sug.error ? <Failed error={sug.error} retry={sug.reload} /> : !sug.data ? <Loading /> : sug.data.length === 0 ? <div className="empty">Every entity worked is confirmed or already has a card on the way.</div> : (
               <div style={{ overflowX: 'auto' }}><table>
-                <thead><tr><th>Entity</th><th>Call</th><th>Latest QSO</th>{!narrow && <th>QSOs</th>}<th></th></tr></thead>
+                <thead><tr><th>Entity</th><th>Call</th><th>Latest QSO</th>{!narrow && <th>QSOs</th>}<th>How</th><th></th></tr></thead>
                 <tbody>
                   {sug.data.slice(0, 12).map((x) => (
                     <tr key={x.qsoId}>
                       <td style={{ whiteSpace: narrow ? 'normal' : undefined }}>{title(x.entity ?? '')}</td>
-                      <td className="m" style={{ fontWeight: 600 }}><Link to={`/qso/${x.qsoId}`} style={{ color: 'var(--ink)', textDecoration: 'none' }}>{x.call}</Link></td>
-                      <td style={{ color: 'var(--ink2)' }}>{narrow ? `${band(x.band)} ${x.mode}` : `${date(x.ts)} · ${band(x.band)} ${x.mode}`}</td>
+                      <td><CallLink call={x.call} style={{ color: 'var(--ink)' }} /></td>
+                      <td style={{ color: 'var(--ink2)' }}><Link to={`/qso/${x.qsoId}`} style={{ color: 'inherit', textDecoration: 'none' }}>{narrow ? `${band(x.band)} ${x.mode}` : `${date(x.ts)} · ${band(x.band)} ${x.mode}`}</Link></td>
                       {!narrow && <td className="m">{x.qsos}</td>}
-                      <td><button className="btn" type="button" style={{ height: 26, fontSize: 12 }} onClick={() => void qslApi.queue({ qsoId: x.qsoId, reason: x.reason }).then(reload)}>Queue a card</button></td>
+                      <td><div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+                        {x.advice.paper === false ? <span className="chip warn" title="QRZ says this station does not return paper cards">No paper cards</span>
+                          : <span className={x.route === 'bureau' ? 'chip' : 'chip info'}>{ROUTE[x.route]}{x.via && !narrow ? ` · ${x.via}` : ''}</span>}
+                        {x.via && narrow && x.advice.paper !== false && <span className="m" style={{ fontSize: 11, color: 'var(--ink2)' }}>via {x.via}</span>}
+                        <Alternatives a={x.advice} />
+                      </div></td>
+                      <td><button className="btn" type="button" style={{ height: 26, fontSize: 12, padding: narrow ? '0 8px' : undefined }} onClick={() => void qslApi.queue({ qsoId: x.qsoId, reason: x.reason, route: x.route, via: x.via }).then(reload)}>{narrow ? 'Queue' : 'Queue a card'}</button></td>
                     </tr>
                   ))}
                 </tbody>
@@ -246,6 +289,7 @@ export default function Qsl() {
   const confirmed = per.reduce((a, s) => a + s.confirmed, 0);
   const awaiting = per.reduce((a, s) => a + Math.max(0, s.in_lotw + s.uploaded - s.confirmed), 0);
   const stName = (id: string) => stations.find((s) => s.id === id);
+  const wide2 = !useNarrow();
   const rows = list.data?.rows ?? [];
 
   return (
@@ -278,18 +322,19 @@ export default function Qsl() {
         ) : (
           <div style={{ overflowX: 'auto' }}>
             <table>
-              <thead><tr><th>Confirmed</th><th>Call</th><th>QSO date</th><th>Band</th><th>Mode</th><th>Entity</th><th>Station</th></tr></thead>
+              <thead><tr><th>Confirmed</th><th>Call</th>{!wide2 ? <th>Band</th> : <><th>QSO date</th><th>Band</th><th>Mode</th><th>Entity</th><th>Station</th></>}</tr></thead>
               <tbody>
                 {rows.map((r) => {
                   const st = stName(r.station);
                   return (
                     <tr key={r.id} className="click" onClick={() => go(`/qso/${r.id}`)}>
                       <td className="m">{adifDate(r.lotw.confirmedOn)}</td>
-                      <td className="m" style={{ fontWeight: 600 }}><Link to={`/qso/${r.id}`} onClick={(e) => e.stopPropagation()} style={{ color: 'var(--ink)', textDecoration: 'none' }}>{r.call}</Link></td>
+                      <td><CallLink call={r.call} style={{ color: 'var(--ink)' }} /></td>
+                      {!wide2 ? <td style={{ whiteSpace: 'nowrap' }}>{band(r.band)} {mode(r)}</td> : <>
                       <td className="m" style={{ color: 'var(--ink2)' }}>{date(r.time)}</td>
                       <td>{band(r.band)}</td><td>{mode(r)}</td>
                       <td style={{ color: 'var(--ink2)' }}>{title(r.fields.COUNTRY)}{r.fields.STATE ? ` · ${r.fields.STATE}` : ''}</td>
-                      <td><span className={st?.archive ? 'chip' : 'chip info'}>{st ? `${st.grid}${st.archive ? ' · archive' : ''}` : r.station}</span></td>
+                      <td><span className={st?.archive ? 'chip' : 'chip info'}>{st ? `${st.grid}${st.archive ? ' · archive' : ''}` : r.station}</span></td></>}
                     </tr>
                   );
                 })}

@@ -11,7 +11,15 @@ export interface Card {
 }
 export interface QslSettings { returnAddress: string; postageUs: number; postageIntl: number }
 export interface QslSummary { toSend: number; toSendDirect: number; awaiting: number; received: number; postageYear: number; postageAll: number; unmatchedScans: number; year: string; settings: QslSettings }
-export interface Suggestion { qsoId: number; call: string; ts: string; band: string; mode: string; entity: string | null; dxcc: number; qsos: number; via: string; reason: string; route: Route }
+/** How a station confirms, from the lookup, and the card route that fits (src/features/qsl.ts adviseCard). */
+export interface QslAdvice {
+  call: string; manager: string | null; managerFrom: string | null;
+  lotw: boolean | null; eqsl: boolean | null; paper: boolean | null;
+  route: Route; direct: boolean;
+  address: { to: string; lines: string[]; from: string } | null;
+  alternatives: ('LoTW' | 'eQSL')[]; notes: string[]; qrzUrl: string; error?: string;
+}
+export interface Suggestion { qsoId: number; call: string; ts: string; band: string; mode: string; entity: string | null; dxcc: number; qsos: number; via: string; reason: string; route: Route; advice: QslAdvice }
 export interface Scan { id: number; call: string; note: string; uploadedAt: string; cardId: number | null; candidates: { qsoId: number; ts: string; band: string; mode: string }[] }
 
 async function req<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
@@ -25,6 +33,7 @@ export const qslApi = {
   summary: () => req<QslSummary>('/api/qsl/summary'),
   cards: (tab: Tab) => req<Card[]>(`/api/qsl/cards?tab=${tab}`),
   suggest: () => req<Suggestion[]>('/api/qsl/suggest'),
+  advice: (cardId: number) => req<QslAdvice>(`/api/qsl/cards/${cardId}/advice`),
   forQso: (id: number) => req<{ card: Card | null }>(`/api/qsl/qso/${id}`),
   queue: (b: { qsoId: number; route?: Route; via?: string; reason?: string }) => req<Card>('/api/qsl/cards', { method: 'POST', body: b }),
   received: (qsoId: number, b: { route?: Route; reply?: boolean } = {}) => req<Card>(`/api/qsl/qso/${qsoId}/received`, { method: 'POST', body: b }),

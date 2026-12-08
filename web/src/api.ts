@@ -11,10 +11,13 @@ export interface Station {
   here?: Position;
 }
 export type LotwStatus = 'new' | 'uploaded' | 'in_lotw' | 'not_for_upload';
+export type QrzStatus = 'new' | 'uploaded' | 'confirmed' | 'error' | 'skip';
 export interface Qso {
   id: number; station: string; call: string; band: string; mode: string; submode?: string; time: string; freq?: string;
   source: string;
   lotw: { status: LotwStatus; uploadedAt?: string; confirmed: boolean; confirmedOn?: string };
+  /** QRZ Logbook state (src/qrzlog). `linked`: the QSO's station has a QRZ logbook. Never counts for awards. */
+  qrz?: { status: QrzStatus; linked?: boolean; logid?: string; uploadedAt?: string; confirmedOn?: string; error?: string };
   fields: Record<string, string>;
 }
 export interface StationSummary {

@@ -8,6 +8,8 @@
 //   GET  /api/qsos/:id               one QSO with every field
 //   POST /api/qsos                   log QSOs: a JSON object or array of ADIF fields, or an ADIF body
 //   POST /api/sync                   run the LoTW sync now (?upload=false to only pull)
+//   GET  /api/qrz                    QRZ Logbook per station: linked (key hint only), counts, last run, last error
+//   POST /api/qrz/sync               run the QRZ Logbook sync now (?station= ?retry=errors); 202 while it runs on
 //
 // No login: it binds to the LAN/docker bridge only.
 
@@ -28,12 +30,18 @@ export { newQsoProblems };
 import { sync } from './sync.js';
 import { listCertificates, type CertInfo } from './lotw/tqsl.js';
 import { processInbox } from './inbox.js';
+import { qrzStatus, qrzSync, type QrzRunSummary } from './qrzlog/sync.js';
 
-export function qsoJson(r: QsoRow) {
+/** `linked`: station ids with a QRZ logbook (QRZ_LOGBOOKS); omitted, QRZ state is shown without it. */
+export function qsoJson(r: QsoRow, linked?: Record<string, string>) {
   return {
     id: r.id, station: r.station, call: r.call, band: r.band, mode: r.mode, submode: r.submode || undefined,
     time: r.ts, freq: r.freq ?? undefined, source: r.source,
     lotw: { status: r.lotw_status, uploadedAt: r.lotw_uploaded_at ?? undefined, confirmed: r.lotw_qsl === 1, confirmedOn: r.lotw_qsl_date ?? undefined },
+    qrz: {
+      status: r.qrz_status ?? 'new', linked: linked ? !!linked[r.station] : undefined, logid: r.qrz_logid ?? undefined,
+      uploadedAt: r.qrz_uploaded_at ?? undefined, confirmedOn: r.qrz_confirmed_at ?? undefined, error: r.qrz_error ?? undefined,
+    },
     fields: Log.fullFields(r),
   };
 }
@@ -53,7 +61,7 @@ export async function statusReport(cfg: Config, log: Log) {
 let running: Promise<unknown> | null = null;
 
 /** Run one sync at a time; record the result and ping the heartbeat monitor. */
-export async function runSync(cfg: Config, log: Log, opts: { upload?: boolean } = {}) {
+export async function runSync(cfg: Config, log: Log, opts: { upload?: boolean; qrz?: boolean } = {}) {
   if (running) throw new Error('a sync is already running');
   return withLock(log, 'sync', () => runSyncLocked(cfg, log, opts));
 }
@@ -64,7 +72,7 @@ export async function withLock<T>(log: Log, name: string, fn: () => Promise<T>):
   try { return await fn(); } finally { log.unlock(name); }
 }
 
-async function runSyncLocked(cfg: Config, log: Log, opts: { upload?: boolean }) {
+async function runSyncLocked(cfg: Config, log: Log, opts: { upload?: boolean; qrz?: boolean }) {
   const started = new Date().toISOString();
   const p = sync(cfg, log, opts);
   running = p;
@@ -88,6 +96,36 @@ async function heartbeat(cfg: Config, ok: boolean, msg: string): Promise<void> {
   u.searchParams.set('status', ok ? 'up' : 'down');
   u.searchParams.set('msg', msg.slice(0, 200));
   try { await fetch(u, { signal: AbortSignal.timeout(15_000) }); } catch { /* monitor will notice the silence */ }
+}
+
+let qrzRunning: Promise<QrzRunSummary> | null = null;
+
+/** Whether a QRZ run holds its lock (this process or the CLI, or the nightly chain). */
+function qrzBusy(log: Log): boolean {
+  if (qrzRunning) return true;
+  const v = log.getState('lock.qrz');
+  if (!v) return false;
+  try { return Date.now() - Date.parse((JSON.parse(v) as { at: string }).at) < 120 * 60_000; } catch { return false; }
+}
+
+/**
+ * POST /api/qrz/sync: start a run; answer with its result when it finishes within `waitMs`, else 202 and the page
+ * polls GET /api/qrz (a first run of a large log takes minutes).
+ */
+async function startQrz(cfg: Config, log: Log, opts: { station?: string; retryErrors?: boolean }, waitMs = 20_000): Promise<{ status: number; body: unknown }> {
+  if (qrzBusy(log)) return { status: 409, body: { error: 'a QRZ sync is already running' } };
+  const linked = cfg.qrzLogbooks ?? {};
+  if (!Object.keys(linked).length) return { status: 400, body: { error: 'no QRZ logbook is linked: set QRZ_LOGBOOKS (stationId=APIKEY, comma separated)' } };
+  if (opts.station && !linked[opts.station]) return { status: 400, body: { error: `station ${opts.station} has no QRZ logbook linked` } };
+  const p = qrzSync(cfg, log, opts);
+  qrzRunning = p;
+  p.catch((e: Error) => log.event('qrz', false, `QRZ sync: ${e.message}`)).finally(() => { qrzRunning = null; });
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<'late'>((r) => { timer = setTimeout(() => r('late'), waitMs); });
+  try {
+    const r = await Promise.race([p, late]);
+    return r === 'late' ? { status: 202, body: { running: true } } : { status: 200, body: r };
+  } finally { clearTimeout(timer); }
 }
 
 /** Milliseconds until the next HH:MM local time. */
@@ -120,7 +158,8 @@ export function watchInbox(cfg: Config, log: Log): void {
 export function schedule(cfg: Config, log: Log): void {
   const arm = () => {
     setTimeout(async () => {
-      try { await runSync(cfg, log); } catch (e) { console.error('nightly sync failed:', (e as Error).message); }
+      // the QRZ logbooks follow LoTW every night (src/sync.ts), even when LoTW failed
+      try { await runSync(cfg, log, { qrz: true }); } catch (e) { console.error('nightly sync failed:', (e as Error).message); }
       arm();
     }, msUntil(cfg.syncAt));
   };
@@ -190,12 +229,17 @@ export function createApp(cfg: Config, log: Log) {
         const q = url.searchParams;
         const get = (k: string) => q.get(k) || undefined;
         const filter: QsoFilter = {
-          station: get('station'), since: get('since'), until: get('until'), call: get('call'), lotwStatus: get('lotw'),
+          station: get('station'), since: get('since'), until: get('until'), call: get('call'), lotwStatus: get('lotw'), qrzStatus: get('qrz'),
           q: get('q'), band: get('band'), mode: get('mode'),
           confirmed: q.get('confirmed') === null ? undefined : q.get('confirmed') === 'true' || q.get('confirmed') === '1',
           sort: q.get('sort') === 'qsl' ? 'qsl' : 'time',
           notStations: q.get('archive') === 'false' ? cfg.stations.filter((s) => s.archive).map((s) => s.id) : undefined,
         };
+        // a QRZ state means a QRZ logbook: rows of stations without one (and unassigned rows) are not "to upload"
+        if (filter.qrzStatus) {
+          const off = [...cfg.stations.filter((s) => !(cfg.qrzLogbooks ?? {})[s.id]).map((s) => s.id), 'unassigned'];
+          filter.notStations = [...(filter.notStations ?? []), ...off];
+        }
         const rows = log.qsos({
           ...filter,
           limit: q.get('limit') ? Number(q.get('limit')) : p.endsWith('.adi') ? undefined : 500,
@@ -203,12 +247,12 @@ export function createApp(cfg: Config, log: Log) {
         });
         if (p.endsWith('.adi')) return send(res, 200, writeAdif(rows.map((r) => Log.fullFields(r))), 'text/plain');
         res.setHeader('X-Total-Count', String(log.countQsos(filter)));
-        return send(res, 200, rows.map(qsoJson));
+        return send(res, 200, rows.map((r) => qsoJson(r, cfg.qrzLogbooks)));
       }
       const one = p.match(/^\/api\/qsos\/(\d+)$/);
       if (req.method === 'GET' && one) {
         const r = log.qso(Number(one[1]));
-        return r ? send(res, 200, qsoJson(r)) : send(res, 404, { error: 'not found' });
+        return r ? send(res, 200, qsoJson(r, cfg.qrzLogbooks)) : send(res, 404, { error: 'not found' });
       }
       if (req.method === 'POST' && p === '/api/qsos') {
         const body = await readBody(req);
@@ -227,6 +271,11 @@ export function createApp(cfg: Config, log: Log) {
         if (running) return send(res, 409, { error: 'a sync is already running' });
         const r = await runSync(cfg, log, { upload: url.searchParams.get('upload') !== 'false' });
         return send(res, 200, r);
+      }
+      if (req.method === 'GET' && p === '/api/qrz') return send(res, 200, qrzStatus(cfg, log, qrzBusy(log)));
+      if (req.method === 'POST' && p === '/api/qrz/sync') {
+        const r = await startQrz(cfg, log, { station: url.searchParams.get('station') || undefined, retryErrors: url.searchParams.get('retry') === 'errors' });
+        return send(res, r.status, r.body);
       }
       for (const f of FEATURES) for (const r of f.routes ?? []) {
         if (r.method !== req.method) continue;

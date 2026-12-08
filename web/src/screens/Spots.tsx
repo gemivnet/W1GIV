@@ -8,6 +8,7 @@ import { spotFreq, spotsApi, usePoll, why, type SpotSource } from '../api/spots'
 import { bandRange, conditionCls, solarApi, vhfLabel } from '../api/solar';
 import { rigCanWork, rigControlWhy, rigsApi, setActiveRig, spotTune, RigApiError } from '../api/rigs';
 import { ApiError, useLoad } from '../api';
+import { CallLink } from '../components/CallLink';
 
 type Filter = 'Needed' | 'All' | 'My rigs can work';
 const FILTERS: readonly Filter[] = ['Needed', 'All', 'My rigs can work'];
@@ -174,16 +175,16 @@ export default function Spots() {
                           .catch((e: unknown) => setNote(tuneFailed(e, spotFreq(s.freq), s.call)));
                       };
                       const spotter = s.spotter.replace(/-#$/, '');
-                      const by = s.source === 'rbn' && s.count > 1 ? `${spotter} and ${s.count - 1} more` : spotter;
+                      const more = s.source === 'rbn' && s.count > 1 ? ` and ${s.count - 1} more` : '';
                       const tip = [s.parkName && `${s.park} ${s.parkName}${s.location ? ` (${s.location})` : ''}`, s.park && s.entity, s.comment].filter(Boolean).join('\n');
                       return (
                         <tr key={`${s.source}|${s.call}|${s.band}`} className={noCtl ? undefined : 'click'} title={tip || undefined} style={{ background: s.needed === 'entity' ? '#F3F8FE' : undefined }} onClick={tune}>
                           {!narrow && <td className="m" style={{ color: 'var(--muted)' }}>{hhmm(s.time)}</td>}
                           <td className="m" style={{ whiteSpace: 'nowrap', fontSize: narrow ? 12 : undefined }}>{spotFreq(s.freq)}{narrow && <div style={{ fontSize: 11, color: 'var(--muted)' }}>{s.mode}</div>}</td>
-                          <td className="m" style={{ fontWeight: 600 }}>{s.call}{narrow && <div style={{ fontSize: 11, fontWeight: 400, color: 'var(--muted)', fontFamily: 'Inter, system-ui, sans-serif', maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis' }}>{s.park || s.entity || 'Unknown'}</div>}</td>
+                          <td><CallLink call={s.call} />{narrow && <div style={{ fontSize: 11, fontWeight: 400, color: 'var(--muted)', fontFamily: 'Inter, system-ui, sans-serif', maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis' }}>{s.park || s.entity || 'Unknown'}</div>}</td>
                           {!narrow && <><td>{s.park ? <span className="m" style={{ fontSize: 12 }}>{s.park}</span> : s.entity ?? <span style={{ color: 'var(--muted)' }}>Unknown</span>}</td>
                           <td>{s.mode}</td></>}
-                          {!narrow && <td className="m" style={{ color: 'var(--muted)', whiteSpace: 'nowrap' }}>{by}</td>}
+                          {!narrow && <td className="m" style={{ color: 'var(--muted)', whiteSpace: 'nowrap' }}>{spotter ? <CallLink call={spotter} style={{ fontWeight: 400 }} /> : null}{more}</td>}
                           <td><span className={w.cls}>{w.label}</span></td>
                           <td><button className="btn" disabled={!!noCtl} title={noCtl || undefined} style={{ height: 26, padding: '0 9px', fontSize: 12 }} onClick={(e) => { e.stopPropagation(); tune(); }}>Tune</button></td>
                         </tr>

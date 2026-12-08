@@ -41,6 +41,12 @@ export function feeds(cfg: Config, log: Log, now = clock().getTime()): FeedHealt
   const sync = last ? JSON.parse(last) as { finished?: string; ok?: boolean; error?: string } : null;
   add({ id: 'lotw', label: 'LoTW sync', enabled: !!cfg.lotw?.username, okAt: sync?.ok ? sync.finished ?? null : null, error: sync && !sync.ok ? sync.error ?? 'last sync failed' : null, maxAgeH: 30, alert: false });
 
+  // QRZ Logbook runs after the nightly LoTW sync; reported, never alerting (like LoTW)
+  const qrzLast = log.getState('qrz.last');
+  const qrz = qrzLast ? JSON.parse(qrzLast) as { finished?: string; ok?: boolean; books?: { station: string; error?: string }[] } : null;
+  const qrzErr = qrz && !qrz.ok ? qrz.books?.filter((b) => b.error).map((b) => `${b.station}: ${b.error}`).join('; ') || 'last run failed' : null;
+  add({ id: 'qrz', label: 'QRZ Logbook sync', enabled: Object.keys(cfg.qrzLogbooks ?? {}).length > 0, okAt: qrz?.ok ? qrz.finished ?? null : null, error: qrzErr, maxAgeH: 30, alert: false });
+
   const sol = solarHealth();
   add({ id: 'solar', label: 'Solar (HamQSL)', enabled: true, okAt: sol.okAt, error: sol.error, maxAgeH: 4, alert: true });
 

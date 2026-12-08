@@ -1,4 +1,5 @@
 // Logbook: every QSO from every station, live from /api/qsos. Archive stations show dimmed and read-only.
+// LoTW and QRZ Logbook state side by side (QRZ only for stations with a QRZ logbook; it never counts for awards).
 import { useEffect, useRef, useState } from 'react';
 import { api, useLoad, type Qso } from '../api';
 import { useApp } from '../app';
@@ -7,8 +8,14 @@ import { Icon } from '../components/Icon';
 import { Failed, Loading, PageHeader, Seg, useNarrow } from '../components/ui';
 import { band, date, lotw, mode, n, rst, utc } from '../format';
 import { download, toAdif } from '../adif';
+import { CallLink } from '../components/CallLink';
+import { qrzApi, qrzChip } from '../api/qrz';
 
 const PAGE = 50;
+const QRZ_F: { value: string; label: string }[] = [
+  { value: '', label: 'QRZ: Any' }, { value: 'confirmed', label: 'QRZ confirmed' }, { value: 'uploaded', label: 'QRZ uploaded' },
+  { value: 'new', label: 'QRZ to upload' }, { value: 'error', label: 'QRZ error' }, { value: 'skip', label: 'QRZ skipped' },
+];
 type View = 'all' | 'month' | 'unconfirmed' | 'upload';
 const VIEWS: { value: View; label: string }[] = [
   { value: 'all', label: 'All' }, { value: 'month', label: 'This month' }, { value: 'unconfirmed', label: 'Unconfirmed' }, { value: 'upload', label: 'To upload' },
@@ -22,6 +29,7 @@ export default function Logbook() {
   const [bandF, setBand] = useState('');
   const [modeF, setMode] = useState('');
   const [confirmed, setConfirmed] = useState('');
+  const [qrzF, setQrzF] = useState('');
   const [archive, setArchive] = useState(true);
   const [text, setText] = useState('');
   const [q, setQ] = useState('');
@@ -33,14 +41,16 @@ export default function Logbook() {
   const narrow = useNarrow();
 
   useEffect(() => { const t = setTimeout(() => setQ(text), 250); return () => clearTimeout(t); }, [text]);
-  useEffect(() => { setPage(0); setSel(new Set()); }, [view, station, bandF, modeF, confirmed, archive, q]);
+  useEffect(() => { setPage(0); setSel(new Set()); }, [view, station, bandF, modeF, confirmed, qrzF, archive, q]);
 
   const facets = useLoad(() => api.facets());
+  const qrzState = useLoad(() => qrzApi.state().catch(() => null));
   const monthStart = new Date(); monthStart.setUTCDate(1); monthStart.setUTCHours(0, 0, 0, 0);
   const params = {
     station, band: bandF, mode: modeF, q,
     confirmed: view === 'unconfirmed' ? false : confirmed === '' ? undefined : confirmed === 'yes',
     lotw: view === 'upload' ? 'new' : undefined,
+    qrz: qrzF || undefined,
     since: view === 'month' ? monthStart.toISOString() : undefined,
     archive: archive ? undefined : false,
     limit: PAGE, offset: page * PAGE,
@@ -54,6 +64,8 @@ export default function Logbook() {
   // Phone: drop the low-value columns so the LoTW chip stays in view. Power only when this page has any.
   const wide = !narrow;
   const showPwr = wide && rows.some((r) => r.fields.TX_PWR);
+  // QRZ beside LoTW once any profile has a QRZ logbook
+  const qrzOn = !!qrzState.data?.stations.some((s) => s.linked) || rows.some((r) => r.qrz?.linked);
   const allOn = rows.length > 0 && rows.every((r) => sel.has(r.id));
   const toggle = (id: number) => setSel((s) => { const x = new Set(s); if (x.has(id)) x.delete(id); else x.add(id); return x; });
 
@@ -112,6 +124,9 @@ export default function Logbook() {
         <select className="flt" aria-label="Confirmed" value={confirmed} onChange={(e) => setConfirmed(e.target.value)} disabled={view === 'unconfirmed'}>
           <option value="">Confirmed: Any</option><option value="yes">Confirmed</option><option value="no">Not confirmed</option>
         </select>
+        {qrzOn && <select className="flt" aria-label="QRZ logbook" value={qrzF} onChange={(e) => setQrzF(e.target.value)}>
+          {QRZ_F.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>}
         <div style={{ flex: 1 }} />
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}>
           <input type="checkbox" checked={archive} onChange={(e) => setArchive(e.target.checked)} />Show archive stations
@@ -136,27 +151,35 @@ export default function Logbook() {
             <table className="lb-t">
               <thead><tr>
                 <th style={{ width: 20 }}><input type="checkbox" aria-label="Select all on this page" checked={allOn} onChange={() => setSel(allOn ? new Set() : new Set(rows.map((r) => r.id)))} /></th>
-                <th>Date</th>{wide && <th>UTC</th>}<th>Call</th>{wide ? <><th>Band</th><th>Mode</th><th>RST</th><th>Rig</th><th>Antenna</th></> : <th>Band</th>}{showPwr && <th>Power</th>}{wide && <th>Station</th>}<th>LoTW</th>
+                <th>Date</th>{wide && <th>UTC</th>}<th>Call</th>{wide ? <><th>Band</th><th>Mode</th><th>RST</th><th>Rig</th><th>Antenna</th></> : <th>Band</th>}{showPwr && <th>Power</th>}{wide && <th>Station</th>}<th>{!wide && qrzOn ? 'LoTW · QRZ' : 'LoTW'}</th>{wide && qrzOn && <th>QRZ</th>}
               </tr></thead>
               <tbody>
                 {rows.map((r: Qso) => {
                   const old = archived.has(r.station);
                   const dim = old ? 'var(--muted)' : undefined;
                   const l = lotw(r);
+                  const z = qrzOn ? qrzChip(r) : null;
                   const st = stName(r.station);
                   return (
                     <tr key={r.id} className="click" style={{ background: sel.has(r.id) ? '#F3F8FE' : old ? '#FAFAFB' : undefined }} onClick={() => go(`/qso/${r.id}`)}>
                       <td onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${r.call}`} checked={sel.has(r.id)} onChange={() => toggle(r.id)} /></td>
                       <td className="m" style={{ color: dim }}>{wide ? date(r.time) : shortDate(r.time)}</td>
                       {wide && <td className="m" style={{ color: dim }}>{utc(r.time)}</td>}
-                      <td className="m" style={{ fontWeight: 600 }}><a href={`/qso/${r.id}`} onClick={(e) => e.preventDefault()} style={{ color: 'var(--ink)', textDecoration: 'none' }}>{r.call}</a></td>
+                      <td className="m" style={{ fontWeight: 600 }}><CallLink call={r.call} style={{ color: 'var(--ink)' }} /></td>
                       {wide ? <><td>{band(r.band)}</td><td>{mode(r)}</td></> : <td>{band(r.band)} {mode(r)}</td>}
                       {wide && <><td className="m">{rst(r)}</td>
                       <td style={{ color: dim }}>{r.fields.MY_RIG ?? ''}</td>
                       <td style={{ color: dim }}>{r.fields.MY_ANTENNA ?? ''}</td></>}
                       {showPwr && <td className="m" style={{ color: dim }}>{r.fields.TX_PWR ? `${Math.round(Number(r.fields.TX_PWR))} W` : ''}</td>}
                       {wide && <td><span className={old ? 'chip' : 'chip info'}>{st ? `${st.grid}${old ? ' · archive' : ''}` : r.station}</span></td>}
-                      <td><span className={l.cls}>{l.label}</span></td>
+                      {wide ? <td><span className={l.cls}>{l.label}</span></td> : (
+                        // phone: the LoTW chip, with a small QRZ chip under it (its colour is the state; hover or long-press for words)
+                        <td><span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start', gap: 3 }}>
+                          <span className={l.cls}>{l.label}</span>
+                          {z && <span className={z.cls} title={z.title} aria-label={`QRZ: ${z.label}`} style={{ height: 18, fontSize: 11, padding: '0 6px' }}>{z.short}{z.label === 'Confirmed' ? ' ✓' : z.label === 'Error' ? ' !' : ''}</span>}
+                        </span></td>
+                      )}
+                      {wide && qrzOn && <td>{z && <span className={z.cls} title={z.title}>{z.label}</span>}</td>}
                     </tr>
                   );
                 })}

@@ -12,6 +12,7 @@ import { processInbox } from './inbox.js';
 import { writeAdif, type AdifRecord } from './adif.js';
 import { createCertRequest, importCertificate, listCertificates, exportBackup, writeStationData } from './lotw/tqsl.js';
 import { renderStatus, renderQsos } from './render.js';
+import { qrzStatus, qrzSync } from './qrzlog/sync.js';
 
 const cfg = loadConfig();
 const open = () => { const l = new Log(cfg.dbPath, cfg.stations); applySchemas(l); return l; };
@@ -106,6 +107,29 @@ program.command('stations').description('show station profiles and write TQSL st
 program.command('reassign').description('re-run station assignment after editing stations.yaml').action(() => {
   console.log(`${open().reassign()} QSOs changed station or upload state`);
 });
+
+const qrz = program.command('qrz').description('QRZ Logbook: one logbook per station profile (keys in QRZ_LOGBOOKS)');
+qrz.command('sync').description('upload what each linked QRZ logbook is missing, then pull its confirmations')
+  .option('-s, --station <id>', 'only this station')
+  .option('--retry-errors', 'send QSOs QRZ refused before again')
+  .action(async (o: { station?: string; retryErrors?: boolean }) => {
+    if (!Object.keys(cfg.qrzLogbooks).length) throw new Error('no QRZ logbook is linked: set QRZ_LOGBOOKS (stationId=APIKEY, comma separated)');
+    const r = await qrzSync(cfg, open(), { station: o.station, retryErrors: o.retryErrors });
+    console.log(JSON.stringify(r, null, 2));
+    process.exitCode = r.ok ? 0 : 1;
+  });
+qrz.command('status').description('per station: linked or not, QSOs uploaded, confirmed, waiting, refused').option('--json')
+  .action((o: { json?: boolean }) => {
+    const s = qrzStatus(cfg, open());
+    if (o.json) { console.log(JSON.stringify(s, null, 2)); return; }
+    for (const b of s.stations) {
+      const c = b.counts;
+      const line = b.linked
+        ? `linked (${b.keyHint})${b.book?.callsign ? ` book ${b.book.callsign}` : ''}  ${c.uploaded} uploaded, ${c.confirmed} confirmed, ${c.new} to upload, ${c.error} refused${c.skip ? `, ${c.skip} skipped` : ''}`
+        : 'not linked: add its API key to QRZ_LOGBOOKS';
+      console.log(`${b.station.padEnd(10)} ${line}${b.lastRun ? `  last run ${b.lastRun.at.slice(0, 16).replace('T', ' ')}${b.lastError ? `: ${b.lastError}` : ''}` : ''}`);
+    }
+  });
 
 const cert = program.command('cert').description('LoTW callsign certificate');
 cert.command('list').action(async () => console.log(JSON.stringify(await listCertificates(cfg), null, 2)));

@@ -119,8 +119,8 @@ test('QRZ XML: session key, errors and the Callsign record', () => {
   const p = parseQrz(QRZ_RECORD);
   const f = qrzFields(p.callsign!).fields;
   assert.deepEqual(f, {
-    name: 'Kim Beispiel', street: 'Musterweg 1', qslVia: undefined, city: 'Musterstadt', state: undefined, zip: undefined, county: undefined, country: 'Germany', grid: 'JO40bc',
-    lat: 50.1, lon: 8.6, licenseClass: 'Advanced', granted: '2010-01-01', expires: undefined, previousCall: 'DL9OLD', dxcc: 230, cqz: 14, ituz: 28,
+    name: 'Kim Beispiel', street: 'Musterweg 1', city: 'Musterstadt', country: 'Germany', grid: 'JO40bc',
+    lat: 50.1, lon: 8.6, licenseClass: 'Advanced', granted: '2010-01-01', previousCall: 'DL9OLD', dxcc: 230, cqz: 14, ituz: 28,
   });
   assert.equal(qrzFields({ ...p.callsign!, geoloc: 'geocode' }).notes!.grid, 'QRZ location from geocode');
 });

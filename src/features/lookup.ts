@@ -7,6 +7,8 @@
 //   fcc      a local FCC amateur license build (W1GIV_LICENSES_DIR): sharded gzipped JSON, read from disk.
 //   callook  callook.info, for US calls when the local build has nothing (none configured, or not in it).
 //   cty      the DXCC resolver (src/features/dxcc.ts): country, zones and continent for any call.
+// QRZ also gives the QSL picture (LoTW, eQSL, paper, manager, attention line), contact details, photo and time offset;
+// the result carries them as fields plus a `qsl` summary, the envelope `address` and the `qrzUrl`.
 // Remote answers are cached in lookup_cache for 30 days, "not found" for 3 days; errors are not cached. The local
 // build is read directly (it is on disk and rebuilt often), so it is never cached.
 import { readFileSync, statSync } from 'node:fs';
@@ -23,8 +25,24 @@ export interface LookupFields {
   grid?: string; lat?: number; lon?: number;
   licenseClass?: string; licenseStatus?: string; granted?: string; expires?: string; previousCall?: string;
   dxcc?: number; entity?: string; cqz?: number; ituz?: number; continent?: string;
-  /** QSL manager or route the station asks for (QRZ qslmgr). */
+  /** QSL manager or route the station asks for (QRZ qslmgr; "NONE" is dropped). */
   qslVia?: string;
+  /** QRZ lotw / eqsl / mqsl: accepts LoTW, accepts eQSL, returns paper cards. Absent when unknown. */
+  qslLotw?: boolean; qslEqsl?: boolean; qslPaper?: boolean;
+  /** QRZ attn: the attention line, printed above the rest of the mailing address. */
+  attn?: string;
+  email?: string;
+  /** Web page (QRZ url). */
+  web?: string;
+  /** Full URL of the primary photo on QRZ (image). */
+  photo?: string;
+  /** Other calls the same person uses (QRZ aliases). */
+  aliases?: string[];
+  iota?: string;
+  /** QRZ TimeZone, e.g. "Central". */
+  timeZone?: string;
+  /** Hours from UTC (QRZ GMTOffset), e.g. -6 or 5.5. */
+  utcOffset?: number;
 }
 export type LookupField = keyof LookupFields;
 
@@ -47,9 +65,18 @@ export interface LookupResult extends LookupFields {
   /** Notes on single fields, e.g. grid: "from geocoded address". */
   notes: Partial<Record<LookupField, string>>;
   sources: SourceStatus[];
+  /** The call's page on QRZ.com (the licensed call behind a portable one). */
+  qrzUrl: string;
+  /** The QSL picture in one place; each part's provider is in `from` (qslLotw, qslEqsl, qslPaper, qslVia, attn). */
+  qsl: QslPrefs;
+  /** The mailing address as printed on an envelope, attention line first, all from one provider. Absent without a street. */
+  address?: { lines: string[]; from: LookupSource };
 }
 
-interface Hit { fields: LookupFields; notes?: Partial<Record<LookupField, string>> }
+export interface QslPrefs { lotw?: boolean; eqsl?: boolean; paper?: boolean; manager?: string; attn?: string }
+
+/** `raw`: the provider's own record, kept in the cache so a newer mapping can be applied to old answers. */
+interface Hit { fields: LookupFields; notes?: Partial<Record<LookupField, string>>; raw?: Record<string, string> }
 
 const UA = 'w1giv-station-manager';
 const DAY = 86400_000;
@@ -242,14 +269,25 @@ export function parseQrz(xml: string): QrzParsed {
   return out;
 }
 
+/** QRZ yes/no flags: 1 or Y is yes, 0 or N is no, anything else (blank) unknown. */
+export function qrzFlag(s?: string): boolean | undefined {
+  const v = (s ?? '').trim().toUpperCase();
+  return v === '1' || v === 'Y' ? true : v === '0' || v === 'N' ? false : undefined;
+}
+
+/** A QSL manager worth printing: "NONE", "N/A", "-" and the like mean there is none. */
+const manager = (s?: string) => { const v = (s ?? '').trim(); return v && !/^(none|no|n\/?a|-+|\.)$/i.test(v) ? v : undefined; };
+
 /** A QRZ Callsign record to fields. */
 export function qrzFields(c: Record<string, string>): Hit {
   const num = (s?: string) => (s && /^\d+$/.test(s) ? Number(s) : undefined);
-  const flt = (s?: string) => (s && Number.isFinite(Number(s)) ? Number(s) : undefined);
+  const flt = (s?: string) => (s && s.trim() !== '' && Number.isFinite(Number(s)) ? Number(s) : undefined);
+  const url = (s?: string) => (s && /^https?:\/\//i.test(s.trim()) ? s.trim() : undefined);
+  const aliases = (c.aliases ?? '').split(/[,\s]+/).map((a) => a.trim().toUpperCase()).filter(Boolean);
   const name = c.name_fmt || [c.nickname || c.fname, c.name].filter(Boolean).join(' ');
   const fields: LookupFields = {
     name: name ? titleCase(name) : undefined,
-    street: c.addr1 || undefined, qslVia: c.qslmgr || undefined,
+    street: c.addr1 || undefined, qslVia: manager(c.qslmgr),
     city: c.addr2 || undefined, state: c.state || undefined, zip: c.zip || undefined, county: c.county || undefined,
     country: c.country || c.land || undefined,
     grid: c.grid || undefined, lat: flt(c.lat), lon: flt(c.lon),
@@ -258,9 +296,14 @@ export function qrzFields(c: Record<string, string>): Hit {
     expires: c.expdate && c.expdate !== '0000-00-00' ? c.expdate : undefined,
     previousCall: c.p_call || undefined,
     dxcc: num(c.dxcc), cqz: num(c.cqzone), ituz: num(c.ituzone),
+    qslLotw: qrzFlag(c.lotw), qslEqsl: qrzFlag(c.eqsl), qslPaper: qrzFlag(c.mqsl),
+    attn: c.attn?.trim() || undefined, email: c.email?.trim() || undefined, web: url(c.url), photo: url(c.image),
+    aliases: aliases.length ? aliases : undefined, iota: c.iota?.trim() || undefined,
+    timeZone: c.TimeZone?.trim() || undefined, utcOffset: flt(c.GMTOffset),
   };
+  for (const k of Object.keys(fields) as LookupField[]) if (fields[k] === undefined) delete fields[k];
   const geo = c.geoloc;
-  return { fields, notes: fields.grid && geo && geo !== 'user' ? { grid: `QRZ location from ${geo}` } : undefined };
+  return { fields, raw: c, notes: fields.grid && geo && geo !== 'user' ? { grid: `QRZ location from ${geo}` } : undefined };
 }
 
 /** QRZ XML client: logs in once, keeps the session key, logs in again when QRZ says the session is gone. */
@@ -325,12 +368,17 @@ CREATE TABLE IF NOT EXISTS lookup_cache (
   PRIMARY KEY (call, source)
 );`;
 
-async function cached(log: Log, call: string, source: LookupSource, now: Date, refresh: boolean, get: () => Promise<Hit | null>):
-  Promise<{ hit: Hit | null; status: SourceStatus }> {
+/**
+ * `revive` re-maps a cached hit with today's mapping; null means the cached answer is too old to re-map (no raw
+ * record) and is fetched again, though it still serves when the provider is down.
+ */
+async function cached(log: Log, call: string, source: LookupSource, now: Date, refresh: boolean, get: () => Promise<Hit | null>,
+  revive: (h: Hit) => Hit | null = (h) => h): Promise<{ hit: Hit | null; status: SourceStatus }> {
   const row = log.db.prepare('SELECT at, found, data FROM lookup_cache WHERE call = ? AND source = ?').get(call, source) as
     { at: string; found: number; data: string | null } | undefined;
   if (row && !refresh && now.getTime() - Date.parse(row.at) < (row.found ? TTL_FOUND : TTL_MISSING)) {
-    return { hit: row.found ? JSON.parse(row.data!) as Hit : null, status: { source, status: row.found ? 'found' : 'not found', cachedAt: row.at } };
+    const hit = row.found ? revive(JSON.parse(row.data!) as Hit) : null;
+    if (!row.found || hit) return { hit, status: { source, status: row.found ? 'found' : 'not found', cachedAt: row.at } };
   }
   try {
     const hit = await get();
@@ -341,14 +389,17 @@ async function cached(log: Log, call: string, source: LookupSource, now: Date, r
     return { hit, status: { source, status: hit ? 'found' : 'not found' } };
   } catch (e) {
     // A stale answer beats none when the provider is down.
-    if (row?.found) return { hit: JSON.parse(row.data!) as Hit, status: { source, status: 'found', cachedAt: row.at, detail: `refresh failed: ${(e as Error).message}` } };
+    if (row?.found) { const old = JSON.parse(row.data!) as Hit; return { hit: revive(old) ?? old, status: { source, status: 'found', cachedAt: row.at, detail: `refresh failed: ${(e as Error).message}` } }; }
     return { hit: null, status: { source, status: 'error', detail: (e as Error).message } };
   }
 }
 
 /** Fold provider answers into one result: for each field the first provider in PRIORITY that has it. */
 export function merge(call: string, hits: Partial<Record<LookupSource, Hit | null>>, sources: SourceStatus[], home?: string): LookupResult {
-  const out: LookupResult = { call, ...(home && home !== call ? { homeCall: home } : {}), found: false, from: {}, notes: {}, sources };
+  const out: LookupResult = {
+    call, ...(home && home !== call ? { homeCall: home } : {}), found: false, from: {}, notes: {}, sources,
+    qrzUrl: `https://www.qrz.com/db/${encodeURIComponent(home || call)}`, qsl: {},
+  };
   for (const src of PRIORITY) {
     const h = hits[src];
     if (!h) continue;
@@ -363,7 +414,28 @@ export function merge(call: string, hits: Partial<Record<LookupSource, Hit | nul
   }
   // Coordinates belong with the grid they came with.
   if (out.from.lat && out.from.grid && out.from.lat !== out.from.grid) { delete out.lat; delete out.lon; delete out.from.lat; delete out.from.lon; }
+  const q: QslPrefs = { lotw: out.qslLotw, eqsl: out.qslEqsl, paper: out.qslPaper, manager: out.qslVia, attn: out.attn };
+  for (const k of Object.keys(q) as (keyof QslPrefs)[]) if (q[k] === undefined) delete q[k];
+  out.qsl = q;
+  const addr = mailingAddress(hits);
+  if (addr) out.address = addr;
   return out;
+}
+
+/**
+ * The envelope address from the first provider (by priority) that has a street, never a mix of two: attention line,
+ * name, street, city/state/ZIP, then the country unless it is the United States.
+ */
+export function mailingAddress(hits: Partial<Record<LookupSource, Hit | null>>): { lines: string[]; from: LookupSource } | undefined {
+  for (const src of PRIORITY) {
+    const f = hits[src]?.fields;
+    if (!f?.street) continue;
+    const country = f.country ?? hits.cty?.fields.country;
+    const lines = [f.attn, f.name, f.street, [f.city, [f.state, f.zip].filter(Boolean).join(' ')].filter(Boolean).join(', '),
+      country && !/^(united states|usa)$/i.test(country) ? country : ''];
+    return { lines: lines.filter((l): l is string => !!l && !!l.trim()), from: src };
+  }
+  return undefined;
 }
 
 export interface LookupOptions {
@@ -398,7 +470,7 @@ export async function lookupCall(log: Log, input: string, opts: LookupOptions = 
   const homeEntity = home === call ? resolved : resolveCall(log, home);
   const usCall = homeEntity ? FCC_DXCC.has(homeEntity.dxcc) : /^[AKNW]/.test(home);
 
-  const qrzP = qrz ? cached(log, home, 'qrz', now, refresh, () => qrzFor(qrz.user, qrz.pass, f).lookup(home))
+  const qrzP = qrz ? cached(log, home, 'qrz', now, refresh, () => qrzFor(qrz.user, qrz.pass, f).lookup(home), (h) => (h.raw ? qrzFields(h.raw) : null))
     : Promise.resolve({ hit: null, status: { source: 'qrz', status: 'skipped', detail: 'QRZ_USERNAME and QRZ_PASSWORD not set' } as SourceStatus });
 
   let fcc: SourceStatus;
