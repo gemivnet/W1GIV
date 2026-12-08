@@ -30,7 +30,7 @@ export { newQsoProblems };
 import { sync } from './sync.js';
 import { listCertificates, type CertInfo } from './lotw/tqsl.js';
 import { processInbox } from './inbox.js';
-import { qrzStatus, qrzSync, type QrzRunSummary } from './qrzlog/sync.js';
+import { kickQrz, qrzStatus, qrzSync, type QrzRunSummary } from './qrzlog/sync.js';
 
 /** `linked`: station ids with a QRZ logbook (QRZ_LOGBOOKS); omitted, QRZ state is shown without it. */
 export function qsoJson(r: QsoRow, linked?: Record<string, string>) {
@@ -265,7 +265,9 @@ export function createApp(cfg: Config, log: Log) {
         }
         const refused = newQsoProblems(cfg, parseAdif(adif).records);
         if (refused.length) return send(res, 422, { error: 'nothing was logged', refused });
-        return send(res, 200, importAdifText(log, adif, 'api'));
+        const imported = importAdifText(log, adif, 'api');
+        kickQrz(cfg, log);
+        return send(res, 200, imported);
       }
       if (req.method === 'POST' && p === '/api/sync') {
         if (running) return send(res, 409, { error: 'a sync is already running' });

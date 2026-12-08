@@ -72,6 +72,22 @@ export interface RunOpts {
 }
 
 /** Run the whole QRZ sync under its own lock (shared by CLI and server). */
+/**
+ * A new QSO goes up within a minute instead of waiting for the night: each call (re)starts a 30 s timer, so a run of
+ * QSOs (a contest, an FT8 evening) goes in one sync. Does nothing when no book is linked, while a sync runs, or
+ * outside `serve` (W1GIV_QRZ_LIVE=0 turns it off).
+ */
+let kickTimer: NodeJS.Timeout | null = null;
+export function kickQrz(cfg: Config, log: Log, delayMs = 30_000): void {
+  if (!Object.keys(cfg.qrzLogbooks ?? {}).length || process.env.W1GIV_QRZ_LIVE === '0' || process.env.W1GIV_SERVING !== '1') return;
+  if (kickTimer) clearTimeout(kickTimer);
+  kickTimer = setTimeout(() => {
+    kickTimer = null;
+    qrzSync(cfg, log).catch((e) => { if (!/already running|another QRZ sync/i.test(String(e))) log.event('qrz', false, `QRZ upload after a new QSO failed: ${(e as Error).message}`); });
+  }, delayMs);
+  kickTimer.unref();
+}
+
 export async function qrzSync(cfg: Config, log: Log, opts: RunOpts = {}): Promise<QrzRunSummary> {
   if (!log.tryLock('qrz')) throw new Error('another QRZ sync is running (lock in the state table)');
   try { return await qrzSyncLocked(cfg, log, opts); } finally { log.unlock('qrz'); }

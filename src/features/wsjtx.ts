@@ -12,6 +12,7 @@ import { clock } from '../extras.js';
 import { bandFromFreq } from '../qso.js';
 import { liveStation, newQsoProblems } from '../stations.js';
 import { positionOf } from './profiles.js';
+import { kickQrz } from '../qrzlog/sync.js';
 import { activeRigId, getRig } from './rigs/index.js';
 import { neededFor } from './spots.js';
 import { Reply as HttpReply, type Ctx, type Feature } from './types.js';
@@ -344,6 +345,7 @@ export function logOrHold(cfg: Config, log: Log, rec: Record<string, string>, in
     return { id: null, error: reason, pending: Number(r.lastInsertRowid) };
   }
   const added = log.addQso(rec, 'wsjtx');
+  if (added?.created) kickQrz(cfg, log);
   return { id: added?.id ?? null };
 }
 

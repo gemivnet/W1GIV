@@ -11,6 +11,7 @@ import { CONTESTS, contestDef, cabrilloName, defForTitle, US_STATES, type Contes
 import { resolveCall } from './dxcc.js';
 import { currentSpots } from './spots.js';
 import { Reply, type Ctx, type Feature } from './types.js';
+import { kickQrz } from '../qrzlog/sync.js';
 
 export interface Session {
   id: number; def: string; title: string; cabrillo: string; station: string; callsign: string;
@@ -312,6 +313,7 @@ export function logQso(cfg: Config, log: Log, s: Session, b: Record<string, unkn
   const problems = newQsoProblems(cfg, [rec]);
   if (problems.length) throw new Bad(problems[0]!.reason);
   const added = log.addQso(rec, 'contest');
+  if (added?.created) kickQrz(cfg, log);
   const r = log.db.prepare(`INSERT INTO contest_qsos (session, ts, call, band, mode, freq, sent, rcvd, qso_id, created_main) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(s.id, q.ts, q.call, q.band, q.mode, q.freq, JSON.stringify(q.sent), JSON.stringify(q.rcvd), added?.id ?? null, added?.created ? 1 : 0);
   const out = scored(log, s).find((x) => x.id === Number(r.lastInsertRowid))!;

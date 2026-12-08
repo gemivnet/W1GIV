@@ -19,6 +19,7 @@ const open = () => { const l = new Log(cfg.dbPath, cfg.stations); applySchemas(l
 const program = new Command('w1giv').description('Ham station manager backend: local log, LoTW sync, API');
 
 program.command('serve').description('run the API and the nightly LoTW sync').action(() => {
+  process.env.W1GIV_SERVING = '1'; // live jobs (the QRZ upload after a new QSO) run only under serve
   const log = open();
   writeStationData(cfg);
   const changed = log.reassign();
