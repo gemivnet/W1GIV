@@ -300,3 +300,9 @@ test('contests: major ones are flagged', async () => {
     assert.equal(isMajorContest(t), true, t);
   for (const t of ['NCCC Sprint', 'Mini-Test 40', 'QRP Fox Hunt', 'K1USN Slow Speed Test']) assert.equal(isMajorContest(t), false, t);
 });
+
+test('bands: the ADIF table beyond 23 cm, and 8/5/4 m', async () => {
+  const { bandFromFreq } = await import('../src/qso.ts');
+  assert.deepEqual(['40.68', '60.1', '70.2', '2304.1', '3400.1', '5760.1', '10368.1', '24192.1'].map(bandFromFreq), ['8M', '5M', '4M', '13CM', '9CM', '6CM', '3CM', '1.25CM']);
+  assert.equal(bandFromFreq('54'), '6M');
+});

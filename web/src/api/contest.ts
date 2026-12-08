@@ -1,5 +1,5 @@
 // Contest logging client: sessions, QSOs, dupe check, band map, Cabrillo.
-import { ApiError } from '../api';
+import { ApiError, netFetch } from '../api';
 
 export type Fam = 'CW' | 'PH' | 'DG';
 export interface Field { key: string; label: string; kind: string }
@@ -13,7 +13,7 @@ export interface BandSpot { call: string; freq: number; mode: string; tag: 'Dupe
 export interface Suggestion { title: string; start?: string; end?: string; def: string }
 
 async function req<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
-  const res = await fetch(path, init?.body === undefined ? { method: init?.method } : {
+  const res = await netFetch(path, init?.body === undefined ? { method: init?.method } : {
     method: init.method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(init.body),
   });
   const body = await res.json().catch(() => undefined);

@@ -2,8 +2,8 @@
 // Write to radio / Read from radio run as a job on the server over rigctld (radio-memories.ts).
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { useLoad } from '../api';
-import { PageHeader, Seg, Loading, Failed } from '../components/ui';
-import { radioApi, rigsApi, fmtMhz, fmtOffset, type Memory, type RadioJob, type Rig } from '../api/rigs';
+import { PageHeader, Seg, Loading, Failed, useNarrow } from '../components/ui';
+import { radioApi, rigsApi, rigControlWhy, fmtMhz, fmtOffset, type Memory, type RadioJob, type Rig } from '../api/rigs';
 
 const GROUPS = ['Repeaters', 'Airports', 'Nets', 'Simplex', 'Satellites', 'Weather', 'Broadcast'];
 const MODES = ['FM', 'AM', 'USB', 'LSB', 'CW', 'DV'];
@@ -27,7 +27,7 @@ function RadioLink({ r, planned, onImported }: { r: Rig; planned: number; onImpo
     const t = setInterval(() => void radioApi.job(r.id).then((x) => setJob(x.job), () => {}), 500);
     return () => clearInterval(t);
   }, [running, r.id]);
-  const why = r.control !== 'rigctld' ? 'This radio is not computer controlled (set Control on the Rigs page).' : !r.rigctld ? 'Set the rigctld address for this radio on the Rigs page first.' : '';
+  const why = rigControlWhy(r);
   const go = (f: (id: number) => Promise<RadioJob>) => { setErr(''); f(r.id).then(setJob, (e: Error) => setErr(e.message)); };
   const failed = job?.kind === 'write' ? job.results.filter((x) => !x.ok) : [];
   const warned = job?.kind === 'write' ? job.results.filter((x) => x.ok && x.warnings.length) : [];
@@ -49,6 +49,12 @@ function RadioLink({ r, planned, onImported }: { r: Rig; planned: number; onImpo
           ) : job.status === 'error' ? <span style={{ color: '#9A3D00' }}>Stopped after {job.done} of {job.total}: {job.error}</span>
             : job.kind === 'write' ? <span>Wrote {job.results.filter((x) => x.ok).length} of {job.total} channels, {job.results.filter((x) => x.verified).length} read back and checked. Names stay as they were: hamlib cannot set them.</span>
             : <span>Read {job.read.length} channels with something in them out of {job.total}.</span>}
+          {job.note && <span style={{ color: 'var(--muted)' }}>{job.note}</span>}
+          {job.restore && !job.restore.ok && !job.error?.includes('VFO') && <span style={{ color: '#9A3D00' }}>The VFO was not fully put back: {job.restore.warnings.join('; ') || 'check the radio'}.</span>}
+          {job.restore?.ok && job.restore.warnings.length > 0 && <span style={{ color: 'var(--muted)' }}>VFO put back, with warnings: {job.restore.warnings.join('; ')}.</span>}
+          {job.kind === 'write' && job.results.filter((x) => x.ok && x.previous !== undefined).map((x) => (
+            <span key={`p${x.channel}`} className="m" style={{ color: 'var(--ink2)' }}>{String(x.channel).padStart(3, '0')} {x.name} · {x.previous ? `replaced: ${fmtMhz(x.previous.freq, 3)} ${x.previous.mode}` : 'was empty'}</span>
+          ))}
           {failed.map((x) => <span key={x.channel} style={{ color: '#9A3D00' }}>{String(x.channel).padStart(3, '0')} {x.name}: {x.error}</span>)}
           {warned.map((x) => <span key={x.channel} style={{ color: 'var(--muted)' }}>{String(x.channel).padStart(3, '0')} {x.name}: {x.warnings.join(', ')}</span>)}
           {job.kind === 'read' && job.status === 'done' && job.read.length > 0 && (
@@ -74,13 +80,15 @@ export default function Memories() {
   const [note, setNote] = useState('');
   const [dropping, setDropping] = useState(false);
   const file = useRef<HTMLInputElement>(null);
+  const narrow = useNarrow();
 
   if (mems.error || rigs.error) return <><PageHeader title="Memories" /><Failed error={(mems.error ?? rigs.error)!} retry={() => { mems.reload(); rigs.reload(); }} /></>;
   if (!mems.data || !rigs.data) return <><PageHeader title="Memories" /><Loading /></>;
   const lib = mems.data;
-  const radios = rigs.data.filter((r) => r.kind !== 'accessory');
+  // Only radios that have memory channels: a rig with no channel count (an HF rig, an SDR) has nothing to plan.
+  const radios = rigs.data.filter((r) => r.kind !== 'accessory' && (r.channels ?? 0) > 0);
   const r = radios.find((x) => x.id === radioId) ?? radios.find((x) => x.active) ?? radios[0];
-  const nameOf = (id: number) => { const x = radios.find((y) => y.id === id); return x ? radioLabel(x) : `#${id}`; };
+  const nameOf = (id: number) => { const x = rigs.data!.find((y) => y.id === id); return x ? radioLabel(x) : `#${id}`; };
   const slots = r ? lib.flatMap((m) => m.radios.filter((s) => s.rig === r.id).map((s) => ({ ch: s.channel, m }))).sort((a, b) => a.ch - b.ch) : [];
   const rows = group === 'All' ? lib : lib.filter((e) => e.group === group);
   const sel = lib.find((e) => e.id === selId);
@@ -117,7 +125,13 @@ export default function Memories() {
     if (file.current) file.current.value = '';
     await act(async () => {
       const res = await rigsApi.importChirp(text);
-      setNote(res.rows ? `${f.name}: ${res.added} entries added to the library${res.skipped ? `, ${res.skipped} already there` : ''}.` : `${f.name}: no channels found. Expected a CHIRP CSV export.`);
+      const moved = res.moved ?? [], rejected = res.rejected ?? [];
+      const parts = [
+        res.rows ? `${f.name}: ${res.added} entries added to the library${res.skipped ? `, ${res.skipped} already there` : ''}.` : rejected.length ? `${f.name}: no usable channels.` : `${f.name}: no channels found. Expected a CHIRP CSV export.`,
+        moved.length ? `Moved to a free channel (their Location was taken or not valid): ${moved.map((m) => `${m.name} ${m.location ?? 'none'} to ${String(m.channel).padStart(3, '0')}`).join(', ')}.` : '',
+        rejected.length ? `Not imported: ${rejected.join('; ')}.` : '',
+      ];
+      setNote(parts.filter(Boolean).join(' '));
     });
   }
   function onDrop(e: DragEvent) {
@@ -156,7 +170,7 @@ export default function Memories() {
         <section className="card" aria-label="Library entries" style={{ flex: '1 1 480px', minWidth: 0, overflow: 'hidden' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 14px 6px', flexWrap: 'wrap' }}>
             <h2>{group === 'All' ? 'All entries' : group}</h2><div style={{ flex: 1 }} />
-            {r && <span style={{ fontSize: 12, color: 'var(--muted)' }}>Drag rows onto a radio to assign</span>}
+            {r && <span style={{ fontSize: 12, color: 'var(--muted)' }}>{narrow ? `Tap a row, then use Add to ${radioLabel(r)}` : `Drag rows onto a radio, or select a row and use Add to ${radioLabel(r)}`}</span>}
           </div>
           {form && (
             <form onSubmit={save} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', padding: '8px 14px 12px', borderBottom: '1px solid var(--line2)' }}>
@@ -205,7 +219,7 @@ export default function Memories() {
 
         <section className="card" aria-label="Radio memory" onDragOver={(e) => { e.preventDefault(); setDropping(true); }} onDragLeave={() => setDropping(false)} onDrop={onDrop}
           style={{ flex: '0 1 380px', minWidth: 'min(320px, 100%)', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12, outline: dropping ? '2px dashed var(--blue)' : undefined, outlineOffset: -4 }}>
-          {!r ? <div className="empty">No radios in the inventory yet. Add them on the Rigs screen.</div> : (
+          {!r ? <div className="empty">No radio with memory channels yet. Set the channel count for a radio on the Rigs page.</div> : (
             <>
               <Seg label="Radio" value={String(r.id)} options={radios.map((x) => ({ value: String(x.id), label: radioLabel(x) }))} onChange={(v) => setRadio(Number(v))} />
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

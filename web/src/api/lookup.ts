@@ -1,6 +1,6 @@
 // Client for src/features/lookup.ts: callsign lookup (QRZ, local FCC license data, callook.info, cty), each field
 // labelled with the provider it came from.
-import { ApiError } from '../api';
+import { ApiError, netFetch } from '../api';
 
 export type LookupSource = 'qrz' | 'fcc' | 'callook' | 'cty';
 export interface LookupFields {
@@ -25,7 +25,7 @@ export interface Lookup extends LookupFields {
 export const SOURCE_LABEL: Record<LookupSource, string> = { qrz: 'QRZ', fcc: 'FCC license data', callook: 'callook.info', cty: 'cty country file' };
 
 async function get<T>(path: string): Promise<T> {
-  const res = await fetch(path);
+  const res = await netFetch(path);
   const body = await res.json().catch(() => undefined);
   if (!res.ok) throw new ApiError(res.status, (body as { error?: string } | undefined)?.error ?? `HTTP ${res.status}`, body);
   return body as T;

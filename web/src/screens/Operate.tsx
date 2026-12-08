@@ -5,12 +5,12 @@ import { api, useLoad, type Qso } from '../api';
 import { liveStation, useApp } from '../app';
 import { Link, useRouter } from '../router';
 import { Icon } from '../components/Icon';
-import { Failed, Loading } from '../components/ui';
+import { Failed, Loading, useNarrow } from '../components/ui';
 import { band, date, freq as fmtFreq, lotw, mode, rst, utc } from '../format';
 import { BANDS, MODES, type ModeKey } from '../bandplan';
 import { rigsApi, setActiveRig, spotTune, useActiveRigState, fmtS } from '../api/rigs';
 import { spotsApi, spotFreq, usePoll, why } from '../api/spots';
-import { solarApi, conditionCls } from '../api/solar';
+import { solarApi, conditionCls, bandRange } from '../api/solar';
 import { useNextPass } from '../api/sats';
 import { lookupApi, lookupSources } from '../api/lookup';
 import { nextFollowedNet } from '../api/nets';
@@ -62,6 +62,7 @@ export default function Operate() {
   const { go } = useRouter();
   const live = liveStation(stations);
   const now = useNow();
+  const narrow = useNarrow();
 
   // Radio panel (sample until rig control): frequency in MHz, mode and band feed the log form.
   const [mhz, setMhz] = useState(14.205);
@@ -78,7 +79,8 @@ export default function Operate() {
     const m = fromHamlib(rs!.mode);
     if (m) setMd(m);
   }, [online, rs?.freq, rs?.mode]);
-  const tune = (v: { freq?: number; mode?: string }) => { if (online) setActiveRig(v).catch(() => undefined); };
+  const [tuneErr, setTuneErr] = useState('');
+  const tune = (v: { freq?: number; mode?: string }) => { if (online) setActiveRig(v).then(() => setTuneErr(''), (e: Error) => setTuneErr(e.message)); };
   const bnd = bandOf(mhz);
 
   // Log form
@@ -187,8 +189,10 @@ export default function Operate() {
   const linkText = online ? 'connected' : rs?.status === 'offline' ? 'offline' : rs?.status === 'unconfigured' ? 'no Pi address' : 'manual';
   const linkNote = online ? 'Live from the radio. Band, mode and frequency changes tune it.'
     : rs?.status === 'offline' ? `Radio not answering${rs.error ? ` (${rs.error})` : ''}. Set by hand.`
-    : rs?.status === 'unconfigured' ? 'Set the Pi address in Rigs to control this radio. Set by hand for now.'
+    : rs?.status === 'unconfigured' ? 'Set the Pi address on the Rigs page to control this radio. Set by hand for now.'
     : rs?.status === 'none' ? 'No active rig. Set by hand.' : 'Manual rig. Set by hand.';
+  // Power only when some recent QSO has it, and never on a phone (the LoTW chip must stay in view).
+  const showPwr = !narrow && !!recent.data?.rows.some((r) => r.fields.TX_PWR);
   const bigFreq = { fontSize: 52, fontWeight: 500, letterSpacing: '-0.03em', lineHeight: 1.05, color: 'var(--ink)', padding: 0, background: 'transparent' } as const;
 
   return (
@@ -246,6 +250,7 @@ export default function Operate() {
               <span className="m" style={{ fontSize: 12, width: 44, textAlign: 'right' }}>{online && rs!.strength != null ? fmtS(rs!.strength) : ''}</span>
             </div>
             <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: -6 }}>{linkNote}</div>
+            {tuneErr && <div role="alert" style={{ fontSize: 12, color: '#9A3D00', marginTop: -6 }}>Not tuned: {tuneErr}</div>}
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
               <div className="seg" role="group" aria-label="Mode">
                 {MODES.map((m) => <button key={m} type="button" className={m === md ? 'on' : ''} aria-pressed={m === md} onClick={() => pickMode(m)}>{m}</button>)}
@@ -325,18 +330,19 @@ export default function Operate() {
               <div className="empty">{live ? 'Nothing logged from this station yet.' : 'No live station profile.'}</div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
-                <table>
-                  <thead><tr><th>UTC</th><th>Call</th><th>Band</th><th>Mode</th><th>RST</th><th>Rig</th><th>Antenna</th><th>Power</th><th>LoTW</th></tr></thead>
+                <style>{'@media (max-width: 820px) { .op-recent th, .op-recent td { padding: 8px 6px; } }'}</style>
+                <table className="op-recent">
+                  <thead><tr>{!narrow && <th>UTC</th>}<th>Call</th><th>Band</th><th>Mode</th><th>RST</th>{!narrow && <><th>Rig</th><th>Antenna</th></>}{showPwr && <th>Power</th>}<th>LoTW</th></tr></thead>
                   <tbody>
                     {recent.data.rows.map((r) => {
                       const l = lotw(r);
                       return (
                         <tr key={r.id} className="click" onClick={() => go(`/qso/${r.id}`)}>
-                          <td className="m">{date(r.time) === today ? utc(r.time) : <><span style={muted}>{date(r.time)}</span> {utc(r.time)}</>}</td>
+                          {!narrow && <td className="m">{date(r.time) === today ? utc(r.time) : <><span style={muted}>{date(r.time)}</span> {utc(r.time)}</>}</td>}
                           <td className="m" style={{ fontWeight: 600 }}><a href={`/qso/${r.id}`} onClick={(e) => e.preventDefault()} style={{ color: 'var(--ink)', textDecoration: 'none' }}>{r.call}</a></td>
                           <td>{band(r.band)}</td><td>{mode(r)}</td><td className="m">{rst(r)}</td>
-                          <td>{r.fields.MY_RIG ?? ''}</td><td>{r.fields.MY_ANTENNA ?? ''}</td>
-                          <td className="m">{r.fields.TX_PWR ? `${Math.round(Number(r.fields.TX_PWR))} W` : ''}</td>
+                          {!narrow && <><td>{r.fields.MY_RIG ?? ''}</td><td>{r.fields.MY_ANTENNA ?? ''}</td></>}
+                          {showPwr && <td className="m">{r.fields.TX_PWR ? `${Math.round(Number(r.fields.TX_PWR))} W` : ''}</td>}
                           <td><span className={l.cls}>{l.label}</span></td>
                         </tr>
                       );
@@ -348,7 +354,7 @@ export default function Operate() {
           </section>
         </div>
 
-        <aside style={{ flex: '0 1 330px', minWidth: 280, display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <aside style={{ flex: narrow ? '1 1 330px' : '0 1 330px', minWidth: 'min(280px, 100%)', display: 'flex', flexDirection: 'column', gap: 18 }}>
           <section className="card" aria-label="Spots" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 4 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
               <h2>Spots</h2><span className="chip">Needed only</span><div style={{ flex: 1 }} />
@@ -362,7 +368,7 @@ export default function Operate() {
                 return (
                   <Link key={`${s.source}-${s.call}-${s.band}`} to="/spots" title={online ? `Tune to ${s.call}` : s.comment || s.parkName || ''}
                     onClick={(e) => { if (!online) return; e.preventDefault(); const t = spotTune(s.freq, s.mode); setMhz(t.freq / 1e6); const m = fromHamlib(t.mode); if (m) setMd(m); tune(t); }} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderTop: '1px solid var(--line2)', textDecoration: 'none', color: 'var(--ink)' }}>
-                    <span className="m" style={{ fontSize: 12, width: 64 }}>{spotFreq(s.freq)}</span>
+                    <span className="m" style={{ fontSize: 12, width: 84, flex: 'none' }}>{spotFreq(s.freq)}</span>
                     <span className="m" style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>{s.call}</span>
                     <span style={{ fontSize: 12, color: 'var(--muted)' }}>{s.mode}</span>
                     <span className={w.cls}>{w.label}</span>
@@ -384,7 +390,7 @@ export default function Operate() {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: '6px 10px', fontSize: 12, alignItems: 'center' }}>
                   <span className="lbl" /><span className="lbl">DAY</span><span className="lbl">NIGHT</span>
                   {solar.data.bands.map((b) => (
-                    <span key={b.band} style={{ display: 'contents' }}><span>{b.band.replace(/m-/, '–').replace(/m$/, ' m')}</span><span className={conditionCls(b.day)}>{b.day ?? '?'}</span><span className={conditionCls(b.night)}>{b.night ?? '?'}</span></span>
+                    <span key={b.band} style={{ display: 'contents' }}><span>{bandRange(b.band)}</span><span className={conditionCls(b.day)}>{b.day ?? '?'}</span><span className={conditionCls(b.night)}>{b.night ?? '?'}</span></span>
                   ))}
                 </div>
               </>

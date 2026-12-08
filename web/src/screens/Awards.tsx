@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useLoad } from '../api';
 import { dxccApi } from '../api/dxcc';
 import { useApp } from '../app';
-import { Failed, Loading, Seg } from '../components/ui';
+import { Failed, Loading, Seg, useNarrow } from '../components/ui';
 import { band, n } from '../format';
 
 const DXCC_CURRENT = 340;
@@ -12,6 +12,7 @@ const STATES = 'AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA M
 const BANDS = ['2190M', '630M', '160M', '80M', '60M', '40M', '30M', '20M', '17M', '15M', '12M', '10M', '6M', '4M', '2M', '1.25M', '70CM', '33CM', '23CM', '13CM'];
 const bandIdx = (b: string) => { const i = BANDS.indexOf(b.toUpperCase()); return i < 0 ? 99 : i; };
 type Basis = 'Confirmed' | 'Worked';
+const plural = (x: number, one: string) => `${n(x)} ${one}${x === 1 ? '' : 's'}`;
 
 function Tile({ name, conf, worked, goal, tag, next }: { name: string; conf: number; worked: number; goal: number; tag: React.ReactNode; next: string }) {
   const cp = Math.min(100, (conf / goal) * 100), wp = Math.min(100, (worked / goal) * 100);
@@ -41,6 +42,7 @@ export default function Awards() {
   const { stations } = useApp();
   const [station, setStation] = useState('');
   const [basis, setBasis] = useState<Basis>('Confirmed');
+  const narrow = useNarrow();
   const aw = useLoad(() => dxccApi.awards(station || undefined), [station]);
   const d = aw.data;
 
@@ -88,7 +90,7 @@ export default function Awards() {
         </label>
         <Seg label="Status" large value={basis} options={['Confirmed', 'Worked'] as const} onChange={setBasis} />
         <div style={{ flex: 1 }} />
-        {d && <span style={{ fontSize: 13, color: 'var(--muted)' }}>{n(d.totals.qsos)} contacts · {n(d.totals.confirmed)} confirmed · {d.totals.bands} bands · {d.totals.modes} modes</span>}
+        {d && <span style={{ fontSize: 13, color: 'var(--muted)' }}>{n(d.totals.qsos)} contacts · {n(d.totals.confirmed)} confirmed · {plural(d.totals.bands, 'band')} · {plural(d.totals.modes, 'mode')}</span>}
       </header>
 
       {aw.error ? <section className="card"><Failed error={aw.error} retry={aw.reload} /></section> : !d || !dx ? <section className="card"><Loading /></section> : (
@@ -132,18 +134,18 @@ export default function Awards() {
               <section className="card" aria-label="DXCC entities" style={{ overflow: 'hidden' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px 6px', flexWrap: 'wrap' }}>
                   <h2>DXCC entities · {basis.toLowerCase()}</h2><div style={{ flex: 1 }} />
-                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>{n(entities.length)} entities</span>
+                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>{n(entities.length)} {entities.length === 1 ? 'entity' : 'entities'}</span>
                 </div>
                 {entities.length === 0 ? <div className="empty">No {basis.toLowerCase()} entities for this station.</div> : (
                   <div style={{ maxHeight: 420, overflowY: 'auto', overflowX: 'auto' }}>
                     <table>
-                      <thead><tr><th>Entity</th><th>#</th><th>Bands</th><th>Status</th></tr></thead>
+                      <thead><tr><th>Entity</th>{!narrow && <th>DXCC</th>}<th>Bands</th><th>Status</th></tr></thead>
                       <tbody>
                         {entities.map((e) => (
                           <tr key={e.dxcc}>
-                            <td style={{ fontWeight: 500 }}>{e.country || `Entity ${e.dxcc}`}</td>
-                            <td className="m" style={{ color: 'var(--muted)' }}>{e.dxcc}</td>
-                            <td style={{ color: 'var(--ink2)', whiteSpace: 'normal', minWidth: 160 }}>{e.bands.slice().sort((a, b) => bandIdx(a) - bandIdx(b)).map(band).join(', ')}</td>
+                            <td style={{ fontWeight: 500, whiteSpace: 'normal' }}>{e.country || `DXCC ${e.dxcc}`}</td>
+                            {!narrow && <td className="m" style={{ color: 'var(--muted)' }}>{e.dxcc}</td>}
+                            <td style={{ color: 'var(--ink2)', whiteSpace: 'normal', minWidth: narrow ? 90 : 160 }}>{e.bands.slice().sort((a, b) => bandIdx(a) - bandIdx(b)).map(band).join(', ')}</td>
                             <td><span className={e.confirmed ? 'chip ok' : 'chip warn'}>{e.confirmed ? 'Confirmed' : 'Worked'}</span></td>
                           </tr>
                         ))}

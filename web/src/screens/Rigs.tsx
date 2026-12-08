@@ -3,7 +3,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { useLoad } from '../api';
 import { PageHeader, Loading, Failed } from '../components/ui';
-import { rigsApi, useAllRigStates, fmtFreq, fmtS, type Rig, type RigInput, type RigState, type Antenna } from '../api/rigs';
+import { rigsApi, rigControllable, useAllRigStates, fmtFreq, fmtS, type Rig, type RigInput, type RigState, type Antenna } from '../api/rigs';
 
 const G = '#28A745', N = '#C7C7CC', Y = '#E8A400';
 const tile = { background: '#F5F5F7', borderRadius: 10, padding: '10px 12px' } as const;
@@ -43,7 +43,7 @@ const fromDraft = (d: Draft): RigInput => ({
   channels: d.channels ? Number(d.channels) : null, notes: d.notes,
 });
 
-function RigForm({ title, initial, onCancel, onSave }: { title: string; initial: Draft; onCancel: () => void; onSave: (d: Draft) => Promise<void> }) {
+function RigForm({ title, initial, onCancel, onSave, focus = 'name' }: { title: string; initial: Draft; onCancel: () => void; onSave: (d: Draft) => Promise<void>; focus?: keyof Draft }) {
   const [d, setD] = useState(initial);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -54,13 +54,13 @@ function RigForm({ title, initial, onCancel, onSave }: { title: string; initial:
     try { await onSave(d); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
   }
   const input = (k: keyof Draft, label: string, ph = '', extra: object = {}) => (
-    <label style={{ ...fld, flex: '1 1 140px' }}><span className="lbl">{label}</span><input className="inp" value={d[k]} onChange={set(k)} placeholder={ph} {...extra} /></label>
+    <label style={{ ...fld, flex: '1 1 140px' }}><span className="lbl">{label}</span><input className="inp" value={d[k]} onChange={set(k)} placeholder={ph} autoFocus={k === focus} {...extra} /></label>
   );
   return (
     <form className="card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }} onSubmit={submit}>
       <h2>{title}</h2>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-        {input('name', 'NAME', 'Yaesu FT-101E', { autoFocus: true })}
+        {input('name', 'NAME', 'Yaesu FT-101E')}
         {input('maker', 'MAKER', 'Yaesu')}
         {input('model', 'MODEL', 'FT-101E')}
       </div>
@@ -68,7 +68,7 @@ function RigForm({ title, initial, onCancel, onSave }: { title: string; initial:
         <label style={{ ...fld, flex: '1 1 140px' }}><span className="lbl">KIND</span>
           <select className="inp" value={d.kind} onChange={set('kind')}><option value="transceiver">Transceiver</option><option value="receiver">Receiver</option><option value="accessory">Accessory</option></select></label>
         <label style={{ ...fld, flex: '1 1 140px' }}><span className="lbl">CONTROL</span>
-          <select className="inp" value={d.control} onChange={set('control')}><option value="rigctld">rigctld (computer controlled)</option><option value="manual">Manual (picked when logging)</option><option value="none">None</option></select></label>
+          <select className="inp" value={d.control} onChange={set('control')}><option value="rigctld">Computer</option><option value="manual">Manual</option><option value="none">None</option></select></label>
         {input('maxPower', 'MAX POWER (W)', '100', { inputMode: 'decimal' })}
       </div>
       {d.control === 'rigctld' && (
@@ -122,7 +122,7 @@ export default function Rigs() {
   const live = useAllRigStates();
   const [selId, setSel] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<false | 'name' | 'rigctld'>(false);
   const [presetEdit, setPresetEdit] = useState<{ antennaId: string; power: string } | null>(null);
   const [note, setNote] = useState('');
   const detail = useRef<HTMLElement>(null);
@@ -134,7 +134,9 @@ export default function Rigs() {
   const sel = list.find((r) => r.id === selId) ?? list.find((r) => r.active) ?? list[0];
   const st = sel ? live[sel.id] : undefined;
 
-  const controllable = list.filter((r) => groupOf(r) === 'ctl').length;
+  // Controllable means the server can actually reach it: rigctld with an address. One set to rigctld without one is not yet.
+  const controllable = list.filter((r) => r.kind !== 'accessory' && rigControllable(r)).length;
+  const noAddress = list.filter((r) => groupOf(r) === 'ctl' && !rigControllable(r)).length;
   const manual = list.filter((r) => groupOf(r) === 'manual').length;
   const accCount = list.filter((r) => groupOf(r) === 'acc').length;
 
@@ -154,7 +156,7 @@ export default function Rigs() {
   const status = !sel ? null
     : sel.kind === 'accessory' ? <span className="chip">Accessory</span>
     : sel.control !== 'rigctld' ? <span className="chip">Manual · not controlled</span>
-    : !sel.rigctld || st?.status === 'unconfigured' ? <span className="chip warn">Set the Pi address</span>
+    : !sel.rigctld || st?.status === 'unconfigured' ? <button type="button" className="chip warn" title="Open the Edit form to enter the rigctld address" style={{ border: 0, cursor: 'pointer', font: 'inherit', fontSize: 12, fontWeight: 500 }} onClick={() => { setEditing('rigctld'); setAdding(false); requestAnimationFrame(() => detail.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); }}>Set the Pi address</button>
     : st?.status === 'online' ? <span className="chip ok">{st.ptt ? 'Transmitting' : 'Live · polled every second'}</span>
     : st?.status === 'offline' ? <span className="chip warn">Offline</span>
     : <span className="chip">Connecting</span>;
@@ -207,7 +209,7 @@ export default function Rigs() {
 
   return (
     <>
-      <PageHeader title="Rigs" sub={`${controllable} controllable · ${manual} manual · ${accCount} accessories`}>
+      <PageHeader title="Rigs" sub={[`${controllable} controllable`, noAddress ? `${noAddress} waiting for a Pi address` : '', `${manual} manual`, `${accCount} ${accCount === 1 ? 'accessory' : 'accessories'}`].filter(Boolean).join(' · ')}>
         <button className="btn bp" onClick={() => { setAdding(true); setEditing(false); }}>Add rig</button>
       </PageHeader>
 
@@ -249,7 +251,7 @@ export default function Rigs() {
 
         {sel && editing ? (
           <section ref={detail} aria-label={`Edit ${sel.name}`} style={{ scrollMarginTop: 64, flex: '1 1 520px', minWidth: 0 }}>
-            <RigForm key={sel.id} title={`Edit ${sel.name}`} initial={toDraft(sel)} onCancel={() => setEditing(false)}
+            <RigForm key={sel.id} title={`Edit ${sel.name}`} initial={toDraft(sel)} focus={editing} onCancel={() => setEditing(false)}
               onSave={async (d) => { await rigsApi.update(sel.id, fromDraft(d)); setEditing(false); rigs.reload(); }} />
           </section>
         ) : sel ? (
@@ -265,7 +267,7 @@ export default function Rigs() {
                 {sel.kind !== 'accessory' && (sel.active
                   ? <button className="btn" disabled>Active</button>
                   : <button className="btn bp" onClick={() => act(() => rigsApi.activate(sel.id), `${sel.name} is the active rig.`)}>Make active</button>)}
-                <button className="btn" onClick={() => { setEditing(true); setAdding(false); }}>Edit</button>
+                <button className="btn" onClick={() => { setEditing('name'); setAdding(false); }}>Edit</button>
                 <button className="btn br" onClick={() => remove(sel)}>Remove</button>
               </div>
               {liveBox}

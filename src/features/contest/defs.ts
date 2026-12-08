@@ -5,11 +5,15 @@
 
 export type Fam = 'CW' | 'PH' | 'DG';
 export type FieldKind = 'rst' | 'serial' | 'text' | 'section' | 'state' | 'loc' | 'cqzone' | 'ituzone' | 'grid' | 'class' | 'name' | 'power' | 'county' | 'check' | 'prec' | 'member';
-export interface Field { key: string; label: string; kind: FieldKind }
+export interface Field {
+  key: string; label: string; kind: FieldKind;
+  /** May be left empty (a DX station sends no state); Cabrillo writes `blank` for it. */
+  optional?: boolean; blank?: string;
+}
 
 /** What the rules need to know about the two stations (from the DXCC resolver and the session). */
 export interface Station { call: string; dxcc?: number; cont?: string; cqz?: number; ituz?: number }
-export interface Q { call: string; band: string; fam: Fam; rcvd: Record<string, string>; them: Station }
+export interface Q { call: string; band: string; fam: Fam; rcvd: Record<string, string>; them: Station; /** QSO time, ISO; now when absent. */ ts?: string }
 
 export interface ContestDef {
   id: string;
@@ -23,6 +27,10 @@ export interface ContestDef {
   sent: Field[];
   rcvd: Field[];
   dupe: 'band' | 'band-mode' | 'mode' | 'once';
+  /** More of the exchange in the dupe key: a rover's grids, a mobile's county. Each part '' when unknown. */
+  dupeExtra?: (sent: Record<string, string>, rcvd: Record<string, string>) => string[];
+  /** Modes the rules exclude (Winter Field Day: no WSJT modes). */
+  noModes?: string[];
   points: (q: Q, me: Station) => number;
   /** Multiplier keys this QSO counts for ("20M:Z5"); the score counts distinct keys. */
   mults?: (q: Q, me: Station) => string[];
@@ -36,6 +44,8 @@ export const HF = ['160M', '80M', '40M', '20M', '15M', '10M'];
 const HF_ALL = ['160M', '80M', '40M', '20M', '15M', '10M', '6M', '2M'];
 const VHF = ['6M', '2M', '1.25M', '70CM', '33CM', '23CM', '13CM', '9CM', '6CM', '3CM'];
 const ALL_BANDS = [...HF, '60M', '30M', '17M', '12M', ...VHF];
+/** ARRL Field Day and Winter Field Day: every band but 60, 30, 17 and 12 m. */
+const FD_BANDS = [...HF, ...VHF];
 
 export const US_STATES = ['AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD',
   'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ', 'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC', 'SD', 'TN', 'TX', 'UT',
@@ -49,7 +59,15 @@ export const SECTIONS = [
   'WPA', 'WTX', 'WV', 'WWA', 'WY',
   'AB', 'BC', 'GH', 'MB', 'NB', 'NL', 'NS', 'ONE', 'ONN', 'ONS', 'PE', 'QC', 'SK', 'TER',
 ];
-const W_VE = new Set([291, 1, 6, 110]); // USA, Canada, Alaska, Hawaii: not DX for W/VE stations in the ARRL DX contest
+/** USA and Canada. In the ARRL DX contest Hawaii (110) and Alaska (6) are DX: "Hawaii (KH6), Alaska (KL7), St. Paul
+ * Is. (CY9), and Sable Is. (CYØ) stations participate as DX stations" (rule 2.3). */
+const W_VE = new Set([291, 1]);
+/** NAQP: the 50 states (Alaska and Hawaii included), DC and Canada are location multipliers, not DX entities. */
+const NAQP_HOME = new Set([291, 1, 6, 110]);
+/** CQ WW RTTY: the 48 continental states and DC, and the 14 Canadian call areas, as multipliers. */
+const RTTY_STATES = [...US_STATES.filter((x) => x !== 'AK' && x !== 'HI'), 'DC'];
+const RTTY_VE = ['NB', 'NS', 'QC', 'ON', 'MB', 'SK', 'AB', 'BC', 'NWT', 'NF', 'LB', 'NU', 'YT', 'PEI'];
+const grid4 = (g: string | undefined) => up(g).slice(0, 4);
 
 const f = (key: string, label: string, kind: FieldKind): Field => ({ key, label, kind });
 const RST = f('rst', 'RST', 'rst');
@@ -76,14 +94,18 @@ const sameCountry = (q: Q, me: Station) => q.them.dxcc !== undefined && q.them.d
 
 export const CONTESTS: ContestDef[] = [
   {
-    id: 'ARRL-FD', name: 'ARRL Field Day', cabrillo: 'ARRL-FD', match: /^ARRL Field Day/i, bands: [...ALL_BANDS], fams: ['CW', 'PH', 'DG'],
+    // https://www.arrl.org/field-day: "No Field Day activity is permitted on the 60-, 30-, 17- or 12- Meter HF Bands."
+    id: 'ARRL-FD', name: 'ARRL Field Day', cabrillo: 'ARRL-FD', match: /^ARRL Field Day/i, bands: [...FD_BANDS], fams: ['CW', 'PH', 'DG'],
     sent: [f('class', 'Class', 'class'), f('section', 'Section', 'section')], rcvd: [f('class', 'Class', 'class'), f('section', 'Section', 'section')],
     dupe: 'band-mode', points: byFam(2, 1), note: 'Power multiplier and bonus points are added on the sponsor\'s summary sheet.',
   },
   {
-    id: 'WFD', name: 'Winter Field Day', cabrillo: 'WFD', match: /Winter Field Day/i, bands: [...ALL_BANDS], fams: ['CW', 'PH', 'DG'],
+    // https://winterfieldday.org/downloads/2026-rules-v3.pdf: "All Amateur bands may be used except 12, 17, 30, and
+    // 60 meters." "All modes, except WSJT modes, may be used." "Phone contacts count as one point each, and all CW
+    // and digital modes count as two points each."
+    id: 'WFD', name: 'Winter Field Day', cabrillo: 'WFD', match: /Winter Field Day/i, bands: [...FD_BANDS], fams: ['CW', 'PH', 'DG'],
     sent: [f('class', 'Class', 'class'), f('section', 'Section', 'section')], rcvd: [f('class', 'Class', 'class'), f('section', 'Section', 'section')],
-    dupe: 'band-mode', points: byFam(2, 1), note: 'Objectives and power multiplier go on the summary sheet.',
+    dupe: 'band-mode', points: byFam(2, 1), noModes: ['FT8', 'FT4'], note: 'Objectives and power multiplier go on the summary sheet. No WSJT modes (FT8, FT4).',
   },
   {
     id: 'ARRL-SS', name: 'ARRL Sweepstakes', cabrillo: 'ARRL-SS-CW', match: /^ARRL (November )?Sweepstakes/i, bands: HF, fams: ['CW', 'PH'],
@@ -101,12 +123,31 @@ export const CONTESTS: ContestDef[] = [
   {
     id: 'ARRL-DX', name: 'ARRL International DX (W/VE side)', cabrillo: 'ARRL-DX-CW', match: /^ARRL (International )?DX/i, bands: HF, fams: ['CW', 'PH'],
     sent: [RST, f('loc', 'State', 'state')], rcvd: [RST, f('power', 'Power', 'power')],
+    // https://contests.arrl.org/ContestRules/DX-Rules.pdf 5.1 "Each contact counts for three (3) points." 5.2.2 "W/VE
+    // stations count DXCC entities (except USA and Canada)", per band; 2.3 KH6 and KL7 participate as DX stations.
     dupe: 'band', points: (q) => (q.them.dxcc !== undefined && W_VE.has(q.them.dxcc) ? 0 : 3),
     mults: (q) => (q.them.dxcc !== undefined && !W_VE.has(q.them.dxcc) ? [`${q.band}:${q.them.dxcc}`] : []), multName: 'DXCC per band',
-    note: 'W/VE stations work DX only.',
+    note: 'W/VE stations work DX only (KH6 and KL7 are DX).',
   },
   {
-    id: 'CQ-WW', name: 'CQ World Wide DX', cabrillo: 'CQ-WW-CW', match: /^CQ (WW|World ?Wide)\b(?!.*VHF)/i, bands: HF, fams: ['CW', 'PH', 'DG'],
+    // https://www.cqwwrtty.com/rules.htm: "Stations in the continental USA and Canada also send QTH (e.g., 599 05 MA)."
+    // Points 3 different continents, 2 same continent different countries, 1 same country. Multipliers per band:
+    // CQ zones, countries, "each continental US state (48), The District of Columbia and each Canadian call area
+    // (14)"; KL7 and KH6 count as countries only. Five bands, 80 to 10 m. Cabrillo CONTEST: CQ-WW-RTTY.
+    id: 'CQ-WW-RTTY', name: 'CQ WW RTTY DX', cabrillo: 'CQ-WW-RTTY', match: /^CQ (WW|World ?Wide) RTTY/i, bands: ['80M', '40M', '20M', '15M', '10M'], fams: ['DG'],
+    sent: [RST, f('zone', 'CQ zone', 'cqzone'), { ...f('loc', 'State / prov (W/VE)', 'loc'), optional: true, blank: 'DX' }],
+    rcvd: [RST, f('zone', 'CQ zone', 'cqzone'), { ...f('loc', 'State / prov (W/VE)', 'loc'), optional: true, blank: 'DX' }],
+    dupe: 'band',
+    points: (q, me) => (sameCountry(q, me) ? 1 : sameCont(q, me) ? 2 : 3),
+    mults: (q) => {
+      const l = up(q.rcvd.loc);
+      const qth = (q.them.dxcc === 291 && RTTY_STATES.includes(l)) || (q.them.dxcc === 1 && RTTY_VE.includes(l)) ? `${q.band}:S${l}` : '';
+      return [q.rcvd.zone || q.them.cqz ? `${q.band}:Z${Number(q.rcvd.zone || q.them.cqz)}` : '', q.them.dxcc !== undefined ? `${q.band}:C${q.them.dxcc}` : '', qth].filter(Boolean);
+    },
+    multName: 'Zones, countries, W/VE areas per band',
+  },
+  {
+    id: 'CQ-WW', name: 'CQ World Wide DX', cabrillo: 'CQ-WW-CW', match: /^CQ (WW|World ?Wide)\b(?!.*(VHF|RTTY))/i, bands: HF, fams: ['CW', 'PH'],
     sent: [RST, f('zone', 'CQ zone', 'cqzone')], rcvd: [RST, f('zone', 'CQ zone', 'cqzone')],
     dupe: 'band',
     points: (q, me) => (sameCountry(q, me) ? 0 : !sameCont(q, me) ? 3 : me.cont === 'NA' ? 2 : 1),
@@ -128,33 +169,64 @@ export const CONTESTS: ContestDef[] = [
   {
     id: 'NAQP', name: 'North American QSO Party', cabrillo: 'NAQP-CW', match: /^(North American QSO Party|NAQP)/i, bands: HF, fams: ['CW', 'PH', 'DG'],
     sent: [f('name', 'Name', 'name'), f('loc', 'State', 'loc')], rcvd: [f('name', 'Name', 'name'), f('loc', 'State / prov / DX', 'loc')],
-    dupe: 'band', points: (q) => (q.them.cont && q.them.cont !== 'NA' ? 0 : 1),
-    mults: (q) => { const l = up(q.rcvd.loc); return q.them.cont === 'NA' && l && l !== 'DX' ? [`${q.band}:${l}`] : q.them.cont === 'NA' && q.them.dxcc !== undefined && !W_VE.has(q.them.dxcc) ? [`${q.band}:DX${q.them.dxcc}`] : []; },
+    // https://ncjweb.com/NAQP-Rules.pdf 11: "Multipliers are all 50 US states, including Alaska and Hawaii, the District
+    // of Columbia (DC), the 13 Canadian provinces/territories ... and other North American entities" per band, and
+    // "Non-North American countries ... do not count as multipliers but may be worked for QSO credit". Rule 3: North
+    // America is the DXCC list "with the addition of Hawaii".
+    dupe: 'band', points: () => 1,
+    mults: (q) => {
+      const na = q.them.cont === 'NA' || q.them.dxcc === 110;
+      if (!na) return [];
+      const l = up(q.rcvd.loc);
+      if (l && l !== 'DX') return [`${q.band}:${l}`];
+      if (q.them.dxcc === 6) return [`${q.band}:AK`];
+      if (q.them.dxcc === 110) return [`${q.band}:HI`];
+      return q.them.dxcc !== undefined && !NAQP_HOME.has(q.them.dxcc) ? [`${q.band}:DX${q.them.dxcc}`] : [];
+    },
     multName: 'States, provinces, NA countries per band',
   },
   {
+    // https://contests.arrl.org/ContestRules/JanJunSep-VHF-Rules.pdf 2.2 "Stations may be contacted for contest credit
+    // once per band from any specific grid square." 2.2.1 rovers "may be contacted from more than one grid square".
+    // The Cabrillo name follows the month (ARRL-VHF-JAN, -JUN, -SEP; see cabrilloName).
     id: 'ARRL-VHF', name: 'ARRL VHF (January, June, September)', cabrillo: 'ARRL-VHF-JUN', match: /^ARRL (January|June|September) VHF/i, bands: VHF, fams: ['CW', 'PH', 'DG'],
     sent: [f('grid', 'Grid', 'grid')], rcvd: [f('grid', 'Grid', 'grid')],
-    dupe: 'band', points: (q) => (['6M', '2M'].includes(q.band) ? 1 : ['1.25M', '70CM'].includes(q.band) ? 2 : ['33CM', '23CM'].includes(q.band) ? 3 : 4),
+    dupe: 'band', dupeExtra: (sent, rcvd) => [grid4(sent.grid), grid4(rcvd.grid)], // Rules 5.1/5.2: 902 and 1296 MHz count 4 in January and 3 in June/September; 2.3 GHz and up 8 and 4.
+    points: (q) => {
+      const jan = new Date(q.ts ?? Date.now()).getUTCMonth() === 0;
+      return ['6M', '2M'].includes(q.band) ? 1 : ['1.25M', '70CM'].includes(q.band) ? 2 : ['33CM', '23CM'].includes(q.band) ? (jan ? 4 : 3) : (jan ? 8 : 4);
+    },
     mults: (q) => { const g = up(q.rcvd.grid).slice(0, 4); return /^[A-R]{2}\d{2}$/.test(g) ? [`${q.band}:${g}`] : []; }, multName: 'Grids per band',
   },
   {
     id: 'CQ-VHF', name: 'CQ World Wide VHF', cabrillo: 'CQ-VHF', match: /^CQ (WW|World ?Wide) VHF/i, bands: ['6M', '2M'], fams: ['CW', 'PH', 'DG'],
     sent: [f('grid', 'Grid', 'grid')], rcvd: [f('grid', 'Grid', 'grid')],
-    dupe: 'band', points: (q) => (q.band === '2M' ? 2 : 1),
+    // https://cqww-vhf.com/rules/2026_cq_ww_vhf_rules.pdf: one point on 50 MHz, two on 144 MHz; a rover "becomes a new
+    // QSO to the stations working him or her when that rover changes grid locator" (2012 wording), so either end's
+    // grid is in the dupe key.
+    dupe: 'band', dupeExtra: (sent, rcvd) => [grid4(sent.grid), grid4(rcvd.grid)], points: (q) => (q.band === '2M' ? 2 : 1),
     mults: (q) => { const g = up(q.rcvd.grid).slice(0, 4); return /^[A-R]{2}\d{2}$/.test(g) ? [`${q.band}:${g}`] : []; }, multName: 'Grids per band',
   },
   {
     id: 'QSO-PARTY', name: 'State QSO party (outside the state)', cabrillo: 'QSO-PARTY', match: /QSO Party/i, bands: [...HF_ALL, '30M', '17M', '12M'], fams: ['CW', 'PH', 'DG'],
     sent: [RST, f('loc', 'State', 'loc')], rcvd: [RST, f('county', 'County', 'county')],
-    dupe: 'band-mode', points: byFam(2, 1), mults: (q) => (q.rcvd.county ? [up(q.rcvd.county)] : []), multName: 'Counties',
-    note: 'Set the Cabrillo contest name to the sponsor\'s (for example a state abbreviation plus QSO-PARTY).',
+    // a mobile in the party state that moves to a new county is a new QSO
+    dupe: 'band-mode', dupeExtra: (_sent, rcvd) => [up(rcvd.county)], points: byFam(2, 1), mults: (q) => (q.rcvd.county ? [up(q.rcvd.county)] : []), multName: 'Counties',
+    note: 'Set the Cabrillo contest name to the sponsor\'s (a state abbreviation plus QSO-PARTY, like OH-QSO-PARTY; the main log then writes CNTY as "OH,County").',
   },
   {
     id: 'IARU-HF', name: 'IARU HF Championship', cabrillo: 'IARU-HF', match: /^IARU HF/i, bands: HF, fams: ['CW', 'PH'],
     sent: [RST, f('zone', 'ITU zone', 'ituzone')], rcvd: [RST, f('zone', 'ITU zone / HQ', 'ituzone')],
     dupe: 'band-mode',
-    points: (q, me) => { const z = Number(q.rcvd.zone || q.them.ituz); return z && z === me.ituz ? 1 : sameCont(q, me) ? 3 : 5; },
+    // https://contests.arrl.org/ContestRules/IARU-HF-Rules.pdf 5.1: own ITU zone 1 point; "Contacts with an IARU HQ or
+    // IARU official station count one (1) point"; same zone other continent 1; same continent other zone 3; else 5.
+    // HQ stations send their society (ARRL, DARC), officials AC, R1, R2, R3: anything not a number.
+    points: (q, me) => {
+      const raw = up(q.rcvd.zone);
+      if (raw && !/^\d+$/.test(raw)) return 1;
+      const z = Number(raw || q.them.ituz);
+      return z && z === me.ituz ? 1 : sameCont(q, me) ? 3 : 5;
+    },
     mults: (q) => { const z = up(q.rcvd.zone) || (q.them.ituz ? String(q.them.ituz) : ''); return z ? [`${q.band}:${/^\d+$/.test(z) ? Number(z) : z}`] : []; },
     multName: 'ITU zones and HQ stations per band',
   },
@@ -175,8 +247,9 @@ export const contestDef = (id: string) => CONTESTS.find((c) => c.id === id);
 export const defForTitle = (title: string) => CONTESTS.find((c) => c.match.test(title));
 
 /** Cabrillo CONTEST name for a session: SS, CQ WW, WPX and NAQP carry the mode in the name. */
-export function cabrilloName(d: ContestDef, fam: Fam | 'MIXED', custom?: string): string {
+export function cabrilloName(d: ContestDef, fam: Fam | 'MIXED', custom?: string, when: Date = new Date()): string {
   if (custom) return custom;
+  if (d.id === 'ARRL-VHF') { const m = when.getUTCMonth(); return `ARRL-VHF-${m <= 2 ? 'JAN' : m <= 7 ? 'JUN' : 'SEP'}`; }
   const m = fam === 'PH' ? 'SSB' : fam === 'DG' ? 'RTTY' : 'CW';
   if (d.id === 'ARRL-SS') return `ARRL-SS-${fam === 'PH' ? 'SSB' : 'CW'}`;
   if (d.id === 'ARRL-DX') return `ARRL-DX-${fam === 'PH' ? 'SSB' : 'CW'}`;

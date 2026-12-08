@@ -31,7 +31,8 @@ export interface Station {
   antenna?: string;
   /** Upload this station's QSOs to LoTW. Off for archive locations. */
   upload: boolean;
-  /** History only: imports and LoTW downloads may fill it, but nothing new can be logged to it. */
+  /** History only: imports and LoTW downloads may fill it, but nothing new can be logged to it. QSOs it still had
+   * queued for LoTW when it was archived, dated up to its `to`, keep their place in the queue and still upload. */
   archive: boolean;
   /** Name of the TQSL station location used to sign this station's QSOs. */
   tqslLocation?: string;
@@ -89,6 +90,7 @@ export function parseStations(text: string): Station[] {
   const defaultCall = doc?.callsign;
   const list = doc?.stations ?? [];
   const seen = new Set<string>();
+  const locations = new Map<string, string>();
   return list.map((s, i) => {
     const get = (k: string) => s[k] as string | number | boolean | undefined;
     const id = String(get('id') ?? '').trim();
@@ -105,27 +107,48 @@ export function parseStations(text: string): Station[] {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) throw new Error(`stations[${i}].${k} must be YYYY-MM-DD`);
       return str;
     };
+    // YAML 1.2 reads yes/no as strings; take them, and true/false written either way.
+    const bool = (k: string): boolean => {
+      const v = get(k);
+      if (v === undefined || v === null || v === '') return false;
+      if (typeof v === 'boolean') return v;
+      const t = String(v).trim().toLowerCase();
+      if (['true', 'yes', 'y', 'on'].includes(t)) return true;
+      if (['false', 'no', 'n', 'off'].includes(t)) return false;
+      throw new Error(`stations[${i}].${k} must be yes/no or true/false, not "${String(v)}"`);
+    };
     const num = (k: string) => (get(k) === undefined ? undefined : Number(get(k)));
+    const opt = (k: string) => { const v = get(k); return v === undefined || v === null || v === '' ? undefined : String(v).trim(); };
     const kind = String(get('kind') ?? 'fixed').trim().toLowerCase();
     if (!['fixed', 'portable', 'mobile'].includes(kind)) throw new Error(`stations[${i}].kind must be fixed, portable or mobile`);
+    const from = date('from');
+    // An undated outing would claim every QSO in its square; a portable profile says when it started.
+    if (kind === 'portable' && !from) throw new Error(`stations[${i}] is portable and needs from (its first day, YYYY-MM-DD)`);
+    const archive = bool('archive');
+    const tqslLocation = opt('tqsl_location');
+    if (tqslLocation) {
+      const other = locations.get(tqslLocation);
+      if (other) throw new Error(`stations[${i}].tqsl_location "${tqslLocation}" is already used by ${other}; each profile needs its own TQSL location name`);
+      locations.set(tqslLocation, id);
+    }
     return {
       id,
       kind: kind as StationKind,
       name: String(get('name') ?? id),
       callsign,
       grid: grid.slice(0, 4).toUpperCase() + grid.slice(4).toLowerCase(),
-      from: date('from'),
+      from,
       to: date('to'),
       dxcc: Number(get('dxcc') ?? 291),
-      state: get('state') as string | undefined,
-      county: get('county') as string | undefined,
+      state: opt('state')?.toUpperCase(),
+      county: opt('county'),
       cqZone: num('cq_zone'),
       ituZone: num('itu_zone'),
-      rig: get('rig') as string | undefined,
-      antenna: get('antenna') as string | undefined,
-      upload: get('upload') === true && get('archive') !== true,
-      archive: get('archive') === true,
-      tqslLocation: (get('tqsl_location') as string | undefined) ?? undefined,
+      rig: opt('rig'),
+      antenna: opt('antenna'),
+      upload: bool('upload') && !archive,
+      archive,
+      tqslLocation,
     };
   });
 }

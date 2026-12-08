@@ -51,9 +51,8 @@ export function feeds(cfg: Config, log: Log, now = clock().getTime()): FeedHealt
   add({ id: 'pota', label: 'POTA spots', enabled: sp.pota.enabled, okAt: sp.pota.okAt ?? null, error: sp.pota.lastError, maxAgeH: 1, alert: true });
 
   const sats = satsStatus(log);
-  const satErr = sats.error;
-  add({ id: 'tle', label: 'Satellite elements (CelesTrak)', enabled: true, okAt: sats.tleUpdated, error: satErr, maxAgeH: 48, alert: true });
-  add({ id: 'satnogs', label: 'Satellite transmitters (SatNOGS)', enabled: env.SATS_TX_URL !== 'off', okAt: sats.txUpdated, error: satErr, maxAgeH: 96, alert: true });
+  add({ id: 'tle', label: 'Satellite elements (CelesTrak)', enabled: true, okAt: sats.tleUpdated, error: sats.tleError, maxAgeH: 48, alert: true });
+  add({ id: 'satnogs', label: 'Satellite transmitters (SatNOGS)', enabled: env.SATS_TX_URL !== 'off', okAt: sats.txUpdated, error: sats.txError, maxAgeH: 96, alert: true });
 
   const cty = ctyInfo(log);
   add({ id: 'cty', label: 'Country file (cty.csv)', enabled: env.W1GIV_CTY_URL?.trim() !== 'off', okAt: cty.checkedAt ?? null, error: null, maxAgeH: 8 * 24, alert: true });

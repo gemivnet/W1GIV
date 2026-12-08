@@ -1,9 +1,13 @@
 // Scanner: steps a computer-controlled rig through memory groups or a frequency range over rigctld, stops on a
 // signal (hamlib STRENGTH at or above the threshold), stays while it lasts plus a hang time, logs each hit, then
 // moves on. Runs on the server, so a scan keeps going with no browser open. One scan at a time.
+//
+// Safety: the scan holds the rig's lease (no Doppler, memory job or manual set in between) on a connection of its
+// own, reads PTT every step and never retunes while the rig transmits (or when PTT cannot be read), sends the mode
+// with every retune (the operator may have changed it on the radio), and puts the frequency and mode back at the end.
 import type { Log } from '../db.js';
 import { clock } from '../extras.js';
-import { activeRigId, target, watcher } from './rigs/index.js';
+import { acquireRig, activeRigId, jobLink, readPtt, restoreVfo, RigBusy, snapshotVfo, target, type VfoSnapshot } from './rigs/index.js';
 import { first, parseAddress, RigctldError, type RigctldClient } from './rigs/rigctld.js';
 import { Reply, type Ctx, type Feature } from './types.js';
 
@@ -17,7 +21,13 @@ export interface ScanState {
   status: 'scanning' | 'holding' | 'paused' | 'stopped' | 'error'; error?: string;
   index: number; current: Channel | null; level: number | null; since: string | null; peak: number | null;
   lockouts: number[]; levels: Record<number, Level>; steps: number; hits: number; startedAt: string;
+  /** true while the rig is transmitting (or PTT cannot be read): the scan holds and does not retune */
+  tx?: boolean; note?: string;
+  /** how putting the rig back went when the scan ended */
+  restore?: { ok: boolean; warnings: string[] };
 }
+
+export const MIN_DWELL_MS = 150;
 
 /** hamlib mode for a memory's mode; null for digital voice modes an analog scan cannot hear. */
 export function hamlibMode(m: string): string | null {
@@ -68,10 +78,9 @@ export class Scanner {
   private skipFlag = false;
   private lastAbove = 0;
   private sinceMs = 0;
-  private lastMode = '';
   done: Promise<void> = Promise.resolve();
 
-  constructor(private log: Log, private link: () => Promise<ScanLink>, init: Omit<ScanState, 'status' | 'index' | 'current' | 'level' | 'since' | 'peak' | 'lockouts' | 'levels' | 'steps' | 'hits' | 'startedAt' | 'id'>) {
+  constructor(private log: Log, private link: () => Promise<ScanLink>, private release: () => void, init: Omit<ScanState, 'status' | 'index' | 'current' | 'level' | 'since' | 'peak' | 'lockouts' | 'levels' | 'steps' | 'hits' | 'startedAt' | 'id'>) {
     this.state = { ...init, id: Date.now(), status: 'scanning', index: -1, current: null, level: null, since: null, peak: null, lockouts: [], levels: {}, steps: 0, hits: 0, startedAt: clock().toISOString() };
   }
 
@@ -116,12 +125,27 @@ export class Scanner {
 
   private async run(): Promise<void> {
     const s = this.state;
+    let c: ScanLink | null = null;
+    let before: VfoSnapshot | null = null;
+    let end: 'stopped' | 'error' = 'stopped', error: string | undefined;
     try {
+      c = await this.link();
+      before = await snapshotVfo(c); // frequency and mode, put back when the scan ends
       while (!this.stopFlag) {
         if (s.status === 'paused') { await sleep(250); continue; }
-        const c = await this.link();
+        // Never retune under a transmission: hold (and keep the hang going) while PTT is not '0' or unreadable
+        const ptt = await readPtt(c);
+        if (ptt !== '0') {
+          s.tx = true;
+          s.note = ptt === null ? 'PTT cannot be read, so the scan holds here (it never retunes without knowing the rig is receiving).' : 'Transmitting: the scan holds until PTT is released.';
+          if (s.status === 'holding') this.lastAbove = Date.now();
+          await sleep(300);
+          continue;
+        }
+        if (s.tx) { s.tx = false; s.note = undefined; }
         if (s.status === 'holding') {
           await sleep(300);
+          if ((await readPtt(c)) !== '0') { this.lastAbove = Date.now(); continue; } // keyed up meanwhile: hold, extend the hang
           const v = await this.strength(c);
           s.level = v; s.levels[s.current!.freq] = { db: v, at: clock().toISOString() };
           if (v >= s.threshold) { this.lastAbove = Date.now(); s.peak = Math.max(s.peak ?? v, v); }
@@ -129,11 +153,13 @@ export class Scanner {
           continue;
         }
         const ch = this.nextChannel();
-        if (!ch) { s.status = 'error'; s.error = 'every channel is locked out'; return; }
+        if (!ch) { end = 'error'; error = 'every channel is locked out'; break; }
         s.current = ch;
         await c.command(`F ${ch.freq}`);
-        if (ch.mode !== this.lastMode) { await c.command(`M ${ch.mode} 0`); this.lastMode = ch.mode; }
+        await c.command(`M ${ch.mode} 0`); // every time: the mode may have been changed on the radio
         await sleep(s.dwellMs);
+        // Keyed up during the dwell: a reading under TX means nothing, so come back to this channel afterwards
+        if ((await readPtt(c)) !== '0') { s.index = (s.index - 1 + s.channels.length) % s.channels.length; continue; }
         const v = await this.strength(c);
         s.steps++;
         s.level = v; s.levels[ch.freq] = { db: v, at: clock().toISOString() };
@@ -142,12 +168,15 @@ export class Scanner {
         }
         this.skipFlag = false;
       }
-      this.endHit();
-      s.status = 'stopped';
     } catch (e) {
+      end = 'error';
+      error = (e as Error).message;
+    } finally {
       this.endHit();
-      s.status = 'error';
-      s.error = (e as Error).message;
+      if (c && before) s.restore = await restoreVfo(c, before);
+      this.release();
+      if (error !== undefined) s.error = error;
+      s.status = end;
     }
   }
 }
@@ -177,9 +206,11 @@ export function startScan(log: Log, b: Record<string, unknown>, link?: () => Pro
   const clamp = (v: unknown, lo: number, hi: number, d: number) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
   const prev = scans.get(log);
   if (prev && ['scanning', 'holding', 'paused'].includes(prev.state.status)) throw new Bad('a scan is already running; stop it first');
-  const sc = new Scanner(log, link ?? (() => watcher(log, rig).link()), {
+  const release = acquireRig(log, rig, 'the scanner');
+  const own = link ? null : jobLink(log, rig);
+  const sc = new Scanner(log, link ?? own!.link, () => { own?.close(); release(); }, {
     rig, source, label, channels,
-    threshold: clamp(b.threshold, -60, 60, -30), dwellMs: clamp(b.dwellMs, 50, 5000, 250), hangMs: clamp(b.hangS, 0, 30, 2) * 1000,
+    threshold: clamp(b.threshold, -60, 60, -30), dwellMs: clamp(b.dwellMs, MIN_DWELL_MS, 5000, 250), hangMs: clamp(b.hangS, 0, 30, 2) * 1000,
   });
   scans.set(log, sc);
   sc.start();
@@ -195,7 +226,7 @@ export function hits(log: Log, limit = 100) {
 
 const obj = async (c: Ctx) => { const b = await c.body(); return (b && typeof b === 'object' ? b : {}) as Record<string, unknown>; };
 const wrap = (fn: (c: Ctx) => unknown) => async (c: Ctx) => {
-  try { return await fn(c); } catch (e) { if (e instanceof Bad) return new Reply(422, { error: e.message }); throw e; }
+  try { return await fn(c); } catch (e) { if (e instanceof Bad || e instanceof RigBusy) return new Reply(422, { error: e.message }); throw e; }
 };
 const act = (fn: (s: Scanner, b: Record<string, unknown>) => unknown) => wrap(async (c) => {
   const s = scans.get(c.log);

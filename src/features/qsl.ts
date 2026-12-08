@@ -7,6 +7,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Log, QsoRow } from '../db.js';
 import { clock } from '../extras.js';
+import { utcTime } from './contest.js';
 import { resolveCall } from './dxcc.js';
 import { lookupCall } from './lookup.js';
 import { Reply, type Ctx, type Feature } from './types.js';
@@ -34,7 +35,7 @@ const DEFAULT_POSTAGE = { us: 78, intl: 170 };
 
 const toDate = (v: unknown, fallback: Date): string => {
   if (v === undefined || v === null || v === '') return fallback.toISOString();
-  const d = new Date(String(v));
+  const d = utcTime(v); // a time with no zone is UTC, like the log
   if (Number.isNaN(d.getTime())) throw new Bad('not a date');
   return d.toISOString();
 };

@@ -94,6 +94,10 @@ test('spots: calls, regions, modes', () => {
   assert.equal(guessMode(14074.5), 'FT8');
   assert.equal(guessMode(7010), 'CW');
   assert.equal(guessMode(14250), 'SSB');
+  assert.equal(guessMode(50260), 'MSK144');
+  assert.equal(guessMode(50323), 'FT8');
+  assert.equal(guessMode(52525), 'FM');
+  assert.equal(guessMode(50150), 'SSB');
   assert.equal(guessMode(14095), '');
   assert.equal(guessMode(14250, 'RTTY contest'), 'RTTY');
 });

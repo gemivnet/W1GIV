@@ -14,7 +14,7 @@ import { parseChirp, writeChirp, csvSplit } from '../src/features/rigs/chirp.ts'
 import { abStats, parseS1p, sideOf, fetchWsprSpots } from '../src/features/rigs/lab.ts';
 import {
   saveRig, saveAntenna, listRigs, activate, importInventory, importChirp, exportChirp, saveMemory, assignSlot, listMemories,
-  addSweep, abResult, stopWatchers, watcher, setRig,
+  addSweep, abResult, stopWatchers, watcher, setRig, sendMorse, rigAddressError,
 } from '../src/features/rigs/index.ts';
 import type { Ctx } from '../src/features/types.ts';
 import { Reply } from '../src/features/types.ts';
@@ -30,10 +30,11 @@ function freshLog(): Log {
 
 // ---------- a fake rigctld ----------
 
-interface Fake { server: Server; port: number; freq: number; mode: string; levels: Record<string, string>; seen: string[]; silent: boolean }
+interface Fake { server: Server; port: number; freq: number; mode: string; levels: Record<string, string>; errors: Record<string, number>; seen: string[]; silent: boolean; morseDelayMs: number; sockets: Socket[] }
 async function fakeRigctld(): Promise<Fake> {
-  const f: Fake = { server: createServer(), port: 0, freq: 14_074_000, mode: 'USB', levels: { STRENGTH: '-12', RFPOWER: '0.500000' }, seen: [], silent: false };
+  const f: Fake = { server: createServer(), port: 0, freq: 14_074_000, mode: 'USB', levels: { STRENGTH: '-12', RFPOWER: '0.500000' }, errors: {}, seen: [], silent: false, morseDelayMs: 0, sockets: [] };
   f.server.on('connection', (s: Socket) => {
+    f.sockets.push(s);
     let buf = '';
     s.setEncoding('utf8');
     s.on('data', (d: string) => {
@@ -45,7 +46,10 @@ async function fakeRigctld(): Promise<Fake> {
         f.seen.push(line);
         if (f.silent) continue;
         const [cmd, ...args] = line.replace(/^\+/, '').split(' ');
-        if (cmd === 'f') s.write(`get_freq:\nFrequency: ${f.freq}\nRPRT 0\n`);
+        if (cmd === 'l' && f.errors[args[0]!] !== undefined) s.write(`get_level: ${args[0]}\nRPRT ${f.errors[args[0]!]}\n`);
+        else if (cmd === 'b') setTimeout(() => s.write(`send_morse: ${args.join(' ')}\nRPRT 0\n`), f.morseDelayMs);
+        else if (cmd === '\\stop_morse') s.write('stop_morse:\nRPRT 0\n');
+        else if (cmd === 'f') s.write(`get_freq:\nFrequency: ${f.freq}\nRPRT 0\n`);
         else if (cmd === 'm') s.write(`get_mode:\nMode: ${f.mode}\nPassband: 2400\nRPRT 0\n`);
         else if (cmd === 't') s.write('get_ptt:\nPTT: 0\nRPRT 0\n');
         else if (cmd === 'l') s.write(f.levels[args[0]!] !== undefined ? `get_level: ${args[0]}\n${f.levels[args[0]!]}\nRPRT 0\n` : `get_level: ${args[0]}\nRPRT -11\n`);
@@ -99,6 +103,31 @@ test('rigctld client reads state, remembers what the rig cannot do, and sets fre
   assert.equal(f.freq, 7_030_000);
   assert.equal(f.mode, 'CW');
   c.close();
+});
+
+test('rigctld: only "not available" (-11) and "not implemented" (-4) are remembered, and a reconnect asks again', async () => {
+  const f = await fakeRigctld(); fakes.push(f);
+  const c = new RigctldClient('127.0.0.1', f.port, 1000);
+  const skip = new Set<string>();
+  f.errors = { STRENGTH: -9, RFPOWER: -5 }; // a busy rig and a CI-V timeout: one-off errors
+  const s = await readState(c, skip, 100);
+  assert.equal(s.strength, undefined);
+  assert.deepEqual([...skip], ['swr'], 'only the -11 read is skipped');
+  f.errors = {};
+  assert.equal((await readState(c, skip, 100)).strength, -12, 'a one-off error is asked again next time');
+  c.close();
+
+  const w = new RigWatcher(1, () => ({ id: 1, address: `127.0.0.1:${f.port}`, maxPower: 100, control: 'rigctld' }), { pollMs: 1000, timeoutMs: 500, idleMs: 0, retryMs: 0 });
+  await w.poll();
+  assert.equal(w.state.swr, undefined, 'SWR is not available on this connection');
+  f.levels.SWR = '1.300000';
+  await w.poll();
+  assert.equal(w.state.swr, undefined, 'still skipped on the same connection');
+  for (const sock of f.sockets) sock.destroy(); // the Pi restarts rigctld (maybe with another radio behind it)
+  await new Promise((r) => setTimeout(r, 50));
+  await w.poll();
+  assert.equal(w.state.swr, 1.3, 'a reconnect clears the skip list');
+  w.stop();
 });
 
 test('rigctld: refused connection and silence are errors, not crashes', async () => {
@@ -238,7 +267,7 @@ test('CHIRP CSV parse and write', () => {
   assert.deepEqual(csvSplit('a,"b, c","d ""e"""'), ['a', 'b, c', 'd "e"']);
   const got = parseChirp(CHIRP);
   assert.equal(got.length, 4);
-  assert.deepEqual(got[0], { name: 'CALLING', freq: 146_520_000, mode: 'FM', offset: 0, toneMode: '', tone: null, group: 'Simplex', notes: 'simplex, national' });
+  assert.deepEqual(got[0], { name: 'CALLING', freq: 146_520_000, mode: 'FM', offset: 0, toneMode: '', tone: null, group: 'Simplex', notes: 'simplex, national', location: 0 });
   assert.equal(got[1]!.offset, 600_000);
   assert.equal(got[1]!.tone, 107.2);
   assert.equal(got[1]!.mode, 'FM');
@@ -250,13 +279,53 @@ test('CHIRP CSV parse and write', () => {
   assert.deepEqual(parseChirp('not,a,chirp\n1,2,3'), []);
 });
 
+const CHIRP_RISKY = `Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq,cToneFreq,DtcsCode,DtcsPolarity,RxDtcsCode,CrossMode,Mode,TStep,Skip,Power,Comment,URCALL,RPT1CALL,RPT2CALL,DVCODE
+5,WX,162.550000,off,0.000000,,88.5,88.5,023,NN,023,Tone->Tone,FM,5.00,,,weather,,,,
+6,DTCSRPT,442.100000,+,5.000000,DTCS,88.5,88.5,047,NR,047,Tone->Tone,FM,5.00,,,,,,,
+7,CROSS,146.700000,-,0.600000,Cross,88.5,88.5,023,NN,023,Tone->DTCS,FM,5.00,,,,,,,
+8,BADSPLIT,146.000000,split,151.000000,,88.5,88.5,023,NN,023,Tone->Tone,FM,5.00,,,,,,,
+`;
+
+test('CHIRP: Duplex off is kept as receive only, DTCS and Cross go into the notes, an out-of-band split is refused', () => {
+  const rejected: string[] = [];
+  const got = parseChirp(CHIRP_RISKY, rejected);
+  assert.deepEqual(got.map((g) => g.name), ['WX', 'DTCSRPT', 'CROSS']);
+  assert.equal(rejected.length, 1);
+  assert.match(rejected[0]!, /BADSPLIT.*151\.0000 MHz is outside the amateur bands/);
+  assert.equal(got[0]!.notes, 'RX only (CHIRP Duplex off); weather');
+  assert.equal(got[0]!.location, 5);
+  assert.equal(got[1]!.notes, 'CHIRP tone mode DTCS 047 NR');
+  assert.equal(got[1]!.toneMode, '');
+  assert.equal(got[2]!.notes, 'CHIRP tone mode Cross Tone->DTCS');
+  // written back out, Duplex off survives and nothing is doubled
+  const back = parseChirp(writeChirp(got.map((g) => ({ ...g, location: g.location ?? 0 }))));
+  assert.match(writeChirp([{ ...got[0]!, location: 5 }]).split('\r\n')[1]!, /^5,WX,162\.550000,off,/);
+  assert.deepEqual(back.map((b) => b.notes), got.map((g) => g.notes));
+  const log = freshLog();
+  const r = importChirp(log, CHIRP_RISKY);
+  assert.equal(r.added, 3);
+  assert.equal(r.rejected.length, 1);
+});
+
+test('channel numbers start at 1 and stay inside the radio', () => {
+  const log = freshLog();
+  const radio = saveRig(log, { name: 'Handheld', control: 'manual', channels: 3 });
+  const m = saveMemory(log, { name: 'Test simplex', freq: 446.0, mode: 'FM' });
+  assert.throws(() => assignSlot(log, m.id, radio.id, 0), /channels start at 1/);
+  assert.throws(() => assignSlot(log, m.id, radio.id, -2), /channels start at 1/);
+  assert.throws(() => assignSlot(log, m.id, radio.id, 4), /outside the radio's 3 channels/);
+  assert.deepEqual(assignSlot(log, m.id, radio.id, 3), { rig: radio.id, channel: 3 });
+});
+
 test('memories: CRUD, radio channel plans, CHIRP import dedupes, export per radio', () => {
   const log = freshLog();
   const radio = saveRig(log, { name: 'Handheld', control: 'manual', channels: 5 });
-  assert.deepEqual(importChirp(log, CHIRP, { rig: radio.id }), { rows: 4, added: 4, skipped: 0 });
+  // the CSV Location is kept as the channel; Location 0 is not a channel, so CALLING takes the next free one
+  assert.deepEqual(importChirp(log, CHIRP, { rig: radio.id }), { rows: 4, added: 4, skipped: 0, rejected: [], moved: [{ name: 'CALLING', location: 0, channel: 4 }] });
   assert.equal(importChirp(log, CHIRP).added, 0, 'the same file twice adds nothing');
   assert.equal(listMemories(log).length, 4);
-  assert.deepEqual(listMemories(log).find((m) => m.name === 'RPT1')!.radios, [{ rig: radio.id, channel: 2 }]);
+  assert.deepEqual(listMemories(log).find((m) => m.name === 'RPT1')!.radios, [{ rig: radio.id, channel: 1 }]);
+  assert.deepEqual(listMemories(log).find((m) => m.name === 'SPLIT')!.radios, [{ rig: radio.id, channel: 3 }]);
   const m = saveMemory(log, { name: 'Test simplex', freq: 446.0, mode: 'fm', group: 'Simplex' });
   assert.equal(m.freq, 446_000_000);
   assert.equal(m.mode, 'FM');
@@ -265,14 +334,14 @@ test('memories: CRUD, radio channel plans, CHIRP import dedupes, export per radi
   const m2 = saveMemory(log, { name: 'Second', freq: 145_550_000 });
   assert.throws(() => assignSlot(log, m2.id, radio.id), /outside the radio's 5 channels/);
   log.db.prepare('DELETE FROM rigs_memories WHERE name = ?').run('SPLIT');
-  assert.deepEqual(assignSlot(log, m2.id, radio.id), { rig: radio.id, channel: 4 });
+  assert.deepEqual(assignSlot(log, m2.id, radio.id), { rig: radio.id, channel: 3 });
   const edited = saveMemory(log, { offset: 0.6, tone: 100 }, m.id);
   assert.equal(edited.offset, 600_000);
   assert.equal(edited.toneMode, 'Tone');
   assert.equal(edited.name, 'Test simplex');
   const csv = exportChirp(log, { rig: radio.id });
-  assert.deepEqual(parseChirp(csv).map((x) => x.name), ['CALLING', 'RPT1', 'RPT2', 'Second', 'Test simplex']);
-  assert.match(csv.split('\r\n')[1]!, /^1,CALLING,/);
+  assert.deepEqual(parseChirp(csv).map((x) => x.name), ['RPT1', 'RPT2', 'Second', 'CALLING', 'Test simplex']);
+  assert.match(csv.split('\r\n')[1]!, /^1,RPT1,/);
   assert.equal(parseChirp(exportChirp(log)).length, 5);
 });
 
@@ -357,6 +426,67 @@ test('wspr.live fetch: query shape, parse, cached result in the test row', async
   const r2 = await abResult(log, 2, failing);
   assert.match(r2.error!, /HTTP 500/);
   assert.equal(r2.result, null);
+});
+
+// ---------- safety of set, morse and addresses ----------
+
+test('set: frequency 100 kHz to 10 GHz, passband 0 to 20000 Hz', async () => {
+  const log = freshLog();
+  const f = await fakeRigctld(); fakes.push(f);
+  const r = saveRig(log, { name: 'Example HF-100', control: 'rigctld', rigctld: `127.0.0.1:${f.port}` });
+  await assert.rejects(setRig(log, r.id, { freq: 99_999 }), /outside 100 kHz to 10 GHz/, '99999 Hz is not taken as MHz either');
+  await assert.rejects(setRig(log, r.id, { freq: 10_000_000_001 }), /outside 100 kHz to 10 GHz/);
+  await assert.rejects(setRig(log, r.id, { mode: 'USB', passband: 20_001 }), /passband must be 0 to 20000/);
+  await assert.rejects(setRig(log, r.id, { mode: 'USB', passband: -1 }), /passband must be 0 to 20000/);
+  await assert.rejects(setRig(log, r.id, { mode: 'USB', passband: 2.5 }), /passband/);
+  assert.equal(f.seen.filter((c) => /^\+[FM] /.test(c)).length, 0, 'nothing reached the rig');
+  await setRig(log, r.id, { freq: 100_000, mode: 'AM', passband: 6000 });
+  assert.equal(f.freq, 100_000);
+  assert.ok(f.seen.includes('+M AM 6000'));
+  assert.equal((await call(log, 'POST', `/api/rigs/${r.id}/set`, { freq: 50 })).status, 200, '50 is MHz');
+  assert.equal((await call(log, 'POST', `/api/rigs/${r.id}/set`, { freq: 20e9 })).status, 400);
+  watcher(log, r.id).stop();
+});
+
+test('morse: only in CW inside an amateur band, one send at a time per rig, stop always works', async () => {
+  const log = freshLog();
+  const f = await fakeRigctld(); fakes.push(f);
+  const r = saveRig(log, { name: 'Example HF-100', control: 'rigctld', rigctld: `127.0.0.1:${f.port}` });
+  f.freq = 14_030_000; f.mode = 'USB';
+  await assert.rejects(sendMorse(log, r.id, { text: 'N0CALL' }), /in USB, not CW/);
+  f.mode = 'CW'; f.freq = 13_900_000;
+  await assert.rejects(sendMorse(log, r.id, { text: 'N0CALL' }), /13\.9000 MHz, outside the amateur bands/);
+  f.freq = 14_030_000;
+  assert.deepEqual(await sendMorse(log, r.id, { text: 'cq n0call' }), { sent: 'CQ N0CALL' });
+  f.mode = 'CWR';
+  f.morseDelayMs = 200;
+  const first = sendMorse(log, r.id, { text: 'TEST' });
+  await new Promise((ok) => setTimeout(ok, 20));
+  await assert.rejects(sendMorse(log, r.id, { text: 'AGAIN' }), /busy: another morse send/);
+  assert.deepEqual(await sendMorse(log, r.id, { stop: true }), { stopped: true });
+  assert.deepEqual(await first, { sent: 'TEST' });
+  assert.equal(f.seen.filter((c) => c.startsWith('+b ')).length, 2);
+  f.mode = 'FM';
+  assert.equal((await call(log, 'POST', `/api/rigs/${r.id}/morse`, { text: 'TEST' })).status, 400);
+  watcher(log, r.id).stop();
+});
+
+test('rigctld addresses saved through the API must be on the shack LAN', async () => {
+  const bad = ['127.0.0.1:4532', '127.8.9.1:4532', 'localhost:4532', '[::1]:4532', '0.0.0.0:4532', '172.17.0.1:4532', '172.31.255.1:4532',
+    '169.254.1.1:4532', '192.168.1.20:0', '192.168.1.20:70000', '192.168.1.20', 'pi.example.com:4532', '8.8.8.8:4532', 'rigctld:4532', '[fe80::1]:4532', '172.32.0.1:4532'];
+  for (const a of bad) assert.ok(rigAddressError(a), `${a} should be refused`);
+  const good = ['192.168.1.20:4532', '10.0.0.5:4533', 'shackpi.lan:4532', 'shack-pi.local:4532', '[fd00::7]:4534'];
+  for (const a of good) assert.equal(rigAddressError(a), null, `${a} should be fine`);
+  const log = freshLog();
+  const post = await call(log, 'POST', '/api/rigs', { name: 'Example HF-100', control: 'rigctld', rigctld: '127.0.0.1:4532' });
+  assert.equal(post.status, 400);
+  assert.match((post.body as { error: string }).error, /loopback/);
+  const ok = await call(log, 'POST', '/api/rigs', { name: 'Example HF-100', control: 'rigctld', rigctld: 'shackpi.lan:4532' });
+  assert.equal(ok.status, 200);
+  const id = (ok.body as { id: number }).id;
+  assert.equal((await call(log, 'PUT', `/api/rigs/${id}`, { rigctld: '172.18.0.2:4532' })).status, 400);
+  assert.equal((await call(log, 'PUT', `/api/rigs/${id}`, { notes: 'renamed' })).status, 200, 'other edits do not re-check the address');
+  assert.equal((await call(log, 'POST', '/api/rigs/import', [{ name: 'Second', rigctld: 'localhost:4532' }])).status, 400);
 });
 
 // ---------- route helper ----------

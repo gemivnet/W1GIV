@@ -6,8 +6,10 @@ import { useLoad } from '../api';
 import { doppler, rangeRateAt, satsApi, trackApi, tracking, type LinkInfo, type SatInfo, type SatPass, type TrackState } from '../api/sats';
 import { Failed, Loading } from '../components/ui';
 import { remindersApi, useNotifyPermission } from '../api/reminders';
+import { rigsApi, rigControlWhy } from '../api/rigs';
 
 const HOURS = 12;
+const LOCKED = 'Manual tuning and the scanner are locked until the pass ends or you stop tracking.';
 const MIN_EL = [0, 15, 30] as const;
 const MODES = ['FM + linear', 'FM only', 'Linear only', 'All modes'] as const;
 type ModeF = (typeof MODES)[number];
@@ -35,7 +37,11 @@ function tuned(hz: number) {
   const h = Math.round(hz / 100);
   return `${Math.floor(h / 10000)}.${String(Math.floor(h / 10) % 1000).padStart(3, '0')}.${h % 10}`;
 }
-const signed = (n: number, digits = 1) => `${n >= 0 ? '+' : '−'}${Math.abs(n).toFixed(digits)}`;
+/** +1.2 / −0.4, rounded first so a tiny negative never shows as "−0" (it shows as "0"). */
+function signed(n: number, digits = 1) {
+  const r = Number(n.toFixed(digits));
+  return `${r > 0 ? '+' : r < 0 ? '−' : ''}${Math.abs(r).toFixed(digits)}`;
+}
 
 /** Sky position (az, el) to plot coordinates: zenith in the middle, horizon on the outer ring, north up. */
 function xy(az: number, el: number) {
@@ -126,6 +132,7 @@ function TrackPanel({ t, reload }: { t: TrackState; reload: () => void }) {
         </div>
       )}
       <div style={{ flex: 1 }} />
+      {t.tx && tracking(t) && <span className="chip warn">Holding while you transmit</span>}
       {(t.note || t.error) && <span style={{ fontSize: 12, color: t.error ? '#9A3D00' : 'var(--ink2)', maxWidth: 360 }}>{t.error ?? t.note}</span>}
       {tracking(t) && <button className="btn" type="button" onClick={() => void trackApi.stop().then(reload)}>Stop</button>}
     </section>
@@ -145,6 +152,8 @@ export default function Satellites() {
   useEffect(() => { void loadTrack(); const t = setInterval(loadTrack, tracking(track) ? 1000 : 10_000); return () => clearInterval(t); }, [tracking(track)]);
   const rem = useLoad(() => remindersApi.settings(), []);
   const [perm, askPerm] = useNotifyPermission();
+  const rigsQ = useLoad(() => rigsApi.list(), []);
+  const noCtl = rigsQ.data ? rigControlWhy(rigsQ.data.find((x) => x.active)) : '';
 
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
   // Refetch every 5 minutes so the window keeps moving and fresh elements are picked up.
@@ -206,15 +215,15 @@ export default function Satellites() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><span style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.01em' }}>{sel.sat}</span>{si?.primary && <span className="chip" style={{ whiteSpace: 'normal', height: 'auto', minHeight: 22, padding: '3px 8px' }}>{si.primary.description}</span>}</div>
                 <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
                   <div><div className="lbl">{inPass ? 'LOS IN' : 'AOS IN'}</div><div className="m" style={{ fontSize: 30, fontWeight: 600 }}>{countdown(secsTo)}</div></div>
-                  <div><div className="lbl">RISES</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{sel.aosAz}° {dir(sel.aosAz)}</div></div>
+                  <div><div className="lbl">{inPass ? 'ROSE AT' : 'RISES'}</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{inPass ? `${hhmm(sel.aos)} · ` : ''}{sel.aosAz}° {dir(sel.aosAz)}</div></div>
                   <div><div className="lbl">PEAK</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{Math.round(sel.maxEl)}° · {hhmm(sel.tca)}</div></div>
                   <div><div className="lbl">LENGTH</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{Math.round(sel.durationS / 60)} min</div></div>
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   {tracking(track) && track!.norad === sel.norad
                     ? <button className="btn" onClick={() => trackApi.stop().then(loadTrack, (e: Error) => setNote(e.message))}>Stop Doppler tracking</button>
-                    : <button className="btn bp" onClick={() => trackApi.arm(sel.norad, sel.aos).then((t) => { setTrack(t); setNote(`Doppler tracking armed for ${sel.sat}: the rig follows it from AOS at ${hhmm(sel.aos)} UTC to LOS.`); }, (e: Error) => setNote(`Not armed: ${e.message}`))}>Arm Doppler tracking</button>}
-                  {(() => {
+                    : <button className="btn bp" disabled={!!noCtl} title={noCtl || undefined} onClick={() => trackApi.arm(sel.norad, sel.aos).then((t) => { setTrack(t); setNote(inPass ? `Doppler tracking armed for ${sel.sat}: the rig follows it from now to LOS at ${hhmm(sel.los)} UTC. ${LOCKED}` : `Doppler tracking armed for ${sel.sat}: the rig follows it from AOS at ${hhmm(sel.aos)} UTC to LOS. ${LOCKED}`); }, (e: Error) => setNote(e.message.startsWith('busy:') ? e.message : `Not armed: ${e.message}`))}>Arm Doppler tracking</button>}
+                  {!inPass && (() => {
                     const set = rem.data?.sats.find((r) => r.norad === sel.norad && r.aos === new Date(sel.aos).toISOString());
                     const toggle = () => {
                       if (perm === 'default') askPerm();
@@ -224,6 +233,7 @@ export default function Satellites() {
                     };
                     return <button className="btn" aria-pressed={!!set} onClick={toggle}>{set ? 'Reminder set · remove' : 'Remind me 5 min before'}</button>;
                   })()}
+                  {noCtl && !(tracking(track) && track!.norad === sel.norad) && <span style={{ fontSize: 12, color: 'var(--muted)', flexBasis: '100%' }}>{noCtl}</span>}
                 </div>
               </div>
             </section>

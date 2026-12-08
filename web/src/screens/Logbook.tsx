@@ -4,7 +4,7 @@ import { api, useLoad, type Qso } from '../api';
 import { useApp } from '../app';
 import { useRouter } from '../router';
 import { Icon } from '../components/Icon';
-import { Failed, Loading, PageHeader, Seg } from '../components/ui';
+import { Failed, Loading, PageHeader, Seg, useNarrow } from '../components/ui';
 import { band, date, lotw, mode, n, rst, utc } from '../format';
 import { download, toAdif } from '../adif';
 
@@ -30,6 +30,7 @@ export default function Logbook() {
   const [busy, setBusy] = useState('');
   const [note, setNote] = useState('');
   const file = useRef<HTMLInputElement>(null);
+  const narrow = useNarrow();
 
   useEffect(() => { const t = setTimeout(() => setQ(text), 250); return () => clearTimeout(t); }, [text]);
   useEffect(() => { setPage(0); setSel(new Set()); }, [view, station, bandF, modeF, confirmed, archive, q]);
@@ -50,6 +51,9 @@ export default function Logbook() {
   const total = status?.stations.reduce((a, s) => a + s.total, 0);
 
   const rows = list.data?.rows ?? [];
+  // Phone: drop the low-value columns so the LoTW chip stays in view. Power only when this page has any.
+  const wide = !narrow;
+  const showPwr = wide && rows.some((r) => r.fields.TX_PWR);
   const allOn = rows.length > 0 && rows.every((r) => sel.has(r.id));
   const toggle = (id: number) => setSel((s) => { const x = new Set(s); if (x.has(id)) x.delete(id); else x.add(id); return x; });
 
@@ -128,10 +132,11 @@ export default function Logbook() {
           <div className="empty">No contacts match.</div>
         ) : (
           <div style={{ overflowX: 'auto' }}>
-            <table>
+            <style>{'@media (max-width: 820px) { .lb-t th, .lb-t td { padding: 8px 6px; } }'}</style>
+            <table className="lb-t">
               <thead><tr>
                 <th style={{ width: 20 }}><input type="checkbox" aria-label="Select all on this page" checked={allOn} onChange={() => setSel(allOn ? new Set() : new Set(rows.map((r) => r.id)))} /></th>
-                <th>Date</th><th>UTC</th><th>Call</th><th>Band</th><th>Mode</th><th>RST</th><th>Rig</th><th>Antenna</th><th>Power</th><th>Station</th><th>LoTW</th>
+                <th>Date</th>{wide && <th>UTC</th>}<th>Call</th>{wide ? <><th>Band</th><th>Mode</th><th>RST</th><th>Rig</th><th>Antenna</th></> : <th>Band</th>}{showPwr && <th>Power</th>}{wide && <th>Station</th>}<th>LoTW</th>
               </tr></thead>
               <tbody>
                 {rows.map((r: Qso) => {
@@ -142,14 +147,15 @@ export default function Logbook() {
                   return (
                     <tr key={r.id} className="click" style={{ background: sel.has(r.id) ? '#F3F8FE' : old ? '#FAFAFB' : undefined }} onClick={() => go(`/qso/${r.id}`)}>
                       <td onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${r.call}`} checked={sel.has(r.id)} onChange={() => toggle(r.id)} /></td>
-                      <td className="m" style={{ color: dim }}>{date(r.time)}</td>
-                      <td className="m" style={{ color: dim }}>{utc(r.time)}</td>
+                      <td className="m" style={{ color: dim }}>{wide ? date(r.time) : shortDate(r.time)}</td>
+                      {wide && <td className="m" style={{ color: dim }}>{utc(r.time)}</td>}
                       <td className="m" style={{ fontWeight: 600 }}><a href={`/qso/${r.id}`} onClick={(e) => e.preventDefault()} style={{ color: 'var(--ink)', textDecoration: 'none' }}>{r.call}</a></td>
-                      <td>{band(r.band)}</td><td>{mode(r)}</td><td className="m">{rst(r)}</td>
+                      {wide ? <><td>{band(r.band)}</td><td>{mode(r)}</td></> : <td>{band(r.band)} {mode(r)}</td>}
+                      {wide && <><td className="m">{rst(r)}</td>
                       <td style={{ color: dim }}>{r.fields.MY_RIG ?? ''}</td>
-                      <td style={{ color: dim }}>{r.fields.MY_ANTENNA ?? ''}</td>
-                      <td className="m" style={{ color: dim }}>{r.fields.TX_PWR ? `${Math.round(Number(r.fields.TX_PWR))} W` : ''}</td>
-                      <td><span className={old ? 'chip' : 'chip info'}>{st ? `${st.grid}${old ? ' · archive' : ''}` : r.station}</span></td>
+                      <td style={{ color: dim }}>{r.fields.MY_ANTENNA ?? ''}</td></>}
+                      {showPwr && <td className="m" style={{ color: dim }}>{r.fields.TX_PWR ? `${Math.round(Number(r.fields.TX_PWR))} W` : ''}</td>}
+                      {wide && <td><span className={old ? 'chip' : 'chip info'}>{st ? `${st.grid}${old ? ' · archive' : ''}` : r.station}</span></td>}
                       <td><span className={l.cls}>{l.label}</span></td>
                     </tr>
                   );
@@ -170,4 +176,13 @@ export default function Logbook() {
       </section>
     </>
   );
+}
+
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** Phone date: "Dec 8" this year, "Jun 22 '24" before, never an ambiguous 24-06-22. */
+function shortDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  const md = `${MON[d.getUTCMonth()]} ${d.getUTCDate()}`;
+  return d.getUTCFullYear() === new Date().getUTCFullYear() ? md : `${md} '${String(d.getUTCFullYear()).slice(2)}`;
 }

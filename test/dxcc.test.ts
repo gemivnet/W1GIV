@@ -17,6 +17,7 @@ const CSV = [
   'K,United States,291,NA,5,8,37.60,91.87,5.0,AA AB K N W =K1XYZ(4)[7] =N0CALL/9;',
   'KH6,Hawaii,110,OC,31,61,21.12,157.48,10.0,AH6 KH6 NH6 WH6;',
   'VE,Canada,1,NA,5,9,44.35,78.75,5.0,VA VE VE2[4] VE7(3)[2];',
+  'UA,European Russia,54,EU,16,29,53.65,-41.37,-4.0,R U;',
   'VP2E,Anguilla,12,NA,8,11,18.23,63.00,4.0,VP2E;',
   'KG4,Guantanamo Bay,105,NA,8,11,20.00,75.00,5.0,KG4;',
   'G,England,223,EU,14,27,52.77,1.47,0.0,G M;',
@@ -38,6 +39,9 @@ test('cty: prefixes, longest match, entity numbers, east-positive coordinates', 
   assert.equal(r.tz, -5);
   assert.equal(cty.resolve('KH6ZZ')!.dxcc, 110);
   assert.equal(cty.resolve('KG4ZZ')!.dxcc, 105, 'KG4 + two letters is Guantanamo Bay');
+  assert.equal(cty.resolve('K1ABC/R')!.dxcc, 291, 'a /R rover stays where its call is, not European Russia');
+  assert.equal(cty.resolve('K1ABC/T')!.dxcc, 291);
+  assert.equal(cty.resolve('R1ABC')!.dxcc, 54);
   assert.equal(cty.resolve('KG4ZZZ')!.dxcc, 291, 'KG4 + three letters is the USA');
   assert.equal(cty.resolve('VE3ZZZ')!.ituz, 9);
 });

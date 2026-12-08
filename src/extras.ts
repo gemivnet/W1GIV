@@ -92,7 +92,10 @@ export function awards(log: Log, station?: string): AwardProgress {
     const rig = r.rig?.trim() || null;
     rigs.set(rig, (rigs.get(rig) ?? 0) + 1);
   }
-  const entities = [...ent].map(([dxcc, e]) => ({ dxcc, country: titleCase(e.country), confirmed: e.confirmed, bands: [...e.bands] }))
+  // An entity known only by its DXCC number (no COUNTRY field, call not resolved to it) takes its name from cty.
+  const ctyName = new Map<number, string>();
+  for (const e of cty?.entities ?? []) if (!e.wae && !ctyName.has(e.dxcc)) ctyName.set(e.dxcc, e.name);
+  const entities = [...ent].map(([dxcc, e]) => ({ dxcc, country: titleCase(e.country || ctyName.get(Number(dxcc)) || ''), confirmed: e.confirmed, bands: [...e.bands] }))
     .sort((a, b) => a.country.localeCompare(b.country));
   return {
     station: station ?? null,

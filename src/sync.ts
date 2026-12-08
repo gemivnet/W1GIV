@@ -5,7 +5,8 @@ import { Log, type QsoRow } from './db.js';
 import { usCqZone } from './features/dxcc.js';
 import { usItuZone } from './features/profiles.js';
 import { fetchReport, lotwKey, type ReportResult } from './lotw/report.js';
-import { signAndUpload, listCertificates } from './lotw/tqsl.js';
+import { signAndUpload, listCertificates, type CertInfo } from './lotw/tqsl.js';
+import { baseCall, localDay } from './stations.js';
 import type { AdifRecord } from './adif.js';
 
 export interface PullSummary {
@@ -72,21 +73,38 @@ export interface UploadSummary {
 export async function upload(cfg: Config, log: Log, opts: { dryRun?: boolean } = {}): Promise<UploadSummary[]> {
   const out: UploadSummary[] = [];
   const certs = opts.dryRun ? [] : await listCertificates(cfg);
-  for (const st of cfg.stations.filter((s) => s.upload)) {
-    const rows = log.qsos({ station: st.id, lotwStatus: 'new' }).filter((r) => inRange(r.ts, st.from, st.to));
-    if (rows.length === 0) continue;
+  // An archived profile has upload off, but QSOs it still had queued (dated up to its `to`) go out under its old
+  // TQSL location; reassign() leaves only those as 'new'.
+  for (const st of cfg.stations.filter((s) => s.upload || s.archive)) {
+    const queued = log.qsos({ station: st.id, lotwStatus: 'new' });
+    if (queued.length === 0) continue;
+    if (!st.upload && !st.tqslLocation) {
+      log.event('upload', false, `${st.id}: ${queued.length} QSOs queued on an archived profile with no tqsl_location stay queued`);
+      out.push({ station: st.id, count: queued.length, ok: false, sent: false, meaning: 'archive without a TQSL location' });
+      continue;
+    }
+    // Profile dates are local days; a QSO assigned here but dated outside them (an edited profile, an import) stays
+    // queued, and the event says how many, so it is never silently left behind.
+    const rows = queued.filter((r) => inRange(r.ts, st.from, st.to));
+    if (rows.length < queued.length) {
+      log.event('upload', false, `${st.id}: ${queued.length - rows.length} QSOs are assigned here but dated outside ${st.from ?? 'open'} to ${st.to ?? 'open'} and stay queued; fix the profile dates or the QSOs`);
+    }
+    if (rows.length === 0) {
+      out.push({ station: st.id, count: queued.length, ok: false, sent: false, meaning: 'dated outside the profile' });
+      continue;
+    }
     if (opts.dryRun) {
       out.push({ station: st.id, count: rows.length, ok: true, sent: false, meaning: 'dry run' });
       continue;
     }
-    const cert = certs.find((c) => c.call === st.callsign && c.status === 'active');
+    const cert = certificateFor(certs, st.callsign);
     if (!cert) {
-      log.event('upload', true, `${st.id}: ${rows.length} QSOs waiting for an active ${st.callsign} certificate`);
+      log.event('upload', true, `${st.id}: ${rows.length} QSOs waiting for an active ${st.callsign} (or ${baseCall(st.callsign)}) certificate`);
       out.push({ station: st.id, count: rows.length, ok: true, sent: false, meaning: 'waiting for certificate' });
       continue;
     }
     // TQSL (-a compliant) silently skips QSOs outside the certificate's QSO dates; keep those queued instead.
-    const covered = rows.filter((r) => inRange(r.ts, validDate(cert.qsoFrom), validDate(cert.qsoTo)));
+    const covered = rows.filter((r) => inRange(r.ts, validDate(cert.qsoFrom), validDate(cert.qsoTo), true));
     if (covered.length < rows.length) {
       log.event('upload', false, `${st.id}: ${rows.length - covered.length} QSOs fall outside the certificate's QSO dates (${cert.qsoFrom} to ${cert.qsoTo || 'open'}) and stay queued`);
     }
@@ -94,38 +112,59 @@ export async function upload(cfg: Config, log: Log, opts: { dryRun?: boolean } =
       out.push({ station: st.id, count: rows.length, ok: false, sent: false, meaning: 'outside certificate dates' });
       continue;
     }
-    rows.splice(0, rows.length, ...covered);
     // A mobile profile signs each grid (and state, county) under its own TQSL location, as rovers do.
-    const groups = st.kind === 'mobile' ? mobileGroups(log, st, rows) : [{ loc: st, rows }];
+    const groups = st.kind === 'mobile' ? mobileGroups(log, st, covered) : [{ loc: st, rows: covered }];
     for (const g of groups) {
-      const res = await signAndUpload(cfg, g.loc, g.rows.map((r) => Log.fullFields(r)));
+      // Signed with the certificate found: W1GIV/M without a W1GIV/M certificate signs as W1GIV, and the
+      // STATION_CALLSIGN LoTW sees is that call (see signAndUpload). upload: true lets an archive's location in.
+      const loc: Station = { ...g.loc, callsign: cert.call, upload: true };
+      const res = await signAndUpload(cfg, loc, g.rows.map((r) => Log.fullFields(r)));
       const now = new Date().toISOString();
+      // 0 sent; 8 and 9 mean TQSL skipped some or all as duplicates (its own upload history) or out of range. TQSL
+      // does not say which records it skipped in a form worth trusting, so the whole batch is marked uploaded; the
+      // confirm pull moves only the QSOs LoTW reports to in_lotw, and sync() puts any uploaded QSO LoTW still does
+      // not show after 72 hours back in the queue (requeueStuck), with an event.
       if (res.ok) for (const r of g.rows) log.setLotw(r.id, { status: 'uploaded', uploadedAt: now });
       const label = g.loc === st ? st.id : `${st.id} ${g.loc.grid}`;
-      log.event('upload', res.ok, `${label}: ${g.rows.length} QSOs, TQSL ${res.meaning}`, { code: res.code, output: res.output.slice(-4000) });
+      log.event('upload', res.ok, `${label}: ${g.rows.length} QSOs, TQSL ${res.meaning}${cert.call !== st.callsign ? ` (signed as ${cert.call})` : ''}`, { code: res.code, output: res.output.slice(-4000) });
       out.push({ station: st.id, count: g.rows.length, ok: res.ok, sent: res.code === 0 || res.code === 9, meaning: g.loc === st ? res.meaning : `${g.loc.grid}: ${res.meaning}` });
     }
   }
   return out;
 }
 
+/**
+ * The certificate to sign a profile's QSOs with: the exact call, else the base call (W1GIV for W1GIV/M, /P, /AM,
+ * /QRP). ARRL issues no certificates for portable suffixes; LoTW matches a QSO on the call the other station
+ * logged, and they log the base call, so the base certificate and base STATION_CALLSIGN are what match.
+ */
+export function certificateFor(certs: CertInfo[], call: string): CertInfo | undefined {
+  const active = certs.filter((c) => c.status === 'active');
+  const up = call.toUpperCase();
+  return active.find((c) => c.call.toUpperCase() === up) ?? active.find((c) => c.call.toUpperCase() === baseCall(up));
+}
+
 function validDate(d?: string): string | undefined {
   return d && /^\d{4}-\d{2}-\d{2}$/.test(d) && !d.startsWith('0000') ? d : undefined;
 }
 
-function inRange(ts: string, from?: string, to?: string): boolean {
-  const day = ts.slice(0, 10);
+/** Profile dates are local days; certificate dates are UTC days (utc = true). */
+function inRange(ts: string, from?: string, to?: string, utc = false): boolean {
+  const day = utc ? ts.slice(0, 10) : localDay(ts);
   return (!from || day >= from) && (!to || day <= to);
 }
 
-/** QSOs TQSL reported as uploaded more than two days ago that LoTW still does not show. */
-export function stuckUploads(log: Log): number {
-  const cutoff = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
+/** QSOs TQSL reported as uploaded more than `hours` ago that LoTW still does not show. */
+export function stuckUploads(log: Log, hours = STUCK_HOURS): number {
+  const cutoff = new Date(Date.now() - hours * 3600 * 1000).toISOString();
   const r = log.db
     .prepare(`SELECT COUNT(*) n FROM qsos WHERE lotw_status = 'uploaded' AND lotw_uploaded_at < ?`)
     .get(cutoff) as { n: number };
   return r.n;
 }
+
+/** How long LoTW gets to show an upload before the QSO goes back in the queue. */
+export const STUCK_HOURS = 72;
 
 export interface SyncSummary {
   pull: PullSummary;
@@ -135,9 +174,9 @@ export interface SyncSummary {
   ok: boolean;
 }
 
-export async function sync(cfg: Config, log: Log, opts: { upload?: boolean } = {}): Promise<SyncSummary> {
+export async function sync(cfg: Config, log: Log, opts: { upload?: boolean; fetchImpl?: typeof fetch } = {}): Promise<SyncSummary> {
   try {
-    const first = await pull(cfg, log);
+    const first = await pull(cfg, log, opts.fetchImpl);
     let uploads: UploadSummary[] = [];
     let confirm: PullSummary | undefined;
     const canUpload = opts.upload !== false && Boolean(cfg.tqsl.keyPassword);
@@ -146,11 +185,16 @@ export async function sync(cfg: Config, log: Log, opts: { upload?: boolean } = {
       // LoTW takes a little while to process an upload; tomorrow's pull will see anything this one misses.
       if (uploads.some((u) => u.sent)) {
         await new Promise((r) => setTimeout(r, 60_000));
-        confirm = await pull(cfg, log);
+        confirm = await pull(cfg, log, opts.fetchImpl);
       }
     }
+    // Uploaded QSOs LoTW has not reported within 72 hours (TQSL exit 8/9 skipped them, or LoTW lost them) go
+    // back in the queue for the next run; the check stays failed for this run so the monitor sees it.
     const stuck = stuckUploads(log);
-    if (stuck > 0) log.event('check', false, `${stuck} uploaded QSOs still not in LoTW after 48 hours`);
+    if (stuck > 0) {
+      const requeued = log.requeueStuck(STUCK_HOURS);
+      log.event('check', false, `${stuck} uploaded QSOs still not in LoTW after ${STUCK_HOURS} hours; ${requeued} queued for upload again`);
+    }
     const ok = uploads.every((u) => u.ok) && stuck === 0;
     return { pull: first, uploads, confirm, stuck, ok };
   } catch (e) {
@@ -162,21 +206,27 @@ export async function sync(cfg: Config, log: Log, opts: { upload?: boolean } = {
 /** A mobile profile's queued QSOs by where they were made: one TQSL location per grid, state and county. */
 export function mobileGroups(log: Log, st: Station, rows: QsoRow[]): { loc: Station; rows: QsoRow[] }[] {
   const by = new Map<string, { loc: Station; rows: QsoRow[] }>();
-  let missing = 0;
+  let missing = 0, noState = 0;
   for (const r of rows) {
     const f = Log.fullFields(r);
     const grid = (f.MY_GRIDSQUARE ?? '').trim();
     if (!/^[A-R]{2}\d{2}([A-X]{2})?$/i.test(grid)) { missing++; continue; }
-    const state = (f.MY_STATE ?? '').trim().toUpperCase() || undefined;
+    const state = (f.MY_STATE ?? '').trim().toUpperCase() || (/^[A-Z]{2},/i.test(f.MY_CNTY ?? '') ? f.MY_CNTY!.slice(0, 2).toUpperCase() : undefined);
     const county = (f.MY_CNTY ?? '').replace(/^[A-Z]{2},/i, '').trim() || undefined;
+    // TQSL needs the state of a US location, and the CQ zone follows the state; without it the QSO waits.
+    if (st.dxcc === 291 && !state) { noState++; continue; }
     const g = grid.slice(0, 4).toUpperCase() + grid.slice(4, 6).toLowerCase();
     const key = `${g}|${state ?? ''}|${county ?? ''}`;
     if (!by.has(key)) {
       const name = [st.tqslLocation ?? `${st.callsign} mobile`, g, state, county].filter(Boolean).join(' ');
-      by.set(key, { loc: { ...st, grid: g, state, county, cqZone: (state && usCqZone(state)) || st.cqZone, ituZone: (st.dxcc === 291 && usItuZone(g)) || st.ituZone, tqslLocation: name }, rows: [] });
+      // CQ zone from the state (US zones follow state lines, so a grid alone cannot give it), ITU zone from the grid.
+      const cqZone = (st.dxcc === 291 && state ? usCqZone(state) : undefined) ?? st.cqZone;
+      const ituZone = (st.dxcc === 291 ? usItuZone(g) : undefined) ?? st.ituZone;
+      by.set(key, { loc: { ...st, grid: g, state, county, cqZone, ituZone, tqslLocation: name }, rows: [] });
     }
     by.get(key)!.rows.push(r);
   }
   if (missing) log.event('upload', false, `${st.id}: ${missing} mobile QSOs have no MY_GRIDSQUARE and stay queued`);
+  if (noState) log.event('upload', false, `${st.id}: ${noState} mobile QSOs have no MY_STATE (TQSL needs the state of a US location) and stay queued`);
   return [...by.values()];
 }

@@ -5,7 +5,7 @@ import type { CertInfo, Station, StationKind, StationSummary } from '../api';
 import { gpsGrid, profilesApi, type ProfileInput } from '../api/stations';
 import { liveStation, useApp } from '../app';
 import { Link } from '../router';
-import { Loading, PageHeader, Seg } from '../components/ui';
+import { Loading, PageHeader, Seg, useNarrow } from '../components/ui';
 import { date, n } from '../format';
 const SETS = ['Call suffix', 'Grid', 'County / state', 'CQ + ITU zones', 'LoTW station location', 'Which awards a QSO counts toward'];
 
@@ -22,7 +22,7 @@ function certLine(certs: CertInfo[] | { error: string } | undefined, call: strin
   if (!Array.isArray(certs)) return { text: 'Could not read the certificate', title: certs.error };
   const c = certs.find((x) => x.call.toUpperCase() === call.toUpperCase());
   if (!c) return { text: `No certificate for ${call}` };
-  return { text: `${c.status}${c.expires ? ` · expires ${date(c.expires)}` : ''}`, title: c.qsoFrom ? `Covers QSOs ${date(c.qsoFrom)} to ${c.qsoTo ? date(c.qsoTo) : 'open'}` : undefined };
+  return { text: `${c.status.replace(/-/g, ' ')}${c.expires ? ` · expires ${date(c.expires)}` : ''}`, title: c.qsoFrom ? `Covers QSOs ${date(c.qsoFrom)} to ${c.qsoTo ? date(c.qsoTo) : 'open'}` : undefined };
 }
 
 const KIND: Record<StationKind, string> = { fixed: 'Home', portable: 'Portable', mobile: 'Mobile' };
@@ -166,6 +166,7 @@ function ProfileForm({ s, kind, qsos, onDone }: { s?: Station; kind: StationKind
 
 export default function Stations() {
   const { stations, status, refresh } = useApp();
+  const narrow = useNarrow();
   const [note, setNote] = useState('');
   const [editing, setEditing] = useState<{ s?: Station; kind: StationKind } | null>(null);
   const live = liveStation(stations);
@@ -183,7 +184,8 @@ export default function Stations() {
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 14, background: 'var(--soft)', borderRadius: 12, padding: '12px 16px', fontSize: 13, color: 'var(--ink2)', flexWrap: 'wrap' }}>
         <span className="lbl">A PROFILE SETS</span>
-        {SETS.map((x, i) => <Fragment key={x}>{i > 0 && <span style={{ color: '#C7C7CC' }}>·</span>}<span>{x}</span></Fragment>)}
+        {narrow ? <span>{SETS.map((x, i) => (i && /^[A-Z][a-z]/.test(x) ? x[0]!.toLowerCase() + x.slice(1) : x)).join(', ')}.</span>
+          : SETS.map((x, i) => <Fragment key={x}>{i > 0 && <span style={{ color: '#C7C7CC' }}>·</span>}<span>{x}</span></Fragment>)}
       </div>
 
       {editing && <ProfileForm key={editing.s?.id ?? editing.kind} s={editing.s} kind={editing.kind} qsos={editing.s ? sums.get(editing.s.id)?.total ?? 0 : 0} onDone={done} />}

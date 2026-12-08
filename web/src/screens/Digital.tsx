@@ -6,7 +6,7 @@ import { api, useLoad } from '../api';
 import { Link } from '../router';
 import { Seg } from '../components/ui';
 import { rst } from '../format';
-import { dial, NEEDED_LABEL, wsjtxApi, type WDecode, type WInstance, type WsjtxReply } from '../api/wsjtx';
+import { dial, NEEDED_LABEL, wsjtxApi, type WDecode, type WInstance, type WPending, type WsjtxReply } from '../api/wsjtx';
 
 const big = (d: WDecode) => d.needed === 'entity' || d.needed === 'grid';
 /** You, then a new DXCC or grid; a new band, call or mode only on a CQ (on every reply it would be noise). */
@@ -23,6 +23,9 @@ export default function Digital() {
   const [note, setNote] = useState('');
   const [free, setFree] = useState('');
   const ft8 = useLoad(() => api.qsos({ mode: 'FT8', limit: 4 }));
+  const [pending, setPending] = useState<WPending[]>([]);
+  const loadPending = () => wsjtxApi.pending().then(setPending, () => {});
+  useEffect(() => { void loadPending(); const t = setInterval(loadPending, 15_000); return () => clearInterval(t); }, []);
 
   useEffect(() => {
     let live = true;
@@ -59,6 +62,8 @@ export default function Digital() {
 
       {err && <div role="alert" className="soft" style={{ padding: '8px 12px', fontSize: 13 }}>Could not reach the server: {err}</div>}
       {note && <div role="status" className="soft" style={{ padding: '8px 12px', fontSize: 13 }}>{note}</div>}
+
+      {pending.length > 0 && <Held list={pending} reload={loadPending} setNote={setNote} />}
 
       {data && !inst && <Setup port={data.listening.port} error={data.listening.error} host={data.listening.advertise} />}
 
@@ -131,7 +136,7 @@ export default function Digital() {
                 {inst.logged.length === 0 ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>QSOs you log in WSJT-X land in the logbook here, with the active rig.</div>
                   : inst.logged.map((l, i) => l.id
                     ? <Link key={i} to={`/qso/${l.id}`} style={{ fontSize: 13, display: 'flex', justifyContent: 'space-between', gap: 10, textDecoration: 'none', color: 'var(--ink)' }}><span className="m" style={{ fontWeight: 600 }}>{l.call}</span><span style={{ color: 'var(--muted)' }}>{l.band.toLowerCase()} {l.mode} · {l.at.slice(11, 16)} UTC</span></Link>
-                    : <div key={i} style={{ fontSize: 12, color: '#9A3D00' }}><span className="m" style={{ fontWeight: 600 }}>{l.call}</span> not logged: {l.error}</div>)}
+                    : <div key={i} style={{ fontSize: 12, color: '#9A3D00' }}><span className="m" style={{ fontWeight: 600 }}>{l.call}</span> held, not logged yet: {l.error}</div>)}
               </section>
 
               <RecentFt8 />
@@ -192,6 +197,30 @@ function Passband({ decodes, rxDf, txDf, onPick }: { decodes: WDecode[]; rxDf?: 
       <div className="m" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--muted)' }}>
         <span>0</span><span>500</span><span>1000</span><span>1500</span><span>2000</span><span>2500</span><span>3000 Hz</span>
       </div>
+    </section>
+  );
+}
+
+/** QSOs WSJT-X logged that no live station profile took. Kept on the server; retried after a profile is fixed. */
+function Held({ list, reload, setNote }: { list: WPending[]; reload: () => void; setNote: (s: string) => void }) {
+  const retry = (id?: number) => wsjtxApi.retry(id).then((r) => { setNote(r.logged ? `${r.logged} held QSO${r.logged === 1 ? '' : 's'} logged.` : 'Still no station profile takes them.'); reload(); }, (e: Error) => setNote(e.message));
+  return (
+    <section className="card" role="alert" aria-label="Held QSOs" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8, borderColor: '#F3C98B' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <h2>{list.length} QSO{list.length === 1 ? '' : 's'} from WSJT-X held</h2><div style={{ flex: 1 }} />
+        <button className="btn" onClick={() => void retry()}>Try again</button>
+      </div>
+      <div style={{ fontSize: 12, color: 'var(--ink2)' }}>No live station profile matched them, so they are not in the log yet. Fix the profile (or the grid and call in WSJT-X), then try again.</div>
+      {list.slice(0, 10).map((p) => (
+        <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12, flexWrap: 'wrap' }}>
+          <span className="m" style={{ fontWeight: 600 }}>{p.call}</span>
+          <span className="m" style={{ color: 'var(--muted)' }}>{p.date.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3')} {p.time.replace(/^(\d{2})(\d{2}).*/, '$1:$2')} UTC · {p.band.toLowerCase()} {p.mode}{p.myGrid ? ` · from ${p.myGrid}` : ''}{p.stationCall ? ` as ${p.stationCall}` : ''}</span>
+          <span style={{ color: '#9A3D00', flex: 1, minWidth: 200 }}>{p.reason}</span>
+          <button className="btn" style={{ height: 24, fontSize: 12, padding: '0 8px' }} onClick={() => void retry(p.id)}>Retry</button>
+          <button className="btn" style={{ height: 24, fontSize: 12, padding: '0 8px' }} onClick={() => { if (confirm(`Remove the held QSO with ${p.call}? It will not be logged.`)) void wsjtxApi.dropPending(p.id).then(reload); }}>Remove</button>
+        </div>
+      ))}
+      {list.length > 10 && <div style={{ fontSize: 12, color: 'var(--muted)' }}>and {list.length - 10} more</div>}
     </section>
   );
 }

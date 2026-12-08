@@ -1,6 +1,6 @@
 // Client for src/features/sats.ts: amateur satellite passes (CelesTrak elements, SGP4), transmitters (SatNOGS DB)
 // and Doppler from the range rate.
-import { ApiError, useLoad } from '../api';
+import { ApiError, useLoad, netFetch } from '../api';
 
 export type SatKind = 'FM' | 'Linear' | 'Other';
 export interface TrackPoint { t: string; az: number; el: number; /** Range rate, km/s (positive = moving away). */ rr: number }
@@ -19,7 +19,7 @@ export interface PassesReply extends Meta { now: string; passes: SatPass[] }
 export interface SatsReply extends Meta { sats: SatInfo[] }
 
 async function get<T>(path: string): Promise<T> {
-  const res = await fetch(path);
+  const res = await netFetch(path);
   const body = await res.json().catch(() => undefined);
   if (!res.ok) throw new ApiError(res.status, (body as { error?: string } | undefined)?.error ?? `HTTP ${res.status}`, body);
   return body as T;
@@ -66,9 +66,11 @@ export interface TrackState {
   status: 'waiting' | 'tracking' | 'done' | 'stopped' | 'error'; error?: string; note?: string;
   az: number | null; el: number | null; down: TrackSide | null; up: TrackSide | null; split: boolean | null;
   offsetHz: number; intervalS: number; updates: number; lastAt: string | null;
+  /** The rig is transmitting, so Doppler retunes are on hold. */
+  tx?: boolean;
 }
 async function send<T>(path: string, method: string, body: unknown): Promise<T> {
-  const res = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const res = await netFetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const j = await res.json().catch(() => undefined);
   if (!res.ok) throw new Error((j as { error?: string } | undefined)?.error ?? `HTTP ${res.status}`);
   return j as T;

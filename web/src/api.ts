@@ -42,8 +42,23 @@ export class ApiError extends Error {
   constructor(public status: number, message: string, public body?: unknown) { super(message); }
 }
 
+/**
+ * fetch() that turns a network failure (server down, Wi-Fi gone) into an ApiError with status 0 and a plain message.
+ * A write says nothing was saved, so nobody wonders whether the QSO or the change went through.
+ */
+export async function netFetch(path: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(path, init);
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') throw e;
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const write = method !== 'GET' && method !== 'HEAD';
+    throw new ApiError(0, write ? 'Could not reach the w1giv server. Nothing was saved.' : 'Could not reach the w1giv server.');
+  }
+}
+
 async function call<T>(path: string, init?: RequestInit): Promise<{ data: T; total?: number }> {
-  const res = await fetch(path, init);
+  const res = await netFetch(path, init);
   const text = await res.text();
   let body: unknown = text;
   try { body = JSON.parse(text); } catch { /* plain text */ }

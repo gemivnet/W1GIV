@@ -1,5 +1,5 @@
 // Paper QSL cards client: queue, mail, receive, scans, suggestions, labels.
-import { ApiError } from '../api';
+import { ApiError, netFetch } from '../api';
 
 export type Route = 'direct' | 'bureau' | 'manager';
 export type Tab = 'send' | 'await' | 'recv';
@@ -15,7 +15,7 @@ export interface Suggestion { qsoId: number; call: string; ts: string; band: str
 export interface Scan { id: number; call: string; note: string; uploadedAt: string; cardId: number | null; candidates: { qsoId: number; ts: string; band: string; mode: string }[] }
 
 async function req<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
-  const res = await fetch(path, init?.body === undefined ? { method: init?.method } : { method: init.method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(init.body) });
+  const res = await netFetch(path, init?.body === undefined ? { method: init?.method } : { method: init.method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(init.body) });
   const body = await res.json().catch(() => undefined);
   if (!res.ok) throw new ApiError(res.status, (body as { error?: string } | undefined)?.error ?? `HTTP ${res.status}`, body);
   return body as T;

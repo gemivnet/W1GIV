@@ -10,7 +10,8 @@ import type { Log } from '../db.js';
 import { parseAdif } from '../adif.js';
 import { clock } from '../extras.js';
 import { bandFromFreq } from '../qso.js';
-import { newQsoProblems } from '../stations.js';
+import { liveStation, newQsoProblems } from '../stations.js';
+import { positionOf } from './profiles.js';
 import { activeRigId, getRig } from './rigs/index.js';
 import { neededFor } from './spots.js';
 import { Reply as HttpReply, type Ctx, type Feature } from './types.js';
@@ -141,7 +142,7 @@ export const encode = {
 export interface DecodeOut extends WDecode { seq: number; utc: string; at: string; cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: string | null }
 export interface Instance {
   id: string; address: string; port: number; version: string; lastSeen: string; status: WStatus | null;
-  decodes: DecodeOut[]; logged: { at: string; call: string; band: string; mode: string; id: number | null; error?: string }[];
+  decodes: DecodeOut[]; logged: { at: string; call: string; band: string; mode: string; id: number | null; error?: string; pending?: number }[];
 }
 
 const GRID = /^[A-R]{2}\d{2}$/;
@@ -268,11 +269,10 @@ export class Hub {
         const rig = rid ? getRig(this.log, rid) : null;
         if (rig) rec.MY_RIG = rig.model || rig.name;
       }
-      const problems = newQsoProblems(this.cfg, [rec]);
-      if (problems.length) { inst.logged.unshift({ at, call, band: rec.BAND ?? '', mode: rec.MODE ?? '', id: null, error: problems[0]!.reason }); continue; }
-      const added = this.log.addQso(rec, 'wsjtx');
-      inst.logged.unshift({ at, call, band: rec.BAND ?? '', mode: rec.MODE ?? '', id: added?.id ?? null });
-      this.logChanged = true;
+      stampMobile(this.cfg, this.log, rec);
+      const r = logOrHold(this.cfg, this.log, rec, inst.id);
+      inst.logged.unshift({ at, call, band: rec.BAND ?? '', mode: rec.MODE ?? '', id: r.id, ...(r.error ? { error: r.error, pending: r.pending } : {}) });
+      if (r.id) this.logChanged = true;
     }
     inst.logged.splice(20);
   }
@@ -315,6 +315,56 @@ export class Hub {
   close(): void { try { this.sock?.close(); } catch { /* closed */ } this.sock = null; }
 }
 
+/**
+ * A mobile station's position is where the QSO was made: WSJT-X knows only the grid typed in its settings, so when
+ * the live profile is mobile, its last reported position fills MY_STATE and MY_CNTY (and MY_GRIDSQUARE when WSJT-X
+ * sent none or the same 4-character square).
+ */
+export function stampMobile(cfg: Config, log: Log, rec: Record<string, string>): void {
+  const st = liveStation(cfg.stations);
+  if (!st || st.kind !== 'mobile') return;
+  const here = positionOf(log, st);
+  const same = !rec.MY_GRIDSQUARE || rec.MY_GRIDSQUARE.slice(0, 4).toUpperCase() === here.grid.slice(0, 4).toUpperCase();
+  if (!same) return; // WSJT-X says somewhere else: trust it and leave state and county to the log
+  if (!rec.MY_GRIDSQUARE || rec.MY_GRIDSQUARE.length < here.grid.length) rec.MY_GRIDSQUARE = here.grid;
+  if (!rec.MY_STATE && here.state) rec.MY_STATE = here.state;
+  if (!rec.MY_CNTY && here.county) rec.MY_CNTY = here.state ? `${here.state},${here.county}` : here.county;
+}
+
+/**
+ * Log a WSJT-X QSO, or keep it in wsjtx_pending with the reason when no live profile takes it, so nothing WSJT-X
+ * logged is lost: the Digital page lists those and retries them after a profile is fixed.
+ */
+export function logOrHold(cfg: Config, log: Log, rec: Record<string, string>, instance: string): { id: number | null; error?: string; pending?: number } {
+  const problems = newQsoProblems(cfg, [rec]);
+  if (problems.length) {
+    const reason = problems[0]!.reason;
+    const r = log.db.prepare('INSERT INTO wsjtx_pending (at, instance, call, adif, reason) VALUES (?, ?, ?, ?, ?)')
+      .run(clock().toISOString(), instance, rec.CALL ?? '', JSON.stringify(rec), reason);
+    return { id: null, error: reason, pending: Number(r.lastInsertRowid) };
+  }
+  const added = log.addQso(rec, 'wsjtx');
+  return { id: added?.id ?? null };
+}
+
+export const pendingList = (log: Log) => (log.db.prepare('SELECT id, at, instance, call, reason, adif FROM wsjtx_pending ORDER BY id DESC').all() as { id: number; at: string; instance: string; call: string; reason: string; adif: string }[])
+  .map((r) => { const q = JSON.parse(r.adif) as Record<string, string>; return { id: r.id, at: r.at, instance: r.instance, call: r.call, reason: r.reason, band: q.BAND ?? '', mode: q.MODE ?? '', date: q.QSO_DATE ?? '', time: q.TIME_ON ?? '', myGrid: q.MY_GRIDSQUARE ?? '', stationCall: q.STATION_CALLSIGN ?? '' }; });
+
+/** Try every held QSO again (after a profile was added or fixed); returns how many went into the log. */
+export function retryPending(cfg: Config, log: Log, id?: number): { logged: number; still: number } {
+  const rows = (id ? log.db.prepare('SELECT id, adif FROM wsjtx_pending WHERE id = ?').all(id) : log.db.prepare('SELECT id, adif FROM wsjtx_pending').all()) as { id: number; adif: string }[];
+  let logged = 0;
+  for (const r of rows) {
+    const rec = JSON.parse(r.adif) as Record<string, string>;
+    if (newQsoProblems(cfg, [rec]).length) continue;
+    log.addQso(rec, 'wsjtx');
+    log.db.prepare('DELETE FROM wsjtx_pending WHERE id = ?').run(r.id);
+    logged++;
+  }
+  const still = (log.db.prepare('SELECT COUNT(*) AS n FROM wsjtx_pending').get() as { n: number }).n;
+  return { logged, still };
+}
+
 const hubs = new WeakMap<Log, Hub>();
 export const hubFor = (log: Log, cfg: Config) => { let h = hubs.get(log); if (!h) { h = new Hub(log, cfg); hubs.set(log, h); } return h; };
 
@@ -331,6 +381,7 @@ const target = (c: Ctx, b: Record<string, unknown>) => {
 
 export const wsjtx: Feature = {
   name: 'wsjtx',
+  schema: 'CREATE TABLE IF NOT EXISTS wsjtx_pending (id INTEGER PRIMARY KEY, at TEXT NOT NULL, instance TEXT NOT NULL, call TEXT NOT NULL, adif TEXT NOT NULL, reason TEXT NOT NULL);',
   routes: [
     { method: 'GET', path: '/api/wsjtx', handle: ({ log, cfg, url }) => hubFor(log, cfg).json(Number(url.searchParams.get('since') ?? 0) || 0) },
     {
@@ -343,6 +394,19 @@ export const wsjtx: Feature = {
         await hubFor(c.log, c.cfg).send(inst, encode.reply(inst.id, d, 0));
         return { ok: true };
       }),
+    },
+    { method: 'GET', path: '/api/wsjtx/pending', handle: ({ log }) => ({ pending: pendingList(log) }) },
+    {
+      method: 'POST', path: '/api/wsjtx/pending/retry', handle: wrap(async (c) => {
+        const b = await obj(c);
+        return retryPending(c.cfg, c.log, b.id !== undefined ? Number(b.id) : undefined);
+      }),
+    },
+    {
+      method: 'DELETE', path: /^\/api\/wsjtx\/pending\/(?<id>\d+)$/, handle: ({ log, params }) => {
+        log.db.prepare('DELETE FROM wsjtx_pending WHERE id = ?').run(Number(params.id));
+        return { ok: true };
+      },
     },
     {
       method: 'POST', path: '/api/wsjtx/halt', handle: wrap(async (c) => {

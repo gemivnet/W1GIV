@@ -1,6 +1,6 @@
 // Client for src/features/nets.ts: the nets calendar (followed directory nets, your own nets and skeds, hamfests,
 // contests), the area net directory, your nets CRUD, check-ins and hamfests.
-import { ApiError } from '../api';
+import { ApiError, netFetch } from '../api';
 
 export type Kind = 'net' | 'sked' | 'contest' | 'hamfest' | 'sat';
 export interface Checkin { id: number; at: string; source: string; ref: string; name: string; occurrence: string; heard: string; notes: string }
@@ -35,7 +35,7 @@ export interface MyNet {
 export type MyNetInput = Partial<Omit<MyNet, 'id' | 'createdAt' | 'updatedAt' | 'rule'>>;
 
 async function req<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
-  const res = await fetch(path, init?.body === undefined ? { method: init?.method } : {
+  const res = await netFetch(path, init?.body === undefined ? { method: init?.method } : {
     method: init.method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(init.body),
   });
   const body = await res.json().catch(() => undefined);

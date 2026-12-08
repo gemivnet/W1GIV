@@ -2,7 +2,7 @@
 // upload to LoTW like any other), dupes, points, multipliers and rates worked out from the session's QSOs on every
 // read (so an edit or a delete rescores everything), a band map from the live spots, and a Cabrillo export.
 import type { Config, Station as StationProfile } from '../config.js';
-import type { Log } from '../db.js';
+import { Log } from '../db.js';
 import { clock, contests } from '../extras.js';
 import { bandFromFreq } from '../qso.js';
 import { liveStation, newQsoProblems } from '../stations.js';
@@ -19,6 +19,8 @@ export interface Session {
 export interface ContestQso {
   id: number; n: number; ts: string; call: string; band: string; mode: string; fam: Fam; freq: number | null;
   sent: Record<string, string>; rcvd: Record<string, string>; points: number; mults: string[]; newMults: string[]; dupe: boolean; qsoId: number | null;
+  /** Set when logging had something to say (a back-dated mobile QSO took the profile's grid). */
+  note?: string;
 }
 
 interface SessionRow { id: number; def: string; title: string; cabrillo: string; station: string; callsign: string; sent: string; category: string; started_at: string; ended_at: string | null }
@@ -60,7 +62,7 @@ export function createSession(cfg: Config, log: Log, b: Record<string, unknown>)
   const fam = (['CW', 'PH', 'DG'].includes(up((b.category as Record<string, unknown> | undefined)?.mode)) ? up((b.category as Record<string, unknown>).mode) : 'MIXED') as Fam | 'MIXED';
   const now = new Date().toISOString();
   const r = log.db.prepare(`INSERT INTO contest_sessions (def, title, cabrillo, station, callsign, sent, category, started_at, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(d.id, String(b.title ?? d.name).slice(0, 100), cabrilloName(d, fam, b.cabrillo ? up(b.cabrillo).slice(0, 40) : undefined),
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(d.id, String(b.title ?? d.name).slice(0, 100), cabrilloName(d, fam, b.cabrillo ? up(b.cabrillo).slice(0, 40) : undefined, clock()),
     st.id, st.callsign.toUpperCase(), JSON.stringify(cleanFields(d.sent.filter((x) => x.kind !== 'serial' && x.kind !== 'rst'), b.sent)),
     JSON.stringify(category(b.category)), now, now);
   return getSession(log, Number(r.lastInsertRowid))!;
@@ -96,9 +98,22 @@ const zoneKeys = (d: ContestDef, x: Record<string, string>) => ({
   ituz: d.rcvd.concat(d.sent).find((fl) => fl.kind === 'ituzone' && x[fl.key]) ? x[d.rcvd.concat(d.sent).find((fl) => fl.kind === 'ituzone')!.key] : undefined,
 });
 
-function dupeKey(d: ContestDef, q: { call: string; band: string; fam: Fam }): string {
+type DupeQ = { call: string; band: string; fam: Fam; sent?: Record<string, string>; rcvd?: Record<string, string> };
+function baseKey(d: ContestDef, q: DupeQ): string {
   const c = q.call.toUpperCase();
   return d.dupe === 'once' ? c : d.dupe === 'band' ? `${c}|${q.band}` : d.dupe === 'mode' ? `${c}|${q.fam}` : `${c}|${q.band}|${q.fam}`;
+}
+/** The dupe key: call, band and/or mode per the rules, plus a rover's grids or a mobile's county where they count. */
+function dupeKey(d: ContestDef, q: DupeQ): string {
+  const extra = d.dupeExtra?.(q.sent ?? {}, q.rcvd ?? {});
+  return extra ? `${baseKey(d, q)}|${extra.join('|')}` : baseKey(d, q);
+}
+/** Before the exchange is known (check, band map): a dupe of `q` if the known parts of the extra key agree. */
+function dupeOf(d: ContestDef, q: DupeQ, worked: ContestQso): boolean {
+  if (baseKey(d, q) !== baseKey(d, worked)) return false;
+  if (!d.dupeExtra) return true;
+  const a = d.dupeExtra(q.sent ?? {}, q.rcvd ?? {}), b = d.dupeExtra(worked.sent, worked.rcvd);
+  return a.every((x, i) => !x || !b[i] || x === b[i]);
 }
 
 /** Every QSO of a session scored in time order: dupes get no points and no multipliers. */
@@ -110,8 +125,8 @@ export function scored(log: Log, s: Session): ContestQso[] {
   return rows.map((r, i) => {
     const fam = famOf(r.mode);
     const rcvd = json<Record<string, string>>(r.rcvd);
-    const q: Q = { call: r.call, band: r.band, fam, rcvd, them: stationOf(log, r.call, zoneKeys(d, rcvd)) };
-    const k = dupeKey(d, q);
+    const q: Q = { call: r.call, band: r.band, fam, rcvd, them: stationOf(log, r.call, zoneKeys(d, rcvd)), ts: r.ts };
+    const k = dupeKey(d, { ...q, sent: json(r.sent) });
     const dupe = seen.has(k);
     seen.add(k);
     const mults = dupe ? [] : (d.mults?.(q, me) ?? []);
@@ -162,8 +177,7 @@ export function check(log: Log, s: Session, call: string, band: string, mode: st
   const c = up(call);
   const fam = famOf(mode);
   const list = scored(log, s);
-  const k = dupeKey(d, { call: c, band, fam });
-  const dupe = list.find((q) => !q.dupe && dupeKey(d, q) === k) ?? null;
+  const dupe = list.find((q) => !q.dupe && dupeOf(d, { call: c, band, fam, sent: s.sent }, q)) ?? null;
   const me = stationOf(log, s.callsign, zoneKeys(d, s.sent));
   const them = stationOf(log, c);
   const r = resolveCall(log, c);
@@ -187,11 +201,19 @@ export function check(log: Log, s: Session, call: string, band: string, mode: st
   };
 }
 
-function adifMode(mode: string): Record<string, string> {
+/** ADIF MODE and SUBMODE for a mode as typed (ADIF 3 enumerations: FT4 and JS8 are MFSK submodes, PSK31 a PSK one). */
+export function adifMode(mode: string): Record<string, string> {
   const m = mode.toUpperCase();
   if (m === 'USB' || m === 'LSB') return { MODE: 'SSB', SUBMODE: m };
-  if (m === 'FT4') return { MODE: 'MFSK', SUBMODE: 'FT4' };
+  if (m === 'FT4' || m === 'JS8') return { MODE: 'MFSK', SUBMODE: m };
+  if (m === 'PSK31') return { MODE: 'PSK', SUBMODE: 'PSK31' };
   return { MODE: m };
+}
+
+/** The state of a state QSO party, from its Cabrillo name (OH-QSO-PARTY, OHQP), for ADIF CNTY "OH,County". */
+function partyState(s: Session): string | undefined {
+  const m = up(s.cabrillo).match(/^([A-Z]{2})[- ]?(QSO-?PARTY|QP)$/);
+  return m && US_STATES.includes(m[1]!) ? m[1] : undefined;
 }
 
 /** The main-log record for a contest QSO (ADIF fields the exchange carries are filled in too). */
@@ -221,7 +243,11 @@ export function adifFor(d: ContestDef, s: Session, st: StationProfile & { here?:
         if (fl.kind === 'class') rec.CLASS = v;
         if (fl.kind === 'check') rec.CHECK = v;
         if (fl.kind === 'prec') rec.PRECEDENCE = v;
-        if (fl.kind === 'county') rec.CNTY = v;
+        if (fl.kind === 'county') {
+          // ADIF CNTY for the USA is "ST,County"
+          const st0 = v.includes(',') ? v.split(',')[0]!.trim() : partyState(s);
+          if (st0) { rec.CNTY = v.includes(',') ? v : `${st0},${v}`; rec.STATE ??= st0; }
+        }
       }
     }
   }
@@ -230,7 +256,15 @@ export function adifFor(d: ContestDef, s: Session, st: StationProfile & { here?:
   return rec;
 }
 
-const MODE_RE = /^(CW|SSB|USB|LSB|AM|FM|RTTY|FT8|FT4|PSK31|JS8|MFSK|DIGI)$/;
+// No DIGI: it is not an ADIF mode, and LoTW would refuse it. Log the mode actually used.
+const MODE_RE = /^(CW|SSB|USB|LSB|AM|FM|RTTY|FT8|FT4|PSK31|JS8|MFSK)$/;
+
+/** A time from the client: one without a zone is UTC (contest and log times are always UTC), never server local. */
+export function utcTime(v: unknown): Date {
+  let t = String(v).trim();
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(t)) t = `${t.replace(' ', 'T')}Z`;
+  return new Date(t);
+}
 
 function qsoInput(d: ContestDef, s: Session, b: Record<string, unknown>, nextSerial: number, log?: Log) {
   const call = up(b.call).replace(/\s/g, '');
@@ -240,11 +274,16 @@ function qsoInput(d: ContestDef, s: Session, b: Record<string, unknown>, nextSer
   const band = b.band ? up(b.band) : freq ? bandFromFreq(String(freq / 1000)) : undefined;
   if (!band) throw new Bad('send a band or a frequency');
   const mode = up(b.mode || 'CW');
-  if (!MODE_RE.test(mode)) throw new Bad(`mode ${mode} is not one this log takes`);
-  const ts = b.ts ? new Date(String(b.ts)) : new Date();
+  if (!MODE_RE.test(mode)) throw new Bad(mode === 'DIGI' ? 'DIGI is not an ADIF mode; log the mode used (RTTY, FT8, PSK31, JS8, ...)' : `mode ${mode} is not one this log takes`);
+  if (d.noModes?.includes(mode)) throw new Bad(`${mode} does not count in ${d.name}`);
+  if (!d.bands.includes(band)) throw new Bad(`${band} is not a ${d.name} band (${d.bands.join(', ')})`);
+  const ts = b.ts ? utcTime(b.ts) : new Date();
   if (Number.isNaN(ts.getTime())) throw new Bad('ts is not a time');
   const sent: Record<string, string> = { ...s.sent };
+  const bs = (b.sent && typeof b.sent === 'object' ? b.sent : {}) as Record<string, unknown>;
   for (const fl of d.sent) {
+    // a field sent with the QSO overrides the session's (a rover's grid as it moves)
+    if (fl.kind !== 'rst' && fl.kind !== 'serial' && up(bs[fl.key])) sent[fl.key] = up(bs[fl.key]).slice(0, 20);
     if (fl.kind === 'rst') sent[fl.key] = up((b.sent as Record<string, unknown> | undefined)?.[fl.key]) || (famOf(mode) === 'PH' ? '59' : '599');
     if (fl.kind === 'serial') sent[fl.key] = up((b.sent as Record<string, unknown> | undefined)?.[fl.key]) || String(nextSerial);
   }
@@ -257,7 +296,7 @@ function qsoInput(d: ContestDef, s: Session, b: Record<string, unknown>, nextSer
     if (fl.kind === 'cqzone') rcvd[fl.key] = String(r.cqz);
     if (fl.kind === 'ituzone') rcvd[fl.key] = String(r.ituz);
   }
-  const missing = d.rcvd.filter((fl) => !rcvd[fl.key]).map((fl) => fl.label);
+  const missing = d.rcvd.filter((fl) => !fl.optional && !rcvd[fl.key]).map((fl) => fl.label);
   if (missing.length && b.force !== true) throw new Bad(`missing ${missing.join(', ')}`);
   return { call, band, mode, freq, ts: ts.toISOString(), sent, rcvd };
 }
@@ -268,19 +307,58 @@ export function logQso(cfg: Config, log: Log, s: Session, b: Record<string, unkn
   const q = qsoInput(d, s, b, n + 1, log);
   const st = cfg.stations.find((x) => x.id === s.station);
   if (!st) throw new Bad(`station ${s.station} is no longer in stations.yaml`);
-  const rec = adifFor(d, s, { ...st, here: positionOf(log, st) }, q);
+  const at = hereAt(log, st, q.ts);
+  const rec = adifFor(d, s, { ...st, here: at.here }, q);
   const problems = newQsoProblems(cfg, [rec]);
   if (problems.length) throw new Bad(problems[0]!.reason);
   const added = log.addQso(rec, 'contest');
   const r = log.db.prepare(`INSERT INTO contest_qsos (session, ts, call, band, mode, freq, sent, rcvd, qso_id, created_main) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(s.id, q.ts, q.call, q.band, q.mode, q.freq, JSON.stringify(q.sent), JSON.stringify(q.rcvd), added?.id ?? null, added?.created ? 1 : 0);
-  return scored(log, s).find((x) => x.id === Number(r.lastInsertRowid))!;
+  const out = scored(log, s).find((x) => x.id === Number(r.lastInsertRowid))!;
+  return at.note ? { ...out, note: at.note } : out;
 }
 
-/** Remove the main-log copy if this log made it and it has not gone to LoTW. */
-function dropMain(log: Log, row: QsoRow): void {
+/** How far back a QSO may be logged and still take the mobile's current position. */
+const NOW_WINDOW_MS = 15 * 60_000;
+
+/**
+ * Where a QSO at `ts` was made from. A mobile's current position only fits a QSO made just now; one logged more
+ * than 15 minutes back gets the profile's own grid (the position then is not known), and a note says so.
+ */
+function hereAt(log: Log, st: StationProfile, ts: string): { here: { grid: string; state?: string; county?: string }; note?: string } {
+  if (st.kind !== 'mobile') return { here: positionOf(log, st) };
+  if (clock().getTime() - Date.parse(ts) <= NOW_WINDOW_MS) return { here: positionOf(log, st) };
+  return {
+    here: { grid: st.grid, state: st.state, county: st.county },
+    note: `logged more than 15 minutes back: MY_GRIDSQUARE is the profile's ${st.grid}, not the current position; correct it in the log if you were elsewhere`,
+  };
+}
+
+/** Does anything besides this contest row hold the main-log row (another contest row, another source)? */
+function shared(log: Log, row: QsoRow): boolean {
+  if (!row.qso_id) return false;
+  const other = log.db.prepare('SELECT 1 FROM contest_qsos WHERE qso_id = ? AND id != ?').get(row.qso_id, row.id);
+  const main = log.qso(row.qso_id);
+  return !!other || (!!main && Log.sourcesOf(main).some((x) => x !== 'contest'));
+}
+
+/** Let go of the main-log row: another contest row that references it takes over as its maker. */
+function detach(log: Log, row: QsoRow): void {
   if (!row.qso_id || !row.created_main) return;
-  log.db.prepare("DELETE FROM qsos WHERE id = ? AND source = 'contest' AND lotw_status IN ('new', 'not_for_upload') AND lotw_uploaded_at IS NULL").run(row.qso_id);
+  log.db.prepare('UPDATE contest_qsos SET created_main = 1 WHERE id = (SELECT id FROM contest_qsos WHERE qso_id = ? AND id != ? ORDER BY id LIMIT 1)').run(row.qso_id, row.id);
+}
+
+const unsent = (log: Log, id: number | null) => !!id && !!log.db.prepare("SELECT 1 FROM qsos WHERE id = ? AND lotw_uploaded_at IS NULL AND lotw_status IN ('new', 'not_for_upload')").get(id);
+
+/**
+ * Remove the main-log copy if this log made it, nothing else holds it (no other contest row, no other source merged
+ * into it) and it has not gone to LoTW; otherwise only let go of it. Returns whether the row was deleted.
+ */
+function dropMain(log: Log, row: QsoRow): boolean {
+  if (!row.qso_id || !row.created_main) return false;
+  if (shared(log, row)) { detach(log, row); return false; }
+  const r = log.db.prepare("DELETE FROM qsos WHERE id = ? AND source = 'contest' AND lotw_status IN ('new', 'not_for_upload') AND lotw_uploaded_at IS NULL").run(row.qso_id);
+  return Number(r.changes) > 0;
 }
 
 export function deleteQso(log: Log, s: Session, qid: number): { deleted: number } {
@@ -291,24 +369,65 @@ export function deleteQso(log: Log, s: Session, qid: number): { deleted: number 
   return { deleted: qid };
 }
 
-/** Fix a QSO (a busted call or exchange): the contest row changes, and the main-log copy is rewritten if it is still local. */
+const MY_KEYS = ['MY_GRIDSQUARE', 'MY_STATE', 'MY_CNTY'] as const;
+
+/**
+ * Fix a QSO (a busted call or exchange). The contest row changes; the main log follows:
+ * - its copy is still local and only this contest row holds it: rewritten;
+ * - another log or contest row holds it too: left for them, the corrected QSO is added (when the call, band, mode
+ *   or time changed) and this row lets go of the old one;
+ * - it was already uploaded: a corrected call, band, mode or time is added as a new QSO (so it uploads), and the old
+ *   one is marked APP_W1GIV_BUSTED=Y with an event (LoTW keeps what was sent; only a matching QSO confirms);
+ * - only the exchange changed on an uploaded or shared row: unchanged (LoTW does not carry the exchange).
+ * Where the QSO was made from (MY_GRIDSQUARE, MY_STATE, MY_CNTY) stays as first logged, never the current position.
+ */
 export function editQso(cfg: Config, log: Log, s: Session, qid: number, b: Record<string, unknown>) {
   const d = contestDef(s.def)!;
   const row = log.db.prepare('SELECT * FROM contest_qsos WHERE id = ? AND session = ?').get(qid, s.id) as unknown as QsoRow | undefined;
   if (!row) throw new Bad('no such QSO in this session');
   const old = json<Record<string, string>>(row.sent);
   const q = qsoInput(d, s, { call: row.call, band: row.band, mode: row.mode, freq: row.freq, ts: row.ts, rcvd: json(row.rcvd), ...b, sent: { ...old, ...(b.sent as object | undefined) }, force: true }, 0);
-  const st = cfg.stations.find((x) => x.id === s.station)!;
-  let qsoId = row.qso_id, created = row.created_main;
-  const local = row.qso_id && row.created_main && log.db.prepare("SELECT 1 FROM qsos WHERE id = ? AND lotw_uploaded_at IS NULL AND lotw_status IN ('new', 'not_for_upload')").get(row.qso_id);
-  if (local) {
+  const st = cfg.stations.find((x) => x.id === s.station);
+  if (!st) throw new Bad(`station ${s.station} is no longer in stations.yaml`);
+  const main = row.qso_id ? log.qso(row.qso_id) : undefined;
+  const rec = adifFor(d, s, { ...st, here: hereAt(log, st, q.ts).here }, q);
+  if (main) {
+    const mf = JSON.parse(main.fields) as Record<string, string>;
+    for (const k of MY_KEYS) { if (mf[k]) rec[k] = mf[k]; else delete rec[k]; }
+  }
+  const coreChanged = !main || q.call !== row.call || q.band !== row.band || q.mode !== row.mode || q.ts !== row.ts;
+  let qsoId = row.qso_id, created = row.created_main, mainLog: string;
+  const add = () => { const a = log.addQso(rec, 'contest'); return a; };
+  if (!main) {
+    const a = add();
+    qsoId = a?.id ?? null; created = a?.created ? 1 : 0;
+    mainLog = 'added';
+  } else if (row.created_main && !shared(log, row) && unsent(log, main.id)) {
     dropMain(log, row);
-    const added = log.addQso(adifFor(d, s, { ...st, here: positionOf(log, st) }, q), 'contest');
-    qsoId = added?.id ?? null; created = added?.created ? 1 : 0;
+    const a = add();
+    qsoId = a?.id ?? null; created = a?.created ? 1 : 0;
+    mainLog = 'rewritten';
+  } else if (!coreChanged) {
+    mainLog = unsent(log, main.id) ? 'unchanged: another log holds this QSO' : 'unchanged: already uploaded (LoTW does not carry the exchange)';
+  } else {
+    const wasOurs = !!row.created_main && !shared(log, row);
+    const sentAlready = !unsent(log, main.id);
+    const a = add();
+    if (a && a.id !== main.id) {
+      detach(log, row);
+      qsoId = a.id; created = a.created ? 1 : 0;
+      if (sentAlready && wasOurs) {
+        log.markBusted(main.id, a.id);
+        mainLog = 'corrected: added as a new QSO for LoTW; the uploaded one is marked APP_W1GIV_BUSTED';
+      } else {
+        log.event('contest', true, `contest QSO ${row.call} corrected to ${q.call}; the main-log QSO ${main.id} is kept because another log has it`);
+        mainLog = 'corrected: added as a new QSO; the old main-log row is kept because another log has it';
+      }
+    } else mainLog = 'unchanged: the corrected QSO is the same main-log contact';
   }
   log.db.prepare('UPDATE contest_qsos SET ts = ?, call = ?, band = ?, mode = ?, freq = ?, sent = ?, rcvd = ?, qso_id = ?, created_main = ? WHERE id = ?')
     .run(q.ts, q.call, q.band, q.mode, q.freq, JSON.stringify(q.sent), JSON.stringify(q.rcvd), qsoId, created, qid);
-  return { qso: scored(log, s).find((x) => x.id === qid)!, mainLog: local ? 'rewritten' : row.qso_id ? 'unchanged: already uploaded or merged' : 'none' };
+  return { qso: scored(log, s).find((x) => x.id === qid)!, mainLog };
 }
 
 /** Spots on one band, marked Dupe (worked), Mult (would add one) or New, by frequency. */
@@ -317,14 +436,14 @@ export function bandMap(log: Log, s: Session, band: string) {
   const list = scored(log, s);
   const have = new Set(list.flatMap((q) => q.mults));
   const me = stationOf(log, s.callsign, zoneKeys(d, s.sent));
-  const seen = new Set(list.filter((q) => !q.dupe).map((q) => dupeKey(d, q)));
+  const worked = list.filter((q) => !q.dupe);
   const byCall = new Map<string, { call: string; freq: number; mode: string; tag: 'Dupe' | 'Mult' | 'New'; time: string }>();
   for (const sp of currentSpots()) {
     if (sp.band !== band || sp.call === s.callsign) continue;
     if (byCall.has(sp.call)) continue;
     const fam = famOf(sp.mode || 'CW');
     const them = stationOf(log, sp.call);
-    const dupe = seen.has(dupeKey(d, { call: sp.call, band, fam }));
+    const dupe = worked.some((w) => dupeOf(d, { call: sp.call, band, fam, sent: s.sent }, w));
     const mult = !dupe && (d.mults?.({ call: sp.call, band, fam, rcvd: {}, them }, me) ?? []).some((m) => !have.has(m));
     byCall.set(sp.call, { call: sp.call, freq: sp.freq, mode: sp.mode, tag: dupe ? 'Dupe' : mult ? 'Mult' : 'New', time: sp.time });
   }
@@ -333,6 +452,10 @@ export function bandMap(log: Log, s: Session, band: string) {
 
 const CAB_MODE = (mode: string) => { const f = famOf(mode); return f === 'CW' ? 'CW' : f === 'PH' ? (mode.toUpperCase() === 'FM' ? 'FM' : 'PH') : mode.toUpperCase() === 'RTTY' ? 'RY' : 'DG'; };
 const CAB_BAND: Record<string, string> = { '6M': '50', '4M': '70', '2M': '144', '1.25M': '222', '70CM': '432', '33CM': '902', '23CM': '1.2G', '13CM': '2.3G', '9CM': '3.4G', '6CM': '5.7G', '3CM': '10G' };
+/** HF band designators for a QSO with no frequency (https://wwrof.org/cabrillo/cabrillo-qso-data/: "1800 or actual
+ * frequency in kHz", 3500, 7000, 14000, 21000, 28000). The WARC and 60 m bands have none there; their lower edge is
+ * written, which is a frequency in the band. */
+const CAB_HF: Record<string, string> = { '160M': '1800', '80M': '3500', '60M': '5330', '40M': '7000', '30M': '10100', '20M': '14000', '17M': '18068', '15M': '21000', '12M': '24890', '10M': '28000' };
 
 /** Cabrillo 3.0 for the session. Category lines come from the session; QSOs in time order, dupes included (checkers expect them). */
 export function cabrillo(log: Log, s: Session, st: StationProfile | undefined): string {
@@ -354,10 +477,10 @@ export function cabrillo(log: Log, s: Session, st: StationProfile | undefined): 
     ...(c.name ? [`NAME: ${c.name}`] : []), ...(c.email ? [`EMAIL: ${c.email}`] : []), ...(c.address ? [`ADDRESS: ${c.address}`] : []),
     'CREATED-BY: w1giv',
   ];
-  const ex = (fields: Field[], x: Record<string, string>) => fields.map((fl) => (x[fl.key] || '-').padEnd(fl.kind === 'rst' ? 3 : 4)).join(' ');
+  const ex = (fields: Field[], x: Record<string, string>) => fields.map((fl) => (x[fl.key] || fl.blank || '-').padEnd(fl.kind === 'rst' ? 3 : 4)).join(' ');
   for (const q of list) {
     const t = new Date(q.ts);
-    const fq = CAB_BAND[q.band] ?? String(Math.round(q.freq ?? 0)).padStart(5);
+    const fq = CAB_BAND[q.band] ?? (q.freq ? String(Math.round(q.freq)) : CAB_HF[q.band] ?? '0');
     lines.push(`QSO: ${fq.padStart(5)} ${CAB_MODE(q.mode)} ${t.toISOString().slice(0, 10)} ${t.toISOString().slice(11, 16).replace(':', '')} ${s.callsign.padEnd(13)} ${ex(d.sent, q.sent)} ${q.call.padEnd(13)} ${ex(d.rcvd, q.rcvd)}`.trimEnd());
   }
   lines.push('END-OF-LOG:');

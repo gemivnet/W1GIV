@@ -1,6 +1,6 @@
 // Client for src/features/spots.ts: the live spot feed (DX cluster, POTA, optional RBN) marked against the log.
 import { useEffect } from 'react';
-import { ApiError, useLoad } from '../api';
+import { ApiError, useLoad, netFetch } from '../api';
 
 export type SpotSource = 'cluster' | 'rbn' | 'pota';
 /** Why a spot is needed: a new entity, a call never worked, or a worked call on a new band. Null = worked. */
@@ -17,7 +17,7 @@ export interface Heard { enabled: boolean; connected: boolean; minutes: number; 
 export interface SpotQuery { band?: string; mode?: string; source?: SpotSource[]; needed?: boolean; limit?: number }
 
 async function get<T>(path: string): Promise<T> {
-  const res = await fetch(path);
+  const res = await netFetch(path);
   const body = await res.json().catch(() => undefined);
   if (!res.ok) throw new ApiError(res.status, (body as { error?: string } | undefined)?.error ?? `HTTP ${res.status}`, body);
   return body as T;
@@ -54,12 +54,8 @@ export function usePoll<T>(fn: () => Promise<T>, deps: unknown[] = [], ms = 30_0
   return r;
 }
 
-/** 14025 kHz -> "14.025.0", the canvas's frequency style. */
-export function spotFreq(khz: number): string {
-  const [i, d = '0'] = khz.toFixed(1).split('.');
-  const mhz = Math.floor(Number(i) / 1000), rest = String(Number(i) % 1000).padStart(3, '0');
-  return `${mhz}.${rest}.${d}`;
-}
+/** 28495 kHz -> "28495.0 kHz". */
+export const spotFreq = (khz: number) => `${khz.toFixed(1)} kHz`;
 
 /** Label and chip class for the Why column. POTA spots get the green chip. */
 export function why(s: Pick<Spot, 'needed' | 'source'>): { label: string; cls: string } {

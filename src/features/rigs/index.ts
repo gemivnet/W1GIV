@@ -29,8 +29,9 @@ import type { Feature, Route, Ctx } from '../types.js';
 import { Reply } from '../types.js';
 import type { Log } from '../../db.js';
 import type { Config } from '../../config.js';
-import { RigWatcher, RigctldError, parseAddress, type RigState, type RigTarget } from './rigctld.js';
+import { RigWatcher, RigctldClient, RigctldError, first, parseAddress, type Reply as RigReply, type RigState, type RigTarget } from './rigctld.js';
 import { parseChirp, writeChirp, type MemoryInput } from './chirp.js';
+import { bandFromFreq } from '../../qso.js';
 import { WSPR_BANDS, abStats, fetchWsprSpots, parseS1p, type AbMethod, type AbResult } from './lab.js';
 
 const SCHEMA = `
@@ -166,7 +167,39 @@ interface RigRow {
   sort: number; preset_antenna: number | null; preset_power: number | null; antenna_name?: string | null;
 }
 
-function rigFields(b: Record<string, unknown>, base?: RigRow) {
+/** Why a rigctld address may not be saved, or null when it is fine. The server connects to whatever is saved here, so
+ * only shack LAN addresses are allowed: never loopback, the docker networks, link-local or "any" (0.0.0.0). */
+export function rigAddressError(a: string): string | null {
+  const s = a.trim();
+  const v6 = s.match(/^\[([^\]]+)\]:(\d+)$/);
+  const v4 = s.match(/^([^:\s\[\]]+):(\d+)$/);
+  const m = v6 ?? v4;
+  if (!m) return 'rigctld address must be host:port, like pi.lan:4532';
+  const host = m[1]!.toLowerCase(), port = Number(m[2]);
+  if (!(Number.isInteger(port) && port >= 1 && port <= 65535)) return 'the rigctld port must be 1 to 65535';
+  const lan = 'use the shack Pi\'s LAN address (10.x, 192.168.x, or a .lan / .local name)';
+  if (v6) {
+    if (host === '::1' || host === '::' || /^fe[89ab]/.test(host) || host.startsWith('::ffff:')) return `${host} is not a LAN address: ${lan}`;
+    if (/^f[cd][0-9a-f]{2}:/.test(host)) return null; // unique local (fc00::/7)
+    return `${host} is not a LAN address: ${lan}`;
+  }
+  const ip = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ip) {
+    const [x, y] = [Number(ip[1]), Number(ip[2])];
+    if ([ip[1], ip[2], ip[3], ip[4]].some((o) => Number(o) > 255)) return `${host} is not an IP address`;
+    if (x === 127) return `${host} is loopback (this server itself): ${lan}`;
+    if (x === 0) return `${host} is not a real address: ${lan}`;
+    if (x === 172 && y >= 16 && y <= 31) return `${host} is in 172.16.0.0/12, the docker networks: ${lan}`;
+    if (x === 169 && y === 254) return `${host} is link-local: ${lan}`;
+    if (x === 10 || (x === 192 && y === 168)) return null;
+    return `${host} is not a private LAN address: ${lan}`;
+  }
+  if (host === 'localhost' || host.endsWith('.localhost')) return `${host} is loopback (this server itself): ${lan}`;
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.(lan|local)$/.test(host)) return null;
+  return `${host} is not a LAN name: ${lan}`;
+}
+
+function rigFields(b: Record<string, unknown>, base?: RigRow, opts: { checkAddress?: boolean } = {}) {
   const has = (k: string) => k in b;
   const preset = obj(b.preset);
   const name = has('name') ? str(b.name, 120) : base?.name ?? '';
@@ -174,6 +207,7 @@ function rigFields(b: Record<string, unknown>, base?: RigRow) {
   const control = has('control') ? oneOf(b.control, CONTROLS, 'manual', 'control') : (base?.control ?? 'manual');
   const rigctld = has('rigctld') ? str(b.rigctld, 200) : base?.rigctld ?? '';
   if (rigctld && !parseAddress(rigctld)) throw new Bad('rigctld must be host or host:port');
+  if (opts.checkAddress && has('rigctld') && rigctld) { const err = rigAddressError(rigctld); if (err) throw new Bad(err); }
   const hm = has('hamlibModel') ? num(b.hamlibModel) : base?.hamlib_model ?? null;
   return {
     name,
@@ -238,10 +272,11 @@ function checkAntenna(log: Log, id: number | null) {
   if (id !== null && !log.db.prepare('SELECT 1 FROM rigs_antennas WHERE id = ?').get(id)) throw new Bad(`no antenna ${id}`);
 }
 
-export function saveRig(log: Log, b: Record<string, unknown>, id?: number): RigJson {
+/** Save a rig. `checkAddress` (set by the API routes) refuses rigctld addresses outside the shack LAN. */
+export function saveRig(log: Log, b: Record<string, unknown>, id?: number, opts: { checkAddress?: boolean } = {}): RigJson {
   const base = id === undefined ? undefined : rigRows(log, 'WHERE r.id = ?', id)[0];
   if (id !== undefined && !base) throw new NotFound();
-  const f = rigFields(b, base);
+  const f = rigFields(b, base, opts);
   checkAntenna(log, f.preset_antenna);
   const t = now();
   let rid = id;
@@ -358,26 +393,45 @@ export function assignSlot(log: Log, memoryId: number, rigId: number, channel?: 
   const taken = new Set((log.db.prepare('SELECT channel FROM rigs_memory_slots WHERE rig_id = ?').all(rigId) as { channel: number }[]).map((r) => r.channel));
   let ch = channel ?? 1;
   if (channel === undefined || channel === null) while (taken.has(ch)) ch++;
+  else if (!Number.isInteger(ch) || ch < 1) throw new Bad(`channel ${ch} is not a channel number: channels start at 1`);
   else if (taken.has(ch)) throw new Bad(`channel ${ch} is already used on that radio`);
-  if (!(ch >= 0) || (rig.channels && ch > rig.channels)) throw new Bad(`channel ${ch} is outside the radio's ${rig.channels} channels`);
+  if (!(ch >= 1) || (rig.channels && ch > rig.channels)) throw new Bad(`channel ${ch} is outside the radio's ${rig.channels} channels`);
   log.db.prepare('DELETE FROM rigs_memory_slots WHERE rig_id = ? AND memory_id = ?').run(rigId, memoryId);
   log.db.prepare('INSERT INTO rigs_memory_slots (memory_id, rig_id, channel) VALUES (?, ?, ?)').run(memoryId, rigId, ch);
   return { rig: rigId, channel: ch };
 }
 
+/** Import a CHIRP CSV. With a rig, each row keeps its CSV Location as the channel when that is a free channel on the
+ * radio (1 and up); rows whose Location cannot be used get the next free channel and are listed in `moved`. */
 export function importChirp(log: Log, text: string, opts: { group?: string; rig?: number } = {}) {
-  const got = parseChirp(text);
+  const rejected: string[] = [];
+  const got = parseChirp(text, rejected);
   const existing = new Set((log.db.prepare('SELECT name, freq_hz FROM rigs_memories').all() as { name: string; freq_hz: number }[]).map((r) => `${r.name.toUpperCase()}|${r.freq_hz}`));
   let added = 0, skipped = 0;
+  const placed: { id: number; m: MemoryInput }[] = [];
   for (const m of got) {
     const key = `${m.name.toUpperCase()}|${m.freq}`;
     if (existing.has(key)) { skipped++; continue; }
     existing.add(key);
-    const id = insertMemory(log, { ...m, group: opts.group || m.group });
-    if (opts.rig) assignSlot(log, id, opts.rig);
+    const { location: _loc, ...row } = m;
+    placed.push({ id: insertMemory(log, { ...row, group: opts.group || m.group }), m });
     added++;
   }
-  return { rows: got.length, added, skipped };
+  const moved: { name: string; location: number | null; channel: number }[] = [];
+  if (opts.rig) {
+    // Rows with a usable Location first, so a row without one cannot take a channel another row asked for
+    const later: typeof placed = [];
+    for (const p of placed) {
+      const loc = p.m.location;
+      if (loc !== undefined && loc >= 1) { try { assignSlot(log, p.id, opts.rig, loc); continue; } catch (e) { if (!(e instanceof Bad)) throw e; } }
+      later.push(p);
+    }
+    for (const p of later) {
+      const s = assignSlot(log, p.id, opts.rig);
+      moved.push({ name: p.m.name, location: p.m.location ?? null, channel: s.channel });
+    }
+  }
+  return { rows: got.length, added, skipped, rejected, moved };
 }
 
 export function exportChirp(log: Log, opts: { rig?: number; group?: string } = {}): string {
@@ -391,7 +445,7 @@ export function exportChirp(log: Log, opts: { rig?: number; group?: string } = {
 }
 
 /** Seed or update the inventory from JSON: a list of rigs, or { antennas, rigs, memories }. Upserts by name. */
-export function importInventory(log: Log, body: unknown) {
+export function importInventory(log: Log, body: unknown, opts: { checkAddress?: boolean } = {}) {
   const doc = Array.isArray(body) ? { rigs: body } : obj(body);
   const out = { antennas: { added: 0, updated: 0 }, rigs: { added: 0, updated: 0 }, memories: { added: 0, skipped: 0 } };
   const asList = (v: unknown, what: string) => {
@@ -417,7 +471,7 @@ export function importInventory(log: Log, body: unknown) {
         b.preset = { ...p, antennaId: a.id };
       }
       const hit = log.db.prepare('SELECT id FROM rigs_rigs WHERE LOWER(name) = LOWER(?)').get(str(r.name)) as { id: number } | undefined;
-      saveRig(log, b, hit?.id);
+      saveRig(log, b, hit?.id, opts);
       out.rigs[hit ? 'updated' : 'added']++;
     }
     for (const m of mems) {
@@ -515,6 +569,177 @@ export function stopWatchers(log: Log): void {
   watchers.delete(log);
 }
 
+// ---------- one job per rig: the lease ----------
+//
+// The scanner, the Doppler tracker and the memory read/write jobs each drive the rig for a long time. Interleaved
+// they would fight over the VFO (and a memory write could store the scanner's frequency), so each takes the rig's
+// lease first; a second job, a manual set or a morse send is refused while one is held.
+
+/** Thrown when another job holds the rig; each feature answers it like its own bad request (422). */
+export class RigBusy extends Error {
+  constructor(public owner: string) { super(`busy: ${owner} is using this rig; stop it first`); }
+}
+
+const leases = new WeakMap<Log, Map<number, { owner: string; token: symbol }>>();
+const leaseMap = (log: Log) => { let m = leases.get(log); if (!m) { m = new Map(); leases.set(log, m); } return m; };
+
+/** Who holds the rig (e.g. "the scanner"), or undefined when it is free. */
+export const rigHolder = (log: Log, rigId: number): string | undefined => leases.get(log)?.get(rigId)?.owner;
+
+/** Take the rig for `owner` ("the scanner"); throws RigBusy if someone else has it. The returned release is idempotent. */
+export function acquireRig(log: Log, rigId: number, owner: string): () => void {
+  const m = leaseMap(log);
+  const cur = m.get(rigId);
+  if (cur) throw new RigBusy(cur.owner);
+  const token = Symbol(owner);
+  m.set(rigId, { owner, token });
+  return () => { if (m.get(rigId)?.token === token) m.delete(rigId); };
+}
+
+/** The commands a job needs; tests pass a fake. */
+export interface CommandLink { command: (cmd: string) => Promise<RigReply> }
+
+/**
+ * A connection of the job's own to the rig's rigctld, so the shared watcher closing its client (idle, or a poll
+ * error) cannot cut a scan or a memory write in half. Close it when the job ends.
+ */
+export function jobLink(log: Log, rigId: number): { link: () => Promise<RigctldClient>; close: () => void } {
+  let c: RigctldClient | null = null;
+  return {
+    link: async () => {
+      const t = target(log, rigId);
+      const a = t && t.control === 'rigctld' ? parseAddress(t.address) : null;
+      if (!a) throw new RigctldError('no rigctld address set for this rig');
+      if (!c || c.host !== a.host || c.port !== a.port) { c?.close(); c = new RigctldClient(a.host, a.port, envMs('RIGS_TIMEOUT_MS', 1500, 200)); }
+      return c;
+    },
+    close: () => { c?.close(); c = null; },
+  };
+}
+
+/** A rig error that only means "this rig does not do that" (the link is fine). */
+const rigSaidNo = (e: unknown): e is RigctldError => e instanceof RigctldError && e.code !== undefined;
+
+/** PTT as the rig reports it ('0' = receiving), or null when it cannot be read. */
+export async function readPtt(c: CommandLink): Promise<string | null> {
+  try {
+    const r = await c.command('t');
+    const v = (r.values.PTT ?? first(r)).trim();
+    return /^\d$/.test(v) ? v : null;
+  } catch { return null; }
+}
+
+export interface VfoSide { freq: number; mode?: string; passband?: number }
+export interface VfoSnapshot {
+  /** the selected VFO before the job (VFOA, VFOB, MEM, Main...) */
+  vfo?: string;
+  split?: { on: boolean; tx: string };
+  a: VfoSide & { shift?: string; offset?: number; tone?: string; tsql?: string; ctcss?: string; ctcssSql?: string };
+  b?: VfoSide;
+}
+
+/**
+ * Record what a job is about to change. `vfo` also records the selected VFO and split and reads on VFO A; `b` reads
+ * VFO B's frequency and mode too; `memory` adds repeater shift and offset, TONE and TSQL and both CTCSS tones.
+ * Reads the rig cannot do are left out. Throws when the frequency cannot be read (nothing could be put back) or the
+ * link is gone.
+ */
+export async function snapshotVfo(c: CommandLink, opts: { vfo?: boolean; b?: boolean; memory?: boolean } = {}): Promise<VfoSnapshot> {
+  const soft = async (cmd: string): Promise<RigReply | undefined> => {
+    try { return await c.command(cmd); } catch (e) { if (rigSaidNo(e)) return undefined; throw e; }
+  };
+  const side = async (): Promise<VfoSide> => {
+    const fr = await c.command('f');
+    const f = Math.round(Number(fr.values.Frequency ?? first(fr)));
+    if (!(f > 0)) throw new RigctldError('could not read the rig\'s frequency, so it could not be put back afterwards');
+    const out: VfoSide = { freq: f };
+    const m = await soft('m');
+    if (m) {
+      const mode = m.values.Mode ?? m.lines[0]?.trim();
+      if (mode) out.mode = mode;
+      const pb = Number(m.values.Passband ?? m.lines[1]);
+      if (Number.isFinite(pb) && pb >= 0) out.passband = Math.round(pb);
+    }
+    return out;
+  };
+  const snap: VfoSnapshot = { a: { freq: 0 } };
+  if (opts.vfo || opts.b) {
+    const v = await soft('v');
+    const vv = v && (v.values.VFO ?? first(v));
+    if (vv) snap.vfo = vv;
+    const sp = await soft('s');
+    if (sp) {
+      const on = (sp.values.Split ?? sp.lines[0] ?? '').trim();
+      const tx = (sp.values['TX VFO'] ?? sp.lines[1] ?? '').trim();
+      if (on === '0' || on === '1') snap.split = { on: on === '1', tx: tx || 'VFOB' };
+    }
+    await soft('V VFOA');
+  }
+  snap.a = await side();
+  if (opts.memory) {
+    const val = async (key: 'shift' | 'tone' | 'tsql' | 'ctcss' | 'ctcssSql', cmd: string) => {
+      const r = await soft(cmd);
+      const x = r ? first(r) : '';
+      if (x !== '') snap.a[key] = x;
+    };
+    await val('shift', '\\get_rptr_shift');
+    const off = await soft('\\get_rptr_offs');
+    if (off && first(off) !== '' && Number.isFinite(Number(first(off)))) snap.a.offset = Math.round(Number(first(off)));
+    await val('tone', '\\get_func TONE');
+    await val('tsql', '\\get_func TSQL');
+    await val('ctcss', '\\get_ctcss_tone');
+    await val('ctcssSql', '\\get_ctcss_sql');
+  }
+  if (opts.b && (await soft('V VFOB'))) {
+    try { snap.b = await side(); } catch (e) { if (!rigSaidNo(e)) throw e; }
+    await soft('V VFOA');
+  }
+  return snap;
+}
+
+/**
+ * Put back what snapshotVfo recorded. `splitOff` sends `S 0 VFOA` first (the tracker turned split on). The restore is
+ * checked by reading VFO A's frequency back. Never throws: problems come back as warnings with ok = false.
+ */
+export async function restoreVfo(c: CommandLink, snap: VfoSnapshot, opts: { splitOff?: boolean } = {}): Promise<{ ok: boolean; warnings: string[] }> {
+  const warnings: string[] = [];
+  let ok = true;
+  const soft = async (cmd: string, what: string): Promise<boolean> => {
+    try { await c.command(cmd); return true; } catch (e) {
+      if (!rigSaidNo(e)) throw e;
+      warnings.push(`${what} could not be put back (${e.message})`);
+      return false;
+    }
+  };
+  try {
+    if (opts.splitOff) await soft('S 0 VFOA', 'split off');
+    if (snap.b) {
+      if (await soft('V VFOB', 'VFO B')) {
+        await soft(`F ${snap.b.freq}`, 'VFO B frequency');
+        if (snap.b.mode) await soft(`M ${snap.b.mode} ${snap.b.passband ?? 0}`, 'VFO B mode');
+      }
+    }
+    if (snap.vfo !== undefined || snap.b) await soft('V VFOA', 'VFO A');
+    const a = snap.a;
+    await soft(`F ${a.freq}`, 'frequency');
+    if (a.mode) await soft(`M ${a.mode} ${a.passband ?? 0}`, 'mode');
+    if (a.shift !== undefined) await soft(`\\set_rptr_shift ${a.shift}`, 'repeater shift');
+    if (a.offset !== undefined) await soft(`\\set_rptr_offs ${a.offset}`, 'repeater offset');
+    if (a.ctcss !== undefined && Number(a.ctcss) > 0) await soft(`\\set_ctcss_tone ${a.ctcss}`, 'CTCSS tone');
+    if (a.ctcssSql !== undefined && Number(a.ctcssSql) > 0) await soft(`\\set_ctcss_sql ${a.ctcssSql}`, 'CTCSS squelch tone');
+    if (a.tone !== undefined) await soft(`\\set_func TONE ${a.tone === '1' ? 1 : 0}`, 'TONE');
+    if (a.tsql !== undefined) await soft(`\\set_func TSQL ${a.tsql === '1' ? 1 : 0}`, 'TSQL');
+    const back = Math.round(Number(first(await c.command('f'))));
+    if (back !== a.freq) { ok = false; warnings.push(`the rig reads ${back} Hz after the restore, not ${a.freq} Hz: check the radio`); }
+    if (snap.split && (snap.split.on || !opts.splitOff)) await soft(`S ${snap.split.on ? 1 : 0} ${snap.split.tx}`, 'split');
+    if (snap.vfo && snap.vfo !== 'VFOA') await soft(`V ${snap.vfo}`, 'the selected VFO');
+  } catch (e) {
+    ok = false;
+    warnings.push(`the link dropped while putting the rig back (${(e as Error).message}): check the radio`);
+  }
+  return { ok: ok && !warnings.some((w) => /frequency could not/.test(w)), warnings };
+}
+
 /** State without opening a connection, for rigs that are not polled (manual, unconfigured). */
 function staticState(log: Log, id: number): RigState | null {
   const t = target(log, id);
@@ -601,16 +826,26 @@ function streamAll(ctx: Ctx, log: Log): void {
 
 const MODE_RE = /^[A-Z]{2,8}$/;
 
+export const FREQ_MIN = 100_000, FREQ_MAX = 10_000_000_000, PASSBAND_MAX = 20_000;
+
+function checkBusy(log: Log, id: number): void {
+  const h = rigHolder(log, id);
+  if (h) throw new RigBusy(h);
+}
+
 export async function setRig(log: Log, id: number, b: Record<string, unknown>): Promise<RigState> {
   const t = target(log, id);
   if (!t) throw new NotFound();
   if (t.control !== 'rigctld') throw new Bad('this rig is not computer controlled');
   if (!parseAddress(t.address)) throw new Bad('set the rigctld address (the shack Pi) for this rig first');
   const freq = b.freq === undefined ? undefined : hz(b.freq, 'freq');
+  if (freq !== undefined && !(freq >= FREQ_MIN && freq <= FREQ_MAX)) throw new Bad(`frequency ${freq} Hz is outside 100 kHz to 10 GHz`);
   const mode = b.mode === undefined ? undefined : str(b.mode, 10).toUpperCase();
   if (freq === undefined && mode === undefined) throw new Bad('send freq and/or mode');
   if (mode !== undefined && !MODE_RE.test(mode)) throw new Bad(`not a hamlib mode: ${mode}`);
-  const pb = b.passband === undefined ? 0 : Math.trunc(num(b.passband) ?? 0);
+  const pb = b.passband === undefined ? 0 : num(b.passband) ?? 0;
+  if (!(Number.isInteger(pb) && pb >= 0 && pb <= PASSBAND_MAX)) throw new Bad(`passband must be 0 to ${PASSBAND_MAX} Hz (0 = the rig's default)`);
+  checkBusy(log, id);
   const w = watcher(log, id);
   const c = await w.link();
   if (freq !== undefined) await c.command(`F ${freq}`);
@@ -619,6 +854,8 @@ export async function setRig(log: Log, id: number, b: Record<string, unknown>): 
   return w.touch();
 }
 
+const morseBusy = new WeakMap<Log, Set<number>>();
+
 /** Key CW through the radio's own keyer (hamlib send_morse), or stop sending. Text: letters, digits, / ? . , = and spaces. */
 export async function sendMorse(log: Log, id: number, b: Record<string, unknown>): Promise<{ sent: string } | { stopped: true }> {
   const t = target(log, id);
@@ -626,11 +863,25 @@ export async function sendMorse(log: Log, id: number, b: Record<string, unknown>
   if (t.control !== 'rigctld') throw new Bad('this rig is not computer controlled');
   if (!parseAddress(t.address)) throw new Bad('set the rigctld address (the shack Pi) for this rig first');
   const c = await watcher(log, id).link();
+  // Stopping a transmission is always allowed, whoever holds the rig
   if (b.stop === true) { await c.command('\\stop_morse'); return { stopped: true }; }
   const text = str(b.text, 200).toUpperCase().replace(/\s+/g, ' ').trim();
   if (!text) throw new Bad('send text');
   if (!/^[A-Z0-9/?.,= ]+$/.test(text)) throw new Bad('CW text may only hold letters, digits, spaces and / ? . , =');
-  await c.command(`b ${text}`);
+  checkBusy(log, id);
+  let busy = morseBusy.get(log);
+  if (!busy) { busy = new Set(); morseBusy.set(log, busy); }
+  if (busy.has(id)) throw new RigBusy('another morse send');
+  busy.add(id);
+  try {
+    // Key only inside an amateur band, and only in CW: anything else would put a carrier where it does not belong
+    const f = Math.round(Number(first(await c.command('f'))));
+    if (!bandFromFreq(String(f / 1e6))) throw new Bad(`the rig is on ${(f / 1e6).toFixed(4)} MHz, outside the amateur bands: tune into a band before sending CW`);
+    const m = await c.command('m');
+    const mode = (m.values.Mode ?? m.lines[0] ?? '').trim().toUpperCase();
+    if (mode !== 'CW' && mode !== 'CWR') throw new Bad(`the rig is in ${mode || 'an unknown mode'}, not CW: switch it to CW before sending`);
+    await c.command(`b ${text}`);
+  } finally { busy.delete(id); }
   return { sent: text };
 }
 
@@ -642,6 +893,7 @@ function wrap(fn: (ctx: Ctx) => unknown): (ctx: Ctx) => Promise<unknown> {
   return async (ctx) => {
     try { return await fn(ctx); } catch (e) {
       if (e instanceof Bad) return new Reply(400, { error: e.message });
+      if (e instanceof RigBusy) return new Reply(422, { error: e.message, busy: e.owner });
       if (e instanceof NotFound) return new Reply(404, { error: 'not found' });
       if (e instanceof RigctldError) return new Reply(503, { error: e.message, offline: e.code === undefined });
       const msg = (e as Error).message;
@@ -731,12 +983,12 @@ const routes: Route[] = ([
   } },
 
   { method: 'GET', path: '/api/rigs', handle: (c) => listRigs(c.log) },
-  { method: 'POST', path: '/api/rigs', handle: async (c) => saveRig(c.log, obj(await parseJsonBody(c))) },
-  { method: 'POST', path: '/api/rigs/import', handle: async (c) => importInventory(c.log, await parseJsonBody(c)) },
+  { method: 'POST', path: '/api/rigs', handle: async (c) => saveRig(c.log, obj(await parseJsonBody(c)), undefined, { checkAddress: true }) },
+  { method: 'POST', path: '/api/rigs/import', handle: async (c) => importInventory(c.log, await parseJsonBody(c), { checkAddress: true }) },
   { method: 'GET', path: '/api/rigs/active', handle: (c) => getRig(c.log, resolveId(c.log, 'active')) },
   { method: 'GET', path: '/api/rigs/stream', handle: (c) => streamAll(c, c.log) },
   { method: 'GET', path: R('/(?<id>\\d+)'), handle: (c) => getRig(c.log, resolveId(c.log, c.params.id!)) },
-  { method: 'PUT', path: R('/(?<id>\\d+)'), handle: async (c) => saveRig(c.log, obj(await parseJsonBody(c)), idOf(c)) },
+  { method: 'PUT', path: R('/(?<id>\\d+)'), handle: async (c) => saveRig(c.log, obj(await parseJsonBody(c)), idOf(c), { checkAddress: true }) },
   { method: 'DELETE', path: R('/(?<id>\\d+)'), handle: (c) => { const r = del('rigs_rigs')(c); watchers.get(c.log)?.get(idOf(c))?.stop(); return r; } },
   { method: 'POST', path: R('/(?<id>\\d+)/activate'), handle: (c) => { activate(c.log, idOf(c)); return getRig(c.log, idOf(c)); } },
   { method: 'GET', path: R('/(?<id>\\d+|active)/state'), handle: async (c) => rigState(c.log, resolveId(c.log, c.params.id!)) },

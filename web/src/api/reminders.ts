@@ -1,13 +1,13 @@
 // Reminders: the server keeps what to be reminded of; this tab shows browser notifications for them.
 import { useEffect, useState } from 'react';
-import { ApiError } from '../api';
+import { ApiError, netFetch } from '../api';
 
 export interface Reminder { id: string; kind: 'net' | 'sked' | 'sat'; title: string; at: string; leadMin: number; detail: string; link: string }
 export interface SatReminder { id: number; norad: number; sat: string; aos: string; los: string; leadMin: number }
 export interface ReminderSettings { nets: Record<string, number>; sats: SatReminder[] }
 
 async function req<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
-  const res = await fetch(path, init?.body === undefined ? { method: init?.method } : {
+  const res = await netFetch(path, init?.body === undefined ? { method: init?.method } : {
     method: init.method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(init.body),
   });
   const body = await res.json().catch(() => undefined);

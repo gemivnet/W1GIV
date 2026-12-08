@@ -41,9 +41,13 @@ function rangeLabel(r: Range, from: string, to: string) {
 }
 
 // ─── What a day shows ────────────────────────────────────────────────────────
-type Item = { id: string; kind: Kind; t: string; n: string; f: string; cancelled?: boolean; e?: CalEvent; contests?: CalEvent[] };
+type Item = { id: string; kind: Kind; t: string; n: string; f: string; cancelled?: boolean; e?: CalEvent; contests?: CalEvent[]; passes?: CalEvent[]; day?: string; marker?: boolean };
+/** Pass predictions run 72 hours ahead (src/features/nets.ts): orbital elements get less accurate past that. */
+const PASS_HOURS = 72;
+const maxEl = (e: CalEvent) => Number(/Max (\d+)/.exec(e.timeText ?? '')?.[1] ?? 0);
+const satName = (e: CalEvent) => e.title.replace(/ pass$/, '');
 
-function itemsFor(day: string, events: CalEvent[]): Item[] {
+function itemsFor(day: string, events: CalEvent[], passEnd?: { date: string; time: string }): Item[] {
   const on = events.filter((e) => e.date <= day && (e.endDate ?? e.date) >= day);
   const label = (e: CalEvent) => {
     if (!e.endDate || day === e.date) return e.time ?? 'All day';
@@ -62,14 +66,41 @@ function itemsFor(day: string, events: CalEvent[]): Item[] {
   if (contests.length > 1) {
     items.push({ id: `contests:${day}`, kind: 'contest', t: label(contests[0]!), n: `${contests.length} contests`, f: contests.slice(0, 2).map((c) => c.title).join(', ') + (contests.length > 2 ? '...' : ''), contests });
   }
+  // Satellite passes the same way: a dozen a day would push everything else off the screen.
+  const passes = on.filter((e) => e.kind === 'sat');
+  let passAt = -1;
   for (const e of on) {
     if (e.kind === 'contest' && contests.length > 1) continue;
+    if (e.kind === 'sat' && passes.length > 1) {
+      if (passAt < 0) passAt = items.length;
+      continue;
+    }
     items.push({ id: e.id, kind: e.kind, t: label(e), n: e.kind === 'sked' ? `Sked · ${e.title}` : e.title, f: sub(e), cancelled: e.cancelled, e });
   }
-  return items;
+  if (passes.length > 1) {
+    const best = passes.slice().sort((a, b) => maxEl(b) - maxEl(a)).slice(0, 2).map((p) => `${satName(p)} ${maxEl(p)}°`).join(', ');
+    items.splice(passAt, 0, {
+      id: `sats:${day}`, kind: 'sat', day, t: `${passes[0]!.time} to ${passes[passes.length - 1]!.time}`,
+      n: `${passes.length} good passes`, f: `Best: ${best}`, passes,
+    });
+  }
+  if (passEnd && passEnd.date === day) {
+    items.push({ id: `passend:${day}`, kind: 'sat', day, t: passEnd.time, n: 'Pass predictions end', f: `Passes are predicted ${PASS_HOURS} hours ahead`, marker: true });
+  }
+  // In time order, all-day and carried-over entries first.
+  const key = (it: Item) => /^\d\d:\d\d/.exec(it.t)?.[0] ?? '';
+  return items.sort((a, b) => key(a).localeCompare(key(b)));
 }
 
 function EventButton({ it, on, pick, compact }: { it: Item; on: boolean; pick: (it: Item) => void; compact?: boolean }) {
+  if (it.marker) {
+    return (
+      <div role="note" style={{ display: 'flex', flexDirection: 'column', gap: 1, padding: compact ? '3px 6px' : '6px 8px', borderRadius: 8, border: '1.5px dashed #C9B8EC', fontSize: 11, color: 'var(--ink2)', minWidth: 0 }}>
+        <span className="m">{it.t}</span><span style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{it.n}</span>
+        {!compact && <span style={{ color: 'var(--muted)', overflowWrap: 'anywhere' }}>{it.f}</span>}
+      </div>
+    );
+  }
   return (
     <button type="button" aria-pressed={on} onClick={() => pick(it)}
       style={{ display: 'flex', flexDirection: 'column', gap: 1, padding: compact ? '4px 6px' : '7px 8px', borderRadius: compact ? 6 : 8, border: 0, font: 'inherit', textAlign: 'left', cursor: 'pointer', color: 'var(--ink)', background: KIND_BG[it.kind], boxShadow: on ? 'inset 0 0 0 2px #0071E3' : undefined, minWidth: 0 }}>
@@ -207,6 +238,29 @@ function Detail({ it, cal, now, onChange, note, edit }: { it: Item | undefined; 
       </>
     ));
   }
+  if (it.passes) {
+    return card('Satellite passes', (
+      <>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div><div className="lbl">{DAY_NAMES[wday(it.day!)]!.toUpperCase()} · SATELLITE PASSES</div><div style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>{it.n}</div></div>
+          <div style={{ flex: 1 }} /><span className="chip info">Satellite passes</span>
+        </div>
+        <div>
+          {it.passes.map((p) => (
+            <div key={p.id} style={{ display: 'flex', gap: 12, padding: '8px 0', borderTop: '1px solid var(--line2)', alignItems: 'baseline' }}>
+              <span className="m" style={{ fontSize: 12, color: 'var(--muted)', flex: '0 0 auto', whiteSpace: 'nowrap' }}>{p.time} to {p.endTime}</span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <span style={{ fontSize: 13, fontWeight: 600 }}>{satName(p)}</span>
+                <div style={{ fontSize: 12, color: 'var(--muted)' }}>{[p.mode, p.timeText].filter(Boolean).join(' · ')}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div style={{ fontSize: 12, color: 'var(--muted)' }}>Local times. Good passes only: FM or linear satellites that climb to 30° or more, predicted {PASS_HOURS} hours ahead. <Link to="/satellites">Open in Satellites</Link></div>
+      </>
+    ));
+  }
+  if (it.marker) return card('Pass predictions', <div style={{ fontSize: 13, color: 'var(--ink2)' }}>Satellite passes are predicted {PASS_HOURS} hours ahead, so the calendar has none after {it.t} on {short(it.day!)}.</div>);
   const e = it.e!;
   return card(e.title, (
     <>
@@ -474,7 +528,12 @@ export default function Nets() {
     if (c) for (let d = c.from; d <= c.to; d = addDays(d, 1)) out.push(d);
     return out;
   }, [c]);
-  const byDay = useMemo(() => new Map(days.map((d) => [d, itemsFor(d, c?.events ?? [])])), [days, c]);
+  // Where the pass predictions stop (72 h from now), shown on that day so an empty day after it is not mistaken for no passes.
+  const passEndMs = Math.floor(now / 3600000) * 3600000 + PASS_HOURS * 3600000;
+  const passEnd = c && c.events.some((e) => e.kind === 'sat')
+    ? { date: new Intl.DateTimeFormat('en-CA', { timeZone: c.zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(passEndMs)), time: localHM(new Date(passEndMs).toISOString(), c.zone) }
+    : undefined;
+  const byDay = useMemo(() => new Map(days.map((d) => [d, itemsFor(d, c?.events ?? [], passEnd)])), [days, c, passEnd?.date, passEnd?.time]);
   const allItems = useMemo(() => [...byDay.values()].flat(), [byDay]);
   // Default selection: the next net or sked from now, else the first thing in view.
   const sel = allItems.find((i) => i.id === selId)

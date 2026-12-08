@@ -102,6 +102,11 @@ function Detail({ q, crumb }: { q: Qso; crumb: React.ReactNode }) {
   const rstS = v('RST_SENT'), rstR = v('RST_RCVD');
   const dxcc = v('DXCC'), cq = v('CQZ'), itu = v('ITUZ');
   const myGrid = v('MY_GRIDSQUARE');
+  // A DXCC number without COUNTRY: the name from the callsign lookup when it is the same entity, else just the number.
+  const dxccName = (d: string) => {
+    const name = country || (lk.data?.entity && lk.data.dxcc === Number(d) ? lk.data.entity : '');
+    return name ? `${name} (${Number(d)})` : `DXCC ${Number(d)}`;
+  };
 
   const contact: Row[] = [
     ['Date', date(q.time), true],
@@ -110,7 +115,7 @@ function Detail({ q, crumb }: { q: Qso; crumb: React.ReactNode }) {
     ['Band · mode', `${band(q.band)} · ${mode(q)}`],
     ['RST sent / rcvd', rstS || rstR ? `${rstS || '?'} / ${rstR || '?'}` : '', true],
     ['Distance', path(myGrid || st?.grid, grid), true],
-    ['DXCC', dxcc ? `${country || 'Entity'} (${dxcc})` : country || (lk.data?.dxcc
+    ['DXCC', dxcc ? dxccName(dxcc) : country || (lk.data?.dxcc
       ? <>{lk.data.entity} ({lk.data.dxcc}) <span style={{ color: 'var(--muted)' }}>· from the callsign</span></> : '')],
     ['County', v('CNTY')],
     ['Zones', [cq && `CQ ${Number(cq)}`, itu && `ITU ${Number(itu)}`].filter(Boolean).join(' · ')],
@@ -172,7 +177,7 @@ function Detail({ q, crumb }: { q: Qso; crumb: React.ReactNode }) {
 
       <div className="qd-g2" style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 16, alignItems: 'start' }}>
         <section className="card" aria-label="All fields" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><h2>All fields</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>{Object.keys(f).length} ADIF fields, station defaults included</span></div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><h2>{rest.length ? `${rest.length} more ${rest.length === 1 ? 'field' : 'fields'} (${Object.keys(f).length} in all)` : `All fields (${Object.keys(f).length})`}</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>ADIF fields not shown above, station defaults included</span></div>
           {rest.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>Every field is shown above.</div> : (
             <div className="kv qd-kv" style={{ gridTemplateColumns: 'minmax(120px,max-content) minmax(0,1fr)' }}>
               {rest.flatMap((k) => [

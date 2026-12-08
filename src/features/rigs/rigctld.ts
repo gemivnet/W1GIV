@@ -12,8 +12,8 @@
 //   +F 7074000    ->  set_freq: 7074000\nRPRT 0\n
 //   +M USB 0      ->  set_mode: USB 0\nRPRT 0\n                  (passband 0 = the rig's default)
 //
-// A command the rig cannot do answers `RPRT -11` (not available) or another negative code; we remember that and
-// stop asking. A refused connection or a timeout makes the rig "offline": never an exception that escapes.
+// A read the rig cannot do answers `RPRT -11` (not available) or `RPRT -4` (not implemented); we remember that and
+// stop asking until the next reconnect. Other negative codes (a busy rig, a timeout on the CI-V bus) are one-off. A refused connection or a timeout makes the rig "offline": never an exception that escapes.
 import { Socket } from 'node:net';
 
 export class RigctldError extends Error {
@@ -177,7 +177,10 @@ export function parseAddress(a: string): { host: string; port: number } | null {
   return { host: m[1]!, port };
 }
 
-/** Read everything the rig can tell us in one go. Unsupported reads are remembered in `skip`. */
+/** Codes that mean the rig will never answer this read, so it is worth not asking again. */
+export const UNSUPPORTED = new Set([-11, -4]);
+
+/** Read everything the rig can tell us in one go. Unsupported reads (-11, -4) are remembered in `skip`. */
 export async function readState(c: RigctldClient, skip: Set<string>, maxPower: number | null): Promise<Omit<RigState, 'id' | 'status' | 'at'>> {
   const out: Omit<RigState, 'id' | 'status' | 'at'> = {};
   const f = await c.command('f'); // frequency is required: if this fails the rig counts as offline
@@ -185,7 +188,8 @@ export async function readState(c: RigctldClient, skip: Set<string>, maxPower: n
   const opt = async (key: string, cmd: string, use: (r: Reply) => void) => {
     if (skip.has(key)) return;
     try { use(await c.command(cmd)); } catch (e) {
-      if (e instanceof RigctldError && e.code !== undefined) skip.add(key); else throw e;
+      if (!(e instanceof RigctldError) || e.code === undefined) throw e; // the link is gone
+      if (UNSUPPORTED.has(e.code)) skip.add(key); // any other rig error: just not this time
     }
   };
   await opt('mode', 'm', (r) => { out.mode = r.values.Mode; const pb = Number(r.values.Passband); if (Number.isFinite(pb)) out.passband = pb; });
@@ -281,6 +285,7 @@ export class RigWatcher {
     if (this.state.status === 'offline' && Date.now() < this.retryAt) return; // back off after a failure
     try {
       const c = await this.link();
+      if (!c.connected) this.skip.clear(); // a new connection (maybe a different radio behind it): ask everything again
       const s = await readState(c, this.skip, t.maxPower);
       this.emit({ id: this.id, status: 'online', ...s, at });
     } catch (e) {

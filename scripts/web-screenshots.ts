@@ -24,6 +24,11 @@ const rss = [
 ].map(([t, w], i) => `<item><title>${t}</title><link>https://example.org/contest/${i}</link><description>${w}</description></item>`).join('');
 writeFileSync(join(tmp, 'contests.rss'), `<rss><channel>${rss}</channel></rss>`);
 
+// Start from a clean environment: a local run must never pull real data or credentials into committed images
+for (const k of Object.keys(process.env)) {
+  if (/^(QRZ_|LOTW_|TQSL_|P12_|KUMA_|W1GIV_|SATS_)/.test(k) || ['TQSLDIR'].includes(k)) delete process.env[k];
+}
+Object.assign(process.env, { W1GIV_POTA: '0', W1GIV_DXCLUSTER: 'off', W1GIV_CTY_URL: 'off', W1GIV_CALLOOK: 'off', W1GIV_WSJTX_PORT: 'off' });
 Object.assign(process.env, {
   W1GIV_DATA: tmp, W1GIV_STATIONS: new URL('../test/fixtures/stations.yaml', import.meta.url).pathname,
   TQSLDIR: join(tmp, 'tqsl'), TQSL_CRQ_BIN: helper, W1GIV_CONTESTS_FILE: join(tmp, 'contests.rss'), W1GIV_FAKE_NOW: NOW,

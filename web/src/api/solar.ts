@@ -1,5 +1,5 @@
 // Client for src/features/solar.ts: N0NBH solar and band conditions (hamqsl.com), refreshed hourly by the server.
-import { ApiError } from '../api';
+import { ApiError, netFetch } from '../api';
 
 export interface SolarBand { band: string; day?: string; night?: string }
 export interface SolarVhf { name: string; location: string; value: string }
@@ -17,7 +17,7 @@ export interface Solar {
 export const solarApi = {
   /** Rejects with ApiError 503 until the server has fetched the feed once. */
   get: async (): Promise<Solar> => {
-    const res = await fetch('/api/solar');
+    const res = await netFetch('/api/solar');
     const body = await res.json().catch(() => undefined);
     if (!res.ok) throw new ApiError(res.status, (body as { error?: string } | undefined)?.error ?? `HTTP ${res.status}`, body);
     return body as Solar;
@@ -34,3 +34,6 @@ export function vhfLabel(v: SolarVhf): string {
     .replace('europe', 'Europe').replace(/_(\d)m$/, ' $1 m').replace(/_/g, ' ');
   return `${name}, ${loc}`;
 }
+
+/** "80m-40m" -> "80 m to 40 m", the one way every screen writes a band range. */
+export const bandRange = (b: string) => b.replace(/(\d)\s*m\b/gi, '$1 m').replace(/\s*-\s*/, ' to ');

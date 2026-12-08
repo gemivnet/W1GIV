@@ -13,11 +13,12 @@ export const NAV: { label: string; items: NavItem[] }[] = [
   { label: 'ACTIVITY', items: [{ key: 'spots', label: 'Spots & Propagation', to: '/spots' }, { key: 'sats', label: 'Satellites', to: '/satellites' }, { key: 'nets', label: 'Nets & Skeds', to: '/nets' }] },
 ];
 
-export function activeKey(path: string): IconName {
-  const p = path.split('?')[0]!;
+/** The nav item for a path, or null for a page that is not in the menu (the 404 page highlights nothing). */
+export function activeKey(path: string): IconName | null {
+  const p = path.split('?')[0]!.replace(/\/+$/, '') || '/';
   if (p.startsWith('/qso/')) return 'logbook';
-  for (const g of NAV) for (const it of g.items) if (it.to !== '/' && p.startsWith(it.to)) return it.key;
-  return 'operate';
+  for (const g of NAV) for (const it of g.items) if (p === it.to || (it.to !== '/' && p.startsWith(`${it.to}/`))) return it.key;
+  return null;
 }
 
 export function Sidebar({ status, open, onNavigate }: { status?: Status; open: boolean; onNavigate: () => void }) {

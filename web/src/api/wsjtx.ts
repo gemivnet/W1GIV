@@ -11,7 +11,9 @@ export interface WDecode {
   seq: number; utc: string; at: string; snr: number; dt: number; df: number; mode: string; message: string; lowConfidence: boolean;
   cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: Needed;
 }
-export interface WLogged { at: string; call: string; band: string; mode: string; id: number | null; error?: string }
+export interface WLogged { at: string; call: string; band: string; mode: string; id: number | null; error?: string; pending?: number }
+/** A QSO WSJT-X logged that no live profile took: kept on the server until a retry logs it or it is removed. */
+export interface WPending { id: number; at: string; instance: string; call: string; reason: string; band: string; mode: string; date: string; time: string; myGrid: string; stationCall: string }
 export interface WInstance {
   id: string; address: string; version: string; lastSeen: string; online: boolean; status: WStatus | null; band: string | null;
   decodes: WDecode[]; lastSeq: number; logged: WLogged[];
@@ -31,6 +33,18 @@ export const wsjtxApi = {
     if (!res.ok) throw new ApiError(res.status, (j as { error?: string } | undefined)?.error ?? `HTTP ${res.status}`, j);
     return j as WsjtxReply;
   },
+  pending: async (): Promise<WPending[]> => {
+    const res = await fetch('/api/wsjtx/pending');
+    if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`);
+    return ((await res.json()) as { pending: WPending[] }).pending;
+  },
+  retry: async (id?: number): Promise<{ logged: number; still: number }> => {
+    const res = await fetch('/api/wsjtx/pending/retry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(id ? { id } : {}) });
+    const j = await res.json().catch(() => undefined);
+    if (!res.ok) throw new ApiError(res.status, (j as { error?: string } | undefined)?.error ?? `HTTP ${res.status}`, j);
+    return j as { logged: number; still: number };
+  },
+  dropPending: async (id: number) => { const res = await fetch(`/api/wsjtx/pending/${id}`, { method: 'DELETE' }); if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`); },
   reply: (id: string, seq: number) => send('/api/wsjtx/reply', { id, seq }),
   halt: (id: string, autoOnly = false) => send('/api/wsjtx/halt', { id, autoOnly }),
   freeText: (id: string, text: string, sendNow: boolean) => send('/api/wsjtx/freetext', { id, text, send: sendNow }),

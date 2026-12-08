@@ -2,7 +2,7 @@
 // rigctld and stopping on signal. This page starts and steers it, shows what it hears and the hit log.
 import { useEffect, useState, type FormEvent } from 'react';
 import { useLoad } from '../api';
-import { fmtS, rigsApi } from '../api/rigs';
+import { fmtS, rigsApi, rigControlWhy } from '../api/rigs';
 import { running, scannerApi, type ScanHit, type ScannerView } from '../api/scanner';
 import { Failed, Loading, Seg } from '../components/ui';
 import { Link } from '../router';
@@ -36,6 +36,9 @@ function Setup({ lists, onStarted }: { lists: ScannerView['lists']; onStarted: (
   const [err, setErr] = useState('');
   const ctl = (rigs.data ?? []).filter((r) => r.control === 'rigctld');
   useEffect(() => { if (rig === '' && ctl.length) setRig((ctl.find((r) => r.active) ?? ctl[0]!).id); }, [ctl.length]);
+  const why = ctl.length ? rigControlWhy(ctl.find((r) => r.id === rig)) : '';
+  const nothing = src === 'memories' ? groups.size === 0
+    : !(Number(range.from) > 0 && Number(range.to) > Number(range.from) && Number(range.step) > 0);
   async function start(e: FormEvent) {
     e.preventDefault();
     try {
@@ -82,11 +85,12 @@ function Setup({ lists, onStarted }: { lists: ScannerView['lists']; onStarted: (
         </div>
       )}
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-        {lbl(`STOP AT ${fmtS(threshold)} (${threshold} DB)`, <input type="range" min={-54} max={30} step={6} value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} />, 220)}
-        {lbl('LISTEN PER CHANNEL MS', <input className="inp m" value={dwell} onChange={(e) => setDwell(e.target.value)} />, 110)}
-        {lbl('HANG TIME S', <input className="inp m" value={hang} onChange={(e) => setHang(e.target.value)} />, 90)}
-        <button className="btn bp" type="submit" disabled={ctl.length === 0 || (src === 'memories' && groups.size === 0 && lists.length > 0)}>Start scanning</button>
+        {lbl(`STOP AT ${fmtS(threshold)} (${threshold < 0 ? `${-threshold} dB below S9` : threshold > 0 ? `${threshold} dB over S9` : 'S9'})`, <input type="range" min={-54} max={30} step={6} value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} />, 220)}
+        {lbl('LISTEN PER CHANNEL (ms)', <input className="inp m" value={dwell} onChange={(e) => setDwell(e.target.value)} />, 110)}
+        {lbl('HANG TIME (s)', <input className="inp m" value={hang} onChange={(e) => setHang(e.target.value)} />, 90)}
+        <button className="btn bp" type="submit" disabled={ctl.length === 0 || !!why || nothing}>Start scanning</button>
       </div>
+      {why && <div style={{ fontSize: 12, color: 'var(--muted)' }}>{why}</div>}
       <div style={{ fontSize: 12, color: 'var(--muted)' }}>The scan runs on the server and keeps going with this page closed. It retunes the radio, so stop it before you operate.</div>
       {err && <div role="status" className="chip bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{err}</div>}
     </form>
@@ -129,6 +133,7 @@ function NowHearing({ v, reload }: { v: ScannerView; reload: () => void }) {
           {s.status === 'holding' && <span className="m" style={{ fontSize: 14, color: 'var(--muted)' }}>for {dur(held)}</span>}
         </div>
       )}
+      {(s.tx || s.note) && live && <div role="status" className={s.tx ? 'chip warn' : 'chip'} style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{s.tx ? `Holding while you transmit.${s.note ? ` ${s.note}` : ''}` : s.note}</div>}
       {s.error && <div role="status" className="chip bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{s.error}</div>}
       <div role="img" aria-label={`Signal per channel, ${bars.length} bars`} style={{ display: 'flex', alignItems: 'flex-end', gap: 2, height: 90, borderBottom: '1px solid var(--line2)' }}>
         {bars.map((b, i) => (

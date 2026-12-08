@@ -1,11 +1,13 @@
 // Scanner client: /api/scanner (a scan runs on the server and steps the rig over rigctld).
-import { ApiError } from '../api';
+import { ApiError, netFetch } from '../api';
 
 export interface Channel { name: string; freq: number; mode: string; group: string }
 export interface ScanState {
   id: number; rig: number; source: 'memories' | 'range'; label: string; channels: Channel[]; threshold: number; dwellMs: number; hangMs: number;
   status: 'scanning' | 'holding' | 'paused' | 'stopped' | 'error'; error?: string; index: number; current: Channel | null; level: number | null;
   since: string | null; peak: number | null; lockouts: number[]; levels: Record<number, { db: number; at: string }>; steps: number; hits: number; startedAt: string;
+  /** The rig is transmitting (or PTT cannot be read), so the scan holds and does not retune. */
+  tx?: boolean; note?: string;
 }
 export interface ScanList { group: string; channels: number; skipped: number; lo: number; hi: number }
 export interface ScanHit { id: number; at: string; rig: number; name: string; freq: number; mode: string; seconds: number; peak: number | null }
@@ -16,7 +18,7 @@ export interface StartScan {
 }
 
 async function req<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-  const res = await fetch(path, body === undefined ? { method } : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const res = await netFetch(path, body === undefined ? { method } : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const j = await res.json().catch(() => undefined);
   if (!res.ok) throw new ApiError(res.status, (j as { error?: string } | undefined)?.error ?? `HTTP ${res.status}`, j);
   return j as T;

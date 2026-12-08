@@ -1,11 +1,17 @@
 // Write a radio's channel plan into its memories over rigctld, or read its memories back. Per channel: set VFO A
 // to the frequency, mode, repeater shift and offset and tone, select the memory (set_mem) and copy the VFO into
 // it (vfo_op FROM_VFO, Icom CI-V 0x09), then read it back (TO_VFO) to check. Names are not written: hamlib has no
-// portable way to set them. Settings a rig does not take become warnings on that channel, not failures. The rig's
-// frequency and mode are put back when the job ends. Runs as a job the page polls; one per rig at a time.
+// portable way to set them. Settings a rig does not take become warnings on that channel, not failures. Before a
+// channel is overwritten its old contents are read and kept in the result (`previous`). Channels go into whichever
+// memory group (bank) is selected on the radio: hamlib has no portable bank select for the IC-7100.
+//
+// The job holds the rig's lease (no scan, Doppler or manual set in between), uses a connection of its own, records
+// VFO A (frequency, mode, passband, shift, offset, TONE, TSQL, tones, split, the selected VFO) first and puts all of
+// it back at the end, checked by reading the frequency back. Runs as a job the page polls; one per rig at a time.
 import type { Log } from '../db.js';
 import { clock } from '../extras.js';
-import { assignSlot, listMemories, saveMemory, target, watcher } from './rigs/index.js';
+import { acquireRig, assignSlot, jobLink, listMemories, restoreVfo, RigBusy, saveMemory, snapshotVfo, target } from './rigs/index.js';
+import { chirpToneNote, isRxOnly } from './rigs/chirp.js';
 import { first, parseAddress, RigctldError } from './rigs/rigctld.js';
 import type { ScanLink } from './scanner.js';
 import { hamlibMode } from './scanner.js';
@@ -13,12 +19,21 @@ import { Reply, type Ctx, type Feature } from './types.js';
 
 class Bad extends Error {}
 
-export interface ChannelResult { channel: number; name?: string; freq?: number; ok: boolean; verified?: boolean; warnings: string[]; error?: string }
+export interface ChannelResult {
+  channel: number; name?: string; freq?: number; ok: boolean; verified?: boolean; warnings: string[]; error?: string;
+  /** What the channel held before it was overwritten (null = it was blank); absent when it could not be read. */
+  previous?: { freq: number; mode: string } | null;
+}
 export interface ReadChannel { channel: number; freq: number; mode: string; offset: number; toneMode: '' | 'Tone' | 'TSQL'; tone: number | null }
 export interface Job {
   rig: number; kind: 'write' | 'read'; status: 'running' | 'done' | 'error'; error?: string;
   total: number; done: number; results: ChannelResult[]; read: ReadChannel[]; startedAt: string; endedAt: string | null;
+  note?: string;
+  /** How putting the VFO back went (ok = the frequency read back matches). */
+  restore?: { ok: boolean; warnings: string[] };
 }
+
+const BANK_NOTE = 'Channels go into the memory group (bank) currently selected on the radio: hamlib has no portable bank select for the IC-7100.';
 
 type Link = () => Promise<ScanLink>;
 const jobs = new WeakMap<Log, Map<number, Job>>();
@@ -32,12 +47,24 @@ async function soft(c: ScanLink, cmd: string, warn: string[], what: string): Pro
   }
 }
 
-export interface PlanEntry { channel: number; name: string; freq: number; mode: string; offset: number; toneMode: string; tone: number | null }
+export interface PlanEntry { channel: number; name: string; freq: number; mode: string; offset: number; toneMode: string; tone: number | null; notes?: string }
 
 export function planFor(log: Log, rig: number): PlanEntry[] {
   return listMemories(log).flatMap((m) => m.radios.filter((r) => r.rig === rig).map((r) => ({
-    channel: r.channel, name: m.name, freq: m.freq!, mode: m.mode ?? 'FM', offset: m.offset ?? 0, toneMode: m.toneMode ?? '', tone: m.tone ?? null,
+    channel: r.channel, name: m.name, freq: m.freq!, mode: m.mode ?? 'FM', offset: m.offset ?? 0, toneMode: m.toneMode ?? '', tone: m.tone ?? null, notes: m.notes ?? '',
   }))).sort((a, b) => a.channel - b.channel);
+}
+
+/** Read a channel's current contents: null when it is blank, undefined when the rig cannot say. */
+async function readChannel(c: ScanLink, ch: number): Promise<{ freq: number; mode: string } | null | undefined> {
+  try { await c.command(`E ${ch}`); } catch (e) { if (e instanceof RigctldError && e.code !== undefined) return undefined; throw e; }
+  try { await c.command('G TO_VFO'); } catch (e) { if (e instanceof RigctldError && e.code !== undefined) return null; throw e; } // Icom: a blank memory
+  try {
+    const freq = Math.round(Number(first(await c.command('f'))));
+    if (!freq) return null;
+    const m = await c.command('m');
+    return { freq, mode: m.values.Mode ?? first(m) ?? '' };
+  } catch (e) { if (e instanceof RigctldError && e.code !== undefined) return undefined; throw e; }
 }
 
 export async function writePlan(job: Job, c: ScanLink, plan: PlanEntry[]): Promise<void> {
@@ -47,6 +74,13 @@ export async function writePlan(job: Job, c: ScanLink, plan: PlanEntry[]): Promi
     try {
       const mode = hamlibMode(p.mode);
       if (!mode) throw new Bad(`${p.mode} is a digital mode hamlib cannot set`);
+      // A CHIRP channel with Duplex off is receive only; written here it would become a normal simplex channel
+      if (isRxOnly(p.notes)) throw new Bad('this channel is receive only (CHIRP Duplex off), which hamlib cannot set: program it with CHIRP');
+      const toneNote = chirpToneNote(p.notes);
+      if (toneNote) warn.push(`CHIRP had ${toneNote}, which is not written: set that tone on the radio or with CHIRP`);
+      await c.command('V VFOA');
+      const prev = await readChannel(c, p.channel);
+      if (prev !== undefined) res.previous = prev;
       await c.command('V VFOA');
       await c.command(`F ${p.freq}`);
       await c.command(`M ${mode} 0`);
@@ -107,25 +141,32 @@ export async function readRange(job: Job, c: ScanLink, from: number, to: number)
   }
 }
 
-async function runJob(job: Job, link: Link, work: (c: ScanLink) => Promise<void>): Promise<void> {
+interface Lease { link: Link; end: () => void }
+
+/** Run the job; status changes from running only after the VFO is put back and the rig is released. */
+async function runJob(job: Job, lease: Lease, work: (c: ScanLink) => Promise<void>): Promise<void> {
   let c: ScanLink | null = null;
-  let freq: string | undefined, mode: string | undefined;
+  let snap: Awaited<ReturnType<typeof snapshotVfo>> | null = null;
+  let status: Job['status'] = 'done', error: string | undefined;
   try {
-    c = await link();
-    try { freq = first(await c.command('f')); const m = await c.command('m'); mode = m.values.Mode ?? first(m); } catch { /* nothing to restore */ }
+    c = await lease.link();
+    snap = await snapshotVfo(c, { vfo: true, memory: true });
     await work(c);
-    job.status = 'done';
   } catch (e) {
-    job.status = 'error'; job.error = (e as Error).message;
+    status = 'error'; error = (e as Error).message;
   } finally {
-    if (c) {
-      try { await c.command('V VFOA'); if (freq) await c.command(`F ${freq}`); if (mode) await c.command(`M ${mode} 0`); } catch { /* best effort */ }
+    if (c && snap) {
+      job.restore = await restoreVfo(c, snap);
+      if (!job.restore.ok && status === 'done') { status = 'error'; error = `the channels were done but the VFO was not put back: ${job.restore.warnings.join('; ')}`; }
     }
+    lease.end();
     job.endedAt = clock().toISOString();
+    if (error !== undefined) job.error = error;
+    job.status = status;
   }
 }
 
-function linkFor(log: Log, rig: number, link?: Link): Link {
+function leaseFor(log: Log, rig: number, kind: Job['kind'], link?: Link): Lease {
   const t = target(log, rig);
   if (!t) throw new Bad('no such rig');
   if (!link) {
@@ -134,29 +175,33 @@ function linkFor(log: Log, rig: number, link?: Link): Link {
   }
   const m = jobMap(log);
   if (m.get(rig)?.status === 'running') throw new Bad('this radio is already being read or written');
-  return link ?? (() => watcher(log, rig).link());
+  const release = acquireRig(log, rig, kind === 'write' ? 'a memory write' : 'a memory read');
+  const own = link ? null : jobLink(log, rig);
+  return { link: link ?? own!.link, end: () => { own?.close(); release(); } };
 }
 
 const newJob = (rig: number, kind: Job['kind'], total: number): Job => ({ rig, kind, status: 'running', total, done: 0, results: [], read: [], startedAt: clock().toISOString(), endedAt: null });
 
 export function startWrite(log: Log, rig: number, b: Record<string, unknown>, link?: Link): Job {
-  const l = linkFor(log, rig, link);
   let plan = planFor(log, rig);
   if (Array.isArray(b.channels)) { const only = new Set(b.channels.map(Number)); plan = plan.filter((p) => only.has(p.channel)); }
   if (!plan.length) throw new Bad('this radio has no channels in its plan');
+  const l = leaseFor(log, rig, 'write', link);
   const job = newJob(rig, 'write', plan.length);
+  job.note = BANK_NOTE;
   jobMap(log).set(rig, job);
   void runJob(job, l, (c) => writePlan(job, c, plan));
   return job;
 }
 
 export function startRead(log: Log, rig: number, b: Record<string, unknown>, link?: Link): Job {
-  const l = linkFor(log, rig, link);
   const r = log.db.prepare('SELECT channels FROM rigs_rigs WHERE id = ?').get(rig) as { channels: number | null } | undefined;
-  const from = Math.max(0, Math.trunc(Number(b.from ?? 1)));
+  const from = Math.max(1, Math.trunc(Number(b.from ?? 1)));
   const to = Math.min(from + 999, Math.trunc(Number(b.to ?? r?.channels ?? 99)));
   if (!(to >= from)) throw new Bad('read needs from <= to');
+  const l = leaseFor(log, rig, 'read', link);
   const job = newJob(rig, 'read', to - from + 1);
+  job.note = 'Reads the memory group (bank) currently selected on the radio.';
   jobMap(log).set(rig, job);
   void runJob(job, l, (c) => readRange(job, c, from, to));
   return job;
@@ -180,7 +225,7 @@ export function importRead(log: Log, rig: number, b: Record<string, unknown>) {
 
 const obj = async (c: Ctx) => { const b = await c.body(); return (b && typeof b === 'object' ? b : {}) as Record<string, unknown>; };
 const wrap = (fn: (c: Ctx) => unknown) => async (c: Ctx) => {
-  try { return await fn(c); } catch (e) { if (e instanceof Bad) return new Reply(422, { error: e.message }); throw e; }
+  try { return await fn(c); } catch (e) { if (e instanceof Bad || e instanceof RigBusy) return new Reply(422, { error: e.message }); throw e; }
 };
 const P = (rest: string) => new RegExp(`^/api/rigs/(?<id>\\d+)/radio${rest}$`);
 

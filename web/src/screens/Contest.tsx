@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, useLoad, type Contest as ContestItem } from '../api';
 import { Icon } from '../components/Icon';
-import { Failed, Loading, Seg } from '../components/ui';
+import { Failed, Loading, Seg, useNarrow } from '../components/ui';
 import { n } from '../format';
 import { contestApi, sendCw, stopCw, type Check, type ContestDef, type ContestQso, type Session, type SessionView } from '../api/contest';
 import { setActiveRig, useActiveRigState, fmtFreq as rigFreq } from '../api/rigs';
@@ -42,7 +42,7 @@ function ContestRow({ c, now, live }: { c: ContestItem; now: number; live?: bool
           {c.title}<Icon name="external" size={12} width={2} />
         </a>
         <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>
-          {t.local && <span>{t.local}</span>}{t.local && <span aria-hidden="true"> · </span>}<span className="m">{t.utc}</span>
+          {t.local && <span>{t.local}</span>}{t.local && <span aria-hidden="true"> · </span>}<span className="m" style={{ whiteSpace: 'nowrap' }}>{t.utc}</span>
         </div>
       </div>
       {live ? <span className="chip ok">{left(c.end, now) || 'On now'}</span> : c.start ? <span className="chip">{until(c.start, now)}</span> : null}
@@ -55,6 +55,7 @@ function Calendar() {
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 60_000); return () => clearInterval(t); }, []);
   const [major, setMajor] = useState(true);
+  const narrow = useNarrow();
   const all = (cal.data ?? []).filter((c) => !major || c.major);
   const hidden = (cal.data?.length ?? 0) - all.length;
   const onNow = all.filter((c) => c.start && c.end && Date.parse(c.start) <= now && now < Date.parse(c.end));
@@ -66,7 +67,7 @@ function Calendar() {
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <h2>Contest calendar</h2>
         <Seg label="Contests" value={major ? 'Major' : 'All'} options={['Major', 'All'] as const} onChange={(v) => setMajor(v === 'Major')} />
-        {major && hidden > 0 && <span style={{ fontSize: 12, color: 'var(--muted)' }}>{hidden} weekly tests and small sprints hidden</span>}
+        {major && hidden > 0 && <span style={{ fontSize: 12, color: 'var(--muted)' }}>{hidden} smaller {hidden === 1 ? 'contest' : 'contests'} hidden</span>}
         <div style={{ flex: 1 }} />
         <span style={{ fontSize: 12, color: 'var(--muted)' }}>Next 8 days from the <a href="https://www.contestcalendar.com/" target="_blank" rel="noopener noreferrer">WA7BNM Contest Calendar</a></span>
       </div>
@@ -81,7 +82,7 @@ function Calendar() {
           <div style={{ flex: '2 1 420px', minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2 }}><span className="lbl">COMING UP</span><span className="chip" style={{ height: 18, fontSize: 11 }}>{next.length}</span></div>
             {next.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)', padding: '9px 0', borderTop: '1px solid var(--line2)' }}>No contests listed for the next few days.</div> : (
-              <ul style={{ listStyle: 'none', margin: 0, padding: 0, maxHeight: 340, overflowY: 'auto' }}>{next.map((c) => <ContestRow key={c.link + c.title} c={c} now={now} />)}</ul>
+              <ul style={{ listStyle: 'none', margin: 0, padding: 0, ...(narrow ? {} : { maxHeight: 340, overflowY: 'auto' as const }) }}>{next.map((c) => <ContestRow key={c.link + c.title} c={c} now={now} />)}</ul>
             )}
           </div>
         </div>
@@ -110,9 +111,10 @@ function NewSession({ onMade }: { onMade: (s: Session) => void }) {
   useEffect(() => { if (!def && sug.data?.[0]) { setDef(sug.data[0].def); setTitle(sug.data[0].title); } }, [sug.data, def]);
   const d = defs.data?.find((x) => x.id === (def || 'GENERIC'));
   const fields = d?.sent.filter((f) => f.kind !== 'rst' && f.kind !== 'serial') ?? [];
-  const sel = (k: string, opts: string[]) => (
+  // Readable labels; the value sent is the Cabrillo CATEGORY-* keyword.
+  const sel = (k: string, opts: [string, string][]) => (
     <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">{k.toUpperCase()}</span>
-      <select className="inp" value={cat[k] ?? ''} onChange={(e) => setCat({ ...cat, [k]: e.target.value })}>{opts.map((o) => <option key={o}>{o}</option>)}</select></label>
+      <select className="inp" value={cat[k] ?? ''} onChange={(e) => setCat({ ...cat, [k]: e.target.value })}>{opts.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
   );
   async function start(e: FormEvent) {
     e.preventDefault();
@@ -136,7 +138,10 @@ function NewSession({ onMade }: { onMade: (s: Session) => void }) {
             ))}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 12 }}>
-            {sel('operator', ['SINGLE-OP', 'MULTI-OP', 'CHECKLOG'])}{sel('power', ['LOW', 'HIGH', 'QRP'])}{sel('mode', ['MIXED', 'CW', 'PH', 'DG'])}{sel('assisted', ['ASSISTED', 'NON-ASSISTED'])}
+            {sel('operator', [['SINGLE-OP', 'Single operator'], ['MULTI-OP', 'Multi operator'], ['CHECKLOG', 'Check log only']])}
+            {sel('power', [['LOW', 'Low power'], ['HIGH', 'High power'], ['QRP', 'QRP']])}
+            {sel('mode', [['MIXED', 'Mixed'], ['CW', 'CW'], ['PH', 'Phone'], ['DG', 'Digital']])}
+            {sel('assisted', [['ASSISTED', 'Assisted'], ['NON-ASSISTED', 'Not assisted']])}
           </div>
           {d?.note && <div style={{ fontSize: 12, color: 'var(--muted)' }}>{d.note}</div>}
           {err && <div role="status" className="chip bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{err}</div>}
@@ -320,7 +325,7 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
           <section className="card" aria-label="Band map" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 2 }}>
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}><h2>Band map · {band.toLowerCase()}</h2><div style={{ flex: 1 }} /><span className="chip">{mode}</span></div>
             {bm.error ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>Spots unavailable.</div> : !bm.data ? <Loading /> : bm.data.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>No spots on {band.toLowerCase()} right now.</div> : bm.data.map((b) => (
-              <button key={b.call} type="button" onClick={() => { setCall(b.call); setRcvd({}); if (online) void setActiveRig({ freq: Math.round(b.freq * 1000) }).catch(() => {}); callRef.current?.focus(); }}
+              <button key={b.call} type="button" onClick={() => { setCall(b.call); setRcvd({}); if (online) void setActiveRig({ freq: Math.round(b.freq * 1000) }).catch((x: Error) => setMsg(`Not tuned: ${x.message}`)); callRef.current?.focus(); }}
                 style={{ display: 'flex', alignItems: 'center', gap: 10, height: 30, border: 0, borderTop: '1px solid var(--line2)', background: 'transparent', font: 'inherit', fontSize: 13, color: 'var(--ink)', opacity: b.tag === 'Dupe' ? 0.6 : 1, padding: 0, textAlign: 'left', cursor: 'pointer' }}>
                 <span className="m" style={{ fontSize: 12, color: 'var(--muted)', width: 62 }}>{(b.freq / 1000).toFixed(3)}</span>
                 <span className="m" style={{ fontWeight: 600, flex: 1 }}>{b.call}</span>

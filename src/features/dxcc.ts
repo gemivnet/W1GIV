@@ -40,7 +40,9 @@ export interface Resolved {
   matched: string;
 }
 
-const DROP_SUFFIX = new Set(['P', 'M', 'QRP', 'QRPP', 'A', 'B', 'LH', 'AE', 'AG', 'KT', 'J']);
+// Suffixes that say how or where a station operates, not which entity: /R rover, /T and /RV are US-style operating
+// suffixes ("R" and "T" alone are also European Russia and Tajikistan prefixes, which once made a 2 m rover Russian).
+const DROP_SUFFIX = new Set(['P', 'M', 'QRP', 'QRPP', 'A', 'B', 'LH', 'AE', 'AG', 'KT', 'J', 'R', 'RV', 'T']);
 /** Maritime and aeronautical mobile are in no DXCC entity. */
 const NO_ENTITY = new Set(['MM', 'AM']);
 

@@ -88,9 +88,11 @@ export function writeStationData(cfg: Config, extra: Station[] = []): string {
   mkdirSync(cfg.tqslDir, { recursive: true });
   const path = join(cfg.tqslDir, 'station_data');
   // A mobile profile has no single location of its own; its per-grid locations come in as `extra`.
-  const base = cfg.stations.filter((s) => s.kind !== 'mobile');
-  const names = new Set(base.map((s) => s.tqslLocation));
-  const xml = stationDataXml([...base, ...extra.filter((s) => !names.has(s.tqslLocation))]);
+  // An extra location replaces a profile's own of the same name: it carries the call actually signing (the base
+  // call for a /P profile without its own certificate) and lets an archive's last queued QSOs out.
+  const names = new Set(extra.map((s) => s.tqslLocation));
+  const base = cfg.stations.filter((s) => s.kind !== 'mobile' && !names.has(s.tqslLocation));
+  const xml = stationDataXml([...base, ...extra]);
   if (!existsSync(path) || readFileSync(path, 'utf8') !== xml) writeFileSync(path, xml, { mode: 0o600 });
   return path;
 }
@@ -111,7 +113,12 @@ export interface UploadOutcome {
   output: string;
 }
 
-/** Sign and upload ADIF records from one station location. */
+/**
+ * Sign and upload ADIF records from one station location. `station.callsign` is the call of the certificate that
+ * signs (sync picks the base call, W1GIV, for a W1GIV/M or W1GIV/P profile with no certificate of its own), and
+ * every record's STATION_CALLSIGN is set to it: TQSL skips records whose call is not the certificate's, and LoTW
+ * matches on the call the other station logged, which is the base call.
+ */
 export async function signAndUpload(cfg: Config, station: Station, records: AdifRecord[]): Promise<UploadOutcome> {
   if (!station.tqslLocation) throw new Error(`station ${station.id} has no tqsl_location`);
   if (!cfg.tqsl.keyPassword) throw new Error('TQSL_KEY_PASSWORD is not set');
@@ -119,14 +126,16 @@ export async function signAndUpload(cfg: Config, station: Station, records: Adif
   const dir = mkdtempSync(join(tmpdir(), 'w1giv-upload-'));
   try {
     const file = join(dir, `${station.id}.adi`);
-    writeFileSync(file, writeAdif(records.map(uploadRecord)), { mode: 0o600 });
+    writeFileSync(file, writeAdif(records.map((r) => ({ ...uploadRecord(r), STATION_CALLSIGN: station.callsign }))), { mode: 0o600 });
     // -x batch, -d no date dialog, -a compliant (sign the QSOs that match the location, skip the rest),
     // -u upload, -c/-l pick the certificate and location. The passphrase goes through -p because TQSL has no
     // other non-interactive way; it only exists inside this container.
     const r = await tqsl(cfg, ['-x', '-d', '-u', '-a', 'compliant', '-c', station.callsign, '-l', station.tqslLocation,
       '-p', cfg.tqsl.keyPassword, file]);
     const output = (r.stdout + r.stderr).replaceAll(cfg.tqsl.keyPassword, '***').trim();
-    // 0 uploaded; 8/9/14 mean LoTW (or TQSL's own upload history) already has them, which is the state we want.
+    // 0 uploaded; 14 means LoTW already has them. 8 (none signed) and 9 (some skipped) are duplicates in TQSL's own
+    // upload history or out of range: counted ok, the caller marks the batch uploaded and lets the LoTW pull and
+    // the 72-hour stuck check sort out which really arrived (see sync.ts).
     const ok = [0, 8, 9, 14].includes(r.code);
     return { ok, code: r.code, meaning: TQSL_EXIT[r.code] ?? `exit ${r.code}`, output };
   } finally {

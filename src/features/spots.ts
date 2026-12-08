@@ -374,6 +374,13 @@ export function guessMode(khz: number, comment = ''): string {
   if (!band) return '';
   if (FT8[band] !== undefined && khz >= FT8[band] && khz <= FT8[band] + 3) return 'FT8';
   if (FT4[band] !== undefined && khz >= FT4[band] && khz <= FT4[band] + 3) return 'FT4';
+  if (band === '6M') {
+    // 6 m: phone only in 50.100-50.300; MSK144 at 50.260, the DX FT8 window at 50.323, FM above 52 MHz
+    if (khz >= 50260 && khz <= 50280) return 'MSK144';
+    if (khz >= 50323 && khz <= 50326) return 'FT8';
+    if (khz >= 52000) return 'FM';
+    if (khz > 50300) return '';
+  }
   const seg = SEGMENTS[band];
   if (seg && khz < seg[0]) return 'CW';
   if (seg && khz >= seg[1] && !(band === '10M' && khz >= 29000)) return 'SSB';

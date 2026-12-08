@@ -115,3 +115,37 @@ test('wsjtx: a reply goes back over UDP to the instance, echoing the decode', as
     hub.close();
   }
 });
+
+test('wsjtx: a QSO no profile takes is held, not lost, and logs on retry once a profile fits', async () => {
+  const { retryPending, pendingList } = await import('../src/features/wsjtx.ts');
+  const log = new Log(':memory:', stations);
+  applySchemas(log);
+  const c = { stations: [...stations] } as Config;
+  const hub = new Hub(log, c);
+  const from = { address: '127.0.0.1', port: 50000 };
+  hub.handle(encode.heartbeat('WSJT-X'), from);
+  hub.handle(encode.adif('WSJT-X', '<CALL:5>K2XYZ <QSO_DATE:8>20261208 <TIME_ON:6>123300 <BAND:3>20m <MODE:3>FT8 <STATION_CALLSIGN:6>N0CALL <MY_GRIDSQUARE:6>DM79lr <EOR>'), from);
+  const held = pendingList(log);
+  assert.equal(held.length, 1);
+  assert.equal(held[0]!.call, 'K2XYZ');
+  assert.equal(retryPending(c, log).logged, 0, 'still no profile');
+  // a profile for that square appears (as Station Profiles would add it)
+  c.stations.push({ ...live, id: 'trip', grid: 'DM79lr', archive: false, from: undefined, to: undefined } as never);
+  assert.deepEqual(retryPending(c, log), { logged: 1, still: 0 });
+  assert.equal(pendingList(log).length, 0);
+});
+
+test('wsjtx: a mobile station stamps its reported state and county on WSJT-X QSOs from the same square', async () => {
+  const { stampMobile } = await import('../src/features/wsjtx.ts');
+  const log = new Log(':memory:', stations);
+  applySchemas(log);
+  const mobile = { ...live, id: 'mobile', kind: 'mobile', archive: false } as never as typeof live;
+  const c = { stations: [mobile] } as Config;
+  log.setState('station.mobile.position', JSON.stringify({ grid: 'EN52xb', state: 'IL', county: 'Lake' }));
+  const a: Record<string, string> = { CALL: 'K1ABC', MY_GRIDSQUARE: 'EN52' };
+  stampMobile(c, log, a);
+  assert.deepEqual([a.MY_GRIDSQUARE, a.MY_STATE, a.MY_CNTY], ['EN52xb', 'IL', 'IL,Lake']);
+  const b: Record<string, string> = { CALL: 'K1ABC', MY_GRIDSQUARE: 'EM48aa' };
+  stampMobile(c, log, b);
+  assert.equal(b.MY_STATE, undefined, 'WSJT-X says somewhere else: left alone');
+});

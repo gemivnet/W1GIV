@@ -1,4 +1,5 @@
 // Client for the rigs feature (src/features/rigs/): inventory, live rig state via rigctld, memories, antenna lab.
+import { netFetch } from '../api';
 import { useEffect, useState } from 'react';
 
 export type RigKind = 'transceiver' | 'receiver' | 'accessory';
@@ -38,11 +39,24 @@ export interface AbResult {
 }
 export interface AbOutcome { test: AbTest; day: number; finished: boolean; fetchedAt: string | null; error?: string; result: AbResult | null }
 
+/** A rig the server can steer: control is rigctld and it has a rigctld address. */
+export const rigControllable = (r: Pick<Rig, 'control' | 'rigctld'>) => r.control === 'rigctld' && !!r.rigctld.trim();
+/** The one line every screen shows when a control button is disabled; '' when the rig can be controlled. */
+export function rigControlWhy(r?: Pick<Rig, 'control' | 'rigctld'> | null): string {
+  if (!r) return 'No active rig. Pick one on the Rigs page.';
+  if (r.control !== 'rigctld') return 'This radio is not computer controlled. Set Control on the Rigs page.';
+  if (!r.rigctld.trim()) return 'Set the Pi address on the Rigs page.';
+  return '';
+}
+
+/** CHIRP import: rejected rows with the reason, and rows moved to another channel because their Location was taken or invalid. */
+export interface ChirpImport { rows: number; added: number; skipped: number; rejected?: string[]; moved?: { name: string; location: number | null; channel: number }[] }
+
 export class RigApiError extends Error { constructor(public status: number, message: string) { super(message); } }
 
 async function req<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const { json, ...rest } = init ?? {};
-  const res = await fetch(path, json === undefined ? rest : { ...rest, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(json) });
+  const res = await netFetch(path, json === undefined ? rest : { ...rest, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(json) });
   const text = await res.text();
   let body: unknown = text;
   try { body = JSON.parse(text); } catch { /* text */ }
@@ -79,7 +93,7 @@ export const rigsApi = {
     const q = new URLSearchParams();
     if (opts.group) q.set('group', opts.group);
     if (opts.rig) q.set('rig', String(opts.rig));
-    return req<{ rows: number; added: number; skipped: number }>(`/api/rigs/memories/import?${q}`, text(csv));
+    return req<ChirpImport>(`/api/rigs/memories/import?${q}`, text(csv));
   },
   chirpUrl: (rig?: number) => `/api/rigs/memories.csv${rig ? `?rig=${rig}` : ''}`,
 
@@ -170,11 +184,19 @@ export function spotTune(khz: number, mode: string): { freq: number; mode?: stri
 }
 
 // ── Reading and writing a radio's memories over rigctld (a job on the server, polled) ──
-export interface ChannelResult { channel: number; name?: string; freq?: number; ok: boolean; verified?: boolean; warnings: string[]; error?: string }
+export interface ChannelResult {
+  channel: number; name?: string; freq?: number; ok: boolean; verified?: boolean; warnings: string[]; error?: string;
+  /** What the channel held before it was overwritten (null = it was blank); absent when it could not be read. */
+  previous?: { freq: number; mode: string } | null;
+}
 export interface ReadChannel { channel: number; freq: number; mode: string; offset: number; toneMode: '' | 'Tone' | 'TSQL'; tone: number | null }
 export interface RadioJob {
   rig: number; kind: 'write' | 'read'; status: 'running' | 'done' | 'error'; error?: string;
   total: number; done: number; results: ChannelResult[]; read: ReadChannel[]; startedAt: string; endedAt: string | null;
+  /** Which memory group (bank) the job used, in words. */
+  note?: string;
+  /** How putting the VFO back went (ok = the frequency read back matches). */
+  restore?: { ok: boolean; warnings: string[] };
 }
 export const radioApi = {
   job: (rig: number) => req<{ job: RadioJob | null }>(`/api/rigs/${rig}/radio`),

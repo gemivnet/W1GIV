@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, useLoad } from '../api';
 import { useApp } from '../app';
 import { useRouter, Link } from '../router';
-import { Failed, Loading, Seg } from '../components/ui';
+import { Failed, Loading, Seg, useNarrow } from '../components/ui';
 import { band, date, mode, n } from '../format';
 import { dollars, qslApi, shrinkImage, type Card, type Route, type Tab } from '../api/qsl';
 
@@ -119,6 +119,7 @@ function ScanInbox({ onChange }: { onChange: () => void }) {
 }
 
 function Paper() {
+  const narrow = useNarrow();
   const [tab, setTab] = useState<Tab>('send');
   const sum = useLoad(() => qslApi.summary(), []);
   const cards = useLoad(() => qslApi.cards(tab), [tab]);
@@ -190,14 +191,14 @@ function Paper() {
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px 6px', flexWrap: 'wrap' }}><h2>Worth a card</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>Entities worked but not confirmed on LoTW or by a card</span></div>
             {sug.error ? <Failed error={sug.error} retry={sug.reload} /> : !sug.data ? <Loading /> : sug.data.length === 0 ? <div className="empty">Every entity worked is confirmed or already has a card on the way.</div> : (
               <div style={{ overflowX: 'auto' }}><table>
-                <thead><tr><th>Entity</th><th>Call</th><th>Latest QSO</th><th>QSOs</th><th></th></tr></thead>
+                <thead><tr><th>Entity</th><th>Call</th><th>Latest QSO</th>{!narrow && <th>QSOs</th>}<th></th></tr></thead>
                 <tbody>
                   {sug.data.slice(0, 12).map((x) => (
                     <tr key={x.qsoId}>
-                      <td>{title(x.entity ?? '')}</td>
+                      <td style={{ whiteSpace: narrow ? 'normal' : undefined }}>{title(x.entity ?? '')}</td>
                       <td className="m" style={{ fontWeight: 600 }}><Link to={`/qso/${x.qsoId}`} style={{ color: 'var(--ink)', textDecoration: 'none' }}>{x.call}</Link></td>
-                      <td style={{ color: 'var(--ink2)' }}>{date(x.ts)} · {band(x.band)} {x.mode}</td>
-                      <td className="m">{x.qsos}</td>
+                      <td style={{ color: 'var(--ink2)' }}>{narrow ? `${band(x.band)} ${x.mode}` : `${date(x.ts)} · ${band(x.band)} ${x.mode}`}</td>
+                      {!narrow && <td className="m">{x.qsos}</td>}
                       <td><button className="btn" type="button" style={{ height: 26, fontSize: 12 }} onClick={() => void qslApi.queue({ qsoId: x.qsoId, reason: x.reason }).then(reload)}>Queue a card</button></td>
                     </tr>
                   ))}

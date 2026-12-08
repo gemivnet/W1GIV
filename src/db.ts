@@ -1,7 +1,8 @@
 // The local log: one SQLite file holding every QSO from every source, each tagged with its station location.
 //
 // qsos          the master log. A contact appears once however many sources reported it (a logger export,
-//               an old eQSL dump, LoTW itself); later sources only fill fields the row is missing.
+//               an old eQSL dump, LoTW itself); later sources only fill fields the row is missing (a field two
+//               sources disagree on keeps the first value). `sources` lists every source that reported the row.
 // lotw_records  LoTW's own view of each contact, as last downloaded, linked to its qsos row.
 // state         small key/value store (download watermarks).
 // events        what the backend did and when (imports, pulls, uploads, errors), newest last.
@@ -12,7 +13,7 @@ import { dirname } from 'node:path';
 import type { AdifRecord } from './adif.js';
 import type { Station } from './config.js';
 import { core, sameContact, MATCH_WINDOW_MS, type QsoCore } from './qso.js';
-import { assignStation, stationDefaults, UNASSIGNED } from './stations.js';
+import { assignStation, localDay, stationDefaults, UNASSIGNED } from './stations.js';
 
 export type LotwStatus = 'new' | 'uploaded' | 'in_lotw' | 'not_for_upload';
 
@@ -56,6 +57,8 @@ export interface QsoRow {
   ts: string;
   freq: string | null;
   source: string;
+  /** Every source that reported this contact, comma separated (empty on rows older than the column: `source`). */
+  sources: string;
   lotw_status: LotwStatus;
   lotw_uploaded_at: string | null;
   lotw_qsl: number;
@@ -80,6 +83,7 @@ CREATE TABLE IF NOT EXISTS qsos (
   ts TEXT NOT NULL,
   freq TEXT,
   source TEXT NOT NULL,
+  sources TEXT NOT NULL DEFAULT '',
   lotw_status TEXT NOT NULL DEFAULT 'new',
   lotw_uploaded_at TEXT,
   lotw_qsl INTEGER NOT NULL DEFAULT 0,
@@ -127,6 +131,17 @@ export class Log {
     this.db = new DatabaseSync(path, { timeout: 30_000 });
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     this.db.exec(SCHEMA);
+    const cols = (this.db.prepare('PRAGMA table_info(qsos)').all() as { name: string }[]).map((c) => c.name);
+    if (!cols.includes('sources')) this.db.exec("ALTER TABLE qsos ADD COLUMN sources TEXT NOT NULL DEFAULT ''");
+  }
+
+  /** What reassign() did last: rows changed, and rows already sent to LoTW that it left on their station. */
+  lastReassign: { changed: number; held: number } = { changed: 0, held: 0 };
+
+  /** Every source that reported a row. */
+  static sourcesOf(r: Pick<QsoRow, 'source' | 'sources'>): string[] {
+    const list = (r.sources || '').split(',').filter(Boolean);
+    return list.length ? list : [r.source];
   }
 
   close(): void {
@@ -150,22 +165,26 @@ export class Log {
     const now = new Date().toISOString();
     if (existing) {
       const merged = JSON.parse(existing.fields) as AdifRecord;
+      // Fill only what is empty: a later re-send that adds fields completes the row, a value that conflicts with
+      // what an earlier source said keeps the first one (the row is never rewritten by a second opinion).
       for (const [k, v] of Object.entries(rec)) if (!merged[k]) merged[k] = v;
+      const sources = Log.sourcesOf(existing);
+      if (!sources.includes(source)) sources.push(source);
       const status = opts.lotwStatus === 'in_lotw' ? 'in_lotw' : existing.lotw_status;
       // Defaults only fill what no source said, so they shrink as sources fill in fields.
       const defaults = defaultsFor(merged, this.station(existing.station));
       this.db
-        .prepare('UPDATE qsos SET fields = ?, defaults = ?, lotw_status = ?, freq = COALESCE(freq, ?), updated_at = ? WHERE id = ?')
-        .run(JSON.stringify(sortKeys(merged)), JSON.stringify(defaults), status, rec.FREQ ?? null, now, existing.id);
+        .prepare('UPDATE qsos SET fields = ?, defaults = ?, lotw_status = ?, freq = COALESCE(freq, ?), sources = ?, updated_at = ? WHERE id = ?')
+        .run(JSON.stringify(sortKeys(merged)), JSON.stringify(defaults), status, rec.FREQ ?? null, sources.join(','), now, existing.id);
       return { id: existing.id, created: false, station: existing.station };
     }
     const st = this.station(stationId);
     const r = this.db
       .prepare(
-        `INSERT INTO qsos (station, call, band, mode, submode, mode_group, ts, freq, source, lotw_status, fields,
-           defaults, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO qsos (station, call, band, mode, submode, mode_group, ts, freq, source, sources, lotw_status, fields,
+           defaults, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(stationId, c.call, c.band, c.mode, c.submode, c.modeGroup, c.ts, rec.FREQ ?? null, source,
+      .run(stationId, c.call, c.band, c.mode, c.submode, c.modeGroup, c.ts, rec.FREQ ?? null, source, source,
         statusFor(opts.lotwStatus ?? 'new', st), JSON.stringify(sortKeys(rec)), JSON.stringify(defaultsFor(rec, st)), now, now);
     return { id: Number(r.lastInsertRowid), created: true, station: stationId };
   }
@@ -174,7 +193,8 @@ export class Log {
    * The row already holding this contact, on the SAME station only (a contact never merges across locations, and
    * an assigned record never folds into an unassigned row). LoTW's copy matches the way LoTW pairs QSLs (mode
    * group, 30 minutes); two local logs must agree on the mode, or be within 2 minutes, so an FT8 and an RTTY
-   * contact twenty minutes apart stay two QSOs.
+   * contact twenty minutes apart stay two QSOs. SSB, USB and LSB are one mode here (a logger writing MODE=USB and
+   * one writing MODE=SSB SUBMODE=USB logged the same contact).
    */
   findMatch(c: QsoCore, stationId: string, fromLotw = false): QsoRow | undefined {
     const lo = new Date(Date.parse(c.ts) - MATCH_WINDOW_MS).toISOString().replace('.000Z', 'Z');
@@ -185,7 +205,7 @@ export class Log {
     const hits = rows.filter((r) => {
       if (!sameContact(c, { call: r.call, band: r.band, modeGroup: r.mode_group as QsoCore['modeGroup'], ts: r.ts } as QsoCore)) return false;
       if (fromLotw || r.source === 'lotw') return true;
-      const sameMode = r.mode === c.mode && (r.submode || '') === (c.submode || '');
+      const sameMode = modeKey(r.mode, r.submode) === modeKey(c.mode, c.submode);
       return sameMode || Math.abs(Date.parse(r.ts) - Date.parse(c.ts)) <= 2 * 60 * 1000;
     });
     hits.sort((a, b) => Math.abs(Date.parse(a.ts) - Date.parse(c.ts)) - Math.abs(Date.parse(b.ts) - Date.parse(c.ts)));
@@ -288,34 +308,71 @@ export class Log {
   /**
    * Re-run station assignment and upload eligibility, e.g. after stations.yaml changed (a station switched to
    * upload or archive, dates corrected). Runs on every server start. Returns how many rows changed.
+   *
+   * A row already sent to LoTW (uploaded, in_lotw) keeps its station: LoTW has it under that location, so a later
+   * profile change never moves it away (it may still move off `unassigned`). Those rows are counted in
+   * lastReassign.held and an event says how many. Its `defaults` (the profile fields it was exported with) are
+   * only recomputed while the row is still unsent. A row queued for upload on a station that has since been
+   * archived keeps its queue when it is dated on or before the station's `to` (moved house: the last QSOs from the
+   * old place still go to LoTW); later ones are held as not_for_upload.
    */
   reassign(): number {
     let changed = 0;
-    const rows = this.db.prepare('SELECT id, station, fields, defaults, lotw_status FROM qsos').all() as unknown as
-      Pick<QsoRow, 'id' | 'station' | 'fields' | 'defaults' | 'lotw_status'>[];
+    const held: { id: number; station: string; now: string }[] = [];
+    const rows = this.db.prepare('SELECT id, station, ts, fields, defaults, lotw_status FROM qsos').all() as unknown as
+      Pick<QsoRow, 'id' | 'station' | 'ts' | 'fields' | 'defaults' | 'lotw_status'>[];
     this.db.exec('BEGIN');
     try {
       for (const r of rows) {
         const rec = JSON.parse(r.fields) as AdifRecord;
-        const station = assignStation(rec, this.stations);
+        const sent = r.lotw_status === 'uploaded' || r.lotw_status === 'in_lotw';
+        let station = assignStation(rec, this.stations);
+        if (sent && station !== r.station && r.station !== UNASSIGNED) {
+          held.push({ id: r.id, station: r.station, now: station });
+          station = r.station;
+        }
         const st = this.station(station);
-        const status = r.lotw_status === 'new' || r.lotw_status === 'not_for_upload' ? statusFor('new', st) : r.lotw_status;
-        const defaults = JSON.stringify(defaultsFor(rec, st));
+        let status: LotwStatus = r.lotw_status;
+        if (!sent) {
+          const keepQueue = r.lotw_status === 'new' && station === r.station && st?.archive && (!st.to || localDay(r.ts) <= st.to);
+          status = keepQueue ? 'new' : statusFor('new', st);
+        }
+        const defaults = sent && station === r.station ? r.defaults : JSON.stringify(defaultsFor(rec, st));
         if (station === r.station && status === r.lotw_status && defaults === r.defaults) continue;
         this.db.prepare('UPDATE qsos SET station = ?, lotw_status = ?, defaults = ?, updated_at = ? WHERE id = ?')
           .run(station, status, defaults, new Date().toISOString(), r.id);
         changed++;
+      }
+      const before = Number(this.getState('reassign.held') ?? 0);
+      if (held.length !== before) {
+        this.setState('reassign.held', String(held.length));
+        if (held.length) {
+          this.event('reassign', false, `${held.length} QSOs already sent to LoTW stay on the station they were sent from, though the profiles now place them elsewhere`,
+            { held: held.slice(0, 50) });
+        }
       }
       this.db.exec('COMMIT');
     } catch (e) {
       this.db.exec('ROLLBACK');
       throw e;
     }
+    this.lastReassign = { changed, held: held.length };
     return changed;
   }
 
+  /** Mark a row as a busted call that was corrected elsewhere in the log (it may already be in LoTW). */
+  markBusted(id: number, correctedId: number): void {
+    const r = this.qso(id);
+    if (!r) return;
+    const f = JSON.parse(r.fields) as AdifRecord;
+    f.APP_W1GIV_BUSTED = 'Y';
+    f.APP_W1GIV_CORRECTED_BY = String(correctedId);
+    this.db.prepare('UPDATE qsos SET fields = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(sortKeys(f)), new Date().toISOString(), id);
+    this.event('busted', true, `QSO ${id} (${r.call}, ${r.lotw_status}) was a busted call; corrected as QSO ${correctedId}`, { id, correctedId, call: r.call });
+  }
+
   /** Put QSOs TQSL called uploaded, that LoTW never showed, back in the upload queue. */
-  requeueStuck(olderThanHours = 48): number {
+  requeueStuck(olderThanHours = 72): number {
     const cutoff = new Date(Date.now() - olderThanHours * 3600 * 1000).toISOString();
     const r = this.db
       .prepare(`UPDATE qsos SET lotw_status = 'new', lotw_uploaded_at = NULL WHERE lotw_status = 'uploaded' AND lotw_uploaded_at < ?`)
@@ -355,6 +412,12 @@ function defaultsFor(rec: AdifRecord, st: Station | undefined): AdifRecord {
   const out: AdifRecord = {};
   if (st) for (const [k, v] of Object.entries(stationDefaults(st))) if (!rec[k]) out[k] = v;
   return out;
+}
+
+/** Mode as two loggers may write it: USB, LSB and SSB are one. */
+function modeKey(mode: string, submode: string): string {
+  const m = (mode || '').toUpperCase();
+  return m === 'SSB' || m === 'USB' || m === 'LSB' ? 'SSB' : `${m}/${(submode || '').toUpperCase()}`;
 }
 
 function sortKeys(r: AdifRecord): AdifRecord {

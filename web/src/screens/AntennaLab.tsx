@@ -226,7 +226,8 @@ export default function AntennaLab() {
       <PageHeader title="Antenna Lab" sub="WSPR A/B tests and NanoVNA sweeps, kept per antenna">
         <input ref={file} type="file" accept=".s1p" hidden onChange={(e) => e.target.files?.[0] && importSweep(e.target.files[0])} />
         <button className="btn" disabled={!sel} onClick={() => file.current?.click()}>Import sweep (.s1p)</button>
-        <button className="btn bp" disabled={list.length < 2} onClick={() => sel && setForm({ a: sel.id, b: list.find((a) => a.id !== sel.id)!.id, band: '20 M', method: 'sequential', days: '7' })}>New A/B test</button>
+        {list.length < 2 && <span style={{ fontSize: 12, color: 'var(--muted)' }}>An A/B test needs two antennas</span>}
+        <button className="btn bp" disabled={list.length < 2} title={list.length < 2 ? 'An A/B test needs two antennas' : undefined} onClick={() => sel && setForm({ a: sel.id, b: list.find((a) => a.id !== sel.id)!.id, band: '20 M', method: 'sequential', days: '7' })}>New A/B test</button>
       </PageHeader>
 
       {note && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{note}</div>}

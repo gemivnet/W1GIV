@@ -342,6 +342,7 @@ export function satsStatus(log: Log) {
   return {
     tleUpdated: meta(log, 'tle_fetched') ?? null, txUpdated: meta(log, 'tx_fetched') ?? null,
     error: [meta(log, 'tle_error'), meta(log, 'tx_error')].filter(Boolean).join('; ') || null,
+    tleError: meta(log, 'tle_error') ?? null, txError: meta(log, 'tx_error') ?? null,
   };
 }
 

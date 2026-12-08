@@ -1,5 +1,5 @@
 // Station profiles editing: /api/stations (stations.yaml on the server) and a mobile profile's position.
-import { ApiError, type Position, type Station, type StationKind } from '../api';
+import { ApiError, type Position, type Station, type StationKind, netFetch } from '../api';
 
 export interface ProfileInput {
   kind?: StationKind; name?: string; callsign?: string; grid?: string; from?: string; to?: string; dxcc?: number; state?: string; county?: string;
@@ -7,7 +7,7 @@ export interface ProfileInput {
 }
 
 async function req<T>(path: string, method: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, body === undefined ? { method } : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const res = await netFetch(path, body === undefined ? { method } : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const j = await res.json().catch(() => undefined);
   if (!res.ok) throw new ApiError(res.status, (j as { error?: string } | undefined)?.error ?? `HTTP ${res.status}`, j);
   return j as T;

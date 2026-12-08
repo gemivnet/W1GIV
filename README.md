@@ -121,6 +121,12 @@ back into the inbox folder.
 
 ## API
 
+There is no login, so every request that changes something (POST, PUT, DELETE) must carry the header
+`X-W1GIV: 1`. The web app adds it; for curl, add `-H 'X-W1GIV: 1'`. Another web page cannot send that header
+without a CORS preflight, which the server never answers, so a page open in the same browser cannot key the
+radio or write the log. Requests from a foreign `Origin` are refused too, and `W1GIV_HOSTS` (comma list) pins the
+`Host` header against DNS rebinding.
+
 | | |
 |---|---|
 | `GET /healthz` | liveness |
@@ -159,7 +165,7 @@ back into the inbox folder.
 | `POST /api/rigs/:id/morse` | key CW through the radio's keyer (`{ text }`, hamlib send_morse), `{ stop: true }` stops it |
 | `GET /api/qsl/summary`, `GET /api/qsl/cards?tab=send\|await\|recv`, `GET /api/qsl/suggest` | paper cards: counts and postage, the queue to send, cards awaiting a reply, cards received; entities worked but confirmed neither on LoTW nor by a card |
 | `POST /api/qsl/cards`, `PUT`/`DELETE /api/qsl/cards/:id`, `POST /api/qsl/cards/sent` | queue a card for a QSO (`qsoId`, `route` direct, bureau or manager, `via`, `reason`), change it (`sent`, `rcvd`, `skip`, postage in cents), mark a batch mailed (postage defaults by destination) |
-| `GET`/`POST /api/qsl/qso/:id`, `…/received` | the card for one QSO; a card arrived (queues a reply when none went out) |
+| `GET /api/qsl/qso/:id`, `POST /api/qsl/qso/:id/received` | the card for one QSO; a card arrived (queues a reply when none went out) |
 | `GET`/`POST /api/qsl/scans`, `PUT`/`DELETE …/:id`, `…/:id/match`, `…/:id/image` | card scans (data URL upload, stored under `qsl-scans/` in the data folder), matched to a QSO |
 | `GET /api/qsl/labels?kind=qso\|address&ids=`, `PUT /api/qsl/settings` | a printable 30-up label sheet (QSO data for the card back, or addresses from the lookup); stamp prices and the return address |
 | `POST /api/stations`, `PUT`/`DELETE /api/stations/:id` | add, edit, archive or delete a station profile (`kind` fixed, portable or mobile, `name`, `callsign`, `grid`, `from`, `to`, `state`, `county`, zones, `rig`, `antenna`, `upload`, `archive`, `tqslLocation`). Writes `stations.yaml` (comments kept, the previous file as `stations.yaml.prev`), reloads it and re-sorts the log; a profile with QSOs can only be archived |
@@ -168,8 +174,8 @@ back into the inbox folder.
 | `POST /api/scanner/stop`, `pause`, `resume`, `skip`, `lockout`, `DELETE /api/scanner/hits` | steer a running scan; `lockout` takes `{ freq }` (default the current channel) or `{ clear: true }` |
 | `GET`/`POST`/`PUT /api/sats/track`, `POST /api/sats/track/stop` | Doppler tracking: arm for a satellite's pass (`norad`, optional `aos`, `rig`, `intervalS`); from AOS to LOS the server sets the rig's receive frequency to the shifted downlink and, through split (VFO B), the transmit frequency to the pre-shifted uplink. It never retunes while PTT is on; `PUT { offsetHz }` moves within a linear passband |
 | `GET /api/rigs/:id/radio`, `POST /api/rigs/:id/radio/write`, `read`, `import` | the radio's memories over rigctld, as a job the page polls: `write` puts the radio's channel plan into its memories (frequency, mode, shift and offset, tone; names cannot be set through hamlib) and reads each one back; `read` (`from`, `to`) lists what is in them; `import` adds what was read to the library and the plan |
-| `GET /api/wsjtx`, `POST /api/wsjtx/reply`, `halt`, `freetext` | WSJT-X or JTDX over its UDP link: set its UDP Server to this server, port `W1GIV_WSJTX_PORT` (default 2237, `off` to disable). Status, the last decodes (each marked with what the log still needs) and the QSOs it logged, which go into the main log with the active rig. `reply` `{ seq }` answers a decode like a double-click; `halt` `{ autoOnly }`; `freetext` `{ text, send }`. `W1GIV_WSJTX_ADVERTISE` is the address the page tells you to enter |
-| `GET /api/health` | every outside feed (solar, cluster, RBN, POTA, satellite elements and transmitters, cty.csv, the net and hamfest sheets, the FCC build, the WSJT-X listener, LoTW, contests) with its last success and whether it is stale; 503 when a feed that alerts has gone past its maximum age. Uptime Kuma watches it |
+| `GET /api/wsjtx`, `POST /api/wsjtx/reply`, `halt`, `freetext` | WSJT-X or JTDX over its UDP link: set its UDP Server to this server, port `W1GIV_WSJTX_PORT` (default 2237, `off` or `0` to disable). Only senders in `W1GIV_WSJTX_ALLOW` are heard (addresses or IPv4 CIDRs, `!` excludes; default loopback and the private ranges). Status, the last decodes (each marked with what the log still needs) and the QSOs it logged, which go into the main log with the active rig. `reply` `{ seq }` answers a decode like a double-click; `halt` `{ autoOnly }`; `freetext` `{ text, send }`. `W1GIV_WSJTX_ADVERTISE` is the address the page tells you to enter. Use unicast (the server's address); a multicast group (224.0.0.x) does not cross the container's port mapping. QSOs WSJT-X logged while this server was down never arrive over UDP: import WSJT-X's own `wsjtx_log.adi` on the Logbook page and the duplicates merge. A QSO no live profile takes is held, not lost: `GET /api/wsjtx/pending`, `POST /api/wsjtx/pending/retry` `{ id? }`, `DELETE /api/wsjtx/pending/:id` |
+| `GET /api/health` | every outside feed (solar, cluster, RBN, POTA, satellite elements and transmitters, cty.csv, the net and hamfest sheets, the FCC build, the WSJT-X listener, LoTW, contests) with its last success and whether it is stale. `summary` is `ok` or `stale: <feeds>` for feeds that alert (Uptime Kuma reads it); `?strict=1` answers 503 instead when one is stale |
 | `GET /api/reminders/settings`, `PUT /api/reminders/nets/:key`, `POST /api/reminders/sats`, `DELETE /api/reminders/sats/:id` | reminder choices: a followed directory net's `leadMin` (or null), a chosen pass (`norad`, `sat`, `aos`, `los`, `leadMin`); your own nets keep theirs in `reminderMin` |
 | `GET`/`POST /api/rigs`, `PUT`/`DELETE /api/rigs/:id` | rig inventory: `name`, `maker`, `model`, `kind` (transceiver, receiver, accessory), `bands`, `modes`, `maxPower`, `control` (rigctld, manual, none), `rigctld` (`host:port` of hamlib's rigctld, see `pi/`), `hamlibModel`, `civ`, `notes`, `channels`, `sort`, `preset: { antennaId, power }`; QSO counts from `MY_RIG` |
 | `POST /api/rigs/:id/activate`, `GET /api/rigs/active` | the active rig (one at a time) |

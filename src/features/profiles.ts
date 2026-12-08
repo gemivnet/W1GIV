@@ -1,7 +1,7 @@
 // Station profiles from the UI: create, edit, archive and delete profiles in stations.yaml (comments kept, the
 // previous file saved as stations.yaml.prev), reload them in place and re-sort the log onto them. A mobile profile
 // also has a current position (grid, state, county) that logging stamps on each QSO; it changes as you move.
-import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import YAML, { isMap, isSeq, YAMLMap, YAMLSeq } from 'yaml';
 import { parseStations, type Config, type Station, type StationKind } from '../config.js';
 import type { Log } from '../db.js';
@@ -50,6 +50,8 @@ function fieldsFrom(b: Record<string, unknown>, old: Station | undefined, defaul
   const to = str('to') ?? old?.to ?? '';
   for (const d of [from, to]) if (d && !DATE.test(d)) throw new Bad('dates are YYYY-MM-DD');
   if (from && to && to < from) throw new Bad('the last day is before the first');
+  // An undated outing would claim QSOs from its square for ever; a portable profile says when it started.
+  if (kind === 'portable' && !from) throw new Bad('a portable outing needs its first day (from)');
   const dxcc = Number(b.dxcc ?? old?.dxcc ?? 291);
   if (!Number.isInteger(dxcc) || dxcc < 1 || dxcc > 600) throw new Bad('dxcc is an entity number (291 is the USA)');
   const state = (str('state', 2) ?? old?.state ?? '').toUpperCase();
@@ -101,13 +103,28 @@ function readDoc(cfg: Config): YAML.Document {
 function save(cfg: Config, log: Log, doc: YAML.Document): Station[] {
   const text = doc.toString();
   const next = parseStations(text); // throws on anything the loader would refuse
-  if (existsSync(cfg.stationsPath)) copyFileSync(cfg.stationsPath, `${cfg.stationsPath}.prev`);
-  const tmp = `${cfg.stationsPath}.tmp`;
+  const had = existsSync(cfg.stationsPath);
+  const previous = had ? readFileSync(cfg.stationsPath, 'utf8') : undefined;
+  if (had) copyFileSync(cfg.stationsPath, `${cfg.stationsPath}.prev`);
+  // A unique name, so two saves at once never write each other's half-done file.
+  const tmp = `${cfg.stationsPath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
   writeFileSync(tmp, text, { mode: 0o600 });
   renameSync(tmp, cfg.stationsPath);
   // The Log and every feature hold this same array, so replacing its contents switches everyone at once.
+  const before = [...cfg.stations];
   cfg.stations.splice(0, cfg.stations.length, ...next);
-  log.reassign();
+  try {
+    log.reassign();
+  } catch (e) {
+    // Re-sorting the log failed (it rolled back): put the old profiles back, on disk and in memory.
+    cfg.stations.splice(0, cfg.stations.length, ...before);
+    if (previous !== undefined) {
+      const back = `${tmp}.restore`;
+      writeFileSync(back, previous, { mode: 0o600 });
+      renameSync(back, cfg.stationsPath);
+    } else rmSync(cfg.stationsPath, { force: true });
+    throw new Bad(`profiles not saved: re-sorting the log failed (${(e as Error).message}); the previous stations.yaml is back`);
+  }
   return next;
 }
 

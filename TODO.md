@@ -29,7 +29,7 @@ ticked in the commit that finishes it. `web/src/sources.ts` is the source of tru
 ## Run it
 
 - [x] Feed health: one endpoint for every feed's last success, and a monitor on it
-- [ ] Adversarial audit of the whole app, then fix what holds
+- [x] Adversarial audit of the whole app, then fix what holds (2026-12-08, six auditors, record in AUDIT.md)
 
 ## Waiting on something outside the code
 

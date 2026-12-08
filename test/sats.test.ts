@@ -146,10 +146,10 @@ test('refresh stores elements and transmitters, then waits 12 h and a day', asyn
   }
 });
 
-test('Doppler tracking: waits for AOS, retunes down and up over a fake rig, leaves PTT alone, ends at LOS', async () => {
+test('Doppler tracking: waits for AOS, aims ahead, never retunes under PTT, puts the rig back, re-arms cleanly', async () => {
   const { storeTle, storeTransmitters } = await import('../src/features/sats.ts');
-  const { arm, minStep, rigMode } = await import('../src/features/doppler.ts');
-  const { saveRig } = await import('../src/features/rigs/index.ts');
+  const { arm, currentTrack, minStep, rigMode, PTT_FAIL_LIMIT } = await import('../src/features/doppler.ts');
+  const { saveRig, rigHolder } = await import('../src/features/rigs/index.ts');
   const { RigctldError } = await import('../src/features/rigs/rigctld.ts');
   assert.equal(rigMode('FM'), 'FM');
   assert.equal(rigMode('LSB'), 'LSB');
@@ -162,50 +162,143 @@ test('Doppler tracking: waits for AOS, retunes down and up over a fake rig, leav
   const cfg = { stations } as Config;
   const rig = saveRig(log, { name: 'Sat rig', control: 'rigctld', rigctld: '127.0.0.1:1' });
   const pass = findPasses(parseTle(TLE)[0]!, obs, T0, T0 + 24 * 3600_000)[0]!;
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  // A rig with two VFOs and split; the operator left it on 14.074 USB / 7.074 LSB, split off, VFO A selected
+  const rigS = { cur: 'VFOA', split: '0', tx: 'VFOA', A: { f: 14_074_000, m: 'USB' }, B: { f: 7_074_000, m: 'LSB' } };
   const sent: string[] = [];
-  let ptt = false, refuseSplit = false;
+  let ptt: string | null = '0', refuseSplit = false;
   const link = async () => ({
     command: async (cmd: string) => {
-      if (cmd === 't') return { lines: [`PTT: ${ptt ? 1 : 0}`], values: {} }; // extended reply, as rigctld sends it
-      if (refuseSplit && cmd.startsWith('S ')) throw new RigctldError('not available', -11);
+      if (cmd === 't') { if (ptt === null) throw new RigctldError('not available', -11); return { lines: [`PTT: ${ptt}`], values: {} }; } // extended reply, as rigctld sends it
+      if (refuseSplit && cmd.startsWith('S 1')) throw new RigctldError('not available', -11);
       sent.push(cmd);
+      const [c, a, b] = cmd.split(' ');
+      const v = rigS.cur === 'VFOB' ? rigS.B : rigS.A;
+      if (c === 'v') return { lines: [`VFO: ${rigS.cur}`], values: { VFO: rigS.cur } };
+      if (c === 's') return { lines: [`Split: ${rigS.split}`, `TX VFO: ${rigS.tx}`], values: { Split: rigS.split, 'TX VFO': rigS.tx } };
+      if (c === 'V') rigS.cur = a!;
+      if (c === 'S') { rigS.split = a!; rigS.tx = b!; }
+      if (c === 'F') v.f = Number(a);
+      if (c === 'M') v.m = a!;
+      if (c === 'I') rigS.B.f = Number(a);
+      if (c === 'f') return { lines: [`Frequency: ${v.f}`], values: { Frequency: String(v.f) } };
+      if (c === 'm') return { lines: [`Mode: ${v.m}`, 'Passband: 0'], values: { Mode: v.m, Passband: '0' } };
       return { lines: [], values: {} };
     },
   });
+  const tunes = () => sent.filter((c) => /^(F|I|M|X) /.test(c) || c === 'S 1 VFOB');
+  const leftAsFound = () => {
+    assert.deepEqual(rigS.A, { f: 14_074_000, m: 'USB' }, 'VFO A back');
+    assert.deepEqual(rigS.B, { f: 7_074_000, m: 'LSB' }, 'VFO B back');
+    assert.equal(rigS.split, '0', 'split off');
+    assert.equal(rigS.cur, 'VFOA');
+  };
   try {
+    // a 4-character grid is refused
+    const coarse = { stations: stations.map((x) => ({ ...x, grid: x.grid.slice(0, 4) })) } as Config;
+    await assert.rejects(arm(coarse, log, { norad: 25544, rig: rig.id }, link), /4-character grid is up to 2 kHz off on 70 cm; set the 6-character grid in Station Profiles/);
+
     process.env.W1GIV_FAKE_NOW = new Date(Date.parse(pass.aos) - 10 * 60_000).toISOString();
-    const s = arm(cfg, log, { norad: 25544, rig: rig.id, intervalS: 1 }, link);
-    await new Promise((r) => setTimeout(r, 150));
+    const s = await arm(cfg, log, { norad: 25544, rig: rig.id, intervalS: 1 }, link);
+    await wait(150);
     assert.equal(s.status, 'waiting');
-    assert.equal(sent.length, 0, 'nothing tuned before AOS');
+    assert.equal(tunes().length, 0, 'nothing tuned before AOS');
+    assert.ok(sent.includes('s') && sent.includes('V VFOB'), 'VFO A, VFO B and split recorded at arm');
+    assert.equal(rigHolder(log, rig.id), 'the Doppler tracker');
     process.env.W1GIV_FAKE_NOW = pass.tca;
-    await new Promise((r) => setTimeout(r, 1300));
+    await wait(1300);
     assert.equal(s.status, 'tracking');
-    const f = sent.find((c) => c.startsWith('F '));
+    const f = sent.find((c) => c.startsWith('F ') && Number(c.slice(2)) > 400e6)!;
     assert.ok(f && Math.abs(Number(f.slice(2)) - 437_800_000) < 12_000, `downlink near 437.8 MHz: ${f}`);
+    // aimed half an interval (0.5 s) ahead of now
+    const aimed = currentTrack(log)!.compute(new Date(Date.parse(pass.tca) + 500))!.down!.hz;
+    assert.equal(Number(f.slice(2)), aimed);
     assert.ok(sent.includes('S 1 VFOB'));
     assert.ok(sent.some((c) => c.startsWith('I ') && Math.abs(Number(c.slice(2)) - 145_990_000) < 5_000));
     assert.equal(s.split, true);
     // keyed up: no retune
-    ptt = true;
-    const n = sent.length;
+    ptt = '1';
+    let n = tunes().length;
     process.env.W1GIV_FAKE_NOW = new Date(Date.parse(pass.tca) + 60_000).toISOString();
-    await new Promise((r) => setTimeout(r, 1200));
-    assert.equal(sent.length, n);
-    ptt = false;
+    await wait(1200);
+    assert.equal(tunes().length, n);
+    assert.equal(s.tx, true);
+    // any PTT value but '0' counts as transmitting
+    ptt = '2';
+    await wait(1100);
+    assert.equal(tunes().length, n);
+    ptt = '0';
+    await wait(1100);
+    assert.ok(tunes().length > n, 'retunes again once receiving');
+    ptt = '0';
     process.env.W1GIV_FAKE_NOW = new Date(Date.parse(pass.los) + 31_000).toISOString();
-    await new Promise((r) => setTimeout(r, 1200));
+    await wait(1200);
     assert.equal(s.status, 'done');
+    assert.ok(sent.includes('S 0 VFOA'));
+    leftAsFound();
+    assert.equal(s.restore?.ok, true);
+    assert.equal(rigHolder(log, rig.id), undefined, 'the rig is free after LOS');
+
+    // PTT that cannot be read: no retune, and after five cycles tracking stops, split off and the rig put back
+    process.env.W1GIV_FAKE_NOW = pass.tca;
+    ptt = null;
+    sent.length = 0;
+    const s3 = await arm(cfg, log, { norad: 25544, rig: rig.id, intervalS: 1, aos: pass.aos }, link);
+    await wait(PTT_FAIL_LIMIT * 1000 + 600);
+    assert.equal(s3.status, 'error');
+    const restoreStart = sent.indexOf('S 0 VFOA');
+    assert.equal(sent.slice(0, restoreStart).filter((c) => /^(F|I|M|X) /.test(c) || c === 'S 1 VFOB').length, 0, 'never retuned without a PTT reading');
+    assert.match(s3.error!, /PTT could not be read 5 times in a row/);
+    assert.ok(sent.includes('S 0 VFOA'));
+    leftAsFound();
+    ptt = '0';
+
+    // re-arming while tracking: the old tracker stops and puts the rig back before the new one reads it
+    const s4 = await arm(cfg, log, { norad: 25544, rig: rig.id, intervalS: 1, aos: pass.aos }, link);
+    await wait(300);
+    assert.equal(s4.status, 'tracking');
+    sent.length = 0;
+    const s5 = await arm(cfg, log, { norad: 25544, rig: rig.id, intervalS: 1, aos: pass.aos }, link);
+    assert.equal(s4.status, 'stopped');
+    const restoreAt = sent.indexOf('S 0 VFOA'), readAt = sent.indexOf('v');
+    assert.ok(restoreAt >= 0 && readAt > restoreAt, `old restore before the new arm reads: ${sent.join(', ')}`);
+    assert.equal(sent.slice(restoreAt).filter((c) => c.startsWith('F ') && Number(c.slice(2)) > 400e6).length, 0, 'no command from the old tracker after its stop');
+    await wait(300);
+    // stopping: nothing after the restore
+    await currentTrack(log)!.stop();
+    assert.equal(s5.status, 'stopped');
+    leftAsFound();
+    const m = sent.length;
+    await wait(1200);
+    assert.equal(sent.length, m, 'a stopped tracker sends nothing more');
+
     // a rig without split: downlink only, with a note
     refuseSplit = true;
-    process.env.W1GIV_FAKE_NOW = pass.tca;
-    const s2 = arm(cfg, log, { norad: 25544, rig: rig.id, intervalS: 1, aos: pass.aos }, link);
-    await new Promise((r) => setTimeout(r, 300));
+    const s2 = await arm(cfg, log, { norad: 25544, rig: rig.id, intervalS: 1, aos: pass.aos }, link);
+    await wait(300);
     assert.equal(s2.split, false);
     assert.match(s2.note ?? '', /only the downlink/);
-    const { currentTrack } = await import('../src/features/doppler.ts');
     await currentTrack(log)!.stop();
   } finally {
     delete process.env.W1GIV_FAKE_NOW;
+    await currentTrack(log)?.stop();
   }
+});
+
+test('Doppler: an inverting linear transponder with no uplink mode is worked LSB up, USB down', async () => {
+  const { storeTle, storeTransmitters } = await import('../src/features/sats.ts');
+  const { Tracker } = await import('../src/features/doppler.ts');
+  const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
+  const log = new Log(':memory:', stations);
+  applySchemas(log);
+  storeTle(log, parseTle(TLE));
+  const lin = { uuid: 'x', alive: true, status: 'active', norad_cat_id: 25544, type: 'Transponder', service: 'Amateur', description: 'Mode V/U - Transponder', uplink_low: 145935000, uplink_high: 145995000, uplink_mode: null, downlink_low: 435610000, downlink_high: 435670000, mode: 'USB', invert: true };
+  storeTransmitters(log, parseTransmitters([lin]));
+  const tr = new Tracker(log, { stations } as Config, async () => ({ command: async () => ({ lines: [], values: {} }) }), () => undefined,
+    { norad: 25544, sat: 'ISS', rig: 1, aos: '', los: '', maxEl: 0, offsetHz: 0, intervalS: 2 });
+  const f = tr.compute(new Date(T0))!;
+  assert.equal(f.up!.mode, 'LSB');
+  assert.equal(f.down!.mode, 'USB');
+  storeTransmitters(log, parseTransmitters([{ ...lin, invert: false }]));
+  assert.equal(tr.compute(new Date(T0))!.up!.mode, 'USB', 'a non-inverting one stays USB');
 });

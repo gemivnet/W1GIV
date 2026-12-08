@@ -1,6 +1,6 @@
 // Client for src/features/dxcc.ts (callsign to DXCC entity from the cty country file) and the awards counts that
 // use it (src/extras.ts awards()).
-import { ApiError, type Awards } from '../api';
+import { ApiError, type Awards, netFetch } from '../api';
 
 export interface Dxcc {
   call: string; dxcc: number; entity: string; area?: string; prefix: string; cqz: number; ituz: number; cont: string;
@@ -17,7 +17,7 @@ export interface AwardsFull extends Awards {
 }
 
 async function get<T>(path: string): Promise<T> {
-  const res = await fetch(path);
+  const res = await netFetch(path);
   const body = await res.json().catch(() => undefined);
   if (!res.ok) throw new ApiError(res.status, (body as { error?: string } | undefined)?.error ?? `HTTP ${res.status}`, body);
   return body as T;
