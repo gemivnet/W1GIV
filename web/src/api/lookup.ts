@@ -21,7 +21,7 @@ export interface LookupFields {
   /** Hours from UTC. */
   utcOffset?: number;
 }
-export interface QslPrefs { lotw?: boolean; eqsl?: boolean; paper?: boolean; manager?: string; attn?: string }
+export interface QslPrefs { lotw?: boolean; eqsl?: boolean; paper?: boolean; manager?: string; note?: string; attn?: string }
 export type LookupField = keyof LookupFields;
 export interface LookupSourceStatus { source: LookupSource; status: 'found' | 'not found' | 'error' | 'skipped'; cachedAt?: string; detail?: string }
 export interface Lookup extends LookupFields {
@@ -68,6 +68,8 @@ export function qslLine(q: QslPrefs): string | null {
   if (q.eqsl) parts.push('eQSL');
   if (q.paper === true) parts.push(q.manager ? `paper via ${q.manager}` : 'paper direct');
   else if (q.manager) parts.push(`via ${q.manager}`);
+  // their own words from QRZ ("VIA BUREAU", "LOTW OR DIRECT WITH SASE"), in sentence case
+  if (q.note) parts.push(`"${q.note.length > 80 ? `${q.note.slice(0, 78)}…` : q.note}"`);
   return parts.length ? parts.join(', ') : null;
 }
 

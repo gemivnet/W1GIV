@@ -25,8 +25,10 @@ export interface LookupFields {
   grid?: string; lat?: number; lon?: number;
   licenseClass?: string; licenseStatus?: string; granted?: string; expires?: string; previousCall?: string;
   dxcc?: number; entity?: string; cqz?: number; ituz?: number; continent?: string;
-  /** QSL manager or route the station asks for (QRZ qslmgr; "NONE" is dropped). */
+  /** QSL manager's callsign, when QRZ qslmgr names one ("QSL via K9ABC"). */
   qslVia?: string;
+  /** QRZ qslmgr when it is a request in words, not a manager ("VIA BUREAU", "LOTW OR DIRECT WITH SASE"). */
+  qslNote?: string;
   /** QRZ lotw / eqsl / mqsl: accepts LoTW, accepts eQSL, returns paper cards. Absent when unknown. */
   qslLotw?: boolean; qslEqsl?: boolean; qslPaper?: boolean;
   /** QRZ attn: the attention line, printed above the rest of the mailing address. */
@@ -73,7 +75,7 @@ export interface LookupResult extends LookupFields {
   address?: { lines: string[]; from: LookupSource };
 }
 
-export interface QslPrefs { lotw?: boolean; eqsl?: boolean; paper?: boolean; manager?: string; attn?: string }
+export interface QslPrefs { lotw?: boolean; eqsl?: boolean; paper?: boolean; manager?: string; note?: string; attn?: string }
 
 /** `raw`: the provider's own record, kept in the cache so a newer mapping can be applied to old answers. */
 interface Hit { fields: LookupFields; notes?: Partial<Record<LookupField, string>>; raw?: Record<string, string> }
@@ -278,6 +280,25 @@ export function qrzFlag(s?: string): boolean | undefined {
 /** A QSL manager worth printing: "NONE", "N/A", "-" and the like mean there is none. */
 const manager = (s?: string) => { const v = (s ?? '').trim(); return v && !/^(none|no|n\/?a|-+|\.)$/i.test(v) ? v : undefined; };
 
+/**
+ * QRZ's qslmgr is free text: a manager's call ("K9ABC", "QSL VIA EA5XX"), or a request in words ("VIA BUREAU",
+ * "US STATIONS PLEASE QSL VIA LOTW OR DIRECT WITH SASE", "eQSL"). Only a callsign is a manager; the rest is a note.
+ * The station's own call is never its own manager.
+ */
+export function parseQslmgr(text: string | undefined, own?: string): { manager?: string; note?: string } {
+  const v = manager(text);
+  if (!v) return {};
+  const up = v.toUpperCase();
+  const CALL = /\b((?:[A-Z0-9]{1,3}\/)?(?:[A-Z]{1,2}\d{1,2}|\d[A-Z]\d?)[A-Z]{1,4}(?:\/[A-Z0-9]{1,3})?)\b/g;
+  const calls = [...up.matchAll(CALL)].map((m) => m[1]!).filter((c) => /\d/.test(c) && c !== (own ?? '').toUpperCase());
+  const afterVia = up.match(/\bVIA\s+([A-Z0-9/]+)/)?.[1];
+  const pick = calls.find((c) => c === afterVia) ?? calls[0];
+  const rest = pick ? up.replace(pick, '').replace(/\b(QSL|VIA|MGR|MANAGER|PSE|PLS|PLEASE)\b/g, '').replace(/[\s.,:;-]+/g, '') : up;
+  // a lone call (with "QSL via" around it) is the manager; a sentence that only mentions a call keeps its words
+  if (pick && rest.length <= 6) return { manager: pick };
+  return pick ? { manager: pick, note: v } : { note: v };
+}
+
 /** A QRZ Callsign record to fields. */
 export function qrzFields(c: Record<string, string>): Hit {
   const num = (s?: string) => (s && /^\d+$/.test(s) ? Number(s) : undefined);
@@ -287,7 +308,7 @@ export function qrzFields(c: Record<string, string>): Hit {
   const name = c.name_fmt || [c.nickname || c.fname, c.name].filter(Boolean).join(' ');
   const fields: LookupFields = {
     name: name ? titleCase(name) : undefined,
-    street: c.addr1 || undefined, qslVia: manager(c.qslmgr),
+    street: c.addr1 || undefined, qslVia: parseQslmgr(c.qslmgr, c.call).manager, qslNote: parseQslmgr(c.qslmgr, c.call).note,
     city: c.addr2 || undefined, state: c.state || undefined, zip: c.zip || undefined, county: c.county || undefined,
     country: c.country || c.land || undefined,
     grid: c.grid || undefined, lat: flt(c.lat), lon: flt(c.lon),
@@ -414,7 +435,7 @@ export function merge(call: string, hits: Partial<Record<LookupSource, Hit | nul
   }
   // Coordinates belong with the grid they came with.
   if (out.from.lat && out.from.grid && out.from.lat !== out.from.grid) { delete out.lat; delete out.lon; delete out.from.lat; delete out.from.lon; }
-  const q: QslPrefs = { lotw: out.qslLotw, eqsl: out.qslEqsl, paper: out.qslPaper, manager: out.qslVia, attn: out.attn };
+  const q: QslPrefs = { lotw: out.qslLotw, eqsl: out.qslEqsl, paper: out.qslPaper, manager: out.qslVia, note: out.qslNote, attn: out.attn };
   for (const k of Object.keys(q) as (keyof QslPrefs)[]) if (q[k] === undefined) delete q[k];
   out.qsl = q;
   const addr = mailingAddress(hits);

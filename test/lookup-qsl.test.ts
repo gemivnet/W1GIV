@@ -109,3 +109,19 @@ test('lookup cache: QRZ answers keep the raw record, so old cache rows get the n
   assert.equal(d.name, 'Old Shape');
   assert.match(d.sources[0]!.detail!, /refresh failed/);
 });
+
+test('qslmgr: only a callsign is a manager; requests in words stay a note', async () => {
+  const { parseQslmgr } = await import('../src/features/lookup.ts');
+  assert.deepEqual(parseQslmgr('K9MGR'), { manager: 'K9MGR' });
+  assert.deepEqual(parseQslmgr('QSL via EA5XX'), { manager: 'EA5XX' });
+  assert.deepEqual(parseQslmgr('via M0OXO OQRS'), { manager: 'M0OXO' });
+  assert.deepEqual(parseQslmgr('VIA BUREAU'), { note: 'VIA BUREAU' });
+  assert.deepEqual(parseQslmgr('eQSL'), { note: 'eQSL' });
+  assert.deepEqual(parseQslmgr('via QRZ'), { note: 'via QRZ' });
+  assert.deepEqual(parseQslmgr('US STATIONS PLEASE QSL VIA LOTW OR DIRECT WITH SASE.'), { note: 'US STATIONS PLEASE QSL VIA LOTW OR DIRECT WITH SASE.' });
+  assert.deepEqual(parseQslmgr('N0CALL', 'N0CALL'), { note: 'N0CALL' }, 'never its own manager');
+  assert.deepEqual(parseQslmgr('NONE'), {});
+  const long = parseQslmgr('Direct to K1ABC only, no bureau, include return postage please');
+  assert.equal(long.manager, 'K1ABC');
+  assert.match(long.note!, /no bureau/);
+});
