@@ -39,9 +39,11 @@ call-free identifiers you know from memory>'` must be empty. The project name an
   `APP_LoTW_LASTQSORX` / `APP_LoTW_LASTQSL` are the next watermarks; `APP_LoTW_NUMREC` must equal the records.
   Wrong login = an HTML page with "Username/password incorrect" and HTTP 200.
 - LoTW can hold the same contact twice (uploaded once with seconds and once rounded); the log merges them.
-- TQSL is wxWidgets even with `-x`: it needs `xvfb-run`, and some paths (`-i` import) open a dialog and hang
-  forever, so certificate import goes through the helper and every TQSL run has a timeout. Exit codes:
-  `TQSL_EXIT` in `src/lotw/tqsl.ts` (0 ok; 8, 9, 14 = already there).
+- The TQSL program is not used at all. It is wxWidgets even with `-x`: `-i` opens a dialog and hangs, and 2.8.1's
+  batch signing builds a progress dialog and segfaults without a window (2026-12-08, even under xvfb). Everything
+  goes through `tqsl-crq` (tqsllib): request, list, export, import and `sign`; the server gzips the signed log and
+  posts it to `https://lotw.arrl.org/lotw/upload` (field `upfile`, answer `<!-- .UPL. accepted -->`). Exit codes
+  follow TQSL's: `TQSL_EXIT` in `src/lotw/tqsl.ts`.
 - TQSL reads `station_data` XML from `TQSLDIR`; w1giv rewrites it from `stations.yaml` on serve and before uploads.
 - A `.tq6` only holds the signed certificate: the private key is the one `cert request` made in `TQSLDIR/keys`.
   Losing `TQSLDIR` without a `.p12` backup means a new certificate request.

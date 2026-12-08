@@ -27,7 +27,7 @@ RUN yarn build && yarn workspaces focus --production
 
 # ── runtime ─────────────────────────────────────────────────────────────────────────────────────
 FROM node:24-trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends trustedqsl xvfb xauth ca-certificates tzdata \
+RUN apt-get update && apt-get install -y --no-install-recommends trustedqsl ca-certificates tzdata \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=native /src/tqsl-crq /usr/local/bin/tqsl-crq
 WORKDIR /app

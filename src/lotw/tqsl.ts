@@ -1,21 +1,20 @@
-// Signing and uploading with TQSL, ARRL's own client, run headless.
+// Signing and uploading for LoTW through tqsllib, ARRL's library, with no GUI.
 //
-// TQSL is a wxWidgets program even in batch mode, so it runs under xvfb-run. Its data directory (TQSLDIR) holds
-// the callsign certificate, the private key (encrypted with TQSL_KEY_PASSWORD) and station_data, the station
-// locations. This module writes station_data from stations.yaml, so the TQSL locations always match the
-// station profiles here.
-//
-// Certificate jobs that TQSL only offers in its GUI (making a request, exporting a backup) go through the small
-// tqsl-crq helper built from native/tqsl-crq.cpp against tqsllib.
+// The TQSL data directory (TQSLDIR) holds the callsign certificate, the private key (encrypted with
+// TQSL_KEY_PASSWORD) and station_data, the station locations. This module writes station_data from stations.yaml,
+// so the locations always match the station profiles here. Every job (certificate request, list, backup, import,
+// signing) goes through the small tqsl-crq helper built from native/tqsl-crq.cpp: the TQSL program itself opens
+// dialogs or crashes when run without a screen.
 
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { gzipSync } from 'node:zlib';
 import type { Config, Station } from '../config.js';
 import { writeAdif, type AdifRecord } from '../adif.js';
 
-// TQSL exit codes (apps/tqslapp.h).
+// TQSL's exit codes (apps/tqslapp.h); the helper and the upload use the same numbers.
 export const TQSL_EXIT: Record<number, string> = {
   0: 'success', 1: 'cancelled', 2: 'rejected by LoTW', 3: 'unexpected response from LoTW', 4: 'TQSL error',
   5: 'TQSL library error (certificate or key)', 6: 'could not open input', 7: 'could not open output',
@@ -32,8 +31,7 @@ export interface RunResult {
 
 export function run(cmd: string, args: string[], env: NodeJS.ProcessEnv, input?: string, timeoutMs = 10 * 60 * 1000): Promise<RunResult> {
   return new Promise((resolve, reject) => {
-    // A TQSL dialog nobody can click would otherwise hang the job forever. TQSL runs under xvfb-run, so the
-    // timeout kills the whole process group (xvfb-run, Xvfb and tqsl), not only the wrapper.
+    // A stuck helper must not hang the job forever: the timeout kills its whole process group.
     const p = spawn(cmd, args, { env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     const timer = setTimeout(() => {
       try { process.kill(-p.pid!, 'SIGKILL'); } catch { /* already gone */ }
@@ -51,13 +49,6 @@ export function run(cmd: string, args: string[], env: NodeJS.ProcessEnv, input?:
 
 function tqslEnv(cfg: Config, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return { PATH: process.env.PATH, HOME: process.env.HOME ?? '/tmp', TQSLDIR: cfg.tqslDir, ...extra };
-}
-
-/** Run the tqsl binary, wrapped in xvfb-run when configured. */
-function tqsl(cfg: Config, args: string[]): Promise<RunResult> {
-  mkdirSync(cfg.tqslDir, { recursive: true });
-  const env = tqslEnv(cfg);
-  return cfg.tqsl.xvfb ? run('xvfb-run', ['-a', cfg.tqsl.binary, ...args], env) : run(cfg.tqsl.binary, args, env);
 }
 
 function xmlEscape(s: string): string {
@@ -113,31 +104,55 @@ export interface UploadOutcome {
   output: string;
 }
 
+/** LoTW's upload endpoint and the answer markers TQSL itself reads (apps/tqsl_prefs.h). */
+export const UPLOAD_PATH = '/lotw/upload';
+const UPL_STATUS = /<!-- \.UPL\.\s*([^-]+?)\s*-->/;
+const UPL_MESSAGE = /<!-- \.UPLMESSAGE\.\s*([\s\S]+?)\s*-->/;
+
 /**
- * Sign and upload ADIF records from one station location. `station.callsign` is the call of the certificate that
- * signs (sync picks the base call, W1GIV, for a W1GIV/M or W1GIV/P profile with no certificate of its own), and
- * every record's STATION_CALLSIGN is set to it: TQSL skips records whose call is not the certificate's, and LoTW
- * matches on the call the other station logged, which is the base call.
+ * Sign ADIF records from one station location and upload them. `station.callsign` is the call of the certificate
+ * that signs (sync picks the base call, W1GIV, for a W1GIV/M or W1GIV/P profile with no certificate of its own),
+ * and every record's STATION_CALLSIGN is set to it: tqsllib skips records whose call is not the certificate's, and
+ * LoTW matches on the call the other station logged, which is the base call.
+ *
+ * Signing goes through the tqsl-crq helper (tqsllib, no GUI): TQSL 2.8's batch mode still builds a progress dialog
+ * and crashes without a window (2026-12-08, SIGSEGV in wxDialog). The helper takes the key passphrase from its
+ * environment, never the command line. The signed log is gzipped and posted to LoTW like TQSL does (field upfile).
+ * Codes follow TQSL's exits: 0 uploaded, 8 nothing to sign, 9 uploaded with some records skipped, 2 rejected,
+ * 3 unexpected answer, 11 connection failed, 5 and 15 key problems.
  */
-export async function signAndUpload(cfg: Config, station: Station, records: AdifRecord[]): Promise<UploadOutcome> {
+export async function signAndUpload(cfg: Config, station: Station, records: AdifRecord[], fetchImpl: typeof fetch = fetch): Promise<UploadOutcome> {
   if (!station.tqslLocation) throw new Error(`station ${station.id} has no tqsl_location`);
   if (!cfg.tqsl.keyPassword) throw new Error('TQSL_KEY_PASSWORD is not set');
   writeStationData(cfg, [station]);
   const dir = mkdtempSync(join(tmpdir(), 'w1giv-upload-'));
   try {
     const file = join(dir, `${station.id}.adi`);
+    const out = join(dir, `${station.id}.tq8`);
     writeFileSync(file, writeAdif(records.map((r) => ({ ...uploadRecord(r), STATION_CALLSIGN: station.callsign }))), { mode: 0o600 });
-    // -x batch, -d no date dialog, -a compliant (sign the QSOs that match the location, skip the rest),
-    // -u upload, -c/-l pick the certificate and location. The passphrase goes through -p because TQSL has no
-    // other non-interactive way; it only exists inside this container.
-    const r = await tqsl(cfg, ['-x', '-d', '-u', '-a', 'compliant', '-c', station.callsign, '-l', station.tqslLocation,
-      '-p', cfg.tqsl.keyPassword, file]);
-    const output = (r.stdout + r.stderr).replaceAll(cfg.tqsl.keyPassword, '***').trim();
-    // 0 uploaded; 14 means LoTW already has them. 8 (none signed) and 9 (some skipped) are duplicates in TQSL's own
-    // upload history or out of range: counted ok, the caller marks the batch uploaded and lets the LoTW pull and
-    // the 72-hour stuck check sort out which really arrived (see sync.ts).
-    const ok = [0, 8, 9, 14].includes(r.code);
-    return { ok, code: r.code, meaning: TQSL_EXIT[r.code] ?? `exit ${r.code}`, output };
+    const r = await run(cfg.tqsl.helper, ['sign', file, out, station.tqslLocation, station.callsign],
+      tqslEnv(cfg, { TQSL_KEY_PASSWORD: cfg.tqsl.keyPassword }), undefined, 5 * 60_000);
+    const signOut = (r.stdout + r.stderr).trim();
+    if (r.code !== 0 && r.code !== 9) {
+      // 8: nothing signable (all out of the certificate's range): counted ok, nothing sent
+      return { ok: r.code === 8, code: r.code, meaning: TQSL_EXIT[r.code] ?? `exit ${r.code}`, output: signOut };
+    }
+    const body = new FormData();
+    body.append('upfile', new Blob([gzipSync(readFileSync(out), { level: 9 })], { type: 'application/octet-stream' }), `${station.id}.tq8`);
+    let text: string;
+    try {
+      const res = await fetchImpl(`${cfg.lotw.baseUrl}${UPLOAD_PATH}`, { method: 'POST', body, signal: AbortSignal.timeout(120_000) });
+      text = await res.text();
+      if (!res.ok) return { ok: false, code: res.status === 503 ? 13 : 3, meaning: `LoTW answered HTTP ${res.status}`, output: `${signOut}\n${text.slice(0, 500)}` };
+    } catch (e) {
+      return { ok: false, code: 11, meaning: TQSL_EXIT[11]!, output: `${signOut}\n${(e as Error).message}` };
+    }
+    const status = text.match(UPL_STATUS)?.[1]?.trim().toLowerCase();
+    const message = text.match(UPL_MESSAGE)?.[1]?.trim() ?? '';
+    const output = [signOut, message].filter(Boolean).join('\n');
+    if (status === 'accepted') return { ok: true, code: r.code, meaning: r.code === 9 ? TQSL_EXIT[9]! : 'uploaded', output };
+    if (status) return { ok: false, code: 2, meaning: TQSL_EXIT[2]!, output };
+    return { ok: false, code: 3, meaning: TQSL_EXIT[3]!, output: `${output}\n${text.slice(0, 500)}` };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

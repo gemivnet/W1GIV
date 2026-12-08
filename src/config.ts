@@ -49,7 +49,7 @@ export interface Config {
   tqslDir: string;
   stations: Station[];
   lotw: { username?: string; password?: string; baseUrl: string };
-  tqsl: { keyPassword?: string; binary: string; helper: string; xvfb: boolean };
+  tqsl: { keyPassword?: string; helper: string };
   syncAt: string;
   port: number;
   host: string;
@@ -74,9 +74,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     tqsl: {
       keyPassword: env.TQSL_KEY_PASSWORD,
-      binary: env.TQSL_BIN ?? 'tqsl',
       helper: env.TQSL_CRQ_BIN ?? 'tqsl-crq',
-      xvfb: (env.TQSL_XVFB ?? 'true') !== 'false',
     },
     syncAt: env.SYNC_AT ?? '03:30',
     port: Number(env.PORT ?? 8080),

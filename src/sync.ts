@@ -70,7 +70,7 @@ export interface UploadSummary {
   meaning: string;
 }
 
-export async function upload(cfg: Config, log: Log, opts: { dryRun?: boolean } = {}): Promise<UploadSummary[]> {
+export async function upload(cfg: Config, log: Log, opts: { dryRun?: boolean; fetchImpl?: typeof fetch } = {}): Promise<UploadSummary[]> {
   const out: UploadSummary[] = [];
   const certs = opts.dryRun ? [] : await listCertificates(cfg);
   // An archived profile has upload off, but QSOs it still had queued (dated up to its `to`) go out under its old
@@ -118,7 +118,7 @@ export async function upload(cfg: Config, log: Log, opts: { dryRun?: boolean } =
       // Signed with the certificate found: W1GIV/M without a W1GIV/M certificate signs as W1GIV, and the
       // STATION_CALLSIGN LoTW sees is that call (see signAndUpload). upload: true lets an archive's location in.
       const loc: Station = { ...g.loc, callsign: cert.call, upload: true };
-      const res = await signAndUpload(cfg, loc, g.rows.map((r) => Log.fullFields(r)));
+      const res = await signAndUpload(cfg, loc, g.rows.map((r) => Log.fullFields(r)), opts.fetchImpl);
       const now = new Date().toISOString();
       // 0 sent; 8 and 9 mean TQSL skipped some or all as duplicates (its own upload history) or out of range. TQSL
       // does not say which records it skipped in a form worth trusting, so the whole batch is marked uploaded; the
@@ -181,7 +181,7 @@ export async function sync(cfg: Config, log: Log, opts: { upload?: boolean; fetc
     let confirm: PullSummary | undefined;
     const canUpload = opts.upload !== false && Boolean(cfg.tqsl.keyPassword);
     if (canUpload) {
-      uploads = await upload(cfg, log);
+      uploads = await upload(cfg, log, { fetchImpl: opts.fetchImpl });
       // LoTW takes a little while to process an upload; tomorrow's pull will see anything this one misses.
       if (uploads.some((u) => u.sent)) {
         await new Promise((r) => setTimeout(r, 60_000));

@@ -31,22 +31,27 @@ stations:
 function setup(text = YAML_TEXT, certs = 'N0CALL\tdxcc=291\tstatus=active\tqso_from=2020-01-01\tqso_to=\n') {
   const dir = mkdtempSync(join(tmpdir(), 'w1giv-sync-'));
   const tq = join(dir, 'tqsl');
-  const bin = join(dir, 'fake-tqsl');
-  writeFileSync(bin, '#!/bin/sh\nfor a; do last=$a; done\ncp "$last" "$TQSLDIR/last.adi"\ncp "$TQSLDIR/station_data" "$TQSLDIR/last.xml"\necho "$@" > "$TQSLDIR/args"\nexit $(cat "$TQSLDIR/code" 2>/dev/null || echo 0)\n');
+  // the helper: `list` prints the certificates; `sign in out location call` keeps what it was given and signs
   const helper = join(dir, 'fake-crq');
-  writeFileSync(helper, '#!/bin/sh\ncat "$TQSLDIR/certs"\n');
-  chmodSync(bin, 0o755); chmodSync(helper, 0o755);
+  writeFileSync(helper, '#!/bin/sh\nif [ "$1" = sign ]; then\n  cp "$2" "$TQSLDIR/last.adi"; cp "$TQSLDIR/station_data" "$TQSLDIR/last.xml"; echo "$@" > "$TQSLDIR/args"\n  [ -n "$TQSL_KEY_PASSWORD" ] && echo "<Rec_Type:8>tCONTACT" > "$3"; echo signed=1 skipped=0\n  exit $(cat "$TQSLDIR/code" 2>/dev/null || echo 0)\nfi\ncat "$TQSLDIR/certs"\n');
+  chmodSync(helper, 0o755);
   const stations = parseStations(text);
   const cfg = {
     stations, dataDir: dir, tqslDir: tq, stationsPath: join(dir, 'stations.yaml'),
-    tqsl: { keyPassword: 'secret', binary: bin, helper, xvfb: false },
+    tqsl: { keyPassword: 'secret', helper },
     lotw: { username: 'u', password: 'p', baseUrl: 'https://lotw.invalid' },
   } as unknown as Config;
   const log = new Log(':memory:', stations);
   const w = (f: string, v: string) => { writeFileSync(join(tq, f), v); };
+  // LoTW stand-in: uploads are accepted (and kept), report pulls are empty
+  const posted: string[] = [];
+  const lotw = (async (url: string | URL) => {
+    if (String(url).endsWith('/lotw/upload')) { posted.push(String(url)); return new Response('<html><!-- .UPL. accepted --><!-- .UPLMESSAGE. 1 QSO processed --></html>'); }
+    return new Response('<APP_LoTW_NUMREC:1>0\n<eoh>\n');
+  }) as unknown as typeof fetch;
   mkdirSync(tq, { recursive: true });
   w('certs', certs);
-  return { dir, tq, cfg, log, w, read: (f: string) => readFileSync(join(tq, f), 'utf8'), done: () => rmSync(dir, { recursive: true, force: true }) };
+  return { dir, tq, cfg, log, w, lotw, posted, read: (f: string) => readFileSync(join(tq, f), 'utf8'), done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 const rec = (o: Record<string, string>) => ({ CALL: 'K1ZZZ', QSO_DATE: '20250301', TIME_ON: '1500', BAND: '20M', MODE: 'CW', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'EN52wa', ...o });
@@ -72,13 +77,13 @@ test('L9: TQSL exit 9 marks the batch uploaded; LoTW silence for 72 hours puts i
   try {
     const a = t.log.addQso(rec({}), 'test')!;
     t.w('code', '9');
-    const [u] = await upload(t.cfg, t.log);
+    const [u] = await upload(t.cfg, t.log, { fetchImpl: t.lotw });
+    assert.equal(t.posted.length, 1, 'the signed log went to LoTW');
     assert.deepEqual([u!.ok, u!.sent], [true, true]);
     assert.equal(t.log.qso(a.id)!.lotw_status, 'uploaded');
     // four days later LoTW still has not reported it
     t.log.db.prepare('UPDATE qsos SET lotw_uploaded_at = ? WHERE id = ?').run(new Date(Date.now() - 96 * 3600_000).toISOString(), a.id);
-    const empty = (async () => new Response('<APP_LoTW_NUMREC:1>0\n<eoh>\n')) as unknown as typeof fetch;
-    const r = await sync(t.cfg, t.log, { upload: false, fetchImpl: empty });
+    const r = await sync(t.cfg, t.log, { upload: false, fetchImpl: t.lotw });
     assert.equal(r.stuck, 1);
     assert.equal(r.ok, false);
     assert.equal(t.log.qso(a.id)!.lotw_status, 'new');
@@ -102,9 +107,9 @@ test('L11: a /M profile without its own certificate signs with the base call, an
   const t = setup();
   try {
     t.log.addQso(rec({ STATION_CALLSIGN: 'N0CALL/M', MY_GRIDSQUARE: 'DM79', MY_STATE: 'CO' }), 'test');
-    const out = await upload(t.cfg, t.log);
+    const out = await upload(t.cfg, t.log, { fetchImpl: t.lotw });
     assert.equal(out.find((u) => u.station === 'car')!.ok, true);
-    assert.match(t.read('args'), /-c N0CALL -l Car DM79 CO/);
+    assert.match(t.read('args'), / Car DM79 CO N0CALL$/m);
     assert.equal(parseAdif(t.read('last.adi')).records[0]!.STATION_CALLSIGN, 'N0CALL');
     assert.match(t.read('last.xml'), /name="Car DM79 CO">\n\s+<CALL>N0CALL<\/CALL>/);
     // an exact certificate is preferred when one exists
@@ -123,9 +128,27 @@ test('L5: an archived profile still uploads the QSOs it had queued, under its ol
       VALUES ('home', 'K1ZZZ', '20M', 'CW', 'CW', '2025-03-01T15:00:00Z', 'test', 'new', ?, '', '')`).run(JSON.stringify(rec({}))).lastInsertRowid;
     t.log.reassign();
     assert.equal(t.log.qso(Number(id))!.lotw_status, 'new');
-    const out = await upload(t.cfg, t.log);
+    const out = await upload(t.cfg, t.log, { fetchImpl: t.lotw });
     assert.equal(out[0]!.ok, true);
-    assert.match(t.read('args'), /-l Home /);
+    assert.match(t.read('args'), / Home N0CALL$/m);
     assert.equal(t.log.qso(Number(id))!.lotw_status, 'uploaded');
+  } finally { t.done(); }
+});
+
+test('upload: LoTW rejecting the file, or an unreadable answer, is not ok and leaves the QSOs queued', async () => {
+  const t = setup();
+  try {
+    const a = t.log.addQso(rec({}), 'test')!;
+    const rejected = (async () => new Response('<!-- .UPL. rejected --><!-- .UPLMESSAGE. bad signature -->')) as unknown as typeof fetch;
+    const [u] = await upload(t.cfg, t.log, { fetchImpl: rejected });
+    assert.deepEqual([u!.ok, u!.sent], [false, false]);
+    assert.equal(t.log.qso(a.id)!.lotw_status, 'new');
+    const odd = (async () => new Response('<html>maintenance</html>')) as unknown as typeof fetch;
+    const [v] = await upload(t.cfg, t.log, { fetchImpl: odd });
+    assert.equal(v!.ok, false);
+    const down = (async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch;
+    const [w] = await upload(t.cfg, t.log, { fetchImpl: down });
+    assert.equal(w!.ok, false);
+    assert.equal(t.log.qso(a.id)!.lotw_status, 'new');
   } finally { t.done(); }
 });

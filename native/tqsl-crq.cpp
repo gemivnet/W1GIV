@@ -4,6 +4,11 @@
 //   tqsl-crq list                   list certificates in the TQSL store (call, serial, dates, status)
 //   tqsl-crq export <out.p12> [call] back up the active certificate (of call) and its private key as PKCS#12
 //   tqsl-crq import <file>          install a .tq6 from ARRL, or a .p12 backup (TQSL's own -i opens a dialog)
+//   tqsl-crq sign <in.adi> <out.tq8> <location> <call>
+//                                   sign an ADIF log for LoTW (the caller gzips and uploads it). TQSL 2.8 itself
+//                                   builds a progress dialog even in batch mode and crashes without a window.
+//                                   Exit 0 all signed, 8 none signed, 9 some skipped, 5 key error, 15 wrong
+//                                   passphrase, 6 input error (TQSL's own exit codes); "signed=N skipped=M" on stdout.
 //
 // Inputs come from environment variables so no secret ever appears on a command line:
 //   TQSLDIR             TQSL data directory (keys, certs, station_data)
@@ -21,6 +26,7 @@
 
 #include "tqsllib.h"
 #include "tqslerrno.h"
+#include "tqslconvert.h"
 
 static const char *env(const char *name, bool required = true) {
 	const char *v = getenv(name);
@@ -151,6 +157,72 @@ static int cmd_import(const char *file) {
 	return 0;
 }
 
+static int cmd_sign(const char *in, const char *out, const char *locname, const char *call) {
+	tQSL_Location loc = 0;
+	if (tqsl_getStationLocation(&loc, locname))
+		return fail("station location"), 6;
+	tQSL_Cert *certs = nullptr;
+	int ncerts = 0;
+	if (tqsl_selectCertificates(&certs, &ncerts, call, 0, 0, 0, 0) || ncerts < 1) {
+		fprintf(stderr, "tqsl-crq: no active certificate for %s\n", call);
+		return 5;
+	}
+	tQSL_Converter conv = 0;
+	if (tqsl_beginADIFConverter(&conv, in, certs, ncerts, loc))
+		return fail("reading the log"), 6;
+	// This server keeps its own record of what went to LoTW, and LoTW ignores a QSO it already has, so TQSL's
+	// local duplicate database is not consulted (and never committed).
+	tqsl_setConverterAllowDuplicates(conv, 1);
+	tqsl_setConverterAppName(conv, "w1giv");
+	std::string gabbi;
+	int signedn = 0, skipped = 0;
+	bool unlocked = false;
+	for (;;) {
+		const char *cp;
+		while ((cp = tqsl_getConverterGABBI(conv)) != nullptr) {
+			if (strstr(cp, "tCONTACT")) ++signedn;
+			gabbi += cp;
+			gabbi += "\n";
+		}
+		if (tQSL_Error == TQSL_SIGNINIT_ERROR && !unlocked) {
+			tQSL_Cert cert;
+			if (tqsl_getConverterCert(conv, &cert)) return fail("certificate"), 5;
+			if (tqsl_beginSigning(cert, const_cast<char *>(env("TQSL_KEY_PASSWORD")), 0, 0)) {
+				int rc = tQSL_Error == TQSL_PASSWORD_ERROR ? 15 : 5;
+				fail("unlocking private key");
+				return rc;
+			}
+			unlocked = true;
+			continue;
+		}
+		if (tQSL_Error == TQSL_NO_ERROR) break;  // end of log
+		if (tQSL_Error == TQSL_NEW_UPLOAD_DB) { tqsl_getErrorString(); continue; }
+		std::string why = tQSL_Error == TQSL_DATE_OUT_OF_RANGE ? "outside the certificate's QSO dates" : tqsl_getErrorString();
+		int line = 0;
+		tqsl_getConverterLine(conv, &line);
+		const char *text = tqsl_getConverterRecordText(conv);
+		std::string rec = text ? text : "";
+		for (char &c : rec) if (c == '\n') c = ' ';
+		fprintf(stderr, "skipped line %d: %s | %s\n", line, why.c_str(), rec.c_str());
+		tqsl_getErrorString();  // clear
+		++skipped;
+		if (skipped > 10000) break;
+	}
+	tqsl_converterRollBack(conv);
+	tqsl_endConverter(&conv);
+	tqsl_endStationLocationCapture(&loc);
+	tqsl_freeCertificateList(certs, ncerts);
+	printf("signed=%d skipped=%d\n", signedn, skipped);
+	if (signedn == 0) return 8;
+	FILE *f = fopen(out, "wb");
+	if (!f || fwrite(gabbi.data(), 1, gabbi.size(), f) != gabbi.size()) {
+		fprintf(stderr, "tqsl-crq: cannot write %s\n", out);
+		return 7;
+	}
+	fclose(f);
+	return skipped ? 9 : 0;
+}
+
 int main(int argc, char **argv) {
 	if (tqsl_init())
 		return fail("tqsl_init");
@@ -159,6 +231,7 @@ int main(int argc, char **argv) {
 	if (cmd == "list" && argc == 2) return cmd_list();
 	if (cmd == "export" && (argc == 3 || argc == 4)) return cmd_export(argv[2], argc == 4 ? argv[3] : nullptr);
 	if (cmd == "import" && argc == 3) return cmd_import(argv[2]);
-	fprintf(stderr, "usage: tqsl-crq request <out.tq5> | list | export <out.p12> [call] | import <file>\n");
+	if (cmd == "sign" && argc == 6) return cmd_sign(argv[2], argv[3], argv[4], argv[5]);
+	fprintf(stderr, "usage: tqsl-crq request <out.tq5> | list | export <out.p12> [call] | import <file> | sign <in.adi> <out.tq8> <location> <call>\n");
 	return 2;
 }
