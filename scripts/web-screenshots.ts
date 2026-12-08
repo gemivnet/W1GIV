@@ -159,6 +159,18 @@ const gear = {
 const gr = await fetch(`${base}/api/rigs/import`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(gear) });
 if (!gr.ok) throw new Error(`rig import: ${gr.status} ${await gr.text()}`);
 
+// A VHF contest under way: invented calls and grids, logged through the API like the Contest screen does.
+const post = (path: string, body: unknown) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json() as Promise<{ id: number }>);
+const cs = await post('/api/contest/sessions', { def: 'ARRL-VHF', title: 'ARRL June VHF Contest', sent: { grid: 'EN52' }, category: { operator: 'SINGLE-OP', power: 'LOW', mode: 'MIXED' } });
+const VQ: [string, number, string, string][] = [
+  ['K9ZZA', 50313, 'FT8', 'EN51'], ['N9ZZB', 50125, 'USB', 'EM69'], ['W8ZZC', 50313, 'FT8', 'EN82'], ['K0ZZD', 144174, 'FT8', 'EN34'],
+  ['N9ZZB', 144200, 'USB', 'EM69'], ['W9ZZE', 50125, 'USB', 'EN52'], ['K4ZZF', 50313, 'FT8', 'EM66'], ['VE3ZZG', 50313, 'FT8', 'FN03'],
+  ['W5ZZH', 50313, 'FT8', 'EM12'], ['K9ZZA', 144200, 'USB', 'EN51'], ['N8ZZJ', 50313, 'FT8', 'EN91'], ['W1ZZK', 50313, 'FT8', 'FN42'],
+  ['K9ZZL', 432100, 'USB', 'EN52'], ['N0ZZM', 50313, 'FT8', 'EN35'], ['W9ZZE', 50126, 'USB', 'EN52'],
+];
+for (const [i, [call, freq, mode, grid]] of VQ.entries())
+  await post(`/api/contest/sessions/${cs.id}/qsos`, { call, freq, mode, rcvd: { grid }, ts: new Date(Date.parse(NOW) - (VQ.length - i) * 4 * 60_000).toISOString() });
+
 const { chromium } = await import('playwright');
 const browser = await chromium.launch();
 const out = new URL('../docs/screenshots/web/', import.meta.url).pathname;
@@ -173,7 +185,7 @@ const errors: string[] = [];
 for (const [name, path] of PAGES) {
   for (const [suffix, width, height] of [['', 1440, 960], ['-phone', 390, 844]] as const) {
     if (suffix && !['operate', 'logbook', 'stations'].includes(name)) continue;
-    const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+    const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1, permissions: ['notifications'] });
     await page.clock.setFixedTime(new Date(NOW));
     // Fonts come from Google; block them so the system fallback renders the same on every run.
     await page.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());

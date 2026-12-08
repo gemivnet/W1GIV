@@ -17,7 +17,7 @@ ticked in the commit that finishes it. `web/src/sources.ts` is the source of tru
 ## Replace the remaining mock panels
 
 - [x] Reminders: browser notifications before followed nets, skeds and chosen satellite passes
-- [ ] Contest logging: Field Day, Winter Field Day, state QSO parties, ARRL VHF and the big HF contests; exchange per
+- [x] Contest logging: Field Day, Winter Field Day, state QSO parties, ARRL VHF and the big HF contests; exchange per
       contest, serials, dupe check, rate, band map from spots, Cabrillo export
 - [ ] Paper QSLs: sent and received cards, bureau or direct, postage, card scans
 - [ ] Station profiles: planned portable and mobile profiles from the UI

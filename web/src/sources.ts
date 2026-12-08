@@ -28,7 +28,9 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
   ] },
   contest: { file: 'Contest.tsx', route: '/contest', panels: [
     { panel: 'Contest calendar', real: '/api/contests (WA7BNM RSS)' },
-    { panel: 'Contest logging, rate, band map', mock: 'contest logging backend' },
+    { panel: 'Contest logging, score, rate, mults needed, Cabrillo', real: '/api/contest/sessions (also writes the main log)' },
+    { panel: 'Band map', real: '/api/contest/sessions/:id/bandmap (live spots)' },
+    { panel: 'F-keys (CW)', real: 'POST /api/rigs/active/morse (rigctld send_morse)' },
   ] },
   logbook: { file: 'Logbook.tsx', route: '/logbook', panels: [{ panel: 'Everything', real: '/api/qsos, /api/facets, POST /api/qsos, POST /api/sync' }] },
   qso: { file: 'QsoDetail.tsx', route: '/qso/:id', panels: [

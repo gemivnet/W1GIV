@@ -672,6 +672,9 @@ export function querySpots(list: Spot[], w: Pick<Worked, 'needed'>, q: URLSearch
   return out;
 }
 
+/** The current spots (pruned), newest first: for other features such as the contest band map. */
+export function currentSpots(): Spot[] { buffer.prune(); return buffer.list(); }
+
 /** Put spots straight into the buffer (the screenshot script's invented demo feed; never called by the server). */
 export function seedSpots(list: { call: string; freq: number; mode: string; source: SpotSource; time: string }[]): void {
   for (const x of list) {

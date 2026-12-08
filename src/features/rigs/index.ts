@@ -15,6 +15,7 @@
 //   GET    /api/rigs/:id/stream              the same as server-sent events, polled while connected
 //   GET    /api/rigs/stream                  every rig's state, as server-sent events ({ [id]: state })
 //   POST   /api/rigs/:id/set                 { freq?: Hz, mode?: "USB", passband?: Hz } via rigctld
+//   POST   /api/rigs/:id/morse               { text } keys CW through the radio, { stop: true } stops it
 //   GET    /api/rigs/antennas, POST, PUT/DELETE /api/rigs/antennas/:id
 //   GET    /api/rigs/memories, POST, PUT/DELETE /api/rigs/memories/:id
 //   POST   /api/rigs/memories/:id/radios     { rig, channel? } put the entry in a radio's channel plan
@@ -618,6 +619,21 @@ export async function setRig(log: Log, id: number, b: Record<string, unknown>): 
   return w.touch();
 }
 
+/** Key CW through the radio's own keyer (hamlib send_morse), or stop sending. Text: letters, digits, / ? . , = and spaces. */
+export async function sendMorse(log: Log, id: number, b: Record<string, unknown>): Promise<{ sent: string } | { stopped: true }> {
+  const t = target(log, id);
+  if (!t) throw new NotFound();
+  if (t.control !== 'rigctld') throw new Bad('this rig is not computer controlled');
+  if (!parseAddress(t.address)) throw new Bad('set the rigctld address (the shack Pi) for this rig first');
+  const c = await watcher(log, id).link();
+  if (b.stop === true) { await c.command('\\stop_morse'); return { stopped: true }; }
+  const text = str(b.text, 200).toUpperCase().replace(/\s+/g, ' ').trim();
+  if (!text) throw new Bad('send text');
+  if (!/^[A-Z0-9/?.,= ]+$/.test(text)) throw new Bad('CW text may only hold letters, digits, spaces and / ? . , =');
+  await c.command(`b ${text}`);
+  return { sent: text };
+}
+
 // ---------- routes ----------
 
 const R = (s: string) => new RegExp(`^/api/rigs${s}$`);
@@ -728,6 +744,7 @@ const routes: Route[] = ([
     if (c.params.id !== 'active') resolveId(c.log, c.params.id!);
     streamOne(c, c.log, c.params.id!);
   } },
+  { method: 'POST', path: R('/(?<id>\\d+|active)/morse'), handle: async (c) => sendMorse(c.log, resolveId(c.log, c.params.id!), obj(await parseJsonBody(c))) },
   { method: 'POST', path: R('/(?<id>\\d+|active)/set'), handle: async (c) => setRig(c.log, resolveId(c.log, c.params.id!), obj(await parseJsonBody(c))) },
 ] as Route[]).map((r) => ({ ...r, handle: wrap(r.handle) }));
 

@@ -22,7 +22,8 @@ import { Log, type QsoFilter, type QsoRow } from './db.js';
 import { writeAdif, type AdifRecord } from './adif.js';
 import { importAdifText } from './importer.js';
 import { parseAdif } from './adif.js';
-import { assignStation, UNASSIGNED } from './stations.js';
+import { newQsoProblems } from './stations.js';
+export { newQsoProblems };
 import { sync } from './sync.js';
 import { listCertificates, type CertInfo } from './lotw/tqsl.js';
 import { processInbox } from './inbox.js';
@@ -123,18 +124,6 @@ export function schedule(cfg: Config, log: Log): void {
     }, msUntil(cfg.syncAt));
   };
   arm();
-}
-
-/** New contacts must land on a live station: never an archive, never unassigned. */
-export function newQsoProblems(cfg: Config, records: AdifRecord[]): { index: number; call?: string; reason: string }[] {
-  const out: { index: number; call?: string; reason: string }[] = [];
-  records.forEach((r, index) => {
-    const id = assignStation(r, cfg.stations);
-    const st = cfg.stations.find((s) => s.id === id);
-    if (id === UNASSIGNED || !st) out.push({ index, call: r.CALL, reason: 'matches no station profile (check MY_GRIDSQUARE / STATION_CALLSIGN)' });
-    else if (st.archive) out.push({ index, call: r.CALL, reason: `station ${st.id} is an archive; nothing new can be logged to it` });
-  });
-  return out;
 }
 
 function send(res: ServerResponse, code: number, body: unknown, type = 'application/json'): void {

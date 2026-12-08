@@ -38,3 +38,15 @@ export function stationDefaults(s: Station): AdifRecord {
   if (s.antenna) out.MY_ANTENNA = s.antenna;
   return out;
 }
+
+/** New contacts must land on a live station: never an archive, never unassigned. */
+export function newQsoProblems(cfg: { stations: Station[] }, records: AdifRecord[]): { index: number; call?: string; reason: string }[] {
+  const out: { index: number; call?: string; reason: string }[] = [];
+  records.forEach((r, index) => {
+    const id = assignStation(r, cfg.stations);
+    const st = cfg.stations.find((s) => s.id === id);
+    if (id === UNASSIGNED || !st) out.push({ index, call: r.CALL, reason: 'matches no station profile (check MY_GRIDSQUARE / STATION_CALLSIGN)' });
+    else if (st.archive) out.push({ index, call: r.CALL, reason: `station ${st.id} is an archive; nothing new can be logged to it` });
+  });
+  return out;
+}

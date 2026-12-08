@@ -1,11 +1,13 @@
-// Contest: the calendar is live (/api/contests, WA7BNM feed). Contest logging below is mock UI until it has a backend.
-import { useEffect, useState, type FormEvent } from 'react';
+// Contest: the calendar (/api/contests, WA7BNM feed) and contest logging (/api/contest: sessions, dupes, score, band
+// map, Cabrillo). F-keys key CW through the active rig over rigctld.
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, useLoad, type Contest as ContestItem } from '../api';
-import { liveStation, useApp } from '../app';
 import { Icon } from '../components/Icon';
-import { Failed, Loading, Mock, Seg } from '../components/ui';
+import { Failed, Loading, Seg } from '../components/ui';
 import { n } from '../format';
-import { BANDMAP, EARLIER, KEYS, NEEDED, RATE, MOCK_CONTEST, MOCK_LOG, MOCK_STATS, type ContestQso } from '../mock/contest';
+import { contestApi, sendCw, stopCw, type Check, type ContestDef, type ContestQso, type Session, type SessionView } from '../api/contest';
+import { setActiveRig, useActiveRigState, fmtFreq as rigFreq } from '../api/rigs';
+import { BANDS } from '../bandplan';
 
 const localFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const localTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -88,55 +90,155 @@ function Calendar() {
   );
 }
 
-export default function Contest() {
-  const { stations } = useApp();
-  const sent = `599 ${liveStation(stations)?.state ?? ''}`.trim();
-  const [log, setLog] = useState<ContestQso[]>(MOCK_LOG);
-  const [call, setCall] = useState('K5ZD');
-  const [rst, setRst] = useState('599');
-  const [exch, setExch] = useState('MA');
-  const [msg, setMsg] = useState('');
-  const C = call.trim().toUpperCase();
-  const dupeIn = log.find((q) => q.call === C);
-  const dupe = C ? (dupeIn ? `${dupeIn.f} ${dupeIn.mode} at ${dupeIn.t} UTC` : EARLIER[C]) : undefined;
-  const stats = { ...MOCK_STATS, qsos: MOCK_STATS.qsos + log.length - MOCK_LOG.length, score: MOCK_STATS.score + (log.length - MOCK_LOG.length) * 4 * MOCK_STATS.mults };
+const bandOfKhz = (khz: number) => BANDS.find((b) => khz / 1000 >= b.lo && khz / 1000 <= b.hi)?.adif;
+const hamMode = (m?: string) => (!m ? 'CW' : m.startsWith('CW') ? 'CW' : m === 'USB' || m === 'LSB' || m === 'AM' || m === 'FM' ? m : m.startsWith('PKT') ? 'RTTY' : m);
+const hhmmZ = (iso: string) => iso.slice(11, 16);
+const exch = (d: ContestDef, x: Record<string, string>, side: 'sent' | 'rcvd') => d[side].map((f) => x[f.key]).filter(Boolean).join(' ');
 
-  function submit(e: FormEvent) {
+/** CW messages for the F-keys. {MY} own call, {CALL} the call in the entry, {EXCH} the sent exchange. */
+const KEYS: [string, string, string][] = [['F1', 'CQ', 'CQ TEST {MY} {MY}'], ['F2', 'Exchange', '{CALL} {EXCH}'], ['F3', 'TU', 'TU {MY}'], ['F4', 'My call', '{MY}'],
+  ['F5', 'His call', '{CALL}'], ['F6', 'Repeat', '{EXCH} {EXCH}'], ['F7', 'AGN?', 'AGN?'], ['F8', 'QRZ?', 'QRZ?']];
+
+function NewSession({ onMade }: { onMade: (s: Session) => void }) {
+  const defs = useLoad(() => contestApi.defs(), []);
+  const sug = useLoad(() => contestApi.suggest(), []);
+  const [def, setDef] = useState('');
+  const [title, setTitle] = useState('');
+  const [sent, setSent] = useState<Record<string, string>>({});
+  const [cat, setCat] = useState<Record<string, string>>({ operator: 'SINGLE-OP', power: 'LOW', mode: 'MIXED', assisted: 'ASSISTED' });
+  const [err, setErr] = useState('');
+  useEffect(() => { if (!def && sug.data?.[0]) { setDef(sug.data[0].def); setTitle(sug.data[0].title); } }, [sug.data, def]);
+  const d = defs.data?.find((x) => x.id === (def || 'GENERIC'));
+  const fields = d?.sent.filter((f) => f.kind !== 'rst' && f.kind !== 'serial') ?? [];
+  const sel = (k: string, opts: string[]) => (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">{k.toUpperCase()}</span>
+      <select className="inp" value={cat[k] ?? ''} onChange={(e) => setCat({ ...cat, [k]: e.target.value })}>{opts.map((o) => <option key={o}>{o}</option>)}</select></label>
+  );
+  async function start(e: FormEvent) {
+    e.preventDefault();
+    if (!d) return;
+    try { onMade(await contestApi.create({ def: d.id, title: title || d.name, sent, category: cat })); } catch (x) { setErr((x as Error).message); }
+  }
+  return (
+    <form className="card" aria-label="Start a contest" onSubmit={start} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><h2>Log a contest</h2>
+        {sug.data?.length ? <span style={{ fontSize: 12, color: 'var(--muted)' }}>On now or soon: {sug.data.map((x) => x.title).join(', ')}</span> : null}</div>
+      {defs.error ? <Failed error={defs.error} retry={defs.reload} /> : !defs.data ? <Loading /> : (
+        <>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 12 }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">CONTEST RULES</span>
+              <select className="inp" value={def || 'GENERIC'} onChange={(e) => { setDef(e.target.value); setSent({}); }}>{defs.data.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">NAME</span>
+              <input className="inp" value={title} placeholder={d?.name} onChange={(e) => setTitle(e.target.value)} /></label>
+            {fields.map((f) => (
+              <label key={f.key} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">YOU SEND: {f.label.toUpperCase()}</span>
+                <input className="inp m" value={sent[f.key] ?? ''} onChange={(e) => setSent({ ...sent, [f.key]: e.target.value.toUpperCase() })} /></label>
+            ))}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 12 }}>
+            {sel('operator', ['SINGLE-OP', 'MULTI-OP', 'CHECKLOG'])}{sel('power', ['LOW', 'HIGH', 'QRP'])}{sel('mode', ['MIXED', 'CW', 'PH', 'DG'])}{sel('assisted', ['ASSISTED', 'NON-ASSISTED'])}
+          </div>
+          {d?.note && <div style={{ fontSize: 12, color: 'var(--muted)' }}>{d.note}</div>}
+          {err && <div role="status" className="chip bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{err}</div>}
+          <div><button className="btn bp" type="submit">Start logging</button></div>
+        </>
+      )}
+    </form>
+  );
+}
+
+function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
+  const [view, setView] = useState<SessionView>();
+  const [err, setErr] = useState('');
+  const reload = () => contestApi.get(id).then((v) => { setView(v); setErr(''); }, (e: Error) => setErr(e.message));
+  useEffect(() => { void reload(); }, [id]);
+  const rs = useActiveRigState();
+  const online = rs?.status === 'online';
+  const [manBand, setManBand] = useState('20M');
+  const [manMode, setManMode] = useState('CW');
+  const [manFreq, setManFreq] = useState('');
+  // the hand-set band must be one this contest uses (a VHF contest starts on 6 m, not 20 m)
+  useEffect(() => { const bs = view?.def.bands; if (bs && !bs.includes(manBand)) setManBand(bs.includes('20M') ? '20M' : bs[0]!); }, [view?.def.bands, manBand]);
+  const freq = online && rs!.freq ? rs!.freq / 1000 : manFreq ? Number(manFreq) : null;
+  const band = (freq && bandOfKhz(freq)) || manBand;
+  const mode = online ? hamMode(rs!.mode) : manMode;
+  const [call, setCall] = useState('');
+  const [rcvd, setRcvd] = useState<Record<string, string>>({});
+  const [editing, setEditing] = useState<ContestQso | null>(null);
+  const [chk, setChk] = useState<Check>();
+  const [msg, setMsg] = useState('');
+  const callRef = useRef<HTMLInputElement>(null);
+  const C = call.trim().toUpperCase();
+
+  useEffect(() => {
+    if (C.length < 3) { setChk(undefined); return; }
+    const t = setTimeout(() => contestApi.check(id, C, band, mode).then((c) => {
+      setChk(c);
+      if (!editing) setRcvd((r) => { const n = { ...r }; for (const [k, v] of Object.entries(c.prefill)) if (!n[k]) n[k] = v; return n; });
+    }, () => setChk(undefined)), 250);
+    return () => clearTimeout(t);
+  }, [C, band, mode, id, editing]);
+
+  const bm = useLoad(() => contestApi.bandMap(id, band), [id, band]);
+  useEffect(() => { const t = setInterval(bm.reload, 30_000); return () => clearInterval(t); }, [bm.reload]);
+
+  if (err && !view) return <Failed error={err} retry={reload} />;
+  if (!view) return <Loading what="Loading the contest log" />;
+  const { session: s, def: d, stats } = view;
+  const rf = d.rcvd;
+  const sentNow = { ...s.sent, ...Object.fromEntries(d.sent.filter((f) => f.kind === 'serial').map((f) => [f.key, String(view.nextSerial)])), ...Object.fromEntries(d.sent.filter((f) => f.kind === 'rst').map((f) => [f.key, mode === 'CW' ? '5NN' : '59'])) };
+  const sentText = exch(d, sentNow, 'sent');
+
+  function clear() { setCall(''); setRcvd({}); setEditing(null); setChk(undefined); callRef.current?.focus(); }
+  async function submit(e: FormEvent) {
     e.preventDefault();
     if (!C) return;
-    const d = new Date();
-    const t = `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
-    setLog((l) => [{ n: (l[0]?.n ?? 0) + 1, t, call: C, f: '28.025.4', mode: 'CW', rx: `${rst} ${exch.toUpperCase()}`.trim(), mult: '', pts: dupe ? 0 : 4 }, ...l]);
-    setMsg(`${C} logged${dupe ? ' as a dupe, 0 points' : ''}. Mock log only, nothing was saved.`);
-    setCall(''); setExch('');
+    try {
+      if (editing) {
+        const r = await contestApi.edit(id, editing.id, { call: C, rcvd });
+        setMsg(`QSO ${editing.n} fixed. Main logbook: ${r.mainLog}.`);
+      } else {
+        const q = await contestApi.log(id, { call: C, freq, band, mode, rcvd });
+        setMsg(`${q.call} logged${q.dupe ? ' as a dupe, 0 points' : `, ${q.points} pts`}${q.newMults.length ? `, new mult ${q.newMults.map((m) => m.replace(/^[^:]*:/, '')).join(', ')}` : ''}.`);
+      }
+      clear(); void reload(); bm.reload();
+    } catch (x) { setMsg(`Not logged: ${(x as Error).message}`); }
   }
-
+  function fkey(k: string, text: string) {
+    if (!online) { setMsg(`${k}: the active rig is not under rig control, so nothing was keyed.`); return; }
+    if (mode !== 'CW') { setMsg(`${k}: the radio is in ${mode}; the F-keys key CW only.`); return; }
+    const t = text.replace(/\{MY\}/g, s.callsign).replace(/\{CALL\}/g, C || '').replace(/\{EXCH\}/g, sentText.replace(/^599 /, '5NN ')).replace(/\s+/g, ' ').trim();
+    if (!t) return;
+    sendCw(t).then(() => setMsg(`${k}: sent "${t}".`), (x: Error) => setMsg(`${k}: ${x.message}`));
+  }
+  function onKey(e: React.KeyboardEvent) {
+    const m = /^F([1-8])$/.exec(e.key);
+    if (m) { e.preventDefault(); const k = KEYS[Number(m[1]) - 1]!; fkey(k[0], k[2]); }
+    if (e.key === 'Escape') { if (online && mode === 'CW') void stopCw().catch(() => {}); clear(); }
+  }
+  async function end() {
+    if (!confirm(`End ${s.title}? The log stays and can still be exported.`)) return;
+    await contestApi.update(id, { end: true }); onEnded();
+  }
   const inp: React.CSSProperties = { height: 52, fontSize: 22, fontWeight: 600, borderRadius: 10, padding: '0 12px' };
-  const maxRate = Math.max(...RATE);
+  const maxRate = Math.max(1, ...stats.hourly.map((h) => h.qsos));
+  const dupe = chk?.dupe;
 
   return (
-    <>
-      <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <h1>Contest</h1>
-      </header>
-
-      <Calendar />
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 4 }}>
-        <button className="btn" type="button" aria-label={`Contest: ${MOCK_CONTEST.name}, ${MOCK_CONTEST.category}`}>
-          <span style={{ fontWeight: 600 }}>{MOCK_CONTEST.name}</span><span style={{ color: 'var(--muted)' }}>{MOCK_CONTEST.category}</span>
-          <Icon name="chevron" size={12} color="var(--muted)" width={2.4} />
-        </button>
-        <span className="chip ok">Running · {MOCK_CONTEST.left}</span>
-        <Mock what="Contest logging" />
+    <div onKeyDown={onKey} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <span className="btn" style={{ cursor: 'default' }}><span style={{ fontWeight: 600 }}>{s.title}</span>
+          <span style={{ color: 'var(--muted)' }}>{[s.category.operator, s.category.power, s.category.mode].filter(Boolean).map((x) => x.toLowerCase().replace(/-/g, ' ')).join(' · ')}</span></span>
+        <span className={s.endedAt ? 'chip' : 'chip ok'}>{s.endedAt ? 'Ended' : 'Logging'}</span>
         <div style={{ flex: 1 }} />
-        <span className="chip m">{MOCK_CONTEST.rig}</span>
-        <button className="btn" type="button">Export Cabrillo</button>
+        <span className="chip m">{online ? `${rigFreq(rs!.freq ?? 0)} · ${mode}` : 'Rig not connected: band and mode set here'}</span>
+        <a className="btn" href={contestApi.cabrilloUrl(id)} download>Export Cabrillo</a>
+        {!s.endedAt && <button className="btn" type="button" onClick={() => void end()}>End contest</button>}
       </div>
 
       <div className="ct-stats" style={{ display: 'grid', gridTemplateColumns: 'repeat(5,minmax(0,1fr))', gap: 12 }}>
         <div className="card" style={{ padding: '12px 14px' }}><div className="lbl">QSOS</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{n(stats.qsos)}</div></div>
-        <div className="card" style={{ padding: '12px 14px' }}><div className="lbl">MULTS</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{stats.mults}</div></div>
+        <div className="card" style={{ padding: '12px 14px' }}><div className="lbl">MULTS</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{d.multName ? stats.mults : '·'}</div></div>
         <div className="card" style={{ padding: '12px 14px' }}><div className="lbl">CLAIMED SCORE</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{n(stats.score)}</div></div>
         <div className="card" style={{ padding: '12px 14px' }}><div className="lbl">RATE · LAST 10</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{stats.rate10}<span style={{ fontSize: 13, color: 'var(--muted)', fontWeight: 500 }}> /hr</span></div></div>
         <div className="card" style={{ padding: '12px 14px' }}><div className="lbl">RATE · LAST 60</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{stats.rate60}<span style={{ fontSize: 13, color: 'var(--muted)', fontWeight: 500 }}> /hr</span></div></div>
@@ -145,73 +247,135 @@ export default function Contest() {
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <div style={{ flex: '1 1 600px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
           <form className="card" aria-label="Entry" onSubmit={submit} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div className="ct-entry" style={{ display: 'grid', gridTemplateColumns: '2fr 0.8fr 1fr', gap: 12 }}>
+            {!online && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <select className="inp" aria-label="Band" value={manBand} onChange={(e) => setManBand(e.target.value)} style={{ width: 'auto' }}>{d.bands.map((b) => <option key={b} value={b}>{b.toLowerCase()}</option>)}</select>
+                <select className="inp" aria-label="Mode" value={manMode} onChange={(e) => setManMode(e.target.value)} style={{ width: 'auto' }}>{['CW', 'USB', 'LSB', 'FM', 'AM', 'RTTY', 'FT8', 'FT4'].map((m) => <option key={m}>{m}</option>)}</select>
+                <input className="inp m" aria-label="Frequency in kHz" placeholder="kHz (optional)" value={manFreq} onChange={(e) => setManFreq(e.target.value.replace(/[^\d.]/g, ''))} style={{ width: 140 }} />
+              </div>
+            )}
+            <div className="ct-entry" style={{ display: 'grid', gridTemplateColumns: `2fr ${rf.map(() => '1fr').join(' ')}`, gap: 12 }}>
               <label style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}><span className="lbl">CALL</span>
-                <input className="inp m" autoComplete="off" spellCheck={false} value={call} onChange={(e) => setCall(e.target.value.toUpperCase())}
+                <input ref={callRef} className="inp m" autoFocus autoComplete="off" spellCheck={false} value={call} onChange={(e) => setCall(e.target.value.toUpperCase().replace(/\s/g, ''))}
                   style={{ ...inp, ...(dupe ? { borderColor: '#C93400', boxShadow: '0 0 0 3px #FBE3D3' } : {}) }} /></label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}><span className="lbl">RST</span>
-                <input className="inp m" autoComplete="off" value={rst} onChange={(e) => setRst(e.target.value)} style={inp} /></label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}><span className="lbl">STATE / SERIAL</span>
-                <input className="inp m" autoComplete="off" value={exch} onChange={(e) => setExch(e.target.value.toUpperCase())} style={inp} /></label>
+              {rf.map((f) => (
+                <label key={f.key} style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}><span className="lbl">{f.label.toUpperCase()}</span>
+                  <input className="inp m" autoComplete="off" value={rcvd[f.key] ?? ''} placeholder={f.kind === 'rst' ? (mode === 'CW' ? '599' : '59') : ''}
+                    onChange={(e) => setRcvd({ ...rcvd, [f.key]: e.target.value.toUpperCase() })} style={inp} /></label>
+              ))}
             </div>
             {dupe ? (
               <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#FFF0E0', borderRadius: 10, padding: '10px 12px', fontSize: 13, color: '#7A3100' }}>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9A3D00" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 3l10 18H2z M12 10v5 M12 18h.01" /></svg>
-                <span><span style={{ fontWeight: 600 }}>Dupe.</span> {C} worked {dupe}. Press Enter to log anyway.</span>
+                <span><span style={{ fontWeight: 600 }}>Dupe.</span> {C} worked on {dupe.band.toLowerCase()} {dupe.mode} at {hhmmZ(dupe.ts)} UTC. Press Enter to log anyway (0 points).</span>
               </div>
-            ) : msg ? <div role="status" className="soft" style={{ padding: '10px 12px', fontSize: 13 }}>{msg}</div> : null}
+            ) : chk && C.length >= 3 ? (
+              <div role="status" className="soft" style={{ padding: '10px 12px', fontSize: 13 }}>
+                {[chk.entity, chk.points ? `${chk.points} pts` : '', chk.newMults.length ? `new mult ${chk.newMults.join(', ')}` : '', chk.worked.length ? `worked on ${chk.worked.map((w) => w.band.toLowerCase()).join(', ')}` : ''].filter(Boolean).join(' · ') || 'Not worked yet.'}
+              </div>
+            ) : null}
+            {msg && <div role="status" aria-live="polite" style={{ fontSize: 13, color: msg.startsWith('Not logged') ? '#9A3D00' : 'var(--ink2)' }}>{msg}</div>}
+            {editing && <div style={{ fontSize: 12, color: 'var(--muted)' }}>Fixing QSO {editing.n}. Enter saves, Esc cancels.</div>}
             <button type="submit" hidden>Log</button>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {KEYS.map(([k, label]) => (
-                <button key={k} type="button" className="fk" onClick={() => setMsg(`${k} · ${label}: no keyer connected (sample).`)}><span className="lbl">{k}</span><span style={{ fontSize: 13, fontWeight: 500 }}>{label}</span></button>
+              {KEYS.map(([k, label, text]) => (
+                <button key={k} type="button" className="fk" title={text} onClick={() => fkey(k, text)}><span className="lbl">{k}</span><span style={{ fontSize: 13, fontWeight: 500 }}>{label}</span></button>
               ))}
             </div>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>You send: <span className="m">{sentText || 'nothing set'}</span>. F-keys key CW on the radio, Esc stops and clears.</div>
           </form>
 
           <section className="card" aria-label="Contest log" style={{ overflow: 'hidden' }}>
-            <div style={{ display: 'flex', alignItems: 'center', padding: '12px 14px 6px', gap: 8, flexWrap: 'wrap' }}><h2>Log</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>Also written to the main logbook, tagged {MOCK_CONTEST.tag}</span></div>
-            <div style={{ overflowX: 'auto' }}><table className="ct-t">
-              <thead><tr><th>#</th><th>UTC</th><th>Call</th><th>Freq</th><th>Mode</th><th>Sent</th><th>Rcvd</th><th>Mult</th><th>Pts</th></tr></thead>
-              <tbody>
-                {log.map((q) => (
-                  <tr key={q.n}>
-                    <td className="m" style={{ color: 'var(--muted)' }}>{q.n}</td><td className="m">{q.t}</td><td className="m" style={{ fontWeight: 600 }}>{q.call}</td>
-                    <td className="m">{q.f}</td><td>{q.mode}</td><td className="m">{sent}</td><td className="m">{q.rx}</td>
-                    <td>{q.mult && <span className="chip info">{q.mult}</span>}</td><td className="m">{q.pts}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table></div>
+            <div style={{ display: 'flex', alignItems: 'center', padding: '12px 14px 6px', gap: 8, flexWrap: 'wrap' }}><h2>Log</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>Also written to the main logbook, tagged {s.cabrillo}</span></div>
+            {view.qsos.length === 0 ? <div className="empty">No QSOs yet. Type a call and press Enter.</div> : (
+              <div style={{ overflowX: 'auto', maxHeight: 520, overflowY: 'auto' }}><table className="ct-t">
+                <thead><tr><th>#</th><th>UTC</th><th>Call</th><th>Freq</th><th>Mode</th><th>Sent</th><th>Rcvd</th><th>Mult</th><th>Pts</th><th></th></tr></thead>
+                <tbody>
+                  {view.qsos.slice(0, 200).map((q) => (
+                    <tr key={q.id} style={{ opacity: q.dupe ? 0.55 : 1 }}>
+                      <td className="m" style={{ color: 'var(--muted)' }}>{q.n}</td><td className="m">{hhmmZ(q.ts)}</td><td className="m" style={{ fontWeight: 600 }}>{q.call}</td>
+                      <td className="m">{q.freq ? rigFreq(q.freq * 1000) : q.band.toLowerCase()}</td><td>{q.mode}</td><td className="m">{exch(d, q.sent, 'sent')}</td><td className="m">{exch(d, q.rcvd, 'rcvd')}</td>
+                      <td>{q.dupe ? <span className="chip">Dupe</span> : q.newMults.map((m) => <span key={m} className="chip info" style={{ marginRight: 3 }}>{m.replace(/^[^:]*:/, '')}</span>)}</td><td className="m">{q.points}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <button className="btn" type="button" style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => { setEditing(q); setCall(q.call); setRcvd(q.rcvd); callRef.current?.focus(); }}>Fix</button>{' '}
+                        <button className="btn" type="button" style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => { if (confirm(`Delete ${q.call} (QSO ${q.n})?`)) void contestApi.remove(id, q.id).then(reload); }}>Delete</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table></div>
+            )}
           </section>
         </div>
 
         <div style={{ flex: '0 1 340px', minWidth: 'min(290px, 100%)', display: 'flex', flexDirection: 'column', gap: 16 }}>
           <section className="card" aria-label="Rate" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center' }}><h2>QSOs per hour</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>UTC</span></div>
-            <div role="img" aria-label={`Rate per hour: ${RATE.join(', ')}`} style={{ display: 'flex', alignItems: 'flex-end', gap: 5, height: 100 }}>
-              {RATE.map((v, i) => <div key={i} style={{ flex: 1, height: Math.round((v / maxRate) * 92), borderRadius: '3px 3px 0 0', background: i === RATE.length - 1 ? 'var(--blue)' : '#B9D5F6' }} />)}
+            <div role="img" aria-label={`QSOs per hour: ${stats.hourly.map((h) => `${h.hour}Z ${h.qsos}`).join(', ')}`} style={{ display: 'flex', alignItems: 'flex-end', gap: 5, height: 100 }}>
+              {stats.hourly.map((h, i) => <div key={h.hour} title={`${h.hour}Z: ${h.qsos}`} style={{ flex: 1, height: Math.max(2, Math.round((h.qsos / maxRate) * 92)), borderRadius: '3px 3px 0 0', background: i === stats.hourly.length - 1 ? 'var(--blue)' : '#B9D5F6' }} />)}
             </div>
-            <div className="m" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--muted)' }}><span>08</span><span>11</span><span>14</span><span>17</span><span>19</span></div>
+            <div className="m" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--muted)' }}>{[0, 3, 6, 9, 11].map((i) => <span key={i}>{stats.hourly[i]!.hour}</span>)}</div>
           </section>
 
           <section className="card" aria-label="Band map" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}><h2>Band map · 10 m</h2><div style={{ flex: 1 }} /><span className="chip">CW</span></div>
-            {BANDMAP.map((b) => (
-              <button key={b.f} type="button" onClick={() => b.call !== 'W1GIV' && setCall(b.call)}
-                style={{ display: 'flex', alignItems: 'center', gap: 10, height: 30, border: 0, borderTop: '1px solid var(--line2)', background: 'transparent', font: 'inherit', fontSize: 13, color: 'var(--ink)', opacity: b.op, padding: 0, textAlign: 'left', cursor: 'pointer' }}>
-                <span className="m" style={{ fontSize: 12, color: 'var(--muted)', width: 62 }}>{b.f}</span>
+            <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}><h2>Band map · {band.toLowerCase()}</h2><div style={{ flex: 1 }} /><span className="chip">{mode}</span></div>
+            {bm.error ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>Spots unavailable.</div> : !bm.data ? <Loading /> : bm.data.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>No spots on {band.toLowerCase()} right now.</div> : bm.data.map((b) => (
+              <button key={b.call} type="button" onClick={() => { setCall(b.call); setRcvd({}); if (online) void setActiveRig({ freq: Math.round(b.freq * 1000) }).catch(() => {}); callRef.current?.focus(); }}
+                style={{ display: 'flex', alignItems: 'center', gap: 10, height: 30, border: 0, borderTop: '1px solid var(--line2)', background: 'transparent', font: 'inherit', fontSize: 13, color: 'var(--ink)', opacity: b.tag === 'Dupe' ? 0.6 : 1, padding: 0, textAlign: 'left', cursor: 'pointer' }}>
+                <span className="m" style={{ fontSize: 12, color: 'var(--muted)', width: 62 }}>{(b.freq / 1000).toFixed(3)}</span>
                 <span className="m" style={{ fontWeight: 600, flex: 1 }}>{b.call}</span>
-                <span className={b.cls}>{b.tag}</span>
+                <span className={b.tag === 'Mult' ? 'chip info' : b.tag === 'New' ? 'chip ok' : 'chip'}>{b.tag}</span>
               </button>
             ))}
           </section>
 
-          <section className="card" aria-label="Needed" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <h2>Mults still needed</h2>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{NEEDED.map((m) => <span key={m} className="chip">{m}</span>)}</div>
-          </section>
+          {d.multName && (
+            <section className="card" aria-label="Needed" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <h2>{view.needed ? 'Mults still needed' : 'Multipliers'}</h2>
+              {view.needed ? (
+                view.needed.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>Every one worked.</div>
+                  : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{view.needed.map((m) => <span key={m} className="chip">{m}</span>)}</div>
+              ) : <div style={{ fontSize: 13, color: 'var(--muted)' }}>{d.multName}: {stats.mults} so far. The list is open ended, so there is no needed list.</div>}
+            </section>
+          )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function Logging() {
+  const list = useLoad(() => contestApi.sessions(), []);
+  const [pick, setPick] = useState<number | null>(null);
+  const [fresh, setFresh] = useState(false);
+  const active = useMemo(() => list.data?.find((s) => !s.endedAt), [list.data]);
+  if (list.error) return <Failed error={list.error} retry={list.reload} />;
+  if (!list.data) return <Loading />;
+  const id = pick ?? (fresh ? null : active?.id ?? null);
+  const past = list.data.filter((s) => s.endedAt);
+  return (
+    <>
+      {id ? <Logger key={id} id={id} onEnded={() => { setPick(null); setFresh(true); list.reload(); }} />
+        : <NewSession onMade={(s) => { setFresh(false); setPick(s.id); list.reload(); }} />}
+      {past.length > 0 && (
+        <section className="card" aria-label="Earlier contests" style={{ padding: '12px 16px', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <span className="lbl">EARLIER</span>
+          {past.slice(0, 8).map((s) => <button key={s.id} type="button" className="btn" onClick={() => setPick(s.id)} style={{ height: 28, fontSize: 12 }}>{s.title} · {s.startedAt.slice(0, 10)} · {s.qsos ?? 0} QSOs</button>)}
+          {id && <button type="button" className="btn" onClick={() => { setPick(null); setFresh(true); }} style={{ height: 28, fontSize: 12 }}>New contest</button>}
+        </section>
+      )}
+    </>
+  );
+}
+
+export default function Contest() {
+  return (
+    <>
+      <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <h1>Contest</h1>
+      </header>
+      <Calendar />
+      <Logging />
       <style>{`
         .ct-t th { padding: 7px 12px; } .ct-t td { padding: 7px 12px; }
         @media (max-width: 1000px) { .ct-stats { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; } }
