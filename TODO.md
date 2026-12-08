@@ -34,7 +34,7 @@ ticked in the commit that finishes it. `web/src/sources.ts` is the source of tru
 ## Waiting on something outside the code
 
 - [x] FT8 from the Windows desktop for now: WSJT-X UDP path tested end to end
-- [ ] Rig control from w1giv while WSJT-X runs on the desktop: needs two firewall openings for rigctld
+- [x] Rig control from w1giv while WSJT-X runs on the desktop (both firewall openings approved and tested)
 - [ ] Shack computer: run `pi/setup.sh`, set the IC-7100's rigctld address in Rigs (needs its address and access)
 - [x] QRZ XML: credentials once the subscription exists (lookups, QSL details, links live 2026-12-08)
 - [x] QRZ Logbook: home book linked 2026-12-08; only QSOs from that day on go to QRZ (owner's choice)
