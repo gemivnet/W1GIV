@@ -143,6 +143,7 @@ The web app and API have no login: publish them on localhost or a private networ
 | `QRZ_LOGBOOKS` | QRZ Logbook API keys, one per station profile: `home=XXXX-XXXX-XXXX-XXXX,field=YYYY-...` (comma list of `stationId=APIKEY`). A profile without one is not linked. Keys are never logged or served, the API shows only the last four characters |
 | `W1GIV_DATA` | data directory (default `/data` in the image): `w1giv.sqlite`, `stations.yaml`, `tqsl/` |
 | `SATS_TLE_URL` | satellite elements, TLE format (default: CelesTrak's amateur group), fetched at most every 12 h |
+| `SATS_ACTIVE` | comma-separated satellite names treated as active (default: a curated list of working voice and FM birds) |
 | `SATS_TX_URL` | satellite transmitters JSON (default: the SatNOGS DB), fetched daily; `off` skips it |
 | `W1GIV_DXCLUSTER` | DX cluster for live spots, `host:port` (default `dxc.ve7cc.net:23`), logged in with the first live station's callsign; `off` disables it |
 | `W1GIV_RBN` | `1` adds the Reverse Beacon Network (`telnet.reversebeacon.net:7000`): skimmer spots heard within 2000 km, and who hears the station |

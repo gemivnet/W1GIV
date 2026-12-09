@@ -434,9 +434,21 @@ export interface Calendar { from: string; to: string; today: string; zone: strin
 
 /** Followed directory nets, the owner's nets and skeds, hamfests and contests between two dates, as occurrences. */
 /** The parts of a satellite pass the calendar shows (the sats feature supplies them). */
-export interface SatPassLite { id: string; norad: number; sat: string; kind: string; mode: string; aos: string; los: string; maxEl: number; aosAz: number; losAz: number }
-/** Good passes only: voice satellites (FM or linear) that climb to 30 degrees or more. */
-export const goodPass = (p: SatPassLite) => p.maxEl >= 30 && (p.kind === 'FM' || p.kind === 'Linear');
+export interface SatPassLite { id: string; norad: number; sat: string; kind: string; mode: string; aos: string; los: string; maxEl: number; aosAz: number; losAz: number; active?: boolean }
+/** Good passes only: satellites on the curated active list (FM or linear) that climb to 30 degrees or more. */
+export const goodPass = (p: SatPassLite) => p.maxEl >= 30 && p.active !== false && (p.kind === 'FM' || p.kind === 'Linear');
+
+/**
+ * The passes the calendar shows. By default only the ones with a reminder set on the Satellites page: every good
+ * pass of every active satellite is 15 or more a day, which buries the nets. passes=good adds all good passes.
+ */
+export function calendarPasses(log: Log, all: () => SatPassLite[], mode: string | null): SatPassLite[] {
+  let picked: { norad: number; aos: string }[] = [];
+  try { picked = log.db.prepare('SELECT norad, aos FROM reminders_sats').all() as { norad: number; aos: string }[]; } catch { /* no reminders table */ }
+  if (mode !== 'good' && !picked.length) return [];
+  const near = (p: SatPassLite) => picked.some((r) => r.norad === p.norad && Math.abs(Date.parse(r.aos) - Date.parse(p.aos)) < 120_000);
+  return all().filter((p) => (mode === 'good' && goodPass(p)) || near(p));
+}
 
 export async function calendar(log: Log, opts: { from?: string; to?: string; view?: string; contestFeed?: () => Promise<Contest[]>; passes?: () => SatPassLite[] } = {}): Promise<Calendar> {
   const zone = calendarZone();
@@ -506,7 +518,7 @@ export const nets: Feature = {
     { method: 'GET', path: '/api/nets/calendar', handle: ({ cfg, log, url }) => calendar(log, {
       from: url.searchParams.get('from') ?? undefined, to: url.searchParams.get('to') ?? undefined, view: url.searchParams.get('view') ?? undefined,
       // passes are predicted 72 h ahead: orbital elements get less accurate beyond that
-      passes: () => { const o = observerFor(cfg); return o ? allPasses(log, o.obs, 72, clock().getTime()).filter(goodPass) : []; },
+      passes: () => calendarPasses(log, () => { const o = observerFor(cfg); return o ? allPasses(log, o.obs, 72, clock().getTime()) : []; }, url.searchParams.get('passes')),
     }) },
     { method: 'GET', path: '/api/nets/next', handle: ({ log, url }) => upNext(log, Number(url.searchParams.get('limit') ?? 3) || 3) },
     {

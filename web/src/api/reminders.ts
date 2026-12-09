@@ -47,6 +47,9 @@ function claim(id: string): boolean {
   return true;
 }
 
+/** How far ahead the scheduler asks for reminders: the longest lead (24 h) plus its 5 minute refresh. */
+export const REMINDER_WINDOW_H = 25;
+
 /** When a reminder is due: `leadMin` before its start. */
 export const dueAt = (r: Pick<Reminder, 'at' | 'leadMin'>) => Date.parse(r.at) - r.leadMin * 60_000;
 
@@ -76,7 +79,8 @@ export function useReminderScheduler(navigate: (to: string) => void): void {
         else if (wait < 6 * 60_000) timers.push(setTimeout(() => show(r), wait));
       }
     };
-    const tick = () => { remindersApi.upcoming(2).then(plan, () => {}); };
+    // a day and an hour ahead: a reminder may be set up to 24 h (1440 min) before its event
+    const tick = () => { remindersApi.upcoming(REMINDER_WINDOW_H).then(plan, () => {}); };
     tick();
     const t = setInterval(tick, 5 * 60_000);
     return () => { clearInterval(t); timers.forEach(clearTimeout); };

@@ -6,12 +6,14 @@ export type SatKind = 'FM' | 'Linear' | 'Other';
 export interface TrackPoint { t: string; az: number; el: number; /** Range rate, km/s (positive = moving away). */ rr: number }
 export interface SatPass {
   id: string; norad: number; sat: string; name: string; kind: SatKind; mode: string;
+  /** On the server's curated list of voice satellites in use. */
+  active: boolean;
   aos: string; los: string; tca: string; maxEl: number; aosAz: number; losAz: number; maxAz: number;
   durationS: number; track: TrackPoint[];
 }
 export interface LinkInfo { hz: number; lowHz?: number; highHz?: number; mode: string | null }
 export interface SatInfo {
-  norad: number; sat: string; name: string; epoch: string; kind: SatKind; mode: string; transmitters: number;
+  norad: number; sat: string; name: string; epoch: string; kind: SatKind; mode: string; transmitters: number; active: boolean;
   primary?: { description: string; uplink?: LinkInfo; downlink?: LinkInfo; invert: boolean };
 }
 interface Meta { tleUpdated: string | null; txUpdated: string | null; error: string | null; grid: string | null }
@@ -30,17 +32,25 @@ export const satsApi = {
   passes: (hours = 24, minEl = 0) => get<PassesReply>(`/api/sats/passes?hours=${hours}&minEl=${minEl}`),
 };
 
-/** The next pass (in progress or upcoming) at or above `minEl` degrees, optionally of one kind ('FM', 'Linear').
- *  Undefined when there is none in the next 24 hours or no elements yet. For Operate's "Up next". */
-export async function nextPass(opts: { minEl?: number; kinds?: SatKind[] } = {}): Promise<SatPass | undefined> {
+/** The next pass (in progress or upcoming) at or above `minEl` degrees, optionally of one kind ('FM', 'Linear'), of a
+ *  satellite on the curated active list unless `active: false`. Undefined when there is none in the next 24 hours or
+ *  no elements yet. For Operate's "Up next". */
+export async function nextPass(opts: { minEl?: number; kinds?: SatKind[]; active?: boolean } = {}): Promise<SatPass | undefined> {
   const r = await satsApi.passes(24, opts.minEl ?? 15);
   const now = Date.now();
-  return r.passes.find((p) => Date.parse(p.los) > now && (!opts.kinds || opts.kinds.includes(p.kind)));
+  return r.passes.find((p) => Date.parse(p.los) > now && (!opts.kinds || opts.kinds.includes(p.kind)) && (opts.active === false || p.active !== false));
 }
 
 /** Hook form of nextPass: `{ data, error, loading, reload }`. */
 export const useNextPass = (opts: { minEl?: number; kinds?: SatKind[] } = {}) =>
   useLoad(() => nextPass(opts), [opts.minEl, opts.kinds?.join()]);
+
+/** Seconds as "in 19 min 18 s", "in 2 h 05 min" or "in 40 s". */
+export function countdown(s: number): string {
+  if (s >= 3600) return `in ${Math.floor(s / 3600)} h ${String(Math.floor(s / 60) % 60).padStart(2, '0')} min`;
+  if (s >= 60) return `in ${Math.floor(s / 60)} min ${s % 60} s`;
+  return `in ${s} s`;
+}
 
 /** Speed of light, km/s. */
 const C = 299_792.458;

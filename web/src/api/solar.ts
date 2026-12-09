@@ -5,6 +5,8 @@ export interface SolarBand { band: string; day?: string; night?: string }
 export interface SolarVhf { name: string; location: string; value: string }
 export interface Solar {
   updated: string | null; updatedText: string; fetchedAt: string; error: string | null;
+  /** Why the data is old (N0NBH has not updated for hours), or null. */
+  stale?: string | null;
   sfi: number | null; a: number | null; k: number | null; xray: string; sunspots: number | null;
   solarWind: number | null; bz: number | null; protonFlux: number | null; electronFlux: number | null; aurora: number | null;
   geomagField: string; signalNoise: string; muf: string;

@@ -50,6 +50,25 @@ export function shortName(name: string): string {
   return m[1]!.trim() || name.trim();
 }
 
+/**
+ * The OSCAR names operators use where the CelesTrak name does not carry one ("DIWATA-2B" is PO-101,
+ * "RADFXSAT (FOX-1B)" is AO-91).
+ */
+export const OSCAR: Record<number, string> = { 43678: 'PO-101', 43017: 'AO-91', 43700: 'QO-100', 36122: 'XW-1' };
+export const satName = (t: Pick<Tle, 'norad' | 'name'>) => OSCAR[t.norad] ?? shortName(t.name);
+
+/**
+ * Voice satellites people actually work (FM repeaters and linear transponders), curated by hand: SatNOGS still marks
+ * long-silent ones (XW-1, AO-27) and schedule-only ones (the TEVEL2 fleet) alive. Reviewed 2026-12: ISS, SO-50,
+ * RS-44, FO-29, AO-7, PO-101, AO-91, AO-123. SATS_ACTIVE (comma separated NORAD numbers) replaces the list.
+ */
+export const ACTIVE_DEFAULT = [25544, 27607, 44909, 24278, 7530, 43678, 43017, 61781];
+export function activeSet(): Set<number> {
+  const env = process.env.SATS_ACTIVE?.trim();
+  const list = env ? env.split(/[\s,]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0) : ACTIVE_DEFAULT;
+  return new Set(list);
+}
+
 // ── Transmitters ────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A SatNOGS DB transmitter row, the fields this module uses. Frequencies in Hz. */
@@ -131,6 +150,8 @@ export function doppler(nominalHz: number, rangeRate: number, dir: 'down' | 'up'
 export interface TrackPoint { t: string; az: number; el: number; /** Range rate, km/s. */ rr: number }
 export interface Pass {
   id: string; norad: number; sat: string; name: string; kind: SatKind; mode: string;
+  /** On the curated list of voice satellites in use (activeSet). */
+  active: boolean;
   aos: string; los: string; tca: string; maxEl: number; aosAz: number; losAz: number; maxAz: number;
   durationS: number; track: TrackPoint[];
 }
@@ -140,7 +161,7 @@ const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
 
 /** Passes of one satellite whose LOS falls after `from` and whose AOS is before `to` (ms). A pass already in progress
  *  at `from` is included with its real AOS. Satellites that never set (geostationary) have no passes. */
-export function findPasses(tle: Tle, obs: Observer, from: number, to: number, opts: { minEl?: number; kind?: SatKind; mode?: string } = {}): Pass[] {
+export function findPasses(tle: Tle, obs: Observer, from: number, to: number, opts: { minEl?: number; kind?: SatKind; mode?: string; active?: boolean } = {}): Pass[] {
   let rec: satellite.SatRec;
   try { rec = satellite.twoline2satrec(tle.line1, tle.line2); } catch { return []; }
   if (rec.error) return [];
@@ -185,7 +206,7 @@ export function findPasses(tle: Tle, obs: Observer, from: number, to: number, op
   return passes;
 }
 
-function describe(rec: satellite.SatRec, tle: Tle, obs: Observer, aos: number, los: number, opts: { kind?: SatKind; mode?: string }): Pass | null {
+function describe(rec: satellite.SatRec, tle: Tle, obs: Observer, aos: number, los: number, opts: { kind?: SatKind; mode?: string; active?: boolean }): Pass | null {
   const dur = los - aos;
   // Track samples every 15 s (spread out on long passes so a track stays under ~150 points), both ends included.
   const dt = Math.max(15_000, Math.ceil(dur / 150 / 5000) * 5000);
@@ -209,8 +230,8 @@ function describe(rec: satellite.SatRec, tle: Tle, obs: Observer, aos: number, l
   if (peak && peak.el > best.el) best = { t: tca, el: peak.el, az: peak.az };
   const first = track[0]!, last = track[track.length - 1]!;
   return {
-    id: `${tle.norad}-${iso(aos)}`, norad: tle.norad, sat: shortName(tle.name), name: tle.name,
-    kind: opts.kind ?? 'Other', mode: opts.mode ?? '',
+    id: `${tle.norad}-${iso(aos)}`, norad: tle.norad, sat: satName(tle), name: tle.name,
+    kind: opts.kind ?? 'Other', mode: opts.mode ?? '', active: opts.active ?? activeSet().has(tle.norad),
     aos: iso(aos), los: iso(los), tca: iso(best.t), maxEl: r1(best.el), aosAz: Math.round(first.az) % 360, losAz: Math.round(last.az) % 360,
     maxAz: Math.round(best.az) % 360, durationS: Math.round(dur / 1000), track,
   };
@@ -223,10 +244,14 @@ const meta = (log: Log, key: string): string | undefined =>
 const setMeta = (log: Log, key: string, value: string) =>
   log.db.prepare('INSERT INTO sats_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
 
+/** Bumped whenever elements or transmitters are replaced: caches of derived data compare it. */
+export let dataVersion = 0;
+
 function replaceAll(log: Log, fill: () => void): void {
   log.db.exec('BEGIN');
   try { fill(); log.db.exec('COMMIT'); } catch (e) { log.db.exec('ROLLBACK'); throw e; }
   passCache = null;
+  dataVersion++;
 }
 
 export function storeTle(log: Log, list: Tle[], at = new Date()): void {
@@ -291,6 +316,8 @@ export async function refresh(log: Log, fetchImpl: typeof fetch = fetch, now = D
 export interface LinkInfo { hz: number; lowHz?: number; highHz?: number; mode: string | null }
 export interface SatInfo {
   norad: number; sat: string; name: string; epoch: string; kind: SatKind; mode: string;
+  /** On the curated list of voice satellites in use. */
+  active: boolean;
   /** The transmitter shown on the screen (SatNOGS description), with its uplink and downlink. */
   primary?: { description: string; uplink?: LinkInfo; downlink?: LinkInfo; invert: boolean };
   transmitters: number;
@@ -308,7 +335,7 @@ export function satInfo(t: Tle, txs: Transmitter[]): SatInfo {
     !lo ? undefined : hi && hi > lo ? { hz: (lo + hi) / 2, lowHz: lo, highHz: hi, mode } : { hz: lo, mode };
   const mode = !p ? '' : kind === 'Linear' ? (p.invert ? 'Linear, inverting' : 'Linear') : kind === 'FM' ? 'FM' : (p.mode ?? '');
   return {
-    norad: t.norad, sat: shortName(t.name), name: t.name, epoch: epochOf(t.line1), kind, mode, transmitters: txs.length,
+    norad: t.norad, sat: satName(t), name: t.name, epoch: epochOf(t.line1), kind, mode, transmitters: txs.length, active: activeSet().has(t.norad),
     ...(p ? { primary: {
       description: p.description, invert: p.invert,
       uplink: link(p.uplinkLow, p.uplinkHigh, p.uplinkMode ?? p.mode), downlink: link(p.downlinkLow, p.downlinkHigh, p.mode),
@@ -323,19 +350,32 @@ export function observerFor(cfg: Config): { grid: string; obs: Observer } | null
   return st && ll ? { grid: st.grid, obs: ll } : null;
 }
 
-let passCache: { key: string; at: number; passes: Pass[] } | null = null;
+/** How far ahead one computation reaches; it is reused until a request needs more than that. */
+export const PASS_SPAN_H = 96;
+let passCache: { key: string; from: number; to: number; passes: Pass[] } | null = null;
+/** For tests: how many times the passes were computed. */
+export let passComputations = 0;
 
-/** Every pass (any elevation) over the next `hours`, all satellites, sorted by AOS. Cached for a minute. */
+/**
+ * Every pass (any elevation) whose LOS is after `now` and whose AOS is within `hours`, all satellites, sorted by AOS.
+ * SGP4 for every satellite takes about a second and blocks the server, so it runs once per element or transmitter
+ * refresh (storeTle and storeTransmitters drop the cache) for PASS_SPAN_H hours, and every request slices that.
+ */
 export function allPasses(log: Log, obs: Observer, hours: number, now: number): Pass[] {
-  const key = `${obs.lat},${obs.lon},${hours}`;
-  if (passCache && passCache.key === key && now >= passCache.at && now - passCache.at < 60_000) return passCache.passes;
-  const txs = loadTransmitters(log);
-  const passes = loadTle(log).flatMap((t) => {
-    const info = satInfo(t, txs.get(t.norad) ?? []);
-    return findPasses(t, obs, now, now + hours * 3600_000, { kind: info.kind, mode: info.mode });
-  }).sort((a, b) => a.aos.localeCompare(b.aos));
-  passCache = { key, at: now, passes };
-  return passes;
+  const key = `${obs.lat},${obs.lon},${activeSet().size}`;
+  const want = now + hours * 3600_000;
+  if (!passCache || passCache.key !== key || now < passCache.from || want > passCache.to) {
+    const from = now, to = now + Math.max(hours, PASS_SPAN_H) * 3600_000;
+    const txs = loadTransmitters(log);
+    const active = activeSet();
+    const passes = loadTle(log).flatMap((t) => {
+      const info = satInfo(t, txs.get(t.norad) ?? []);
+      return findPasses(t, obs, from, to, { kind: info.kind, mode: info.mode, active: active.has(t.norad) });
+    }).sort((a, b) => a.aos.localeCompare(b.aos));
+    passComputations++;
+    passCache = { key, from, to, passes };
+  }
+  return passCache.passes.filter((p) => Date.parse(p.los) > now && Date.parse(p.aos) <= want);
 }
 
 export function satsStatus(log: Log) {
@@ -398,7 +438,7 @@ export const sats: Feature = {
       },
     },
   ],
-  start: (_cfg: Config, log: Log) => {
+  start: (cfg: Config, log: Log) => {
     let busy = false;
     const tick = async () => {
       if (busy) return;
@@ -408,6 +448,9 @@ export const sats: Feature = {
         if (r.tle) console.log(`sats: ${r.tle} element sets from CelesTrak`);
         if (r.tx) console.log(`sats: ${r.tx} transmitters from SatNOGS`);
         for (const e of r.errors) console.error(`sats: ${e}`);
+        // compute the passes now, not in the first request that needs them
+        const o = observerFor(cfg);
+        if (o && loadTle(log).length) allPasses(log, o.obs, 72, clock().getTime());
       } catch (e) { console.error(`sats: ${(e as Error).message}`); } finally { busy = false; }
     };
     void tick();

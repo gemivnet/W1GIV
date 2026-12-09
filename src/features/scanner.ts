@@ -219,6 +219,18 @@ export function startScan(log: Log, b: Record<string, unknown>, link?: () => Pro
 
 export const currentScan = (log: Log) => scans.get(log);
 
+/**
+ * Whether a scan can run at all: a rig under rigctld control with an address. A range scan needs no memories, so
+ * `channels` only says how many analog memories there are to scan.
+ */
+export function availability(log: Log): { available: boolean; rigs: number; channels: number; reason: string | null } {
+  const rows = log.db.prepare("SELECT rigctld FROM rigs_rigs WHERE control = 'rigctld'").all() as { rigctld: string | null }[];
+  const rigs = rows.filter((r) => parseAddress(r.rigctld ?? '')).length;
+  const channels = memoryChannels(log, []).length;
+  const reason = !rigs ? 'No rig has a rigctld address yet.' : null;
+  return { available: !reason, rigs, channels, reason };
+}
+
 export function hits(log: Log, limit = 100) {
   return (log.db.prepare('SELECT * FROM scanner_hits ORDER BY at DESC LIMIT ?').all(limit) as { id: number; at: string; rig: number; name: string; freq_hz: number; mode: string; seconds: number; peak_db: number | null }[])
     .map((h) => ({ id: h.id, at: h.at, rig: h.rig, name: h.name, freq: h.freq_hz, mode: h.mode, seconds: h.seconds, peak: h.peak_db }));
@@ -245,6 +257,7 @@ CREATE TABLE IF NOT EXISTS scanner_hits (
 CREATE INDEX IF NOT EXISTS scanner_hits_at ON scanner_hits(at);`,
   routes: [
     { method: 'GET', path: '/api/scanner', handle: ({ log }) => ({ scan: scans.get(log)?.state ?? null, lists: scanLists(log), hits: hits(log) }) },
+    { method: 'GET', path: '/api/scanner/available', handle: ({ log }) => availability(log) },
     { method: 'POST', path: '/api/scanner/start', handle: wrap(async (c) => startScan(c.log, await obj(c))) },
     { method: 'POST', path: '/api/scanner/stop', handle: act((s) => s.stop()) },
     { method: 'POST', path: '/api/scanner/pause', handle: act((s) => s.pause()) },

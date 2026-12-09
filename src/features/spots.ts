@@ -1,6 +1,7 @@
 // Live spots: DX cluster (telnet), POTA activators (api.pota.app) and, optionally, the Reverse Beacon Network.
 // Everything is kept in memory: a deduplicated ring of the last ~500 spots. Each spot is marked "needed" against the
-// log at read time, from a precomputed set of worked call|band (refreshed when the log changes).
+// log at read time: a new DXCC entity, a new band or mode for that entity, or a new grid on 6 m and up. A call never
+// worked is reported separately (newCall), since on HF nearly every spot is one. Beacons and WSPR are never needed.
 //
 // Env: W1GIV_DXCLUSTER=host:port (default dxc.ve7cc.net:23, "off" to disable), W1GIV_RBN=1 (telnet.reversebeacon.net:7000),
 // W1GIV_POTA=0 to stop POTA polling. The cluster and RBN logins use the first live station's callsign.
@@ -359,17 +360,23 @@ const FT4: Record<string, number> = { '80M': 3575, '40M': 7047.5, '30M': 10140, 
 export const BAND_ORDER = ['2190M', '630M', '160M', '80M', '60M', '40M', '30M', '20M', '17M', '15M', '12M', '10M', '6M', '4M', '2M', '1.25M', '70CM', '33CM', '23CM'];
 // [CW top, SSB bottom] in kHz: below the first is CW, above the second phone.
 const SEGMENTS: Record<string, [number, number]> = {
-  '160M': [1840, 1843], '80M': [3600, 3600], '40M': [7060, 7125], '30M': [10150, 99999], '20M': [14070, 14150], '17M': [18095, 18110],
+  '160M': [1840, 1843], '80M': [3600, 3600], '40M': [7040, 7060], '30M': [10150, 99999], '20M': [14070, 14150], '17M': [18095, 18110],
   '15M': [21070, 21200], '12M': [24915, 24930], '10M': [28070, 28300], '6M': [50100, 50100],
 };
+// AM and FM are ordinary words ("I AM QRT", "FM18" is a grid): they count only as the first or last word of a comment.
 const MODE_WORDS: [RegExp, string][] = [
-  [/\bFT8\b/, 'FT8'], [/\bFT4\b/, 'FT4'], [/\bCW\b/, 'CW'], [/\b(SSB|USB|LSB)\b/, 'SSB'], [/\bRTTY\b/, 'RTTY'], [/\bPSK(31|63)?\b/, 'PSK'],
-  [/\bJT65\b/, 'JT65'], [/\bJS8\b/, 'JS8'], [/\bQ65\b/, 'Q65'], [/\bMSK144\b/, 'MSK144'], [/\bSSTV\b/, 'SSTV'], [/\bFM\b/, 'FM'], [/\bAM\b/, 'AM'],
+  [/\bWSPR\b/, 'WSPR'], [/\bFT8\b/, 'FT8'], [/\bFT4\b/, 'FT4'], [/\bCW\b/, 'CW'], [/\b(SSB|USB|LSB)\b/, 'SSB'], [/\bRTTY\b/, 'RTTY'], [/\bPSK(31|63)?\b/, 'PSK'],
+  [/\bJT65\b/, 'JT65'], [/\bJS8\b/, 'JS8'], [/\bQ65\b/, 'Q65'], [/\bMSK144\b/, 'MSK144'], [/\bSSTV\b/, 'SSTV'], [/^FM\b|\bFM$/, 'FM'], [/^AM\b|\bAM$/, 'AM'],
 ];
+
+/** A beacon (W1AW/B, NCDXF, "BEACON") or a WSPR report: nobody to work, so never "needed". */
+export function isBeacon(s: Pick<Spot, 'call' | 'comment' | 'mode'>): boolean {
+  return /\/B$/i.test(s.call) || s.mode === 'WSPR' || /\b(NCDXF|BEACON|WSPR)\b/i.test(s.comment);
+}
 
 /** Mode from the spot comment, else from where it sits in the band. '' when unsure. */
 export function guessMode(khz: number, comment = ''): string {
-  const c = comment.toUpperCase();
+  const c = comment.toUpperCase().trim();
   for (const [re, mode] of MODE_WORDS) if (re.test(c)) return mode;
   const band = bandFromFreq(String(khz / 1000));
   if (!band) return '';
@@ -486,6 +493,9 @@ export class Worked {
   entities = new Set<string>();
   /** band|grid4 worked on 6 m and up. */
   grids = new Set<string>();
+  /** entity|band and entity|band|mode group (entity as "#291" and as its name). */
+  entityBand = new Set<string>();
+  entityBandMode = new Set<string>();
   private sig = '';
   private checked = 0;
 
@@ -497,6 +507,7 @@ export class Worked {
     if (sig === this.sig) return;
     this.sig = sig;
     this.calls.clear(); this.callBand.clear(); this.callBandMode.clear(); this.entities.clear(); this.grids.clear();
+    this.entityBand.clear(); this.entityBandMode.clear();
     const rows = log.db.prepare(`SELECT DISTINCT call, band, mode_group AS mg, json_extract(fields, '$.DXCC') AS dx,
       upper(substr(coalesce(json_extract(fields, '$.GRIDSQUARE'), ''), 1, 4)) AS g FROM qsos`).all() as
       { call: string; band: string; mg: string; dx: string | number | null; g: string }[];
@@ -507,14 +518,36 @@ export class Worked {
       this.callBand.add(`${base}|${band}`);
       this.callBandMode.add(`${base}|${band}|${r.mg}`);
       const e = entityOf(r.call);
-      if (r.dx !== null && r.dx !== '' && Number(r.dx) > 0) this.entities.add(`#${Number(r.dx)}`);
-      else if (e?.dxcc) this.entities.add(`#${e.dxcc}`);
-      if (e) this.entities.add(e.entity);
+      const keys: string[] = [];
+      if (r.dx !== null && r.dx !== '' && Number(r.dx) > 0) keys.push(`#${Number(r.dx)}`);
+      else if (e?.dxcc) keys.push(`#${e.dxcc}`);
+      if (e) keys.push(e.entity);
+      for (const k of keys) { this.entities.add(k); this.entityBand.add(`${k}|${band}`); this.entityBandMode.add(`${k}|${band}|${r.mg}`); }
       if (r.g.length === 4 && VHF.has(band)) this.grids.add(`${band}|${r.g}`);
     }
   }
 
+  /** Needed for an award: a new entity, a new band or mode for that entity, or a new grid on VHF. Null otherwise. */
   needed(s: Spot): Needed {
+    if (isBeacon(s)) return null;
+    const e = entityOf(s.call);
+    const k = e ? (e.dxcc ? `#${e.dxcc}` : e.entity) : null;
+    if (k && !this.entities.has(k)) return 'entity';
+    const g = VHF.has(s.band) ? commentGrid(s.comment) : undefined;
+    if (g && !this.grids.has(`${s.band}|${g}`)) return 'grid';
+    if (!k) return null;
+    if (!this.entityBand.has(`${k}|${s.band}`)) return 'band';
+    if (s.mode && !this.entityBandMode.has(`${k}|${s.band}|${modeGroup(s.mode)}`)) return 'mode';
+    return null;
+  }
+
+  /** A call never worked (any band). Beacons and WSPR never count. */
+  newCall(s: Pick<Spot, 'call' | 'comment' | 'mode'>): boolean {
+    return !isBeacon(s) && !this.calls.has(splitCall(s.call).base);
+  }
+
+  /** Per call: a new entity or grid, then a new call, call on a band, or call on a mode (WSJT-X decodes). */
+  neededCall(s: Spot): Needed {
     const base = splitCall(s.call).base;
     const e = entityOf(s.call);
     if (e && !(e.dxcc ? this.entities.has(`#${e.dxcc}`) : this.entities.has(e.entity))) return 'entity';
@@ -548,7 +581,7 @@ const worked = new Worked();
 /** Whether the log still needs this call on this band and mode (for WSJT-X decodes); the grid counts on VHF. */
 export function neededFor(log: Log, call: string, band: string, mode: string, grid: string | null, fresh = false): Needed {
   worked.refresh(log, fresh);
-  return worked.needed({ source: 'cluster', call, freq: 0, band: band.toUpperCase(), mode, spotter: '', time: '', comment: grid ?? '' } as Spot);
+  return worked.neededCall({ source: 'cluster', call, freq: 0, band: band.toUpperCase(), mode, spotter: '', time: '', comment: grid ?? '' } as Spot);
 }
 /** RBN spots of our own call: who hears us (any distance), last 30 minutes. */
 const heardMe: Spot[] = [];
@@ -670,24 +703,55 @@ function startFeeds(cfg: Config, log: Log): () => void {
 }
 
 // ─── API ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-export interface SpotOut extends Spot { needed: Needed }
+export interface SpotOut extends Spot {
+  needed: Needed;
+  /** A call never worked on any band (shown only when asked for: on HF nearly every spot is one). */
+  newCall: boolean;
+  /** Every source that has this station on this band (cluster, POTA, RBN), newest first. */
+  sources: SpotSource[];
+}
 
-export function querySpots(list: Spot[], w: Pick<Worked, 'needed'>, q: URLSearchParams): SpotOut[] {
+/**
+ * The spots that pass the filters, newest first, one row per station and band: a station spotted by the cluster,
+ * POTA and RBN at once is one row, carrying the park from the POTA spot. needed=true keeps what is needed;
+ * newcalls=true also keeps calls never worked. band is left out by bandCounts.
+ */
+function filtered(list: Spot[], w: Pick<Worked, 'needed' | 'newCall'>, q: URLSearchParams, useBand: boolean): SpotOut[] {
   const set = (k: string) => { const v = q.get(k); return v ? new Set(v.toUpperCase().split(',').map((x) => x.trim()).filter(Boolean)) : null; };
-  const bands = set('band'), modes = set('mode'), sources = set('source');
-  const onlyNeeded = q.get('needed') === 'true';
-  const limit = Math.min(Math.max(Number(q.get('limit')) || 200, 1), 500);
+  const bands = useBand ? set('band') : null, modes = set('mode'), sources = set('source');
+  const onlyNeeded = q.get('needed') === 'true', calls = q.get('newcalls') === 'true';
   const out: SpotOut[] = [];
+  const seen = new Map<string, SpotOut>();
   for (const s of list) {
     if (bands && !bands.has(s.band)) continue;
     if (modes && !modes.has(s.mode)) continue;
     if (sources && !sources.has(s.source.toUpperCase())) continue;
-    const needed = w.needed(s);
-    if (onlyNeeded && !needed) continue;
-    out.push({ ...s, needed });
-    if (out.length >= limit) break;
+    const key = `${splitCall(s.call).base}|${s.band}`;
+    const kept = seen.get(key);
+    if (kept) {
+      if (!kept.sources.includes(s.source)) kept.sources.push(s.source);
+      if (!kept.park && s.park) Object.assign(kept, { park: s.park, parkName: s.parkName, location: s.location });
+      continue;
+    }
+    const needed = w.needed(s), newCall = w.newCall(s);
+    if (onlyNeeded && !needed && !(calls && newCall)) continue;
+    const o: SpotOut = { ...s, needed, newCall, sources: [s.source] };
+    seen.set(key, o);
+    out.push(o);
   }
   return out;
+}
+
+export function querySpots(list: Spot[], w: Pick<Worked, 'needed' | 'newCall'>, q: URLSearchParams): SpotOut[] {
+  const limit = Math.min(Math.max(Number(q.get('limit')) || 200, 1), 500);
+  return filtered(list, w, q, true).slice(0, limit);
+}
+
+/** Rows per band for the same filters as querySpots (without the band one), so the band chips match the list. */
+export function bandCounts(list: Spot[], w: Pick<Worked, 'needed' | 'newCall'>, q: URLSearchParams): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const s of filtered(list, w, q, false)) counts[s.band] = (counts[s.band] ?? 0) + 1;
+  return counts;
 }
 
 /** The current spots (pruned), newest first: for other features such as the contest band map. */
@@ -725,12 +789,11 @@ export const spots: Feature = {
     },
     {
       method: 'GET', path: '/api/spots/bands',
-      handle: ({ url }) => {
+      handle: ({ log, url }) => {
         buffer.prune();
-        const sources = url.searchParams.get('source')?.split(',').filter(Boolean);
-        const counts: Record<string, number> = {};
-        for (const s of buffer.list()) if (!sources || sources.includes(s.source)) counts[s.band] = (counts[s.band] ?? 0) + 1;
-        return counts;
+        useResolver(log);
+        worked.refresh(log);
+        return bandCounts(buffer.list(), worked, url.searchParams);
       },
     },
     {

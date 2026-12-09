@@ -16,6 +16,9 @@ const FILTERS: readonly Filter[] = ['Needed', 'All', 'My rigs can work'];
 const SOURCES: { key: SpotSource; label: string }[] = [{ key: 'cluster', label: 'DX cluster' }, { key: 'rbn', label: 'RBN' }, { key: 'pota', label: 'POTA' }];
 const BAND_ORDER = ['160M', '80M', '60M', '40M', '30M', '20M', '17M', '15M', '12M', '10M', '6M', '2M', '1.25M', '70CM', '23CM'];
 const hhmm = (iso: string) => iso.slice(11, 13) + iso.slice(14, 16);
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "9 Dec 1748". */
+const solarWhen = (iso: string) => `${Number(iso.slice(8, 10))} ${MON[Number(iso.slice(5, 7)) - 1]} ${hhmm(iso)}`;
 const PAGE = 50;
 
 /** Why a tune did not happen, in words: server unreachable, the rig refused it, or the radio did not answer. */
@@ -36,6 +39,8 @@ export default function Spots() {
   const [f, setF] = useState<Filter>('Needed');
   const [src, setSrc] = useState<Record<SpotSource, boolean>>({ cluster: true, rbn: true, pota: true });
   const [band, setBand] = useState('');
+  // New calls (never worked, any entity) are off by default: on HF nearly every spot is one.
+  const [newCalls, setNewCalls] = useState(false);
   const [note, setNote] = useState('');
   const [shown, setShown] = useState(PAGE);
   const narrow = useNarrow();
@@ -43,16 +48,17 @@ export default function Spots() {
   const st = status.data?.sources;
   const on = SOURCES.map((s) => s.key).filter((k) => src[k] && st?.[k]?.enabled !== false);
   const key = on.join(',');
-  useEffect(() => setShown(PAGE), [key, f, band]);
+  useEffect(() => setShown(PAGE), [key, f, band, newCalls]);
 
   const rigs = useLoad(() => rigsApi.list(), []);
   const mine = (rigs.data ?? []).filter((r) => r.kind === 'transceiver');
   // Tune needs the active rig under rig control with an address; until then the buttons say why.
   const noCtl = rigs.data ? rigControlWhy(rigs.data.find((r) => r.active)) : '';
-  const raw = usePoll(() => spotsApi.list({ source: on, needed: f === 'Needed', band: band || undefined, limit: 200 }), [key, f, band]);
+  const needed = f === 'Needed';
+  const raw = usePoll(() => spotsApi.list({ source: on, needed, newCalls: needed && newCalls, band: band || undefined, limit: 200 }), [key, f, band, newCalls]);
   // "My rigs can work": a transceiver in the inventory covers the spot's band and mode
   const spots = f === 'My rigs can work' && raw.data ? { ...raw, data: raw.data.filter((s) => mine.some((r) => rigCanWork(r, s.band, s.mode))) } : raw;
-  const bands = usePoll(() => (on.length ? spotsApi.bands(on) : Promise.resolve({} as Record<string, number>)), [key]);
+  const bands = usePoll(() => spotsApi.bands({ source: on, needed, newCalls: needed && newCalls }), [key, f, newCalls]);
   const heard = usePoll(() => spotsApi.heard(), []);
   const solar = usePoll(() => solarApi.get(), [], 10 * 60_000);
 
@@ -81,8 +87,9 @@ export default function Spots() {
             <div style={{ fontSize: 12, color: 'var(--muted)' }}>
               {[solar.data.geomagField && `Geomagnetic field ${solar.data.geomagField.toLowerCase().replace(/^vr /, 'very ')}`, solar.data.signalNoise && `noise ${solar.data.signalNoise}`].filter(Boolean).join(', ')}
               {solar.data.geomagField || solar.data.signalNoise ? '. ' : ''}
-              Updated {solar.data.updated ? `${hhmm(solar.data.updated)} UTC` : solar.data.updatedText} by {solar.data.source}.
+              Updated {solar.data.updated ? `${solarWhen(solar.data.updated)} UTC, ${ago(solar.data.updated)}` : solar.data.updatedText} by {solar.data.source}.
             </div>
+            {(solar.data.stale || solar.data.error) && <div className="chip warn" role="status" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{[solar.data.stale, solar.data.error && `The last fetch failed: ${solar.data.error}`].filter(Boolean).join('. ')}.</div>}
           </>
         )}
     </section>
@@ -117,6 +124,11 @@ export default function Spots() {
       <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <h1>Spots &amp; Propagation</h1>
         <Seg label="Filter" value={f} options={FILTERS} onChange={setF} large />
+        {needed && (
+          <label title="Also list calls you have never worked, in entities, bands and modes you already have" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+            <input type="checkbox" checked={newCalls} onChange={(e) => setNewCalls(e.target.checked)} />New calls too
+          </label>
+        )}
         <div style={{ flex: 1 }} />
         {SOURCES.map((x) => {
           const s = st?.[x.key];
@@ -135,10 +147,9 @@ export default function Spots() {
       {note && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{note}</div>}
 
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-        {narrow && <div style={{ flex: '1 1 100%', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>{solarCard}{bandsCard}</div>}
         <section className="card" aria-label="Spots" style={{ flex: '1 1 620px', minWidth: 0, overflow: 'hidden' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 14px 6px', flexWrap: 'wrap' }}>
-            <h2>Live spots</h2><span style={{ fontSize: 12, color: 'var(--muted)' }}>{noCtl ? `Tune is off. ${noCtl}` : 'Click a row to tune the active rig'}</span>
+            <h2>Live spots</h2><span style={{ fontSize: 12, color: 'var(--muted)' }}>{noCtl ? `Tune is off. ${noCtl}` : 'Tune sets the active rig to the spot'}</span>
             <div style={{ flex: 1 }} />
             {status.data && <span style={{ fontSize: 12, color: 'var(--muted)' }}>Last spot {ago(status.data.lastSpot)}</span>}
           </div>
@@ -163,9 +174,9 @@ export default function Spots() {
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
-                <style>{'@media (max-width: 820px) { .sp-t th, .sp-t td { padding: 7px 5px; } }'}</style>
-                <table className="sp-t">
-                  <thead><tr>{!narrow && <th>UTC</th>}<th>Freq</th><th>Call</th>{!narrow && <><th>Entity</th><th>Mode</th><th>Spotter</th></>}<th>Why</th><th></th></tr></thead>
+                <style>{'.sp-t td:last-child, .sp-t th:last-child { padding-right: 14px; } @media (max-width: 820px) { .sp-t th, .sp-t td { padding: 7px 5px; } .sp-t td:last-child { padding-right: 10px; } }'}</style>
+                <table className="sp-t" style={{ width: '100%' }}>
+                  <thead><tr>{!narrow && <th>UTC</th>}<th>Freq</th><th>Call</th>{!narrow && <><th>Entity</th><th>Park</th><th>Mode</th><th>Spotter</th></>}<th>Why</th><th></th></tr></thead>
                   <tbody>
                     {spots.data.slice(0, shown).map((s) => {
                       const w = why(s);
@@ -176,18 +187,21 @@ export default function Spots() {
                           .catch((e: unknown) => setNote(tuneFailed(e, spotFreq(s.freq), s.call)));
                       };
                       const spotter = s.spotter.replace(/-#$/, '');
-                      const more = s.source === 'rbn' && s.count > 1 ? ` and ${s.count - 1} more` : '';
+                      // RBN: count is skimmer reports in the last 15 minutes, not distinct skimmers
+                      const more = s.source === 'rbn' && s.count > 1 ? ` · ${s.count} reports` : '';
+                      const also = (s.sources ?? []).filter((x) => x !== s.source).map((x) => SOURCES.find((y) => y.key === x)?.label ?? x);
                       const tip = [s.parkName && `${s.park} ${s.parkName}${s.location ? ` (${s.location})` : ''}`, s.park && s.entity, s.comment].filter(Boolean).join('\n');
                       return (
-                        <tr key={`${s.source}|${s.call}|${s.band}`} className={noCtl ? undefined : 'click'} title={tip || undefined} style={{ background: s.needed === 'entity' ? '#F3F8FE' : undefined }} onClick={tune}>
+                        <tr key={`${s.call}|${s.band}`} title={tip || undefined} style={{ background: s.needed === 'entity' ? '#F3F8FE' : undefined }}>
                           {!narrow && <td className="m" style={{ color: 'var(--muted)' }}>{hhmm(s.time)}</td>}
                           <td className="m" style={{ whiteSpace: 'nowrap', fontSize: narrow ? 12 : undefined }}>{spotFreq(s.freq)}{narrow && <div style={{ fontSize: 11, color: 'var(--muted)' }}>{s.mode}</div>}</td>
-                          <td><CallLink call={s.call} />{narrow && <div style={{ fontSize: 11, fontWeight: 400, color: 'var(--muted)', fontFamily: 'Inter, system-ui, sans-serif', maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis' }}>{s.park || s.entity || 'Unknown'}</div>}</td>
-                          {!narrow && <><td>{s.park ? <span className="m" style={{ fontSize: 12 }}>{s.park}</span> : s.entity ?? <span style={{ color: 'var(--muted)' }}>Unknown</span>}</td>
+                          <td><CallLink call={s.call} />{narrow && <div style={{ fontSize: 11, fontWeight: 400, color: 'var(--muted)', fontFamily: 'Inter, system-ui, sans-serif', maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis' }}>{[s.entity || 'Unknown', s.park].filter(Boolean).join(' · ')}</div>}</td>
+                          {!narrow && <><td>{s.entity ?? <span style={{ color: 'var(--muted)' }}>Unknown</span>}</td>
+                          <td>{s.park ? <span className="m" style={{ fontSize: 12 }} title={s.parkName}>{s.park}</span> : null}</td>
                           <td>{s.mode}</td></>}
-                          {!narrow && <td className="m" style={{ color: 'var(--muted)', whiteSpace: 'nowrap' }}>{spotter ? <CallLink call={spotter} style={{ fontWeight: 400 }} /> : null}{more}</td>}
+                          {!narrow && <td className="m" style={{ color: 'var(--muted)', whiteSpace: 'nowrap' }}>{spotter ? <CallLink call={spotter} style={{ fontWeight: 400 }} /> : null}{more}{also.length ? <div style={{ fontSize: 11 }}>also {also.join(', ')}</div> : null}</td>}
                           <td><span className={w.cls}>{w.label}</span></td>
-                          <td><button className="btn" disabled={!!noCtl} title={noCtl || undefined} style={{ height: 26, padding: '0 9px', fontSize: 12 }} onClick={(e) => { e.stopPropagation(); tune(); }}>Tune</button></td>
+                          <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}><button className="btn" disabled={!!noCtl} title={noCtl || undefined} style={{ height: 26, padding: '0 9px', fontSize: 12 }} onClick={tune}>Tune</button></td>
                         </tr>
                       );
                     })}
@@ -205,7 +219,7 @@ export default function Spots() {
 
         <div style={{ flex: '0 1 380px', minWidth: 'min(300px, 100%)', display: 'flex', flexDirection: 'column', gap: 16 }}>
           <HeardCard minutes={60} size={360} bands />
-          <section className="card" aria-label="Who hears me" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {heard.data?.enabled && heard.data.bands.length > 0 && <section className="card" aria-label="Who hears me" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center' }}><h2>Who hears {call}</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>Last 30 min</span></div>
             {heard.error ? <Failed error={heard.error} retry={heard.reload} />
               : !heard.data ? <Loading />
@@ -222,11 +236,11 @@ export default function Spots() {
                   ])}
                 </div>
               )}
-            <div style={{ fontSize: 12, color: 'var(--muted)' }}>From Reverse Beacon Network skimmers. Distance is estimated from the skimmer's callsign area.</div>
-          </section>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>From Reverse Beacon Network skimmers, which hear CW and RTTY only. Distance is estimated from the skimmer's callsign area.</div>
+          </section>}
 
-          {!narrow && solarCard}
-          {!narrow && bandsCard}
+          {solarCard}
+          {bandsCard}
         </div>
       </div>
     </>

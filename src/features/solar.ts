@@ -83,8 +83,23 @@ export function parseSolarXml(xml: string): Solar {
 
 let current: { data: Solar; fetchedAt: string } | null = null;
 let lastError: string | null = null;
-/** For /api/health: when the last fetch worked, and the error since if any. */
-export const solarHealth = () => ({ okAt: current?.fetchedAt ?? null, error: lastError });
+
+/** N0NBH updates every hour or so; its own timestamp this old means the feed itself has stopped (we still fetch it). */
+export const STALE_MS = 6 * 3600_000;
+/** Why the data is old, or null: N0NBH's own timestamp is over STALE_MS old (or unreadable). */
+export function staleness(d: Pick<Solar, 'updated' | 'updatedText'>, now = Date.now()): string | null {
+  if (!d.updated) return `N0NBH gives no readable update time ("${d.updatedText}")`;
+  const h = Math.floor((now - Date.parse(d.updated)) / 3600_000);
+  return now - Date.parse(d.updated) > STALE_MS ? `N0NBH has not updated its data for ${h} hours (last ${d.updatedText})` : null;
+}
+
+/** For /api/health: when the last fetch worked (N0NBH's own time once that is stale), and the error if any. */
+export const solarHealth = () => {
+  if (!current) return { okAt: null, error: lastError };
+  const stale = staleness(current.data);
+  // Fetching works but N0NBH itself froze: report its own (old) time, so the health check goes stale too.
+  return { okAt: stale && current.data.updated ? current.data.updated : current.fetchedAt, error: lastError ?? stale };
+};
 
 function load(log: Log): void {
   const row = log.db.prepare('SELECT fetched_at, xml FROM solar_cache WHERE id = 1').get() as { fetched_at: string; xml: string } | undefined;
@@ -117,7 +132,7 @@ export const solar: Feature = {
     handle: ({ log }) => {
       if (!current) load(log);
       if (!current) return new Reply(503, { error: lastError ? `no solar data yet (${lastError})` : 'no solar data yet' });
-      return { ...current.data, fetchedAt: current.fetchedAt, error: lastError };
+      return { ...current.data, fetchedAt: current.fetchedAt, error: lastError, stale: staleness(current.data) };
     },
   }],
   start: (_cfg, log) => {

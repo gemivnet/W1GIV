@@ -260,7 +260,7 @@ function Detail({ it, cal, now, onChange, note, edit }: { it: Item | undefined; 
             </div>
           ))}
         </div>
-        <div style={{ fontSize: 12, color: 'var(--muted)' }}>Local times. Good passes only: FM or linear satellites that climb to 30° or more, predicted {PASS_HOURS} hours ahead. <Link to="/satellites">Open in Satellites</Link></div>
+        <div style={{ fontSize: 12, color: 'var(--muted)' }}>Local times. The calendar shows the passes you set a reminder for on the Satellites page. <Link to="/satellites">Open in Satellites</Link></div>
       </>
     ));
   }
@@ -532,12 +532,7 @@ export default function Nets() {
     if (c) for (let d = c.from; d <= c.to; d = addDays(d, 1)) out.push(d);
     return out;
   }, [c]);
-  // Where the pass predictions stop (72 h from now), shown on that day so an empty day after it is not mistaken for no passes.
-  const passEndMs = Math.floor(now / 3600000) * 3600000 + PASS_HOURS * 3600000;
-  const passEnd = c && c.events.some((e) => e.kind === 'sat')
-    ? { date: new Intl.DateTimeFormat('en-CA', { timeZone: c.zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(passEndMs)), time: localHM(new Date(passEndMs).toISOString(), c.zone) }
-    : undefined;
-  const byDay = useMemo(() => new Map(days.map((d) => [d, itemsFor(d, c?.events ?? [], passEnd)])), [days, c, passEnd?.date, passEnd?.time]);
+  const byDay = useMemo(() => new Map(days.map((d) => [d, itemsFor(d, c?.events ?? [])])), [days, c]);
   const allItems = useMemo(() => [...byDay.values()].flat(), [byDay]);
   // Default selection: the next net or sked from now, else the first thing in view.
   const sel = allItems.find((i) => i.id === selId)

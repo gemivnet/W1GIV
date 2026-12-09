@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseSolarXml } from '../src/features/solar.ts';
 import {
-  parseDxLine, parsePotaSpots, guessMode, callRegion, splitCall, SpotBuffer, Worked, querySpots, rbnFilter, type Spot,
+  parseDxLine, parsePotaSpots, guessMode, callRegion, splitCall, SpotBuffer, Worked, querySpots, bandCounts, isBeacon, rbnFilter, type Spot,
 } from '../src/features/spots.ts';
 import { Log } from '../src/db.ts';
 import { importAdifText } from '../src/importer.ts';
@@ -132,12 +132,54 @@ test('spots: needed against the log', () => {
   assert.equal(w.needed(spot('K2AA', '20M')), null);
   assert.equal(w.needed(spot('K2AA/P', '20M')), null);
   assert.equal(w.needed(spot('K2AA', '40M')), 'band');
-  assert.equal(w.needed(spot('K3ZZ', '20M')), 'call');
+  // a call never worked in an entity already worked on this band and mode is not needed, only a new call
+  assert.equal(w.needed(spot('K3ZZ', '20M')), null);
+  assert.equal(w.newCall(spot('K3ZZ', '20M')), true);
+  assert.equal(w.newCall(spot('K2AA/P', '40M')), false);
+  assert.equal(w.neededCall(spot('K3ZZ', '20M')), 'call', 'WSJT-X decodes still mark new calls');
+  assert.equal(w.needed(spot('K3ZZ', '40M')), 'band', 'the entity on a new band');
   assert.equal(w.needed(spot('JA1ZZ', '20M')), 'entity');
-  const list = [spot('K2AA', '20M'), spot('K3ZZ', '40M'), spot('JA1ZZ', '20M', 'pota')];
-  assert.deepEqual(querySpots(list, w, new URLSearchParams('needed=true')).map((s) => s.call), ['K3ZZ', 'JA1ZZ']);
+  // beacons and WSPR are never needed
+  assert.equal(w.needed(spot('JA1ZZ/B', '20M')), null);
+  assert.equal(w.needed({ ...spot('JA2ZZ', '20M'), comment: 'CW 4 dB 19 WPM NCDXF B' }), null);
+  assert.equal(w.needed({ ...spot('VK6ZZ', '40M'), mode: 'WSPR', comment: 'WSPR -21 dB' }), null);
+  assert.equal(w.newCall({ ...spot('VK6ZZ', '40M'), mode: 'WSPR', comment: 'WSPR -21 dB' }), false);
+  const list = [spot('K2AA', '20M'), spot('K3ZZ', '20M'), spot('K3ZY', '40M'), spot('JA1ZZ', '20M', 'pota')];
+  assert.deepEqual(querySpots(list, w, new URLSearchParams('needed=true')).map((s) => s.call), ['K3ZY', 'JA1ZZ']);
+  assert.deepEqual(querySpots(list, w, new URLSearchParams('needed=true&newcalls=true')).map((s) => s.call), ['K3ZZ', 'K3ZY', 'JA1ZZ']);
   assert.deepEqual(querySpots(list, w, new URLSearchParams('band=20m&source=pota')).map((s) => s.call), ['JA1ZZ']);
   assert.equal(querySpots(list, w, new URLSearchParams('limit=1')).length, 1);
+  // band chips count the same rows as the list, whatever the band filter
+  assert.deepEqual(bandCounts(list, w, new URLSearchParams('needed=true&band=20M')), { '40M': 1, '20M': 1 });
+  assert.deepEqual(bandCounts(list, w, new URLSearchParams('')), { '20M': 3, '40M': 1 });
+});
+
+test('spots: one row per station and band across cluster, POTA and RBN, with the park', () => {
+  const w = { needed: () => null, newCall: () => false };
+  const list = [
+    { ...spot('K9ZZ', '20M', 'rbn', '2025-03-03T15:05:00.000Z') },
+    { ...spot('K9ZZ', '20M', 'pota', '2025-03-03T15:04:00.000Z'), park: 'US-0001', parkName: 'Example Park', location: 'US-IL' },
+    { ...spot('K9ZZ/P', '20M', 'cluster', '2025-03-03T15:03:00.000Z') },
+    { ...spot('K9ZZ', '40M', 'cluster', '2025-03-03T15:02:00.000Z') },
+  ];
+  const out = querySpots(list, w, new URLSearchParams(''));
+  assert.equal(out.length, 2);
+  assert.equal(out[0]!.source, 'rbn');
+  assert.deepEqual(out[0]!.sources, ['rbn', 'pota', 'cluster']);
+  assert.equal(out[0]!.park, 'US-0001');
+  assert.equal(out[0]!.parkName, 'Example Park');
+});
+
+test('spots: WSPR, beacons, and AM or FM only as a mode word', () => {
+  assert.equal(guessMode(7040, 'WSPR -21 dB heard in BP51'), 'WSPR');
+  assert.equal(guessMode(14250, 'I am qrt, thanks'), 'SSB');
+  assert.equal(guessMode(14250, 'tnx QSO 73 AM'), 'AM');
+  assert.equal(guessMode(29000, 'AM 5/9'), 'AM');
+  assert.equal(guessMode(14250, 'FM18 to EN52'), 'SSB');
+  assert.equal(guessMode(7090), 'SSB', 'DX phone above 7.060');
+  assert.equal(guessMode(7035), 'CW');
+  assert.equal(isBeacon({ call: 'KR4XX/B', comment: '', mode: 'CW' }), true);
+  assert.equal(isBeacon({ call: 'K1ZZ', comment: 'CQ', mode: 'CW' }), false);
 });
 
 test('spots: new mode and new grid, and entities through the DXCC resolver', async () => {
@@ -159,9 +201,18 @@ test('spots: new mode and new grid, and entities through the DXCC resolver', asy
     assert.equal(w.needed({ ...spot('K2AB', '6M'), mode: 'FT8', comment: 'EN52<ES>FN20' }), null);
     assert.equal(w.needed({ ...spot('K2AB', '6M'), mode: 'FT8', comment: 'EN52<ES>FN42 tnx' }), 'grid');
     // Sicily counts as Italy: an I call is not a new one after IT9
-    assert.equal(w.needed({ ...spot('I1ZZ', '20M'), mode: 'SSB' }), 'call');
+    assert.equal(w.needed({ ...spot('I1ZZ', '20M'), mode: 'SSB' }), null);
+    assert.equal(w.newCall({ ...spot('I1ZZ', '20M'), mode: 'SSB' }), true);
     assert.equal(commentGrid('CQ de EM79 -12dB'), 'EM79');
     assert.equal(commentGrid('599 TU'), undefined);
   } finally { useResolver(null); }
   log.close();
+});
+
+test('solar: stale when N0NBH itself has not updated for over 6 hours', async () => {
+  const { staleness } = await import('../src/features/solar.ts');
+  const now = Date.parse('2025-03-03T20:00:00Z');
+  assert.equal(staleness({ updated: '2025-03-03T17:00:00.000Z', updatedText: '03 Mar 2025 1700 GMT' }, now), null);
+  assert.match(staleness({ updated: '2025-03-03T12:00:00.000Z', updatedText: '03 Mar 2025 1200 GMT' }, now)!, /not updated its data for 8 hours/);
+  assert.match(staleness({ updated: null, updatedText: 'soon' }, now)!, /no readable update time/);
 });

@@ -147,3 +147,22 @@ test('scanner: an error still puts the rig back and frees it', async () => {
   assert.equal(fake.rig.m, 'USB');
   assert.equal(rigHolder(log, rig.id), undefined, 'the rig is free again');
 });
+
+test('scanner: available with a rigctld address, memories or not (a range scan needs none)', async () => {
+  const { availability, scanner } = await import('../src/features/scanner.ts');
+  const log = new Log(':memory:', stations);
+  open.push(log);
+  applySchemas(log);
+  assert.deepEqual(availability(log), { available: false, rigs: 0, channels: 0, reason: 'No rig has a rigctld address yet.' });
+  saveRig(log, { name: 'Manual rig', control: 'manual' });
+  saveRig(log, { name: 'No address', control: 'rigctld', rigctld: '' });
+  assert.equal(availability(log).rigs, 0);
+  saveRig(log, { name: 'Pi rig', control: 'rigctld', rigctld: '127.0.0.1:4532' });
+  assert.deepEqual(availability(log), { available: true, rigs: 1, channels: 0, reason: null });
+  saveMemory(log, { name: 'Simplex', freq: 146_520_000, mode: 'FM', group: 'Local' });
+  const a = availability(log);
+  assert.equal(a.available, true);
+  assert.equal(a.reason, null);
+  const route = scanner.routes!.find((r) => r.path === '/api/scanner/available')!;
+  assert.equal(((await route.handle({ log } as never)) as { available: boolean }).available, true);
+});

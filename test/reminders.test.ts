@@ -37,3 +37,27 @@ test('reminders: own nets, followed directory nets and chosen passes in the wind
     process.env.TZ = prev.tz; if (prev.tz === undefined) delete process.env.TZ;
   }
 });
+
+test('reminders: a pass re-predicted a few seconds later replaces its reminder; the calendar shows reminded passes only', async () => {
+  const { calendarPasses, goodPass } = await import('../src/features/nets.ts');
+  const log = new Log(':memory:', []);
+  log.db.exec(nets.schema!);
+  log.db.exec(reminders.schema!);
+  const post = reminders.routes!.find((r) => r.method === 'POST' && r.path === '/api/reminders/sats')!;
+  const add = (aos: string) => post.handle({ log, body: async () => ({ norad: 1, sat: 'XO-1', aos, los: '2026-07-28T20:10:00Z', leadMin: 5 }) } as never);
+  await add('2026-07-28T20:00:00Z');
+  await add('2026-07-28T20:00:07Z');
+  const rows = log.db.prepare('SELECT aos FROM reminders_sats').all() as { aos: string }[];
+  assert.deepEqual(rows.map((r) => r.aos), ['2026-07-28T20:00:07.000Z']);
+
+  const pass = (id: string, norad: number, aos: string, maxEl: number, active = true) =>
+    ({ id, norad, sat: `XO-${norad}`, kind: 'FM', mode: 'FM', aos, los: aos, maxEl, aosAz: 0, losAz: 0, active });
+  const all = () => [pass('a', 1, '2026-07-28T20:00:03Z', 40), pass('b', 2, '2026-07-28T21:00:00Z', 70), pass('c', 3, '2026-07-28T22:00:00Z', 70, false)];
+  assert.deepEqual(calendarPasses(log, all, null).map((p) => p.id), ['a'], 'only the reminded pass, matched within 2 min');
+  assert.deepEqual(calendarPasses(log, all, 'good').map((p) => p.id), ['a', 'b'], 'passes=good adds active good passes');
+  assert.equal(goodPass(pass('d', 4, '2026-07-28T22:00:00Z', 70, false)), false);
+  log.db.exec('DELETE FROM reminders_sats');
+  let computed = false;
+  assert.deepEqual(calendarPasses(log, () => { computed = true; return all(); }, null), []);
+  assert.equal(computed, false, 'no reminders: the passes are not even computed');
+});

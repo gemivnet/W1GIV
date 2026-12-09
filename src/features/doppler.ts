@@ -5,15 +5,18 @@
 //
 // Safety: it never retunes while the rig transmits (the IC-7100 is not full duplex): PTT is read before every F and
 // I, and anything but '0' (including no answer) skips the retune; PTT unreadable five cycles in a row stops tracking.
-// The tracker holds the rig's lease from arm to the end, on a connection of its own. At arm it records VFO A and B
-// (frequency, mode) and split; at the end (LOS, stop or error) it sends `S 0 VFOA` and puts all of that back.
+// It can be armed only within ARM_LEAD_MS of AOS, and holds the rig's lease from arm to the end, on a connection of
+// its own. Nothing is sent to the rig while waiting. At AOS it records VFO A and B (frequency, mode) and split; at the
+// end (LOS, stop or error) it puts all of that back, but only if the rig is still where the tracker left it: when the
+// operator retuned by hand during the pass, it only turns split off and leaves the rig on his frequency.
 import * as satellite from 'satellite.js';
 import type { Config } from '../config.js';
 import type { Log } from '../db.js';
 import { clock } from '../extras.js';
 import { acquireRig, activeRigId, jobLink, readPtt, restoreVfo, RigBusy, snapshotVfo, target, type VfoSnapshot } from './rigs/index.js';
-import { parseAddress, RigctldError } from './rigs/rigctld.js';
-import { allPasses, doppler, loadTle, loadTransmitters, look, observerFor, primaryTransmitter, satInfo } from './sats.js';
+import { first, parseAddress, RigctldError } from './rigs/rigctld.js';
+import * as sats from './sats.js';
+import { allPasses, doppler, loadTle, loadTransmitters, look, observerFor, primaryTransmitter, satInfo, type SatInfo, type Transmitter } from './sats.js';
 import type { ScanLink } from './scanner.js';
 import { Reply, type Ctx, type Feature } from './types.js';
 
@@ -48,6 +51,19 @@ export const minStep = (mode: string) => (mode === 'FM' ? 1000 : 20);
 /** PTT unreadable this many cycles in a row ends tracking. */
 export const PTT_FAIL_LIMIT = 5;
 
+/** Arming is refused earlier than this before AOS: the rig stays free for the operator until the pass is close. */
+export const ARM_LEAD_MS = 15 * 60_000;
+
+/** At the end the rig counts as untouched when VFO A is this close to the last frequency the tracker set. */
+export const MOVED_HZ = 100;
+
+/** The uplink CTCSS tone a transmitter description asks for ("... CTCSS 67.0 Hz"), in Hz, or null. */
+export function uplinkTone(description: string | undefined): number | null {
+  const m = /CTCSS\s*([\d.]+)\s*Hz/i.exec(description ?? '');
+  const hz = m ? Number(m[1]) : NaN;
+  return hz >= 60 && hz <= 260 ? hz : null;
+}
+
 type Link = () => Promise<ScanLink>;
 const trackers = new WeakMap<Log, Tracker>();
 
@@ -69,15 +85,25 @@ export class Tracker {
     while (!this.stopFlag && Date.now() < until) await new Promise((r) => setTimeout(r, Math.min(100, until - Date.now())));
   }
 
+  /** Elements and transmitters, parsed once per data refresh (not on every retune). */
+  private cached: { version: number; rec: satellite.SatRec; info: SatInfo; txs: Transmitter[] } | null = null;
+  private sat() {
+    if (this.cached && this.cached.version === sats.dataVersion) return this.cached;
+    const t = loadTle(this.log).find((x) => x.norad === this.state.norad);
+    if (!t) return null;
+    const txs = loadTransmitters(this.log).get(t.norad) ?? [];
+    this.cached = { version: sats.dataVersion, rec: satellite.twoline2satrec(t.line1, t.line2), info: satInfo(t, txs), txs };
+    return this.cached;
+  }
+
   /** Frequencies for a moment; null when the elements or the observer are gone. */
   compute(at: Date) {
-    const t = loadTle(this.log).find((x) => x.norad === this.state.norad);
+    const sat = this.sat();
     const o = observerFor(this.cfg);
-    if (!t || !o) return null;
-    const l = look(satellite.twoline2satrec(t.line1, t.line2), o.obs, at);
+    if (!sat || !o) return null;
+    const l = look(sat.rec, o.obs, at);
     if (!l) return null;
-    const txs = loadTransmitters(this.log).get(t.norad) ?? [];
-    const info = satInfo(t, txs);
+    const { txs, info } = sat;
     const p = info.primary;
     // A linear transponder: the offset moves within the passband (inverting moves the uplink the other way)
     const off = this.state.offsetHz;
@@ -91,12 +117,12 @@ export class Tracker {
       nominalHz: Math.round(s.hz + shift), hz: Math.round(doppler(s.hz + shift, l.rangeRate, dir)),
       mode: dir === 'up' && invUp ? rigMode(rawUpMode, 'LSB') : rigMode(s.mode, linear ? 'USB' : 'FM'), set: null,
     } : null;
-    return { az: l.az, el: l.el, down: side(dn, 'down', off), up: side(upl, 'up', p?.invert ? -off : off) };
+    return { az: l.az, el: l.el, down: side(dn, 'down', off), up: side(upl, 'up', p?.invert ? -off : off), toneHz: upl ? uplinkTone(p?.description) : null };
   }
 
   private async run(): Promise<void> {
     const s = this.state;
-    let lastDown = 0, lastUp = 0, modeDone = false, pttFails = 0;
+    let lastDown = 0, lastUp = 0, modeDone = false, pttFails = 0, toneOn: string | null = null;
     let c: ScanLink | null = null;
     let snap: VfoSnapshot | null = null;
     let end: 'done' | 'stopped' | 'error' = 'stopped', error: string | undefined;
@@ -112,9 +138,6 @@ export class Tracker {
     };
     try {
       c = await this.link();
-      try { snap = await snapshotVfo(c, { vfo: true, b: true }); } catch (e) {
-        throw new Error(`could not read the rig before tracking, so nothing was changed: ${(e as Error).message}`);
-      }
       while (!this.stopFlag) {
         const now = clock();
         if (now.getTime() > Date.parse(s.los) + 30_000) { end = 'done'; s.note = `Pass over at ${s.los.slice(11, 16)} UTC.`; break; }
@@ -126,6 +149,12 @@ export class Tracker {
         s.down = f.down ? { ...f.down, set: s.down?.set ?? null } : null;
         s.up = f.up ? { ...f.up, set: s.up?.set ?? null } : null;
         if (now.getTime() < Date.parse(s.aos) - 15_000) { s.status = 'waiting'; await this.nap(1000); continue; }
+        // What to put back is read at AOS, not at arm: the operator may have used the rig until now
+        if (!snap) {
+          try { snap = await snapshotVfo(c, { vfo: true, b: true }); } catch (e) {
+            throw new Error(`could not read the rig before tracking, so nothing was changed: ${(e as Error).message}`);
+          }
+        }
         s.status = 'tracking';
         pttBad = false;
         let tx = !(await receiving());
@@ -138,7 +167,23 @@ export class Tracker {
         }
         if (!tx && s.up && s.split !== false && Math.abs(s.up.hz - lastUp) >= minStep(s.up.mode ?? 'FM')) {
           try {
-            if (!modeDone) { await cmd('S 1 VFOB'); if (s.up.mode) await cmd(`X ${s.up.mode} 0`).catch((e) => { if (e instanceof Stopped) throw e; }); }
+            if (!modeDone) {
+              await cmd('S 1 VFOB'); if (s.up.mode) await cmd(`X ${s.up.mode} 0`).catch((e) => { if (e instanceof Stopped) throw e; });
+              // FM repeaters such as SO-50 and the ISS open only on a CTCSS tone: set it on the transmit VFO
+              if (f.toneHz && toneOn === null) {
+                toneOn = '';
+                try {
+                  await cmd('V VFOB');
+                  toneOn = first(await cmd('\\get_func TONE')).trim() || '0';
+                  await cmd(`\\set_ctcss_tone ${Math.round(f.toneHz * 10)}`);
+                  await cmd('\\set_func TONE 1');
+                  s.note = `Uplink tone ${f.toneHz.toFixed(1)} Hz set on the transmit VFO.`;
+                } catch (e) {
+                  if (e instanceof Stopped || !(e instanceof RigctldError) || e.code === undefined) throw e;
+                  s.note = `The rig did not take the ${f.toneHz.toFixed(1)} Hz uplink tone; set it by hand.`;
+                } finally { await c!.command('V VFOA').catch(() => undefined); }
+              }
+            }
             if (await receiving()) {
               await cmd(`I ${s.up.hz}`);
               s.split = true; lastUp = s.up.hz; s.up.set = s.up.hz;
@@ -162,12 +207,28 @@ export class Tracker {
     } catch (e) {
       if (!(e instanceof Stopped)) { end = 'error'; error = (e as Error).message; }
     } finally {
-      if (c && snap) s.restore = await restoreVfo(c, snap, { splitOff: true });
+      if (c && snap) s.restore = await putBack(c, snap, lastDown, toneOn);
       this.release();
       if (error !== undefined) s.error = error;
       s.status = end;
     }
   }
+}
+
+/** The end of a run: tone off again, then the rig as found at AOS, unless the operator retuned it meanwhile. */
+export async function putBack(c: ScanLink, snap: VfoSnapshot, lastDown: number, toneOn: string | null): Promise<{ ok: boolean; warnings: string[] }> {
+  const soft = async (x: string) => { try { await c.command(x); } catch { /* the restore below reports what failed */ } };
+  if (toneOn === '0') { await soft('V VFOB'); await soft('\\set_func TONE 0'); await soft('V VFOA'); }
+  if (lastDown) {
+    let now: number | null = null;
+    try { await c.command('V VFOA'); now = Math.round(Number(first(await c.command('f')))); } catch { /* unreadable: treated as moved */ }
+    if (now === null || !Number.isFinite(now) || Math.abs(now - lastDown) > MOVED_HZ) {
+      await soft('S 0 VFOA');
+      const where = now && Number.isFinite(now) ? ` (${(now / 1e6).toFixed(4)} MHz)` : '';
+      return { ok: true, warnings: [`The rig was retuned by hand during the pass${where}, so it was left there with split off.`] };
+    }
+  }
+  return restoreVfo(c, snap, { splitOff: true });
 }
 
 export async function arm(cfg: Config, log: Log, b: Record<string, unknown>, link?: Link): Promise<TrackState> {
@@ -190,6 +251,9 @@ export async function arm(cfg: Config, log: Log, b: Record<string, unknown>, lin
   const passes = allPasses(log, o.obs, 48, now - 30 * 60_000).filter((p) => p.norad === norad && Date.parse(p.los) > now);
   const p = (b.aos ? passes.find((x) => Date.parse(x.aos) === Date.parse(String(b.aos))) : undefined) ?? passes[0];
   if (!p) throw new Bad('no pass of this satellite in the next two days');
+  if (Date.parse(p.aos) - now > ARM_LEAD_MS) {
+    throw new Bad(`the ${p.sat} pass rises at ${p.aos.slice(11, 16)} UTC; Doppler tracking can be armed from 15 minutes before AOS, so the rig stays yours until then`);
+  }
   const info = satInfo(t, loadTransmitters(log).get(t.norad) ?? []);
   if (!info.primary?.downlink && !info.primary?.uplink) throw new Bad(`no frequencies known for ${info.sat}`);
   // Re-arming: the previous tracker finishes (and puts its rig back) before the new one starts

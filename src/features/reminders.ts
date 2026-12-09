@@ -83,6 +83,11 @@ CREATE TABLE IF NOT EXISTS reminders_sats (
         const norad = Number(b.norad), aos = String(b.aos ?? ''), los = String(b.los ?? '');
         if (!Number.isInteger(norad) || Number.isNaN(Date.parse(aos)) || Number.isNaN(Date.parse(los)) || m === null || Number.isNaN(m) || typeof b.sat !== 'string' || !b.sat)
           return new Reply(422, { error: 'need norad, sat, aos, los (ISO) and leadMin' });
+        // the same pass predicted from newer elements (AOS a few seconds off) replaces the old reminder
+        const iAos = new Date(aos).toISOString();
+        for (const r of log.db.prepare('SELECT id, aos FROM reminders_sats WHERE norad = ?').all(norad) as { id: number; aos: string }[]) {
+          if (r.aos !== iAos && Math.abs(Date.parse(r.aos) - Date.parse(iAos)) < 120_000) log.db.prepare('DELETE FROM reminders_sats WHERE id = ?').run(r.id);
+        }
         log.db.prepare(`INSERT INTO reminders_sats (norad, sat, aos, los, lead_min, created_at) VALUES (?, ?, ?, ?, ?, ?)
           ON CONFLICT (norad, aos) DO UPDATE SET lead_min = excluded.lead_min`).run(norad, b.sat.slice(0, 60), new Date(aos).toISOString(), new Date(los).toISOString(), m, new Date().toISOString());
         return satReminders(log).find((s) => s.norad === norad && s.aos === new Date(aos).toISOString()) ?? null;

@@ -26,7 +26,7 @@ garbage line
 `;
 
 const TX = [
-  { uuid: 'a', alive: true, status: 'active', norad_cat_id: 25544, type: 'Transceiver', service: 'Amateur', description: 'Mode V/U FM - Voice Repeater', uplink_low: 145990000, uplink_high: null, uplink_mode: 'FM', downlink_low: 437800000, downlink_high: null, mode: 'FM', invert: false },
+  { uuid: 'a', alive: true, status: 'active', norad_cat_id: 25544, type: 'Transceiver', service: 'Amateur', description: 'Mode V/U FM - Voice Repeater CTCSS 67.0 Hz', uplink_low: 145990000, uplink_high: null, uplink_mode: 'FM', downlink_low: 437800000, downlink_high: null, mode: 'FM', invert: false },
   { uuid: 'b', alive: true, status: 'active', norad_cat_id: 25544, type: 'Transmitter', service: 'Amateur', description: 'Mode U - SSTV', uplink_low: null, uplink_high: null, uplink_mode: null, downlink_low: 437800000, downlink_high: 437800000, mode: 'SSTV', invert: false },
   { uuid: 'c', alive: true, status: 'active', norad_cat_id: 25544, type: 'Transceiver', service: 'Unknown', description: 'Mode V APRS', uplink_low: 145825000, uplink_high: null, uplink_mode: 'AFSK', downlink_low: 145825000, downlink_high: null, mode: 'AFSK', invert: false },
   { uuid: 'd', alive: true, status: 'active', norad_cat_id: 44909, type: 'Transponder', service: 'Amateur', description: 'Mode V/U - Transponder', uplink_low: 145935000, uplink_high: 145995000, uplink_mode: 'LSB', downlink_low: 435610000, downlink_high: 435670000, mode: 'USB', invert: true },
@@ -148,7 +148,9 @@ test('refresh stores elements and transmitters, then waits 12 h and a day', asyn
 
 test('Doppler tracking: waits for AOS, aims ahead, never retunes under PTT, puts the rig back, re-arms cleanly', async () => {
   const { storeTle, storeTransmitters } = await import('../src/features/sats.ts');
-  const { arm, currentTrack, minStep, rigMode, PTT_FAIL_LIMIT } = await import('../src/features/doppler.ts');
+  const { arm, currentTrack, minStep, rigMode, uplinkTone, PTT_FAIL_LIMIT } = await import('../src/features/doppler.ts');
+  assert.equal(uplinkTone('Mode V/U FM Voice CTCSS 67.0 Hz'), 67);
+  assert.equal(uplinkTone('Mode V/U - Transponder'), null);
   const { saveRig, rigHolder } = await import('../src/features/rigs/index.ts');
   const { RigctldError } = await import('../src/features/rigs/rigctld.ts');
   assert.equal(rigMode('FM'), 'FM');
@@ -198,16 +200,23 @@ test('Doppler tracking: waits for AOS, aims ahead, never retunes under PTT, puts
     const coarse = { stations: stations.map((x) => ({ ...x, grid: x.grid.slice(0, 4) })) } as Config;
     await assert.rejects(arm(coarse, log, { norad: 25544, rig: rig.id }, link), /4-character grid is up to 2 kHz off on 70 cm; set the 6-character grid in Station Profiles/);
 
+    // too early: the rig stays free until 15 min before AOS
+    process.env.W1GIV_FAKE_NOW = new Date(Date.parse(pass.aos) - 20 * 60_000).toISOString();
+    await assert.rejects(arm(cfg, log, { norad: 25544, rig: rig.id }, link), /can be armed from 15 minutes before AOS/);
+    assert.equal(rigHolder(log, rig.id), undefined);
+
     process.env.W1GIV_FAKE_NOW = new Date(Date.parse(pass.aos) - 10 * 60_000).toISOString();
     const s = await arm(cfg, log, { norad: 25544, rig: rig.id, intervalS: 1 }, link);
     await wait(150);
     assert.equal(s.status, 'waiting');
-    assert.equal(tunes().length, 0, 'nothing tuned before AOS');
-    assert.ok(sent.includes('s') && sent.includes('V VFOB'), 'VFO A, VFO B and split recorded at arm');
+    assert.equal(sent.length, 0, 'nothing at all is sent to the rig while waiting');
     assert.equal(rigHolder(log, rig.id), 'the Doppler tracker');
     process.env.W1GIV_FAKE_NOW = pass.tca;
     await wait(1300);
     assert.equal(s.status, 'tracking');
+    assert.ok(sent.includes('s') && sent.includes('V VFOB'), 'VFO A, VFO B and split recorded at AOS');
+    assert.ok(sent.includes('\\set_ctcss_tone 670') && sent.includes('\\set_func TONE 1'), `the 67.0 Hz uplink tone is set: ${sent.join(', ')}`);
+    assert.equal(rigS.cur, 'VFOA', 'back on VFO A after setting the tone');
     const f = sent.find((c) => c.startsWith('F ') && Number(c.slice(2)) > 400e6)!;
     assert.ok(f && Math.abs(Number(f.slice(2)) - 437_800_000) < 12_000, `downlink near 437.8 MHz: ${f}`);
     // aimed half an interval (0.5 s) ahead of now
@@ -235,6 +244,7 @@ test('Doppler tracking: waits for AOS, aims ahead, never retunes under PTT, puts
     await wait(1200);
     assert.equal(s.status, 'done');
     assert.ok(sent.includes('S 0 VFOA'));
+    assert.ok(sent.includes('\\set_func TONE 0'), 'the tone is turned off again');
     leftAsFound();
     assert.equal(s.restore?.ok, true);
     assert.equal(rigHolder(log, rig.id), undefined, 'the rig is free after LOS');
@@ -272,6 +282,17 @@ test('Doppler tracking: waits for AOS, aims ahead, never retunes under PTT, puts
     await wait(1200);
     assert.equal(sent.length, m, 'a stopped tracker sends nothing more');
 
+    // retuned by hand during the pass: left on his frequency, split off, nothing else put back
+    const s6 = await arm(cfg, log, { norad: 25544, rig: rig.id, intervalS: 1, aos: pass.aos }, link);
+    await wait(300);
+    assert.equal(s6.status, 'tracking');
+    rigS.A.f = 14_200_000; // the operator turns the knob (and the tracker is stopped before its next retune)
+    await currentTrack(log)!.stop();
+    assert.equal(rigS.A.f, 14_200_000, 'his frequency stays');
+    assert.equal(rigS.split, '0');
+    assert.match(s6.restore!.warnings.join(' '), /retuned by hand/);
+    rigS.A = { f: 14_074_000, m: 'USB' }; rigS.B = { f: 7_074_000, m: 'LSB' };
+
     // a rig without split: downlink only, with a note
     refuseSplit = true;
     const s2 = await arm(cfg, log, { norad: 25544, rig: rig.id, intervalS: 1, aos: pass.aos }, link);
@@ -301,4 +322,36 @@ test('Doppler: an inverting linear transponder with no uplink mode is worked LSB
   assert.equal(f.down!.mode, 'USB');
   storeTransmitters(log, parseTransmitters([{ ...lin, invert: false }]));
   assert.equal(tr.compute(new Date(T0))!.up!.mode, 'USB', 'a non-inverting one stays USB');
+});
+
+test('passes are computed once per element refresh and sliced per request; curated active list and OSCAR names', async () => {
+  const S = await import('../src/features/sats.ts');
+  const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
+  const log = new Log(':memory:', stations);
+  applySchemas(log);
+  S.storeTle(log, parseTle(TLE));
+  S.storeTransmitters(log, parseTransmitters(TX));
+  const n0 = S.passComputations;
+  const day = S.allPasses(log, obs, 24, T0);
+  const half = S.allPasses(log, obs, 12, T0 + 60_000);
+  const three = S.allPasses(log, obs, 72, T0 + 120_000);
+  assert.equal(S.passComputations, n0 + 1, 'one computation serves 12, 24 and 72 hours');
+  assert.ok(half.length < day.length && day.length < three.length);
+  assert.ok(half.every((p) => Date.parse(p.aos) <= T0 + 60_000 + 12 * 3600_000 && Date.parse(p.los) > T0 + 60_000));
+  const direct = parseTle(TLE).flatMap((t) => findPasses(t, obs, T0, T0 + 24 * 3600_000)).map((p) => p.id).sort();
+  assert.deepEqual(day.map((p) => p.id).sort(), direct, 'the slice is what a direct 24 h computation finds');
+  S.storeTle(log, parseTle(TLE));
+  S.allPasses(log, obs, 24, T0 + 180_000);
+  assert.equal(S.passComputations, n0 + 2, 'new elements: computed again');
+  // ISS and SO-50 are on the curated list; the names operators use
+  assert.ok(day.every((p) => p.active === (p.norad === 25544 || p.norad === 27607)));
+  assert.equal(S.satName({ norad: 43700, name: "ES'HAIL 2" }), 'QO-100');
+  assert.equal(S.satName({ norad: 43678, name: 'DIWATA-2B' }), 'PO-101');
+  assert.equal(S.satName({ norad: 43017, name: 'RADFXSAT (FOX-1B)' }), 'AO-91');
+  process.env.SATS_ACTIVE = '27607';
+  try {
+    assert.equal(S.activeSet().has(25544), false);
+    assert.ok(S.allPasses(log, obs, 24, T0 + 240_000).every((p) => p.active === (p.norad === 27607)));
+  } finally { delete process.env.SATS_ACTIVE; }
+  log.close();
 });

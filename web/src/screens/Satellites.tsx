@@ -3,26 +3,24 @@
 // Doppler from the range rate. Arming Doppler tracking retunes the rig over rigctld from AOS to LOS (/api/sats/track).
 import { useEffect, useState } from 'react';
 import { useLoad } from '../api';
-import { doppler, rangeRateAt, satsApi, trackApi, tracking, type LinkInfo, type SatInfo, type SatPass, type TrackState } from '../api/sats';
+import { countdown, doppler, rangeRateAt, satsApi, trackApi, tracking, type LinkInfo, type SatInfo, type SatPass, type TrackState } from '../api/sats';
 import { Failed, Loading } from '../components/ui';
 import { remindersApi, useNotifyPermission } from '../api/reminders';
 import { rigsApi, rigControlWhy } from '../api/rigs';
 
 const HOURS = 12;
+/** Same as the server's doppler.ts ARM_LEAD_MS. */
+const ARM_LEAD_MS = 15 * 60_000;
 const LOCKED = 'Manual tuning and the scanner are locked until the pass ends or you stop tracking.';
 const MIN_EL = [0, 15, 30] as const;
-const MODES = ['FM + linear', 'FM only', 'Linear only', 'All modes'] as const;
+// Active voice: the server's curated list of FM and linear satellites people actually work (sats.ts activeSet).
+const MODES = ['Active voice', 'FM + linear', 'FM only', 'Linear only', 'All modes'] as const;
 type ModeF = (typeof MODES)[number];
 const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const dir = (az: number) => DIRS[Math.round(az / 45) % 8];
 const pad = (n: number) => String(n).padStart(2, '0');
 const hhmm = (iso: string) => iso.slice(11, 16);
 
-/** Seconds to a "mm:ss" or "h hh" countdown. */
-function countdown(s: number) {
-  if (s >= 3600) return `${Math.floor(s / 3600)} h ${pad(Math.floor(s / 60) % 60)}`;
-  return `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
-}
 /** How long ago an ISO time was, in words. */
 function ago(iso: string | null, now: number) {
   if (!iso) return 'never';
@@ -144,7 +142,7 @@ export default function Satellites() {
   const satsQ = useLoad(() => satsApi.list());
   const [now, setNow] = useState(() => Date.now());
   const [minEl, setMinEl] = useState<number>(15);
-  const [modeF, setModeF] = useState<ModeF>('FM + linear');
+  const [modeF, setModeF] = useState<ModeF>('Active voice');
   const [selId, setSel] = useState<string>();
   const [note, setNote] = useState('');
   const [track, setTrack] = useState<TrackState | null>(null);
@@ -163,12 +161,16 @@ export default function Satellites() {
   const r = passesQ.data;
   const info = new Map<number, SatInfo>((satsQ.data?.sats ?? []).map((s) => [s.norad, s]));
   const passes = (r?.passes ?? []).filter((p) => Date.parse(p.los) > now && p.maxEl >= minEl &&
-    (modeF === 'All modes' || (modeF === 'FM + linear' ? p.kind !== 'Other' : modeF === 'FM only' ? p.kind === 'FM' : p.kind === 'Linear')));
+    (modeF === 'All modes' || (modeF === 'Active voice' ? p.active && p.kind !== 'Other' : modeF === 'FM + linear' ? p.kind !== 'Other' : modeF === 'FM only' ? p.kind === 'FM' : p.kind === 'Linear')));
   const sel = passes.find((p) => p.id === selId) ?? passes[0];
   const si = sel ? info.get(sel.norad) : undefined;
   const nextMinEl = () => setMinEl(MIN_EL[(MIN_EL.indexOf(minEl as 0) + 1) % MIN_EL.length]!);
   const nextMode = () => setModeF(MODES[(MODES.indexOf(modeF) + 1) % MODES.length]!);
   const inPass = sel ? Date.parse(sel.aos) <= now : false;
+  // The server arms only within 15 min of AOS, so the rig stays free for the operator until then
+  const armFrom = sel ? Date.parse(sel.aos) - ARM_LEAD_MS : 0;
+  const tooEarly = !!sel && now < armFrom;
+  const armNote = sel ? `Doppler tracking can be armed from ${hhmm(new Date(armFrom).toISOString())} UTC, 15 minutes before AOS. The rig stays yours until then.` : '';
   const secsTo = sel ? Math.max(0, Math.round((Date.parse(inPass ? sel.los : sel.aos) - now) / 1000)) : 0;
 
   let empty = `No passes above ${minEl}° for this mode in the next ${HOURS} hours.`;
@@ -177,7 +179,7 @@ export default function Satellites() {
 
   return (
     <>
-      <style>{`@media (max-width: 820px) { .sat-passes { flex: 1 1 100% !important; } .sat-list { max-height: 330px !important; } }`}</style>
+      <style>{`@media (max-width: 820px) { .sat-passes { flex: 1 1 100% !important; } .sat-list { max-height: none !important; overflow-y: visible !important; } }`}</style>
       <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <h1>Satellites</h1>
         <span style={{ fontSize: 14, color: 'var(--muted)' }}>Passes over {r?.grid ?? 'your grid'} · elements updated {ago(r?.tleUpdated ?? null, now)}</span>
@@ -214,7 +216,7 @@ export default function Satellites() {
               <div style={{ flex: 1, minWidth: 'min(260px, 100%)', display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><span style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.01em' }}>{sel.sat}</span>{si?.primary && <span className="chip" style={{ whiteSpace: 'normal', height: 'auto', minHeight: 22, padding: '3px 8px' }}>{si.primary.description}</span>}</div>
                 <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
-                  <div><div className="lbl">{inPass ? 'LOS IN' : 'AOS IN'}</div><div className="m" style={{ fontSize: 30, fontWeight: 600 }}>{countdown(secsTo)}</div></div>
+                  <div><div className="lbl">{inPass ? 'LOS' : 'AOS'}</div><div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}><span className="m" style={{ fontSize: 26, fontWeight: 600 }}>{countdown(secsTo)}</span><span className="m" style={{ fontSize: 15, color: 'var(--ink2)' }}>{hhmm(inPass ? sel.los : sel.aos)} UTC</span></div></div>
                   <div><div className="lbl">{inPass ? 'ROSE AT' : 'RISES'}</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{inPass ? `${hhmm(sel.aos)} · ` : ''}{sel.aosAz}° {dir(sel.aosAz)}</div></div>
                   <div><div className="lbl">PEAK</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{Math.round(sel.maxEl)}° · {hhmm(sel.tca)}</div></div>
                   <div><div className="lbl">LENGTH</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{Math.round(sel.durationS / 60)} min</div></div>
@@ -222,9 +224,10 @@ export default function Satellites() {
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   {tracking(track) && track!.norad === sel.norad
                     ? <button className="btn" onClick={() => trackApi.stop().then(loadTrack, (e: Error) => setNote(e.message))}>Stop Doppler tracking</button>
-                    : <button className="btn bp" disabled={!!noCtl} title={noCtl || undefined} onClick={() => trackApi.arm(sel.norad, sel.aos).then((t) => { setTrack(t); setNote(inPass ? `Doppler tracking armed for ${sel.sat}: the rig follows it from now to LOS at ${hhmm(sel.los)} UTC. ${LOCKED}` : `Doppler tracking armed for ${sel.sat}: the rig follows it from AOS at ${hhmm(sel.aos)} UTC to LOS. ${LOCKED}`); }, (e: Error) => setNote(e.message.startsWith('busy:') ? e.message : `Not armed: ${e.message}`))}>Arm Doppler tracking</button>}
+                    : <button className="btn bp" disabled={!!noCtl || tooEarly} title={noCtl || (tooEarly ? armNote : undefined)} onClick={() => trackApi.arm(sel.norad, sel.aos).then((t) => { setTrack(t); setNote(inPass ? `Doppler tracking armed for ${sel.sat}: the rig follows it from now to LOS at ${hhmm(sel.los)} UTC. ${LOCKED}` : `Doppler tracking armed for ${sel.sat}: the rig follows it from AOS at ${hhmm(sel.aos)} UTC to LOS. ${LOCKED}`); }, (e: Error) => setNote(e.message.startsWith('busy:') ? e.message : `Not armed: ${e.message}`))}>Arm Doppler tracking</button>}
                   {!inPass && (() => {
-                    const set = rem.data?.sats.find((r) => r.norad === sel.norad && r.aos === new Date(sel.aos).toISOString());
+                    // within 2 min: a fresh set of elements moves the predicted AOS by a few seconds
+                    const set = rem.data?.sats.find((r) => r.norad === sel.norad && Math.abs(Date.parse(r.aos) - Date.parse(sel.aos)) < 120_000);
                     const toggle = () => {
                       if (perm === 'default') askPerm();
                       (set ? remindersApi.removeSat(set.id) : remindersApi.addSat({ norad: sel.norad, sat: sel.sat, aos: sel.aos, los: sel.los, leadMin: 5 }))
@@ -233,6 +236,7 @@ export default function Satellites() {
                     };
                     return <button className="btn" aria-pressed={!!set} onClick={toggle}>{set ? 'Reminder set · remove' : 'Remind me 5 min before'}</button>;
                   })()}
+                  {!noCtl && tooEarly && !(tracking(track) && track!.norad === sel.norad) && <span style={{ fontSize: 12, color: 'var(--muted)', flexBasis: '100%' }}>{armNote}</span>}
                   {noCtl && !(tracking(track) && track!.norad === sel.norad) && <span style={{ fontSize: 12, color: 'var(--muted)', flexBasis: '100%' }}>{noCtl}</span>}
                 </div>
               </div>
