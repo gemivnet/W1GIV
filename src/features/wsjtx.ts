@@ -13,7 +13,7 @@ import { bandFromFreq } from '../qso.js';
 import { liveStation, newQsoProblems } from '../stations.js';
 import { positionOf } from './profiles.js';
 import { kickQrz } from '../qrzlog/sync.js';
-import { activeRigId, getRig } from './rigs/index.js';
+import { activeRigId, getRig, watcher } from './rigs/index.js';
 import { neededFor } from './spots.js';
 import { Reply as HttpReply, type Ctx, type Feature } from './types.js';
 
@@ -401,10 +401,16 @@ export class Hub {
     const at = clock().toISOString();
     for (const rec of parseAdif(adif).records) {
       const call = rec.CALL ?? '?';
+      const rid = activeRigId(this.log);
       if (!rec.MY_RIG) {
-        const rid = activeRigId(this.log);
         const rig = rid ? getRig(this.log, rid) : null;
         if (rig) rec.MY_RIG = rig.model || rig.name;
+      }
+      // WSJT-X's auto-log carries TX_PWR only if its log dialog was told one: take the power the radio is set to,
+      // when the reading is live (online, under two minutes old)
+      if (!rec.TX_PWR && rid) {
+        const st = watcher(this.log, rid).state;
+        if (st.status === 'online' && st.power !== undefined && Date.now() - Date.parse(st.at) < 120_000) rec.TX_PWR = String(st.power);
       }
       stampMobile(this.cfg, this.log, rec);
       const r = logOrHold(this.cfg, this.log, rec, inst.id);

@@ -12,7 +12,7 @@ import { processInbox } from './inbox.js';
 import { writeAdif, type AdifRecord } from './adif.js';
 import { createCertRequest, importCertificate, listCertificates, exportBackup, writeStationData } from './lotw/tqsl.js';
 import { renderStatus, renderQsos } from './render.js';
-import { qrzStatus, qrzSync } from './qrzlog/sync.js';
+import { kickQrz, qrzStatus, qrzSync } from './qrzlog/sync.js';
 
 const cfg = loadConfig();
 const open = () => { const l = new Log(cfg.dbPath, cfg.stations); applySchemas(l); return l; };
@@ -25,6 +25,7 @@ program.command('serve').description('run the API and the nightly LoTW sync').ac
   const changed = log.reassign();
   if (changed) console.log(`stations.yaml applied: ${changed} QSOs changed station or upload state`);
   const stop = startFeatures(cfg, log);
+  kickQrz(cfg, log, 60_000); // a QSO logged just before a restart lost its timer: upload what is pending
   const server = createApp(cfg, log).listen(cfg.port, cfg.host, () => {
     console.log(`w1giv listening on ${cfg.host}:${cfg.port}, nightly sync at ${cfg.syncAt} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`);
   });

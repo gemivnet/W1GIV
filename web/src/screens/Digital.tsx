@@ -14,16 +14,16 @@ import { bandOf, dial, DIAL, NEEDED_LABEL, WSJTX_MODES, wsjtxApi, type WDecode, 
 /** "050915" -> "05:09:15" */
 const fmtUtc = (u: string) => (/^\d{6}$/.test(u) ? `${u.slice(0, 2)}:${u.slice(2, 4)}:${u.slice(4)}` : u);
 /**
- * Row colors in WSJT-X's spirit, softened: a call to you red, a needed DXCC or grid blue, a CQ green; otherwise the
+ * Row colors, softened: a call to you green, a needed DXCC or grid blue, a CQ amber (the owner's choice: green means someone wants you); otherwise the
  * periods alternate white and grey so each period reads as one block (older ones are also dimmed).
  */
 /** Worked this call on this band already (in any mode): the log needs nothing from them here. */
 const workedHere = (d: WDecode) => !!d.call && (d.needed === null || d.needed === 'mode');
 function rowColor(d: WDecode, hi: boolean, period: number): string | undefined {
-  if (d.toMe) return '#FDE4E4';
-  if (workedHere(d)) return period % 2 ? '#F7F7F8' : undefined;
+  if (d.toMe) return '#DDF3E2';
+  if (workedHere(d)) return '#E6E7EA';
   if (hi) return '#E4EEFD';
-  if (d.cq) return '#E3F5E7';
+  if (d.cq) return '#FFF3D6';
   return period % 2 ? '#F7F7F8' : undefined;
 }
 /** Seconds per T/R period: WSJT-X's own figure when it sends one, else the mode's. */
@@ -200,7 +200,7 @@ export default function Digital() {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 14px 6px', flexWrap: 'wrap' }}>
                 <h2>Band activity</h2>{inst.band && <span className="chip">{inst.band.toLowerCase()}</span>}<div style={{ flex: 1 }} />
                 <span style={{ display: 'flex', gap: 10, fontSize: 11, color: 'var(--muted)', alignItems: 'center' }} aria-label="Colors">
-                  {([['#E3F5E7', 'CQ'], ['#FDE4E4', 'To you'], ['#E4EEFD', 'Needed'], ['#F1F2F4', 'Worked on this band']] as const).map(([c, t]) => (
+                  {([['#FFF3D6', 'CQ'], ['#DDF3E2', 'To you'], ['#E4EEFD', 'Needed'], ['#E6E7EA', 'Worked on this band']] as const).map(([c, t]) => (
                     <span key={t} style={{ display: 'flex', gap: 4, alignItems: 'center' }}><span style={{ width: 10, height: 10, borderRadius: 3, background: c, border: '1px solid var(--line)' }} />{t}</span>))}
                 </span>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}><input type="checkbox" checked={highlight} onChange={(e) => setHighlight(e.target.checked)} />Highlight needed</label>
@@ -226,7 +226,7 @@ export default function Digital() {
                           ),
                           <tr key={d.seq} className={canAnswer(d) ? 'click' : undefined} title={canAnswer(d) ? `Answer ${d.call}` : undefined} onClick={() => answer(d)}
                             tabIndex={canAnswer(d) ? 0 : undefined} onKeyDown={(e) => { if (e.key === 'Enter') answer(d); }}
-                            style={{ background: rowColor(d, hi, p), opacity: p === 0 ? 1 : 0.62, color: workedHere(d) && !d.toMe ? '#A3A8B0' : undefined }}>
+                            style={{ background: rowColor(d, hi, p), opacity: p === 0 ? 1 : 0.62, color: workedHere(d) && !d.toMe ? '#8E939B' : undefined }}>
                             <td className="m" style={{ color: 'var(--muted)' }}>{d.utc}</td>
                             <td className="m">{d.snr > 0 ? `+${d.snr}` : d.snr}</td>
                             <td className="m" style={{ color: 'var(--muted)' }}>{d.dt.toFixed(1)}</td>
