@@ -2,6 +2,7 @@
 import { useNotifyPermission } from '../api/reminders';
 import { Link, useRouter } from '../router';
 import { Icon, type IconName } from './Icon';
+import { UtcClock } from './UtcClock';
 import { ago, n } from '../format';
 import type { Status } from '../api';
 
@@ -34,6 +35,7 @@ export function Sidebar({ status, open, onNavigate }: { status?: Status; open: b
         <div style={{ width: 32, height: 32, borderRadius: 9, background: 'var(--ink)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12, letterSpacing: '-0.02em' }}>W1</div>
         <div><div style={{ fontWeight: 700, fontSize: 15, letterSpacing: '-0.01em' }}>W1GIV</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>Station console</div></div>
       </div>
+      <div style={{ padding: '2px 10px 4px' }}><UtcClock size={34} /></div>
       {NAV.map((g) => (
         <div key={g.label} style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
           <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)', padding: '0 10px 4px', letterSpacing: '0.02em' }}>{g.label}</div>
