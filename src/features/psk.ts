@@ -162,6 +162,7 @@ export const psk: Feature = {
     if (process.env.W1GIV_PSK === 'off') return;
     let first = true, timer: NodeJS.Timeout | undefined, stopped = false, k = 0;
     const rr = { tx: 0, rx: 0 };
+    const tried = new Map<string, number>(); // backfills asked for (kind|band -> when), once per 6 hours
     // One query per 5 minutes in all (PSK Reporter's limit): our own reports every other slot, the neighbours (transmit
     // and receive side, one active band each time, in turn) in the slots between; a slot with nothing to ask is idle.
     const tick = async () => {
@@ -175,13 +176,18 @@ export const psk: Feature = {
           await pollPsk(log, call, first ? 86400 : 1800);
           first = false; state.okAt = new Date().toISOString(); state.error = null;
         } else if (st && process.env.W1GIV_PSK_NEIGHBOURS !== 'off') {
-          const since = Date.now() - 40 * 60_000;
-          const bands = (kind === 'tx'
-            ? log.db.prepare('SELECT DISTINCT band FROM perf_tx WHERE start >= ? ORDER BY band').all(since)
-            : log.db.prepare('SELECT DISTINCT band FROM perf_rx WHERE at >= ? ORDER BY band').all(since)) as { band: string }[];
-          if (bands.length) {
-            const band = bands[rr[kind]++ % bands.length]!.band;
-            const n = await pollNeighbours(log, kind, st.grid.slice(0, 4), band, call);
+          const table = kind === 'tx' ? 'psk_ref_tx' : 'psk_ref_rx';
+          const active = (ms: number) => ((kind === 'tx'
+            ? log.db.prepare('SELECT DISTINCT band FROM perf_tx WHERE start >= ? ORDER BY band').all(Date.now() - ms)
+            : log.db.prepare('SELECT DISTINCT band FROM perf_rx WHERE at >= ? ORDER BY band').all(Date.now() - ms)) as { band: string }[]).map((b) => b.band);
+          const hasRef = (band: string) => !!log.db.prepare(`SELECT 1 FROM ${table} WHERE band = ? AND at >= ? LIMIT 1`).get(band, Math.floor(Date.now() / 1000) - 86400);
+          // a band used in the last day with no neighbour data yet: fetch the whole day PSK Reporter still holds
+          const backfill = active(86400_000).find((b) => !hasRef(b) && Date.now() - (tried.get(`${kind}|${b}`) ?? 0) > 6 * 3600_000);
+          if (backfill) tried.set(`${kind}|${backfill}`, Date.now());
+          const bands = active(40 * 60_000);
+          if (backfill || bands.length) {
+            const band = backfill ?? bands[rr[kind]++ % bands.length]!;
+            const n = await pollNeighbours(log, kind, st.grid.slice(0, 4), band, call, backfill ? 86400 : 1500);
             state.neighbours = { at: new Date().toISOString(), kind, band, stored: n, error: null };
           }
         }

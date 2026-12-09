@@ -7,7 +7,7 @@ import { createSocket } from 'node:dgram';
 import { Log } from '../src/db.ts';
 import { parseStations, type Config } from '../src/config.ts';
 import { applySchemas } from '../src/features/index.ts';
-import { bandOf, encode, Hub, parse, parseMessage, Reader, T, wsjtx, type WDecode, type WStatus } from '../src/features/wsjtx.ts';
+import { bandOf, encode, guardTiming, Hub, parse, parseMessage, Reader, T, wsjtx, type WDecode, type WStatus } from '../src/features/wsjtx.ts';
 
 const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
 const live = stations.find((s) => !s.archive)!;
@@ -173,6 +173,7 @@ test('wsjtx: one call, then TX halted as the repeat begins unless they answered'
 
 test('wsjtx: one call, then auto TX off when their period is fully decoded, before our slot keys', (t) => {
   t.after(() => { delete process.env.W1GIV_FAKE_NOW; });
+  guardTiming.answerWaitMs = 0; t.after(() => { guardTiming.answerWaitMs = 150; });
   const at = (s: string) => { process.env.W1GIV_FAKE_NOW = `2026-12-08T12:00:${s}Z`; };
   const run = (answer: boolean) => {
     const log = new Log(':memory:', stations); applySchemas(log);
@@ -197,6 +198,20 @@ test('wsjtx: one call, then auto TX off when their period is fully decoded, befo
   assert.deepEqual(a.sent, [[T.HaltTx, true]], 'auto only, before 12:00:30');
   assert.match(a.j.instances[0]!.notice!.text, /after their period was decoded/);
   assert.deepEqual(run(true).sent, [], 'an answer in the last pass keeps the exchange going');
+  // KE2UK, 2026-12-09: the answer arrives as a decode, WSJT-X says the pass is done before it moves its message on
+  const log = new Log(':memory:', stations); applySchemas(log);
+  const hub = new Hub(log, cfg);
+  const sent: number[] = [];
+  (hub as unknown as { send: (i: unknown, b: Buffer) => Promise<void> }).send = async (_i, b) => { sent.push(b.readUInt32BE(8)); };
+  const from = { address: '127.0.0.1', port: 50000 };
+  const me = live.callsign;
+  const st = (o: Partial<WStatus>) => hub.handle(encode.status('WSJT-X', { ...status, dxCall: 'K1ABC', txEnabled: true, txMessage: `K1ABC ${me} EM58`, mode: 'FT8', trPeriod: 15, ...o }), from);
+  at('00.300'); st({ transmitting: true });
+  at('13.000'); st({ transmitting: false });
+  at('29.420'); st({ decoding: true });
+  at('29.700'); hub.handle(encode.decode('WSJT-X', dec(`${me} K1ABC -25`, 605, -24)), from);
+  at('29.830'); st({ decoding: false }); // message not moved on yet
+  assert.deepEqual(sent.filter((x) => x !== T.Replay), [], 'their decode counts: not stopped');
 });
 
 test('wsjtx: calling CQ, the first caller in a period is answered', () => {

@@ -89,7 +89,7 @@ export const solarHealth = () => ({ okAt: current?.fetchedAt ?? null, error: las
 function load(log: Log): void {
   const row = log.db.prepare('SELECT fetched_at, xml FROM solar_cache WHERE id = 1').get() as { fetched_at: string; xml: string } | undefined;
   if (!row) return;
-  try { current = { data: parseSolarXml(row.xml), fetchedAt: row.fetched_at }; } catch { /* replaced on the next fetch */ }
+  try { current = { data: parseSolarXml(row.xml), fetchedAt: row.fetched_at }; recordSolar(log, current.data, Date.parse(row.fetched_at)); } catch { /* replaced on the next fetch */ }
 }
 
 async function refresh(log: Log): Promise<void> {
