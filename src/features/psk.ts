@@ -130,7 +130,7 @@ export function pskView(cfg: Config, log: Log, o: { minutes?: number; band?: str
   }
   return {
     enabled: process.env.W1GIV_PSK !== 'off', call, from: st ? { grid: st.grid, lat: me?.lat ?? null, lon: me?.lon ?? null } : null,
-    minutes, okAt: state.okAt, error: state.error, nextAt: state.nextAt ? new Date(state.nextAt).toISOString() : null,
+    minutes, okAt: state.okAt, error: state.error, neighbours: state.neighbours, nextAt: state.nextAt ? new Date(state.nextAt).toISOString() : null,
     receivers, bands, trend: trend.slice(-72),
     summary: { receivers: receivers.length, reports: rows.length, median: median(rows.filter((r) => r.snr !== null).map((r) => r.snr!)),
       best: receivers.reduce((m, r) => (r.best !== null && (m === null || r.best > m) ? r.best : m), null as number | null),
@@ -182,7 +182,9 @@ export const psk: Feature = {
             : log.db.prepare('SELECT DISTINCT band FROM perf_rx WHERE at >= ? ORDER BY band').all(Date.now() - ms)) as { band: string }[]).map((b) => b.band);
           const hasRef = (band: string) => !!log.db.prepare(`SELECT 1 FROM ${table} WHERE band = ? AND at >= ? LIMIT 1`).get(band, Math.floor(Date.now() / 1000) - 86400);
           // a band used in the last day with no neighbour data yet: fetch the whole day PSK Reporter still holds
-          const backfill = active(86400_000).find((b) => !hasRef(b) && Date.now() - (tried.get(`${kind}|${b}`) ?? 0) > 6 * 3600_000);
+          const fresh = (b: string) => !hasRef(b) && Date.now() - (tried.get(`${kind}|${b}`) ?? 0) > 6 * 3600_000;
+          // the band in use now first, then the others used today
+          const backfill = active(40 * 60_000).find(fresh) ?? active(86400_000).find(fresh);
           if (backfill) tried.set(`${kind}|${backfill}`, Date.now());
           const bands = active(40 * 60_000);
           if (backfill || bands.length) {

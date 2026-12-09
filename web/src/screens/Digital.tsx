@@ -181,6 +181,9 @@ export default function Digital() {
   // The last four periods, newest first
   const periods = [...new Set((inst?.decodes ?? []).map((d) => d.utc))].slice(-4);
   const recent = (inst?.decodes ?? []).filter((d) => periods.includes(d.utc));
+  // the last grid each station sent: reports, RR73 and 73 carry none, so the distance would go blank mid-QSO
+  const gridOf = new Map<string, string>();
+  for (const d of inst?.decodes ?? []) if (d.call && d.grid) gridOf.set(d.call, d.grid);
   const periodsNewest = [...periods].reverse();
   // newest period first, each period in WSJT-X's own order (by audio frequency)
   const rows = periodsNewest.flatMap((u) => recent.filter((d) => d.utc === u && (!cqOnly || d.cq)).sort((a, b) => a.df - b.df));
@@ -259,7 +262,7 @@ export default function Digital() {
                               return <>
                                 <td style={c} title={w?.name}>{w?.name ?? ''}</td>
                                 <td style={c} title={w?.place}>{w?.place ?? ''}</td>
-                                <td className="m" style={{ ...c, maxWidth: undefined, textAlign: 'right' }} title={d.grid ?? undefined}>{gridPath(st?.deGrid, d.grid)}</td>
+                                <td className="m" style={{ ...c, maxWidth: undefined, textAlign: 'right' }} title={(d.grid ?? gridOf.get(d.call ?? '')) || undefined}>{gridPath(st?.deGrid, d.grid ?? gridOf.get(d.call ?? '') ?? null)}</td>
                               </>;
                             })()}
                             <td style={{ whiteSpace: 'nowrap' }}><span style={{ display: 'inline-flex', gap: 4 }}>
