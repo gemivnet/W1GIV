@@ -229,7 +229,7 @@ export default function Digital() {
               <div style={{ overflowX: 'auto' }}>
                 {rows.length === 0 ? <div className="empty">{'No decodes yet. They show here at the end of each period (every 15 s for FT8); a band or mode change clears the list.'}</div> : (
                   <table>
-                    <thead><tr><th>UTC</th><th>dB</th>{advanced && <><th>DT</th><th>Hz</th></>}<th style={{ width: '40%' }}>Message</th><th style={{ width: '14%' }}>Name</th><th style={{ width: '34%' }}>Location</th><th style={{ width: '12%', textAlign: 'right' }}>Distance</th><th /></tr></thead>
+                    <thead><tr><th>UTC</th><th>dB</th>{advanced && <><th>DT</th><th>Hz</th></>}<th style={{ width: '45%' }}>Message</th><th style={{ width: '17%' }}>Name</th><th style={{ width: '38%' }}>Location</th><th style={{ minWidth: 92, textAlign: 'right' }}>Distance</th><th /></tr></thead>
                     <tbody>
                       {rows.map((d, i) => {
                         const tag = tagOf(d);
@@ -258,7 +258,7 @@ export default function Digital() {
                               return <>
                                 <td style={c} title={w?.name}>{w?.name ?? ''}</td>
                                 <td style={c} title={w?.place}>{w?.place ?? ''}</td>
-                                <td className="m" style={{ ...c, textAlign: 'right' }} title={d.grid ?? undefined}>{gridPath(st?.deGrid, d.grid)}</td>
+                                <td className="m" style={{ ...c, maxWidth: undefined, textAlign: 'right' }} title={d.grid ?? undefined}>{gridPath(st?.deGrid, d.grid)}</td>
                               </>;
                             })()}
                             <td style={{ whiteSpace: 'nowrap' }}><span style={{ display: 'inline-flex', gap: 4 }}>
@@ -456,11 +456,12 @@ function Setup({ port, error, host }: { port: number; error: string | null; host
 function Confirmations({ inst, push }: { inst: WInstance | undefined; push: (t: string, tone?: 'ok' | 'info' | 'tx' | 'warn' | 'bad') => void }) {
   const st = inst?.status;
   const msg = st?.txMessage.trim() ?? '';
-  useChange(st?.txEnabled ?? false, (a, b) => { if (!inst) return; push(b ? `TX enabled. Next: ${msg || 'from the next period'}` : 'TX off.', b ? 'info' : 'info'); });
-  useChange(st?.transmitting ?? false, (a, b) => { if (b) push(`Transmitting: ${msg}`, 'tx'); });
+  // undefined until the first status arrives: a change from undefined is the page loading, not news
+  useChange(st ? st.txEnabled : undefined, (a, b) => { if (a === undefined || b === undefined) return; push(b ? `TX enabled. Next: ${msg || 'from the next period'}` : 'TX off.'); });
+  useChange(st ? st.transmitting : undefined, (a, b) => { if (a !== undefined && b) push(`Transmitting: ${msg}`, 'tx'); });
   const last = inst?.logged[0];
-  useChange(last ? `${last.at}|${last.call}|${last.id}` : '', (_a, b) => { if (b && last) push(last.id ? `Logged ${last.call}, ${last.band.toLowerCase()} ${last.mode}.` : `${last.call} held, not logged: ${last.error ?? ''}`, last.id ? 'ok' : 'warn'); });
-  useChange(inst?.notice?.at ?? '', (_a, b) => { if (b && inst?.notice) push(inst.notice.text, inst.notice.level ?? 'info'); });
+  useChange(inst ? (last ? `${last.at}|${last.call}|${last.id}` : '') : undefined, (a, b) => { if (a !== undefined && b && last) push(last.id ? `Logged ${last.call}, ${last.band.toLowerCase()} ${last.mode}.` : `${last.call} held, not logged: ${last.error ?? ''}`, last.id ? 'ok' : 'warn'); });
+  useChange(inst ? inst.notice?.at ?? '' : undefined, (a, b) => { if (a !== undefined && b && inst?.notice) push(inst.notice.text, inst.notice.level ?? 'info'); });
   return null;
 }
 

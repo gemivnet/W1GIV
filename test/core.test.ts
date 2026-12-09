@@ -262,7 +262,9 @@ test('awards count DXCC (field, else the callsign) and WAS, per station', () => 
   assert.equal(a.dxcc.confirmed, 1);
   assert.deepEqual(a.dxcc.byBand['20M'], { worked: 3, confirmed: 1 });
   assert.equal(a.dxcc.entities.find((e) => e.dxcc === '223')!.country, 'England');
-  assert.deepEqual(a.was, { worked: 2, confirmed: 1, states: [{ state: 'CT', confirmed: true }, { state: 'NY', confirmed: false }] });
+  const { combos, ...was } = a.was;
+  assert.deepEqual(was, { worked: 2, confirmed: 1, states: [{ state: 'CT', confirmed: true }, { state: 'NY', confirmed: false }] });
+  assert.deepEqual(combos['20M|FT8'], [{ state: 'CT', confirmed: true }], 'FT8 counted on its own as well');
   assert.equal(a.totals.qsos, 4);
   assert.equal(awards(log, 'oldqth').totals.qsos, 0);
 });

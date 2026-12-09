@@ -158,6 +158,36 @@ log.setState('lotw.qsls.since', '2025-06-14 08:30:55');
   }), from)));
 }
 
+// Names and places for the band activity (invented people), as the lookup feature would fill them in.
+{
+  const { hubFor } = await import('../src/features/wsjtx.ts');
+  const who = (hubFor(log, cfg) as unknown as { who: Map<string, { name: string; place: string; state?: string }> }).who;
+  for (const [c, name, place, state] of [['CT1EHX', 'Rui', 'Lisbon, Portugal'], ['K9JM', 'Jim', 'Peoria, IL', 'IL'], ['W4GJ', 'Gail', 'Asheville, NC', 'NC'],
+    ['KI5ZZQ', 'Ann', 'Tyler, TX', 'TX'], ['HK3W', 'Luis', 'Bogota, Colombia'], ['PJ4MM', 'Mia', 'Bonaire'], ['OH8X', '', 'Finland'], ['ZL1BYZ', 'Bob', 'Auckland, New Zealand'],
+    ['VE7CC', 'Lee', 'Surrey, BC'], ['EA7HG', 'Paco', 'Seville, Spain'], ['JA1QOW', 'Ken', 'Tokyo, Japan'], ['VK2DX', 'Sam', 'Sydney, Australia']] as [string, string, string, string?][])
+    who.set(c, { name, place, ...(state ? { state } : {}) });
+}
+// PSK Reporter: invented receivers that heard N0CALL in the last half hour (the server counts back from its own clock).
+{
+  const { pskState } = await import('../src/features/psk.ts');
+  const now = Math.floor(Date.now() / 1000);
+  const ins = log.db.prepare('INSERT OR IGNORE INTO psk_reports (call, rx_call, rx_grid, freq, band, mode, snr, at, dxcc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  const RX: [string, string, string, number][] = [
+    ['K1ZZA', 'FN42', 'United States', -12], ['W2ZZB', 'FN20', 'United States', -8], ['N4ZZC', 'EM73', 'United States', -15], ['K5ZZD', 'EM12', 'United States', -18],
+    ['W6ZZE', 'CM87', 'United States', -21], ['K7ZZF', 'CN87', 'United States', -19], ['W0ZZG', 'DM79', 'United States', -11], ['VE3ZZH', 'FN03', 'Canada', -6],
+    ['VE6ZZI', 'DO21', 'Canada', -17], ['XE2ZZJ', 'DL44', 'Mexico', -20], ['KP4ZZK', 'FK68', 'Puerto Rico', -14], ['G4ZZL', 'IO91', 'England', -16],
+    ['DL1ZZM', 'JO62', 'Germany', -18], ['EA4ZZN', 'IN80', 'Spain', -22], ['PY2ZZO', 'GG66', 'Brazil', -19], ['KH6ZZP', 'BL11', 'Hawaii', -23],
+    ['N9ZZQ', 'EN62', 'United States', 2], ['W8ZZR', 'EN80', 'United States', -4], ['K4ZZS', 'EM95', 'United States', -9], ['W5ZZT', 'EM20', 'United States', -13],
+  ];
+  RX.forEach(([c, g, dx, snr], i) => {
+    ins.run('N0CALL', c, g, 14_075_000 + i * 37, '20M', 'FT8', snr, now - 60 - i * 70, dx);
+    if (i % 3 === 0) ins.run('N0CALL', c, g, 7_075_000 + i * 41, '40M', 'FT8', snr - 3, now - 900 - i * 50, dx);
+  });
+  pskState.okAt = new Date().toISOString();
+}
+// A stored SWR sweep of 20 m for the Tune page.
+log.setState('tune.20M', JSON.stringify({ at: '2025-06-14T17:55:00Z', band: '20M', mode: 'RTTY', watts: 10, warnings: [],
+  points: [[14000000, 1.9], [14058000, 1.6], [14117000, 1.35], [14175000, 1.2], [14233000, 1.3], [14292000, 1.55], [14350000, 1.85]].map(([freq, swr]) => ({ freq, swr, fwd: 9.6, alc: 0.05 })) }));
 const server = createApp(cfg, log).listen(0, '127.0.0.1');
 await new Promise((r) => server.once('listening', r));
 const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -219,7 +249,13 @@ const firstQso = (log.qsos({ station: 'home', limit: 1 })[0])!.id;
 const PAGES: [string, string][] = [
   ['operate', '/'], ['digital', '/digital'], ['contest', '/contest'], ['logbook', '/logbook'], ['qso', `/qso/${firstQso}`],
   ['qsl', '/qsl'], ['awards', '/awards'], ['rigs', '/rigs'], ['memories', '/memories'], ['scanner', '/scanner'],
-  ['antenna-lab', '/antenna-lab'], ['stations', '/stations'], ['spots', '/spots'], ['satellites', '/satellites'], ['nets', '/nets'],
+  ['antenna-lab', '/antenna-lab'], ['stations', '/stations'], ['spots', '/spots'], ['satellites', '/satellites'], ['nets', '/nets'], ['tune', '/tune'],
+];
+// Crops of single cards for the README's feature list: [file, path, card selector, Digital in Advanced view].
+const CROPS: [string, string, string, boolean][] = [
+  ['digital-activity', '/digital', 'section[aria-label="Band activity"]', false], ['digital-qso', '/digital', 'section[aria-label="Current QSO"]', false],
+  ['digital-advanced', '/digital', 'main', true], ['heard-by', '/spots', 'section[aria-label="Heard by"]', false],
+  ['tune-sweep', '/tune', '[data-shot="tune"]', false], ['awards-was', '/awards', 'section[aria-label="Worked All States"]', false],
 ];
 const errors: string[] = [];
 for (const [name, path] of PAGES) {
@@ -230,11 +266,25 @@ for (const [name, path] of PAGES) {
     // Fonts come from Google; block them so the system fallback renders the same on every run.
     await page.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
     page.on('pageerror', (e) => errors.push(`${path}: ${e.message}`));
-    await page.goto(base + path, { waitUntil: 'networkidle' });
-    await page.waitForTimeout(300);
+    // Digital polls every half second, so the network is never idle there
+    await page.goto(base + path, { waitUntil: path === '/digital' ? 'load' : 'networkidle' });
+    await page.waitForTimeout(path === '/digital' ? 2000 : 300);
     await page.screenshot({ path: join(out, `${name}${suffix}.png`) });
     await page.close();
   }
+}
+for (const [name, path, sel, advanced] of CROPS) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1100 }, deviceScaleFactor: 1, permissions: ['notifications'] });
+  await page.clock.setFixedTime(new Date(NOW));
+  await page.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
+  if (advanced) await page.addInitScript(() => localStorage.setItem('digital.advanced', '1'));
+  page.on('pageerror', (e) => errors.push(`${path}: ${e.message}`));
+  await page.goto(base + path, { waitUntil: path === '/digital' ? 'load' : 'networkidle' });
+  await page.waitForTimeout(path === '/digital' ? 2000 : 400);
+  const el = page.locator(sel).first();
+  if (!(await el.count())) errors.push(`${name}: no ${sel}`);
+  else await el.screenshot({ path: join(out, `${name}.png`) });
+  await page.close();
 }
 await browser.close();
 server.close();

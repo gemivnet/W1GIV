@@ -13,7 +13,7 @@ QSO you have ever made, split by the station location you made it from, kept in 
 | ![QSO detail](docs/screenshots/web/qso.png) | ![Station profiles](docs/screenshots/web/stations.png) |
 | ![Contest](docs/screenshots/web/contest.png) | ![QSL cards](docs/screenshots/web/qsl.png) |
 
-More: [digital](docs/screenshots/web/digital.png), [rigs](docs/screenshots/web/rigs.png),
+More: [digital](docs/screenshots/web/digital.png), [tune](docs/screenshots/web/tune.png), [rigs](docs/screenshots/web/rigs.png),
 [memories](docs/screenshots/web/memories.png), [scanner](docs/screenshots/web/scanner.png),
 [antenna lab](docs/screenshots/web/antenna-lab.png), [spots](docs/screenshots/web/spots.png),
 [satellites](docs/screenshots/web/satellites.png), [nets](docs/screenshots/web/nets.png), and on a phone:
@@ -27,15 +27,59 @@ More: [digital](docs/screenshots/web/digital.png), [rigs](docs/screenshots/web/r
 
 - **Operate**: log a contact, recent QSOs, worked-before, callsign lookup, needed spots, solar conditions, the next
   contest, satellite pass and net, and the radio panel (live through rigctld when the active rig answers).
-- **Logbook**, **QSO detail** (with lookup and DXCC entity), **QSL cards** (LoTW), **Awards** (DXCC, WAS, WAZ,
-  VUCC, contacts by rig), **Station profiles** (LoTW certificate state).
-- **Spots & Propagation** (DX cluster, POTA, optional RBN, N0NBH solar), **Satellites** (CelesTrak passes, sky
-  plot, Doppler), **Nets & Skeds** (a net directory sheet, hamfests, your own nets and skeds, check-ins),
-  **Rigs**, **Memories** (CHIRP import and export) and **Antenna Lab** (antennas, NanoVNA sweeps, WSPR A/B).
+- **Station clock** in the sidebar (big UTC HH:MM:SS) and, while the radio transmits, its own meters under it:
+  power out of the radio's maximum, SWR and ALC.
+- **Digital** (WSJT-X over its UDP link, run entirely from the browser; see below).
+- **Tune & SWR**: key a short low-power carrier and read SWR, forward power and ALC, at one frequency or as a sweep
+  across the band with a chart; the radio's frequency, mode and power are put back afterwards.
+- **Logbook** with name, location and distance (miles, from the grid) for every contact, **QSO detail** (lookup,
+  QSL route, mailing address, DXCC entity), **QSL cards** (LoTW and paper), **Station profiles** (LoTW certificate
+  state).
+- **Awards**: DXCC, WAS (also by band and mode, FT8 on its own), WAZ, VUCC and contacts by rig, opening on the home
+  station.
+- **Spots & Propagation**: DX cluster, POTA, optional RBN, N0NBH solar, and **Heard by**, a map of the PSK Reporter
+  stations that decoded you (azimuthal, centred on your grid, coloured by SNR) with reach per band.
+- **Satellites** (CelesTrak passes, sky plot, Doppler), **Nets & Skeds** (a net directory sheet, hamfests, your own
+  nets and skeds, check-ins), **Rigs**, **Memories** (CHIRP import and export) and **Antenna Lab** (antennas,
+  NanoVNA sweeps, WSPR A/B).
+- **QRZ Logbook**: one book per station, new QSOs uploaded within a minute, confirmations pulled back.
 - Radios are controlled through hamlib's `rigctld` on a small computer next to them: see [`pi/`](pi/README.md).
 
-Still invented, and marked **Mock data** on screen: digital modes, the scanner, contest logging, paper QSLs,
-planned station profiles, writing memories to a radio, and a few actions (Doppler tracking, reminders).
+### Digital modes (WSJT-X)
+
+WSJT-X keeps decoding and transmitting; the page does everything else.
+
+- **Simple and Advanced views.** Simple: click a CQ and let it run. Advanced adds the passband, DT and offsets,
+  every WSJT-X setting its UDP link allows (submode, T/R period, tolerance, fast mode, Rx offset, work a call,
+  standard messages, free text, replay, clear, location, configuration), full status and a guide to each mode.
+- **Band activity** grouped by period, newest first, with each caller's **name, location and distance**. Calls to
+  you are green, DX CQs a darker green than other CQs, needed entities and grids blue, stations already worked on
+  this band greyed out. **Award flags**: New DXCC, DXCC unconfirmed, New state, state unconfirmed (from LoTW).
+- **Mode, band and power** from the header: the band dropdown tunes the radio to the mode's dial frequency.
+  A 15-second period clock shows where the cycle is.
+- **Call CQ**, and the server answers the first station that replies (WSJT-X's "Call 1st"); the exchange runs on
+  WSJT-X's auto-sequencing.
+- **One call, then stop**: a station that does not answer gets one call (settable), not a repeat every period
+  until the watchdog.
+- **SWR guard**: during every transmission the server reads the radio's SWR; it warns at 2 and halts TX at 3.
+- **Confirmations** at the bottom of the screen: TX on and off, each transmission, a QSO logged.
+- **Logging**: QSOs WSJT-X logs land in the right station's log with the rig and the power the radio was set to,
+  then go to QRZ and LoTW.
+- **Heard by**: PSK Reporter receivers on this band and mode in the last 30 minutes, median and best SNR (to see a
+  power or antenna change work) and a map.
+- **Clock check**: the median DT of the last period, since FT8 needs the computer's clock within a second.
+
+| | |
+|---|---|
+| ![Band activity](docs/screenshots/web/digital-activity.png) | ![In QSO](docs/screenshots/web/digital-qso.png) |
+| ![Heard by](docs/screenshots/web/heard-by.png) | ![Worked All States](docs/screenshots/web/awards-was.png) |
+
+![Tune and SWR sweep](docs/screenshots/web/tune-sweep.png)
+
+The whole page in Advanced view: [digital-advanced](docs/screenshots/web/digital-advanced.png).
+
+Still invented, and marked **Mock data** on screen: the scanner, contest logging, paper QSLs, planned station
+profiles, writing memories to a radio, and a few actions (Doppler tracking, reminders).
 `web/src/sources.ts` lists every panel as real or mock, and a test keeps it honest.
 
 Web code: `web/src` (React, bundled by esbuild with `yarn build:web`; `yarn dev:web` rebuilds on change).
@@ -183,6 +227,10 @@ radio or write the log. Requests from a foreign `Origin` are refused too, and `W
 | `GET`/`POST`/`PUT /api/sats/track`, `POST /api/sats/track/stop` | Doppler tracking: arm for a satellite's pass (`norad`, optional `aos`, `rig`, `intervalS`); from AOS to LOS the server sets the rig's receive frequency to the shifted downlink and, through split (VFO B), the transmit frequency to the pre-shifted uplink. It never retunes while PTT is on; `PUT { offsetHz }` moves within a linear passband |
 | `GET /api/rigs/:id/radio`, `POST /api/rigs/:id/radio/write`, `read`, `import` | the radio's memories over rigctld, as a job the page polls: `write` puts the radio's channel plan into its memories (frequency, mode, shift and offset, tone; names cannot be set through hamlib) and reads each one back; `read` (`from`, `to`) lists what is in them; `import` adds what was read to the library and the plan |
 | `GET /api/wsjtx`, `POST /api/wsjtx/reply`, `halt`, `freetext` | WSJT-X or JTDX over its UDP link: set its UDP Server to this server, port `W1GIV_WSJTX_PORT` (default 2237, `off` or `0` to disable). Only senders in `W1GIV_WSJTX_ALLOW` are heard (addresses or IPv4 CIDRs, `!` excludes; default loopback and the private ranges). Status, the last decodes (each marked with what the log still needs) and the QSOs it logged, which go into the main log with the active rig. `reply` `{ seq }` answers a decode like a double-click; `halt` `{ autoOnly }`; `freetext` `{ text, send }`. `W1GIV_WSJTX_ADVERTISE` is the address the page tells you to enter. Use unicast (the server's address); a multicast group (224.0.0.x) does not cross the container's port mapping. QSOs WSJT-X logged while this server was down never arrive over UDP: import WSJT-X's own `wsjtx_log.adi` on the Logbook page and the duplicates merge. A QSO no live profile takes is held, not lost: `GET /api/wsjtx/pending`, `POST /api/wsjtx/pending/retry` `{ id? }`, `DELETE /api/wsjtx/pending/:id` |
+| `POST /api/wsjtx/configure`, `clear`, `replay`, `location`, `configuration`, `tries`, `swr` | WSJT-X settings its UDP link allows (mode, submode, T/R period, tolerance, fast mode, Rx offset, work a call); `tries` `{ tries }` is how many calls a station that does not answer gets (1 by default, 0 = keep calling); `swr` `{ warn, stop }` sets the SWR guard (default 2 and 3) |
+| `GET /api/who?calls=A,B` | First name and place for each call, from the lookup cache (30 days); missing ones are looked up in the background, one at a time |
+| `GET /api/psk` | PSK Reporter reception reports of the live station's call (polled every 5 minutes, kept 7 days): receivers with distance and bearing, per band, an SNR trend. `?minutes= &band= &mode=`. `W1GIV_PSK=off` stops the polling |
+| `POST /api/tune`, `GET /api/tune` | Key a carrier on the active rig and read SWR, forward power and ALC: `{ mode: RTTY\|FM\|AM, watts (1 to 25), seconds (1 to 10) }`, or a sweep with `{ lo, hi, points }` (Hz, one band). Refused while transmitting; WSJT-X auto TX is stopped first; frequency, mode and power are put back. GET: the last result per band |
 | `GET /api/health` | every outside feed (solar, cluster, RBN, POTA, satellite elements and transmitters, cty.csv, the net and hamfest sheets, the FCC build, the WSJT-X listener, LoTW, QRZ Logbook, contests) with its last success and whether it is stale. `summary` is `ok` or `stale: <feeds>` for feeds that alert (Uptime Kuma reads it); `?strict=1` answers 503 instead when one is stale |
 | `GET /api/reminders/settings`, `PUT /api/reminders/nets/:key`, `POST /api/reminders/sats`, `DELETE /api/reminders/sats/:id` | reminder choices: a followed directory net's `leadMin` (or null), a chosen pass (`norad`, `sat`, `aos`, `los`, `leadMin`); your own nets keep theirs in `reminderMin` |
 | `GET`/`POST /api/rigs`, `PUT`/`DELETE /api/rigs/:id` | rig inventory: `name`, `maker`, `model`, `kind` (transceiver, receiver, accessory), `bands`, `modes`, `maxPower`, `control` (rigctld, manual, none), `rigctld` (`host:port` of hamlib's rigctld, see `pi/`), `hamlibModel`, `civ`, `notes`, `channels`, `sort`, `preset: { antennaId, power }`; QSO counts from `MY_RIG` |

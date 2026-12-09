@@ -72,8 +72,10 @@ export default function Tune() {
       r.warnings.forEach((w) => toasts.push(w, 'warn'));
     } catch (e) { toasts.push((e as Error).message, 'bad'); } finally { setBusy(''); }
   };
-  const one = result && result.points.length === 1 ? result.points[0]! : null;
   const rows = Object.values(last.data ?? {}).sort((a, b) => b.at.localeCompare(a.at));
+  // this visit's check, else the most recent one stored
+  const shown = result ?? rows[0] ?? null;
+  const one = shown && shown.points.length === 1 ? shown.points[0]! : null;
   return (
     <>
       {toasts.view}
@@ -82,7 +84,7 @@ export default function Tune() {
         {rig?.freq ? <span className="chip m">{mhz(rig.freq)} MHz · {rig.mode}{band ? ` · ${band.adif.toLowerCase()}` : ''}</span> : null}
         <span className={online ? 'chip ok' : 'chip warn'}>{online ? 'Radio online' : `Radio ${rig?.status ?? 'not reachable'}`}</span>
       </header>
-      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+      <div data-shot="tune" style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <section className="card" style={{ flex: '1 1 420px', padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
           <h2>Carrier</h2>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -101,20 +103,21 @@ export default function Tune() {
         </section>
         <section className="card" style={{ flex: '1 1 420px', padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 160 }}>
           <h2>Result</h2>
-          {!result ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>No check run yet this visit.</div> : one ? (
+          {shown && !result && <div style={{ fontSize: 12, color: 'var(--muted)' }}>Last check, {shown.band.toLowerCase()}, {shown.at.slice(0, 16).replace('T', ' ')} UTC</div>}
+          {!shown ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>No check run yet.</div> : one ? (
             <div style={{ display: 'flex', gap: 24, alignItems: 'baseline', flexWrap: 'wrap' }}>
               <div><div className="lbl">SWR</div><div className="m" style={{ fontSize: 40, fontWeight: 700 }}>{one.swr?.toFixed(2) ?? '–'}</div><span className={swrTone(one.swr)}>{swrWord(one.swr)}</span></div>
               <div><div className="lbl">OUT</div><div className="m" style={{ fontSize: 22, fontWeight: 600 }}>{one.fwd ?? '–'} W</div></div>
               <div><div className="lbl">ALC</div><div className="m" style={{ fontSize: 22, fontWeight: 600 }}>{one.alc !== null ? `${Math.round(one.alc * 100)}%` : '–'}</div></div>
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{mhz(one.freq)} MHz · {result.mode} · {result.watts} W set</div>
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{mhz(one.freq)} MHz · {shown.mode} · {shown.watts} W set</div>
             </div>
           ) : (
             <>
-              <SwrChart r={result} />
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>Lowest SWR {Math.min(...result.points.map((p) => p.swr ?? 99)).toFixed(2)} at {mhz(result.points.reduce((m, p) => ((p.swr ?? 99) < (m.swr ?? 99) ? p : m)).freq)} MHz. Dashed lines: 2 (warn) and 3 (WSJT-X transmit stops).</div>
+              <SwrChart r={shown} />
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>Lowest SWR {Math.min(...shown.points.map((p) => p.swr ?? 99)).toFixed(2)} at {mhz(shown.points.reduce((m, p) => ((p.swr ?? 99) < (m.swr ?? 99) ? p : m)).freq)} MHz. Dashed lines: 2 (warn) and 3 (WSJT-X transmit stops).</div>
             </>
           )}
-          {result?.warnings.map((w) => <div key={w} style={{ fontSize: 12, color: '#9A3D00' }}>{w}</div>)}
+          {shown?.warnings.map((w) => <div key={w} style={{ fontSize: 12, color: '#9A3D00' }}>{w}</div>)}
         </section>
       </div>
       <section className="card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>

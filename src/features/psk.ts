@@ -29,7 +29,9 @@ export function parsePskXml(xml: string): PskReport[] {
   return out;
 }
 
-const state = { okAt: null as string | null, error: null as string | null, nextAt: 0, call: '' };
+/** Poll status; exported so the screenshot script can mark a demo poll as done. */
+export const pskState = { okAt: null as string | null, error: null as string | null, nextAt: 0, call: '' };
+const state = pskState;
 export const pskHealth = () => ({ okAt: state.okAt, error: state.error });
 
 /** One query: reports of `call` over the last `seconds`, stored (duplicates ignored). Returns how many were new. */
