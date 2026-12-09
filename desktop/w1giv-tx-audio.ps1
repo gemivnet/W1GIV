@@ -48,15 +48,28 @@ public static class W1Vol {
 # rigctld health: it has been seen alive but refusing every connection (WSJT-X then shows rig control errors). Every
 # 30 s ask it for the frequency; after two failures in a row stop it (its .cmd loop starts it again) and restart
 # WSJT-X so it reconnects. Each recovery goes to w1giv-rigctld-exits.log.
+# 'ok': rigctld answered with the frequency. 'radio': rigctld took the connection but the radio did not answer (off,
+# rebooting, USB unplugged): restarting rigctld cannot help, so we wait. 'dead': no connection at all (rigctld hung or gone).
 function Test-Rigctld {
+  $c = New-Object Net.Sockets.TcpClient
   try {
-    $c = New-Object Net.Sockets.TcpClient; $t = $c.ConnectAsync('127.0.0.1', $RigPort)
-    if (-not $t.Wait(3000)) { $c.Close(); return $false }
-    $s = $c.GetStream(); $s.ReadTimeout = 3000; $w = New-Object IO.StreamWriter($s); $w.AutoFlush = $true; $w.Write("f`n")
-    $r = New-Object IO.StreamReader($s); $line = $r.ReadLine(); $c.Close()
-    return ($line -match '^\d+$')
-  } catch { return $false }
+    $t = $c.ConnectAsync('127.0.0.1', $RigPort)
+    if (-not $t.Wait(3000) -or -not $c.Connected) { return 'dead' }
+  } catch { $c.Close(); return 'dead' }
+  try {
+    $s = $c.GetStream(); $s.ReadTimeout = 8000; $w = New-Object IO.StreamWriter($s); $w.AutoFlush = $true; $w.Write("f`n")
+    $line = (New-Object IO.StreamReader($s)).ReadLine()
+    if ($line -match '^\d+$') { return 'ok' } else { return 'radio' }
+  } catch { return 'radio' } finally { $c.Close() }
 }
+function Write-RigLog([string]$m) { "$(Get-Date -Format s) $m" | Add-Content (Join-Path $PSScriptRoot 'w1giv-rigctld-exits.log') }
+function Restart-Wsjtx([string]$why) {
+  if (-not $RestartTask -or ([DateTime]::Now - $script:lastWsjtx).TotalSeconds -lt 120) { return }
+  Write-RigLog "restarting WSJT-X: $why"; $script:lastWsjtx = [DateTime]::Now
+  Start-ScheduledTask -TaskName $RestartTask -ErrorAction SilentlyContinue
+}
+$lastWsjtx = [DateTime]::MinValue; $rigBad = 0; $radioDown = $false; $needWsjtx = $false; $rigBackoff = 30
+
 # Call CQ from the site while Enable Tx is off: press WSJT-X's Enable Tx button through UI Automation (WSJT-X's UDP
 # interface has no message for it). Only ever turns it on, and only when the server asks right after a Call CQ.
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -77,30 +90,36 @@ function Enable-WsjtxTx {
     }
   } catch { }
 }
-$rigFails = 0; $rigGone = $false; $nextRig = [DateTime]::Now.AddSeconds(30)
+$nextRig = [DateTime]::Now.AddSeconds(30)
 
 $headers = @{ 'X-W1GIV' = '1' }
 $wait = 5000
 while ($true) {
-  if ($RestartTask -and [DateTime]::Now -ge $nextRig -and -not (Get-Process rigctld-wsjtx -ErrorAction SilentlyContinue)) {
-    # Gone entirely (its window was closed, which ends the restart loop too): start its task, then WSJT-X again
+  # rigctld supervision, every 30 s. Only a missing or unreachable rigctld is restarted (twice in a row); a radio that
+  # stops answering is waited out, and when it answers again WSJT-X is restarted once to clear its rig error dialogs.
+  if ($RestartTask -and [DateTime]::Now -ge $nextRig) {
     $nextRig = [DateTime]::Now.AddSeconds(30)
-    if ($rigGone) {
-      "$(Get-Date -Format s) rigctld not running: started it and restarted WSJT-X" | Add-Content (Join-Path $PSScriptRoot 'w1giv-rigctld-exits.log')
-      Start-ScheduledTask -TaskName $RigTask -ErrorAction SilentlyContinue; Start-Sleep 6
-      Start-ScheduledTask -TaskName $RestartTask -ErrorAction SilentlyContinue
-      $rigGone = $false; $nextRig = [DateTime]::Now.AddSeconds(60)
-    } else { $rigGone = $true }
-  } elseif ([DateTime]::Now -ge $nextRig -and (Get-Process rigctld-wsjtx -ErrorAction SilentlyContinue)) {
-    $rigGone = $false
-    $nextRig = [DateTime]::Now.AddSeconds(30)
-    if (Test-Rigctld) { $rigFails = 0 } else { $rigFails++ }
-    if ($rigFails -ge 2) {
-      "$(Get-Date -Format s) rigctld alive but not answering: restarted it and WSJT-X" | Add-Content (Join-Path $PSScriptRoot 'w1giv-rigctld-exits.log')
-      Get-Process rigctld-wsjtx -ErrorAction SilentlyContinue | Stop-Process -Force
-      Start-Sleep 6
-      if ($RestartTask) { Start-ScheduledTask -TaskName $RestartTask -ErrorAction SilentlyContinue }
-      $rigFails = 0; $nextRig = [DateTime]::Now.AddSeconds(60)
+    $state = if (Get-Process rigctld-wsjtx -ErrorAction SilentlyContinue) { Test-Rigctld } else { 'gone' }
+    if ($state -eq 'ok') {
+      $rigBad = 0; $rigBackoff = 30
+      if ($radioDown) { Write-RigLog 'radio answering again' }
+      if ($radioDown -or $needWsjtx) { Restart-Wsjtx 'rig back' }
+      $radioDown = $false; $needWsjtx = $false
+    } elseif ($state -eq 'radio') {
+      $rigBad = 0
+      if (-not $radioDown) { Write-RigLog 'radio not answering (off or unplugged?): waiting, nothing restarted' }
+      $radioDown = $true
+    } else {
+      $rigBad++
+      if ($rigBad -ge 2) {
+        Write-RigLog "rigctld $state`: restarting it"
+        Get-Process rigctld-wsjtx -ErrorAction SilentlyContinue | Stop-Process -Force
+        Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" | ? CommandLine -like '*rigctld*' | % { Stop-Process -Id $_.ProcessId -Force }
+        Stop-ScheduledTask -TaskName $RigTask -ErrorAction SilentlyContinue; Start-Sleep 1
+        Start-ScheduledTask -TaskName $RigTask -ErrorAction SilentlyContinue
+        # a rigctld that keeps failing waits longer each time (30 s doubling to 10 min) instead of a restart storm
+        $rigBad = 0; $needWsjtx = $true; $nextRig = [DateTime]::Now.AddSeconds($rigBackoff); $rigBackoff = [math]::Min($rigBackoff * 2, 600)
+      }
     }
   }
   try {
