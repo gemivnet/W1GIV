@@ -22,7 +22,7 @@ const dec = (message: string, df = 1000, snr = -10): WDecode => ({ isNew: true, 
 test('wsjtx: codec round trip and message parsing', () => {
   const s = parse(encode.status('WSJT-X', status));
   assert.equal(s?.type, 'status');
-  assert.deepEqual(s?.type === 'status' && s.status, status);
+  assert.deepEqual(s?.type === 'status' && s.status, { ...status, specialOp: 0, freqTolerance: null });
   const d = parse(encode.decode('WSJT-X', dec('CQ DX K1ABC FN42')));
   assert.deepEqual(d?.type === 'decode' && d.decode, dec('CQ DX K1ABC FN42'));
   const h = parse(encode.heartbeat('JTDX', '2.2.159'));

@@ -5,11 +5,18 @@ export interface WStatus {
   dialHz: number; mode: string; dxCall: string; report: string; txMode: string; txEnabled: boolean; transmitting: boolean;
   decoding: boolean; rxDf: number; txDf: number; deCall: string; deGrid: string; dxGrid: string; txWatchdog: boolean;
   subMode: string; fastMode: boolean; trPeriod: number | null; config: string; txMessage: string;
+  specialOp?: number; freqTolerance?: number | null;
 }
+export interface WConfigure { mode?: string; freqTolerance?: number; submode?: string; fastMode?: boolean; trPeriod?: number; rxDf?: number; dxCall?: string; dxGrid?: string; generate?: boolean }
+export const SPECIAL_OP = ['None', 'NA VHF contest', 'EU VHF contest', 'Field Day', 'RTTY Roundup', 'WW Digi', 'Fox', 'Hound', 'ARRL Digi'];
+export const SUBMODES: Record<string, string[]> = { Q65: ['A', 'B', 'C', 'D', 'E'], JT65: ['A', 'B', 'C'], JT9: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'] };
+export const TR_PERIODS: Record<string, number[]> = { Q65: [15, 30, 60, 120, 300], FST4: [15, 30, 60, 120, 300, 900, 1800], MSK144: [5, 10, 15, 30] };
+export const TOLERANCES = [10, 20, 50, 100, 200, 500, 1000];
 export type Needed = 'entity' | 'grid' | 'call' | 'band' | 'mode' | null;
 export interface WDecode {
   seq: number; utc: string; at: string; snr: number; dt: number; df: number; mode: string; message: string; lowConfidence: boolean;
   cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: Needed;
+  wspr?: { freqHz: number; drift: number; dbm: number };
 }
 export interface WLogged { at: string; call: string; band: string; mode: string; id: number | null; error?: string; pending?: number }
 /** A QSO WSJT-X logged that no live profile took: kept on the server until a retry logs it or it is removed. */
@@ -47,7 +54,11 @@ export const wsjtxApi = {
   dropPending: async (id: number) => { const res = await fetch(`/api/wsjtx/pending/${id}`, { method: 'DELETE' }); if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`); },
   reply: (id: string, seq: number) => send('/api/wsjtx/reply', { id, seq }),
   halt: (id: string, autoOnly = false) => send('/api/wsjtx/halt', { id, autoOnly }),
-  configure: (id: string, mode: string) => send('/api/wsjtx/configure', { id, mode }),
+  configure: (id: string, c: string | WConfigure) => send('/api/wsjtx/configure', { id, ...(typeof c === 'string' ? { mode: c } : c) }),
+  clear: (id: string, window: 0 | 1 | 2) => send('/api/wsjtx/clear', { id, window }),
+  replay: (id: string) => send('/api/wsjtx/replay', { id }),
+  location: (id: string, grid: string) => send('/api/wsjtx/location', { id, grid }),
+  configuration: (id: string, name: string) => send('/api/wsjtx/configuration', { id, name }),
   freeText: (id: string, text: string, sendNow: boolean) => send('/api/wsjtx/freetext', { id, text, send: sendNow }),
 };
 

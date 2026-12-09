@@ -18,7 +18,59 @@ import { neededFor } from './spots.js';
 import { Reply as HttpReply, type Ctx, type Feature } from './types.js';
 
 export const MAGIC = 0xadbccbda;
+
+export interface WConfigure { mode?: string; freqTolerance?: number; submode?: string; fastMode?: boolean; trPeriod?: number; rxDf?: number; dxCall?: string; dxGrid?: string; generate?: boolean }
 export const T = { Heartbeat: 0, Status: 1, Decode: 2, Clear: 3, Reply: 4, QSOLogged: 5, Close: 6, Replay: 7, HaltTx: 8, FreeText: 9, WSPRDecode: 10, Location: 11, LoggedADIF: 12, Configure: 15 } as const;
+
+/** Submodes WSJT-X knows per mode (Q65 and JT65 tone spacing, JT9 fast submodes). */
+export const SUBMODES: Record<string, string[]> = { Q65: ['A', 'B', 'C', 'D', 'E'], JT65: ['A', 'B', 'C'], JT9: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'], JT4: ['A', 'B', 'C', 'D', 'E', 'F', 'G'] };
+/** T/R periods (s) a mode can be switched to; the others have a fixed period. */
+export const TR_PERIODS: Record<string, number[]> = { Q65: [15, 30, 60, 120, 300], FST4: [15, 30, 60, 120, 300, 900, 1800], FST4W: [120, 300, 900, 1800], MSK144: [5, 10, 15, 30] };
+
+/** A checked Configure request from the page; anything left out stays as WSJT-X has it. */
+export function configureFrom(b: Record<string, unknown>, st: WStatus | null): WConfigure {
+  const out: WConfigure = { fastMode: st?.fastMode ?? false };
+  const mode = b.mode === undefined ? undefined : String(b.mode).toUpperCase();
+  if (mode !== undefined) {
+    if (!(WSJTX_MODES as readonly string[]).includes(mode)) throw new Bad(`mode must be one of ${WSJTX_MODES.join(', ')}`);
+    out.mode = mode;
+  }
+  const m = out.mode ?? st?.mode ?? '';
+  if (b.submode !== undefined) {
+    const sm = String(b.submode).toUpperCase();
+    if (!(SUBMODES[m] ?? []).includes(sm)) throw new Bad(`${m} has no submode ${sm}`);
+    out.submode = sm;
+  }
+  if (b.trPeriod !== undefined) {
+    const p = Number(b.trPeriod);
+    if (!(TR_PERIODS[m] ?? []).includes(p)) throw new Bad(`${m} T/R period must be one of ${(TR_PERIODS[m] ?? []).join(', ') || 'none (fixed)'}`);
+    out.trPeriod = p;
+  }
+  if (b.rxDf !== undefined) {
+    const df = Number(b.rxDf);
+    if (!Number.isInteger(df) || df < 100 || df > 5000) throw new Bad('Rx offset must be 100 to 5000 Hz');
+    out.rxDf = df;
+  }
+  if (b.freqTolerance !== undefined) {
+    const t = Number(b.freqTolerance);
+    if (![1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].includes(t)) throw new Bad('frequency tolerance must be 1, 2, 5, 10, 20, 50, 100, 200, 500 or 1000 Hz');
+    out.freqTolerance = t;
+  }
+  if (b.fastMode !== undefined) out.fastMode = b.fastMode === true;
+  if (b.dxCall !== undefined) {
+    const dc = String(b.dxCall).trim().toUpperCase();
+    if (dc && !/^[A-Z0-9/]{3,13}$/.test(dc)) throw new Bad('not a callsign');
+    out.dxCall = dc;
+  }
+  if (b.dxGrid !== undefined) {
+    const g = String(b.dxGrid).trim();
+    if (g && !/^[A-R]{2}\d{2}([A-X]{2})?$/i.test(g)) throw new Bad('grid must be 4 or 6 characters');
+    out.dxGrid = g ? g.slice(0, 4).toUpperCase() + g.slice(4).toLowerCase() : '';
+  }
+  if (b.generate !== undefined) out.generate = b.generate === true;
+  if (Object.keys(out).length === 1 && b.fastMode === undefined) throw new Bad('send something to change: mode, submode, trPeriod, rxDf, freqTolerance, fastMode, dxCall, dxGrid, generate');
+  return out;
+}
 
 /** Modes WSJT-X switches to on a Configure message (its own names). */
 export const WSJTX_MODES = ['FT8', 'FT4', 'WSPR', 'JT65', 'JT9', 'Q65', 'FST4', 'MSK144'] as const;
@@ -71,6 +123,10 @@ export interface WStatus {
   dialHz: number; mode: string; dxCall: string; report: string; txMode: string; txEnabled: boolean; transmitting: boolean;
   decoding: boolean; rxDf: number; txDf: number; deCall: string; deGrid: string; dxGrid: string; txWatchdog: boolean;
   subMode: string; fastMode: boolean; trPeriod: number | null; config: string; txMessage: string;
+  /** Special operation (0 none, 1 NA VHF contest, 2 EU VHF, 3 Field Day, 4 RTTY Roundup, 5 WW Digi, 6 Fox, 7 Hound, 8 ARRL Digi) */
+  specialOp?: number;
+  /** Decoder frequency tolerance in Hz (Q65, JT65 and friends), null when not set */
+  freqTolerance?: number | null;
 }
 export interface WDecode { isNew: boolean; timeMs: number; snr: number; dt: number; df: number; mode: string; message: string; lowConfidence: boolean; offAir: boolean }
 
@@ -81,6 +137,7 @@ export type Parsed =
   | { type: 'clear'; id: string }
   | { type: 'close'; id: string }
   | { type: 'adif'; id: string; adif: string }
+  | { type: 'wspr'; id: string; wspr: { isNew: boolean; timeMs: number; snr: number; dt: number; freqHz: number; drift: number; call: string; grid: string; power: number; offAir: boolean } }
   | { type: 'other'; id: string; kind: number };
 
 export function parse(buf: Buffer): Parsed | null {
@@ -99,8 +156,8 @@ export function parse(buf: Buffer): Parsed | null {
           txWatchdog: r.has(1) ? r.bool() : false, subMode: r.has(4) ? r.str() : '', fastMode: r.has(1) ? r.bool() : false,
           trPeriod: null, config: '', txMessage: '',
         };
-        if (r.has(1)) r.u8(); // special operation mode
-        if (r.has(4)) r.u32(); // frequency tolerance
+        if (r.has(1)) s.specialOp = r.u8();
+        if (r.has(4)) { const t = r.u32(); s.freqTolerance = t === 0xffffffff ? null : t; }
         if (r.has(4)) { const p = r.u32(); s.trPeriod = p === 0xffffffff ? null : p; }
         if (r.has(4)) s.config = r.str();
         if (r.has(4)) s.txMessage = r.str();
@@ -111,6 +168,7 @@ export function parse(buf: Buffer): Parsed | null {
       case T.Clear: return { type: 'clear', id };
       case T.Close: return { type: 'close', id };
       case T.LoggedADIF: return { type: 'adif', id, adif: r.str() };
+      case T.WSPRDecode: return { type: 'wspr', id, wspr: { isNew: r.bool(), timeMs: r.time(), snr: r.i32(), dt: r.f64(), freqHz: r.u64(), drift: r.i32(), call: r.str(), grid: r.str(), power: r.i32(), offAir: r.has(1) ? r.bool() : false } };
       default: return { type: 'other', id, kind };
     }
   } catch {
@@ -127,9 +185,23 @@ export const encode = {
   haltTx: (id: string, autoOnly: boolean) => header(T.HaltTx, id).bool(autoOnly).done(),
   freeText: (id: string, text: string, send: boolean) => header(T.FreeText, id).str(text).bool(send).done(),
   replay: (id: string) => header(T.Replay, id).done(),
-  /** Switch WSJT-X's mode, as its Mode menu would: every other field "unchanged" (empty, max quint32, false). */
-  configure: (id: string, mode: string) => header(T.Configure, id).str(mode).u32(0xffffffff).str('').bool(false)
-    .u32(0xffffffff).u32(0xffffffff).str('').str('').bool(false).done(),
+  /**
+   * Configure: change any of WSJT-X's mode, frequency tolerance, submode, fast mode, T/R period, RX offset, DX call and
+   * grid, and regenerate the standard messages. Empty strings and max quint32 mean "unchanged"; fast mode is a plain
+   * bool, so the caller passes the current value when it means no change.
+   */
+  configure: (id: string, mode: string | WConfigure) => {
+    const c: WConfigure = typeof mode === 'string' ? { mode } : mode;
+    const U = 0xffffffff;
+    return header(T.Configure, id).str(c.mode ?? '').u32(c.freqTolerance ?? U).str(c.submode ?? '').bool(c.fastMode ?? false)
+      .u32(c.trPeriod ?? U).u32(c.rxDf ?? U).str(c.dxCall ?? '').str(c.dxGrid ?? '').bool(c.generate ?? false).done();
+  },
+  /** Clear band activity (0), Rx frequency (1) or both (2) in WSJT-X. */
+  clear: (id: string, window: 0 | 1 | 2) => header(T.Clear, id).u8(window).done(),
+  /** Set WSJT-X's grid (for this session), as portable operation would. */
+  location: (id: string, grid: string) => header(T.Location, id).str(grid).done(),
+  /** Switch to another named WSJT-X configuration (File > Configurations). */
+  switchConfig: (id: string, name: string) => header(14, id).str(name).done(),
   // for tests and the simulator
   heartbeat: (id: string, version = '2.7.0') => header(T.Heartbeat, id).u32(3).str(version).str('').done(),
   decode: (id: string, d: WDecode) => header(T.Decode, id).bool(d.isNew).u32(d.timeMs).i32(d.snr).f64(d.dt).u32(d.df).str(d.mode).str(d.message).bool(d.lowConfidence).bool(d.offAir).done(),
@@ -137,7 +209,7 @@ export const encode = {
     const w = header(T.Status, id);
     w.u32(Math.floor(s.dialHz / 2 ** 32)).u32(s.dialHz % 2 ** 32).str(s.mode).str(s.dxCall).str(s.report).str(s.txMode).bool(s.txEnabled).bool(s.transmitting)
       .bool(s.decoding).u32(s.rxDf).u32(s.txDf).str(s.deCall).str(s.deGrid).str(s.dxGrid).bool(s.txWatchdog).str(s.subMode).bool(s.fastMode)
-      .u8(0).u32(0).u32(s.trPeriod ?? 0xffffffff).str(s.config).str(s.txMessage);
+      .u8(s.specialOp ?? 0).u32(s.freqTolerance ?? 0xffffffff).u32(s.trPeriod ?? 0xffffffff).str(s.config).str(s.txMessage);
     return w.done();
   },
   adif: (id: string, adif: string) => header(T.LoggedADIF, id).str(adif).done(),
@@ -146,7 +218,7 @@ export const encode = {
 // ── State ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A decode with what the page needs: who is calling, their grid, and whether the log still needs them. */
-export interface DecodeOut extends WDecode { seq: number; utc: string; at: string; cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: string | null }
+export interface DecodeOut extends WDecode { seq: number; utc: string; at: string; cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: string | null; wspr?: { freqHz: number; drift: number; dbm: number } }
 export interface Instance {
   id: string; address: string; port: number; version: string; lastSeen: string; status: WStatus | null;
   decodes: DecodeOut[]; logged: { at: string; call: string; band: string; mode: string; id: number | null; error?: string; pending?: number }[];
@@ -237,6 +309,9 @@ export class Hub {
       }
       inst = { id: m.id, address: from.address, port: from.port, version: '', lastSeen: now, status: null, decodes: [], logged: [] };
       this.instances.set(m.id, inst);
+      // A new instance (or this server just restarted): ask WSJT-X to send its band activity again, so the page is
+      // not empty until the next period
+      if (m.type !== 'close') { const i = inst; setTimeout(() => { this.send(i, encode.replay(i.id)).catch(() => {}); }, 500); }
     }
     inst.address = from.address; inst.port = from.port; inst.lastSeen = now;
     switch (m.type) {
@@ -258,6 +333,19 @@ export class Hub {
         break;
       }
       case 'adif': this.logAdif(inst, m.adif); break;
+      case 'wspr': {
+        // a WSPR spot as a decode line: "K1ABC FN42 37" (dBm), offset from the dial in Hz, drift kept
+        const w = m.wspr;
+        const hh = Math.floor(w.timeMs / 3600_000), mm = Math.floor(w.timeMs / 60_000) % 60;
+        const utc = `${String(hh).padStart(2, '0')}${String(mm).padStart(2, '0')}00`;
+        const dialHz = inst.status?.dialHz ?? 0;
+        const message = `${w.call} ${w.grid} ${w.power}`.trim();
+        inst.decodes.push({ isNew: w.isNew, timeMs: w.timeMs, snr: w.snr, dt: w.dt, df: dialHz ? w.freqHz - dialHz : w.freqHz, mode: 'WSPR', message,
+          lowConfidence: false, offAir: w.offAir, seq: ++this.seq, utc, at: now, cq: false, call: w.call || null, grid: w.grid || null, toMe: false, needed: null,
+          wspr: { freqHz: w.freqHz, drift: w.drift, dbm: w.power } });
+        if (inst.decodes.length > MAX_DECODES) inst.decodes.splice(0, inst.decodes.length - MAX_DECODES);
+        break;
+      }
     }
   }
 
@@ -421,9 +509,46 @@ export const wsjtx: Feature = {
       method: 'POST', path: '/api/wsjtx/configure', handle: wrap(async (c) => {
         const b = await obj(c);
         const inst = target(c, b);
-        const mode = String(b.mode ?? '').toUpperCase();
-        if (!(WSJTX_MODES as readonly string[]).includes(mode)) throw new Bad(`mode must be one of ${WSJTX_MODES.join(', ')}`);
-        await hubFor(c.log, c.cfg).send(inst, encode.configure(inst.id, mode));
+        const cf = configureFrom(b, inst.status);
+        await hubFor(c.log, c.cfg).send(inst, encode.configure(inst.id, cf));
+        return { ok: true, sent: cf };
+      }),
+    },
+    {
+      method: 'POST', path: '/api/wsjtx/clear', handle: wrap(async (c) => {
+        const b = await obj(c);
+        const inst = target(c, b);
+        const w = Number(b.window ?? 0);
+        if (![0, 1, 2].includes(w)) throw new Bad('window: 0 band activity, 1 Rx frequency, 2 both');
+        await hubFor(c.log, c.cfg).send(inst, encode.clear(inst.id, w as 0 | 1 | 2));
+        if (w !== 1) inst.decodes = [];
+        return { ok: true };
+      }),
+    },
+    {
+      method: 'POST', path: '/api/wsjtx/replay', handle: wrap(async (c) => {
+        const inst = target(c, await obj(c));
+        await hubFor(c.log, c.cfg).send(inst, encode.replay(inst.id));
+        return { ok: true };
+      }),
+    },
+    {
+      method: 'POST', path: '/api/wsjtx/location', handle: wrap(async (c) => {
+        const b = await obj(c);
+        const inst = target(c, b);
+        const grid = String(b.grid ?? '').trim();
+        if (!/^[A-R]{2}\d{2}([A-X]{2})?$/i.test(grid)) throw new Bad('grid must be 4 or 6 characters, like FN42 or FN42ab');
+        await hubFor(c.log, c.cfg).send(inst, encode.location(inst.id, grid.slice(0, 4).toUpperCase() + grid.slice(4).toLowerCase()));
+        return { ok: true };
+      }),
+    },
+    {
+      method: 'POST', path: '/api/wsjtx/configuration', handle: wrap(async (c) => {
+        const b = await obj(c);
+        const inst = target(c, b);
+        const name = String(b.name ?? '').trim();
+        if (!name || name.length > 60) throw new Bad('name the WSJT-X configuration to switch to');
+        await hubFor(c.log, c.cfg).send(inst, encode.switchConfig(inst.id, name));
         return { ok: true };
       }),
     },

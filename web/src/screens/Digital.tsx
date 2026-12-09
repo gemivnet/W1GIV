@@ -8,6 +8,7 @@ import { CallLink } from '../components/CallLink';
 import { Seg } from '../components/ui';
 import { rst } from '../format';
 import { rigsApi, useRigState } from '../api/rigs';
+import { ModeCard, WsjtxSettings, WsjtxStatus } from '../components/WsjtxPanel';
 import { bandOf, dial, DIAL, NEEDED_LABEL, WSJTX_MODES, wsjtxApi, type WDecode, type WInstance, type WPending, type WsjtxReply } from '../api/wsjtx';
 
 /** "050915" -> "05:09:15" */
@@ -191,7 +192,8 @@ export default function Digital() {
 
       {inst && (
         <>
-          <Passband decodes={recent} rxDf={st?.rxDf} txDf={st?.txDf} onPick={answer} />
+          <Passband decodes={recent} rxDf={st?.rxDf} txDf={st?.txDf} onPick={answer}
+            onSetRx={inst?.online ? (hz) => void act(wsjtxApi.configure(inst.id, { rxDf: hz }), `Rx offset ${hz} Hz.`) : undefined} />
 
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
             <section className="card" aria-label="Band activity" style={{ flex: '1 1 560px', minWidth: 0, overflow: 'hidden' }}>
@@ -257,6 +259,7 @@ export default function Digital() {
                   </div>
                 )}
                 <Controls inst={inst} rig={rig} watts={watts} setWatts={setWatts} act={act} />
+                <WsjtxSettings inst={inst} act={act} />
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button className="btn" disabled={!inst.online} onClick={() => void act(wsjtxApi.halt(inst.id, true), 'Auto TX turned off in WSJT-X.')}>Stop auto TX</button>
                   <button className="btn br" disabled={!inst.online} onClick={() => void act(wsjtxApi.halt(inst.id), 'Halt TX sent to WSJT-X.')}>Halt TX now</button>
@@ -267,6 +270,11 @@ export default function Digital() {
                 </form>
               </section>
 
+              {st && <ModeCard mode={st.mode} />}
+              <section className="card" aria-label="WSJT-X status" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <h2>WSJT-X status</h2>
+                <WsjtxStatus inst={inst} />
+              </section>
               <section className="card" aria-label="Logged from WSJT-X" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <h2>Logged from WSJT-X</h2>
                 {inst.logged.length === 0 ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>QSOs you log in WSJT-X land in the logbook here, with the active rig.</div>
@@ -307,7 +315,7 @@ export default function Digital() {
 }
 
 /** Where the decodes sit in the audio passband, the last four periods top to bottom, with RX and TX markers. */
-function Passband({ decodes, rxDf, txDf, onPick }: { decodes: WDecode[]; rxDf?: number; txDf?: number; onPick: (d: WDecode) => void }) {
+function Passband({ decodes, rxDf, txDf, onPick, onSetRx }: { decodes: WDecode[]; rxDf?: number; txDf?: number; onPick: (d: WDecode) => void; onSetRx?: (hz: number) => void }) {
   const periods = [...new Set(decodes.map((d) => d.utc))].reverse();
   const x = (hz: number) => `${Math.max(0, Math.min(98.5, (hz / 3000) * 100))}%`;
   return (
@@ -316,7 +324,9 @@ function Passband({ decodes, rxDf, txDf, onPick }: { decodes: WDecode[]; rxDf?: 
         <span className="lbl">PASSBAND · LAST {periods.length || 4} PERIODS, NEWEST ON TOP</span><div style={{ flex: 1 }} />
         {rxDf !== undefined && <span style={{ fontSize: 12, color: 'var(--muted)' }}>RX <span className="m" style={{ color: '#1E6B34', fontWeight: 600 }}>{rxDf.toLocaleString('en-US')} Hz</span> · TX <span className="m" style={{ color: '#B0001A', fontWeight: 600 }}>{(txDf ?? 0).toLocaleString('en-US')} Hz</span></span>}
       </div>
-      <div style={{ position: 'relative', height: 132, borderRadius: 8, overflow: 'hidden', background: '#F4F7FB', border: '1px solid #E5EAF2' }}>
+      <div title={onSetRx ? 'Click an empty spot to move the Rx offset there' : undefined}
+        onClick={(e) => { if (!onSetRx || e.target !== e.currentTarget) return; const r = e.currentTarget.getBoundingClientRect(); onSetRx(Math.max(100, Math.min(3000, Math.round(((e.clientX - r.left) / r.width) * 3000 / 10) * 10))); }}
+        style={{ position: 'relative', height: 132, borderRadius: 8, overflow: 'hidden', background: '#F4F7FB', border: '1px solid #E5EAF2', cursor: onSetRx ? 'crosshair' : undefined }}>
         {[33, 66, 99].map((y) => <div key={y} style={{ position: 'absolute', left: 0, right: 0, top: y, height: 1, background: '#E5EAF2' }} />)}
         {decodes.map((d) => {
           const row = periods.indexOf(d.utc);
