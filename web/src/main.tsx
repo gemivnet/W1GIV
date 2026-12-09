@@ -34,6 +34,7 @@ import Stations from './screens/Stations';
 import Spots from './screens/Spots';
 import Satellites from './screens/Satellites';
 import { UtcClock } from './components/UtcClock';
+import { TxMeter } from './components/TxMeter';
 import Nets from './screens/Nets';
 
 const ROUTES: Record<string, ComponentType> = {
@@ -64,7 +65,7 @@ function Shell() {
         <button className="btn" aria-label={open ? 'Close menu' : 'Open menu'} aria-expanded={open} onClick={() => setOpen(!open)} style={{ padding: '0 8px' }}><Icon name="menu" /></button>
         <span style={{ fontWeight: 700 }}>W1GIV</span>
         <span className="dim" style={{ fontSize: 13 }}>{current?.label}</span>
-        <div style={{ marginLeft: 'auto' }}><UtcClock size={18} label={false} /></div>
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}><TxMeter compact /><UtcClock size={18} label={false} /></div>
       </div>
       <Sidebar status={status} open={open} onNavigate={() => setOpen(false)} />
       <main className="page"><Page /></main>

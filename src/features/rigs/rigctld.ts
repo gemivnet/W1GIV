@@ -156,6 +156,9 @@ export interface RigState {
   powerLevel?: number;
   power?: number;
   swr?: number;
+  /** While transmitting: forward power in watts from the rig's meter, and ALC (0..1). */
+  fwd?: number;
+  alc?: number;
   ptt?: boolean;
   error?: string;
   /** ISO time of the last successful read (online) or of the check (offline). */
@@ -200,6 +203,11 @@ export async function readState(c: RigctldClient, skip: Set<string>, maxPower: n
     if (Number.isFinite(v)) { out.powerLevel = v; if (maxPower) out.power = Math.round(v * maxPower); }
   });
   await opt('swr', 'l SWR', (r) => { const v = Number(r.lines[0]); if (Number.isFinite(v) && v >= 1) out.swr = v; });
+  // forward power and ALC only mean something while transmitting
+  if (out.ptt) {
+    await opt('fwd', 'l RFPOWER_METER_WATTS', (r) => { const v = Number(r.lines[0]); if (Number.isFinite(v)) out.fwd = Math.round(v * 10) / 10; });
+    await opt('alc', 'l ALC', (r) => { const v = Number(r.lines[0]); if (Number.isFinite(v)) out.alc = Math.round(v * 100) / 100; });
+  }
   return out;
 }
 

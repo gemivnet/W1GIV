@@ -15,7 +15,7 @@ export const TOLERANCES = [10, 20, 50, 100, 200, 500, 1000];
 export type Needed = 'entity' | 'grid' | 'call' | 'band' | 'mode' | null;
 export interface WDecode {
   seq: number; utc: string; at: string; snr: number; dt: number; df: number; mode: string; message: string; lowConfidence: boolean;
-  cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: Needed;
+  cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: Needed; dx?: boolean;
   wspr?: { freqHz: number; drift: number; dbm: number };
 }
 export interface WLogged { at: string; call: string; band: string; mode: string; id: number | null; error?: string; pending?: number }
@@ -24,9 +24,10 @@ export interface WPending { id: number; at: string; instance: string; call: stri
 export interface WInstance {
   id: string; address: string; version: string; lastSeen: string; online: boolean; status: WStatus | null; band: string | null;
   decodes: WDecode[]; lastSeq: number; logged: WLogged[];
-  tries: { call: string; n: number; stopped: boolean } | null; notice: { at: string; text: string } | null;
+  tries: { call: string; n: number; stopped: boolean } | null; notice: { at: string; text: string; level?: 'warn' | 'bad' } | null;
+  meter: { at: string; swr: number | null; peakSwr: number | null; fwd: number | null; alc: number | null; band: string } | null;
 }
-export interface WsjtxReply { listening: { port: number; error: string | null; advertise: string | null }; instances: WInstance[]; triesLimit: number }
+export interface WsjtxReply { listening: { port: number; error: string | null; advertise: string | null }; instances: WInstance[]; triesLimit: number; swr: { warn: number; stop: number } }
 
 async function send(path: string, body: unknown): Promise<void> {
   const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -58,6 +59,7 @@ export const wsjtxApi = {
   configure: (id: string, c: string | WConfigure) => send('/api/wsjtx/configure', { id, ...(typeof c === 'string' ? { mode: c } : c) }),
   clear: (id: string, window: 0 | 1 | 2) => send('/api/wsjtx/clear', { id, window }),
   setTries: (tries: number) => send('/api/wsjtx/tries', { tries }),
+  setSwr: (warn: number, stop: number) => send('/api/wsjtx/swr', { warn, stop }),
   replay: (id: string) => send('/api/wsjtx/replay', { id }),
   location: (id: string, grid: string) => send('/api/wsjtx/location', { id, grid }),
   configuration: (id: string, name: string) => send('/api/wsjtx/configuration', { id, name }),

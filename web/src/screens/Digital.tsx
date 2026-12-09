@@ -9,21 +9,22 @@ import { Seg } from '../components/ui';
 import { rst } from '../format';
 import { rigsApi, useRigState } from '../api/rigs';
 import { ModeCard, WsjtxSettings, WsjtxStatus } from '../components/WsjtxPanel';
+import { HeardCard } from '../components/HeardCard';
 import { bandOf, dial, DIAL, NEEDED_LABEL, WSJTX_MODES, wsjtxApi, type WDecode, type WInstance, type WPending, type WsjtxReply } from '../api/wsjtx';
 
 /** "050915" -> "05:09:15" */
 const fmtUtc = (u: string) => (/^\d{6}$/.test(u) ? `${u.slice(0, 2)}:${u.slice(2, 4)}:${u.slice(4)}` : u);
 /**
- * Row colors, softened: a call to you green, a needed DXCC or grid blue, a CQ amber (the owner's choice: green means someone wants you); otherwise the
+ * Row colors, softened (the owner's choices): a call to you strong green, a DX CQ (outside your DXCC entity) mid green, any other CQ light green, a needed DXCC or grid blue, worked on this band gray; otherwise the
  * periods alternate white and grey so each period reads as one block (older ones are also dimmed).
  */
 /** Worked this call on this band already (in any mode): the log needs nothing from them here. */
 const workedHere = (d: WDecode) => !!d.call && (d.needed === null || d.needed === 'mode');
 function rowColor(d: WDecode, hi: boolean, period: number): string | undefined {
-  if (d.toMe) return '#DDF3E2';
+  if (d.toMe) return '#A8DDB6';
   if (workedHere(d)) return '#E6E7EA';
   if (hi) return '#E4EEFD';
-  if (d.cq) return '#FFF3D6';
+  if (d.cq) return d.dx ? '#C9E9D2' : '#E8F5EB';
   return period % 2 ? '#F7F7F8' : undefined;
 }
 /** Seconds per T/R period: WSJT-X's own figure when it sends one, else the mode's. */
@@ -54,7 +55,7 @@ function PeriodClock({ mode, trPeriod, transmitting }: { mode: string; trPeriod:
 const big = (d: WDecode) => d.needed === 'entity' || d.needed === 'grid';
 /** You, then a new DXCC or grid; a new band, call or mode only on a CQ (on every reply it would be noise). */
 const tagOf = (d: WDecode): [string, string] | null =>
-  d.toMe ? ['You', 'chip warn'] : big(d) ? [NEEDED_LABEL[d.needed!], 'chip info'] : d.needed && d.cq ? [NEEDED_LABEL[d.needed], 'chip'] : null;
+  d.toMe ? ['You', 'chip ok'] : big(d) ? [NEEDED_LABEL[d.needed!], 'chip info'] : d.needed && d.cq ? [NEEDED_LABEL[d.needed], 'chip'] : null;
 /** A decode's text with the sending call as a QRZ link (also inside <> for a hashed call); the rest stays text. */
 function Message({ d, muted }: { d: WDecode; muted?: boolean }) {
   if (!d.call) return <>{d.message}</>;
@@ -77,10 +78,8 @@ const canAnswer = (d: WDecode) => !!d.call && (d.cq || d.toMe);
  * standard dial frequency in data mode, and WSJT-X follows the rig), power in watts, and a CQ (free text, sent at the
  * next period). Nothing here needs a click in WSJT-X.
  */
-function Controls({ inst, rig, watts, setWatts, act }: {
-  inst: WInstance; rig: ReturnType<typeof useRigState>; watts: string; setWatts: (v: string) => void;
-  act: (p: Promise<void>, ok: string) => Promise<void>;
-}) {
+/** Mode and band, in the page header: the two things changed most. */
+function ModeBand({ inst, rig, act }: { inst: WInstance; rig: ReturnType<typeof useRigState>; act: (p: Promise<void>, ok: string) => Promise<void> }) {
   const st = inst.status;
   const mode = st?.mode && WSJTX_MODES.includes(st.mode) ? st.mode : (st?.mode ?? 'FT8');
   // Hold the picked band until WSJT-X reports the new dial (it polls the rig about once a second)
@@ -89,29 +88,37 @@ function Controls({ inst, rig, watts, setWatts, act }: {
   const band = want && want.band !== reported && Date.now() - want.at < 8000 ? want.band : reported;
   const bands = Object.keys(DIAL[mode] ?? DIAL.FT8!);
   const rigOk = rig?.status === 'online';
-  const myCall = st?.deCall ?? '';
-  const cq = myCall ? `CQ ${myCall} ${(st?.deGrid ?? '').slice(0, 4)}`.trim() : '';
   const tune = (b: string) => {
     const hz = (DIAL[mode] ?? DIAL.FT8!)[b];
     if (!hz) return;
     setWant({ band: b, at: Date.now() });
     void act(rigsApi.set('active', { freq: hz, mode: 'PKTUSB' }).then(() => undefined, (e: Error) => { setWant(null); throw e; }), `Radio tuned to ${dial(hz)} (${b} ${mode}).`);
   };
-  const row: React.CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' };
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div style={row}>
-        <span className="lbl" style={{ width: 52 }}>MODE</span>
-        <select className="inp" aria-label="WSJT-X mode" value={mode} disabled={!inst.online} style={{ flex: '1 1 100px' }}
+    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+        <select className="inp" aria-label="WSJT-X mode" value={mode} disabled={!inst.online} style={{ fontWeight: 600 }}
           onChange={(e) => void act(wsjtxApi.configure(inst.id, e.target.value), `WSJT-X switched to ${e.target.value}.`)}>
           {[...new Set([mode, ...WSJTX_MODES])].map((m) => <option key={m}>{m}</option>)}
         </select>
-        <span className="lbl" style={{ width: 44 }}>BAND</span>
-        <select className="inp" aria-label="Band" value={band ?? ''} disabled={!rigOk} style={{ flex: '1 1 90px' }} onChange={(e) => tune(e.target.value)}>
+        <select className="inp" aria-label="Band" value={band ?? ''} disabled={!rigOk} style={{ fontWeight: 600 }} onChange={(e) => tune(e.target.value)}>
           {!band && <option value="">{st ? dial(st.dialHz) : 'Band'}</option>}
           {bands.map((b) => <option key={b} value={b}>{b}</option>)}
         </select>
-      </div>
+    </div>
+  );
+}
+
+function Controls({ inst, rig, watts, setWatts, act }: {
+  inst: WInstance; rig: ReturnType<typeof useRigState>; watts: string; setWatts: (v: string) => void;
+  act: (p: Promise<void>, ok: string) => Promise<void>;
+}) {
+  const st = inst.status;
+  const rigOk = rig?.status === 'online';
+  const myCall = st?.deCall ?? '';
+  const cq = myCall ? `CQ ${myCall} ${(st?.deGrid ?? '').slice(0, 4)}`.trim() : '';
+  const row: React.CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' };
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <form style={row} onSubmit={(e) => { e.preventDefault(); const w = Number(watts); void act(rigsApi.set('active', { power: w }).then(() => setWatts('')), `Power set to ${w} W.`); }}>
         <span className="lbl" style={{ width: 52 }}>POWER</span>
         <span className="m" style={{ fontSize: 14, fontWeight: 600, minWidth: 48 }}>{rig?.power !== undefined ? `${rig.power} W` : '–'}</span>
@@ -138,6 +145,9 @@ export default function Digital() {
   const [note, setNote] = useState('');
   const [free, setFree] = useState('');
   const [watts, setWatts] = useState('');
+  // Simple: click a CQ and let it run. Advanced: every WSJT-X control. Remembered in this browser.
+  const [advanced, setAdvanced] = useState(() => localStorage.getItem('digital.advanced') === '1');
+  const toggleAdvanced = (v: boolean) => { setAdvanced(v); localStorage.setItem('digital.advanced', v ? '1' : '0'); };
   const rig = useRigState('active');
   const ft8 = useLoad(() => api.qsos({ mode: 'FT8', limit: 4 }));
   const [pending, setPending] = useState<WPending[]>([]);
@@ -148,7 +158,7 @@ export default function Digital() {
     let live = true;
     const load = () => wsjtxApi.get().then((d) => { if (live) { setData(d); setErr(''); } }, (e: Error) => { if (live) setErr(e.message); });
     void load();
-    const t = setInterval(load, 1500);
+    const t = setInterval(load, 500); // fast: an answer has about 2 s between the end of decoding and our next period
     return () => { live = false; clearInterval(t); };
   }, []);
 
@@ -172,12 +182,14 @@ export default function Digital() {
       <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <h1>Digital</h1>
         {data && data.instances.length > 1 && <Seg label="WSJT-X instance" value={inst!.id} options={data.instances.map((i) => ({ value: i.id, label: i.id }))} onChange={setPick} />}
+        <Seg label="Detail" value={advanced ? 'a' : 's'} options={[{ value: 's', label: 'Simple' }, { value: 'a', label: 'Advanced' }]} onChange={(v) => toggleAdvanced(v === 'a')} />
         <div style={{ flex: 1 }} />
         {inst ? (
           <>
             <span className={inst.online ? 'chip ok' : 'chip warn'}><span style={{ width: 6, height: 6, borderRadius: '50%', background: inst.online ? 'var(--green)' : '#C77700' }} />{inst.id}{inst.version ? ` ${inst.version}` : ''}{inst.online ? '' : ' · not heard for a minute'}</span>
             {st && <PeriodClock mode={st.mode} trPeriod={st.trPeriod} transmitting={st.transmitting} />}
-            {st && <span className="chip m">{dial(st.dialHz)} · {st.mode}{inst.band ? ` · ${inst.band.toLowerCase()}` : ''}</span>}
+            <ModeBand inst={inst} rig={rig} act={act} />
+            {st && <span className="chip m">{dial(st.dialHz)}</span>}
             <button className="btn br" disabled={!inst.online} onClick={() => void act(wsjtxApi.halt(inst.id), 'Halt TX sent to WSJT-X.')}>Halt TX</button>
           </>
         ) : <span className="chip">WSJT-X not linked</span>}
@@ -193,14 +205,14 @@ export default function Digital() {
       {inst && (
         <>
           <Passband decodes={recent} rxDf={st?.rxDf} txDf={st?.txDf} onPick={answer}
-            onSetRx={inst?.online ? (hz) => void act(wsjtxApi.configure(inst.id, { rxDf: hz }), `Rx offset ${hz} Hz.`) : undefined} />
+            onSetRx={advanced && inst?.online ? (hz) => void act(wsjtxApi.configure(inst.id, { rxDf: hz }), `Rx offset ${hz} Hz.`) : undefined} />
 
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
             <section className="card" aria-label="Band activity" style={{ flex: '1 1 560px', minWidth: 0, overflow: 'hidden' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 14px 6px', flexWrap: 'wrap' }}>
                 <h2>Band activity</h2>{inst.band && <span className="chip">{inst.band.toLowerCase()}</span>}<div style={{ flex: 1 }} />
                 <span style={{ display: 'flex', gap: 10, fontSize: 11, color: 'var(--muted)', alignItems: 'center' }} aria-label="Colors">
-                  {([['#FFF3D6', 'CQ'], ['#DDF3E2', 'To you'], ['#E4EEFD', 'Needed'], ['#E6E7EA', 'Worked on this band']] as const).map(([c, t]) => (
+                  {([['#E8F5EB', 'CQ'], ['#C9E9D2', 'DX CQ'], ['#A8DDB6', 'To you'], ['#E4EEFD', 'Needed'], ['#E6E7EA', 'Worked on this band']] as const).map(([c, t]) => (
                     <span key={t} style={{ display: 'flex', gap: 4, alignItems: 'center' }}><span style={{ width: 10, height: 10, borderRadius: 3, background: c, border: '1px solid var(--line)' }} />{t}</span>))}
                 </span>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}><input type="checkbox" checked={highlight} onChange={(e) => setHighlight(e.target.checked)} />Highlight needed</label>
@@ -258,31 +270,51 @@ export default function Digital() {
                     {st.config && <div style={{ color: 'var(--muted)' }}>Configuration {st.config}{st.deCall ? <> · <CallLink call={st.deCall} style={{ fontWeight: 400 }} /> {st.deGrid}</> : ''}</div>}
                   </div>
                 )}
-                {inst.notice && Date.now() - Date.parse(inst.notice.at) < 120_000 && <div role="status" style={{ fontSize: 12, color: '#9A3D00', background: '#FFF4E5', borderRadius: 8, padding: '6px 10px' }}>{inst.notice.text}</div>}
+                {inst.notice && Date.now() - Date.parse(inst.notice.at) < (inst.notice.level === 'bad' ? 600_000 : 120_000) && <div role={inst.notice.level === 'bad' ? 'alert' : 'status'} style={{ fontSize: 12, fontWeight: inst.notice.level === 'bad' ? 600 : 400, color: inst.notice.level === 'bad' ? '#9B0013' : '#9A3D00', background: inst.notice.level === 'bad' ? '#FDE4E4' : '#FFF4E5', borderRadius: 8, padding: '6px 10px' }}>{inst.notice.text}</div>}
+                {inst.meter && Date.now() - Date.parse(inst.meter.at) < 300_000 && (inst.meter.swr !== null || inst.meter.fwd !== null) && (() => {
+                  const m = inst.meter!, lim = data!.swr, peak = m.peakSwr ?? m.swr;
+                  const tone = peak === null ? 'chip' : peak >= lim.stop ? 'chip bad' : peak >= lim.warn ? 'chip warn' : 'chip ok';
+                  return (
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 }}>
+                      <span className="lbl" style={{ width: 52 }}>{st?.transmitting ? 'TX NOW' : 'LAST TX'}</span>
+                      {m.fwd !== null && <span className="chip m">{m.fwd} W out</span>}
+                      {peak !== null && <span className={tone + ' m'} title={`Warns at ${lim.warn}, stops TX at ${lim.stop}`}>SWR {(st?.transmitting ? m.swr ?? peak : peak).toFixed(1)}{peak >= lim.warn ? (peak >= lim.stop ? ' stopped' : ' high') : ''}</span>}
+                      {m.alc !== null && <span className="chip m" title="ALC: keep low for a clean signal; raise it means too much audio">ALC {Math.round(m.alc * 100)}%</span>}
+                    </div>
+                  );
+                })()}
                 <Controls inst={inst} rig={rig} watts={watts} setWatts={setWatts} act={act} />
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                {advanced && <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                   <span className="lbl" style={{ width: 52 }}>CALLS</span>
                   <select className="inp" aria-label="Calls before giving up" value={data?.triesLimit ?? 1} onChange={(e) => void act(wsjtxApi.setTries(Number(e.target.value)), Number(e.target.value) ? `A station that does not answer gets ${e.target.value} call${e.target.value === '1' ? '' : 's'}.` : 'WSJT-X keeps calling until its watchdog.')}>
                     {[1, 2, 3, 4, 6].map((x) => <option key={x} value={x}>{x} then stop</option>)}<option value={0}>keep calling</option>
                   </select>
                   <span style={{ fontSize: 11, color: 'var(--muted)' }}>{inst.tries && inst.tries.n ? `${inst.tries.call}: ${inst.tries.n} sent${inst.tries.stopped ? ', stopped' : ''}` : 'the exchange itself stays automatic'}</span>
-                </div>
-                <WsjtxSettings inst={inst} act={act} />
+                </div>}
+                {advanced && <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span className="lbl" style={{ width: 52 }}>SWR</span>
+                  <select className="inp" aria-label="SWR guard" value={`${data!.swr.warn},${data!.swr.stop}`} onChange={(e) => { const [w, x] = e.target.value.split(',').map(Number); void act(wsjtxApi.setSwr(w!, x!), `Warn at SWR ${w}, stop TX at ${x}.`); }}>
+                    {[[1.5, 2], [2, 2.5], [2, 3], [2.5, 3], [3, 4]].map(([w, x]) => <option key={`${w},${x}`} value={`${w},${x}`}>warn {w}, stop {x}</option>)}
+                  </select>
+                  <span style={{ fontSize: 11, color: 'var(--muted)' }}>read from the radio during every transmission</span>
+                </div>}
+                {advanced && <WsjtxSettings inst={inst} act={act} />}
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button className="btn" disabled={!inst.online} onClick={() => void act(wsjtxApi.halt(inst.id, true), 'Auto TX turned off in WSJT-X.')}>Stop auto TX</button>
                   <button className="btn br" disabled={!inst.online} onClick={() => void act(wsjtxApi.halt(inst.id), 'Halt TX sent to WSJT-X.')}>Halt TX now</button>
                 </div>
-                <form style={{ display: 'flex', gap: 6 }} onSubmit={(e) => { e.preventDefault(); const t = free.toUpperCase(); void act(wsjtxApi.freeText(inst.id, t, true), `Free text "${t}" queued in WSJT-X.`).then(() => setFree('')); }}>
+                {advanced && <form style={{ display: 'flex', gap: 6 }} onSubmit={(e) => { e.preventDefault(); const t = free.toUpperCase(); void act(wsjtxApi.freeText(inst.id, t, true), `Free text "${t}" queued in WSJT-X.`).then(() => setFree('')); }}>
                   <input className="inp m" aria-label="Free text message" maxLength={13} placeholder="Free text, 13 characters" value={free} onChange={(e) => setFree(e.target.value.toUpperCase())} style={{ flex: 1 }} />
                   <button className="btn" type="submit" disabled={!inst.online || !free.trim()}>Send</button>
-                </form>
+                </form>}
               </section>
 
-              {st && <ModeCard mode={st.mode} />}
-              <section className="card" aria-label="WSJT-X status" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <HeardCard band={inst.band} mode={st?.mode} />
+              {advanced && st && <ModeCard mode={st.mode} />}
+              {advanced && <section className="card" aria-label="WSJT-X status" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <h2>WSJT-X status</h2>
                 <WsjtxStatus inst={inst} />
-              </section>
+              </section>}
               <section className="card" aria-label="Logged from WSJT-X" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <h2>Logged from WSJT-X</h2>
                 {inst.logged.length === 0 ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>QSOs you log in WSJT-X land in the logbook here, with the active rig.</div>
@@ -291,7 +323,7 @@ export default function Digital() {
                     : <div key={i} style={{ fontSize: 12, color: '#9A3D00' }}><CallLink call={l.call} /> held, not logged yet: {l.error}</div>)}
               </section>
 
-              <RecentFt8 />
+              {advanced && <RecentFt8 />}
             </div>
           </div>
         </>

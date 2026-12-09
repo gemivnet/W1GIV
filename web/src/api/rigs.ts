@@ -22,7 +22,7 @@ export interface RigState {
   /** Hz */ freq?: number; mode?: string; passband?: number;
   /** dB relative to S9 */ strength?: number;
   /** set RF power: fraction 0..1, and watts when the rig's max power is known */ powerLevel?: number; power?: number;
-  swr?: number; ptt?: boolean; error?: string; at: string;
+  swr?: number; fwd?: number; alc?: number; ptt?: boolean; error?: string; at: string;
 }
 
 export interface Antenna { id: number; name: string; type: string; bands: string[]; status: AntStatus; notes: string; sort: number; sweeps: number }

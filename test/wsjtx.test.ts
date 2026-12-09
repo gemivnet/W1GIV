@@ -150,10 +150,7 @@ test('wsjtx: a mobile station stamps its reported state and county on WSJT-X QSO
   assert.equal(b.MY_STATE, undefined, 'WSJT-X says somewhere else: left alone');
 });
 
-test('wsjtx: one call, then auto TX off before the repeat unless they answered', async (t) => {
-  const { mock } = await import('node:test');
-  mock.timers.enable({ apis: ['setTimeout'] });
-  t.after(() => { mock.timers.reset(); delete process.env.W1GIV_FAKE_NOW; });
+test('wsjtx: one call, then TX halted as the repeat begins unless they answered', () => {
   const run = (answer: boolean) => {
     const log = new Log(':memory:', stations); applySchemas(log);
     const hub = new Hub(log, cfg);
@@ -162,18 +159,27 @@ test('wsjtx: one call, then auto TX off before the repeat unless they answered',
     const from = { address: '127.0.0.1', port: 50000 };
     const me = live.callsign;
     const st = (o: Partial<WStatus>) => hub.handle(encode.status('WSJT-X', { ...status, dxCall: 'K1ABC', txEnabled: true, txMessage: `K1ABC ${me} EM58`, ...o }), from);
-    process.env.W1GIV_FAKE_NOW = '2026-12-08T12:00:00.500Z';
-    st({ transmitting: true });
-    process.env.W1GIV_FAKE_NOW = '2026-12-08T12:00:13.100Z';
-    st({ transmitting: false });
-    if (answer) st({ transmitting: false, txMessage: `K1ABC ${me} R-05` }); // their reply moved the sequence on
-    mock.timers.tick(17_000);
+    st({ transmitting: true }); st({ transmitting: false });
+    if (answer) st({ transmitting: false, txMessage: `K1ABC ${me} R-05` }); // their reply, even decoded at the last moment
+    st({ transmitting: true }); // the next slot begins
     return { sent: sent.filter((x) => x !== T.Replay), j: hub.json() };
   };
   const a = run(false);
-  assert.deepEqual(a.sent, [T.HaltTx], 'halted, before the 12:00:30 repeat');
+  assert.deepEqual(a.sent, [T.HaltTx], 'the repeat is halted');
   assert.match(a.j.instances[0]!.notice!.text, /No answer from K1ABC after 1 call/);
   assert.equal(a.j.triesLimit, 1, 'one call by default');
-  const b = run(true);
-  assert.deepEqual(b.sent, [], 'an answer keeps the exchange going');
+  assert.deepEqual(run(true).sent, [], 'an answer keeps the exchange going');
+});
+
+test('wsjtx: calling CQ, the first caller in a period is answered', () => {
+  const log = new Log(':memory:', stations); applySchemas(log);
+  const hub = new Hub(log, cfg);
+  const sent: number[] = [];
+  (hub as unknown as { send: (i: unknown, b: Buffer) => Promise<void> }).send = async (_i, b) => { sent.push(b.readUInt32BE(8)); };
+  const from = { address: '127.0.0.1', port: 50000 };
+  const me = live.callsign;
+  hub.handle(encode.status('WSJT-X', { ...status, deCall: me, dxCall: '', txEnabled: true, txMessage: `CQ ${me} EM58` }), from);
+  hub.handle(encode.decode('WSJT-X', dec(`${me} K1ABC FN42`, 900)), from);
+  hub.handle(encode.decode('WSJT-X', dec(`${me} W2XYZ FN20`, 1500)), from);
+  assert.deepEqual(sent.filter((x) => x !== T.Replay), [T.Reply], 'one reply, to the first caller');
 });
