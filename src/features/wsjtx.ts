@@ -18,6 +18,7 @@ import { check60, is60m, where60 } from '../rules60.js';
 import { recordRx, recordTx } from './perf.js';
 import { reportDecode, setReceiverSource } from './pskupload.js';
 import { audioStep, type AudioState } from './txaudio.js';
+import { median, wattsText } from './rigs/power.js';
 import { entityOf, neededFor } from './spots.js';
 import { resolveCall } from './dxcc.js';
 import { lookupCall } from './lookup.js';
@@ -907,11 +908,15 @@ export class Hub {
         const rig = rid ? getRig(this.log, rid) : null;
         if (rig) rec.MY_RIG = rig.model || rig.name;
       }
-      // WSJT-X's auto-log carries TX_PWR only if its log dialog was told one: take the power the radio is set to,
-      // when the reading is live (online, under two minutes old)
-      if (!rec.TX_PWR && rid) {
+      // TX_PWR is what actually went out to this station: the median of the radio's power meter over our own
+      // transmissions between TIME_ON and TIME_OFF on this band (each transmission's own median, perf_tx). FT8 output
+      // follows the audio drive, so it is usually 75 to 90% of the setting. No meter reading: the power the radio is
+      // set to, when that reading is live (online, under two minutes old), as before.
+      const measured = txPowerUsed(this.log, rec);
+      if (measured !== null) rec.TX_PWR = wattsText(measured);
+      else if (!rec.TX_PWR && rid) {
         const st = watcher(this.log, rid).state;
-        if (st.status === 'online' && st.power !== undefined && Date.now() - Date.parse(st.at) < 120_000) rec.TX_PWR = String(st.power);
+        if (st.status === 'online' && st.power !== undefined && Date.now() - Date.parse(st.at) < 120_000) rec.TX_PWR = wattsText(st.power);
       }
       stampMobile(this.cfg, this.log, rec);
       const r = logOrHold(this.cfg, this.log, rec, inst.id, unheard(inst, rec));
@@ -1294,4 +1299,25 @@ export interface Who { name: string; place: string; /** US state (two letters), 
 function titleWord(s: string): string {
   if (s !== s.toUpperCase() && s !== s.toLowerCase()) return s;
   return s.toLowerCase().replace(/(^|[\s-])([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase());
+}
+
+/**
+ * The power that went out to the station of an ADIF record: the median forward power of our transmissions from
+ * TIME_ON (less a period) to TIME_OFF (plus one) on its band, from perf_tx. Null when none was metered.
+ */
+export function txPowerUsed(log: Log, rec: Record<string, string | undefined>): number | null {
+  const d = rec.QSO_DATE, on = rec.TIME_ON, band = (rec.BAND ?? '').toUpperCase();
+  if (!d || !on || !band) return null;
+  const t = (date: string, hhmmss: string) => Date.parse(`${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}T${hhmmss.slice(0, 2)}:${hhmmss.slice(2, 4)}:${(hhmmss.slice(4, 6) || '00')}Z`);
+  // WSJT-X's TIME_ON can fall after our first report to them (W9BBX: on 22:54, report sent 22:53), so transmissions
+  // addressed to the call count from 3 minutes before; the fallback (anything sent) keeps to 30 s
+  const from = t(d, on) - 180_000;
+  const to = t(rec.QSO_DATE_OFF ?? d, rec.TIME_OFF ?? on) + 30_000;
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return null;
+  let rows: { fwd: number; msg: string; start: number }[] = [];
+  try { rows = log.db.prepare('SELECT fwd, msg, start FROM perf_tx WHERE start >= ? AND start <= ? AND upper(band) = ? AND fwd IS NOT NULL AND fwd > 0').all(from, to, band) as typeof rows; } catch { return null; }
+  // the transmissions sent to this station ("W9BBX W1GIV -25"), not a CQ or another call in the window
+  const call = (rec.CALL ?? '').toUpperCase();
+  const toThem = rows.filter((r) => { const w = r.msg.toUpperCase().replace(/[<>]/g, '').split(/\s+/)[0]; return !!call && w === call; });
+  return median((toThem.length ? toThem : rows.filter((r) => r.start >= from + 150_000)).map((r) => r.fwd));
 }

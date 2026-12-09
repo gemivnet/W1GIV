@@ -24,6 +24,7 @@
 //   GET    /api/rigs/memories.csv            CHIRP CSV export (?rig= for one radio's channel plan, ?group=)
 //   GET    /api/rigs/sweeps?antenna=         NanoVNA sweeps; POST /api/rigs/antennas/:id/sweeps (.s1p body, ?name=)
 //   GET    /api/rigs/sweeps/:id.s1p, DELETE /api/rigs/sweeps/:id
+import { bandMaxPower } from './power.js';
 import { check60, is60m, radioWatts, RULE_60, SEGMENT_60, spanOf, where60 } from '../../rules60.js';
 import type { Feature, Route, Ctx } from '../types.js';
 import { Reply } from '../types.js';
@@ -544,8 +545,8 @@ const envMs = (k: string, d: number, min: number) => Math.max(min, Number(proces
 const watchers = new WeakMap<Log, Map<number, RigWatcher>>();
 
 export function target(log: Log, id: number): RigTarget | null {
-  const r = log.db.prepare('SELECT id, rigctld, max_power, control FROM rigs_rigs WHERE id = ?').get(id) as { id: number; rigctld: string; max_power: number | null; control: string } | undefined;
-  return r ? { id: r.id, address: r.rigctld, maxPower: r.max_power, control: r.control } : null;
+  const r = log.db.prepare('SELECT id, rigctld, max_power, control, model FROM rigs_rigs WHERE id = ?').get(id) as { id: number; rigctld: string; max_power: number | null; control: string; model: string } | undefined;
+  return r ? { id: r.id, address: r.rigctld, maxPower: r.max_power, control: r.control, model: r.model } : null;
 }
 
 export function watcher(log: Log, id: number): RigWatcher {
@@ -889,14 +890,16 @@ export async function setRig(log: Log, id: number, b: Record<string, unknown>): 
   const freq = b.freq === undefined ? undefined : hz(b.freq, 'freq');
   if (freq !== undefined && !(freq >= FREQ_MIN && freq <= FREQ_MAX)) throw new Bad(`frequency ${freq} Hz is outside 100 kHz to 10 GHz`);
   const mode = b.mode === undefined ? undefined : str(b.mode, 10).toUpperCase();
-  // Power in watts, as a share of the rig's max power (hamlib RFPOWER 0..1). Rigs like the IC-7100 scale that share
-  // to each band's own maximum, so on 2 m and 70 cm the watts are the HF figure scaled down; the page says so.
+  // Power in watts, as a share of the band's max power (hamlib RFPOWER 0..1): rigs like the IC-7100 scale that share
+  // to each band's own maximum (power.ts).
   let asked: number | undefined;
   if (b.power !== undefined) {
     const w = num(b.power);
     if (!t.maxPower) throw new Bad("set this rig's max power first, so watts can be turned into its power level");
-    if (w === null || !(w >= 1 && w <= t.maxPower)) throw new Bad(`power must be 1 to ${t.maxPower} W`);
-    asked = Math.round((w / t.maxPower) * 1000) / 1000;
+    // the level is a share of this band's maximum (50 W on the IC-7100's 2 m), not the HF figure
+    const max = bandMaxPower(t.model ?? '', t.maxPower, freq ?? watcher(log, id).state.freq)!;
+    if (w === null || !(w >= 1 && w <= max)) throw new Bad(`power must be 1 to ${max} W on this band`);
+    asked = Math.round((w / max) * 1000) / 1000;
   }
   if (freq === undefined && mode === undefined && asked === undefined) throw new Bad('send freq, mode and/or power');
   if (mode !== undefined && !MODE_RE.test(mode)) throw new Bad(`not a hamlib mode: ${mode}`);

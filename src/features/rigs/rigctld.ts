@@ -14,6 +14,7 @@
 //
 // A read the rig cannot do answers `RPRT -11` (not available) or `RPRT -4` (not implemented); we remember that and
 // stop asking until the next reconnect. Other negative codes (a busy rig, a timeout on the CI-V bus) are one-off. A refused connection or a timeout makes the rig "offline": never an exception that escapes.
+import { bandMaxPower } from './power.js';
 import { Socket } from 'node:net';
 
 export class RigctldError extends Error {
@@ -167,7 +168,7 @@ export interface RigState {
   at: string;
 }
 
-export interface RigTarget { id: number; address: string; maxPower: number | null; control: string }
+export interface RigTarget { id: number; address: string; maxPower: number | null; control: string; model?: string }
 
 /** "host", "host:port", "[v6]:port" -> host and port (default 4532). */
 export function parseAddress(a: string): { host: string; port: number } | null {
@@ -186,10 +187,13 @@ export function parseAddress(a: string): { host: string; port: number } | null {
 export const UNSUPPORTED = new Set([-11, -4]);
 
 /** Read everything the rig can tell us in one go. Unsupported reads (-11, -4) are remembered in `skip`. */
-export async function readState(c: RigctldClient, skip: Set<string>, maxPower: number | null): Promise<Omit<RigState, 'id' | 'status' | 'at'>> {
+export async function readState(c: RigctldClient, skip: Set<string>, maxPower: number | null, model = ''): Promise<Omit<RigState, 'id' | 'status' | 'at'>> {
   const out: Omit<RigState, 'id' | 'status' | 'at'> = {};
   const f = await c.command('f'); // frequency is required: if this fails the rig counts as offline
   out.freq = Math.round(Number(f.values.Frequency ?? f.lines[0]));
+  // the power setting and the meter are scaled to the HF maximum; this band's maximum may be lower (power.ts)
+  const bandMax = bandMaxPower(model, maxPower, out.freq);
+  const meterScale = maxPower && bandMax ? bandMax / maxPower : 1;
   const opt = async (key: string, cmd: string, use: (r: Reply) => void) => {
     if (skip.has(key)) return;
     try { use(await c.command(cmd)); } catch (e) {
@@ -203,12 +207,12 @@ export async function readState(c: RigctldClient, skip: Set<string>, maxPower: n
   await opt('rfpower', 'l RFPOWER', (r) => {
     const v = Number(r.lines[0]);
     // to 0.1 W: whole watts would hide 9.4 W behind "9 W" next to the 60 m limit of 9.1 W
-    if (Number.isFinite(v)) { out.powerLevel = v; if (maxPower) out.power = Math.round(v * maxPower * 10) / 10; }
+    if (Number.isFinite(v)) { out.powerLevel = v; if (bandMax) out.power = Math.round(v * bandMax * 10) / 10; }
   });
   // SWR, forward power and ALC only mean something while transmitting (a receiving IC-7100 reads SWR 1.0)
   if (out.ptt) {
     await opt('swr', 'l SWR', (r) => { const v = Number(r.lines[0]); if (Number.isFinite(v) && v >= 1) out.swr = v; });
-    await opt('fwd', 'l RFPOWER_METER_WATTS', (r) => { const v = Number(r.lines[0]); if (Number.isFinite(v)) out.fwd = Math.round(v * 10) / 10; });
+    await opt('fwd', 'l RFPOWER_METER_WATTS', (r) => { const v = Number(r.lines[0]); if (Number.isFinite(v)) out.fwd = Math.round(v * meterScale * 10) / 10; });
     await opt('alc', 'l ALC', (r) => { const v = Number(r.lines[0]); if (Number.isFinite(v)) out.alc = Math.round(v * 100) / 100; });
   }
   return out;
@@ -303,7 +307,7 @@ export class RigWatcher {
     try {
       const c = await this.link();
       if (!c.connected) this.skip.clear(); // a new connection (maybe a different radio behind it): ask everything again
-      const s = await readState(c, this.skip, t.maxPower);
+      const s = await readState(c, this.skip, t.maxPower, t.model);
       this.emit({ id: this.id, status: 'online', ...s, at });
     } catch (e) {
       this.client?.close();
