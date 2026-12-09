@@ -9,7 +9,7 @@ import type { Config } from '../config.js';
 import type { Feature } from './types.js';
 import { Reply } from './types.js';
 import { check60, is60m, RULE_60, spanOf } from '../rules60.js';
-import { acquireRig, activeRigId, getRig, jobLink, readPtt, restoreVfo, snapshotVfo, type CommandLink } from './rigs/index.js';
+import { acquireRig, activeRigId, getRig, jobLink, readLive, readPtt, restoreVfo, snapshotVfo, type CommandLink } from './rigs/index.js';
 import { bandEdges, bandFromFreq } from '../qso.js';
 import { encode, hubFor } from './wsjtx.js';
 
@@ -98,6 +98,36 @@ export async function runTune(c: CommandLink, o: { freqs: number[] | null; mode:
   return { points, warnings };
 }
 
+/**
+ * The radio's own TUNE button (Hamlib's TUNE operation; on the IC-7100 it drives an external tuner such as an AH-4):
+ * turns the tuner on, starts a tune, and follows PTT, SWR and power until the radio stops transmitting (20 s at most).
+ * Refused outside the amateur bands, on 60 m (the tune carrier sits on the dial, not on a channel centre) and while
+ * the radio is already transmitting.
+ */
+export async function pressTuner(c: CommandLink, onWait: (ms: number) => Promise<void> = sleep): Promise<{ swr: number | null; fwd: number | null; keyed: boolean; warnings: string[] }> {
+  const live = await readLive(c);
+  if (!bandFromFreq(String(live.freq / 1e6))) throw new TuneError(`${(live.freq / 1e6).toFixed(4)} MHz is outside the amateur bands`);
+  if (is60m(live.freq)) throw new TuneError(`the tuner's carrier would sit on the dial, not a channel centre (${RULE_60}): tune on 60 m with the carrier above instead`);
+  if (live.ptt !== null && live.ptt !== '0') throw new TuneError('the radio is transmitting now; stop it first');
+  const warnings: string[] = [];
+  try { await c.command('U TUNER 1'); } catch { /* some radios have no on/off: the TUNE press still works */ }
+  await c.command('G TUNE');
+  let keyed = false, swr: number | null = null, fwd: number | null = null;
+  for (let i = 0; i < 66; i++) { // 300 ms steps: 20 s at most
+    await onWait(300);
+    const p = await readPtt(c);
+    if (p !== null && p !== '0') {
+      keyed = true;
+      const s = await num(c, 'l SWR'), w = await num(c, 'l RFPOWER_METER_WATTS');
+      if (w !== null) fwd = Math.max(fwd ?? 0, w);
+      if (s !== null && s >= 1 && (w === null || w >= 1)) swr = s;
+    } else if (keyed || i >= 10) break; // done, or it never keyed within 3 s
+  }
+  if (!keyed) warnings.push('the radio did not transmit: check that a tuner is connected and switched on');
+  else if (await readPtt(c) !== '0') warnings.push('the radio is still transmitting after 20 s: check it');
+  return { swr: swr !== null ? Math.round(swr * 100) / 100 : null, fwd: fwd !== null ? Math.round(fwd * 10) / 10 : null, keyed, warnings };
+}
+
 export class TuneError extends Error {}
 
 /** Sweep points across a band's edges: `n` evenly spaced frequencies, rounded to 1 kHz. */
@@ -148,9 +178,31 @@ async function tune(cfg: Config, log: Log, b: Record<string, unknown>): Promise<
   } finally { j.close(); release(); BUSY.delete(log); }
 }
 
+async function tuner(cfg: Config, log: Log) {
+  const id = activeRigId(log);
+  const rig = id ? getRig(log, id) : undefined;
+  if (!id || !rig) throw new TuneError('no active rig');
+  if (BUSY.has(log)) throw new TuneError('a tune is already running');
+  BUSY.add(log);
+  const release = acquireRig(log, id, 'the tuner');
+  const hub = hubFor(log, cfg);
+  await Promise.all([...hub.instances.values()].filter((i) => i.status?.txEnabled).map((i) => hub.send(i, encode.haltTx(i.id, true)).catch(() => {})));
+  const j = jobLink(log, id);
+  try { return { at: new Date().toISOString(), ...(await pressTuner(await j.link())) }; } finally { j.close(); release(); BUSY.delete(log); }
+}
+
 export const tuneFeature: Feature = {
   name: 'tune',
   routes: [
+    {
+      // press the radio's TUNE button
+      method: 'POST', path: '/api/tune/tuner', handle: async (c) => {
+        try { return await tuner(c.cfg, c.log); } catch (e) {
+          if (e instanceof TuneError || (e as Error).name === 'RigBusy' || /busy/.test((e as Error).message)) return new Reply(400, { error: (e as Error).message });
+          return new Reply(502, { error: (e as Error).message });
+        }
+      },
+    },
     {
       method: 'POST', path: '/api/tune', handle: async (c) => {
         let b: Record<string, unknown> = {};

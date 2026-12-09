@@ -67,6 +67,19 @@ export default function Tune() {
   const on60 = band?.adif === '60M';
   const powers = on60 ? [5, 9] : [5, 10, 15, 20, 25];
   const w = powers.includes(watts) ? watts : Math.max(...powers.filter((x) => x <= watts), powers[0]!);
+  const [tuned, setTuned] = useState<{ swr: number | null; fwd: number | null; keyed: boolean } | null>(null);
+  // the radio's own TUNE button
+  const pressTune = async () => {
+    setBusy('Tuning'); setTuned(null);
+    try {
+      const res = await fetch('/api/tune/tuner', { method: 'POST' });
+      const r = (await res.json()) as { swr: number | null; fwd: number | null; keyed: boolean; warnings: string[]; error?: string };
+      if (!res.ok) throw new Error(r.error ?? `HTTP ${res.status}`);
+      setTuned(r);
+      if (r.keyed) toasts.push(`Tuned${r.swr !== null ? `: SWR ${r.swr.toFixed(1)}` : ''}.`, r.swr !== null && r.swr >= 2 ? 'warn' : 'ok');
+      r.warnings.forEach((w) => toasts.push(w, 'warn'));
+    } catch (e) { toasts.push((e as Error).message, 'bad'); } finally { setBusy(''); }
+  };
   const run = async (body: Record<string, unknown>, what: string) => {
     setBusy(what);
     toasts.push(`${what}: transmitting a ${w} W carrier.`, 'tx');
@@ -91,8 +104,16 @@ export default function Tune() {
         <span className={online ? 'chip ok' : 'chip warn'}>{online ? 'Radio online' : `Radio ${rig?.status ?? 'not reachable'}`}</span>
       </header>
       <div data-shot="tune" style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        <section className="card" style={{ flex: '1 1 100%', padding: '16px 18px', display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button className="btn bp" style={{ fontSize: 18, padding: '12px 28px' }} disabled={!online || !!busy || on60} onClick={() => void pressTune()}>{busy === 'Tuning' ? 'Tuning…' : 'Tune'}</button>
+          <div style={{ fontSize: 13, color: 'var(--ink2)' }}>
+            {on60 ? 'Not on 60 m: the tuner\'s carrier would sit off the channel centre. Use the SWR check below.'
+              : tuned ? (tuned.keyed ? <>Tuned on {band?.adif.toLowerCase()}{tuned.swr !== null ? <>: SWR <b className="m">{tuned.swr.toFixed(1)}</b></> : ''}{tuned.fwd !== null ? ` at ${tuned.fwd} W` : ''}.</> : 'The radio did not transmit: check that the tuner is connected and on.')
+              : 'Presses the radio\'s TUNE button: the tuner matches the antenna on this frequency. WSJT-X auto TX is turned off first.'}
+          </div>
+        </section>
         <section className="card" style={{ flex: '1 1 420px', padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <h2>Carrier</h2>
+          <h2>SWR check</h2>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
             <label className="lbl">MODE <select className="inp" value={mode} onChange={(e) => setMode(e.target.value)}>{['RTTY', 'FM', 'AM'].map((m) => <option key={m}>{m}</option>)}</select></label>
             <label className="lbl">POWER <select className="inp" value={w} onChange={(e) => setWatts(Number(e.target.value))}>{powers.map((x) => <option key={x} value={x}>{x} W</option>)}</select></label>

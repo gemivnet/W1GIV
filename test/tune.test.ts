@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runTune, sweepFreqs } from '../src/features/tune.ts';
+import { pressTuner, runTune, sweepFreqs } from '../src/features/tune.ts';
 
 function fakeRig(o: { ptt?: string; fail?: string; freq?: number; swr?: string; fwd?: string; timeoutT1?: boolean; deadT0?: boolean } = {}) {
   const sent: string[] = [];
@@ -84,4 +84,26 @@ test('tune: no SWR without RF out; a bad match stops the tune', async () => {
   assert.equal(out.points.length, 1, 'stopped at the first point');
   assert.ok(out.warnings.some((w) => /SWR 4.2 at 7.003 MHz: stopped/.test(w)));
   assert.equal(bad.state().ptt, '0');
+});
+
+test('tuner: presses the radio\'s TUNE, follows it while it transmits, reports the SWR it reached', async () => {
+  const r = fakeRig({ swr: '1.3', fwd: '8' });
+  let reads = 0;
+  const link = { command: async (cmd: string) => {
+    if (cmd === 'G TUNE') { await r.link.command('T 1'); return { lines: [], values: {} }; }
+    if (cmd === 't' && r.state().ptt === '1' && ++reads > 4) await r.link.command('T 0'); // the tuner finishes
+    return r.link.command(cmd);
+  } };
+  const out = await pressTuner(link, fast);
+  assert.deepEqual(out, { swr: 1.3, fwd: 8, keyed: true, warnings: [] });
+  assert.ok(r.sent.includes('U TUNER 1'));
+});
+
+test('tuner: refused off the bands, on 60 m and while transmitting; a radio that never keys says so', async () => {
+  await assert.rejects(pressTuner(fakeRig({ freq: 15_000_000 }).link, fast), /outside the amateur bands/);
+  await assert.rejects(pressTuner(fakeRig({ freq: 5_357_000 }).link, fast), /60 m|channel/);
+  await assert.rejects(pressTuner(fakeRig({ ptt: '1' }).link, fast), /transmitting/);
+  const quiet = await pressTuner(fakeRig().link, fast);
+  assert.equal(quiet.keyed, false);
+  assert.match(quiet.warnings[0]!, /did not transmit/);
 });
