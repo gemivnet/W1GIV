@@ -22,6 +22,31 @@ function rowColor(d: WDecode, hi: boolean, period: number): string | undefined {
   if (d.cq) return '#E3F5E7';
   return period % 2 ? '#F7F7F8' : undefined;
 }
+/** Seconds per T/R period: WSJT-X's own figure when it sends one, else the mode's. */
+const PERIOD_S: Record<string, number> = { FT8: 15, FT4: 7.5, JT65: 60, JT9: 60, Q65: 60, FST4: 60, WSPR: 120, MSK144: 15 };
+
+/**
+ * The period clock: where we are in the current T/R period, as WSJT-X's progress bar shows it. Periods start on the
+ * UTC minute, so it is the computer's clock (which WSJT-X needs within a second anyway) modulo the period.
+ */
+function PeriodClock({ mode, trPeriod, transmitting }: { mode: string; trPeriod: number | null | undefined; transmitting: boolean }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 100); return () => clearInterval(t); }, []);
+  const len = (trPeriod && trPeriod > 0 ? trPeriod : PERIOD_S[mode] ?? 15) * 1000;
+  const into = now % len;
+  const left = Math.ceil((len - into) / 1000);
+  const even = Math.floor(now / len) % 2 === 0;
+  const color = transmitting ? '#D6001C' : '#0070E0';
+  return (
+    <div title={`${mode} period: ${len / 1000} s. This one is ${even ? 'even (1st)' : 'odd (2nd)'}.`} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 190 }}>
+      <span className="m" style={{ fontSize: 13, fontWeight: 600, color, width: 30, textAlign: 'right' }}>{left}s</span>
+      <div style={{ flex: 1, height: 8, background: 'var(--soft)', borderRadius: 4, overflow: 'hidden', minWidth: 100 }}>
+        <div style={{ width: `${(into / len) * 100}%`, height: '100%', background: color, transition: 'width 100ms linear' }} />
+      </div>
+      <span className="m" style={{ fontSize: 11, color: 'var(--muted)' }}>{even ? '1st' : '2nd'}{transmitting ? ' · TX' : ''}</span>
+    </div>
+  );
+}
 const big = (d: WDecode) => d.needed === 'entity' || d.needed === 'grid';
 /** You, then a new DXCC or grid; a new band, call or mode only on a CQ (on every reply it would be noise). */
 const tagOf = (d: WDecode): [string, string] | null =>
@@ -147,6 +172,7 @@ export default function Digital() {
         {inst ? (
           <>
             <span className={inst.online ? 'chip ok' : 'chip warn'}><span style={{ width: 6, height: 6, borderRadius: '50%', background: inst.online ? 'var(--green)' : '#C77700' }} />{inst.id}{inst.version ? ` ${inst.version}` : ''}{inst.online ? '' : ' · not heard for a minute'}</span>
+            {st && <PeriodClock mode={st.mode} trPeriod={st.trPeriod} transmitting={st.transmitting} />}
             {st && <span className="chip m">{dial(st.dialHz)} · {st.mode}{inst.band ? ` · ${inst.band.toLowerCase()}` : ''}</span>}
             <button className="btn br" disabled={!inst.online} onClick={() => void act(wsjtxApi.halt(inst.id), 'Halt TX sent to WSJT-X.')}>Halt TX</button>
           </>
