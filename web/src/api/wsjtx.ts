@@ -14,24 +14,41 @@ export const TR_PERIODS: Record<string, number[]> = { Q65: [15, 30, 60, 120, 300
 export const TOLERANCES = [10, 20, 50, 100, 200, 500, 1000];
 export type Needed = 'entity' | 'grid' | 'call' | 'band' | 'mode' | null;
 export interface WDecode {
+  /** False for band activity WSJT-X sent again (after a restart): listed, but old. */
+  isNew?: boolean;
   seq: number; utc: string; at: string; snr: number; dt: number; df: number; mode: string; message: string; lowConfidence: boolean;
   cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: Needed; dx?: boolean; dxcc?: number;
   wspr?: { freqHz: number; drift: number; dbm: number };
 }
 export interface WLogged { at: string; call: string; band: string; mode: string; id: number | null; error?: string; pending?: number }
 /** A QSO WSJT-X logged that no live profile took: kept on the server until a retry logs it or it is removed. */
-export interface WPending { id: number; at: string; instance: string; call: string; reason: string; band: string; mode: string; date: string; time: string; myGrid: string; stationCall: string }
+/** profile: no live station profile took it; unheard: the server never decoded the station calling (or was not watching). */
+export interface WPending { kind: 'profile' | 'unheard'; id: number; at: string; instance: string; call: string; reason: string; band: string; mode: string; date: string; time: string; myGrid: string; stationCall: string }
 export interface WInstance {
   id: string; address: string; version: string; lastSeen: string; online: boolean; status: WStatus | null; band: string | null;
   decodes: WDecode[]; lastSeq: number; logged: WLogged[];
-  tries: { call: string; n: number; stopped: boolean } | null; notice: { at: string; text: string; level?: 'warn' | 'bad' } | null;
+  tries: { call: string; n: number; stopped: boolean } | null; notice: WNotice | null;
+  /** What the server did on its own, newest first (20 at most). */
+  notices?: WNotice[];
+  /** Stations that addressed you on this band in the last 10 minutes, newest first. */
+  callers?: { call: string; at: string; utc: string; snr: number; message: string }[];
+  /** Seconds per T/R period (FT4 is 7.5). */
+  periodS?: number | null;
+  /** The oldest decode the server still holds; anything older is gone (cleared or trimmed). */
+  firstSeq?: number | null;
   /** Seconds since WSJT-X last ran a decode pass, when that is over 3 periods (audio stalled); else null. */
   stalledS?: number | null;
   /** Name and place by call, for calls in recent decodes whose lookup has finished. */
   who?: Record<string, { name: string; place: string; state?: string }>;
   meter: { at: string; swr: number | null; peakSwr: number | null; fwd: number | null; alc: number | null; band: string } | null;
 }
-export interface WsjtxReply { listening: { port: number; error: string | null; advertise: string | null }; instances: WInstance[]; triesLimit: number; swr: { warn: number; stop: number };
+export interface WNotice { at: string; text: string; level?: 'warn' | 'bad' }
+export interface WsjtxReply {
+  /** Changes when the server restarts: fetch everything again. */
+  boot?: string;
+  /** When no instance is linked: when WSJT-X was last heard, or last logged a QSO here. */
+  lastHeard?: string | null;
+  listening: { port: number; error: string | null; advertise: string | null }; instances: WInstance[]; triesLimit: number; swr: { warn: number; stop: number };
   /** DXCC entities (numbers as strings) and US states worked and confirmed, over all stations. */
   awards?: { dxcc: { worked: string[]; confirmed: string[] }; states: { worked: string[]; confirmed: string[] } } }
 
@@ -42,8 +59,9 @@ async function send(path: string, body: unknown): Promise<void> {
 }
 
 export const wsjtxApi = {
-  get: async (): Promise<WsjtxReply> => {
-    const res = await fetch('/api/wsjtx');
+  /** The link's state; with `since`, only decodes newer than that number. */
+  get: async (since = 0): Promise<WsjtxReply> => {
+    const res = await fetch(since ? `/api/wsjtx?since=${since}` : '/api/wsjtx');
     const j = await res.json().catch(() => undefined);
     if (!res.ok) throw new ApiError(res.status, (j as { error?: string } | undefined)?.error ?? `HTTP ${res.status}`, j);
     return j as WsjtxReply;
@@ -59,6 +77,8 @@ export const wsjtxApi = {
     if (!res.ok) throw new ApiError(res.status, (j as { error?: string } | undefined)?.error ?? `HTTP ${res.status}`, j);
     return j as { logged: number; still: number };
   },
+  /** Log one held QSO the server never heard the station call for. */
+  logAnyway: async (id: number): Promise<void> => send('/api/wsjtx/pending/log', { id }),
   dropPending: async (id: number) => { const res = await fetch(`/api/wsjtx/pending/${id}`, { method: 'DELETE' }); if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`); },
   reply: (id: string, seq: number) => send('/api/wsjtx/reply', { id, seq }),
   halt: (id: string, autoOnly = false) => send('/api/wsjtx/halt', { id, autoOnly }),
@@ -71,6 +91,15 @@ export const wsjtxApi = {
   configuration: (id: string, name: string) => send('/api/wsjtx/configuration', { id, name }),
   freeText: (id: string, text: string, sendNow: boolean) => send('/api/wsjtx/freetext', { id, text, send: sendNow }),
 };
+
+/** A message that opens a QSO with you ("W1XYZ K1ABC", a grid or a plain report), not an R-report, RR73, RRR or 73. */
+export function opensQso(msg: string): boolean {
+  const w = msg.trim().toUpperCase().split(/\s+/);
+  if (w[0] === 'CQ' || (w[1] ?? '').endsWith(';')) return false;
+  if (w.length === 2) return true;
+  const last = w[w.length - 1]!;
+  return w.length === 3 && ((/^[A-R]{2}\d{2}$/.test(last) && last !== 'RR73') || /^[+-]\d{2}$/.test(last));
+}
 
 export const NEEDED_LABEL: Record<Exclude<Needed, null>, string> = { entity: 'New DXCC', grid: 'New grid', call: 'New call', band: 'New band', mode: 'New mode' };
 

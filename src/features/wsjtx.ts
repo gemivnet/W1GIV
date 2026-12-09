@@ -223,13 +223,22 @@ export const encode = {
 
 /** A decode with what the page needs: who is calling, their grid, and whether the log still needs them. */
 export interface DecodeOut extends WDecode { seq: number; utc: string; at: string; band?: string; cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: string | null; dx?: boolean; dxcc?: number; wspr?: { freqHz: number; drift: number; dbm: number } }
+/** The last fresh decode from a call that addressed us on a band. */
+export interface Caller { call: string; band: string; at: number; utc: string; snr: number; message: string }
+export interface Notice { at: string; text: string; level?: 'warn' | 'bad' }
 export interface Instance {
   id: string; address: string; port: number; version: string; lastSeen: string; status: WStatus | null;
   decodes: DecodeOut[]; logged: { at: string; call: string; band: string; mode: string; id: number | null; error?: string; pending?: number }[];
-  /** Transmissions of the current message to the current call (see watchTries). */
-  tries?: { key: string; n: number; stopped: boolean; heardUntil?: number; txEnd?: number };
-  /** The last thing the server did on its own (stopped calling, high SWR). */
-  notice?: { at: string; text: string; level?: 'warn' | 'bad' };
+  /**
+   * Transmissions of the current message to the current call (see watchTries). `stopped`: the server turned Enable
+   * Tx off after the last allowed call; `off`/`manual`: Enable Tx went off and then on again (the operator's own try).
+   */
+  tries?: { key: string; n: number; stopped: boolean; off?: boolean; manual?: boolean; txEnd?: number };
+  /** After the last allowed call: waiting for their answer, which the server then answers as a double-click would. */
+  wait?: { dx: string; since: number; until: number; last: string; replied: boolean };
+  /** The last thing the server did on its own (stopped calling, high SWR), and the ones before it. */
+  notice?: Notice;
+  notices: Notice[];
   /** The transmission in progress, collected for perf_tx. */
   txAcc?: { start: number; band: string; freq: number; mode: string; msg: string; watts: number | null; swr: number[]; fwd: number[]; alc: number[] };
   /** When WSJT-X last started a decode pass (ms), to spot a stalled audio stream. */
@@ -239,28 +248,67 @@ export interface Instance {
   swrTimer?: NodeJS.Timeout;
   /** The period (HHMMSS) in which the server last answered a caller of our CQ. */
   answeredUtc?: string;
+  /** The CQ the site last sent as free text (shown for reference; any CQ this instance sends gets its first caller answered). */
+  siteCq?: string;
+  /** When the first fresh decode arrived (ms): before that the server cannot tell who called. */
+  watchSince?: number;
+  /** Who addressed us, by `CALL|BAND` (fresh decodes only, kept 15 minutes, independent of the decode list). */
+  addressed: Map<string, Caller>;
+  /** When each call was last decoded at all, by `CALL|BAND` (fresh decodes only). */
+  seen: Map<string, number>;
+  /** The radio's power as last read for the 60 m rules. */
+  power60?: { rid: number | null; watts: number | null; at: number };
+  power60Busy?: boolean;
+  last60?: number;
 }
 
-/** How many times to call a station that does not answer before stopping auto TX; 0 = never stop (WSJT-X's watchdog only). */
 /** SWR that earns a warning, and SWR that stops transmitting (state wsjtx.swr = "warn,stop"). */
 export const swrLimits = (log: Log) => {
   const [w, s] = (log.getState('wsjtx.swr') ?? '2,3').split(',').map(Number);
   return { warn: w! >= 1.2 && w! <= 5 ? w! : 2, stop: s! >= 1.5 && s! <= 10 ? s! : 3 };
 };
-/** Width of each mode's signal above its Tx offset, in Hz (for the 60 m edges). */
-const SIGNAL_HZ: Record<string, number> = { FT8: 50, FT4: 90, WSPR: 6, JT65: 180, JT9: 16, Q65: 700, FST4: 100, MSK144: 2_400 };
-/** How long the one-call guard waits for a late decode before it stops TX (0 decides at once; tests). */
-export const guardTiming = { answerWaitMs: 150 };
-/** Length of one T/R period in ms: WSJT-X's own, else the mode's. */
+
+/** Q65 bandwidth of submode A by T/R period (s), in Hz; each later submode doubles it. */
+const Q65_A_HZ: Record<number, number> = { 15: 433, 30: 217, 60: 108, 120: 49, 300: 19 };
+/**
+ * Width of a mode's signal above its Tx offset, in Hz (for the 60 m edges), by submode where it matters: JT65 B and
+ * C double and quadruple A's 178 Hz, JT9 B to H double each step from 16 Hz, Q65 doubles from A by submode.
+ */
+export function signalHz(mode: string, subMode = '', trPeriod: number | null = null): number {
+  const m = mode.toUpperCase(), sub = (subMode || 'A').toUpperCase();
+  const step = Math.max(0, sub.charCodeAt(0) - 65);
+  switch (m) {
+    case 'FT8': return 50;
+    case 'FT4': return 90;
+    case 'WSPR': return 6;
+    case 'JT65': return 178 * 2 ** Math.min(step, 2);
+    case 'JT9': return 16 * 2 ** Math.min(step, 7);
+    case 'Q65': return (Q65_A_HZ[trPeriod ?? 60] ?? 433) * 2 ** Math.min(step, 4);
+    case 'FST4': return 100;
+    case 'MSK144': return 2_400;
+    default: return 2_800;
+  }
+}
+/** The RF span of WSJT-X's signal: dial + Tx offset up to the mode's width; MSK144 fills the passband around 1500 Hz. */
+export function txSpan(st: Pick<WStatus, 'dialHz' | 'txDf' | 'mode' | 'subMode' | 'trPeriod'>): [number, number] {
+  if (st.mode.toUpperCase() === 'MSK144') return [st.dialHz + 300, st.dialHz + 2_700];
+  const lo = st.dialHz + st.txDf;
+  return [lo, lo + signalHz(st.mode, st.subMode, st.trPeriod)];
+}
 /** Seconds per T/R period by mode, when WSJT-X does not say. */
 const PERIOD_S: Record<string, number> = { FT8: 15, FT4: 7.5, JT65: 60, JT9: 60, Q65: 60, FST4: 60, WSPR: 120, MSK144: 15 };
-const periodMs = (st: WStatus) => (st.trPeriod && st.trPeriod > 0 ? st.trPeriod : PERIOD_S[st.mode] ?? 15) * 1000;
+/** Modes whose period is fixed: WSJT-X sends the period as whole seconds, so FT4's 7.5 s would arrive as 7. */
+const FIXED_PERIOD = new Set(['FT8', 'FT4', 'WSPR']);
+export const periodS = (st: Pick<WStatus, 'mode' | 'trPeriod'>) => (FIXED_PERIOD.has(st.mode) ? PERIOD_S[st.mode]! : st.trPeriod && st.trPeriod > 0 ? st.trPeriod : PERIOD_S[st.mode] ?? 15);
+const periodMs = (st: Pick<WStatus, 'mode' | 'trPeriod'>) => periodS(st) * 1000;
+/** How many times to call a station that does not answer before stopping auto TX; 0 = never stop (WSJT-X's watchdog only). */
 export const triesLimit = (log: Log) => { const v = Number(log.getState('wsjtx.tries') ?? 1); return Number.isInteger(v) && v >= 0 && v <= 20 ? v : 1; };
 
 const GRID = /^[A-R]{2}\d{2}$/;
+/** A call without the hash brackets WSJT-X puts round a non-standard one: "<PJ4/K1ABC>" -> "PJ4/K1ABC". */
+export const bare = (x: string | undefined) => (x ?? '').replace(/[<>]/g, '').toUpperCase();
 /** Caller and grid from a free-form FT8/FT4 message: "CQ DX K1ABC FN42", "W1XYZ K1ABC -12", "K1ABC W1XYZ RR73". */
 export function parseMessage(msg: string, me: string): { cq: boolean; call: string | null; grid: string | null; toMe: boolean } {
-  const bare = (x: string | undefined) => (x ?? '').replace(/[<>]/g, '');
   const w = msg.trim().toUpperCase().split(/\s+/);
   const cq = w[0] === 'CQ';
   const mine = me.toUpperCase();
@@ -287,13 +335,28 @@ export function parseMessage(msg: string, me: string): { cq: boolean; call: stri
   if (call) { call = call.replace(/[<>]/g, ''); if (!/\d/.test(call) || !/[A-Z]/.test(call) || call.length < 3) call = null; }
   return { cq, call, grid, toMe };
 }
+/** A message that opens a QSO with us: "W1XYZ K1ABC", "W1XYZ K1ABC FN42" or "W1XYZ K1ABC -12", not an R-report, RR73, RRR or 73. */
+export function opensQso(msg: string): boolean {
+  const w = msg.trim().toUpperCase().split(/\s+/);
+  if (w[0] === 'CQ' || (w[1] ?? '').endsWith(';')) return false;
+  if (w.length === 2) return true;
+  const last = w.at(-1)!;
+  return w.length === 3 && (GRID.test(last) && last !== 'RR73' || /^[+-]\d{2}$/.test(last));
+}
+const FINAL = /^(RR73|RRR|73)$/;
+/** How long the CQ auto-answer waits for WSJT-X's own "Call 1st" answer before it replies (0 decides at once; tests). */
+export const cqTiming = { waitMs: 400 };
 
 /** "20M" from a dial frequency in Hz. */
 export const bandOf = (hz: number) => (bandFromFreq(String(hz / 1e6)) ?? '').toUpperCase();
 
 const MAX_DECODES = 400;
 const MAX_INSTANCES = 8;
+const MAX_PINS = 64;
 const MAX_PACKET = 16_384;
+const MAX_NOTICES = 20;
+/** How long a call that addressed us counts as having called (the stale guard and the autolog hold). */
+const CALLED_MS = 600_000;
 
 /**
  * Who may talk to the link: W1GIV_WSJTX_ALLOW, a comma list of addresses or IPv4 CIDRs, "!" to exclude
@@ -314,16 +377,31 @@ export function allowed(address: string, spec = process.env.W1GIV_WSJTX_ALLOW ||
   return rules.some((r) => !r.startsWith('!') && match(r));
 }
 const STALE_MS = 60_000;
+const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 
 export class Hub {
   instances = new Map<string, Instance>();
   private seq = 0;
   /** Set when this logged a QSO, so the next decode re-reads what is worked. */
   private logChanged = false;
+  /** Each instance id stays with the address it was first heard from until the server restarts. */
+  private pins = new Map<string, string>();
+  /** Changes on every start, so the page knows to fetch everything again (decode numbers restart). */
+  readonly boot = Math.random().toString(36).slice(2, 10);
+  /** When any WSJT-X packet was last accepted (survives an instance being forgotten). */
+  lastHeardAt: string | null = null;
   sock: Socket | null = null;
   listening: { port: number; error: string | null } = { port: 0, error: null };
 
   constructor(private log: Log, private cfg: Config) {}
+
+  /** The active rig and the power it is set to, read now; tests replace this. */
+  readPower = async (): Promise<{ rid: number | null; watts: number | null }> => {
+    const rid = activeRigId(this.log);
+    if (!rid) return { rid: null, watts: null };
+    const st = await watcher(this.log, rid).touch().catch(() => null);
+    return { rid, watts: st && st.status === 'online' && st.power !== undefined ? st.power : null };
+  };
 
   /**
    * Who each decoded call is (name "Pat", place "Dayton, OH"), for the band activity list. Looked up in the background
@@ -359,65 +437,60 @@ export class Hub {
     if (this.who.size > 5000) this.who.clear();
   }
 
+  /** Say what the server did on its own: the latest for the page's banner, the last 20 for its history. */
+  private note(inst: Instance, text: string, level?: 'warn' | 'bad'): void {
+    const n: Notice = { at: clock().toISOString(), text, ...(level ? { level } : {}) };
+    inst.notice = n;
+    inst.notices.unshift(n);
+    inst.notices.splice(MAX_NOTICES);
+  }
+
+  /** The site's own CQ (free text): only while it runs does the server answer the first caller. */
+  markSiteCq(inst: Instance, text: string | null): void { inst.siteCq = text ? text.trim().toUpperCase() : undefined; }
+
+  /** A fresh decode from `call` addressed to us on `band` at or after `since` (ms). */
+  private calledSince(inst: Instance, call: string, band: string, since: number): boolean {
+    return (inst.addressed.get(`${call}|${band}`)?.at ?? -1) >= since;
+  }
+
   handle(buf: Buffer, from: { address: string; port: number }): void {
     if (buf.length > MAX_PACKET || !allowed(from.address)) return;
     const m = parse(buf);
     if (!m || !m.id || m.id.length > 64) return;
+    // An instance id stays with the address it was first heard from until restart: a packet from elsewhere with the
+    // same id cannot redirect Halt Tx or replies, nor feed it decodes
+    const pin = this.pins.get(m.id);
+    if (pin !== undefined && pin !== from.address) return;
+    if (pin === undefined) { if (this.pins.size >= MAX_PINS) return; this.pins.set(m.id, from.address); }
     const now = clock().toISOString();
+    this.lastHeardAt = now;
     this.evict(Date.parse(now));
     let inst = this.instances.get(m.id);
-    // An instance stays with the address it was first heard from while it is alive: a packet from elsewhere with
-    // the same id cannot redirect Halt Tx or replies
-    if (inst && inst.address !== from.address && Date.parse(now) - Date.parse(inst.lastSeen) < 120_000) return;
     if (!inst) {
       if (this.instances.size >= MAX_INSTANCES) {
         const oldest = [...this.instances.values()].sort((a, b) => a.lastSeen.localeCompare(b.lastSeen))[0]!;
         this.instances.delete(oldest.id);
       }
-      inst = { id: m.id, address: from.address, port: from.port, version: '', lastSeen: now, status: null, decodes: [], logged: [] };
+      inst = { id: m.id, address: from.address, port: from.port, version: '', lastSeen: now, status: null, decodes: [], logged: [], notices: [], addressed: new Map(), seen: new Map() };
       this.instances.set(m.id, inst);
       // A new instance (or this server just restarted): ask WSJT-X to send its band activity again, so the page is
-      // not empty until the next period
+      // not empty until the next period. Those come back with isNew false and count for nothing but the list.
       if (m.type !== 'close') { const i = inst; setTimeout(() => { this.send(i, encode.replay(i.id)).catch(() => {}); }, 500); }
     }
-    inst.address = from.address; inst.port = from.port; inst.lastSeen = now;
+    inst.port = from.port; inst.lastSeen = now;
     switch (m.type) {
       case 'heartbeat': inst.version = m.version; break;
-      case 'status': if (m.status.decoding || !inst.lastDecodeAt) inst.lastDecodeAt = Date.now(); this.watch60(inst, m.status); this.watchStale(inst, m.status); this.watchTx(inst, m.status); this.watchTries(inst, m.status); this.watchSwr(inst, m.status); inst.status = m.status; break;
-      case 'clear': inst.decodes = []; break;
-      case 'close': this.instances.delete(m.id); break;
-      case 'decode': {
-        const d = m.decode;
-        const me = inst.status?.deCall ?? '';
-        const p = parseMessage(d.message, me);
-        const band = inst.status ? bandOf(inst.status.dialHz) : '';
-        const needed = p.call && band ? neededFor(this.log, p.call, band, d.mode === '~' ? 'FT8' : d.mode === '+' ? 'FT4' : inst.status?.mode ?? 'FT8', p.grid, this.logChanged) : null;
-        const hh = Math.floor(d.timeMs / 3600_000), mm = Math.floor(d.timeMs / 60_000) % 60, ss = Math.floor(d.timeMs / 1000) % 60;
-        const utc = [hh, mm, ss].map((x) => String(x).padStart(2, '0')).join('');
-        this.logChanged = false;
-        // DX: the caller is outside the live station's own DXCC entity
-        const home = liveStation(this.cfg.stations)?.dxcc;
-        const ent = p.call ? entityOf(p.call) : null;
-        const dx = !!(ent?.dxcc && home && ent.dxcc !== home);
-        if (!d.offAir && !d.lowConfidence && p.call && band) {
-          // the period start: today's date with WSJT-X's time of day (yesterday's when that is ahead of the clock)
-          const day = Math.floor(Date.now() / 86400_000) * 86400_000;
-          const at = day + d.timeMs > Date.now() + 60_000 ? day - 86400_000 + d.timeMs : day + d.timeMs;
-          const md = d.mode === '~' ? 'FT8' : d.mode === '+' ? 'FT4' : d.mode === '`' ? 'FST4' : inst.status?.mode ?? d.mode;
-          try { recordRx(this.log, { at, band, freq: (inst.status?.dialHz ?? 0) + d.df, mode: md, call: p.call, grid: p.grid ?? null, snr: d.snr, dt: d.dt }); } catch { /* collecting never breaks decoding */ }
-        }
-        inst.decodes.push({ ...d, seq: ++this.seq, utc, at: now, band, ...p, needed, dx, ...(ent?.dxcc ? { dxcc: ent.dxcc } : {}) });
-        // Calling CQ (the site sends it as free text, which WSJT-X does not auto-sequence): answer the first station
-        // that calls us in a period, as WSJT-X's "Call 1st" would. The exchange then runs on WSJT-X's auto-sequencing.
-        const tx = inst.status?.txMessage.trim() ?? '';
-        if (p.toMe && p.call && tx.startsWith('CQ ') && inst.status?.txEnabled && inst.answeredUtc !== utc && !d.lowConfidence) {
-          inst.answeredUtc = utc;
-          this.send(inst, encode.reply(inst.id, d, 0)).catch(() => {});
-          inst.notice = { at: now, text: `${p.call} answered your CQ: replying.` };
-        }
-        if (inst.decodes.length > MAX_DECODES) inst.decodes.splice(0, inst.decodes.length - MAX_DECODES);
+      case 'status': {
+        if (m.status.decoding || !inst.lastDecodeAt) inst.lastDecodeAt = Date.now();
+        // the site's CQ ends when Enable Tx goes off
+        if (inst.status?.txEnabled && !m.status.txEnabled) inst.siteCq = undefined;
+        this.watch60(inst, m.status); this.watchStale(inst, m.status); this.watchTx(inst, m.status); this.watchTries(inst, m.status); this.watchSwr(inst, m.status);
+        inst.status = m.status;
         break;
       }
+      case 'clear': inst.decodes = []; break;
+      case 'close': this.instances.delete(m.id); break;
+      case 'decode': this.onDecode(inst, m.decode, now); break;
       case 'adif': this.logAdif(inst, m.adif); break;
       case 'wspr': {
         // a WSPR spot as a decode line: "K1ABC FN42 37" (dBm), offset from the dial in Hz, drift kept
@@ -435,84 +508,174 @@ export class Hub {
     }
   }
 
+  private onDecode(inst: Instance, d: WDecode, now: string): void {
+    const me = inst.status?.deCall ?? '';
+    const p = parseMessage(d.message, me);
+    const band = inst.status ? bandOf(inst.status.dialHz) : '';
+    const needed = p.call && band ? neededFor(this.log, p.call, band, d.mode === '~' ? 'FT8' : d.mode === '+' ? 'FT4' : inst.status?.mode ?? 'FT8', p.grid, this.logChanged) : null;
+    const hh = Math.floor(d.timeMs / 3600_000), mm = Math.floor(d.timeMs / 60_000) % 60, ss = Math.floor(d.timeMs / 1000) % 60;
+    const utc = [hh, mm, ss].map((x) => String(x).padStart(2, '0')).join('');
+    this.logChanged = false;
+    // DX: the caller is outside the live station's own DXCC entity
+    const home = liveStation(this.cfg.stations)?.dxcc;
+    const ent = p.call ? entityOf(p.call) : null;
+    const dx = !!(ent?.dxcc && home && ent.dxcc !== home);
+    // A replayed decode (isNew false: band activity sent again after a restart) is old and maybe from another band:
+    // it is listed, but it is no evidence of who called, starts nothing and is not collected again
+    const fresh = d.isNew && !d.offAir;
+    const nowMs = Date.parse(now);
+    if (fresh && !d.lowConfidence) inst.watchSince ??= nowMs;
+    if (fresh && !d.lowConfidence && p.call && band) {
+      // the period start: today's date with WSJT-X's time of day (yesterday's when that is ahead of the clock)
+      const day = Math.floor(Date.now() / 86400_000) * 86400_000;
+      const at = day + d.timeMs > Date.now() + 60_000 ? day - 86400_000 + d.timeMs : day + d.timeMs;
+      const md = d.mode === '~' ? 'FT8' : d.mode === '+' ? 'FT4' : d.mode === '`' ? 'FST4' : inst.status?.mode ?? d.mode;
+      try { recordRx(this.log, { at, band, freq: (inst.status?.dialHz ?? 0) + d.df, mode: md, call: p.call, grid: p.grid ?? null, snr: d.snr, dt: d.dt }); } catch { /* collecting never breaks decoding */ }
+      inst.seen.set(`${p.call}|${band}`, nowMs);
+      if (p.toMe) inst.addressed.set(`${p.call}|${band}`, { call: p.call, band, at: nowMs, utc, snr: d.snr, message: d.message.trim() });
+      if (inst.seen.size > 3000) this.prune(inst, nowMs);
+    }
+    inst.decodes.push({ ...d, seq: ++this.seq, utc, at: now, band, ...p, needed, dx, ...(ent?.dxcc ? { dxcc: ent.dxcc } : {}) });
+    if (inst.decodes.length > MAX_DECODES) inst.decodes.splice(0, inst.decodes.length - MAX_DECODES);
+    if (!fresh || d.lowConfidence || !p.toMe || !p.call || !inst.status) return;
+    const st = inst.status;
+    // After our last allowed call: their answer turns Enable Tx back on through a Reply (a double-click on it), so
+    // WSJT-X sends the next message of the exchange. Nothing is sent when both sides have already signed (73).
+    const w = inst.wait;
+    if (w && !w.replied && p.call === w.dx && nowMs <= w.until) {
+      w.replied = true;
+      const theirs = d.message.trim().toUpperCase().split(/\s+/).at(-1) ?? '';
+      if (FINAL.test(w.last.split(/\s+/).at(-1) ?? '') && FINAL.test(theirs)) { this.note(inst, `${p.call} sent ${theirs}: the QSO is complete.`); return; }
+      this.send(inst, encode.reply(inst.id, d, 0)).catch(() => {});
+      this.note(inst, `${p.call} answered (${d.message.trim()}): replying.`);
+      return;
+    }
+    // Calling CQ (WSJT-X's own or the site's free text): the first station that opens a QSO with us in a period gets
+    // a report, as WSJT-X's "Call 1st" would, so it goes CQ, report, RR73. Not a late R-report, RR73 or 73, nor a call
+    // logged on this band in the last 10 minutes. The server waits a moment first: when "Call 1st" is on, WSJT-X has
+    // answered by itself and its message no longer starts with CQ, so nothing is sent twice.
+    const tx = st.txMessage.trim().toUpperCase();
+    if (tx.startsWith('CQ ') && st.txEnabled && inst.answeredUtc !== utc && opensQso(d.message)
+      && !inst.logged.some((l) => l.call.toUpperCase() === p.call && l.band.toUpperCase() === band && nowMs - Date.parse(l.at) < CALLED_MS)) {
+      inst.answeredUtc = utc;
+      const call = p.call;
+      const go = () => {
+        const s2 = inst.status;
+        if (!s2 || !s2.txEnabled || !s2.txMessage.trim().toUpperCase().startsWith('CQ ')) return; // WSJT-X answered, or TX went off
+        this.send(inst, encode.reply(inst.id, d, 0)).catch(() => {});
+        this.note(inst, `${call} answered your CQ: replying.`);
+      };
+      if (!cqTiming.waitMs) go(); else setTimeout(go, cqTiming.waitMs).unref?.();
+    }
+  }
+
+  private prune(inst: Instance, now: number): void {
+    for (const [k, t] of inst.seen) if (now - t > 900_000) inst.seen.delete(k);
+    for (const [k, c] of inst.addressed) if (now - c.at > 900_000) inst.addressed.delete(k);
+  }
+
   /**
    * One call, then stop (the owner's rule; the exchange itself stays automatic). WSJT-X repeats a call every period
-   * until its watchdog. After `tries` transmissions of one message to one call, the server waits for the other
-   * station's period to be decoded: when WSJT-X ends its last decode pass of that period (measured: about 14.8 s into
-   * a 15 s FT8 period, after passes near 11.9 and 13.6 s) and still holds the same message, nobody answered, so it
-   * sends Halt Tx (auto only) before the next slot keys the radio. An answer is decoded by then and has already moved
-   * the message on, so this cannot cut one off. Backstop: if the repeat starts anyway, it is halted at once.
+   * until its watchdog. Fail-safe: the moment our last allowed transmission of a message ends, Enable Tx is turned
+   * off (auto only), so WSJT-X cannot key in the next slot. If their answer is decoded (in any pass, even one that
+   * runs past the boundary), the server sends a Reply on that decode, which is a double-click: WSJT-X moves to the
+   * next message and turns Enable Tx on again. No answer, nothing keys; there is no race with the period boundary.
+   * Turning Enable Tx on again by hand is one more try, stopped the same way. Backstop: a repeat that starts anyway
+   * with no answer and no new try is halted at once.
    */
   private watchTries(inst: Instance, next: WStatus): void {
     const prev = inst.status;
     const limit = triesLimit(this.log);
-    const msg = next.txMessage.trim();
-    const calling = !!next.dxCall && msg.startsWith(`${next.dxCall} `);
-    const key = calling ? `${next.dxCall}|${msg}` : '';
+    const msg = next.txMessage.trim().toUpperCase();
+    const words = msg.split(/\s+/);
+    const dx = bare(next.dxCall);
+    // "K1ABC W1XYZ EM58", or with a non-standard call in brackets: "<PJ4/K1ABC> W1XYZ -12"
+    const calling = !!dx && words.length >= 2 && bare(words[0]) === dx;
+    const key = calling ? `${dx}|${msg}` : '';
+    if (inst.wait && inst.wait.dx !== dx) inst.wait = undefined; // another station picked
     if (key !== inst.tries?.key) inst.tries = { key, n: 0, stopped: false };
+    const t = inst.tries;
     if (!calling || !limit) return;
-    const t = inst.tries!;
-    const stop = (when: string, now: boolean) => {
-      t.stopped = true;
-      this.send(inst, encode.haltTx(inst.id, !now)).catch(() => {});
-      inst.notice = { at: clock().toISOString(), text: `No answer from ${next.dxCall} after ${t.n} call${t.n === 1 ? '' : 's'}: auto TX stopped ${when}.` };
-    };
+    if (t.stopped) {
+      if (!next.txEnabled) t.off = true;
+      else if (t.off) { t.manual = true; t.off = false; }
+    }
     if (next.transmitting && !prev?.transmitting) {
-      if (t.n < limit) { t.n++; return; }
-      const dx = next.dxCall.toUpperCase();
-      if (inst.decodes.some((d) => d.call === dx && d.toMe && Date.parse(d.at) >= (t.txEnd ?? 0))) return; // they answered
-      if (!t.stopped) stop('as the repeat began', true);
+      if (t.stopped) {
+        if (!t.manual && !this.calledSince(inst, dx, bandOf(next.dialHz), t.txEnd ?? 0)) {
+          this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
+          this.note(inst, `WSJT-X started calling ${dx} again with no answer: halted.`, 'warn');
+          return;
+        }
+        t.stopped = false; t.manual = false; t.off = false;
+      }
+      t.n++;
       return;
     }
-    if (prev?.transmitting && !next.transmitting && t.n >= limit) { t.heardUntil = clock().getTime() + 2 * periodMs(next); t.txEnd = clock().getTime(); }
-    // The last decode pass of their period just ended and WSJT-X still means to call again. Judge by the decodes the
-    // server holds, not by WSJT-X's message: on 2026-12-09 it reported the pass done before moving its message on
-    // after KE2UK answered at -24 in that pass. Wait 150 ms for stragglers, then stop only if nothing from them to us
-    // arrived since our transmission ended.
-    if (prev?.decoding && !next.decoding && t.n >= limit && !t.stopped && next.txEnabled && t.heardUntil && clock().getTime() < t.heardUntil) {
-      const len = periodMs(next);
-      if (clock().getTime() % len >= len * 0.94) {
-        const dx = next.dxCall.toUpperCase(), since = t.txEnd ?? 0;
-        const answered = () => inst.decodes.some((d) => d.call === dx && d.toMe && Date.parse(d.at) >= since);
-        if (answered()) return;
-        const check = () => { if (inst.tries === t && !t.stopped && inst.status?.txEnabled && !answered()) stop('after their period was decoded', false); };
-        if (!guardTiming.answerWaitMs) check(); else setTimeout(check, guardTiming.answerWaitMs).unref?.();
-      }
+    if (prev?.transmitting && !next.transmitting && t.n >= limit && !t.stopped) {
+      const now = clock().getTime();
+      t.stopped = true; t.txEnd = now; t.off = false; t.manual = false;
+      if (!next.txEnabled) return; // already off: the operator stopped it, the server answers nothing for him
+      inst.wait = { dx, since: now, until: now + 2 * periodMs(next) + 3_000, last: msg, replied: false };
+      this.send(inst, encode.haltTx(inst.id, true)).catch(() => {});
+      this.note(inst, `Called ${dx} ${t.n === 1 ? 'once' : `${t.n} times`}: Enable Tx is off until ${dx} answers.`);
     }
   }
 
   /**
    * US 60 m rules (src/rules60.ts) for WSJT-X, which keys the radio on its own. On 60 m: a signal (dial + Tx offset,
-   * the mode's width) outside the segment or a channel turns Enable Tx off before it can key; a radio set over the
-   * limit while TX is enabled is turned down to it; and a transmission that starts against the rules anyway is
-   * halted at once. The SWR guard also halts on a forward reading well over the limit.
+   * the mode's width) outside the segment or a channel turns Enable Tx off before it can key; a power the server
+   * cannot read turns it off too (the 9.15 W ERP limit cannot be checked); a radio set over the limit while TX is
+   * enabled is turned down to it; and a transmission that starts against the rules, or with the power unknown, is
+   * halted at once. The SWR guard also halts on a forward reading over the limit.
    */
-  private last60 = 0;
   private watch60(inst: Instance, next: WStatus): void {
     if (!is60m(next.dialHz)) return;
-    const lo = next.dialHz + next.txDf, hi = lo + (SIGNAL_HZ[next.mode] ?? 200);
-    const rid = activeRigId(this.log);
-    const st = rid ? watcher(this.log, rid).state : null;
-    const watts = st && st.status === 'online' && st.power !== undefined && Date.now() - Date.parse(st.at) < 120_000 ? st.power : null;
+    const [lo, hi] = txSpan(next);
     const where = check60(lo, hi, 'PKTUSB', null);
-    const over = !where && watts !== null ? check60(lo, hi, 'PKTUSB', watts) : null;
+    const pw = inst.power60 && Date.now() - inst.power60.at < 20_000 ? inst.power60 : null;
+    if (!pw || Date.now() - pw.at > 5_000) this.probe60(inst);
     const startedNow = next.transmitting && !inst.status?.transmitting;
-    if (startedNow && (where || over)) {
-      this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
-      inst.notice = { at: clock().toISOString(), text: `Transmit stopped: ${where ?? over}`, level: 'bad' };
+    if (startedNow) {
+      const why = where ?? (pw?.watts == null ? 'the server cannot read the radio\'s power, so the 60 m power limit cannot be checked.' : check60(lo, hi, 'PKTUSB', pw.watts));
+      if (why) {
+        this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
+        this.note(inst, `Transmit stopped: ${why}`, 'bad');
+      }
       return;
     }
-    if (next.transmitting || !next.txEnabled || Date.now() - this.last60 < 20_000) return;
-    if (where) {
-      this.last60 = Date.now();
+    this.idle60(inst, next, where, pw);
+  }
+  /** 60 m while not transmitting: turn Enable Tx off, or the power down, before WSJT-X keys. */
+  private idle60(inst: Instance, next: WStatus, where: string | null, pw: Instance['power60'] | null): void {
+    if (next.transmitting || !next.txEnabled || Date.now() - (inst.last60 ?? 0) < 20_000) return;
+    const [lo, hi] = txSpan(next);
+    const off = (why: string) => {
+      inst.last60 = Date.now();
       this.send(inst, encode.haltTx(inst.id, true)).catch(() => {});
-      inst.notice = { at: clock().toISOString(), text: `Enable Tx turned off: ${where} Move the Tx offset or the dial.`, level: 'bad' };
-    } else if (over && rid) {
-      this.last60 = Date.now();
-      const lim = where60(lo, hi)!.maxW;
-      setRig(this.log, rid, { power: lim }).catch(() => {});
-      inst.notice = { at: clock().toISOString(), text: `Power turned down to ${lim} W: the 60 m limit (9.15 W ERP).`, level: 'warn' };
-    }
+      this.note(inst, `Enable Tx turned off: ${why}`, 'bad');
+    };
+    if (where) return off(`${where} Move the Tx offset or the dial.`);
+    if (!pw) return; // reading now; decided when it comes back
+    if (pw.watts === null) return off('the server cannot read the radio\'s power on 60 m, so it cannot keep to the 9.15 W ERP limit. Check the radio link on Tune & SWR.');
+    const over = check60(lo, hi, 'PKTUSB', pw.watts);
+    if (!over) return;
+    const lim = where60(lo, hi)!.maxW;
+    if (!pw.rid) return off(over);
+    inst.last60 = Date.now();
+    inst.power60 = undefined;
+    setRig(this.log, pw.rid, { power: lim }).catch(() => {});
+    this.note(inst, `Power turned down to ${lim} W: the 60 m limit.`, 'warn');
+  }
+  private probe60(inst: Instance): void {
+    if (inst.power60Busy) return;
+    inst.power60Busy = true;
+    this.readPower().catch(() => ({ rid: null, watts: null })).then((r) => {
+      inst.power60Busy = false;
+      inst.power60 = { ...r, at: Date.now() };
+      const st = inst.status;
+      if (st && is60m(st.dialHz)) { const [lo, hi] = txSpan(st); this.idle60(inst, st, check60(lo, hi, 'PKTUSB', null), inst.power60); }
+    });
   }
 
   /**
@@ -534,32 +697,34 @@ export class Hub {
   }
 
   /**
-   * Never answer a station that did not call: a report, R-report, RR73, RRR or 73 goes only to a station decoded
-   * calling us on this band in the last 10 minutes. On 2026-12-09 WSJT-X, calling CQ, sent "KG6PH W1GIV 73" to a call
-   * left in its DX box from a QSO on another band, then auto-logged it. When the server has watched long enough to
-   * know (decodes going back two minutes), such a transmission is halted the moment it starts.
+   * Never answer a station that did not call: an R-report, RR73, RRR or 73 goes only to a station decoded calling us
+   * on this band in the last 10 minutes; a plain report (a first call that skips the grid) also to a station decoded
+   * on this band at all (its CQ). WSJT-X once sent a 73 to a call left in its DX box from a QSO on another band, then
+   * auto-logged it. When the server has watched long enough to know (fresh decodes for two minutes), such a
+   * transmission is halted the moment it starts.
    */
   private watchStale(inst: Instance, next: WStatus): void {
     if (!next.transmitting || inst.status?.transmitting) return;
     const words = next.txMessage.trim().toUpperCase().split(/\s+/);
-    const dx = next.dxCall.toUpperCase();
-    if (!dx || words[0] !== dx || words.length < 3) return;
-    const last = words[words.length - 1]!;
-    if (!/^(R?[+-]\d{2}|RR73|RRR|73)$/.test(last)) return; // a first call ends in a grid (or nothing): fine
+    const dx = bare(next.dxCall);
+    if (!dx || bare(words[0]) !== dx || words.length < 3) return;
+    const last = words.at(-1)!;
+    const report = /^[+-]\d{2}$/.test(last);
+    if (!report && !/^(R[+-]\d{2}|RR73|RRR|73)$/.test(last)) return; // a first call ends in a grid (or nothing): fine
     const now = clock().getTime();
-    const first = inst.decodes[0] ? Date.parse(inst.decodes[0].at) : now;
-    if (now - first < 120_000) return;
+    if (!inst.watchSince || now - inst.watchSince < 120_000) return;
     const band = bandOf(next.dialHz);
-    if (inst.decodes.some((d) => d.call === dx && d.toMe && now - Date.parse(d.at) < 600_000 && (!d.band || d.band === band))) return;
+    if (this.calledSince(inst, dx, band, now - CALLED_MS)) return;
+    if (report && (inst.seen.get(`${dx}|${band}`) ?? -1) >= now - CALLED_MS) return;
     this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
-    inst.notice = { at: clock().toISOString(), text: `WSJT-X started "${next.txMessage.trim()}" but ${dx} has not called you on ${band.toLowerCase()}: stopped. A leftover DX call; pick a station or call CQ again.`, level: 'warn' };
+    this.note(inst, `WSJT-X started "${next.txMessage.trim()}" but ${dx} has not called you on ${band.toLowerCase()}: stopped. A leftover DX call; pick a station or call CQ again.`, 'warn');
   }
 
   /**
    * SWR guard. While WSJT-X transmits, keep the active rig's watcher polling (SWR, forward watts, ALC once a second)
    * and look at each reading with PTT on: SWR at or above `warn` leaves a notice; at or above `stop` on two readings
-   * in a row (one can be a ramp-up glitch) the server sends Halt Tx at once and says why. The worst reading of each
-   * transmission is kept for the page.
+   * in a row (one can be a ramp-up glitch) the server sends Halt Tx at once and says why. On 60 m, forward power over
+   * 1.1 times the limit on two readings in a row halts too. The worst reading of each transmission is kept.
    */
   private watchSwr(inst: Instance, next: WStatus): void {
     if (!next.transmitting) { if (inst.swrTimer) { clearInterval(inst.swrTimer); inst.swrTimer = undefined; } return; }
@@ -569,19 +734,20 @@ export class Hub {
     const lim = swrLimits(this.log);
     const meter: NonNullable<Instance['meter']> = { at: clock().toISOString(), swr: null, peakSwr: null, fwd: null, alc: null, band: bandOf(next.dialHz) };
     inst.meter = meter;
-    let high = 0;
+    let high = 0, hot = 0;
     const tick = async () => {
       const st = await watcher(this.log, rid).touch().catch(() => null);
       if (!st || st.status !== 'online' || !st.ptt || !inst.status?.transmitting) return;
       meter.at = clock().toISOString();
       if (st.fwd !== undefined) {
         meter.fwd = st.fwd; inst.txAcc?.fwd.push(st.fwd);
-        const dial = inst.status?.dialHz ?? 0;
-        const lim = is60m(dial) ? where60(dial + (inst.status?.txDf ?? 0), dial + (inst.status?.txDf ?? 0) + 50)?.maxW : undefined;
-        if (lim !== undefined && st.fwd > lim * 1.5) {
+        const s = inst.status;
+        const max = is60m(s.dialHz) ? where60(...txSpan(s))?.maxW : undefined;
+        if (max !== undefined && st.fwd > max * 1.1) hot++; else hot = 0;
+        if (max !== undefined && hot >= 2) {
           clearInterval(inst.swrTimer); inst.swrTimer = undefined;
           this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
-          inst.notice = { at: clock().toISOString(), text: `Transmit stopped: the radio reads ${st.fwd.toFixed(0)} W forward on 60 m, over the ${lim} W limit. Check the power setting.`, level: 'bad' };
+          this.note(inst, `Transmit stopped: the radio reads ${st.fwd.toFixed(1)} W forward on 60 m, over the ${max} W limit. Check the power setting.`, 'bad');
           return;
         }
       }
@@ -593,22 +759,22 @@ export class Hub {
       if (high >= 2) {
         clearInterval(inst.swrTimer); inst.swrTimer = undefined;
         this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
-        inst.notice = { at: clock().toISOString(), text: `SWR ${st.swr.toFixed(1)} on ${meter.band.toLowerCase()}: transmit stopped. Check the antenna and tuner before you transmit again.`, level: 'bad' };
+        this.note(inst, `SWR ${st.swr.toFixed(1)} on ${meter.band.toLowerCase()}: transmit stopped. Check the antenna and tuner before you transmit again.`, 'bad');
       } else if (st.swr >= lim.warn && !(inst.notice?.level === 'warn' && Date.now() - Date.parse(inst.notice.at) < 60_000)) {
-        inst.notice = { at: clock().toISOString(), text: `SWR ${st.swr.toFixed(1)} on ${meter.band.toLowerCase()}: high. The server stops TX at ${lim.stop}.`, level: 'warn' };
+        this.note(inst, `SWR ${st.swr.toFixed(1)} on ${meter.band.toLowerCase()}: high. The server stops TX at ${lim.stop}.`, 'warn');
       }
     };
     inst.swrTimer = setInterval(() => void tick(), 1000);
     inst.swrTimer.unref?.();
   }
 
-  /** DXCC entities and US states worked and confirmed (LoTW), all stations, for the band activity flags; one minute old at most. */
+  /** DXCC entities and US states worked and confirmed (LoTW) for the live station, for the band activity flags; one minute old at most. */
   private awardsAt = 0;
   private awardsSent = 0;
   private awardSets: { dxcc: { worked: string[]; confirmed: string[] }; states: { worked: string[]; confirmed: string[] } } | null = null;
   awardsNow() {
     if (!this.awardSets || Date.now() - this.awardsAt > 60_000) {
-      const a = awards(this.log);
+      const a = awards(this.log, liveStation(this.cfg.stations)?.id);
       this.awardSets = {
         dxcc: { worked: a.dxcc.entities.map((e) => e.dxcc), confirmed: a.dxcc.entities.filter((e) => e.confirmed).map((e) => e.dxcc) },
         states: { worked: a.was.states.map((x) => x.state), confirmed: a.was.states.filter((x) => x.confirmed).map((x) => x.state) },
@@ -660,22 +826,40 @@ export class Hub {
     });
   }
 
+  /** When WSJT-X was last heard from, or last logged a QSO here, for the page when nothing is linked now. */
+  private lastHeard(): string | null {
+    let q: string | null = null;
+    try { q = (this.log.db.prepare("SELECT MAX(created_at) AS t FROM qsos WHERE source = 'wsjtx'").get() as { t: string | null } | undefined)?.t ?? null; } catch { /* no log table */ }
+    return [this.lastHeardAt, q].filter((x): x is string => !!x).sort().at(-1) ?? null;
+  }
+
   json(since = 0) {
     const now = clock().getTime();
-    return {
-      // where WSJT-X should send (the host's LAN address, from the stack's env; the container cannot see it)
-      listening: { ...this.listening, advertise: process.env.W1GIV_WSJTX_ADVERTISE || null },
-      instances: [...this.instances.values()].map((i) => ({
+    const instances = [...this.instances.values()].map((i) => {
+      const band = i.status ? bandOf(i.status.dialHz) : null;
+      return {
         id: i.id, address: i.address, version: i.version, lastSeen: i.lastSeen, online: now - Date.parse(i.lastSeen) < STALE_MS,
-        status: i.status, band: i.status ? bandOf(i.status.dialHz) : null,
+        status: i.status, band, periodS: i.status ? periodS(i.status) : null,
         decodes: i.decodes.filter((d) => d.seq > since),
+        /** The oldest decode the server still holds: the page drops anything older (cleared, or trimmed). */
+        firstSeq: i.decodes[0]?.seq ?? null,
         // name and place of every call in the last 200 decodes (filled in as lookups finish, so sent whole each time)
         who: Object.fromEntries([...new Set(i.decodes.slice(-200).map((d) => d.call).filter((c): c is string => !!c))].map((c) => [c, this.whoFor(c)]).filter(([, w]) => w)), lastSeq: i.decodes.at(-1)?.seq ?? since, logged: i.logged,
-        tries: i.tries && i.tries.key ? { call: i.tries.key.split('|')[0], n: i.tries.n, stopped: i.tries.stopped } : null, notice: i.notice ?? null, meter: i.meter ?? null,
+        // who called us on this band in the last 10 minutes, newest first
+        callers: [...i.addressed.values()].filter((c) => c.band === band && now - c.at < CALLED_MS).sort((a, b) => b.at - a.at).slice(0, 12)
+          .map((c) => ({ call: c.call, at: new Date(c.at).toISOString(), utc: c.utc, snr: c.snr, message: c.message })),
+        tries: i.tries && i.tries.key ? { call: i.tries.key.split('|')[0], n: i.tries.n, stopped: i.tries.stopped } : null, notice: i.notice ?? null, notices: i.notices, meter: i.meter ?? null,
         // WSJT-X decodes every period it receives; none for 3 periods while online means its audio input stalled
         // (seen 2026-12-09 after a band change: Monitor on, waterfall frozen, fixed by restarting WSJT-X)
         stalledS: i.status && now - Date.parse(i.lastSeen) < STALE_MS && i.lastDecodeAt && now - i.lastDecodeAt > 3 * periodMs(i.status) ? Math.round((now - i.lastDecodeAt) / 1000) : null,
-      })).sort((a, b) => b.lastSeen.localeCompare(a.lastSeen)),
+      };
+    }).sort((a, b) => b.lastSeen.localeCompare(a.lastSeen));
+    return {
+      boot: this.boot,
+      // where WSJT-X should send (the host's LAN address, from the stack's env; the container cannot see it)
+      listening: { ...this.listening, advertise: process.env.W1GIV_WSJTX_ADVERTISE || null },
+      instances,
+      lastHeard: instances.length ? null : this.lastHeard(),
       triesLimit: triesLimit(this.log), swr: swrLimits(this.log),
       // only on a full fetch (since=0) and once a minute after, to keep the 0.5 s polls small
       ...(since === 0 || Date.now() - this.awardsSent > 60_000 ? (this.awardsSent = Date.now(), { awards: this.awardsNow() }) : {}),
@@ -710,16 +894,32 @@ export function stampMobile(cfg: Config, log: Log, rec: Record<string, string>):
   if (!rec.MY_CNTY && here.county) rec.MY_CNTY = here.state ? `${here.state},${here.county}` : here.county;
 }
 
+/** Why a QSO is held: no live profile takes it, or the server never heard the station call. */
+export type HoldKind = 'profile' | 'unheard';
+const pendingReady = new WeakSet<Log>();
+/** The `kind` column, added to tables made before it existed (holds from then: by their reason). */
+function pendingTable(log: Log): void {
+  if (pendingReady.has(log)) return;
+  const cols = (log.db.prepare('PRAGMA table_info(wsjtx_pending)').all() as { name: string }[]).map((c) => c.name);
+  if (!cols.includes('kind')) {
+    log.db.exec("ALTER TABLE wsjtx_pending ADD COLUMN kind TEXT NOT NULL DEFAULT 'profile'");
+    log.db.exec("UPDATE wsjtx_pending SET kind = 'unheard' WHERE reason LIKE 'Never decoded%'");
+  }
+  pendingReady.add(log);
+}
+
 /**
- * Log a WSJT-X QSO, or keep it in wsjtx_pending with the reason when no live profile takes it, so nothing WSJT-X
- * logged is lost: the Digital page lists those and retries them after a profile is fixed.
+ * Log a WSJT-X QSO, or keep it in wsjtx_pending with the reason when no live profile takes it or the server could
+ * not confirm the station called, so nothing WSJT-X logged is lost: the Digital page lists those for review.
  */
 export function logOrHold(cfg: Config, log: Log, rec: Record<string, string>, instance: string, hold?: string | null): { id: number | null; error?: string; pending?: number } {
+  pendingTable(log);
   const problems = newQsoProblems(cfg, [rec]);
   if (problems.length || hold) {
     const reason = hold || problems[0]!.reason;
-    const r = log.db.prepare('INSERT INTO wsjtx_pending (at, instance, call, adif, reason) VALUES (?, ?, ?, ?, ?)')
-      .run(clock().toISOString(), instance, rec.CALL ?? '', JSON.stringify(rec), reason);
+    const kind: HoldKind = hold ? 'unheard' : 'profile';
+    const r = log.db.prepare('INSERT INTO wsjtx_pending (at, instance, call, adif, reason, kind) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(clock().toISOString(), instance, rec.CALL ?? '', JSON.stringify(rec), reason, kind);
     return { id: null, error: reason, pending: Number(r.lastInsertRowid) };
   }
   const added = log.addQso(rec, 'wsjtx');
@@ -728,36 +928,47 @@ export function logOrHold(cfg: Config, log: Log, rec: Record<string, string>, in
 }
 
 /**
- * A QSO WSJT-X logged with a station it never decoded calling us: on 2026-12-09 WSJT-X sent "KG6PH W1GIV 73" to a
- * call left over from a QSO on another band, and auto-logged it. Held for review (Log anyway / Discard on Digital)
- * when the server saw this instance decoding over the whole QSO window and nothing from that call addressed us on
- * the band. Without that coverage (a restart, a gap) the QSO is logged as before.
+ * A QSO WSJT-X logged that the server cannot confirm: the station was never decoded calling us on the band in the
+ * 10 minutes up to the QSO (WSJT-X once sent a 73 to a call left over from a QSO on another band, and auto-logged
+ * it), or the server was not receiving this instance's decodes over the QSO (a restart, a gap, a packet from
+ * nowhere). Held for review (Log anyway / Discard on Digital).
  */
-export function unheard(inst: Pick<Instance, 'decodes'>, rec: Record<string, string>): string | null {
-  const call = (rec.CALL ?? '').toUpperCase();
+export function unheard(inst: Pick<Instance, 'addressed' | 'watchSince'>, rec: Record<string, string>): string | null {
+  const call = bare(rec.CALL);
+  if (!call) return null;
   const on = rec.QSO_DATE && rec.TIME_ON ? Date.parse(`${rec.QSO_DATE.slice(0, 4)}-${rec.QSO_DATE.slice(4, 6)}-${rec.QSO_DATE.slice(6, 8)}T${rec.TIME_ON.slice(0, 2)}:${rec.TIME_ON.slice(2, 4)}:${(rec.TIME_ON.slice(4, 6) || '00')}Z`) : NaN;
-  if (!call || !Number.isFinite(on) || !inst.decodes.length) return null;
-  const first = Date.parse(inst.decodes[0]!.at);
-  if (!(first < on - 120_000)) return null; // not watching long enough to know
+  if (!Number.isFinite(on)) return `WSJT-X sent no QSO time for ${call}, so the server cannot check that the station called you. Log it anyway or discard.`;
+  if (!inst.watchSince || inst.watchSince > on - 60_000) return `The server was not receiving WSJT-X's decodes before this QSO began (${hhmm(on)} UTC), so it cannot confirm ${call} called you. Log it anyway or discard.`;
   const band = (rec.BAND ?? '').toUpperCase();
-  const heard = inst.decodes.some((d) => d.call === call && d.toMe && Date.parse(d.at) >= on - 600_000 && (!band || !d.band || d.band === band));
+  const heard = [...inst.addressed.values()].some((c) => c.call === call && (!band || c.band === band) && c.at >= on - CALLED_MS);
   return heard ? null : `Never decoded ${call} calling you${band ? ` on ${band.toLowerCase()}` : ''}: WSJT-X may have logged a leftover DX call. Log it anyway or discard.`;
 }
 
-export const pendingList = (log: Log) => (log.db.prepare('SELECT id, at, instance, call, reason, adif FROM wsjtx_pending ORDER BY id DESC').all() as { id: number; at: string; instance: string; call: string; reason: string; adif: string }[])
-  .map((r) => { const q = JSON.parse(r.adif) as Record<string, string>; return { id: r.id, at: r.at, instance: r.instance, call: r.call, reason: r.reason, band: q.BAND ?? '', mode: q.MODE ?? '', date: q.QSO_DATE ?? '', time: q.TIME_ON ?? '', myGrid: q.MY_GRIDSQUARE ?? '', stationCall: q.STATION_CALLSIGN ?? '' }; });
+export const pendingList = (log: Log) => {
+  pendingTable(log);
+  return (log.db.prepare('SELECT id, at, instance, call, reason, adif, kind FROM wsjtx_pending ORDER BY id DESC').all() as { id: number; at: string; instance: string; call: string; reason: string; adif: string; kind: HoldKind }[])
+    .map((r) => { const q = JSON.parse(r.adif) as Record<string, string>; return { id: r.id, at: r.at, instance: r.instance, call: r.call, reason: r.reason, kind: r.kind, band: q.BAND ?? '', mode: q.MODE ?? '', date: q.QSO_DATE ?? '', time: q.TIME_ON ?? '', myGrid: q.MY_GRIDSQUARE ?? '', stationCall: q.STATION_CALLSIGN ?? '' }; });
+};
 
-/** Try every held QSO again (after a profile was added or fixed); returns how many went into the log. */
-export function retryPending(cfg: Config, log: Log, id?: number): { logged: number; still: number } {
-  const rows = (id ? log.db.prepare('SELECT id, adif FROM wsjtx_pending WHERE id = ?').all(id) : log.db.prepare('SELECT id, adif FROM wsjtx_pending').all()) as { id: number; adif: string }[];
+/**
+ * Try held QSOs again: without `force`, only the ones no profile took (after a profile was added or fixed); with
+ * `force` and an id, that one QSO even if the server never heard the station (the page's Log anyway). A row stays
+ * when the log refuses it. Returns how many went into the log.
+ */
+export function retryPending(cfg: Config, log: Log, id?: number, force = false): { logged: number; still: number } {
+  pendingTable(log);
+  const rows = (id !== undefined ? log.db.prepare('SELECT id, adif, kind FROM wsjtx_pending WHERE id = ?').all(id) : log.db.prepare("SELECT id, adif, kind FROM wsjtx_pending WHERE kind = 'profile'").all()) as { id: number; adif: string; kind: HoldKind }[];
   let logged = 0;
   for (const r of rows) {
+    if (r.kind === 'unheard' && !force) continue;
     const rec = JSON.parse(r.adif) as Record<string, string>;
     if (newQsoProblems(cfg, [rec]).length) continue;
-    log.addQso(rec, 'wsjtx');
+    const added = log.addQso(rec, 'wsjtx');
+    if (!added) continue;
     log.db.prepare('DELETE FROM wsjtx_pending WHERE id = ?').run(r.id);
     logged++;
   }
+  if (logged) kickQrz(cfg, log);
   const still = (log.db.prepare('SELECT COUNT(*) AS n FROM wsjtx_pending').get() as { n: number }).n;
   return { logged, still };
 }
@@ -778,7 +989,7 @@ const target = (c: Ctx, b: Record<string, unknown>) => {
 
 export const wsjtx: Feature = {
   name: 'wsjtx',
-  schema: 'CREATE TABLE IF NOT EXISTS wsjtx_pending (id INTEGER PRIMARY KEY, at TEXT NOT NULL, instance TEXT NOT NULL, call TEXT NOT NULL, adif TEXT NOT NULL, reason TEXT NOT NULL);',
+  schema: "CREATE TABLE IF NOT EXISTS wsjtx_pending (id INTEGER PRIMARY KEY, at TEXT NOT NULL, instance TEXT NOT NULL, call TEXT NOT NULL, adif TEXT NOT NULL, reason TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'profile');",
   routes: [
     { method: 'GET', path: '/api/wsjtx', handle: ({ log, cfg, url }) => hubFor(log, cfg).json(Number(url.searchParams.get('since') ?? 0) || 0) },
     {
@@ -822,13 +1033,26 @@ export const wsjtx: Feature = {
     },
     { method: 'GET', path: '/api/wsjtx/pending', handle: ({ log }) => ({ pending: pendingList(log) }) },
     {
+      // the held QSOs no profile took (or one of them by id), after a profile was fixed
       method: 'POST', path: '/api/wsjtx/pending/retry', handle: wrap(async (c) => {
         const b = await obj(c);
         return retryPending(c.cfg, c.log, b.id !== undefined ? Number(b.id) : undefined);
       }),
     },
     {
+      // Log anyway: one held QSO the server never heard the station call for
+      method: 'POST', path: '/api/wsjtx/pending/log', handle: wrap(async (c) => {
+        const b = await obj(c);
+        const id = Number(b.id);
+        if (!Number.isInteger(id) || id < 1) throw new Bad('id: the held QSO to log');
+        const r = retryPending(c.cfg, c.log, id, true);
+        if (!r.logged) throw new Bad('the log did not take it: check the station profile for its grid and call');
+        return r;
+      }),
+    },
+    {
       method: 'DELETE', path: /^\/api\/wsjtx\/pending\/(?<id>\d+)$/, handle: ({ log, params }) => {
+        pendingTable(log);
         log.db.prepare('DELETE FROM wsjtx_pending WHERE id = ?').run(Number(params.id));
         return { ok: true };
       },
@@ -886,6 +1110,8 @@ export const wsjtx: Feature = {
         const b = await obj(c);
         const inst = target(c, b);
         await hubFor(c.log, c.cfg).send(inst, encode.haltTx(inst.id, b.autoOnly === true));
+        // a halt from the page also means: do not answer a late reply for me, nor a caller of the site's CQ
+        inst.wait = undefined; inst.siteCq = undefined;
         return { ok: true };
       }),
     },
@@ -895,7 +1121,10 @@ export const wsjtx: Feature = {
         const inst = target(c, b);
         const text = String(b.text ?? '').toUpperCase().slice(0, 13);
         if (!text.trim()) throw new Bad('free text is empty');
-        await hubFor(c.log, c.cfg).send(inst, encode.freeText(inst.id, text, b.send === true));
+        const hub = hubFor(c.log, c.cfg);
+        await hub.send(inst, encode.freeText(inst.id, text, b.send === true));
+        // a CQ sent from the site: its first caller is answered by the server (WSJT-X does not sequence free text)
+        if (b.send === true) hub.markSiteCq(inst, text.trim().startsWith('CQ ') ? text : null);
         return { ok: true };
       }),
     },

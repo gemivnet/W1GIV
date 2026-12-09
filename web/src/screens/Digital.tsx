@@ -1,7 +1,7 @@
 // Digital: WSJT-X (or JTDX) next to the radio, over its UDP link through the server. Band activity, the passband
 // map, the QSO in progress and the QSOs WSJT-X logged are all live. Clicking a CQ or a call to you answers it, as a
 // double-click in WSJT-X would. "Recent FT8" is from the log.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, useLoad } from '../api';
 import { useRouter } from '../router';
 import { CallLink } from '../components/CallLink';
@@ -12,7 +12,7 @@ import { ModeCard, WsjtxSettings, WsjtxStatus } from '../components/WsjtxPanel';
 import { HeardCard } from '../components/HeardCard';
 import { gridPath } from '../geo';
 import { useChange, useToasts } from '../components/Toasts';
-import { bandOf, dial, DIAL, NEEDED_LABEL, WSJTX_MODES, wsjtxApi, type WDecode, type WInstance, type WPending, type WsjtxReply } from '../api/wsjtx';
+import { bandOf, dial, DIAL, NEEDED_LABEL, opensQso, WSJTX_MODES, wsjtxApi, type WDecode, type WInstance, type WPending, type WsjtxReply } from '../api/wsjtx';
 
 /** "050915" -> "05:09:15" */
 const fmtUtc = (u: string) => (/^\d{6}$/.test(u) ? `${u.slice(0, 2)}:${u.slice(2, 4)}:${u.slice(4)}` : u);
@@ -36,10 +36,10 @@ const PERIOD_S: Record<string, number> = { FT8: 15, FT4: 7.5, JT65: 60, JT9: 60,
  * The period clock: where we are in the current T/R period, as WSJT-X's progress bar shows it. Periods start on the
  * UTC minute, so it is the computer's clock (which WSJT-X needs within a second anyway) modulo the period.
  */
-function PeriodClock({ mode, trPeriod, transmitting }: { mode: string; trPeriod: number | null | undefined; transmitting: boolean }) {
+function PeriodClock({ mode, periodS, transmitting }: { mode: string; periodS: number | null | undefined; transmitting: boolean }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 100); return () => clearInterval(t); }, []);
-  const len = (trPeriod && trPeriod > 0 ? trPeriod : PERIOD_S[mode] ?? 15) * 1000;
+  const len = (periodS && periodS > 0 ? periodS : PERIOD_S[mode] ?? 15) * 1000;
   const into = now % len;
   const left = Math.ceil((len - into) / 1000);
   const even = Math.floor(now / len) % 2 === 0;
@@ -73,7 +73,8 @@ function QsoRow({ id, children, style }: { id: number; children: React.ReactNode
   );
 }
 
-const canAnswer = (d: WDecode) => !!d.call && (d.cq || d.toMe);
+/** A click answers a CQ or a station opening a QSO with you; never a late R-report, RR73 or 73 (that would key the radio for nothing). */
+const canAnswer = (d: WDecode) => !!d.call && (d.cq || (d.toMe && opensQso(d.message)));
 
 /**
  * Run the station from the page: WSJT-X's mode (a Configure message), the band (the active rig tunes to that mode's
@@ -159,9 +160,26 @@ export default function Digital() {
   const loadPending = () => wsjtxApi.pending().then(setPending, () => {});
   useEffect(() => { void loadPending(); const t = setInterval(loadPending, 15_000); return () => clearInterval(t); }, []);
 
+  // Poll with `since`: only new decodes come back, merged here; a server restart (new boot) fetches everything again
+  const held = useRef<{ boot?: string; since: number; decodes: Map<string, WDecode[]> }>({ since: 0, decodes: new Map() });
   useEffect(() => {
     let live = true;
-    const load = () => wsjtxApi.get().then((d) => { if (live) { setData(d); setErr(''); } }, (e: Error) => { if (live) setErr(e.message); });
+    const load = () => {
+      const h = held.current;
+      return wsjtxApi.get(h.since).then((d) => {
+        if (!live) return;
+        if (h.since && d.boot !== h.boot) { held.current = { since: 0, decodes: new Map() }; return; }
+        const decodes = new Map<string, WDecode[]>();
+        const instances = d.instances.map((i) => {
+          const first = i.firstSeq ?? Infinity;
+          const all = [...(h.since ? h.decodes.get(i.id) ?? [] : []), ...i.decodes].filter((x) => x.seq >= first).slice(-400);
+          decodes.set(i.id, all);
+          return { ...i, decodes: all };
+        });
+        held.current = { boot: d.boot, since: Math.max(h.since, ...d.instances.map((i) => i.lastSeq)), decodes };
+        setData({ ...d, instances }); setErr('');
+      }, (e: Error) => { if (live) setErr(e.message); });
+    };
     void load();
     const t = setInterval(load, 500); // fast: an answer has about 2 s between the end of decoding and our next period
     return () => { live = false; clearInterval(t); };
@@ -198,7 +216,7 @@ export default function Digital() {
         {inst ? (
           <>
             <span className={inst.online ? 'chip ok' : 'chip warn'}><span style={{ width: 6, height: 6, borderRadius: '50%', background: inst.online ? 'var(--green)' : '#C77700' }} />{inst.id}{inst.version ? ` ${inst.version}` : ''}{inst.online ? '' : ' · not heard for a minute'}</span>
-            {st && <PeriodClock mode={st.mode} trPeriod={st.trPeriod} transmitting={st.transmitting} />}
+            {st && <PeriodClock mode={st.mode} periodS={inst.periodS ?? (st.mode === 'FT4' ? 7.5 : st.trPeriod)} transmitting={st.transmitting} />}
             <ModeBand inst={inst} rig={rig} act={act} />
             {st && <span className="chip m">{dial(st.dialHz)}</span>}
             <button className="btn br" disabled={!inst.online} onClick={() => void act(wsjtxApi.halt(inst.id), 'Halt TX sent to WSJT-X.')}>Halt TX</button>
@@ -212,12 +230,14 @@ export default function Digital() {
 
       {pending.length > 0 && <Held list={pending} reload={loadPending} setNote={setNote} />}
 
-      {data && !inst && <Setup port={data.listening.port} error={data.listening.error} host={data.listening.advertise} />}
+      {data && !inst && <Setup port={data.listening.port} error={data.listening.error} host={data.listening.advertise} lastHeard={data.lastHeard ?? null} />}
 
       {inst && (
         <>
           {advanced && <Passband decodes={recent} rxDf={st?.rxDf} txDf={st?.txDf} onPick={answer}
             onSetRx={advanced && inst?.online ? (hz) => void act(wsjtxApi.configure(inst.id, { rxDf: hz }), `Rx offset ${hz} Hz.`) : undefined} />}
+
+          {inst.callers && inst.callers.length > 0 && <Callers inst={inst} answer={answer} />}
 
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
             <section className="card" aria-label="Band activity" style={{ flex: '1 1 560px', minWidth: 0, overflow: 'hidden' }}>
@@ -231,7 +251,7 @@ export default function Digital() {
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}><input type="checkbox" checked={cqOnly} onChange={(e) => setCqOnly(e.target.checked)} />CQ only</label>
               </div>
               <div style={{ overflowX: 'auto' }}>
-                {rows.length === 0 ? <div className="empty">{'No decodes yet. They show here at the end of each period (every 15 s for FT8); a band or mode change clears the list.'}</div> : (
+                {rows.length === 0 ? <div className="empty">{'No decodes yet. They show here at the end of each period (every 15 s for FT8). Clearing band activity in WSJT-X empties this list too.'}</div> : (
                   <table>
                     <thead><tr><th>UTC</th><th>dB</th>{advanced && <><th>DT</th><th>Hz</th></>}<th style={{ width: '45%' }}>Message</th><th style={{ width: '17%' }}>Name</th><th style={{ width: '38%' }}>Location</th><th style={{ minWidth: 92, textAlign: 'right' }}>Distance</th><th /></tr></thead>
                     <tbody>
@@ -289,13 +309,21 @@ export default function Digital() {
                 {st && (
                   <div className="m" style={{ background: 'var(--soft)', borderRadius: 10, padding: '10px 12px', fontSize: 12, lineHeight: 1.7, color: 'var(--ink2)' }}>
                     {advanced ? <div>RX {st.rxDf} Hz · TX {st.txDf} Hz{st.report ? ` · report ${st.report}` : ''}</div> : st.report ? <div>Report {st.report}</div> : null}
-                    {st.txMessage && <div style={{ color: '#B0001A' }}>Next: {st.txMessage}</div>}
+                    {st.txMessage && (st.txEnabled || st.transmitting ? <div style={{ color: '#B0001A' }}>Next: {st.txMessage}</div> : <div style={{ color: 'var(--muted)' }}>Queued, TX off: {st.txMessage}</div>)}
                     {st.txWatchdog && <div style={{ color: '#9A3D00' }}>The TX watchdog stopped transmitting.</div>}
                     {advanced && st.config && <div style={{ color: 'var(--muted)' }}>Configuration {st.config}{st.deCall ? <> · <CallLink call={st.deCall} style={{ fontWeight: 400 }} /> {st.deGrid}</> : ''}</div>}
                   </div>
                 )}
-                {inst.stalledS ? <div role="alert" style={{ fontSize: 12, fontWeight: 600, color: '#9B0013', background: '#FDE4E4', borderRadius: 8, padding: '6px 10px' }}>WSJT-X has not decoded for {inst.stalledS} s: its audio from the radio has stalled (waterfall frozen). Restart WSJT-X on the computer.</div> : null}
+                {inst.stalledS ? <div role="alert" style={{ fontSize: 12, fontWeight: 600, color: '#9B0013', background: '#FDE4E4', borderRadius: 8, padding: '6px 10px' }}>WSJT-X has not decoded for {inst.stalledS} s. If Monitor is on, its audio from the radio has stalled (waterfall frozen): restart WSJT-X on the computer. If you turned Monitor off, turn it on again.</div> : null}
                 {inst.notice && Date.now() - Date.parse(inst.notice.at) < (inst.notice.level === 'bad' ? 600_000 : 120_000) && <div role={inst.notice.level === 'bad' ? 'alert' : 'status'} style={{ fontSize: 12, fontWeight: inst.notice.level === 'bad' ? 600 : 400, color: inst.notice.level === 'bad' ? '#9B0013' : '#9A3D00', background: inst.notice.level === 'bad' ? '#FDE4E4' : '#FFF4E5', borderRadius: 8, padding: '6px 10px' }}>{inst.notice.text}</div>}
+                {inst.notices && inst.notices.length > 0 && (
+                  <details style={{ fontSize: 12, color: 'var(--ink2)' }}>
+                    <summary style={{ cursor: 'pointer', color: 'var(--muted)' }}>What the server did ({inst.notices.length})</summary>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3, marginTop: 6 }}>
+                      {inst.notices.map((n, i) => <div key={i}><span className="m" style={{ color: 'var(--muted)' }}>{n.at.slice(11, 19)}</span> <span style={{ color: n.level === 'bad' ? '#9B0013' : n.level === 'warn' ? '#9A3D00' : undefined }}>{n.text}</span></div>)}
+                    </div>
+                  </details>
+                )}
                 {inst.meter && Date.now() - Date.parse(inst.meter.at) < 300_000 && (inst.meter.swr !== null || inst.meter.fwd !== null) && (() => {
                   const m = inst.meter!, lim = data!.swr, peak = m.peakSwr ?? m.swr;
                   const tone = peak === null ? 'chip' : peak >= lim.stop ? 'chip bad' : peak >= lim.warn ? 'chip warn' : 'chip ok';
@@ -361,7 +389,7 @@ export default function Digital() {
   function RecentFt8() {
     return (
       <section className="card" aria-label="Recent FT8" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8, maxWidth: inst ? undefined : 720 }}>
-        <div style={{ display: 'flex', alignItems: 'center' }}><h2>Recent FT8 in the log</h2><div style={{ flex: 1 }} /><span className="m" style={{ fontSize: 13, color: 'var(--muted)' }}>{ft8.data ? ft8.data.total.toLocaleString('en-US') : ''}</span></div>
+        <div style={{ display: 'flex', alignItems: 'center' }}><h2>Recent FT8 in the log</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>{ft8.data ? `${ft8.data.total.toLocaleString('en-US')} FT8 QSO${ft8.data.total === 1 ? '' : 's'} in all` : ''}</span></div>
         {ft8.error ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>Could not load: {ft8.error}</div>
           : !ft8.data ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>Loading…</div>
           : ft8.data.rows.length === 0 ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>No FT8 contacts in the log yet.</div>
@@ -370,7 +398,7 @@ export default function Digital() {
             return (
               <QsoRow key={q.id} id={q.id} style={{ fontSize: 13, display: 'flex', justifyContent: 'space-between', gap: 10 }}>
                 <CallLink call={q.call} />
-                <span style={{ color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{parts.length ? parts.join(' · ') : q.time.slice(0, 10)}</span>
+                <span style={{ color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{[`${q.time.slice(0, 10)} ${q.time.slice(11, 16)} UTC`, q.band.toLowerCase(), ...parts].join(' · ')}</span>
               </QsoRow>
             );
           })}
@@ -412,31 +440,82 @@ function Passband({ decodes, rxDf, txDf, onPick, onSetRx }: { decodes: WDecode[]
   );
 }
 
-/** QSOs WSJT-X logged that no live station profile took. Kept on the server; retried after a profile is fixed. */
+/**
+ * QSOs WSJT-X logged that the server kept back: ones no live station profile took (retried after a profile is fixed),
+ * and ones it never heard the station call for (Log anyway or Discard, one at a time).
+ */
 function Held({ list, reload, setNote }: { list: WPending[]; reload: () => void; setNote: (s: string) => void }) {
+  const profile = list.filter((p) => p.kind !== 'unheard'), unheard = list.filter((p) => p.kind === 'unheard');
   const retry = (id?: number) => wsjtxApi.retry(id).then((r) => { setNote(r.logged ? `${r.logged} held QSO${r.logged === 1 ? '' : 's'} logged.` : 'Still no station profile takes them.'); reload(); }, (e: Error) => setNote(e.message));
+  const logAnyway = (p: WPending) => wsjtxApi.logAnyway(p.id).then(() => { setNote(`${p.call} logged.`); reload(); }, (e: Error) => setNote(e.message));
+  const discard = (p: WPending) => { if (confirm(`Discard the QSO with ${p.call}? It will not be logged.`)) void wsjtxApi.dropPending(p.id).then(() => { setNote(`${p.call} discarded.`); reload(); }, (e: Error) => setNote(e.message)); };
+  const when = (p: WPending) => `${p.date.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3')} ${p.time.replace(/^(\d{2})(\d{2}).*/, '$1:$2')} UTC · ${p.band.toLowerCase()} ${p.mode}${p.myGrid ? ` · from ${p.myGrid}` : ''}${p.stationCall ? ` as ${p.stationCall}` : ''}`;
+  const small: React.CSSProperties = { height: 24, fontSize: 12, padding: '0 8px' };
   return (
-    <section className="card" role="alert" aria-label="Held QSOs" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8, borderColor: '#F3C98B' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <h2>{list.length} QSO{list.length === 1 ? '' : 's'} from WSJT-X held</h2><div style={{ flex: 1 }} />
-        <button className="btn" onClick={() => void retry()}>Try again</button>
-      </div>
-      <div style={{ fontSize: 12, color: 'var(--ink2)' }}>No live station profile matched them, so they are not in the log yet. Fix the profile (or the grid and call in WSJT-X), then try again.</div>
-      {list.slice(0, 10).map((p) => (
-        <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12, flexWrap: 'wrap' }}>
-          <CallLink call={p.call} />
-          <span className="m" style={{ color: 'var(--muted)' }}>{p.date.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3')} {p.time.replace(/^(\d{2})(\d{2}).*/, '$1:$2')} UTC · {p.band.toLowerCase()} {p.mode}{p.myGrid ? ` · from ${p.myGrid}` : ''}{p.stationCall ? ` as ${p.stationCall}` : ''}</span>
-          <span style={{ color: '#9A3D00', flex: 1, minWidth: 200 }}>{p.reason}</span>
-          <button className="btn" style={{ height: 24, fontSize: 12, padding: '0 8px' }} onClick={() => void retry(p.id)}>Retry</button>
-          <button className="btn" style={{ height: 24, fontSize: 12, padding: '0 8px' }} onClick={() => { if (confirm(`Remove the held QSO with ${p.call}? It will not be logged.`)) void wsjtxApi.dropPending(p.id).then(reload); }}>Remove</button>
+    <section className="card" role="alert" aria-label="Held QSOs" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10, borderColor: '#F3C98B' }}>
+      <h2>{list.length} QSO{list.length === 1 ? '' : 's'} from WSJT-X held</h2>
+      {unheard.length > 0 && <>
+        <div style={{ fontSize: 12, color: 'var(--ink2)' }}>The server never decoded these stations calling you, or was not receiving WSJT-X at the time. WSJT-X may have logged a leftover DX call. Log the real ones and discard the rest.</div>
+        {unheard.slice(0, 10).map((p) => (
+          <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12, flexWrap: 'wrap' }}>
+            <CallLink call={p.call} />
+            <span className="m" style={{ color: 'var(--muted)' }}>{when(p)}</span>
+            <span style={{ color: '#9A3D00', flex: 1, minWidth: 200 }}>{p.reason}</span>
+            <button className="btn" style={small} onClick={() => void logAnyway(p)}>Log anyway</button>
+            <button className="btn" style={small} onClick={() => discard(p)}>Discard</button>
+          </div>
+        ))}
+        {unheard.length > 10 && <div style={{ fontSize: 12, color: 'var(--muted)' }}>and {unheard.length - 10} more</div>}
+      </>}
+      {profile.length > 0 && <>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ fontSize: 12, color: 'var(--ink2)', flex: 1 }}>No live station profile matched these, so they are not in the log yet. Fix the profile (or the grid and call in WSJT-X), then try again.</div>
+          <button className="btn" onClick={() => void retry()}>Try again</button>
         </div>
-      ))}
-      {list.length > 10 && <div style={{ fontSize: 12, color: 'var(--muted)' }}>and {list.length - 10} more</div>}
+        {profile.slice(0, 10).map((p) => (
+          <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12, flexWrap: 'wrap' }}>
+            <CallLink call={p.call} />
+            <span className="m" style={{ color: 'var(--muted)' }}>{when(p)}</span>
+            <span style={{ color: '#9A3D00', flex: 1, minWidth: 200 }}>{p.reason}</span>
+            <button className="btn" style={small} onClick={() => void retry(p.id)}>Retry</button>
+            <button className="btn" style={small} onClick={() => discard(p)}>Remove</button>
+          </div>
+        ))}
+        {profile.length > 10 && <div style={{ fontSize: 12, color: 'var(--muted)' }}>and {profile.length - 10} more</div>}
+      </>}
     </section>
   );
 }
 
-function Setup({ port, error, host }: { port: number; error: string | null; host: string | null }) {
+/** Stations that called you on this band in the last 10 minutes: they stay here after band activity scrolls on. */
+function Callers({ inst, answer }: { inst: WInstance; answer: (d: WDecode) => void }) {
+  return (
+    <section className="card" aria-label="Calling you" style={{ padding: '10px 14px', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', background: '#FFF7F7' }}>
+      <span className="lbl">CALLING YOU · LAST 10 MIN</span>
+      {inst.callers!.map((c) => {
+        const d = [...inst.decodes].reverse().find((x) => x.call === c.call && x.toMe && x.isNew !== false && canAnswer(x));
+        const mins = Math.max(0, Math.round((Date.now() - Date.parse(c.at)) / 60_000));
+        const label = <><b>{c.call}</b> <span className="m">{c.snr > 0 ? `+${c.snr}` : c.snr} dB</span> <span style={{ color: 'var(--muted)' }}>{mins ? `${mins} min ago` : 'now'}</span></>;
+        return d
+          ? <button key={c.call} type="button" className="chip" style={{ background: '#FAD4D4', cursor: 'pointer', border: 'none' }} title={`${c.message}. Click to answer.`} onClick={() => answer(d)}>{label}</button>
+          : <span key={c.call} className="chip" style={{ background: '#FAD4D4' }} title={c.message}>{label}</span>;
+      })}
+    </section>
+  );
+}
+
+function Setup({ port, error, host, lastHeard }: { port: number; error: string | null; host: string | null; lastHeard: string | null }) {
+  if (!error && lastHeard) {
+    const today = lastHeard.slice(0, 10) === new Date().toISOString().slice(0, 10);
+    return (
+      <section className="card" aria-label="WSJT-X not sending" style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 720 }}>
+        <h2>WSJT-X is not sending right now</h2>
+        <div style={{ fontSize: 13, color: 'var(--ink2)', lineHeight: 1.6 }}>
+          Last heard {today ? '' : `${lastHeard.slice(0, 10)} `}{lastHeard.slice(11, 16)} UTC. Start WSJT-X on the computer next to the radio; it links again by itself (UDP Server {host ?? "this server's address"}, port {port}).
+        </div>
+      </section>
+    );
+  }
   return (
     <section className="card" aria-label="Link WSJT-X" style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 720 }}>
       <h2>Link WSJT-X</h2>

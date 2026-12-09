@@ -7,7 +7,7 @@ import { createSocket } from 'node:dgram';
 import { Log } from '../src/db.ts';
 import { parseStations, type Config } from '../src/config.ts';
 import { applySchemas } from '../src/features/index.ts';
-import { bandOf, encode, guardTiming, Hub, parse, parseMessage, Reader, T, wsjtx, type WDecode, type WStatus } from '../src/features/wsjtx.ts';
+import { bandOf, cqTiming, encode, Hub, logOrHold, opensQso, parse, parseMessage, pendingList, periodS, Reader, retryPending, signalHz, T, txSpan, unheard, wsjtx, type WDecode, type WStatus } from '../src/features/wsjtx.ts';
 
 const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
 const live = stations.find((s) => !s.archive)!;
@@ -40,7 +40,9 @@ test('wsjtx: codec round trip and message parsing', () => {
   assert.equal(bandOf(50_313_000), '6M');
 });
 
-test('wsjtx: the hub keeps status and decodes, clears, and logs WSJT-X QSOs', () => {
+test('wsjtx: the hub keeps status and decodes, clears, and logs WSJT-X QSOs', (t) => {
+  t.after(() => { delete process.env.W1GIV_FAKE_NOW; });
+  process.env.W1GIV_FAKE_NOW = '2026-12-08T12:28:00Z'; // watching from before the QSO, so its autolog can be checked
   const log = new Log(':memory:', stations);
   applySchemas(log);
   const hub = new Hub(log, cfg);
@@ -65,6 +67,7 @@ test('wsjtx: the hub keeps status and decodes, clears, and logs WSJT-X QSOs', ()
   assert.ok(lg.id);
   assert.equal(log.qso(lg.id!)?.call, 'K1ABC');
   // a QSO from a grid no profile has is refused, with the reason
+  hub.handle(encode.decode('WSJT-X', dec(`${live.callsign} K2XYZ FN20`, 1300)), from);
   hub.handle(encode.adif('WSJT-X', '<CALL:5>K2XYZ <QSO_DATE:8>20261208 <TIME_ON:6>123300 <BAND:3>20m <MODE:3>FT8 <STATION_CALLSIGN:4>N0NE <MY_GRIDSQUARE:6>AA00aa <EOR>'), from);
   assert.match(hub.json().instances[0]!.logged[0]!.error ?? '', /no station profile/);
   // worked now: K1ABC no longer needed on 20m FT8
@@ -117,17 +120,14 @@ test('wsjtx: a reply goes back over UDP to the instance, echoing the decode', as
 });
 
 test('wsjtx: a QSO no profile takes is held, not lost, and logs on retry once a profile fits', async () => {
-  const { retryPending, pendingList } = await import('../src/features/wsjtx.ts');
   const log = new Log(':memory:', stations);
   applySchemas(log);
   const c = { stations: [...stations] } as Config;
-  const hub = new Hub(log, c);
-  const from = { address: '127.0.0.1', port: 50000 };
-  hub.handle(encode.heartbeat('WSJT-X'), from);
-  hub.handle(encode.adif('WSJT-X', '<CALL:5>K2XYZ <QSO_DATE:8>20261208 <TIME_ON:6>123300 <BAND:3>20m <MODE:3>FT8 <STATION_CALLSIGN:6>N0CALL <MY_GRIDSQUARE:6>DM79lr <EOR>'), from);
+  logOrHold(c, log, { CALL: 'K2XYZ', QSO_DATE: '20261208', TIME_ON: '123300', BAND: '20m', MODE: 'FT8', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'DM79lr' }, 'WSJT-X');
   const held = pendingList(log);
   assert.equal(held.length, 1);
   assert.equal(held[0]!.call, 'K2XYZ');
+  assert.equal(held[0]!.kind, 'profile');
   assert.equal(retryPending(c, log).logged, 0, 'still no profile');
   // a profile for that square appears (as Station Profiles would add it)
   c.stations.push({ ...live, id: 'trip', grid: 'DM79lr', archive: false, from: undefined, to: undefined } as never);
@@ -150,81 +150,312 @@ test('wsjtx: a mobile station stamps its reported state and county on WSJT-X QSO
   assert.equal(b.MY_STATE, undefined, 'WSJT-X says somewhere else: left alone');
 });
 
-test('wsjtx: one call, then TX halted as the repeat begins unless they answered', () => {
-  const run = (answer: boolean) => {
-    const log = new Log(':memory:', stations); applySchemas(log);
-    const hub = new Hub(log, cfg);
-    const sent: number[] = [];
-    (hub as unknown as { send: (i: unknown, b: Buffer) => Promise<void> }).send = async (_i, b) => { sent.push(b.readUInt32BE(8)); };
-    const from = { address: '127.0.0.1', port: 50000 };
-    const me = live.callsign;
-    const st = (o: Partial<WStatus>) => hub.handle(encode.status('WSJT-X', { ...status, dxCall: 'K1ABC', txEnabled: true, txMessage: `K1ABC ${me} EM58`, ...o }), from);
-    st({ transmitting: true }); st({ transmitting: false });
-    if (answer) st({ transmitting: false, txMessage: `K1ABC ${me} R-05` }); // their reply, even decoded at the last moment
-    st({ transmitting: true }); // the next slot begins
-    return { sent: sent.filter((x) => x !== T.Replay), j: hub.json() };
+// ── Timeline tests: a fake clock, WSJT-X's status and decodes in the order they arrive, and what the server sends ──
+// All calls and grids below are invented.
+const at = (s: string) => { process.env.W1GIV_FAKE_NOW = `2026-12-08T12:${s}Z`; };
+const tick = () => new Promise((r) => setImmediate(r));
+type Sent = 'halt(auto-only)' | 'HALT(now)' | 'REPLY' | string;
+function rig(extra: Partial<WStatus> = {}, c: Config = cfg) {
+  const log = new Log(':memory:', stations); applySchemas(log);
+  const hub = new Hub(log, c);
+  const sent: Sent[] = [];
+  (hub as unknown as { send: (i: unknown, b: Buffer) => Promise<void> }).send = async (_i, b) => {
+    const t = b.readUInt32BE(8);
+    if (t !== T.Replay) sent.push(t === T.HaltTx ? (b.at(-1) === 1 ? 'halt(auto-only)' : 'HALT(now)') : t === T.Reply ? 'REPLY' : String(t));
   };
-  const a = run(false);
-  assert.deepEqual(a.sent, [T.HaltTx], 'the repeat is halted');
-  assert.match(a.j.instances[0]!.notice!.text, /No answer from K1ABC after 1 call/);
-  assert.equal(a.j.triesLimit, 1, 'one call by default');
-  assert.deepEqual(run(true).sent, [], 'an answer keeps the exchange going');
+  const from = { address: '127.0.0.1', port: 50000 };
+  const st = (o: Partial<WStatus> = {}) => hub.handle(encode.status('WSJT-X', { ...status, decoding: false, ...extra, ...o }), from);
+  /** A decode from the period before the fake clock's current one. */
+  const dec = (message: string, o: Partial<WDecode> = {}) => {
+    const ms = Date.parse(process.env.W1GIV_FAKE_NOW!) % 86400_000;
+    hub.handle(encode.decode('WSJT-X', { isNew: true, timeMs: Math.floor(ms / 15000) * 15000 - 15000, snr: -12, dt: 0.1, df: 900, mode: '~', message, lowConfidence: false, offAir: false, ...o }), from);
+  };
+  const inst = () => (hub as unknown as { instances: Map<string, Parameters<Hub['markSiteCq']>[0]> }).instances.get('WSJT-X')!;
+  return { log, hub, sent, st, dec, inst, from };
+}
+const me = live.callsign;
+const clean = (t: { after: (f: () => void) => void }) => t.after(() => { delete process.env.W1GIV_FAKE_NOW; });
+
+test('wsjtx one call: Enable Tx goes off the moment our call ends; no answer, nothing keys', (t) => {
+  clean(t);
+  const { sent, st, hub } = rig({ dxCall: 'K1ABC', txEnabled: true, txMessage: `K1ABC ${me} EM58` });
+  at('00:00.100'); st({ transmitting: true });
+  assert.deepEqual(sent, [], 'the one call goes out');
+  at('00:12.740'); st({ transmitting: false });
+  assert.deepEqual(sent, ['halt(auto-only)'], 'off at once, long before the next slot');
+  assert.match(hub.json().instances[0]!.notice!.text, /Called K1ABC once: Enable Tx is off until K1ABC answers/);
+  at('00:29.880'); st({ decoding: true }); st({ decoding: false }); // their period decoded, nothing for us
+  assert.deepEqual(sent, ['halt(auto-only)'], 'no race with the boundary: nothing more to send');
+  // backstop: WSJT-X keys the repeat anyway (it never showed Enable Tx off)
+  at('00:30.085'); st({ transmitting: true });
+  assert.deepEqual(sent, ['halt(auto-only)', 'HALT(now)']);
+  assert.equal(hub.json().triesLimit, 1, 'one call by default');
 });
 
-test('wsjtx: one call, then auto TX off when their period is fully decoded, before our slot keys', (t) => {
-  t.after(() => { delete process.env.W1GIV_FAKE_NOW; });
-  guardTiming.answerWaitMs = 0; t.after(() => { guardTiming.answerWaitMs = 150; });
-  const at = (s: string) => { process.env.W1GIV_FAKE_NOW = `2026-12-08T12:00:${s}Z`; };
-  const run = (answer: boolean) => {
-    const log = new Log(':memory:', stations); applySchemas(log);
-    const hub = new Hub(log, cfg);
-    const sent: [number, boolean][] = [];
-    (hub as unknown as { send: (i: unknown, b: Buffer) => Promise<void> }).send = async (_i, b) => { sent.push([b.readUInt32BE(8), b.at(-1) === 1]); };
-    const from = { address: '127.0.0.1', port: 50000 };
-    const me = live.callsign;
-    let msg = `K1ABC ${me} EM58`;
-    const st = (o: Partial<WStatus>) => hub.handle(encode.status('WSJT-X', { ...status, dxCall: 'K1ABC', txEnabled: true, txMessage: msg, mode: 'FT8', trPeriod: 15, ...o }), from);
-    at('00.300'); st({ transmitting: true });
-    at('13.000'); st({ transmitting: false });
-    at('26.900'); st({ decoding: true }); at('27.160'); st({ decoding: false }); // early pass: nothing yet
-    const early = sent.filter(([x]) => x !== T.Replay).length;
-    at('29.420'); st({ decoding: true });
-    if (answer) msg = `K1ABC ${me} R-05`; // their answer turns up in the last pass
-    at('29.830'); st({ decoding: false });
-    return { early, sent: sent.filter(([x]) => x !== T.Replay), j: hub.json() };
-  };
-  const a = run(false);
-  assert.equal(a.early, 0, 'the early pass does not stop anything');
-  assert.deepEqual(a.sent, [[T.HaltTx, true]], 'auto only, before 12:00:30');
-  assert.match(a.j.instances[0]!.notice!.text, /after their period was decoded/);
-  assert.deepEqual(run(true).sent, [], 'an answer in the last pass keeps the exchange going');
-  // KE2UK, 2026-12-09: the answer arrives as a decode, WSJT-X says the pass is done before it moves its message on
-  const log = new Log(':memory:', stations); applySchemas(log);
-  const hub = new Hub(log, cfg);
-  const sent: number[] = [];
-  (hub as unknown as { send: (i: unknown, b: Buffer) => Promise<void> }).send = async (_i, b) => { sent.push(b.readUInt32BE(8)); };
-  const from = { address: '127.0.0.1', port: 50000 };
-  const me = live.callsign;
-  const st = (o: Partial<WStatus>) => hub.handle(encode.status('WSJT-X', { ...status, dxCall: 'K1ABC', txEnabled: true, txMessage: `K1ABC ${me} EM58`, mode: 'FT8', trPeriod: 15, ...o }), from);
-  at('00.300'); st({ transmitting: true });
-  at('13.000'); st({ transmitting: false });
-  at('29.420'); st({ decoding: true });
-  at('29.700'); hub.handle(encode.decode('WSJT-X', dec(`${me} K1ABC -25`, 605, -24)), from);
-  at('29.830'); st({ decoding: false }); // message not moved on yet
-  assert.deepEqual(sent.filter((x) => x !== T.Replay), [], 'their decode counts: not stopped');
+test('wsjtx one call: their answer, even from a pass that ends after the boundary, is answered with a Reply', (t) => {
+  clean(t);
+  const { sent, st, dec, hub } = rig({ dxCall: 'K1ABC', txEnabled: true, txMessage: `K1ABC ${me} EM58` });
+  at('00:00.100'); st({ transmitting: true });
+  at('00:12.740'); st({ transmitting: false });
+  st({ txEnabled: false }); // WSJT-X shows Enable Tx off
+  at('00:29.400'); st({ txEnabled: false, decoding: true });
+  at('00:30.250'); dec(`${me} K1ABC -24`, { snr: -24 }); // the last pass runs past 15 s
+  assert.deepEqual(sent, ['halt(auto-only)', 'REPLY'], 'the Reply turns Enable Tx back on with the next message');
+  assert.match(hub.json().instances[0]!.notice!.text, /K1ABC answered/);
+  at('00:30.300'); st({ txEnabled: true, txMessage: `K1ABC ${me} R-24` });
+  at('00:31.000'); st({ txEnabled: true, transmitting: true, txMessage: `K1ABC ${me} R-24` }); // a late start
+  assert.deepEqual(sent, ['halt(auto-only)', 'REPLY'], 'the exchange goes on');
 });
 
-test('wsjtx: calling CQ, the first caller in a period is answered', () => {
+test('wsjtx one call: Enable Tx on again by hand is one more try, stopped the same way', (t) => {
+  clean(t);
+  const { sent, st } = rig({ dxCall: 'K1ABC', txEnabled: true, txMessage: `K1ABC ${me} EM58` });
+  at('00:00.100'); st({ transmitting: true }); at('00:12.740'); st({ transmitting: false });
+  st({ txEnabled: false });
+  at('00:40.000'); st({ txEnabled: true }); // the operator's own retry
+  at('01:00.090'); st({ transmitting: true });
+  assert.deepEqual(sent, ['halt(auto-only)'], 'his try goes out');
+  at('01:12.730'); st({ transmitting: false });
+  assert.deepEqual(sent, ['halt(auto-only)', 'halt(auto-only)'], 'and is the only one');
+  at('01:30.090'); st({ transmitting: true });
+  assert.deepEqual(sent, ['halt(auto-only)', 'halt(auto-only)', 'HALT(now)'], 'never a third');
+});
+
+test('wsjtx one call: after our RR73 their 73 needs nothing; a repeated report gets our RR73 again', (t) => {
+  clean(t);
+  const a = rig({ dxCall: 'K1ABC', txEnabled: true, txMessage: `K1ABC ${me} RR73` });
+  at('00:00.100'); a.st({ transmitting: true }); at('00:12.740'); a.st({ transmitting: false });
+  at('00:29.800'); a.dec(`${me} K1ABC 73`);
+  assert.deepEqual(a.sent, ['halt(auto-only)']);
+  assert.match(a.hub.json().instances[0]!.notice!.text, /QSO is complete/);
+  const b = rig({ dxCall: 'K1ABC', txEnabled: true, txMessage: `K1ABC ${me} RR73` });
+  at('00:00.100'); b.st({ transmitting: true }); at('00:12.740'); b.st({ transmitting: false });
+  at('00:29.800'); b.dec(`${me} K1ABC R-09`);
+  assert.deepEqual(b.sent, ['halt(auto-only)', 'REPLY']);
+});
+
+test('wsjtx one call: a non-standard call in brackets is guarded too', (t) => {
+  clean(t);
+  const { sent, st } = rig({ dxCall: 'PJ4/K1ABC', txEnabled: true, txMessage: `<PJ4/K1ABC> ${me} -12` });
+  at('00:00.100'); st({ transmitting: true }); at('00:12.740'); st({ transmitting: false });
+  assert.deepEqual(sent, ['halt(auto-only)']);
+  assert.equal(parseMessage(`${me} <PJ4/K1ABC> R-05`, me).call, 'PJ4/K1ABC');
+});
+
+test('wsjtx: a replayed decode (isNew false) answers nothing and is no evidence of a call', (t) => {
+  clean(t);
+  const { sent, st, dec, hub, inst } = rig();
+  at('10:00.000'); dec('CQ N0AAA EN10');
+  st({ txEnabled: true, txMessage: `CQ ${me} EM58` });
+  hub.markSiteCq(inst(), `CQ ${me} EM58`);
+  at('13:00.000'); dec(`${me} K1ABC FN42`, { isNew: false, timeMs: 9 * 3600_000 }); // from hours ago, maybe 40 m
+  assert.deepEqual(sent, [], 'no reply to an old caller');
+  assert.equal(hub.json().instances[0]!.callers.length, 0);
+  at('14:30.000'); st({ txEnabled: true, transmitting: true, dxCall: 'K1ABC', txMessage: `K1ABC ${me} 73` });
+  assert.deepEqual(sent, ['HALT(now)'], 'a 73 to them is still a leftover');
+  assert.match(unheard(inst(), { CALL: 'K1ABC', QSO_DATE: '20261208', TIME_ON: '121430', BAND: '20m' }) ?? '', /Never decoded K1ABC/);
+});
+
+test('wsjtx: calling CQ (WSJT-X\'s own or the site\'s), the first station that opens a QSO is answered; never a 73 or a station just logged', (t) => {
+  clean(t);
+  cqTiming.waitMs = 0; t.after(() => { cqTiming.waitMs = 400; });
+  const { sent, st, dec, inst } = rig();
+  at('00:00.000'); st({ txEnabled: true, txMessage: `CQ ${me} EM58` });
+  at('00:15.000'); dec(`${me} K1ABC 73`); dec(`${me} K2XYZ RR73`); dec(`${me} N0AAA R-05`); dec(`${me} K7ABC RRR`);
+  assert.deepEqual(sent, [], 'not a late 73, RR73, RRR or R-report');
+  dec(`${me} W9XYZ FN20`, { df: 1500 }); dec(`${me} K3ABC FM18`, { df: 1700 });
+  assert.deepEqual(sent, ['REPLY'], 'one reply, to the first caller');
+  inst().logged.unshift({ at: '2026-12-08T12:00:40.000Z', call: 'K4ABC', band: '20m', mode: 'FT8', id: 1 });
+  at('00:45.000'); dec(`${me} K4ABC -10`);
+  assert.deepEqual(sent, ['REPLY'], 'not a station logged on this band in the last 10 minutes');
+  at('01:15.000'); dec(`${me} K5ABC -08`);
+  assert.deepEqual(sent, ['REPLY', 'REPLY'], 'a plain report opens a QSO too');
+  at('01:45.000'); dec(`${me} K6ABC FN42`, { isNew: false });
+  assert.deepEqual(sent, ['REPLY', 'REPLY'], 'a replayed caller is not answered');
+  st({ txEnabled: false, txMessage: `CQ ${me} EM58` }); at('02:15.000'); dec(`${me} K8ABC FN42`);
+  assert.deepEqual(sent, ['REPLY', 'REPLY'], 'Enable Tx off: nothing');
+  assert.ok(opensQso(`${me} K1ABC`) && opensQso(`${me} K1ABC FN42`) && opensQso(`${me} K1ABC +03`));
+  assert.ok(!opensQso(`${me} K1ABC R+03`) && !opensQso(`${me} K1ABC RR73`) && !opensQso(`${me} K1ABC 73`) && !opensQso('CQ K1ABC FN42'));
+});
+
+test('wsjtx: with "Call 1st" on, WSJT-X answers by itself and the server sends nothing more', async (t) => {
+  clean(t);
+  cqTiming.waitMs = 60; t.after(() => { cqTiming.waitMs = 400; });
+  const a = rig();
+  at('00:00.000'); a.st({ txEnabled: true, txMessage: `CQ ${me} EM58` });
+  at('00:14.800'); a.dec(`${me} K1ABC FN42`);
+  a.st({ txEnabled: true, dxCall: 'K1ABC', txMessage: `K1ABC ${me} -12` }); // WSJT-X's own answer, within the wait
+  await new Promise((r) => setTimeout(r, 120));
+  assert.deepEqual(a.sent, [], 'no second answer');
+  const b = rig(); // "Call 1st" off: the server answers after the wait
+  at('00:00.000'); b.st({ txEnabled: true, txMessage: `CQ ${me} EM58` });
+  at('00:14.800'); b.dec(`${me} K1ABC FN42`);
+  assert.deepEqual(b.sent, []);
+  await new Promise((r) => setTimeout(r, 120));
+  assert.deepEqual(b.sent, ['REPLY']);
+});
+
+test('wsjtx: our own CQ repeats are never stopped by the one-call rule, even with a DX call left over', (t) => {
+  clean(t);
+  const { sent, st } = rig({ dxCall: 'K1ABC', txEnabled: true, txMessage: `CQ ${me} EM58` });
+  for (const p of ['00', '30']) for (const m of ['00', '01', '02']) {
+    at(`${m}:${p}.100`); st({ transmitting: true }); at(`${m}:${p === '00' ? '12' : '42'}.740`); st({ transmitting: false });
+  }
+  assert.deepEqual(sent, [], 'six CQs, nothing halted');
+});
+
+test('wsjtx: a 73 to a leftover DX call is stopped at once and its auto-log held', (t) => {
+  clean(t);
+  const { sent, st, dec, hub } = rig({ dialHz: 14_074_000, dxCall: 'K7XYZ', txEnabled: true });
+  at('10:00.000'); dec('CQ W8ABC EN81'); // watching 20 m for a while
+  at('13:00.000'); st({ transmitting: true, txMessage: `CQ ${me} EM58` });
+  at('13:14.000'); st({ transmitting: false, txMessage: `CQ ${me} EM58` });
+  at('14:30.000'); st({ transmitting: true, txMessage: `K7XYZ ${me} 73` });
+  assert.deepEqual(sent, ['HALT(now)'], 'halted now');
+  assert.match(hub.json().instances[0]!.notice!.text, /K7XYZ has not called you on 20m/);
+  hub.handle(encode.adif('WSJT-X', `<CALL:5>K7XYZ <QSO_DATE:8>20261208 <TIME_ON:6>121330 <BAND:3>20m <MODE:3>FT8 <FREQ:9>14.075310 <RST_SENT:3>-01 <RST_RCVD:3>-16 <STATION_CALLSIGN:${me.length}>${me} <MY_GRIDSQUARE:${live.grid.length}>${live.grid} <EOR>`), { address: '127.0.0.1', port: 50000 });
+  const l = hub.json().instances[0]!.logged[0]!;
+  assert.equal(l.id, null);
+  assert.match(l.error!, /Never decoded K7XYZ calling you on 20m/);
+  // a station that did call is answered as usual
+  at('16:00.000'); dec(`${me} W8ABC -09`);
+  sent.length = 0;
+  at('16:15.000'); st({ transmitting: true, dxCall: 'W8ABC', txMessage: `W8ABC ${me} R-18` });
+  assert.deepEqual(sent, []);
+});
+
+test('wsjtx: a first call with a report (Skip Tx1) to a station heard calling CQ is fine; an RR73 to it is not', (t) => {
+  clean(t);
+  const a = rig({ dxCall: 'K1ABC', txEnabled: true });
+  at('00:00.000'); a.st(); a.dec('CQ N0AAA EN10');
+  at('03:00.000'); a.dec('CQ K1ABC FN42');
+  at('03:15.090'); a.st({ transmitting: true, txMessage: `K1ABC ${me} -12` });
+  assert.deepEqual(a.sent, []);
+  const b = rig({ dxCall: 'K1ABC', txEnabled: true });
+  at('00:00.000'); b.st(); b.dec('CQ N0AAA EN10');
+  at('03:00.000'); b.dec('CQ K1ABC FN42');
+  at('03:15.090'); b.st({ transmitting: true, txMessage: `K1ABC ${me} RR73` });
+  assert.deepEqual(b.sent, ['HALT(now)']);
+  const c = rig({ dxCall: 'K1ABC', txEnabled: true });
+  at('00:00.000'); c.st(); c.dec('CQ N0AAA EN10');
+  at('03:15.090'); c.st({ transmitting: true, txMessage: `K1ABC ${me} -12` });
+  assert.deepEqual(c.sent, ['HALT(now)'], 'never decoded at all');
+});
+
+test('wsjtx: who called us is kept apart from the 400-decode list', (t) => {
+  clean(t);
+  const { sent, st, dec, hub } = rig({ dxCall: 'K1ABC' });
+  at('00:00.000'); st(); dec('CQ N0AAA EN10');
+  at('06:00.000'); dec(`${me} K1ABC -10`);
+  for (let i = 0; i < 450; i++) { const sec = 420 + Math.floor(i / 3); at(`${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}.000`); dec(`CQ W${i % 10}X${String.fromCharCode(65 + (i % 26))}${String.fromCharCode(65 + (Math.floor(i / 26) % 26))} EN10`); }
+  at('10:00.090'); st({ txEnabled: true, transmitting: true, txMessage: `K1ABC ${me} RR73` });
+  assert.deepEqual(sent, []);
+  const j = hub.json().instances[0]!;
+  assert.equal(j.decodes.length, 400);
+  assert.deepEqual(j.callers.map((x) => x.call), ['K1ABC'], 'the calling-you strip');
+});
+
+test('wsjtx: an auto-logged QSO the server did not watch is held; an id stays with its first address', (t) => {
+  clean(t);
+  const { hub, st, from, dec } = rig();
+  at('00:00.000'); st();
+  hub.handle(encode.adif('WSJT-X', `<CALL:5>K1ABC <QSO_DATE:8>20261208 <TIME_ON:6>115900 <BAND:3>20m <MODE:3>FT8 <STATION_CALLSIGN:${me.length}>${me} <MY_GRIDSQUARE:${live.grid.length}>${live.grid} <EOR>`), from);
+  const l = hub.json().instances[0]!.logged[0]!;
+  assert.equal(l.id, null);
+  assert.match(l.error!, /not receiving WSJT-X's decodes/);
+  // a packet with the same id from another address is ignored, even long after
+  at('20:00.000');
+  hub.handle(encode.decode('WSJT-X', { isNew: true, timeMs: 0, snr: 0, dt: 0, df: 1000, mode: '~', message: `${me} K9ZZZ FN42`, lowConfidence: false, offAir: false }), { address: '127.0.0.2', port: 50001 });
+  assert.equal(hub.json().instances[0]!.decodes.length, 0);
+  dec('CQ N0AAA EN10');
+  assert.equal(hub.json().instances[0]!.decodes.length, 1);
+});
+
+test('wsjtx: held QSOs: Try again takes only profile holds, Log anyway one unheard, a refused row stays', () => {
   const log = new Log(':memory:', stations); applySchemas(log);
-  const hub = new Hub(log, cfg);
-  const sent: number[] = [];
-  (hub as unknown as { send: (i: unknown, b: Buffer) => Promise<void> }).send = async (_i, b) => { sent.push(b.readUInt32BE(8)); };
-  const from = { address: '127.0.0.1', port: 50000 };
-  const me = live.callsign;
-  hub.handle(encode.status('WSJT-X', { ...status, deCall: me, dxCall: '', txEnabled: true, txMessage: `CQ ${me} EM58` }), from);
-  hub.handle(encode.decode('WSJT-X', dec(`${me} K1ABC FN42`, 900)), from);
-  hub.handle(encode.decode('WSJT-X', dec(`${me} W2XYZ FN20`, 1500)), from);
-  assert.deepEqual(sent.filter((x) => x !== T.Replay), [T.Reply], 'one reply, to the first caller');
+  const q = { QSO_DATE: '20261208', TIME_ON: '121430', BAND: '20m', MODE: 'FT8', STATION_CALLSIGN: me, MY_GRIDSQUARE: live.grid };
+  logOrHold(cfg, log, { CALL: 'K1ABC', ...q }, 'WSJT-X', 'Never decoded K1ABC calling you');
+  logOrHold(cfg, log, { CALL: 'K2XYZ', STATION_CALLSIGN: me, MY_GRIDSQUARE: live.grid }, 'WSJT-X', 'Never decoded K2XYZ calling you');
+  assert.deepEqual(pendingList(log).map((p) => p.kind), ['unheard', 'unheard']);
+  assert.deepEqual(retryPending(cfg, log), { logged: 0, still: 2 }, 'Try again leaves them for review');
+  const [k2, k1] = pendingList(log);
+  assert.deepEqual(retryPending(cfg, log, k1!.id, true), { logged: 1, still: 1 }, 'Log anyway');
+  assert.deepEqual(retryPending(cfg, log, k2!.id, true), { logged: 0, still: 1 }, 'the log refuses a record without date or band: kept');
+  // a table from before the kind column gets it, and old unheard holds are recognised by their reason
+  const old = new Log(':memory:', stations);
+  old.db.exec('CREATE TABLE wsjtx_pending (id INTEGER PRIMARY KEY, at TEXT NOT NULL, instance TEXT NOT NULL, call TEXT NOT NULL, adif TEXT NOT NULL, reason TEXT NOT NULL)');
+  old.db.prepare('INSERT INTO wsjtx_pending (at, instance, call, adif, reason) VALUES (?, ?, ?, ?, ?)').run('x', 'WSJT-X', 'K1ABC', '{}', 'Never decoded K1ABC calling you on 20m');
+  assert.equal(pendingList(old)[0]!.kind, 'unheard');
+});
+
+test('wsjtx 60 m: placement, unknown power and power over the limit turn Enable Tx off; a transmission against them is halted', async () => {
+  const fine = rig({ mode: 'FT8', dialHz: 5_357_000, txEnabled: true });
+  fine.hub.readPower = async () => ({ rid: null, watts: 5 });
+  fine.st({ txDf: 1500 }); await tick(); fine.st({ txDf: 1500 });
+  assert.deepEqual(fine.sent, [], 'FT8 at 5358.5 kHz, 5 W: fine');
+  fine.st({ txDf: 1500, transmitting: true });
+  assert.deepEqual(fine.sent, []);
+
+  const edge = rig({ mode: 'FT8', dialHz: 5_357_000, txEnabled: true });
+  edge.hub.readPower = async () => ({ rid: null, watts: 5 });
+  edge.st({ txDf: 9_480 });
+  assert.deepEqual(edge.sent, ['halt(auto-only)'], 'top edge at 5366.5 kHz: Enable Tx off');
+  assert.match(edge.hub.json().instances[0]!.notice!.text, /outside the 60 m allocation/);
+  edge.st({ txDf: 9_480, transmitting: true });
+  assert.deepEqual(edge.sent, ['halt(auto-only)', 'HALT(now)'], 'and halted at once if it keys anyway');
+
+  const blind = rig({ mode: 'FT8', dialHz: 5_357_000, txEnabled: true });
+  blind.hub.readPower = async () => ({ rid: null, watts: null });
+  blind.st({ txDf: 1500 }); await tick();
+  assert.deepEqual(blind.sent, ['halt(auto-only)'], 'power unknown: Enable Tx off');
+  assert.match(blind.hub.json().instances[0]!.notice!.text, /cannot read the radio's power/);
+  blind.st({ txDf: 1500, transmitting: true });
+  assert.deepEqual(blind.sent, ['halt(auto-only)', 'HALT(now)']);
+
+  const hot = rig({ mode: 'FT8', dialHz: 5_357_000, txEnabled: true });
+  hot.hub.readPower = async () => ({ rid: null, watts: 50 });
+  hot.st({ txDf: 1500 }); await tick();
+  assert.deepEqual(hot.sent, ['halt(auto-only)'], '50 W and no rig to turn down: Enable Tx off');
+  assert.match(hot.hub.json().instances[0]!.notice!.text, /over the 60 m segment limit/);
+
+  // a channel: watch60 hands rules60 the real span, so the signal centre is dial + Tx offset + half the width
+  const ch = rig({ mode: 'FT8', dialHz: 5_330_500, txEnabled: true });
+  ch.hub.readPower = async () => ({ rid: null, watts: 50 });
+  ch.st({ txDf: 1475 }); await tick(); ch.st({ txDf: 1475 });
+  assert.deepEqual(ch.sent, [], 'FT8 centred on 5332 kHz at 50 W: fine');
+  const off = rig({ mode: 'FT8', dialHz: 5_330_500, txEnabled: true });
+  off.hub.readPower = async () => ({ rid: null, watts: 50 });
+  off.st({ txDf: 300 });
+  assert.deepEqual(off.sent, ['halt(auto-only)'], 'off centre in the channel: Enable Tx off');
+  assert.match(off.hub.json().instances[0]!.notice!.text, /centred on the channel centre/);
+});
+
+test('wsjtx: signal widths by submode, the MSK144 span, and FT4 periods from the mode', () => {
+  assert.equal(signalHz('JT65', 'C'), 712);
+  assert.equal(signalHz('Q65', 'C', 30), 868);
+  assert.equal(signalHz('Q65', 'A', 60), 108);
+  assert.equal(signalHz('FT8'), 50);
+  assert.deepEqual(txSpan({ dialHz: 5_357_000, txDf: 1500, mode: 'MSK144', subMode: '', trPeriod: 15 }), [5_357_300, 5_359_700]);
+  assert.deepEqual(txSpan({ dialHz: 5_357_000, txDf: 1500, mode: 'FT8', subMode: '', trPeriod: 15 }), [5_358_500, 5_358_550]);
+  assert.equal(periodS({ mode: 'FT4', trPeriod: 7 }), 7.5, 'WSJT-X sends whole seconds');
+  assert.equal(periodS({ mode: 'Q65', trPeriod: 30 }), 30);
+});
+
+test('wsjtx: the page polls with since; firstSeq, boot, notices and the last time WSJT-X was heard', (t) => {
+  clean(t);
+  const { hub, dec, st } = rig({ dxCall: 'K1ABC', txEnabled: true, txMessage: `K1ABC ${me} EM58` });
+  assert.equal(hub.json().lastHeard, null);
+  at('00:00.000'); st(); dec('CQ N0AAA EN10'); dec('CQ K1ABC FN42');
+  const full = hub.json();
+  assert.equal(full.instances[0]!.decodes.length, 2);
+  assert.ok(full.boot && full.awards);
+  const part = hub.json(full.instances[0]!.lastSeq);
+  assert.equal(part.instances[0]!.decodes.length, 0);
+  assert.equal(part.instances[0]!.firstSeq, full.instances[0]!.decodes[0]!.seq);
+  st({ transmitting: true }); st({ transmitting: false });
+  assert.equal(hub.json().instances[0]!.notices.length, 1);
+  hub.instances.clear();
+  assert.equal(hub.json().lastHeard, '2026-12-08T12:00:00.000Z', 'kept after the instance is forgotten');
 });
 
 test('wsjtx: no decode pass for three periods reads as stalled audio', () => {
@@ -240,47 +471,3 @@ test('wsjtx: no decode pass for three periods reads as stalled audio', () => {
   assert.ok((hub.json().instances[0]!.stalledS ?? 0) >= 50);
 });
 
-test('wsjtx: a 73 to a leftover DX call is stopped at once and its auto-log held', (t) => {
-  t.after(() => { delete process.env.W1GIV_FAKE_NOW; });
-  const at = (s: string) => { process.env.W1GIV_FAKE_NOW = `2026-12-09T06:${s}Z`; };
-  const log = new Log(':memory:', stations); applySchemas(log);
-  const hub = new Hub(log, cfg);
-  const sent: [number, boolean][] = [];
-  (hub as unknown as { send: (i: unknown, b: Buffer) => Promise<void> }).send = async (_i, b) => { sent.push([b.readUInt32BE(8), b.at(-1) === 1]); };
-  const from = { address: '127.0.0.1', port: 50000 };
-  const me = live.callsign;
-  const st = (o: Partial<WStatus>) => hub.handle(encode.status('WSJT-X', { ...status, dialHz: 14_074_000, dxCall: 'KG6PH', txEnabled: true, ...o }), from);
-  at('10:00'); hub.handle(encode.decode('WSJT-X', dec('CQ XQ3SK FF46', 1650)), from); // watching 20 m for a while
-  at('13:00'); st({ transmitting: true, txMessage: `CQ ${me} EM58` });
-  at('13:14'); st({ transmitting: false, txMessage: `CQ ${me} EM58` });
-  at('14:30'); st({ transmitting: true, txMessage: `KG6PH ${me} 73` });
-  assert.deepEqual(sent.filter(([x]) => x !== T.Replay), [[T.HaltTx, false]], 'halted now');
-  assert.match(hub.json().instances[0]!.notice!.text, /KG6PH has not called you on 20m/);
-  // and if WSJT-X logs it anyway, it waits for review instead of going into the log and to QRZ
-  hub.handle(encode.adif('WSJT-X', `<CALL:5>KG6PH <QSO_DATE:8>20261209 <TIME_ON:6>061330 <BAND:3>20m <MODE:3>FT8 <FREQ:9>14.075310 <RST_SENT:3>-01 <RST_RCVD:3>-16 <STATION_CALLSIGN:${me.length}>${me} <MY_GRIDSQUARE:${live.grid.length}>${live.grid} <EOR>`), from);
-  const l = hub.json().instances[0]!.logged[0]!;
-  assert.equal(l.id, null);
-  assert.match(l.error!, /Never decoded KG6PH calling you on 20m/);
-  // a station that did call is answered and logged as usual
-  at('16:00'); hub.handle(encode.decode('WSJT-X', dec(`${me} XQ3SK -09`, 1650)), from);
-  sent.length = 0;
-  at('16:15'); st({ transmitting: true, dxCall: 'XQ3SK', txMessage: `XQ3SK ${me} R-18` });
-  assert.deepEqual(sent, []);
-});
-
-test('wsjtx 60 m: a Tx offset past the segment edge turns Enable Tx off; a transmission there is halted', () => {
-  const log = new Log(':memory:', stations); applySchemas(log);
-  const hub = new Hub(log, cfg);
-  const sent: [number, boolean][] = [];
-  (hub as unknown as { send: (i: unknown, b: Buffer) => Promise<void> }).send = async (_i, b) => { sent.push([b.readUInt32BE(8), b.at(-1) === 1]); };
-  const from = { address: '127.0.0.1', port: 50000 };
-  const st = (o: Partial<WStatus>) => hub.handle(encode.status('WSJT-X', { ...status, mode: 'FT8', dialHz: 5_357_000, txEnabled: true, ...o }), from);
-  st({ txDf: 1500 });
-  assert.deepEqual(sent.filter(([x]) => x !== T.Replay), [], 'FT8 at 5358.5 kHz: fine');
-  st({ txDf: 9_480 });
-  assert.deepEqual(sent.filter(([x]) => x !== T.Replay), [[T.HaltTx, true]], 'top edge at 5366.5 kHz: Enable Tx off');
-  assert.match(hub.json().instances[0]!.notice!.text, /outside the 60 m allocation/);
-  sent.length = 0;
-  st({ txDf: 9_480, transmitting: true });
-  assert.deepEqual(sent, [[T.HaltTx, false]], 'and halted at once if it keys anyway');
-});
