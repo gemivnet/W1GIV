@@ -59,8 +59,11 @@ export async function pollPsk(log: Log, call: string, seconds = 3600, fetchImpl:
 export async function pollNeighbours(log: Log, kind: 'tx' | 'rx', grid4: string, band: string, me: string, seconds = 1500, fetchImpl: typeof fetch = fetch): Promise<number> {
   const e = bandEdges(band);
   if (!e || !/^[A-R]{2}\d{2}$/i.test(grid4)) return 0;
-  const who = kind === 'tx' ? 'senderCallsign' : 'receiverCallsign';
-  const url = `${PSK_URL}?${who}=${grid4.toUpperCase()}&modify=grid&flowStartSeconds=-${seconds}&rronly=1&noactive=1&frange=${Math.round(e[0] * 1e6)}-${Math.round(e[1] * 1e6)}`;
+  // PSK Reporter matches a grid only as callsign=<grid>&modify=grid (sender or receiver in it);
+  // senderCallsign=<grid> silently returns nothing. The side is picked from the locators below.
+  const G = grid4.toUpperCase();
+  const inGrid = (loc: string | undefined) => (loc ?? '').toUpperCase().startsWith(G);
+  const url = `${PSK_URL}?callsign=${G}&modify=grid&flowStartSeconds=-${seconds}&rronly=1&noactive=1&frange=${Math.round(e[0] * 1e6)}-${Math.round(e[1] * 1e6)}`;
   const res = await fetchImpl(url, { headers: { 'User-Agent': 'w1giv-station-console' }, signal: AbortSignal.timeout(90_000) });
   if (!res.ok) throw new Error(`PSK Reporter answered HTTP ${res.status}`);
   const text = await res.text();
@@ -72,7 +75,7 @@ export async function pollNeighbours(log: Log, kind: 'tx' | 'rx', grid4: string,
     for (const m of text.matchAll(/<receptionReport\s([^>]*?)\/?>/g)) {
       const a = attrs(m[1]!);
       const ref = (a.senderCallsign ?? '').toUpperCase(), rx = (a.receiverCallsign ?? '').toUpperCase();
-      if (!ref || !rx || ref === me || a.sNR === undefined) continue;
+      if (!ref || !rx || ref === me || a.sNR === undefined || !inGrid(a.senderLocator)) continue;
       n += Number(ins.run(Number(a.flowStartSeconds), B, rx, a.receiverLocator ?? '', ref, a.senderLocator ?? '', Number(a.sNR)).changes);
     }
   } else {
@@ -80,7 +83,7 @@ export async function pollNeighbours(log: Log, kind: 'tx' | 'rx', grid4: string,
     for (const m of text.matchAll(/<receptionReport\s([^>]*?)\/?>/g)) {
       const a = attrs(m[1]!);
       const snd = (a.senderCallsign ?? '').toUpperCase(), rx = (a.receiverCallsign ?? '').toUpperCase();
-      if (!rx || !snd || rx === me || a.sNR === undefined) continue;
+      if (!rx || !snd || rx === me || a.sNR === undefined || !inGrid(a.receiverLocator)) continue;
       n += Number(ins.run(Number(a.flowStartSeconds), B, snd, rx, a.receiverLocator ?? '', Number(a.sNR)).changes);
     }
   }
