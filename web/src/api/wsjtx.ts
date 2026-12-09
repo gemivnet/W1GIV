@@ -30,6 +30,10 @@ export interface WInstance {
   tries: { call: string; n: number; stopped: boolean } | null; notice: WNotice | null;
   /** What the server did on its own, newest first (20 at most). */
   notices?: WNotice[];
+  /** Our own last transmissions: period start (HHMMSS), message, Tx offset. */
+  sent?: { utc: string; message: string; df: number; at?: string }[];
+  /** When the band last changed: the page lists only what came after. */
+  bandSince?: string | null;
   /** Stations that addressed you on this band in the last 10 minutes, newest first. */
   callers?: { call: string; at: string; utc: string; snr: number; message: string }[];
   /** Seconds per T/R period (FT4 is 7.5). */
@@ -125,4 +129,22 @@ export const DIAL: Record<string, Record<string, number>> = {
 export function bandOf(hz: number): string | null {
   for (const m of Object.values(DIAL)) for (const [b, f] of Object.entries(m)) if (Math.abs(f - hz) < 150_000) return b;
   return null;
+}
+
+/** Start of the period a decode or transmission belongs to (HHMMSS of today, yesterday's when that is ahead of now), ms. */
+export function periodStart(utc: string, now = Date.now()): number {
+  if (!/^\d{6}$/.test(utc)) return NaN;
+  const day = Math.floor(now / 86400_000) * 86400_000;
+  const t = day + (Number(utc.slice(0, 2)) * 3600 + Number(utc.slice(2, 4)) * 60 + Number(utc.slice(4))) * 1000;
+  return t > now + 60_000 ? t - 86400_000 : t;
+}
+/**
+ * The last moment an answer to a decode still goes out in the next period: a reply that starts later than this into
+ * our slot is too short to decode (FT8 about 4 s, FT4 about 2 s), and WSJT-X would hold it a whole cycle, by when the
+ * station has moved on. Same rule as the server's (src/features/wsjtx.ts answerDeadline).
+ */
+export function answerDeadline(utc: string, periodS: number, now = Date.now()): number {
+  const p = periodS * 1000;
+  const late = periodS >= 14 && periodS <= 16 ? 4000 : periodS < 10 ? 2000 : p * 0.25;
+  return periodStart(utc, now) + p + late;
 }

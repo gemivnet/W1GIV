@@ -240,6 +240,10 @@ export interface Instance {
   /** The last thing the server did on its own (stopped calling, high SWR), and the ones before it. */
   notice?: Notice;
   notices: Notice[];
+  /** Our own last transmissions, for the passband: period start (HHMMSS, as decodes carry it), message, Tx offset. */
+  sent?: { utc: string; message: string; df: number; at: string }[];
+  /** When WSJT-X's dial last moved to another band (the page starts its list afresh then). */
+  bandSince?: string;
   /** The transmission in progress, collected for perf_tx. */
   txAcc?: { start: number; band: string; freq: number; mode: string; msg: string; watts: number | null; swr: number[]; fwd: number[]; alc: number[] };
   /** When WSJT-X last started a decode pass (ms), to spot a stalled audio stream. */
@@ -302,6 +306,20 @@ const PERIOD_S: Record<string, number> = { FT8: 15, FT4: 7.5, JT65: 60, JT9: 60,
 const FIXED_PERIOD = new Set(['FT8', 'FT4', 'WSPR']);
 export const periodS = (st: Pick<WStatus, 'mode' | 'trPeriod'>) => (FIXED_PERIOD.has(st.mode) ? PERIOD_S[st.mode]! : st.trPeriod && st.trPeriod > 0 ? st.trPeriod : PERIOD_S[st.mode] ?? 15);
 const periodMs = (st: Pick<WStatus, 'mode' | 'trPeriod'>) => periodS(st) * 1000;
+/**
+ * The last moment a page click can still answer a decode in the next period: a reply that starts later than this
+ * into our slot is too short to decode (FT8 about 4 s, FT4 about 2 s), and WSJT-X would hold it a whole cycle, by when
+ * the station has moved on. The page counts down to the same moment (web/src/api/wsjtx.ts).
+ */
+export function answerDeadline(utc: string, periodSec: number, now: number): number {
+  if (!/^\d{6}$/.test(utc)) return Infinity;
+  const day = Math.floor(now / 86400_000) * 86400_000;
+  let t = day + (Number(utc.slice(0, 2)) * 3600 + Number(utc.slice(2, 4)) * 60 + Number(utc.slice(4))) * 1000;
+  if (t > now + 60_000) t -= 86400_000;
+  const p = periodSec * 1000;
+  const late = periodSec >= 14 && periodSec <= 16 ? 4000 : periodSec < 10 ? 2000 : p * 0.25;
+  return t + p + late;
+}
 /** How many times to call a station that does not answer before stopping auto TX; 0 = never stop (WSJT-X's watchdog only). */
 export const triesLimit = (log: Log) => { const v = Number(log.getState('wsjtx.tries') ?? 1); return Number.isInteger(v) && v >= 0 && v <= 20 ? v : 1; };
 
@@ -485,6 +503,14 @@ export class Hub {
         if (m.status.decoding || !inst.lastDecodeAt) inst.lastDecodeAt = Date.now();
         // the site's CQ ends when Enable Tx goes off
         if (inst.status?.txEnabled && !m.status.txEnabled) inst.siteCq = undefined;
+        if (m.status.transmitting && !inst.status?.transmitting && m.status.txMessage.trim()) {
+          const pm = periodMs(m.status), t = clock().getTime() % 86400_000;
+          const start = Math.floor(t / pm) * pm;
+          const utc = [Math.floor(start / 3600_000), Math.floor(start / 60_000) % 60, Math.floor(start / 1000) % 60].map((x) => String(x).padStart(2, '0')).join('');
+          (inst.sent ??= []).push({ utc, message: m.status.txMessage.trim(), df: m.status.txDf, at: now });
+          if (inst.sent.length > 8) inst.sent.shift();
+        }
+        if (inst.status && bandOf(inst.status.dialHz) !== bandOf(m.status.dialHz)) inst.bandSince = now;
         this.watch60(inst, m.status); this.watchStale(inst, m.status); this.watchTx(inst, m.status); this.watchTries(inst, m.status); this.watchSwr(inst, m.status);
         inst.status = m.status;
         break;
@@ -854,7 +880,7 @@ export class Hub {
         // who called us on this band in the last 10 minutes, newest first
         callers: [...i.addressed.values()].filter((c) => c.band === band && now - c.at < CALLED_MS).sort((a, b) => b.at - a.at).slice(0, 12)
           .map((c) => ({ call: c.call, at: new Date(c.at).toISOString(), utc: c.utc, snr: c.snr, message: c.message })),
-        tries: i.tries && i.tries.key ? { call: i.tries.key.split('|')[0], n: i.tries.n, stopped: i.tries.stopped } : null, notice: i.notice ?? null, notices: i.notices, meter: i.meter ?? null,
+        tries: i.tries && i.tries.key ? { call: i.tries.key.split('|')[0], n: i.tries.n, stopped: i.tries.stopped } : null, notice: i.notice ?? null, notices: i.notices, sent: i.sent ?? [], bandSince: i.bandSince ?? null, meter: i.meter ?? null,
         // WSJT-X decodes every period it receives; none for 3 periods while online means its audio input stalled
         // (seen 2026-12-09 after a band change: Monitor on, waterfall frozen, fixed by restarting WSJT-X)
         stalledS: i.status && now - Date.parse(i.lastSeen) < STALE_MS && i.lastDecodeAt && now - i.lastDecodeAt > 3 * periodMs(i.status) ? Math.round((now - i.lastDecodeAt) / 1000) : null,
@@ -1015,6 +1041,9 @@ export const wsjtx: Feature = {
         const inst = target(c, b);
         const d = inst.decodes.find((x) => x.seq === Number(b.seq));
         if (!d) throw new Bad('that decode is gone (WSJT-X cleared its band activity)');
+        if (inst.status && clock().getTime() > answerDeadline(d.utc, periodS(inst.status), clock().getTime())) {
+          throw new Bad(`too late to answer ${d.call ?? 'that'} in the next period; wait for their next message`);
+        }
         await hubFor(c.log, c.cfg).send(inst, encode.reply(inst.id, d, 0));
         return { ok: true };
       }),

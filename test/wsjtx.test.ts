@@ -77,7 +77,9 @@ test('wsjtx: the hub keeps status and decodes, clears, and logs WSJT-X QSOs', (t
   assert.equal(hub.json().instances[0]!.decodes.length, 0, 'cleared');
 });
 
-test('wsjtx: a reply goes back over UDP to the instance, echoing the decode', async () => {
+test('wsjtx: a reply goes back over UDP to the instance, echoing the decode', async (t) => {
+  process.env.W1GIV_FAKE_NOW = '2026-12-09T12:30:31.000Z'; // just after their 12:30:15 period, in time to answer
+  t.after(() => { delete process.env.W1GIV_FAKE_NOW; });
   const log = new Log(':memory:', stations);
   applySchemas(log);
   const hub = new Hub(log, cfg);
@@ -480,3 +482,27 @@ test('wsjtx: no decode pass for three periods reads as stalled audio', () => {
   assert.ok((hub.json().instances[0]!.stalledS ?? 0) >= 50);
 });
 
+
+test('wsjtx: a page answer must start within 4 s of our FT8 slot (2 s for FT4); the server refuses later ones', async () => {
+  const { answerDeadline } = await import('../src/features/wsjtx.ts');
+  const day = Date.UTC(2026, 11, 9);
+  const at = (hms: string) => day + (Number(hms.slice(0, 2)) * 3600 + Number(hms.slice(2, 4)) * 60 + Number(hms.slice(4))) * 1000;
+  // decoded in 21:19:15 (their slot), we answer in 21:19:30, still fine until 21:19:34
+  assert.equal(answerDeadline('211915', 15, at('211925')), at('211934'));
+  assert.equal(answerDeadline('211915', 7.5, at('211920')), at('211915') + 7_500 + 2000);
+  // just after midnight a decode from 23:59:45 is yesterday's
+  assert.equal(answerDeadline('235945', 15, day + 2000), day - 15_000 + 15_000 + 4000);
+});
+
+test('wsjtx: our transmissions are kept per period for the page, and a band change is noted', (t) => {
+  clean(t);
+  const { st, hub } = rig({ dxCall: 'K1ABC', txEnabled: true, txMessage: `K1ABC ${me} R-06` });
+  at('00:30.100'); st({ transmitting: true });
+  const i = hub.json().instances[0]!;
+  assert.equal(i.sent.length, 1);
+  assert.equal(i.sent[0]!.message, `K1ABC ${me} R-06`);
+  assert.match(i.sent[0]!.utc, /^\d{4}30$/, 'the period start, as decodes carry it');
+  assert.equal(i.bandSince, null);
+  at('00:50.000'); st({ transmitting: false, dialHz: 7_074_000 });
+  assert.ok(hub.json().instances[0]!.bandSince, 'moving to 40 m starts the list afresh');
+});

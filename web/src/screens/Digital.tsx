@@ -12,7 +12,7 @@ import { ModeCard, WsjtxSettings, WsjtxStatus } from '../components/WsjtxPanel';
 import { HeardCard } from '../components/HeardCard';
 import { gridPath } from '../geo';
 import { useChange, useToasts } from '../components/Toasts';
-import { bandOf, dial, DIAL, NEEDED_LABEL, opensQso, WSJTX_MODES, wsjtxApi, type WDecode, type WInstance, type WPending, type WsjtxReply } from '../api/wsjtx';
+import { answerDeadline, bandOf, dial, periodStart, DIAL, NEEDED_LABEL, opensQso, WSJTX_MODES, wsjtxApi, type WDecode, type WInstance, type WPending, type WsjtxReply } from '../api/wsjtx';
 
 /** "050915" -> "05:09:15" */
 const fmtUtc = (u: string) => (/^\d{6}$/.test(u) ? `${u.slice(0, 2)}:${u.slice(2, 4)}:${u.slice(4)}` : u);
@@ -144,8 +144,11 @@ export default function Digital() {
   const [data, setData] = useState<WsjtxReply | null>(null);
   const [err, setErr] = useState('');
   const [pick, setPick] = useState<string | null>(null);
-  const [highlight, setHighlight] = useState(true);
-  const [cqOnly, setCqOnly] = useState(false);
+  // remembered in the browser, so leaving the page and coming back keeps them
+  const [highlight, setHighlightRaw] = useState(() => localStorage.getItem('digital.highlight') !== '0');
+  const [cqOnly, setCqOnlyRaw] = useState(() => localStorage.getItem('digital.cqOnly') === '1');
+  const setHighlight = (v: boolean) => { setHighlightRaw(v); localStorage.setItem('digital.highlight', v ? '1' : '0'); };
+  const setCqOnly = (v: boolean) => { setCqOnlyRaw(v); localStorage.setItem('digital.cqOnly', v ? '1' : '0'); };
   const [note, setNoteRaw] = useState('');
   const toasts = useToasts();
   const setNote = (t: string) => { setNoteRaw(t); if (t) toasts.push(t, /refused|could not|failed|error|not /i.test(t) ? 'warn' : 'info'); };
@@ -194,11 +197,23 @@ export default function Digital() {
     e.status === 403 || /\b403\b|forbidden/i.test(e.message)
       ? 'Refused (403): the server takes changes only from the home network, and this browser is coming in through Tailscale (the Pi), so nothing was sent.'
       : e.message));
-  const answer = (d: WDecode) => { if (inst && canAnswer(d)) void act(wsjtxApi.reply(inst.id, d.seq), `Answering ${d.call} in WSJT-X.`); };
+  const pS = inst?.periodS ?? (st?.mode === 'FT4' ? 7.5 : 15);
+  const [tick, setTick] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setTick(Date.now()), 500); return () => clearInterval(t); }, []);
+  /** Seconds left to answer a decode in the next period; 0 once it is too late. */
+  const left = (d: WDecode) => Math.max(0, Math.ceil((answerDeadline(d.utc, pS, tick) - tick) / 1000));
+  const answerable = (d: WDecode) => canAnswer(d) && left(d) > 0;
+  const answer = (d: WDecode) => { if (inst && answerable(d)) void act(wsjtxApi.reply(inst.id, d.seq), `Answering ${d.call} in WSJT-X.`); };
 
   // The last four periods, newest first
-  const periods = [...new Set((inst?.decodes ?? []).map((d) => d.utc))].slice(-4);
-  const recent = (inst?.decodes ?? []).filter((d) => periods.includes(d.utc));
+  const sent = inst?.sent ?? [];
+  // the last four periods, ours (we transmitted, so decoded nothing) included, oldest first
+  // a band change starts the list afresh (the server notes when the band last changed)
+  const bandSince = inst?.bandSince ? Date.parse(inst.bandSince) : 0;
+  const onBand = (inst?.decodes ?? []).filter((d) => !bandSince || Date.parse(d.at) >= bandSince);
+  const periods = [...new Set([...onBand.map((d) => d.utc), ...sent.filter((x) => !bandSince || x.at === undefined || Date.parse(x.at) >= bandSince).map((x) => x.utc)])]
+    .sort((a, b) => periodStart(a) - periodStart(b)).slice(-4);
+  const recent = onBand.filter((d) => periods.includes(d.utc));
   // the last grid each station sent: reports, RR73 and 73 carry none, so the distance would go blank mid-QSO
   const gridOf = new Map<string, string>();
   for (const d of inst?.decodes ?? []) if (d.call && d.grid) gridOf.set(d.call, d.grid);
@@ -234,10 +249,10 @@ export default function Digital() {
 
       {inst && (
         <>
-          {advanced && <Passband decodes={recent} rxDf={st?.rxDf} txDf={st?.txDf} onPick={answer}
+          {advanced && <Passband decodes={recent} sent={sent} periods={periods} rxDf={st?.rxDf} txDf={st?.txDf} onPick={answer} answerable={answerable}
             onSetRx={advanced && inst?.online ? (hz) => void act(wsjtxApi.configure(inst.id, { rxDf: hz }), `Rx offset ${hz} Hz.`) : undefined} />}
 
-          {inst.callers && inst.callers.length > 0 && <Callers inst={inst} answer={answer} />}
+          {inst.callers && inst.callers.length > 0 && <Callers inst={inst} answer={answer} answerable={answerable} />}
 
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
             <section className="card" aria-label="Band activity" style={{ flex: '1 1 560px', minWidth: 0, overflow: 'hidden' }}>
@@ -255,22 +270,32 @@ export default function Digital() {
                   <table>
                     <thead><tr><th>UTC</th><th>dB</th>{advanced && <><th>DT</th><th>Hz</th></>}<th style={{ width: '45%' }}>Message</th><th style={{ width: '17%' }}>Name</th><th style={{ width: '38%' }}>Location</th><th style={{ minWidth: 92, textAlign: 'right' }}>Distance</th><th /></tr></thead>
                     <tbody>
-                      {rows.map((d, i) => {
-                        const tag = tagOf(d);
-                        const hi = d.toMe || (highlight && big(d));
-                        const p = periodsNewest.indexOf(d.utc);
-                        const first = i === 0 || rows[i - 1]!.utc !== d.utc;
+                      {periodsNewest.map((u, p) => {
+                        const mine = sent.filter((x) => x.utc === u);
+                        const ds = rows.filter((x) => x.utc === u);
+                        if (!mine.length && !ds.length) return null;
                         return [
-                          first && (
-                            <tr key={`p${d.utc}`} aria-hidden="true">
-                              <td colSpan={advanced ? 9 : 7} className="m" style={{ background: p === 0 ? '#EAF2FF' : '#F1F2F4', color: p === 0 ? '#0058B0' : 'var(--muted)', fontSize: 11, fontWeight: 600, padding: '3px 10px', borderTop: i ? '2px solid var(--line)' : undefined }}>
-                                {fmtUtc(d.utc)}{p === 0 ? ' · latest' : ''} · {rows.filter((x) => x.utc === d.utc).length} decodes
-                              </td>
+                          <tr key={`p${u}`} aria-hidden="true">
+                            <td colSpan={advanced ? 9 : 7} className="m" style={{ background: p === 0 ? '#EAF2FF' : '#F1F2F4', color: p === 0 ? '#0058B0' : 'var(--muted)', fontSize: 11, fontWeight: 600, padding: '3px 10px', borderTop: p ? '2px solid var(--line)' : undefined }}>
+                              {fmtUtc(u)}{p === 0 ? ' · latest' : ''} · {mine.length ? 'you transmitted' : `${ds.length} decodes`}
+                            </td>
+                          </tr>,
+                          ...mine.map((x, k) => (
+                            <tr key={`s${u}${k}`} style={{ background: '#FFF0F0', opacity: p === 0 ? 1 : 0.62 }}>
+                              <td className="m" style={{ color: '#B0001A' }}>{u}</td>
+                              <td className="m" style={{ color: '#B0001A', fontWeight: 600 }}>TX</td>
+                              {advanced && <><td /><td className="m">{x.df}</td></>}
+                              <td className="m" colSpan={5} style={{ color: '#B0001A', fontWeight: 600 }}>You: {x.message}</td>
                             </tr>
-                          ),
-                          <tr key={d.seq} className={canAnswer(d) ? 'click' : undefined} title={canAnswer(d) ? `Answer ${d.call}` : undefined} onClick={() => answer(d)}
-                            tabIndex={canAnswer(d) ? 0 : undefined} onKeyDown={(e) => { if (e.key === 'Enter') answer(d); }}
-                            style={{ background: rowColor(d, hi, p), opacity: p === 0 ? 1 : 0.62, color: workedHere(d) && !d.toMe ? '#8E939B' : undefined }}>
+                          )),
+                          ...ds.map((d) => {
+                            const tag = tagOf(d);
+                            const hi = d.toMe || (highlight && big(d));
+                            const late = canAnswer(d) && left(d) === 0;
+                            return (
+                          <tr key={d.seq} className={answerable(d) ? 'click' : undefined} title={answerable(d) ? `Answer ${d.call}` : late ? 'Too late to answer this one in the next period' : undefined} onClick={() => answer(d)}
+                            tabIndex={answerable(d) ? 0 : undefined} onKeyDown={(e) => { if (e.key === 'Enter') answer(d); }}
+                            style={{ background: rowColor(d, hi, p), opacity: late ? 0.4 : p === 0 ? 1 : 0.62, color: workedHere(d) && !d.toMe ? '#8E939B' : undefined }}>
                             <td className="m" style={{ color: 'var(--muted)' }}>{d.utc}</td>
                             <td className="m">{d.snr > 0 ? `+${d.snr}` : d.snr}</td>
                             {advanced && <><td className="m" style={{ color: 'var(--muted)' }}>{d.dt.toFixed(1)}</td>
@@ -288,8 +313,11 @@ export default function Digital() {
                             <td style={{ whiteSpace: 'nowrap' }}><span style={{ display: 'inline-flex', gap: 4 }}>
                               {tag && !(workedHere(d) && !d.toMe) && !(tag[0] === NEEDED_LABEL.entity && awardChips(d, inst.who?.[d.call ?? ''], awards).some(([t]) => t === 'New DXCC')) ? <span className={tag[1]}>{tag[0]}</span> : workedHere(d) && !d.toMe ? <span className="chip" style={{ color: '#A3A8B0' }} title={`You have worked ${d.call} on this band`}>Worked</span> : null}
                               {awardChips(d, inst.who?.[d.call ?? ''], awards).map(([t, c, title]) => <span key={t} className={c} title={title}>{t}</span>)}
+                              {answerable(d) && <span className="chip m" style={{ color: '#B0001A' }} title="Time left to answer in the next period">answer · {left(d)} s</span>}
                             </span></td>
-                          </tr>,
+                          </tr>
+                            );
+                          }),
                         ];
                       })}
                     </tbody>
@@ -408,9 +436,10 @@ export default function Digital() {
 }
 
 /** Where the decodes sit in the audio passband, the last four periods top to bottom, with RX and TX markers. */
-function Passband({ decodes, rxDf, txDf, onPick, onSetRx }: { decodes: WDecode[]; rxDf?: number; txDf?: number; onPick: (d: WDecode) => void; onSetRx?: (hz: number) => void }) {
-  const periods = [...new Set(decodes.map((d) => d.utc))].reverse();
+function Passband({ decodes, sent, periods: oldestFirst, rxDf, txDf, onPick, onSetRx, answerable }: { decodes: WDecode[]; sent: { utc: string; message: string; df: number }[]; periods: string[]; rxDf?: number; txDf?: number; onPick: (d: WDecode) => void; onSetRx?: (hz: number) => void; answerable: (d: WDecode) => boolean }) {
+  const periods = [...oldestFirst].reverse();
   const x = (hz: number) => `${Math.max(0, Math.min(98.5, (hz / 3000) * 100))}%`;
+  const x0 = (hz: number) => `${Math.max(0, Math.min(80, (hz / 3000) * 100))}%`;
   return (
     <section className="card" aria-label="Passband" style={{ padding: '12px 14px 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -427,9 +456,17 @@ function Passband({ decodes, rxDf, txDf, onPick, onSetRx }: { decodes: WDecode[]
           return (
             <button key={d.seq} type="button" title={`${d.message} · ${d.snr} dB · ${d.df} Hz`} aria-label={d.message} onClick={() => onPick(d)}
               style={{ position: 'absolute', left: x(d.df), top: row * 33 + 6, width: 12, height: 21, padding: 0, borderRadius: 3, border: d.toMe ? '2px solid #C77700' : 'none', cursor: canAnswer(d) ? 'pointer' : 'default',
+                opacity: canAnswer(d) && !answerable(d) ? 0.35 : 1,
                 background: d.needed === 'entity' || d.needed === 'grid' ? '#0B5FC7' : strong ? '#4C93EA' : weak ? '#C9DDF6' : '#7FB2F0' }} />
           );
         })}
+        {sent.filter((x) => periods.includes(x.utc)).map((x) => (
+          <div key={`s${x.utc}`} title={`You: ${x.message}`} style={{ position: 'absolute', left: x0(x.df), top: periods.indexOf(x.utc) * 33 + 6, height: 21, display: 'flex', alignItems: 'center', gap: 4, pointerEvents: 'none' }}>
+            <span style={{ width: 12, height: 21, borderRadius: 3, background: '#D70015' }} />
+            <span className="m" style={{ fontSize: 11, fontWeight: 600, color: '#B0001A', background: 'rgba(255,255,255,.85)', padding: '0 3px', borderRadius: 3, whiteSpace: 'nowrap' }}>You: {x.message}</span>
+          </div>
+        ))}
+        {periods.map((u, r) => <span key={`l${u}`} className="m" style={{ position: 'absolute', right: 4, top: r * 33 + 2, fontSize: 10, color: 'var(--muted)', pointerEvents: 'none' }}>{fmtUtc(u)}</span>)}
         {rxDf !== undefined && <div style={{ position: 'absolute', top: 0, bottom: 0, left: x(rxDf), width: 2, background: 'var(--green)' }} />}
         {txDf !== undefined && <div style={{ position: 'absolute', top: 0, bottom: 0, left: x(txDf), width: 2, background: '#D70015' }} />}
       </div>
@@ -488,12 +525,12 @@ function Held({ list, reload, setNote }: { list: WPending[]; reload: () => void;
 }
 
 /** Stations that called you on this band in the last 10 minutes: they stay here after band activity scrolls on. */
-function Callers({ inst, answer }: { inst: WInstance; answer: (d: WDecode) => void }) {
+function Callers({ inst, answer, answerable }: { inst: WInstance; answer: (d: WDecode) => void; answerable: (d: WDecode) => boolean }) {
   return (
     <section className="card" aria-label="Calling you" style={{ padding: '10px 14px', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', background: '#FFF7F7' }}>
       <span className="lbl">CALLING YOU · LAST 10 MIN</span>
       {inst.callers!.map((c) => {
-        const d = [...inst.decodes].reverse().find((x) => x.call === c.call && x.toMe && x.isNew !== false && canAnswer(x));
+        const d = [...inst.decodes].reverse().find((x) => x.call === c.call && x.toMe && x.isNew !== false && answerable(x));
         const mins = Math.max(0, Math.round((Date.now() - Date.parse(c.at)) / 60_000));
         const label = <><b>{c.call}</b> <span className="m">{c.snr > 0 ? `+${c.snr}` : c.snr} dB</span> <span style={{ color: 'var(--muted)' }}>{mins ? `${mins} min ago` : 'now'}</span></>;
         return d
