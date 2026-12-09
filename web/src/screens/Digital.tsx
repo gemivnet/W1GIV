@@ -10,6 +10,18 @@ import { rst } from '../format';
 import { rigsApi, useRigState } from '../api/rigs';
 import { bandOf, dial, DIAL, NEEDED_LABEL, WSJTX_MODES, wsjtxApi, type WDecode, type WInstance, type WPending, type WsjtxReply } from '../api/wsjtx';
 
+/** "050915" -> "05:09:15" */
+const fmtUtc = (u: string) => (/^\d{6}$/.test(u) ? `${u.slice(0, 2)}:${u.slice(2, 4)}:${u.slice(4)}` : u);
+/**
+ * Row colors in WSJT-X's spirit, softened: a call to you red, a needed DXCC or grid blue, a CQ green; otherwise the
+ * periods alternate white and grey so each period reads as one block (older ones are also dimmed).
+ */
+function rowColor(d: WDecode, hi: boolean, period: number): string | undefined {
+  if (d.toMe) return '#FDE4E4';
+  if (hi) return '#E4EEFD';
+  if (d.cq) return '#E3F5E7';
+  return period % 2 ? '#F7F7F8' : undefined;
+}
 const big = (d: WDecode) => d.needed === 'entity' || d.needed === 'grid';
 /** You, then a new DXCC or grid; a new band, call or mode only on a CQ (on every reply it would be noise). */
 const tagOf = (d: WDecode): [string, string] | null =>
@@ -42,14 +54,19 @@ function Controls({ inst, rig, watts, setWatts, act }: {
 }) {
   const st = inst.status;
   const mode = st?.mode && WSJTX_MODES.includes(st.mode) ? st.mode : (st?.mode ?? 'FT8');
-  const band = st ? bandOf(st.dialHz) : null;
+  // Hold the picked band until WSJT-X reports the new dial (it polls the rig about once a second)
+  const [want, setWant] = useState<{ band: string; at: number } | null>(null);
+  const reported = st ? bandOf(st.dialHz) : null;
+  const band = want && want.band !== reported && Date.now() - want.at < 8000 ? want.band : reported;
   const bands = Object.keys(DIAL[mode] ?? DIAL.FT8!);
   const rigOk = rig?.status === 'online';
   const myCall = st?.deCall ?? '';
   const cq = myCall ? `CQ ${myCall} ${(st?.deGrid ?? '').slice(0, 4)}`.trim() : '';
   const tune = (b: string) => {
     const hz = (DIAL[mode] ?? DIAL.FT8!)[b];
-    if (hz) void act(rigsApi.set('active', { freq: hz, mode: 'PKTUSB' }).then(() => undefined), `Radio tuned to ${dial(hz)} (${b} ${mode}).`);
+    if (!hz) return;
+    setWant({ band: b, at: Date.now() });
+    void act(rigsApi.set('active', { freq: hz, mode: 'PKTUSB' }).then(() => undefined, (e: Error) => { setWant(null); throw e; }), `Radio tuned to ${dial(hz)} (${b} ${mode}).`);
   };
   const row: React.CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' };
   return (
@@ -108,13 +125,18 @@ export default function Digital() {
 
   const inst: WInstance | undefined = data?.instances.find((i) => i.id === pick) ?? data?.instances[0];
   const st = inst?.status ?? null;
-  const act = (p: Promise<void>, ok: string) => p.then(() => setNote(ok), (e: Error) => setNote(e.message));
+  const act = (p: Promise<void>, ok: string) => p.then(() => setNote(ok), (e: Error & { status?: number }) => setNote(
+    e.status === 403 || /\b403\b|forbidden/i.test(e.message)
+      ? 'Refused (403): the server takes changes only from the home network, and this browser is coming in through Tailscale (the Pi), so nothing was sent.'
+      : e.message));
   const answer = (d: WDecode) => { if (inst && canAnswer(d)) void act(wsjtxApi.reply(inst.id, d.seq), `Answering ${d.call} in WSJT-X.`); };
 
   // The last four periods, newest first
   const periods = [...new Set((inst?.decodes ?? []).map((d) => d.utc))].slice(-4);
   const recent = (inst?.decodes ?? []).filter((d) => periods.includes(d.utc));
-  const rows = [...recent].reverse().filter((d) => !cqOnly || d.cq);
+  const periodsNewest = [...periods].reverse();
+  // newest period first, each period in WSJT-X's own order (by audio frequency)
+  const rows = periodsNewest.flatMap((u) => recent.filter((d) => d.utc === u && (!cqOnly || d.cq)).sort((a, b) => a.df - b.df));
 
   return (
     <>
@@ -154,21 +176,30 @@ export default function Digital() {
                   <table>
                     <thead><tr><th>UTC</th><th>dB</th><th>DT</th><th>Hz</th><th style={{ width: '100%' }}>Message</th><th /></tr></thead>
                     <tbody>
-                      {rows.map((d) => {
+                      {rows.map((d, i) => {
                         const tag = tagOf(d);
                         const hi = d.toMe || (highlight && big(d));
-                        return (
+                        const p = periodsNewest.indexOf(d.utc);
+                        const first = i === 0 || rows[i - 1]!.utc !== d.utc;
+                        return [
+                          first && (
+                            <tr key={`p${d.utc}`} aria-hidden="true">
+                              <td colSpan={6} className="m" style={{ background: p === 0 ? '#EAF2FF' : '#F1F2F4', color: p === 0 ? '#0058B0' : 'var(--muted)', fontSize: 11, fontWeight: 600, padding: '3px 10px', borderTop: i ? '2px solid var(--line)' : undefined }}>
+                                {fmtUtc(d.utc)}{p === 0 ? ' · latest' : ''} · {rows.filter((x) => x.utc === d.utc).length} decodes
+                              </td>
+                            </tr>
+                          ),
                           <tr key={d.seq} className={canAnswer(d) ? 'click' : undefined} title={canAnswer(d) ? `Answer ${d.call}` : undefined} onClick={() => answer(d)}
                             tabIndex={canAnswer(d) ? 0 : undefined} onKeyDown={(e) => { if (e.key === 'Enter') answer(d); }}
-                            style={{ background: d.toMe ? '#FFF6EC' : hi ? '#F3F8FE' : undefined }}>
+                            style={{ background: rowColor(d, hi, p), opacity: p === 0 ? 1 : 0.62 }}>
                             <td className="m" style={{ color: 'var(--muted)' }}>{d.utc}</td>
                             <td className="m">{d.snr > 0 ? `+${d.snr}` : d.snr}</td>
                             <td className="m" style={{ color: 'var(--muted)' }}>{d.dt.toFixed(1)}</td>
                             <td className="m">{d.df}</td>
                             <td className="m" style={{ fontWeight: hi ? 600 : 400, color: d.lowConfidence ? 'var(--muted)' : undefined }}>{<Message d={d} />}</td>
                             <td>{tag && <span className={tag[1]}>{tag[0]}</span>}</td>
-                          </tr>
-                        );
+                          </tr>,
+                        ];
                       })}
                     </tbody>
                   </table>
