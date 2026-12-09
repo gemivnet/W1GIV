@@ -1,6 +1,7 @@
 // Digital: WSJT-X (or JTDX) next to the radio, over its UDP link through the server. Band activity, the passband
 // map, the QSO in progress and the QSOs WSJT-X logged are all live. Clicking a CQ or a call to you answers it, as a
 // double-click in WSJT-X would. "Recent FT8" is from the log.
+import { spotMe } from '../api/psk';
 import { useEffect, useRef, useState } from 'react';
 import { api, useLoad } from '../api';
 import { useRouter } from '../router';
@@ -138,6 +139,11 @@ function Controls({ inst, rig, watts, setWatts, act }: {
             () => how === 'click' ? `${cq} is set, but Enable Tx is off in WSJT-X and the PC helper is not running: click Enable Tx there.`
               : `Calling ${cq}${how === 'helper' ? ' (Enable Tx turned on in WSJT-X)' : ''}. Answer a caller from the list; Halt TX stops it.`); }}>Call CQ</button>
         <span style={{ fontSize: 12, color: 'var(--muted)' }}>{cq ? `"${cq}"` : ''}</span>
+        <button className="btn" disabled={!inst.online || !inst.status} title="Posts one spot of your signal (dial plus audio offset) to the DX cluster: at most once per band every 15 minutes"
+          onClick={() => { const s = inst.status!; let msg = ''; void act(spotMe(s.dialHz + s.txDf, s.mode).then((r) => {
+            msg = r.result === 'echo' ? `Spotted: ${r.sent.slice(3)}. The cluster shows it.`
+              : r.result === 'refused' ? `The cluster refused the spot: ${r.reply.at(-1) ?? ''}`
+              : `Sent "${r.sent}"; the cluster did not echo it back${r.reply.length ? ` (it said: ${r.reply.at(-1)})` : ''}.`; }), () => msg); }}>Spot me</button>
       </div>
     </div>
   );

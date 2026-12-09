@@ -36,3 +36,12 @@ export async function setPskUpload(on: boolean): Promise<PskUpload> {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json() as Promise<PskUpload>;
 }
+
+/** Spot our own signal on the DX cluster (once per band per 15 minutes). result: echo = the cluster showed it. */
+export interface SelfSpot { sent: string; result: 'echo' | 'refused' | 'quiet'; reply: string[] }
+export async function spotMe(freq: number, mode: string): Promise<SelfSpot> {
+  const res = await fetch('/api/spots/self', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ freq, mode }) });
+  const j = await res.json().catch(() => ({})) as SelfSpot & { error?: string };
+  if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
+  return j;
+}

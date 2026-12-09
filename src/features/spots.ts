@@ -8,7 +8,7 @@
 import { recordRbn } from './perf.js';
 import { liveStation } from '../stations.js';
 import { Socket } from 'node:net';
-import type { Feature } from './types.js';
+import { Reply, type Feature } from './types.js';
 import type { Config, Station } from '../config.js';
 import type { Log } from '../db.js';
 import { bandFromFreq, modeGroup } from '../qso.js';
@@ -586,6 +586,20 @@ export function neededFor(log: Log, call: string, band: string, mode: string, gr
 /** RBN spots of our own call: who hears us (any distance), last 30 minutes. */
 const heardMe: Spot[] = [];
 
+/** The cluster connection, for a self-spot: write a line once logged in, and hear the lines that come back. */
+const clusterIo: { write: ((line: string) => void) | null; listeners: Set<(line: string) => void> } = { write: null, listeners: new Set() };
+
+/**
+ * The cluster command for a spot of our own signal: "DX 144175.6 K1ABC FT8 CQ FN42". The frequency is the dial plus the
+ * audio offset (where the signal actually is), in kHz to 0.1; the comment is the mode, CQ and the 4-character grid.
+ */
+export function selfSpotLine(freqHz: number, call: string, mode: string, grid: string): string {
+  const khz = (Math.round(freqHz / 100) / 10).toFixed(1);
+  const g = /^[A-R]{2}\d{2}/i.test(grid) ? grid.slice(0, 2).toUpperCase() + grid.slice(2, 4) : '';
+  return `DX ${khz} ${call.toUpperCase()} ${[mode.toUpperCase(), 'CQ', g].filter(Boolean).join(' ')}`.slice(0, 80);
+}
+export const SELF_SPOT_GAP_MS = 15 * 60_000;
+
 /** A telnet line feed that logs in with a callsign and reconnects with backoff. */
 function telnetFeed(name: SpotSource, host: string, port: number, call: string, onLine: (line: string) => void): () => void {
   const st = status[name];
@@ -598,7 +612,11 @@ function telnetFeed(name: SpotSource, host: string, port: number, call: string, 
     let partial = '', loggedIn = false, openedAt = 0;
     const s = sock = new Socket();
     s.setEncoding('latin1');
-    const login = () => { if (!loggedIn) { loggedIn = true; s.write(`${call}\r\n`); } };
+    const login = () => {
+      if (loggedIn) return;
+      loggedIn = true; s.write(`${call}\r\n`);
+      if (name === 'cluster') clusterIo.write = (line) => { if (!s.destroyed) s.write(`${line}\r\n`); };
+    };
     const bump = () => { clearTimeout(idle); idle = setTimeout(() => s.destroy(new Error('no data for 10 minutes')), 10 * 60_000); };
     s.connect(port, host, () => {
       openedAt = Date.now(); st.connected = true; st.since = new Date().toISOString(); st.lastError = null;
@@ -611,12 +629,17 @@ function telnetFeed(name: SpotSource, host: string, port: number, call: string, 
       const lines = text.split(/\r?\n/);
       partial = lines.pop() ?? '';
       if (!loggedIn && /(call|login)\s*:?\s*$/i.test(text.trimEnd())) login();
-      for (const l of lines) onLine(l.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ''));
+      for (const l of lines) {
+        const clean = l.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
+        onLine(clean);
+        if (name === 'cluster') for (const f of clusterIo.listeners) f(clean);
+      }
       if (partial.length > 4096) partial = '';
     });
     s.on('error', (e) => { st.lastError = e.message; });
     s.on('close', () => {
       st.connected = false; clearTimeout(idle);
+      if (name === 'cluster') clusterIo.write = null;
       if (stopped) return;
       // A connection that lasted a while was fine: start the backoff over. Otherwise double it, up to 10 minutes.
       delay = openedAt && Date.now() - openedAt > 5 * 60_000 ? 5_000 : Math.min(delay * 2, 10 * 60_000);
@@ -778,6 +801,46 @@ export const spots: Feature = {
         useResolver(log);
         worked.refresh(log);
         return querySpots(buffer.list(), worked, url.searchParams);
+      },
+    },
+    {
+      // Spot our own signal on the DX cluster (the owner's "Spot me" button): once per band per 15 minutes, only on an
+      // amateur band, through the cluster login the feed already holds. The cluster's echo of the spot is the proof.
+      method: 'POST', path: '/api/spots/self',
+      handle: async ({ log, cfg, body }) => {
+        const raw = await body();
+        const b = (raw && typeof raw === 'object' ? raw : {}) as { freq?: unknown; mode?: unknown };
+        const freq = Number(b.freq);
+        const band = Number.isFinite(freq) ? bandFromFreq(String(freq / 1e6)) : null;
+        if (!band) return new Reply(400, { error: 'freq: not on an amateur band' });
+        const mode = String(b.mode ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'FT8';
+        const st = liveStation(cfg.stations);
+        if (!st) return new Reply(400, { error: 'no live station' });
+        if (!clusterIo.write) return { status: 503, body: { error: `the DX cluster is not connected${status.cluster.lastError ? `: ${status.cluster.lastError}` : ''}` } };
+        const key = `spots.self.${band}`;
+        const last = Number(log.getState(key) ?? 0);
+        const now = clock().getTime();
+        if (now - last < SELF_SPOT_GAP_MS) {
+          const min = Math.ceil((SELF_SPOT_GAP_MS - (now - last)) / 60_000);
+          return { status: 429, body: { error: `already spotted on ${band.toLowerCase()}: again in ${min} min` } };
+        }
+        const line = selfSpotLine(freq, st.callsign, mode, st.grid);
+        const me = splitCall(st.callsign).base;
+        const heard: string[] = [];
+        const result = await new Promise<'echo' | 'refused' | 'quiet'>((res) => {
+          const f = (l: string) => {
+            const sp = parseDxLine(l, 'cluster');
+            if (sp && splitCall(sp.call).base === me) { done('echo'); return; }
+            if (l.trim()) heard.push(l.trim());
+            if (/sorry|not allowed|denied|invalid|error|self.?spot|cannot/i.test(l)) done('refused');
+          };
+          const timer = setTimeout(() => done('quiet'), 8_000);
+          const done = (r: 'echo' | 'refused' | 'quiet') => { clearTimeout(timer); clusterIo.listeners.delete(f); res(r); };
+          clusterIo.listeners.add(f);
+          clusterIo.write!(line);
+        });
+        if (result !== 'refused') log.setState(key, String(now));
+        return { sent: line, result, reply: heard.slice(-3) };
       },
     },
     {

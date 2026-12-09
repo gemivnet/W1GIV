@@ -101,16 +101,34 @@ export const rigsApi = {
 };
 
 /** Live state of one rig ('active' follows the active rig) from the server-sent event stream. */
+/**
+ * An EventSource that comes back. The browser retries a dropped stream by itself, but an error reply (the proxy's
+ * 502 while the server restarts for a deploy) closes it for good: the page then showed stale readings, and no
+ * transmit box, until a reload. Here a closed stream is opened again 3 s later, for as long as the page wants it.
+ */
+function stream(url: string, onData: (d: unknown) => void, onDown?: () => void): () => void {
+  let es: EventSource | undefined, timer: ReturnType<typeof setTimeout> | undefined, stopped = false;
+  const open = () => {
+    if (stopped) return;
+    es = new EventSource(url);
+    es.onmessage = (e) => { try { onData(JSON.parse(e.data as string)); } catch { /* ignore */ } };
+    es.onerror = () => {
+      onDown?.();
+      if (es?.readyState === EventSource.CLOSED) { clearTimeout(timer); timer = setTimeout(open, 3000); }
+    };
+  };
+  open();
+  return () => { stopped = true; clearTimeout(timer); es?.close(); };
+}
+
 export function useRigState(id: number | 'active' | null): RigState | undefined {
   const [s, setS] = useState<RigState>();
   useEffect(() => {
     setS(undefined);
     if (id === null) return;
-    const es = new EventSource(`/api/rigs/${id}/stream`);
-    es.onmessage = (e) => { try { setS(JSON.parse(e.data as string) as RigState); } catch { /* ignore */ } };
     // the stream itself broke (server down, network gone): keep the last reading but say it is not current
-    es.onerror = () => setS((p) => ({ ...(p ?? { id: 0, status: 'offline', at: '' }), unreachable: true }));
-    return () => es.close();
+    return stream(`/api/rigs/${id}/stream`, (d) => setS(d as RigState),
+      () => setS((p) => ({ ...(p ?? { id: 0, status: 'offline', at: '' }), unreachable: true })));
   }, [id]);
   return s;
 }
@@ -125,9 +143,7 @@ export const setActiveRig = (v: { freq?: number; mode?: string; passband?: numbe
 export function useAllRigStates(): Record<number, RigState> {
   const [s, setS] = useState<Record<number, RigState>>({});
   useEffect(() => {
-    const es = new EventSource('/api/rigs/stream');
-    es.onmessage = (e) => { try { setS(JSON.parse(e.data as string) as Record<number, RigState>); } catch { /* ignore */ } };
-    return () => es.close();
+    return stream('/api/rigs/stream', (d) => setS(d as Record<number, RigState>));
   }, []);
   return s;
 }
