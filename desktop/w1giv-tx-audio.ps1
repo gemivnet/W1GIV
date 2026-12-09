@@ -5,7 +5,7 @@
 #   powershell -WindowStyle Hidden -File w1giv-tx-audio.ps1 -Server https://<w1giv host> [-Device 'Speakers (USB Audio CODEC )']
 # Run it at logon (a scheduled task). It only ever changes that one device's volume. With -RestartTask it also watches
 # rigctld on -RigPort and restarts it (and WSJT-X, through that task) when it stops answering.
-param([Parameter(Mandatory = $true)][string]$Server, [string]$Device = 'USB Audio CODEC', [int]$RigPort = 4532, [string]$RestartTask = '')
+param([Parameter(Mandatory = $true)][string]$Server, [string]$Device = 'USB Audio CODEC', [int]$RigPort = 4532, [string]$RestartTask = '', [string]$RigTask = 'w1giv rigctld')
 
 Add-Type -TypeDefinition @"
 using System; using System.Runtime.InteropServices;
@@ -77,12 +77,22 @@ function Enable-WsjtxTx {
     }
   } catch { }
 }
-$rigFails = 0; $nextRig = [DateTime]::Now.AddSeconds(30)
+$rigFails = 0; $rigGone = $false; $nextRig = [DateTime]::Now.AddSeconds(30)
 
 $headers = @{ 'X-W1GIV' = '1' }
 $wait = 5000
 while ($true) {
-  if ([DateTime]::Now -ge $nextRig -and (Get-Process rigctld-wsjtx -ErrorAction SilentlyContinue)) {
+  if ($RestartTask -and [DateTime]::Now -ge $nextRig -and -not (Get-Process rigctld-wsjtx -ErrorAction SilentlyContinue)) {
+    # Gone entirely (its window was closed, which ends the restart loop too): start its task, then WSJT-X again
+    $nextRig = [DateTime]::Now.AddSeconds(30)
+    if ($rigGone) {
+      "$(Get-Date -Format s) rigctld not running: started it and restarted WSJT-X" | Add-Content (Join-Path $PSScriptRoot 'w1giv-rigctld-exits.log')
+      Start-ScheduledTask -TaskName $RigTask -ErrorAction SilentlyContinue; Start-Sleep 6
+      Start-ScheduledTask -TaskName $RestartTask -ErrorAction SilentlyContinue
+      $rigGone = $false; $nextRig = [DateTime]::Now.AddSeconds(60)
+    } else { $rigGone = $true }
+  } elseif ([DateTime]::Now -ge $nextRig -and (Get-Process rigctld-wsjtx -ErrorAction SilentlyContinue)) {
+    $rigGone = $false
     $nextRig = [DateTime]::Now.AddSeconds(30)
     if (Test-Rigctld) { $rigFails = 0 } else { $rigFails++ }
     if ($rigFails -ge 2) {
