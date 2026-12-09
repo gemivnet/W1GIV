@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Log } from '../src/db.ts';
 import { parseStations, type Config } from '../src/config.ts';
 import { applySchemas } from '../src/features/index.ts';
-import { compare, importAllTxt, listVariants, pairedDiff, parsePeriod, recordTx, senderOf, shift } from '../src/features/perf.ts';
+import { compare, importAllTxt, listVariants, pairedDiff, parsePeriod, pct, recordTx, scorecard, senderOf, shift } from '../src/features/perf.ts';
 
 function setup() {
   const stations = parseStations('callsign: N0CALL\nstations:\n  - id: home\n    grid: EM58aa\n    dxcc: 291\n');
@@ -75,6 +75,17 @@ test('against the neighbours: a better antenna shows up even when the band gets 
   assert.equal(c.change.tx.change, 4, 'against the neighbours B is 4 dB better');
   assert.ok(c.change.tx.lo !== null && c.change.tx.lo > 0, 'and the range excludes zero');
   assert.equal(c.a.bench.tx.neighbours, 2);
-  assert.equal(c.b.bench.tx.reach, 1, 'same receivers as the typical neighbour');
+  assert.equal(c.b.bench.tx.reach, null, 'no transmit reach: neighbour reports only come from receivers that heard us');
   assert.ok(c.b.bench.tx.sectors.some((s) => s.pairs > 0));
+  // the scorecard: night A is 1 dB ahead of the neighbours (126%), night B 5 dB ahead (316%), whatever the band did
+  const sa = scorecard(cfg, log, A), sb = scorecard(cfg, log, B);
+  assert.equal(sa.tx.db, 1); assert.equal(sa.tx.pct, 126);
+  assert.equal(sb.tx.db, 5); assert.equal(sb.tx.pct, 316);
+  assert.equal(sb.bands[0]!.band, '40M');
+  assert.equal(sb.sectors.reduce((n, x) => n + x.tx.pairs, 0), sb.tx.pairs, 'every pair has a direction');
+  assert.equal(sb.rx.pct, null, 'nothing received in the test');
+});
+
+test('pct: share of the neighbours\' signal power', () => {
+  assert.equal(pct(0), 100); assert.equal(pct(-3), 50); assert.equal(pct(3), 200); assert.equal(pct(-10), 10); assert.equal(pct(null), null);
 });

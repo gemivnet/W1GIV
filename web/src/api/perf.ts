@@ -28,6 +28,13 @@ export interface Day {
   txMinutes: number; watts: number | null; swr: number | null; qsos: number; heardBy: number; heardPer10: number | null; snr100W: number | null; farthestKm: number | null;
   heard: number; heardPer10Rx: number | null; rxSnr: number | null; sfi: number | null; kMax: number | null;
 }
+export interface Score { db: number | null; lo: number | null; hi: number | null; pct: number | null; pctLo: number | null; pctHi: number | null; pairs: number; neighbours: number; receivers: number }
+export interface Scorecard {
+  period: { from: number; to: number; label: string };
+  tx: Score; rx: Score & { decodes: number | null };
+  sectors: { sector: string; tx: { db: number | null; pct: number | null; pairs: number }; rx: { db: number | null; pct: number | null; pairs: number } }[];
+  bands: { band: string; tx: Score; rx: Score; decodes: number | null; txMinutes: number; watts: number | null }[];
+}
 export interface SourceStatus { source: string; rows: number; first: string | null; last: string | null }
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
@@ -46,6 +53,7 @@ export const perfApi = {
   deleteVariant: (id: number) => call<{ variants: Variant[] }>(`/api/perf/variants/${id}`, json('DELETE')),
   status: () => call<{ sources: SourceStatus[] }>('/api/perf/status'),
   compare: (a: string, b: string) => call<Compare>(`/api/perf/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`),
+  score: (p: string, band = '') => call<Scorecard>(`/api/perf/score?p=${encodeURIComponent(p)}${band ? `&band=${encodeURIComponent(band)}` : ''}`),
   daily: (band: string, days = 60) => call<{ band: string; days: Day[]; variants: Variant[] }>(`/api/perf/daily?band=${encodeURIComponent(band)}&days=${days}`),
 };
 
@@ -60,3 +68,6 @@ export function verdict(s: Shift, unit = 'dB'): { text: string; tone: 'good' | '
   return { text: `No clear difference: ${v} (${range})`, tone: 'none' };
 }
 export const sdb = (x: number | null, unit = ' dB') => (x === null ? '–' : `${x > 0 ? '+' : ''}${x}${unit}`);
+
+/** dB against the neighbours as a share of their signal power: 0 dB = 100%, -3 dB = 50%, +3 dB = 200%. */
+export const pctOf = (db: number | null) => (db === null ? null : Math.round(100 * 10 ** (db / 10)));

@@ -7,7 +7,7 @@ import { useLoad } from '../api';
 import { PageHeader, Loading, Failed } from '../components/ui';
 import { useToasts } from '../components/Toasts';
 import { rigsApi } from '../api/rigs';
-import { perfApi, sdb, verdict, type Bench, type Compare, type Day, type Shift, type Variant, type VariantIn } from '../api/perf';
+import { perfApi, pctOf, sdb, verdict, type Bench, type Compare, type Day, type Score, type Scorecard, type Shift, type Variant, type VariantIn } from '../api/perf';
 
 const AHEAD = '#1764C4', BEHIND = '#C2410C', MID = '#C7CBD1';
 const A_COL = '#8A93A0', B_COL = '#1764C4';
@@ -63,8 +63,8 @@ function BenchTile({ title, how, a, b, change, reachChange, reachWord }: { title
       {none ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>No neighbour data in these periods yet.</div> : (
         <>
           <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', gap: '2px 10px', fontSize: 13, alignItems: 'baseline' }}>
-            <span style={{ color: A_COL, fontWeight: 600 }}>A</span><span className="m" style={{ fontSize: 18 }}>{sdb(a.advantage)}</span><span style={{ fontSize: 11, color: 'var(--muted)' }}>{a.pairs} pairs · {a.neighbours} neighbours</span>
-            <span style={{ color: B_COL, fontWeight: 600 }}>B</span><span className="m" style={{ fontSize: 18 }}>{sdb(b.advantage)}</span><span style={{ fontSize: 11, color: 'var(--muted)' }}>{b.pairs} pairs · {b.neighbours} neighbours</span>
+            <span style={{ color: A_COL, fontWeight: 600 }}>A</span><span className="m" style={{ fontSize: 18 }}>{sdb(a.advantage)}{a.advantage !== null && <span style={{ fontSize: 13, color: 'var(--muted)' }}> ({pctOf(a.advantage)}%)</span>}</span><span style={{ fontSize: 11, color: 'var(--muted)' }}>{a.pairs} pairs · {a.neighbours} neighbours</span>
+            <span style={{ color: B_COL, fontWeight: 600 }}>B</span><span className="m" style={{ fontSize: 18 }}>{sdb(b.advantage)}{b.advantage !== null && <span style={{ fontSize: 13, color: 'var(--muted)' }}> ({pctOf(b.advantage)}%)</span>}</span><span style={{ fontSize: 11, color: 'var(--muted)' }}>{b.pairs} pairs · {b.neighbours} neighbours</span>
           </div>
           <VerdictLine s={change} />
           {reachChange && (a.reach !== null || b.reach !== null) && (
@@ -191,6 +191,124 @@ function CompareCard({ variants }: { variants: Variant[] }) {
         </div>
         );
       })}
+    </section>
+  );
+}
+
+// ── Scorecard: how good the station is next to its neighbours, in one or two numbers ─────────────────────────
+
+const MIN_PAIRS = 3;
+const tone = (db: number | null, n: number) => (db === null || n < MIN_PAIRS ? 'var(--muted)' : db >= 0.5 ? AHEAD : db <= -0.5 ? BEHIND : 'var(--ink)');
+const shade = (db: number | null, n: number) => {
+  if (db === null || n < MIN_PAIRS) return '#EEF0F3';
+  const a = 0.15 + 0.7 * Math.min(Math.abs(db) / 6, 1);
+  return db >= 0 ? `rgba(23, 100, 196, ${a.toFixed(2)})` : `rgba(194, 65, 12, ${a.toFixed(2)})`;
+};
+
+function ScoreTile({ title, s, how, extra }: { title: string; s: Score; how: string; extra?: string }) {
+  const ok = s.pct !== null && s.pairs >= MIN_PAIRS;
+  return (
+    <div style={{ ...tile, flex: '1 1 240px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <div style={{ fontWeight: 600 }}>{title}</div>
+      {!ok ? <div style={{ fontSize: 13, color: 'var(--muted)', padding: '10px 0' }}>{s.pairs ? `Only ${s.pairs} comparison${s.pairs === 1 ? '' : 's'} so far, not enough to score.` : 'No neighbour comparisons in this period yet.'}</div> : <>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+          <span className="m" style={{ fontSize: 40, fontWeight: 700, lineHeight: 1.1, color: tone(s.db, s.pairs) }}>{s.pct}%</span>
+          <span className="m" style={{ fontSize: 15, color: 'var(--ink2)' }}>{sdb(s.db)}</span>
+        </div>
+        <div style={{ fontSize: 13 }}>{s.pct! >= 105 ? 'Stronger than' : s.pct! <= 95 ? 'Weaker than' : 'Even with'} your neighbours{s.pctLo !== null && s.pctHi !== null ? ` (95% range ${s.pctLo} to ${s.pctHi}%)` : ''}</div>
+        {extra && <div style={{ fontSize: 13 }}>{extra}</div>}
+        <div style={{ fontSize: 11, color: 'var(--muted)' }}>{how} · {s.pairs} comparisons · {s.neighbours} neighbours{s.receivers ? ` · ${s.receivers} receivers` : ''}</div>
+      </>}
+    </div>
+  );
+}
+
+/** Eight compass wedges, each your standing against the neighbours toward that direction. */
+function Rose({ sc, side }: { sc: Scorecard; side: 'tx' | 'rx' }) {
+  const R = 100, C = 110;
+  const pt = (deg: number, r: number) => [C + r * Math.sin((deg * Math.PI) / 180), C - r * Math.cos((deg * Math.PI) / 180)] as const;
+  const label = sc.sectors.map((x) => `${x.sector} ${x[side].pairs >= MIN_PAIRS ? `${x[side].pct}%` : 'no data'}`).join(', ');
+  return (
+    <svg viewBox="0 0 220 220" width="220" height="220" role="img" aria-label={`${side === 'tx' ? 'Transmit' : 'Receive'} by direction: ${label}`} style={{ flexShrink: 0 }}>
+      {sc.sectors.map((x, i) => {
+        const v = x[side], mid = i * 45;
+        const [x1, y1] = pt(mid - 22.5, R), [x2, y2] = pt(mid + 22.5, R), [tx, ty] = pt(mid, R * 0.64), [lx, ly] = pt(mid, R * 0.64 + 15);
+        const ok = v.pairs >= MIN_PAIRS && v.pct !== null;
+        return (
+          <g key={x.sector}>
+            <title>{`${x.sector}: ${ok ? `${v.pct}% (${sdb(v.db)}), ${v.pairs} comparisons` : `${v.pairs} comparisons, not enough`}`}</title>
+            <path d={`M${C},${C} L${x1},${y1} A${R},${R} 0 0 1 ${x2},${y2} Z`} fill={shade(v.db, v.pairs)} stroke="#fff" strokeWidth="2" />
+            <text x={tx} y={ty} textAnchor="middle" dominantBaseline="middle" fontSize="13" fontWeight="700" fill="#1D1D1F">{ok ? `${v.pct}%` : '–'}</text>
+            <text x={lx} y={ly} textAnchor="middle" dominantBaseline="middle" fontSize="10" fill="#4A4F57">{x.sector}</text>
+          </g>
+        );
+      })}
+      <circle cx={C} cy={C} r="3" fill="#1D1D1F" />
+    </svg>
+  );
+}
+
+function ScoreCard({ variants }: { variants: Variant[] }) {
+  const cur = variants.find((v) => v.current);
+  const [p, setP] = useState(cur ? `v:${cur.id}` : periodOptions(variants).find((o) => o.label === 'Last 7 days')!.value);
+  const [band, setBand] = useState('');
+  const [side, setSide] = useState<'tx' | 'rx'>('tx');
+  const all = useLoad(() => perfApi.score(p), [p]);
+  const one = useLoad(() => (band ? perfApi.score(p, band) : Promise.resolve(null)), [p, band]);
+  const sc = band ? one.data : all.data;
+  const err = all.error ?? one.error;
+  return (
+    <section className="card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <h2>Scorecard</h2>
+      <div style={{ fontSize: 13, color: 'var(--muted)' }}>
+        Your signal as a share of your neighbours' (stations in your grid square, same receivers or senders, same minutes). 100% is even, 50% is half their signal power (3 dB behind), 200% is twice (3 dB ahead). Transmit counts your power as 100 W on PSK Reporter; WSPR is exact.
+      </div>
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <PeriodPick label="Period" value={p} onChange={setP} variants={variants} />
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <span className="lbl">Band</span>
+          <select className="inp" value={band} onChange={(e) => setBand(e.target.value)}>
+            <option value="">All bands</option>
+            {(all.data?.bands ?? []).map((b) => <option key={b.band} value={b.band}>{b.band.toLowerCase()}</option>)}
+          </select>
+        </label>
+      </div>
+      {err ? <Failed error={err} retry={() => { all.reload(); one.reload(); }} /> : !sc ? <Loading /> : <>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <ScoreTile title="Transmit" s={sc.tx} how="PSK Reporter and WSPR" />
+          <ScoreTile title="Receive" s={sc.rx} how="WSJT-X decodes" extra={sc.rx.decodes !== null ? `You decoded ${sc.rx.decodes}% as many stations as the typical neighbour receiver.` : undefined} />
+        </div>
+        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' }}>
+            <div role="group" aria-label="Direction chart side" style={{ display: 'flex', gap: 4 }}>
+              {(['tx', 'rx'] as const).map((k) => (
+                <button key={k} type="button" className={side === k ? 'btn bp' : 'btn'} aria-pressed={side === k} onClick={() => setSide(k)}>{k === 'tx' ? 'Transmit' : 'Receive'}</button>
+              ))}
+            </div>
+            <Rose sc={sc} side={side} />
+          </div>
+          <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+            <div style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 6 }}>
+              By direction from you ({side === 'tx' ? 'where the receivers are' : 'where the senders are'}). Blue is ahead of the neighbours, orange behind, gray not enough data. Useful when you care about one direction more than the total.
+            </div>
+            {!band && sc.bands.length > 0 && (
+              <table className="tbl" style={{ width: '100%', fontSize: 13 }}>
+                <thead><tr><th>Band</th><th style={{ textAlign: 'right' }}>Transmit</th><th style={{ textAlign: 'right' }}>Receive</th></tr></thead>
+                <tbody>
+                  {sc.bands.map((b) => (
+                    <tr key={b.band} className="click" onClick={() => setBand(b.band)} title={`Show ${b.band.toLowerCase()} only`}>
+                      <td>{b.band.toLowerCase()}</td>
+                      {[b.tx, b.rx].map((s, i) => (
+                        <td key={i} className="m" style={{ textAlign: 'right', color: tone(s.db, s.pairs) }}>{s.pct !== null && s.pairs >= MIN_PAIRS ? `${s.pct}% (${sdb(s.db)})` : s.pairs ? `${s.pairs} so far` : '–'}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      </>}
     </section>
   );
 }
@@ -343,6 +461,7 @@ export default function Performance() {
       {vs.error ? <Failed error={vs.error} retry={vs.reload} /> : !vs.data ? <Loading /> : (
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
           <div style={{ flex: '1 1 640px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <ScoreCard variants={vs.data.variants} />
             <CompareCard variants={vs.data.variants} />
             <TrendCard variants={vs.data.variants} />
           </div>

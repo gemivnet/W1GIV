@@ -304,7 +304,7 @@ function periodBand(cfg: Config, log: Log, p: Period, band: string, call: string
   const rx = (log.db.prepare('SELECT call, grid, snr, at FROM perf_rx WHERE band = ? AND at >= ? AND at < ?').all(B, p.from, p.to) as { call: string; grid: string; snr: number; at: number }[])
     .filter((r) => inStation(r.at)).map((r) => ({ call: r.call, at: r.at, snr: r.snr, adj: null, grid: r.grid }));
   const rxBuckets = new Set(rx.map((h) => Math.floor(h.at / 600_000)));
-  const bench = { tx: benchTx(cfg, log, p, B, call, wattsAt), rx: benchRx(log, p, B), wspr: benchWspr(log, p, B) };
+  const bench = { tx: benchTx(cfg, log, p, B, call, wattsAt), rx: benchRx(cfg, log, p, B), wspr: benchWspr(cfg, log, p, B) };
   const tune = (log.db.prepare('SELECT at, watts, points FROM perf_tune WHERE band = ? AND at >= ? AND at < ? ORDER BY at').all(B, p.from, p.to) as { at: number; watts: number; points: string }[])
     .map((t) => ({ at: new Date(t.at).toISOString(), watts: t.watts, points: (JSON.parse(t.points) as { freq: number; swr: number | null }[]).map((x) => ({ freq: x.freq, swr: x.swr })) }));
   const qsos = (log.db.prepare("SELECT COUNT(*) n FROM qsos WHERE upper(band) = ? AND ts >= ? AND ts < ?").get(B, new Date(p.from).toISOString(), new Date(p.to).toISOString()) as { n: number }).n;
@@ -354,21 +354,18 @@ function benchTx(cfg: Config, log: Log, p: Period, band: string, call: string, w
     const g = geo(c.at, c.grid);
     if (g) { const sc = sector(g.bearing); const a = out.sectors.get(sc); if (a) a.push(v); else out.sectors.set(sc, [v]); }
   }
-  // reach: in each 10-minute window we transmitted, our receivers over the typical neighbour's
-  const tx = log.db.prepare('SELECT DISTINCT start / 600000 AS b FROM perf_tx WHERE band = ? AND start >= ? AND start < ?').all(band, p.from, p.to) as { b: number }[];
-  for (const { b } of tx) {
-    const lo = b * 600, hi = lo + 600;
-    const me = new Set(mine.filter((m) => m.at >= lo && m.at < hi).map((m) => m.rx_call)).size;
-    const per = new Map<string, Set<string>>();
-    for (const r of refs) if (r.at >= lo && r.at < hi) { let x = per.get(r.ref_call); if (!x) per.set(r.ref_call, (x = new Set())); x.add(r.rx_call); }
-    const counts = [...per.values()].map((x) => x.size).filter((x) => x > 0);
-    if (counts.length && me) out.reach.push(me / median(counts)!);
-  }
+  // No transmit reach: neighbour reports come only from receivers that heard us (PSK Reporter has no
+  // search for the senders in a grid), so counting receivers would always flatter us.
   return out;
 }
 
-function benchRx(log: Log, p: Period, band: string): BenchSide {
-  const mine = log.db.prepare('SELECT call, snr, at FROM perf_rx WHERE band = ? AND at >= ? AND at < ?').all(band, p.from, p.to) as { call: string; snr: number; at: number }[];
+function benchRx(cfg: Config, log: Log, p: Period, band: string): BenchSide {
+  const mine = log.db.prepare('SELECT call, grid, snr, at FROM perf_rx WHERE band = ? AND at >= ? AND at < ?').all(band, p.from, p.to) as { call: string; grid: string; snr: number; at: number }[];
+  // a sender's grid from any of its messages (reports and RR73 carry none)
+  const gridOf = new Map<string, string>();
+  for (const m of mine) if (m.grid) gridOf.set(m.call, m.grid);
+  const geo = geoFor(cfg);
+  const sectCell = new Map<string, number[]>();
   const refs = log.db.prepare('SELECT sender, rx_call, snr, at FROM psk_ref_rx WHERE band = ? AND at >= ? AND at < ?').all(band, Math.floor(p.from / 1000) - 60, Math.ceil(p.to / 1000) + 60) as { sender: string; rx_call: string; snr: number; at: number }[];
   const bySender = new Map<string, typeof refs>();
   for (const r of refs) { const a = bySender.get(r.sender); if (a) a.push(r); else bySender.set(r.sender, [r]); }
@@ -381,9 +378,12 @@ function benchRx(log: Log, p: Period, band: string): BenchSide {
       out.refs.add(r.rx_call);
       const key = `${r.rx_call}|${Math.floor(t / 600)}`;
       const c = cell.get(key); if (c) c.push(m.snr - r.snr); else cell.set(key, [m.snr - r.snr]);
+      const g = gridOf.get(m.call) ? geo(m.at, gridOf.get(m.call)!) : null;
+      if (g) { const k = `${sector(g.bearing)}|${key}`; const x = sectCell.get(k); if (x) x.push(m.snr - r.snr); else sectCell.set(k, [m.snr - r.snr]); }
     }
   }
   for (const v of cell.values()) { const x = median(v)!; out.values.push(x); out.raw.push(x); }
+  for (const [k, v] of sectCell) { const sc = k.split('|')[0]!; const a = out.sectors.get(sc); const x = median(v)!; if (a) a.push(x); else out.sectors.set(sc, [x]); }
   // decodes: in each 10-minute window we listened, our distinct senders over the typical neighbour receiver's
   const buckets = new Set(mine.map((m) => Math.floor(m.at / 600_000)));
   for (const b of buckets) {
@@ -397,13 +397,18 @@ function benchRx(log: Log, p: Period, band: string): BenchSide {
   return out;
 }
 
-function benchWspr(log: Log, p: Period, band: string): BenchSide {
-  const rows = log.db.prepare(`SELECT w.rx_call, w.at, (w.snr - w.dbm) - (r.snr - r.dbm) AS d, r.ref_call FROM perf_wspr w JOIN perf_wspr_ref r
-    ON r.at = w.at AND r.band = w.band AND r.rx_call = w.rx_call WHERE w.band = ? AND w.at >= ? AND w.at < ? AND w.dbm IS NOT NULL`).all(band, p.from, p.to) as { rx_call: string; at: number; d: number; ref_call: string }[];
+function benchWspr(cfg: Config, log: Log, p: Period, band: string): BenchSide {
+  const geo = geoFor(cfg);
+  const rows = log.db.prepare(`SELECT w.rx_call, w.rx_grid, w.at, (w.snr - w.dbm) - (r.snr - r.dbm) AS d, r.ref_call FROM perf_wspr w JOIN perf_wspr_ref r
+    ON r.at = w.at AND r.band = w.band AND r.rx_call = w.rx_call WHERE w.band = ? AND w.at >= ? AND w.at < ? AND w.dbm IS NOT NULL`).all(band, p.from, p.to) as { rx_call: string; rx_grid: string; at: number; d: number; ref_call: string }[];
   const out: BenchSide = { values: [], raw: [], sectors: new Map(), reach: [], refs: new Set(rows.map((r) => r.ref_call)), receivers: new Set(rows.map((r) => r.rx_call)) };
-  const cell = new Map<string, number[]>();
-  for (const r of rows) { const k = `${r.rx_call}|${Math.floor(r.at / 600_000)}`; const c = cell.get(k); if (c) c.push(r.d); else cell.set(k, [r.d]); }
-  for (const v of cell.values()) { const x = median(v)!; out.values.push(x); out.raw.push(x); }
+  const cell = new Map<string, { d: number[]; grid: string; at: number }>();
+  for (const r of rows) { const k = `${r.rx_call}|${Math.floor(r.at / 600_000)}`; const c = cell.get(k); if (c) c.d.push(r.d); else cell.set(k, { d: [r.d], grid: r.rx_grid, at: r.at }); }
+  for (const c of cell.values()) {
+    const x = median(c.d)!; out.values.push(x); out.raw.push(x);
+    const g = geo(c.at, c.grid);
+    if (g) { const sc = sector(g.bearing); const a = out.sectors.get(sc); if (a) a.push(x); else out.sectors.set(sc, [x]); }
+  }
   return out;
 }
 
@@ -460,6 +465,46 @@ export function compare(cfg: Config, log: Log, a: Period, b: Period, bands?: str
     };
   });
   return { a: { ...a, solar: solarIn(log, a) }, b: { ...b, solar: solarIn(log, b) }, bands: out };
+}
+
+// ── Scorecard: one or two numbers ────────────────────────────────────────────────────────────────────────────
+// "How good is the station next to the neighbours", as a percentage of their signal power: 100% = even,
+// 50% = 3 dB behind, 200% = 3 dB ahead. Transmit pools PSK Reporter (same receiver, same minutes, ours at 100 W) and
+// WSPR (exact power); receive is our SNR minus a neighbour receiver's for the same sender at the same moment.
+
+export const pct = (db: number | null) => (db === null ? null : Math.round(100 * 10 ** (db / 10)));
+function scoreOf(values: number[], neighbours: number, receivers: number) {
+  const d = pairedDiff(values);
+  return { db: r1(d.median), lo: d.lo, hi: d.hi, pct: pct(d.median), pctLo: pct(d.lo), pctHi: pct(d.hi), pairs: values.length, neighbours, receivers };
+}
+
+export function scorecard(cfg: Config, log: Log, p: Period, bands?: string[]) {
+  const call = liveStation(cfg.stations)?.callsign ?? cfg.stations[0]?.callsign ?? '';
+  const seen = (log.db.prepare(`SELECT band FROM perf_tx WHERE start >= ? AND start < ? UNION SELECT band FROM perf_rx WHERE at >= ? AND at < ?
+    UNION SELECT band FROM perf_wspr WHERE at >= ? AND at < ?`).all(p.from, p.to, p.from, p.to, p.from, p.to) as { band: string }[]).map((r) => r.band).filter(Boolean);
+  const list = (bands?.length ? bands.map((x) => x.toUpperCase()) : [...new Set(seen)]).sort((x, y) => parseFloat(y) - parseFloat(x));
+  const all = { tx: [] as number[], rx: [] as number[], txN: new Set<string>(), rxN: new Set<string>(), txR: new Set<string>(), reach: [] as number[] };
+  const sect = new Map(SECTORS.map((s) => [s, { tx: [] as number[], rx: [] as number[] }]));
+  const per = list.map((band) => {
+    const r = periodBand(cfg, log, p, band, call);
+    const t = r.bench.tx, w = r.bench.wspr, x = r.bench.rx;
+    const tx = [...t.values, ...w.values];
+    all.tx.push(...tx); all.rx.push(...x.values); all.reach.push(...x.reach);
+    for (const n of [...t.refs, ...w.refs]) all.txN.add(n);
+    for (const n of x.refs) all.rxN.add(n);
+    for (const n of [...t.receivers, ...w.receivers]) all.txR.add(n);
+    for (const [s, v] of [...t.sectors, ...w.sectors]) sect.get(s)!.tx.push(...v);
+    for (const [s, v] of x.sectors) sect.get(s)!.rx.push(...v);
+    return { band, tx: scoreOf(tx, new Set([...t.refs, ...w.refs]).size, new Set([...t.receivers, ...w.receivers]).size), rx: scoreOf(x.values, x.refs.size, 0),
+      decodes: x.reach.length ? Math.round(median(x.reach)! * 100) : null, txMinutes: r.tx.minutes, watts: r.tx.watts };
+  }).filter((b) => b.tx.pairs || b.rx.pairs || b.txMinutes);
+  return {
+    period: p,
+    tx: scoreOf(all.tx, all.txN.size, all.txR.size),
+    rx: { ...scoreOf(all.rx, all.rxN.size, 0), decodes: all.reach.length ? Math.round(median(all.reach)! * 100) : null },
+    sectors: SECTORS.map((s) => { const v = sect.get(s)!; const m = (xs: number[]) => r1(median(xs)); return { sector: s, tx: { db: m(v.tx), pct: pct(m(v.tx)), pairs: v.tx.length }, rx: { db: m(v.rx), pct: pct(m(v.rx)), pairs: v.rx.length } }; }),
+    bands: per,
+  };
 }
 
 /** Day by day (station-local days) for one band: the trend view, variants marked by the page. */
@@ -568,6 +613,13 @@ export const perf: Feature = {
         const a = parsePeriod(log, url.searchParams.get('a') ?? ''), b = parsePeriod(log, url.searchParams.get('b') ?? '');
         const bands = (url.searchParams.get('band') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
         return compare(cfg, log, a, b, bands);
+      }),
+    },
+    {
+      method: 'GET', path: '/api/perf/score', handle: wrap(({ cfg, log, url }) => {
+        const p = parsePeriod(log, url.searchParams.get('p') ?? '');
+        const bands = (url.searchParams.get('band') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+        return scorecard(cfg, log, p, bands);
       }),
     },
     {
