@@ -18,10 +18,12 @@ export function pathTo(a: { lat: number; lon: number }, b: { lat: number; lon: n
   return { km, bearing: (Math.atan2(y, x) / r + 360) % 360 };
 }
 const POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-/** "1,240 km NE" from my grid to theirs; '' when either is missing or malformed. */
+/** "770 mi NE" from my grid to theirs; '' when either is missing or malformed. */
 export function gridPath(mine: string | null | undefined, theirs: string | null | undefined): string {
   const a = mine ? gridToLatLon(mine) : null, b = theirs ? gridToLatLon(theirs) : null;
   if (!a || !b) return '';
   const p = pathTo(a, b);
-  return `${Math.round(p.km).toLocaleString('en-US')} km ${POINTS[Math.round(p.bearing / 45) % 8]}`;
+  return `${miles(p.km)} ${POINTS[Math.round(p.bearing / 45) % 8]}`;
 }
+/** Kilometres as miles for display: "1,240 mi". */
+export const miles = (km: number) => `${Math.round(km * 0.621371).toLocaleString('en-US')} mi`;

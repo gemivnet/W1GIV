@@ -166,6 +166,9 @@ export default function Digital() {
     return () => { live = false; clearInterval(t); };
   }, []);
 
+  // the award sets arrive with every full fetch; keep the last ones
+  const [awards, setAwards] = useState<WsjtxReply['awards']>();
+  useEffect(() => { if (data?.awards) setAwards(data.awards); }, [data]);
   const inst: WInstance | undefined = data?.instances.find((i) => i.id === pick) ?? data?.instances[0];
   const st = inst?.status ?? null;
   const act = (p: Promise<void>, ok: string) => p.then(() => setNote(ok), (e: Error & { status?: number }) => setNote(
@@ -209,8 +212,8 @@ export default function Digital() {
 
       {inst && (
         <>
-          <Passband decodes={recent} rxDf={st?.rxDf} txDf={st?.txDf} onPick={answer}
-            onSetRx={advanced && inst?.online ? (hz) => void act(wsjtxApi.configure(inst.id, { rxDf: hz }), `Rx offset ${hz} Hz.`) : undefined} />
+          {advanced && <Passband decodes={recent} rxDf={st?.rxDf} txDf={st?.txDf} onPick={answer}
+            onSetRx={advanced && inst?.online ? (hz) => void act(wsjtxApi.configure(inst.id, { rxDf: hz }), `Rx offset ${hz} Hz.`) : undefined} />}
 
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
             <section className="card" aria-label="Band activity" style={{ flex: '1 1 560px', minWidth: 0, overflow: 'hidden' }}>
@@ -226,7 +229,7 @@ export default function Digital() {
               <div style={{ overflowX: 'auto' }}>
                 {rows.length === 0 ? <div className="empty">{'No decodes yet. They show here at the end of each period (every 15 s for FT8); a band or mode change clears the list.'}</div> : (
                   <table>
-                    <thead><tr><th>UTC</th><th>dB</th><th>DT</th><th>Hz</th><th style={{ width: '55%' }}>Message</th><th style={{ width: '45%' }}>Who</th><th /></tr></thead>
+                    <thead><tr><th>UTC</th><th>dB</th>{advanced && <><th>DT</th><th>Hz</th></>}<th style={{ width: '40%' }}>Message</th><th style={{ width: '14%' }}>Name</th><th style={{ width: '34%' }}>Location</th><th style={{ width: '12%', textAlign: 'right' }}>Distance</th><th /></tr></thead>
                     <tbody>
                       {rows.map((d, i) => {
                         const tag = tagOf(d);
@@ -236,7 +239,7 @@ export default function Digital() {
                         return [
                           first && (
                             <tr key={`p${d.utc}`} aria-hidden="true">
-                              <td colSpan={7} className="m" style={{ background: p === 0 ? '#EAF2FF' : '#F1F2F4', color: p === 0 ? '#0058B0' : 'var(--muted)', fontSize: 11, fontWeight: 600, padding: '3px 10px', borderTop: i ? '2px solid var(--line)' : undefined }}>
+                              <td colSpan={advanced ? 9 : 7} className="m" style={{ background: p === 0 ? '#EAF2FF' : '#F1F2F4', color: p === 0 ? '#0058B0' : 'var(--muted)', fontSize: 11, fontWeight: 600, padding: '3px 10px', borderTop: i ? '2px solid var(--line)' : undefined }}>
                                 {fmtUtc(d.utc)}{p === 0 ? ' · latest' : ''} · {rows.filter((x) => x.utc === d.utc).length} decodes
                               </td>
                             </tr>
@@ -246,11 +249,22 @@ export default function Digital() {
                             style={{ background: rowColor(d, hi, p), opacity: p === 0 ? 1 : 0.62, color: workedHere(d) && !d.toMe ? '#8E939B' : undefined }}>
                             <td className="m" style={{ color: 'var(--muted)' }}>{d.utc}</td>
                             <td className="m">{d.snr > 0 ? `+${d.snr}` : d.snr}</td>
-                            <td className="m" style={{ color: 'var(--muted)' }}>{d.dt.toFixed(1)}</td>
-                            <td className="m">{d.df}</td>
+                            {advanced && <><td className="m" style={{ color: 'var(--muted)' }}>{d.dt.toFixed(1)}</td>
+                            <td className="m">{d.df}</td></>}
                             <td className="m" style={{ fontWeight: hi ? 600 : 400, color: d.lowConfidence ? 'var(--muted)' : undefined }}>{<Message d={d} muted={workedHere(d) && !d.toMe} />}</td>
-                            <td style={{ fontSize: 12, color: workedHere(d) && !d.toMe ? '#8E939B' : 'var(--ink2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 300 }} title={d.call ? [inst.who?.[d.call], d.grid].filter(Boolean).join(' · ') : undefined}>{d.call ? [inst.who?.[d.call], gridPath(st?.deGrid, d.grid)].filter(Boolean).join(' · ') : ''}</td>
-                            <td>{tag && !(workedHere(d) && !d.toMe) ? <span className={tag[1]}>{tag[0]}</span> : workedHere(d) && !d.toMe ? <span className="chip" style={{ color: '#A3A8B0' }} title={`You have worked ${d.call} on this band`}>Worked</span> : null}</td>
+                            {(() => {
+                              const w = d.call ? inst.who?.[d.call] : undefined;
+                              const c: React.CSSProperties = { fontSize: 12, color: workedHere(d) && !d.toMe ? '#8E939B' : 'var(--ink2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 0 };
+                              return <>
+                                <td style={c} title={w?.name}>{w?.name ?? ''}</td>
+                                <td style={c} title={w?.place}>{w?.place ?? ''}</td>
+                                <td className="m" style={{ ...c, textAlign: 'right' }} title={d.grid ?? undefined}>{gridPath(st?.deGrid, d.grid)}</td>
+                              </>;
+                            })()}
+                            <td style={{ whiteSpace: 'nowrap' }}><span style={{ display: 'inline-flex', gap: 4 }}>
+                              {tag && !(workedHere(d) && !d.toMe) && !(tag[0] === NEEDED_LABEL.entity && awardChips(d, inst.who?.[d.call ?? ''], awards).some(([t]) => t === 'New DXCC')) ? <span className={tag[1]}>{tag[0]}</span> : workedHere(d) && !d.toMe ? <span className="chip" style={{ color: '#A3A8B0' }} title={`You have worked ${d.call} on this band`}>Worked</span> : null}
+                              {awardChips(d, inst.who?.[d.call ?? ''], awards).map(([t, c, title]) => <span key={t} className={c} title={title}>{t}</span>)}
+                            </span></td>
                           </tr>,
                         ];
                       })}
@@ -270,10 +284,10 @@ export default function Digital() {
                 </div>
                 {st && (
                   <div className="m" style={{ background: 'var(--soft)', borderRadius: 10, padding: '10px 12px', fontSize: 12, lineHeight: 1.7, color: 'var(--ink2)' }}>
-                    <div>RX {st.rxDf} Hz · TX {st.txDf} Hz{st.report ? ` · report ${st.report}` : ''}</div>
+                    {advanced ? <div>RX {st.rxDf} Hz · TX {st.txDf} Hz{st.report ? ` · report ${st.report}` : ''}</div> : st.report ? <div>Report {st.report}</div> : null}
                     {st.txMessage && <div style={{ color: '#B0001A' }}>Next: {st.txMessage}</div>}
                     {st.txWatchdog && <div style={{ color: '#9A3D00' }}>The TX watchdog stopped transmitting.</div>}
-                    {st.config && <div style={{ color: 'var(--muted)' }}>Configuration {st.config}{st.deCall ? <> · <CallLink call={st.deCall} style={{ fontWeight: 400 }} /> {st.deGrid}</> : ''}</div>}
+                    {advanced && st.config && <div style={{ color: 'var(--muted)' }}>Configuration {st.config}{st.deCall ? <> · <CallLink call={st.deCall} style={{ fontWeight: 400 }} /> {st.deGrid}</> : ''}</div>}
                   </div>
                 )}
                 {inst.notice && Date.now() - Date.parse(inst.notice.at) < (inst.notice.level === 'bad' ? 600_000 : 120_000) && <div role={inst.notice.level === 'bad' ? 'alert' : 'status'} style={{ fontSize: 12, fontWeight: inst.notice.level === 'bad' ? 600 : 400, color: inst.notice.level === 'bad' ? '#9B0013' : '#9A3D00', background: inst.notice.level === 'bad' ? '#FDE4E4' : '#FFF4E5', borderRadius: 8, padding: '6px 10px' }}>{inst.notice.text}</div>}
@@ -448,4 +462,24 @@ function Confirmations({ inst, push }: { inst: WInstance | undefined; push: (t: 
   useChange(last ? `${last.at}|${last.call}|${last.id}` : '', (_a, b) => { if (b && last) push(last.id ? `Logged ${last.call}, ${last.band.toLowerCase()} ${last.mode}.` : `${last.call} held, not logged: ${last.error ?? ''}`, last.id ? 'ok' : 'warn'); });
   useChange(inst?.notice?.at ?? '', (_a, b) => { if (b && inst?.notice) push(inst.notice.text, inst.notice.level ?? 'info'); });
   return null;
+}
+
+/**
+ * Award flags for a decoded call: its DXCC entity or US state never worked ("New DXCC", "New state OH", blue), or
+ * worked but not yet confirmed on LoTW ("DXCC unconfirmed", "OH unconfirmed", outlined). Confirmed ones show nothing.
+ */
+function awardChips(d: WDecode, who: { state?: string } | undefined, a: WsjtxReply['awards']): [string, string, string][] {
+  if (!a || !d.call) return [];
+  const out: [string, string, string][] = [];
+  if (d.dxcc) {
+    const k = String(d.dxcc);
+    if (!a.dxcc.worked.includes(k)) out.push(['New DXCC', 'chip info', 'A DXCC entity you have never worked']);
+    else if (!a.dxcc.confirmed.includes(k)) out.push(['DXCC unconfirmed', 'chip', 'Worked, but no LoTW confirmation for this entity yet']);
+  }
+  const st = who?.state;
+  if (st) {
+    if (!a.states.worked.includes(st)) out.push([`New state ${st}`, 'chip info', `Worked All States: ${st} never worked`]);
+    else if (!a.states.confirmed.includes(st)) out.push([`${st} unconfirmed`, 'chip', `Worked All States: ${st} worked, not confirmed on LoTW`]);
+  }
+  return out;
 }

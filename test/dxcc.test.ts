@@ -150,6 +150,10 @@ test('awards: entity from the DXCC field, else the resolver; confirmed only from
   assert.ok(a.dxcc.resolved >= 6);
   assert.deepEqual(a.dxcc.byBand['20M'], { worked: 3, confirmed: 0 });
   assert.deepEqual(a.was.states.map((s) => s.state), ['CT', 'IL'], 'Ontario is not a US state');
+  // per band and mode group, FT8 also on its own
+  const combos = Object.keys(a.was.combos).sort();
+  assert.ok(combos.length > 0 && combos.every((k) => /^[0-9]+C?M\|[A-Z0-9]+$/.test(k)), combos.join(' '));
+  assert.deepEqual(new Set(Object.values(a.was.combos).flat().map((s) => s.state)), new Set(['CT', 'IL']));
   // Zones (this log has no download, so the built-in country file answers).
   const z = new Map(a.waz.zones.map((x) => [x.zone, x.confirmed]));
   assert.equal(z.get(1), false, 'CQZ field');

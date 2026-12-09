@@ -64,7 +64,7 @@ export default function Logbook() {
   const rows = list.data?.rows ?? [];
   // who each call is (name and place, from the server's lookup cache; asked again while some are still being looked up)
   const callsKey = [...new Set(rows.map((r) => r.call))].join(',');
-  const who = useLoad(() => (callsKey ? fetch(`/api/who?calls=${encodeURIComponent(callsKey)}`).then((x) => x.json() as Promise<Record<string, string>>) : Promise.resolve({} as Record<string, string>)), [callsKey]);
+  const who = useLoad(() => (callsKey ? fetch(`/api/who?calls=${encodeURIComponent(callsKey)}`).then((x) => x.json() as Promise<Record<string, { name: string; place: string }>>) : Promise.resolve({} as Record<string, { name: string; place: string }>)), [callsKey]);
   const whoCount = Object.keys(who.data ?? {}).length;
   useEffect(() => { if (!callsKey || whoCount >= new Set(rows.map((r) => r.call)).size) return; const t = setTimeout(who.reload, 5000); return () => clearTimeout(t); }, [callsKey, whoCount]);
   // Phone: drop the low-value columns so the LoTW chip stays in view. Power only when this page has any.
@@ -157,7 +157,7 @@ export default function Logbook() {
             <table className="lb-t">
               <thead><tr>
                 <th style={{ width: 20 }}><input type="checkbox" aria-label="Select all on this page" checked={allOn} onChange={() => setSel(allOn ? new Set() : new Set(rows.map((r) => r.id)))} /></th>
-                <th>Date</th>{wide && <th>UTC</th>}<th>Call</th>{wide && <th>Who</th>}{wide ? <><th>Band</th><th>Mode</th><th>RST</th><th>Rig</th><th>Antenna</th></> : <th>Band</th>}{showPwr && <th>Power</th>}{wide && <th>Station</th>}<th>{!wide && qrzOn ? 'LoTW · QRZ' : 'LoTW'}</th>{wide && qrzOn && <th>QRZ</th>}
+                <th>Date</th>{wide && <th>UTC</th>}<th>Call</th>{wide && <><th style={{ width: '10%' }}>Name</th><th style={{ width: '20%' }}>Location</th><th style={{ textAlign: 'right' }}>Distance</th></>}{wide ? <><th>Band</th><th>Mode</th><th>RST</th><th>Rig</th><th>Antenna</th></> : <th>Band</th>}{showPwr && <th>Power</th>}{wide && <th>Station</th>}<th>{!wide && qrzOn ? 'LoTW · QRZ' : 'LoTW'}</th>{wide && qrzOn && <th>QRZ</th>}
               </tr></thead>
               <tbody>
                 {rows.map((r: Qso) => {
@@ -172,7 +172,11 @@ export default function Logbook() {
                       <td className="m" style={{ color: dim }}>{wide ? date(r.time) : shortDate(r.time)}</td>
                       {wide && <td className="m" style={{ color: dim }}>{utc(r.time)}</td>}
                       <td className="m" style={{ fontWeight: 600 }}><CallLink call={r.call} style={{ color: 'var(--ink)' }} /></td>
-                      {wide && <td style={{ fontSize: 12, color: 'var(--ink2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 280 }} title={who.data?.[r.call] ?? ''}>{[who.data?.[r.call], gridPath(stName(r.station)?.grid, r.fields.GRIDSQUARE)].filter(Boolean).join(' · ')}</td>}
+                      {wide && <>
+                        <td style={{ fontSize: 12, color: 'var(--ink2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 0 }}>{who.data?.[r.call]?.name ?? ''}</td>
+                        <td style={{ fontSize: 12, color: 'var(--ink2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 0 }} title={who.data?.[r.call]?.place}>{who.data?.[r.call]?.place ?? ''}</td>
+                        <td className="m" style={{ fontSize: 12, color: dim, whiteSpace: 'nowrap', textAlign: 'right' }} title={r.fields.GRIDSQUARE}>{gridPath(stName(r.station)?.grid, r.fields.GRIDSQUARE)}</td>
+                      </>}
                       {wide ? <><td>{band(r.band)}</td><td>{mode(r)}</td></> : <td>{band(r.band)} {mode(r)}</td>}
                       {wide && <><td className="m">{rst(r)}</td>
                       <td style={{ color: dim }}>{r.fields.MY_RIG ?? ''}</td>

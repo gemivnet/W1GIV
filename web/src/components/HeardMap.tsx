@@ -6,6 +6,7 @@ import { feature } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
 import land110 from 'world-atlas/land-110m.json';
 import { fmtSnr, snrColor, SNR_STEPS, type PskReceiver } from '../api/psk';
+import { miles } from '../geo';
 
 const R = Math.PI / 180;
 type Pt = [number, number];
@@ -33,7 +34,9 @@ function rings(): Pt[][] {
   return (landRings = out);
 }
 
-const niceRing = (km: number) => [500, 1000, 2000, 2500, 5000, 10000].reverse().find((s) => km / s >= 2) ?? 500;
+const MI = 1.609344;
+/** Ring spacing in km, a round number of miles. */
+const niceRing = (km: number) => ([500, 1000, 2000, 2500, 5000].reverse().find((m) => km / (m * MI) >= 2) ?? 250) * MI;
 
 export function HeardMap({ lat, lon, receivers, size = 420, label }: { lat: number; lon: number; receivers: PskReceiver[]; size?: number; label?: string }) {
   const [hover, setHover] = useState<PskReceiver | null>(null);
@@ -71,10 +74,10 @@ export function HeardMap({ lat, lon, receivers, size = 420, label }: { lat: numb
           {sorted.map((r) => {
             const [x, y] = xy(r.lat!, r.lon!);
             return <circle key={`${r.call}|${r.band}`} cx={x} cy={y} r={hover === r ? 7 : 5} fill={snrColor(r.best)} stroke="#fff" strokeWidth={2}
-              onMouseEnter={() => setHover(r)} onMouseLeave={() => setHover(null)} onFocus={() => setHover(r)} onBlur={() => setHover(null)} tabIndex={0} aria-label={`${r.call} ${r.km ?? '?'} km, best ${fmtSnr(r.best)}`} style={{ cursor: 'default' }} />;
+              onMouseEnter={() => setHover(r)} onMouseLeave={() => setHover(null)} onFocus={() => setHover(r)} onBlur={() => setHover(null)} tabIndex={0} aria-label={`${r.call} ${r.km !== null ? miles(r.km) : 'distance unknown'}, best ${fmtSnr(r.best)}`} style={{ cursor: 'default' }} />;
           })}
         </g>
-        {ringKms.map((k) => <text key={k} x={half + 3} y={half - k * s - 3} fontSize={9} fill="#8A93A0" style={{ fontFamily: 'var(--mono, monospace)' }}>{k >= 1000 ? `${k / 1000}k km` : `${k} km`}</text>)}
+        {ringKms.map((k) => <text key={k} x={half + 3} y={half - k * s - 3} fontSize={9} fill="#8A93A0" style={{ fontFamily: 'var(--mono, monospace)' }}>{`${Math.round(k / MI).toLocaleString('en-US')} mi`}</text>)}
         {(['N', 'E', 'S', 'W'] as const).map((c, i) => { const t = i * 90 * R, r = half - 5; return <text key={c} x={half + r * Math.sin(t)} y={half - r * Math.cos(t) + 3.5} fontSize={10} fontWeight={600} fill="#6B7380" textAnchor="middle">{c}</text>; })}
         <circle cx={half} cy={half} r={5} fill="#D6001C" stroke="#fff" strokeWidth={2} />
       </svg>
@@ -84,7 +87,7 @@ export function HeardMap({ lat, lon, receivers, size = 420, label }: { lat: numb
         return (
           <div role="tooltip" className="card" style={{ position: 'absolute', left: `${left}%`, top: `${top}%`, transform: `translate(${left > 60 ? 'calc(-100% - 10px)' : '10px'}, -50%)`, padding: '6px 9px', fontSize: 12, lineHeight: 1.45, pointerEvents: 'none', whiteSpace: 'nowrap', zIndex: 2 }}>
             <div style={{ fontWeight: 700 }} className="m">{hover.call} <span style={{ fontWeight: 400, color: 'var(--muted)' }}>{hover.grid}</span></div>
-            <div>{hover.km !== null ? `${hover.km.toLocaleString('en-US')} km at ${hover.bearing}°` : 'no grid'} · {hover.country}</div>
+            <div>{hover.km !== null ? `${miles(hover.km)} at ${hover.bearing}°` : 'no grid'} · {hover.country}</div>
             <div className="m">best {fmtSnr(hover.best)} · last {fmtSnr(hover.snr)} · {hover.reports}×</div>
             <div style={{ color: 'var(--muted)' }}>{hover.band.toLowerCase()} {hover.mode} · {new Date(hover.at).toISOString().slice(11, 16)} UTC</div>
           </div>

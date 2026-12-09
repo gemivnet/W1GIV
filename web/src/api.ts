@@ -36,7 +36,7 @@ export interface Status {
 export interface Awards {
   station: string | null;
   dxcc: { worked: number; confirmed: number; byBand: Record<string, { worked: number; confirmed: number }>; entities: { dxcc: string; country: string; confirmed: boolean; bands: string[] }[] };
-  was: { worked: number; confirmed: number; states: { state: string; confirmed: boolean }[] };
+  was: { worked: number; confirmed: number; states: { state: string; confirmed: boolean }[]; combos?: Record<string, { state: string; confirmed: boolean }[]> };
   totals: { qsos: number; confirmed: number; bands: number; modes: number };
 }
 export interface Contest { title: string; link: string; when: string; start?: string; end?: string; /** hundreds to thousands of entrants */ major: boolean }

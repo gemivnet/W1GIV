@@ -40,7 +40,9 @@ const legend = (bg: string, label: string, border?: string) => (
 
 export default function Awards() {
   const { stations } = useApp();
-  const [station, setStation] = useState('');
+  // the home station (the first one not archived) until another is picked; '' = all stations
+  const [picked, setStation] = useState<string | null>(null);
+  const station = picked ?? stations.find((s) => !s.archive)?.id ?? '';
   const [basis, setBasis] = useState<Basis>('Confirmed');
   const narrow = useNarrow();
   const aw = useLoad(() => dxccApi.awards(station || undefined), [station]);
@@ -48,8 +50,16 @@ export default function Awards() {
 
   const dx = d?.dxcc;
   const nextDx = dx ? (dx.confirmed < 100 ? `${100 - dx.confirmed} more confirmed for the DXCC award` : dx.confirmed >= DXCC_CURRENT ? 'Every current entity confirmed' : `Next endorsement at ${dx.confirmed < 250 ? Math.floor(dx.confirmed / 50) * 50 + 50 : Math.floor(dx.confirmed / 25) * 25 + 25}`) : '';
-  const conf = new Set(d?.was.states.filter((s) => s.confirmed).map((s) => s.state));
-  const worked = new Set(d?.was.states.map((s) => s.state));
+  // WAS for one band and/or mode group (ARRL endorsements), from the per band and mode counts
+  const [wasBand, setWasBand] = useState('');
+  const [wasMode, setWasMode] = useState('');
+  const combos = d?.was.combos ?? {};
+  const wasBands = [...new Set(Object.keys(combos).map((k) => k.split('|')[0]!))].sort((a, b) => bandIdx(a) - bandIdx(b));
+  const wasModes = [...new Set(Object.keys(combos).map((k) => k.split('|')[1]!))].sort();
+  const wasList = !wasBand && !wasMode ? d?.was.states ?? []
+    : Object.entries(combos).filter(([k]) => { const [b, m] = k.split('|'); return (!wasBand || b === wasBand) && (wasMode ? m === wasMode : m !== 'FT8'); }).flatMap(([, v]) => v);
+  const conf = new Set(wasList.filter((s) => s.confirmed).map((s) => s.state));
+  const worked = new Set(wasList.map((s) => s.state));
   const wasConf = STATES.filter((s) => conf.has(s)).length, wasWorked = STATES.filter((s) => worked.has(s)).length;
   const needed = STATES.filter((s) => !worked.has(s)), waiting = STATES.filter((s) => worked.has(s) && !conf.has(s));
   const bandRows = dx ? Object.entries(dx.byBand).sort(([a], [b]) => bandIdx(a) - bandIdx(b)) : [];
@@ -113,7 +123,10 @@ export default function Awards() {
             <div style={{ flex: '1 1 520px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
               <section className="card" aria-label="Worked All States" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                  <h2>Worked All States</h2><div style={{ flex: 1 }} />
+                  <h2>Worked All States</h2>
+                  <select className="inp" aria-label="WAS band" value={wasBand} onChange={(e) => setWasBand(e.target.value)}><option value="">All bands</option>{wasBands.map((b) => <option key={b} value={b}>{b.toLowerCase()}</option>)}</select>
+                  <select className="inp" aria-label="WAS mode" value={wasMode} onChange={(e) => setWasMode(e.target.value)}><option value="">All modes</option>{wasModes.map((m) => <option key={m} value={m}>{m === 'DATA' ? 'Digital' : m === 'PHONE' ? 'Phone' : m}</option>)}</select>
+                  <div style={{ flex: 1 }} />
                   {legend('var(--blue)', 'Confirmed')}{legend('#B9D5F6', 'Worked')}{legend('transparent', 'Needed', '1.5px solid #C7C7CC')}
                 </div>
                 <div className="aw-states">

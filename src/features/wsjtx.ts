@@ -16,6 +16,7 @@ import { kickQrz } from '../qrzlog/sync.js';
 import { activeRigId, getRig, watcher } from './rigs/index.js';
 import { entityOf, neededFor } from './spots.js';
 import { lookupCall } from './lookup.js';
+import { awards } from '../extras.js';
 import { Reply as HttpReply, type Ctx, type Feature } from './types.js';
 
 export const MAGIC = 0xadbccbda;
@@ -219,7 +220,7 @@ export const encode = {
 // ── State ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A decode with what the page needs: who is calling, their grid, and whether the log still needs them. */
-export interface DecodeOut extends WDecode { seq: number; utc: string; at: string; cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: string | null; dx?: boolean; wspr?: { freqHz: number; drift: number; dbm: number } }
+export interface DecodeOut extends WDecode { seq: number; utc: string; at: string; cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: string | null; dx?: boolean; dxcc?: number; wspr?: { freqHz: number; drift: number; dbm: number } }
 export interface Instance {
   id: string; address: string; port: number; version: string; lastSeen: string; status: WStatus | null;
   decodes: DecodeOut[]; logged: { at: string; call: string; band: string; mode: string; id: number | null; error?: string; pending?: number }[];
@@ -311,15 +312,15 @@ export class Hub {
   constructor(private log: Log, private cfg: Config) {}
 
   /**
-   * Who each decoded call is ("Pat · Dayton, OH"), for the band activity list. Looked up in the background
+   * Who each decoded call is (name "Pat", place "Dayton, OH"), for the band activity list. Looked up in the background
    * through the lookup feature (its lookup_cache table keeps every answer, so a call costs QRZ one query a month), one at
    * a time, a second after each real QRZ query (cache hits go straight on); a miss is remembered
    * as empty so it is not asked again this run.
    */
-  private who = new Map<string, string | null>();
+  private who = new Map<string, Who | null>();
   private whoQueue: string[] = [];
   private whoBusy = 0;
-  whoFor(call: string): string | undefined {
+  whoFor(call: string): Who | undefined {
     const v = this.who.get(call);
     if (v !== undefined) return v ?? undefined;
     if (process.env.W1GIV_WSJTX_WHO === 'off' || this.whoQueue.includes(call)) return undefined;
@@ -337,7 +338,8 @@ export class Hub {
         gap = l.sources.some((x) => (x.source === 'qrz' || x.source === 'callook') && x.status !== 'skipped' && !x.cachedAt) ? 1000 : 0;
         const first = l.name ? titleWord(l.name.split(/\s+/)[0]!) : '';
         const where = l.city && l.state ? `${titleWord(l.city)}, ${l.state}` : l.city ? `${titleWord(l.city)}${l.entity ? `, ${l.entity}` : ''}` : l.state ? `${l.state}${l.entity && l.entity !== 'United States' ? `, ${l.entity}` : ''}` : l.entity ?? '';
-        this.who.set(call, [first, where].filter(Boolean).join(' · ') || null);
+        const us = l.dxcc === 291 || l.dxcc === 6 || l.dxcc === 110;
+        this.who.set(call, first || where ? { name: first, place: where, ...(us && l.state && /^[A-Z]{2}$/.test(l.state) ? { state: l.state } : {}) } : null);
       }, () => { this.who.set(call, null); gap = 1000; }).finally(() => { const t = setTimeout(() => { this.whoBusy--; this.pumpWho(); }, gap); t.unref?.(); });
     }
     if (this.who.size > 5000) this.who.clear();
@@ -383,7 +385,7 @@ export class Hub {
         const home = liveStation(this.cfg.stations)?.dxcc;
         const ent = p.call ? entityOf(p.call) : null;
         const dx = !!(ent?.dxcc && home && ent.dxcc !== home);
-        inst.decodes.push({ ...d, seq: ++this.seq, utc, at: now, ...p, needed, dx });
+        inst.decodes.push({ ...d, seq: ++this.seq, utc, at: now, ...p, needed, dx, ...(ent?.dxcc ? { dxcc: ent.dxcc } : {}) });
         // Calling CQ (the site sends it as free text, which WSJT-X does not auto-sequence): answer the first station
         // that calls us in a period, as WSJT-X's "Call 1st" would. The exchange then runs on WSJT-X's auto-sequencing.
         const tx = inst.status?.txMessage.trim() ?? '';
@@ -473,6 +475,22 @@ export class Hub {
     inst.swrTimer.unref?.();
   }
 
+  /** DXCC entities and US states worked and confirmed (LoTW), all stations, for the band activity flags; one minute old at most. */
+  private awardsAt = 0;
+  private awardsSent = 0;
+  private awardSets: { dxcc: { worked: string[]; confirmed: string[] }; states: { worked: string[]; confirmed: string[] } } | null = null;
+  awardsNow() {
+    if (!this.awardSets || Date.now() - this.awardsAt > 60_000) {
+      const a = awards(this.log);
+      this.awardSets = {
+        dxcc: { worked: a.dxcc.entities.map((e) => e.dxcc), confirmed: a.dxcc.entities.filter((e) => e.confirmed).map((e) => e.dxcc) },
+        states: { worked: a.was.states.map((x) => x.state), confirmed: a.was.states.filter((x) => x.confirmed).map((x) => x.state) },
+      };
+      this.awardsAt = Date.now();
+    }
+    return this.awardSets;
+  }
+
   /** Forget instances not heard from for 10 minutes. */
   private evict(now: number): void {
     for (const [id, i] of this.instances) if (now - Date.parse(i.lastSeen) > 600_000) this.instances.delete(id);
@@ -529,6 +547,8 @@ export class Hub {
         tries: i.tries && i.tries.key ? { call: i.tries.key.split('|')[0], n: i.tries.n, stopped: i.tries.stopped } : null, notice: i.notice ?? null, meter: i.meter ?? null,
       })).sort((a, b) => b.lastSeen.localeCompare(a.lastSeen)),
       triesLimit: triesLimit(this.log), swr: swrLimits(this.log),
+      // only on a full fetch (since=0) and once a minute after, to keep the 0.5 s polls small
+      ...(since === 0 || Date.now() - this.awardsSent > 60_000 ? (this.awardsSent = Date.now(), { awards: this.awardsNow() }) : {}),
     };
   }
 
@@ -648,7 +668,7 @@ export const wsjtx: Feature = {
       method: 'GET', path: '/api/who', handle: ({ cfg, log, url }) => {
         const calls = (url.searchParams.get('calls') ?? '').toUpperCase().split(',').map((c) => c.trim()).filter((c) => /^[A-Z0-9/]{3,15}$/.test(c)).slice(0, 300);
         const hub = hubFor(log, cfg);
-        const out: Record<string, string> = {};
+        const out: Record<string, Who> = {};
         for (const c of new Set(calls)) { const w = hub.whoFor(c); if (w) out[c] = w; }
         return out;
       },
@@ -743,6 +763,9 @@ export const wsjtx: Feature = {
     return () => hub.close();
   },
 };
+
+/** Who a call is, for lists: first name and place ("Pat", "Dayton, OH"); either may be empty. */
+export interface Who { name: string; place: string; /** US state (two letters), for WAS */ state?: string }
 
 /** "DAYTON" or "dayton" -> "Dayton"; mixed case is left alone. */
 function titleWord(s: string): string {

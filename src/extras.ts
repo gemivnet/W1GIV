@@ -15,7 +15,9 @@ export interface AwardProgress {
     /** QSOs with no entity at all (no DXCC field and the call resolves to none, e.g. /MM). */
     unknown: number;
   };
-  was: { worked: number; confirmed: number; states: { state: string; confirmed: boolean }[] };
+  was: { worked: number; confirmed: number; states: { state: string; confirmed: boolean }[];
+    /** The same per band and mode group ("20M|DATA": states), for band and mode endorsements; FT8 also gets "20M|FT8". */
+    combos: Record<string, { state: string; confirmed: boolean }[]> };
   waz: { worked: number; confirmed: number; zones: { zone: number; confirmed: boolean }[] };
   /** VUCC per band (6 m and up): distinct 4-character grids from GRIDSQUARE. */
   vucc: Record<string, { worked: number; confirmed: number; goal: number; grids: { grid: string; confirmed: boolean }[] }>;
@@ -39,17 +41,18 @@ export function awards(log: Log, station?: string): AwardProgress {
   const where = station ? 'WHERE station = ?' : '';
   const args = station ? [station] : [];
   const rows = log.db.prepare(
-    `SELECT call, band, mode_group, lotw_qsl, json_extract(fields, '$.DXCC') dxcc, json_extract(fields, '$.COUNTRY') country,
+    `SELECT call, band, mode, mode_group, lotw_qsl, json_extract(fields, '$.DXCC') dxcc, json_extract(fields, '$.COUNTRY') country,
             json_extract(fields, '$.STATE') state, json_extract(fields, '$.CQZ') cqz, json_extract(fields, '$.GRIDSQUARE') grid,
             COALESCE(json_extract(fields, '$.MY_RIG'), json_extract(defaults, '$.MY_RIG')) rig FROM qsos ${where}`,
   ).all(...args) as {
-    call: string; band: string; mode_group: string; lotw_qsl: number; dxcc: string | null; country: string | null; state: string | null;
+    call: string; band: string; mode: string; mode_group: string; lotw_qsl: number; dxcc: string | null; country: string | null; state: string | null;
     cqz: string | null; grid: string | null; rig: string | null;
   }[];
   const cty = ctyFor(log);
   const ent = new Map<string, { country: string; fromAdif: boolean; confirmed: boolean; bands: Set<string> }>();
   const byBand: Record<string, { w: Set<string>; c: Set<string> }> = {};
   const states = new Map<string, boolean>();
+  const combos = new Map<string, Map<string, boolean>>();
   const zones = new Map<number, boolean>();
   const vucc = new Map<string, Map<string, boolean>>();
   const rigs = new Map<string | null, number>();
@@ -75,7 +78,11 @@ export function awards(log: Log, station?: string): AwardProgress {
       if (qsl) b.c.add(d);
     }
     // WAS counts US states only (DXCC 291 USA, 6 Alaska, 110 Hawaii).
-    if (/^[A-Z]{2}$/.test(state) && (!d || ['291', '6', '110'].includes(d))) states.set(state, (states.get(state) ?? false) || qsl);
+    if (/^[A-Z]{2}$/.test(state) && (!d || ['291', '6', '110'].includes(d))) {
+      states.set(state, (states.get(state) ?? false) || qsl);
+      const keys = [`${r.band.toUpperCase()}|${r.mode_group}`, ...(r.mode.toUpperCase() === 'FT8' ? [`${r.band.toUpperCase()}|FT8`] : [])];
+      for (const k of keys) { const m = combos.get(k) ?? new Map<string, boolean>(); m.set(state, (m.get(state) ?? false) || qsl); combos.set(k, m); }
+    }
     // WAZ
     let zone = r.cqz ? Number(r.cqz) : NaN;
     if (!(zone >= 1 && zone <= 40) && d === '291' && state) zone = usCqZone(state) ?? NaN;
@@ -111,6 +118,7 @@ export function awards(log: Log, station?: string): AwardProgress {
       worked: states.size,
       confirmed: [...states.values()].filter(Boolean).length,
       states: [...states].map(([state, confirmed]) => ({ state, confirmed })).sort((a, b) => a.state.localeCompare(b.state)),
+      combos: Object.fromEntries([...combos].map(([k, m]) => [k, [...m].map(([state, confirmed]) => ({ state, confirmed }))])),
     },
     waz: {
       worked: zones.size,

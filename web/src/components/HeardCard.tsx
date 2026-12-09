@@ -3,6 +3,7 @@
 import { getPsk, fmtSnr } from '../api/psk';
 import { usePoll } from '../api/spots';
 import { HeardMap, SnrLegend } from './HeardMap';
+import { miles } from '../geo';
 
 const ago = (iso: string | null) => (iso ? `${Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000))} min ago` : 'not yet');
 
@@ -22,7 +23,7 @@ export function HeardCard({ band, mode, minutes = 30, map = true }: { band?: str
         : (
           <>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
-              {([['Stations', String(d.summary.receivers)], ['Median', fmtSnr(d.summary.median)], ['Best', fmtSnr(d.summary.best)], ['Farthest', d.summary.farthestKm ? `${d.summary.farthestKm.toLocaleString('en-US')} km` : '–']] as const).map(([k, v]) => (
+              {([['Stations', String(d.summary.receivers)], ['Median', fmtSnr(d.summary.median)], ['Best', fmtSnr(d.summary.best)], ['Farthest', d.summary.farthestKm ? miles(d.summary.farthestKm) : '–']] as const).map(([k, v]) => (
                 <div key={k}><div className="lbl">{k.toUpperCase()}</div><div className="m" style={{ fontSize: 17, fontWeight: 600 }}>{v}</div></div>
               ))}
             </div>
@@ -31,7 +32,7 @@ export function HeardCard({ band, mode, minutes = 30, map = true }: { band?: str
                 {map && d.from?.lat != null && <HeardMap lat={d.from.lat} lon={d.from.lon!} receivers={d.receivers} size={340} />}
                 {map && <SnrLegend />}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-                  {top.map((x) => <div key={x.call + x.band} style={{ display: 'flex', gap: 8 }}><span className="m" style={{ fontWeight: 600, width: 78 }}>{x.call}</span><span style={{ flex: 1, color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.country}</span><span className="m">{x.km!.toLocaleString('en-US')} km</span><span className="m" style={{ width: 52, textAlign: 'right' }}>{fmtSnr(x.best)}</span></div>)}
+                  {top.map((x) => <div key={x.call + x.band} style={{ display: 'flex', gap: 8 }}><span className="m" style={{ fontWeight: 600, width: 78 }}>{x.call}</span><span style={{ flex: 1, color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.country}</span><span className="m">{miles(x.km!)}</span><span className="m" style={{ width: 52, textAlign: 'right' }}>{fmtSnr(x.best)}</span></div>)}
                 </div>
               </>
             )}

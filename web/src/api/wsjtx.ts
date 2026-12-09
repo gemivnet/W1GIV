@@ -15,7 +15,7 @@ export const TOLERANCES = [10, 20, 50, 100, 200, 500, 1000];
 export type Needed = 'entity' | 'grid' | 'call' | 'band' | 'mode' | null;
 export interface WDecode {
   seq: number; utc: string; at: string; snr: number; dt: number; df: number; mode: string; message: string; lowConfidence: boolean;
-  cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: Needed; dx?: boolean;
+  cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: Needed; dx?: boolean; dxcc?: number;
   wspr?: { freqHz: number; drift: number; dbm: number };
 }
 export interface WLogged { at: string; call: string; band: string; mode: string; id: number | null; error?: string; pending?: number }
@@ -25,11 +25,13 @@ export interface WInstance {
   id: string; address: string; version: string; lastSeen: string; online: boolean; status: WStatus | null; band: string | null;
   decodes: WDecode[]; lastSeq: number; logged: WLogged[];
   tries: { call: string; n: number; stopped: boolean } | null; notice: { at: string; text: string; level?: 'warn' | 'bad' } | null;
-  /** "Pat · Dayton, OH" by call, for calls in recent decodes whose lookup has finished. */
-  who?: Record<string, string>;
+  /** Name and place by call, for calls in recent decodes whose lookup has finished. */
+  who?: Record<string, { name: string; place: string; state?: string }>;
   meter: { at: string; swr: number | null; peakSwr: number | null; fwd: number | null; alc: number | null; band: string } | null;
 }
-export interface WsjtxReply { listening: { port: number; error: string | null; advertise: string | null }; instances: WInstance[]; triesLimit: number; swr: { warn: number; stop: number } }
+export interface WsjtxReply { listening: { port: number; error: string | null; advertise: string | null }; instances: WInstance[]; triesLimit: number; swr: { warn: number; stop: number };
+  /** DXCC entities (numbers as strings) and US states worked and confirmed, over all stations. */
+  awards?: { dxcc: { worked: string[]; confirmed: string[] }; states: { worked: string[]; confirmed: string[] } } }
 
 async function send(path: string, body: unknown): Promise<void> {
   const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

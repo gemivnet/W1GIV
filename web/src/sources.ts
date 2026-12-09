@@ -26,6 +26,9 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
     { panel: 'Recent FT8 in the log', real: '/api/qsos?mode=FT8' },
     { panel: 'Passband, band activity, QSO, logged', real: '/api/wsjtx (WSJT-X UDP link: decodes, status, Reply, Halt Tx, logged ADIF)' },
   ] },
+  tune: { file: 'Tune.tsx', route: '/tune', panels: [
+    { panel: 'Carrier, result, last check per band', real: '/api/tune (keys the active rig through rigctld, reads SWR, forward power, ALC)' },
+  ] },
   contest: { file: 'Contest.tsx', route: '/contest', panels: [
     { panel: 'Contest calendar', real: '/api/contests (WA7BNM RSS)' },
     { panel: 'Contest logging, score, rate, mults needed, Cabrillo', real: '/api/contest/sessions (also writes the main log)' },

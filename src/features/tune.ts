@@ -1,0 +1,134 @@
+// Tune and SWR check: key a short, low-power carrier on the active radio and read its own meters (SWR, forward
+// watts, ALC), at the current frequency or across a band (a sweep, a few seconds per point). Everything the radio
+// had (frequency, mode, power) is put back afterwards, and the carrier is always unkeyed: in a finally block and by
+// a watchdog timer, whatever fails in between. Refuses while the radio is already transmitting, and stops WSJT-X
+// auto TX first so it does not start sending in the middle.
+import type { Log } from '../db.js';
+import type { Config } from '../config.js';
+import type { Feature } from './types.js';
+import { Reply } from './types.js';
+import { acquireRig, activeRigId, getRig, jobLink, readPtt, restoreVfo, snapshotVfo, type CommandLink } from './rigs/index.js';
+import { bandFromFreq } from '../qso.js';
+import { encode, hubFor } from './wsjtx.js';
+
+export const TUNE_MODES = ['RTTY', 'FM', 'AM'] as const;
+export interface TunePoint { freq: number; swr: number | null; fwd: number | null; alc: number | null }
+export interface TuneResult { at: string; band: string; mode: string; watts: number; points: TunePoint[]; warnings: string[] }
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const num = async (c: CommandLink, cmd: string): Promise<number | null> => {
+  try { const v = Number((await c.command(cmd)).lines[0]); return Number.isFinite(v) ? v : null; } catch { return null; }
+};
+
+/**
+ * Key at each frequency for `seconds` (the first 0.8 s is skipped while the power settles), reading the meters every
+ * 300 ms; each point keeps its median SWR and forward power. `link` and `onWait` are for tests.
+ */
+export async function runTune(c: CommandLink, o: { freqs: number[] | null; mode: string; level: number; seconds: number }, onWait: (ms: number) => Promise<void> = sleep): Promise<{ points: TunePoint[]; warnings: string[] }> {
+  const warnings: string[] = [];
+  const ptt = await readPtt(c);
+  if (ptt !== null && ptt !== '0') throw new TuneError('the radio is transmitting now; stop it first');
+  const snap = await snapshotVfo(c);
+  const lvl = await num(c, 'l RFPOWER');
+  const points: TunePoint[] = [];
+  let keyed = false;
+  const unkey = async () => { if (keyed) { keyed = false; await c.command('T 0').catch(() => warnings.push('could not unkey: check the radio')); } };
+  const dog = setTimeout(() => void unkey(), (o.freqs?.length ?? 1) * (o.seconds + 3) * 1000 + 5000);
+  try {
+    await c.command(`M ${o.mode} 0`);
+    await c.command(`L RFPOWER ${o.level.toFixed(3)}`);
+    for (const f of o.freqs ?? [snap.a.freq]) {
+      await c.command(`F ${f}`);
+      await c.command('T 1'); keyed = true;
+      await onWait(800);
+      const swrs: number[] = [], fwds: number[] = [], alcs: number[] = [];
+      const end = Date.now() + Math.max(400, o.seconds * 1000 - 800);
+      do {
+        const s = await num(c, 'l SWR'), w = await num(c, 'l RFPOWER_METER_WATTS'), a = await num(c, 'l ALC');
+        if (s !== null && s >= 1) swrs.push(s);
+        if (w !== null) fwds.push(w);
+        if (a !== null) alcs.push(a);
+        await onWait(300);
+      } while (Date.now() < end);
+      await unkey();
+      const med = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[xs.length >> 1]! : null);
+      const fwd = med(fwds);
+      points.push({ freq: f, swr: med(swrs) !== null ? Math.round(med(swrs)! * 100) / 100 : null, fwd: fwd !== null ? Math.round(fwd * 10) / 10 : null, alc: med(alcs) });
+      if (fwd !== null && fwd < 0.5 && !warnings.some((w) => w.startsWith('No RF'))) warnings.push(`No RF out in ${o.mode}: try another tune mode.`);
+      if ((o.freqs?.length ?? 1) > 1) await onWait(400);
+    }
+  } finally {
+    clearTimeout(dog);
+    await unkey();
+    const back = await restoreVfo(c, snap).catch((e: Error) => ({ ok: false, warnings: [`frequency and mode could not be put back: ${e.message}`] }));
+    warnings.push(...back.warnings);
+    if (lvl !== null) await c.command(`L RFPOWER ${lvl.toFixed(3)}`).catch(() => warnings.push('power could not be put back'));
+  }
+  return { points, warnings };
+}
+
+export class TuneError extends Error {}
+
+/** Sweep points across a band's edges: `n` evenly spaced frequencies, rounded to 1 kHz. */
+export function sweepFreqs(lo: number, hi: number, n: number): number[] {
+  return Array.from({ length: n }, (_, i) => Math.round((lo + ((hi - lo) * i) / (n - 1)) / 1000) * 1000);
+}
+
+const BUSY = new WeakSet<Log>();
+
+async function tune(cfg: Config, log: Log, b: Record<string, unknown>): Promise<TuneResult> {
+  const id = activeRigId(log);
+  const rig = id ? getRig(log, id) : undefined;
+  if (!id || !rig) throw new TuneError('no active rig');
+  const max = rig.maxPower;
+  if (!max) throw new TuneError("set this rig's max power first, so watts can be turned into its power level");
+  const watts = Number(b.watts ?? 10);
+  if (!(watts >= 1 && watts <= Math.min(25, max))) throw new TuneError(`watts: 1 to ${Math.min(25, max)} (tuning needs little power)`);
+  const seconds = Number(b.seconds ?? 3);
+  if (!(seconds >= 1 && seconds <= 10)) throw new TuneError('seconds: 1 to 10');
+  const mode = String(b.mode ?? 'RTTY').toUpperCase();
+  if (!(TUNE_MODES as readonly string[]).includes(mode)) throw new TuneError(`mode: ${TUNE_MODES.join(', ')}`);
+  let freqs: number[] | null = null;
+  if (b.lo !== undefined || b.hi !== undefined) {
+    const lo = Number(b.lo), hi = Number(b.hi), n = Number(b.points ?? 5);
+    if (!(lo > 100_000 && hi > lo && hi - lo <= 2_000_000 && bandFromFreq(String(lo / 1e6)) === bandFromFreq(String(hi / 1e6)))) throw new TuneError('lo and hi: two frequencies in one band');
+    if (!(Number.isInteger(n) && n >= 2 && n <= 9)) throw new TuneError('points: 2 to 9');
+    if (seconds > 4) throw new TuneError('a sweep keys up to 4 seconds a point');
+    freqs = sweepFreqs(lo, hi, n);
+  }
+  if (BUSY.has(log)) throw new TuneError('a tune is already running');
+  BUSY.add(log);
+  const release = acquireRig(log, id, 'the tune carrier');
+  // stop WSJT-X auto TX so it does not key up in the middle (it keeps its decodes; enable TX again afterwards)
+  const hub = hubFor(log, cfg);
+  await Promise.all([...hub.instances.values()].filter((i) => i.status?.txEnabled).map((i) => hub.send(i, encode.haltTx(i.id, true)).catch(() => {})));
+  const j = jobLink(log, id);
+  try {
+    const c = await j.link();
+    const r = await runTune(c, { freqs, mode, level: Math.round((watts / max) * 1000) / 1000, seconds });
+    const f0 = r.points[0]?.freq ?? 0;
+    const out: TuneResult = { at: new Date().toISOString(), band: bandFromFreq(String(f0 / 1e6)) ?? '', mode, watts, ...r };
+    if (out.band) log.setState(`tune.${out.band}`, JSON.stringify(out));
+    return out;
+  } finally { j.close(); release(); BUSY.delete(log); }
+}
+
+export const tuneFeature: Feature = {
+  name: 'tune',
+  routes: [
+    {
+      method: 'POST', path: '/api/tune', handle: async (c) => {
+        let b: Record<string, unknown> = {};
+        try { const x = await c.body(); if (x && typeof x === 'object') b = x as Record<string, unknown>; } catch { /* empty */ }
+        try { return await tune(c.cfg, c.log, b); } catch (e) {
+          if (e instanceof TuneError || (e as Error).name === 'RigBusy' || /busy/.test((e as Error).message)) return new Reply(400, { error: (e as Error).message });
+          return new Reply(502, { error: (e as Error).message });
+        }
+      },
+    },
+    {
+      // the last result per band
+      method: 'GET', path: '/api/tune', handle: ({ log }) => Object.fromEntries((log.db.prepare("SELECT k, v FROM state WHERE k LIKE 'tune.%'").all() as { k: string; v: string }[]).map((r) => [r.k.slice(5), JSON.parse(r.v) as TuneResult])),
+    },
+  ],
+};

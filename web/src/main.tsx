@@ -21,6 +21,7 @@ import { Sidebar, NAV, activeKey } from './components/Sidebar';
 import { Icon } from './components/Icon';
 import Operate from './screens/Operate';
 import Digital from './screens/Digital';
+import Tune from './screens/Tune';
 import Contest from './screens/Contest';
 import Logbook from './screens/Logbook';
 import QsoDetail from './screens/QsoDetail';
@@ -38,7 +39,7 @@ import { TxMeter } from './components/TxMeter';
 import Nets from './screens/Nets';
 
 const ROUTES: Record<string, ComponentType> = {
-  '/': Operate, '/digital': Digital, '/contest': Contest, '/logbook': Logbook, '/qsl': Qsl, '/awards': Awards,
+  '/': Operate, '/digital': Digital, '/tune': Tune, '/contest': Contest, '/logbook': Logbook, '/qsl': Qsl, '/awards': Awards,
   '/rigs': Rigs, '/memories': Memories, '/scanner': Scanner, '/antenna-lab': AntennaLab, '/stations': Stations,
   '/spots': Spots, '/satellites': Satellites, '/nets': Nets,
 };
