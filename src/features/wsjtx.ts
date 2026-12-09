@@ -614,7 +614,11 @@ export class Hub {
       t.n++;
       return;
     }
-    if (prev?.transmitting && !next.transmitting && t.n >= limit && !t.stopped) {
+    // An R-report is answered with RR73 or RRR, and a Reply to that sets WSJT-X's 73 without turning Enable Tx back on
+    // (seen 2026-12-09: the 73 waited for a click). So Enable Tx stays on after it and WSJT-X sends 73 by itself; a
+    // second R-report with no answer is stopped as usual.
+    const rReport = /^R[+-]\d{2}$/.test(words.at(-1) ?? '');
+    if (prev?.transmitting && !next.transmitting && t.n >= limit + (rReport ? 1 : 0) && !t.stopped) {
       const now = clock().getTime();
       t.stopped = true; t.txEnd = now; t.off = false; t.manual = false;
       if (!next.txEnabled) return; // already off: the operator stopped it, the server answers nothing for him

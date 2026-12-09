@@ -234,6 +234,15 @@ test('wsjtx one call: after our RR73 their 73 needs nothing; a repeated report g
   assert.deepEqual(b.sent, ['halt(auto-only)', 'REPLY']);
 });
 
+test('wsjtx one call: after our R-report Enable Tx stays on, so WSJT-X sends 73 to their RR73; a second unanswered R-report stops', (t) => {
+  clean(t);
+  const { sent, st } = rig({ dxCall: 'K1ABC', txEnabled: true, txMessage: `K1ABC ${me} R-06` });
+  at('00:00.100'); st({ transmitting: true }); at('00:12.740'); st({ transmitting: false });
+  assert.deepEqual(sent, [], 'nothing turned off: a Reply to RR73 would not turn Enable Tx back on');
+  at('00:30.100'); st({ transmitting: true }); at('00:42.740'); st({ transmitting: false });
+  assert.deepEqual(sent, ['halt(auto-only)'], 'the repeat with no answer is the last');
+});
+
 test('wsjtx one call: a non-standard call in brackets is guarded too', (t) => {
   clean(t);
   const { sent, st } = rig({ dxCall: 'PJ4/K1ABC', txEnabled: true, txMessage: `<PJ4/K1ABC> ${me} -12` });
