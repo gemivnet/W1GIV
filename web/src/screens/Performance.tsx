@@ -155,8 +155,9 @@ function ContextTable({ c, band }: { c: Compare; band: Compare['bands'][number] 
 function CompareCard({ variants }: { variants: Variant[] }) {
   const cur = variants.find((v) => v.current), prev = cur ? variants.find((v) => v.until === cur.effective) : undefined;
   const opts = periodOptions(variants);
-  const [a, setA] = useState(prev ? `v:${prev.id}` : opts.find((o) => o.label === 'Yesterday')!.value);
-  const [b, setB] = useState(cur ? `v:${cur.id}` : opts.find((o) => o.label === 'Today')!.value);
+  // two variants: the one before against the one in use; otherwise yesterday against today (never overlapping)
+  const [a, setA] = useState(prev && cur ? `v:${prev.id}` : opts.find((o) => o.label === 'Yesterday')!.value);
+  const [b, setB] = useState(prev && cur ? `v:${cur.id}` : opts.find((o) => o.label === 'Today')!.value);
   const res = useLoad(() => perfApi.compare(a, b), [a, b]);
   return (
     <section className="card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -170,18 +171,26 @@ function CompareCard({ variants }: { variants: Variant[] }) {
       </div>
       {res.error ? <Failed error={res.error} retry={res.reload} /> : !res.data ? <Loading /> : res.data.bands.length === 0 ? (
         <div style={{ fontSize: 13, color: 'var(--muted)' }}>No activity recorded in these periods.</div>
-      ) : res.data.bands.map((bd) => (
+      ) : res.data.bands.map((bd) => {
+        const any = [bd.a.bench, bd.b.bench].some((x) => x.tx.pairs || x.rx.pairs || x.wspr.pairs);
+        return (
         <div key={bd.band} style={{ borderTop: '1px solid var(--line2)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ fontWeight: 700, fontSize: 15 }}>{bd.band.toLowerCase()}</div>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+            <span style={{ fontWeight: 700, fontSize: 15 }}>{bd.band.toLowerCase()}</span>
+            {!any && <span style={{ fontSize: 13, color: 'var(--muted)' }}>No neighbour comparisons in these periods yet.</span>}
+          </div>
+          {any && <>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             <BenchTile title="Transmit (PSK Reporter)" how="Same receiver, within 5 minutes" a={bd.a.bench.tx} b={bd.b.bench.tx} change={bd.change.tx} reachChange={bd.change.txReach} reachWord="Receivers reached" />
             <BenchTile title="Receive (WSJT-X)" how="Same sender, same period, a neighbour's receiver" a={bd.a.bench.rx} b={bd.b.bench.rx} change={bd.change.rx} reachChange={bd.change.rxReach} reachWord="Stations decoded" />
             <BenchTile title="WSPR (exact)" how="Same receiver, same 2-minute slot, both powers known" a={bd.a.bench.wspr} b={bd.b.bench.wspr} change={bd.change.wspr} />
           </div>
           <SectorChart a={bd.a.bench.tx} b={bd.b.bench.tx} />
+          </>}
           <ContextTable c={res.data!} band={bd} />
         </div>
-      ))}
+        );
+      })}
     </section>
   );
 }
@@ -205,7 +214,7 @@ function TrendCard({ variants }: { variants: Variant[] }) {
     <section className="card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <h2>Against the neighbours, day by day</h2><div style={{ flex: 1 }} />
-        <select className="inp" value={band} onChange={(e) => setBand(e.target.value)} aria-label="Band">{['160M', '80M', '60M', '40M', '30M', '20M', '17M', '15M', '12M', '10M', '6M'].map((b) => <option key={b} value={b}>{b.toLowerCase()}</option>)}</select>
+        <select className="inp" value={band} onChange={(e) => setBand(e.target.value)} aria-label="Band" style={{ width: 'auto' }}>{['160M', '80M', '60M', '40M', '30M', '20M', '17M', '15M', '12M', '10M', '6M'].map((b) => <option key={b} value={b}>{b.toLowerCase()}</option>)}</select>
       </div>
       {res.error ? <Failed error={res.error} retry={res.reload} /> : !res.data ? <Loading /> : pts.length === 0 ? (
         <div style={{ fontSize: 13, color: 'var(--muted)' }}>No neighbour comparisons on {band.toLowerCase()} yet. They build up as you operate: PSK Reporter is asked about your neighbours every 20 minutes while you are on the air.</div>
@@ -313,10 +322,11 @@ function CollectingCard() {
     <section className="card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
       <h2>Always collecting</h2>
       {res.error ? <Failed error={res.error} retry={res.reload} /> : !res.data ? <Loading /> : (
-        <table style={{ fontSize: 12, borderCollapse: 'collapse' }}>
+        <table style={{ fontSize: 12, borderCollapse: 'collapse', width: '100%', tableLayout: 'fixed' }}>
+          <colgroup><col /><col style={{ width: 56 }} /><col style={{ width: 92 }} /></colgroup>
           <thead><tr><th className="lbl" style={{ textAlign: 'left' }}>SOURCE</th><th className="lbl" style={{ textAlign: 'right' }}>ROWS</th><th className="lbl" style={{ textAlign: 'right' }}>LATEST</th></tr></thead>
           <tbody>{res.data.sources.map((s) => (
-            <tr key={s.source} style={{ borderTop: '1px solid var(--line2)' }}><td style={{ padding: '4px 0' }}>{s.source}</td><td className="m" style={{ textAlign: 'right' }}>{s.rows.toLocaleString('en-US')}</td><td className="m" style={{ textAlign: 'right', paddingLeft: 10 }}>{s.last ? fmtDay(s.last) : '–'}</td></tr>
+            <tr key={s.source} style={{ borderTop: '1px solid var(--line2)' }}><td style={{ padding: '4px 0' }}>{s.source}</td><td className="m" style={{ textAlign: 'right' }}>{s.rows.toLocaleString('en-US')}</td><td style={{ textAlign: 'right', paddingLeft: 8, fontSize: 11, color: 'var(--muted)' }}>{s.last ? new Date(s.last).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '–'}</td></tr>
           ))}</tbody>
         </table>
       )}
