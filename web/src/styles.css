@@ -75,3 +75,8 @@ main:focus { outline: none; }
   .page input[type="range"] { height: 40px; }
   .page input[type="checkbox"], .page input[type="radio"] { width: 22px; height: 22px; }
 }
+
+/* a QSO that just went into the log (Digital's logbook card): slides in and glows green, then settles */
+@keyframes qso-new { 0% { transform: translateY(-6px); opacity: 0; background: #C9F2D3; } 15% { transform: none; opacity: 1; background: #C9F2D3; } 100% { background: transparent; } }
+.qso-new { animation: qso-new 4s ease-out; }
+@media (prefers-reduced-motion: reduce) { .qso-new { animation: none; background: #E3F7E8; } }

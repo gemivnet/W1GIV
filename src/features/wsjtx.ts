@@ -19,6 +19,7 @@ import { recordRx, recordTx } from './perf.js';
 import { reportDecode, setReceiverSource } from './pskupload.js';
 import { audioStep, type AudioState } from './txaudio.js';
 import { entityOf, neededFor } from './spots.js';
+import { resolveCall } from './dxcc.js';
 import { lookupCall } from './lookup.js';
 import { awards } from '../extras.js';
 import { Reply as HttpReply, type Ctx, type Feature } from './types.js';
@@ -355,6 +356,31 @@ export function parseMessage(msg: string, me: string): { cq: boolean; call: stri
   if (call) { call = call.replace(/[<>]/g, ''); if (!/\d/.test(call) || !/[A-Z]/.test(call) || call.length < 3) call = null; }
   return { cq, call, grid, toMe };
 }
+const CONTINENTS = new Set(['AF', 'AN', 'AS', 'EU', 'NA', 'OC', 'SA']);
+/** Activators calling hunters (anyone may answer, and it is a park, summit or island QSO), or plain courtesy words. */
+const OPEN_CQ = new Set(['POTA', 'SOTA', 'WWFF', 'IOTA', 'QRP', 'BOTA', 'LOTA']);
+/** Contests: they expect a contest exchange WSJT-X's normal mode does not send. */
+const CONTEST_CQ = new Set(['TEST', 'WW', 'RU', 'FD', 'SS', 'NAQP', 'WPX', 'ARRL', 'VHF', 'UHF', 'BU', 'FTRU', 'MGM', 'EME', 'DIG']);
+/**
+ * Whether a directed CQ ("CQ DX K1ABC FN42", "CQ AS ...", "CQ JA ...") is meant for us; null when it is, or a short
+ * reason when it is not. A continent means stations on that continent; DX means stations outside the caller's DXCC
+ * entity; contest words need a contest exchange; any other word is read as a prefix or country we must match.
+ */
+export function cqNotForMe(message: string, me: string, who: (call: string) => { dxcc: number; cont: string } | null): string | null {
+  const w = message.trim().toUpperCase().split(/\s+/);
+  if (w[0] !== 'CQ' || w.length < 3 || !/^[A-Z]{1,4}$/.test(w[1]!)) return null;
+  const tok = w[1]!;
+  const caller = w[2]!.replace(/[<>]/g, '');
+  if (OPEN_CQ.has(tok)) return null;
+  if (CONTEST_CQ.has(tok)) return `CQ ${tok}: a contest`;
+  const mine = me ? who(me) : null;
+  if (CONTINENTS.has(tok)) return !mine || mine.cont === tok ? null : `CQ ${tok}: only ${tok} stations`;
+  if (tok === 'DX') { const them = who(caller); return !mine || !them || them.dxcc !== mine.dxcc ? null : 'CQ DX: same country as you'; }
+  if (me.toUpperCase().startsWith(tok)) return null;
+  if ((tok === 'US' || tok === 'USA') && mine?.dxcc === 291) return null;
+  return `CQ ${tok}: calling ${tok} only`;
+}
+
 /** A message that opens a QSO with us: "W1XYZ K1ABC", "W1XYZ K1ABC FN42" or "W1XYZ K1ABC -12", not an R-report, RR73, RRR or 73. */
 export function opensQso(msg: string): boolean {
   const w = msg.trim().toUpperCase().split(/\s+/);
@@ -586,7 +612,8 @@ export class Hub {
       if (p.toMe) inst.addressed.set(`${p.call}|${band}`, { call: p.call, band, at: nowMs, utc, snr: d.snr, message: d.message.trim() });
       if (inst.seen.size > 3000) this.prune(inst, nowMs);
     }
-    inst.decodes.push({ ...d, seq: ++this.seq, utc, at: now, band, ...p, needed, dx, ...(ent?.dxcc ? { dxcc: ent.dxcc } : {}) });
+    const notForMe = p.cq ? cqNotForMe(d.message, me, (c) => { const r = resolveCall(this.log, c); return r ? { dxcc: r.dxcc, cont: r.cont } : null; }) : null;
+    inst.decodes.push({ ...d, seq: ++this.seq, utc, at: now, band, ...p, needed, dx, ...(ent?.dxcc ? { dxcc: ent.dxcc } : {}), ...(notForMe ? { notForMe } : {}) });
     if (inst.decodes.length > MAX_DECODES) inst.decodes.splice(0, inst.decodes.length - MAX_DECODES);
     if (!fresh || d.lowConfidence || !p.toMe || !p.call || !inst.status) return;
     const st = inst.status;

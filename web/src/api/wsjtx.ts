@@ -16,6 +16,8 @@ export type Needed = 'entity' | 'grid' | 'call' | 'band' | 'mode' | null;
 export interface WDecode {
   /** False for band activity WSJT-X sent again (after a restart): listed, but old. */
   isNew?: boolean;
+  /** A directed CQ not meant for us ("CQ AS ..." from here), with why. */
+  notForMe?: string;
   seq: number; utc: string; at: string; snr: number; dt: number; df: number; mode: string; message: string; lowConfidence: boolean;
   cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: Needed; dx?: boolean; dxcc?: number;
   wspr?: { freqHz: number; drift: number; dbm: number };

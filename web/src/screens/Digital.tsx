@@ -10,6 +10,7 @@ import { rst } from '../format';
 import { rigsApi, useRigState } from '../api/rigs';
 import { ModeCard, WsjtxSettings, WsjtxStatus } from '../components/WsjtxPanel';
 import { HeardCard } from '../components/HeardCard';
+import { usePoll } from '../api/spots';
 import { gridPath } from '../geo';
 import { useChange, useToasts } from '../components/Toasts';
 import { answerDeadline, bandOf, dial, periodStart, DIAL, NEEDED_LABEL, opensQso, WSJTX_MODES, wsjtxApi, type WDecode, type WInstance, type WPending, type WsjtxReply } from '../api/wsjtx';
@@ -65,16 +66,16 @@ function Message({ d, muted }: { d: WDecode; muted?: boolean }) {
 }
 
 /** A row that opens a QSO: a div, so the call inside can be its own link. */
-function QsoRow({ id, children, style }: { id: number; children: React.ReactNode; style: React.CSSProperties }) {
+function QsoRow({ id, children, style, className }: { id: number; children: React.ReactNode; style: React.CSSProperties; className?: string }) {
   const { go } = useRouter();
   return (
-    <div role="link" tabIndex={0} className="click" onClick={() => go(`/qso/${id}`)} onKeyDown={(e) => { if (e.key === 'Enter') go(`/qso/${id}`); }}
+    <div role="link" tabIndex={0} className={className ? `click ${className}` : 'click'} onClick={() => go(`/qso/${id}`)} onKeyDown={(e) => { if (e.key === 'Enter') go(`/qso/${id}`); }}
       style={{ cursor: 'pointer', color: 'var(--ink)', ...style }}>{children}</div>
   );
 }
 
 /** A click answers a CQ or a station opening a QSO with you; never a late R-report, RR73 or 73 (that would key the radio for nothing). */
-const canAnswer = (d: WDecode) => !!d.call && (d.cq || (d.toMe && opensQso(d.message)));
+const canAnswer = (d: WDecode) => !!d.call && !d.notForMe && (d.cq || (d.toMe && opensQso(d.message)));
 
 /**
  * Run the station from the page: WSJT-X's mode (a Configure message), the band (the active rig tunes to that mode's
@@ -158,7 +159,20 @@ export default function Digital() {
   const [advanced, setAdvanced] = useState(() => localStorage.getItem('digital.advanced') === '1');
   const toggleAdvanced = (v: boolean) => { setAdvanced(v); localStorage.setItem('digital.advanced', v ? '1' : '0'); };
   const rig = useRigState('active');
-  const ft8 = useLoad(() => api.qsos({ mode: 'FT8', limit: 4 }));
+  // the last few QSOs of any mode, at the foot of the page; a new one slides in and glows for a few seconds
+  const ft8 = usePoll(() => api.qsos({ limit: 8 }), [], 15_000);
+  const seenIds = useRef<Set<number> | null>(null);
+  const [fresh, setFresh] = useState<Set<number>>(new Set());
+  useEffect(() => {
+    if (!ft8.data) return;
+    const ids = ft8.data.rows.map((q) => q.id);
+    const prev = seenIds.current;
+    if (prev) {
+      const n = ids.filter((i) => !prev.has(i));
+      if (n.length) { setFresh(new Set(n)); const t = setTimeout(() => setFresh(new Set()), 4000); seenIds.current = new Set(ids); return () => clearTimeout(t); }
+    }
+    seenIds.current = new Set(ids);
+  }, [ft8.data]);
   const [pending, setPending] = useState<WPending[]>([]);
   const loadPending = () => wsjtxApi.pending().then(setPending, () => {});
   useEffect(() => { void loadPending(); const t = setInterval(loadPending, 15_000); return () => clearInterval(t); }, []);
@@ -192,6 +206,9 @@ export default function Digital() {
   const [awards, setAwards] = useState<WsjtxReply['awards']>();
   useEffect(() => { if (data?.awards) setAwards(data.awards); }, [data]);
   const inst: WInstance | undefined = data?.instances.find((i) => i.id === pick) ?? data?.instances[0];
+  // WSJT-X just logged one: show it now, not at the next 15 s poll
+  const loggedN = inst?.logged.length ?? 0;
+  useEffect(() => { if (loggedN) ft8.reload(); }, [loggedN]); // eslint-disable-line react-hooks/exhaustive-deps
   const st = inst?.status ?? null;
   const act = (p: Promise<void>, ok: string | (() => string)) => p.then(() => setNote(typeof ok === 'function' ? ok() : ok), (e: Error & { status?: number }) => setNote(
     e.status === 403 || /\b403\b|forbidden/i.test(e.message)
@@ -203,6 +220,8 @@ export default function Digital() {
   /** Seconds left to answer a decode in the next period; 0 once it is too late. */
   const left = (d: WDecode) => Math.max(0, Math.ceil((answerDeadline(d.utc, pS, tick) - tick) / 1000));
   const answerable = (d: WDecode) => canAnswer(d) && left(d) > 0;
+  // in a QSO with someone (Enable Tx on, a message to them, not a CQ): the countdown for anyone else is noise
+  const busyWith = st && (st.txEnabled || st.transmitting) && st.dxCall && !st.txMessage.trim().toUpperCase().startsWith('CQ') ? st.dxCall.replace(/[<>]/g, '').toUpperCase() : null;
   const answer = (d: WDecode) => { if (inst && answerable(d)) void act(wsjtxApi.reply(inst.id, d.seq), `Answering ${d.call} in WSJT-X.`); };
 
   // The last four periods, newest first
@@ -219,7 +238,7 @@ export default function Digital() {
   for (const d of inst?.decodes ?? []) if (d.call && d.grid) gridOf.set(d.call, d.grid);
   const periodsNewest = [...periods].reverse();
   // newest period first, each period in WSJT-X's own order (by audio frequency)
-  const rows = periodsNewest.flatMap((u) => recent.filter((d) => d.utc === u && (!cqOnly || d.toMe || (d.cq && !workedHere(d)))).sort((a, b) => a.df - b.df));
+  const rows = periodsNewest.flatMap((u) => recent.filter((d) => d.utc === u && (!cqOnly || d.toMe || (d.cq && !workedHere(d) && !d.notForMe))).sort((a, b) => a.df - b.df));
 
   return (
     <>
@@ -268,7 +287,7 @@ export default function Digital() {
               <div style={{ overflowX: 'auto' }}>
                 {rows.length === 0 ? <div className="empty">{'No decodes yet. They show here at the end of each period (every 15 s for FT8). Clearing band activity in WSJT-X empties this list too.'}</div> : (
                   <table>
-                    <thead><tr><th>UTC</th><th>dB</th>{advanced && <><th>DT</th><th>Hz</th></>}<th style={{ width: '45%' }}>Message</th><th style={{ width: '17%' }}>Name</th><th style={{ width: '38%' }}>Location</th><th style={{ minWidth: 92, textAlign: 'right' }}>Distance</th><th /></tr></thead>
+                    <thead><tr><th>UTC</th><th>dB</th>{advanced && <><th>DT</th><th>Hz</th></>}<th style={{ width: '45%' }}>Message</th><th style={{ width: '17%' }}>Name</th><th style={{ width: '38%' }}>Location</th><th style={{ minWidth: 92, textAlign: 'right' }}>Distance</th><th /><th style={{ width: 92, minWidth: 92 }} /></tr></thead>
                     <tbody>
                       {periodsNewest.map((u, p) => {
                         const mine = sent.filter((x) => x.utc === u);
@@ -276,7 +295,7 @@ export default function Digital() {
                         if (!mine.length && !ds.length) return null;
                         return [
                           <tr key={`p${u}`} aria-hidden="true">
-                            <td colSpan={advanced ? 9 : 7} className="m" style={{ background: p === 0 ? '#EAF2FF' : '#F1F2F4', color: p === 0 ? '#0058B0' : 'var(--muted)', fontSize: 11, fontWeight: 600, padding: '3px 10px', borderTop: p ? '2px solid var(--line)' : undefined }}>
+                            <td colSpan={advanced ? 10 : 8} className="m" style={{ background: p === 0 ? '#EAF2FF' : '#F1F2F4', color: p === 0 ? '#0058B0' : 'var(--muted)', fontSize: 11, fontWeight: 600, padding: '3px 10px', borderTop: p ? '2px solid var(--line)' : undefined }}>
                               {fmtUtc(u)}{p === 0 ? ' · latest' : ''} · {mine.length ? 'you transmitted' : `${ds.length} decodes`}
                             </td>
                           </tr>,
@@ -285,7 +304,7 @@ export default function Digital() {
                               <td className="m" style={{ color: '#B0001A' }}>{u}</td>
                               <td className="m" style={{ color: '#B0001A', fontWeight: 600 }}>TX</td>
                               {advanced && <><td /><td className="m">{x.df}</td></>}
-                              <td className="m" colSpan={5} style={{ color: '#B0001A', fontWeight: 600 }}>You: {x.message}</td>
+                              <td className="m" colSpan={6} style={{ color: '#B0001A', fontWeight: 600 }}>You: {x.message}</td>
                             </tr>
                           )),
                           ...ds.map((d) => {
@@ -313,8 +332,11 @@ export default function Digital() {
                             <td style={{ whiteSpace: 'nowrap' }}><span style={{ display: 'inline-flex', gap: 4 }}>
                               {tag && !(workedHere(d) && !d.toMe) && !(tag[0] === NEEDED_LABEL.entity && awardChips(d, inst.who?.[d.call ?? ''], awards).some(([t]) => t === 'New DXCC')) ? <span className={tag[1]}>{tag[0]}</span> : workedHere(d) && !d.toMe ? <span className="chip" style={{ color: '#A3A8B0' }} title={`You have worked ${d.call} on this band`}>Worked</span> : null}
                               {awardChips(d, inst.who?.[d.call ?? ''], awards).map(([t, c, title]) => <span key={t} className={c} title={title}>{t}</span>)}
-                              {answerable(d) && <span className="chip m" style={{ color: '#B0001A' }} title="Time left to answer in the next period">answer · {left(d)} s</span>}
+                              {d.notForMe && <span className="chip" style={{ color: '#8E939B' }} title={d.notForMe}>not for you</span>}
                             </span></td>
+                            <td style={{ width: 92, minWidth: 92, textAlign: 'right', whiteSpace: 'nowrap' }}>
+                              {answerable(d) && (!busyWith || busyWith === d.call) && <span className="chip m" style={{ color: '#B0001A' }} title="Time left to answer in the next period">answer · {left(d)} s</span>}
+                            </td>
                           </tr>
                             );
                           }),
@@ -413,23 +435,23 @@ export default function Digital() {
         </>
       )}
 
-      {!inst && <RecentFt8 />}
+      <RecentFt8 />
     </>
   );
 
   function RecentFt8() {
     return (
-      <section className="card" aria-label="Recent FT8" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8, maxWidth: inst ? undefined : 720 }}>
-        <div style={{ display: 'flex', alignItems: 'center' }}><h2>Recent FT8 in the log</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>{ft8.data ? `${ft8.data.total.toLocaleString('en-US')} FT8 QSO${ft8.data.total === 1 ? '' : 's'} in all` : ''}</span></div>
+      <section className="card" aria-label="Logbook" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8, maxWidth: inst ? undefined : 720 }}>
+        <div style={{ display: 'flex', alignItems: 'center' }}><h2>Logbook</h2><div style={{ flex: 1 }} /><a href="/logbook" style={{ fontSize: 12 }}>{ft8.data ? `All ${ft8.data.total.toLocaleString('en-US')} QSOs` : 'Logbook'}</a></div>
         {ft8.error ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>Could not load: {ft8.error}</div>
           : !ft8.data ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>Loading…</div>
-          : ft8.data.rows.length === 0 ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>No FT8 contacts in the log yet.</div>
+          : ft8.data.rows.length === 0 ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>No contacts in the log yet.</div>
           : ft8.data.rows.map((q) => {
             const parts = [rst(q), q.fields.TX_PWR ? `${Math.round(Number(q.fields.TX_PWR))} W` : '', q.fields.MY_ANTENNA ?? ''].filter(Boolean);
             return (
-              <QsoRow key={q.id} id={q.id} style={{ fontSize: 13, display: 'flex', justifyContent: 'space-between', gap: 10 }}>
-                <CallLink call={q.call} />
-                <span style={{ color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{[`${q.time.slice(0, 10)} ${q.time.slice(11, 16)} UTC`, q.band.toLowerCase(), ...parts].join(' · ')}</span>
+              <QsoRow key={q.id} id={q.id} className={fresh.has(q.id) ? 'qso-new' : undefined} style={{ fontSize: 13, display: 'flex', justifyContent: 'space-between', gap: 10, padding: '2px 6px', borderRadius: 6 }}>
+                <span><CallLink call={q.call} />{fresh.has(q.id) && <span className="chip ok" style={{ marginLeft: 6 }}>logged</span>}</span>
+                <span style={{ color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{[`${q.time.slice(11, 16)} UTC`, q.band.toLowerCase(), q.mode, ...parts].join(' · ')}</span>
               </QsoRow>
             );
           })}

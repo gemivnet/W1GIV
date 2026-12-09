@@ -522,3 +522,18 @@ test('wsjtx: the desktop helper gets a lower level only on a fresh reading with 
   assert.match(hub.json().audio.reason!, /ALC 77%: drive down/);
   assert.equal(hub.json().audio.helper, true);
 });
+
+test('wsjtx: directed CQs not meant for us are marked; POTA, our continent and DX from abroad are fine', async () => {
+  const { cqNotForMe } = await import('../src/features/wsjtx.ts');
+  const who = (c: string) => (c.startsWith('JA') ? { dxcc: 339, cont: 'AS' } : c.startsWith('G') ? { dxcc: 223, cont: 'EU' } : { dxcc: 291, cont: 'NA' });
+  assert.equal(cqNotForMe('CQ AS JA1XYZ PM95', 'N0ZZZ', who), 'CQ AS: only AS stations');
+  assert.equal(cqNotForMe('CQ NA K1ABC FN42', 'N0ZZZ', who), null);
+  assert.equal(cqNotForMe('CQ DX K1ABC FN42', 'N0ZZZ', who), 'CQ DX: same country as you');
+  assert.equal(cqNotForMe('CQ DX G4ABC IO91', 'N0ZZZ', who), null, 'we are DX to them');
+  assert.equal(cqNotForMe('CQ POTA K1ABC FN42', 'N0ZZZ', who), null, 'an activator calling hunters');
+  assert.equal(cqNotForMe('CQ TEST K1ABC FN42', 'N0ZZZ', who), 'CQ TEST: a contest');
+  assert.equal(cqNotForMe('CQ JA K1ABC FN42', 'N0ZZZ', who), 'CQ JA: calling JA only');
+  assert.equal(cqNotForMe('CQ N0 K1ABC FN42', 'N0ZZZ', who), null, 'our own prefix');
+  assert.equal(cqNotForMe('CQ K1ABC FN42', 'N0ZZZ', who), null, 'a plain CQ');
+  assert.equal(cqNotForMe('CQ 290 K1ABC FN42', 'N0ZZZ', who), null, 'a frequency, not a direction');
+});
