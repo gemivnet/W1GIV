@@ -1,5 +1,7 @@
 // Left navigation from the canvas's Sidebar component, with live log counts and sync state.
+import { useEffect, useState } from 'react';
 import { useNotifyPermission } from '../api/reminders';
+import { rigsApi } from '../api/rigs';
 import { Link, useRouter } from '../router';
 import { Icon, type IconName } from './Icon';
 import { UtcClock } from './UtcClock';
@@ -11,9 +13,35 @@ export interface NavItem { key: IconName; label: string; to: string }
 export const NAV: { label: string; items: NavItem[] }[] = [
   { label: 'OPERATE', items: [{ key: 'operate', label: 'Operate', to: '/' }, { key: 'digital', label: 'Digital', to: '/digital' }, { key: 'tune', label: 'Tune & SWR', to: '/tune' }, { key: 'contest', label: 'Contest', to: '/contest' }] },
   { label: 'LOG', items: [{ key: 'logbook', label: 'Logbook', to: '/logbook' }, { key: 'qsl', label: 'QSL Cards', to: '/qsl' }, { key: 'awards', label: 'Awards', to: '/awards' }] },
-  { label: 'STATION', items: [{ key: 'rigs', label: 'Rigs', to: '/rigs' }, { key: 'memories', label: 'Memories', to: '/memories' }, { key: 'scanner', label: 'Scanner', to: '/scanner' }, { key: 'lab', label: 'Antenna Lab', to: '/antenna-lab' }, { key: 'perf', label: 'Performance', to: '/performance' }, { key: 'stations', label: 'Station Profiles', to: '/stations' }] },
+  { label: 'STATION', items: [{ key: 'rigs', label: 'Rigs', to: '/rigs' }, { key: 'memories', label: 'Memories', to: '/memories' }, { key: 'scanner', label: 'Scanner', to: '/scanner' }, { key: 'lab', label: 'Antennas', to: '/antenna-lab' }, { key: 'perf', label: 'Performance', to: '/performance' }, { key: 'stations', label: 'Station Profiles', to: '/stations' }] },
   { label: 'ACTIVITY', items: [{ key: 'spots', label: 'Spots & Propagation', to: '/spots' }, { key: 'sats', label: 'Satellites', to: '/satellites' }, { key: 'nets', label: 'Nets & Skeds', to: '/nets' }] },
 ];
+
+/**
+ * Pages that only make sense once something exists: Memories needs a library entry, Scanner needs a radio on rigctld
+ * and memory channels to step through. Hidden until then, back by themselves (checked every minute and on each page
+ * change). Unknown (the check failed) counts as usable, so a server hiccup never hides a page.
+ */
+function useHidden(path: string): Set<IconName> {
+  const [hidden, setHidden] = useState<Set<IconName>>(new Set());
+  useEffect(() => {
+    let live = true;
+    const check = () => {
+      Promise.all([rigsApi.list(), rigsApi.memories()]).then(([rigs, mems]) => {
+        if (!live) return;
+        const h = new Set<IconName>();
+        if (mems.length === 0) h.add('memories');
+        // the range scan works without memories; it only needs a radio it can reach
+        if (!rigs.some((r) => r.control === 'rigctld' && r.rigctld.trim())) h.add('scanner');
+        setHidden((prev) => (prev.size === h.size && [...h].every((k) => prev.has(k)) ? prev : h));
+      }, () => { if (live) setHidden(new Set()); });
+    };
+    check();
+    const t = setInterval(check, 60_000);
+    return () => { live = false; clearInterval(t); };
+  }, [path]);
+  return hidden;
+}
 
 /** The nav item for a path, or null for a page that is not in the menu (the 404 page highlights nothing). */
 export function activeKey(path: string): IconName | null {
@@ -26,21 +54,22 @@ export function activeKey(path: string): IconName | null {
 export function Sidebar({ status, open, onNavigate }: { status?: Status; open: boolean; onNavigate: () => void }) {
   const { path } = useRouter();
   const active = activeKey(path);
+  const hidden = useHidden(path);
   const total = status?.stations.reduce((a, s) => a + s.total, 0);
   const certs = status && Array.isArray(status.certificates) ? status.certificates : [];
   const cert = certs.find((c) => c.status === 'active') ?? certs[0];
   const sync = status?.lastSync;
   return (
     <nav aria-label="Main" className={open ? 'side open' : 'side'}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '0 8px' }}>
+      <div className="side-brand" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '0 8px' }}>
         <div style={{ width: 32, height: 32, borderRadius: 9, background: 'var(--ink)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12, letterSpacing: '-0.02em' }}>W1</div>
         <div><div style={{ fontWeight: 700, fontSize: 15, letterSpacing: '-0.01em' }}>W1GIV</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>Station console</div></div>
       </div>
-      <div style={{ padding: '2px 10px 4px', display: 'flex', flexDirection: 'column', gap: 6 }}><UtcClock size={34} /><TxMeter /></div>
+      <div className="side-clock" style={{ padding: '2px 10px 4px', display: 'flex', flexDirection: 'column', gap: 6 }}><UtcClock size={34} /><TxMeter /></div>
       {NAV.map((g) => (
         <div key={g.label} style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
           <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)', padding: '0 10px 4px', letterSpacing: '0.02em' }}>{g.label}</div>
-          {g.items.map((it) => {
+          {g.items.filter((it) => it.key === active || !hidden.has(it.key)).map((it) => {
             const on = it.key === active;
             const badge = it.key === 'logbook' && total !== undefined ? n(total) : '';
             return (
@@ -51,6 +80,14 @@ export function Sidebar({ status, open, onNavigate }: { status?: Status; open: b
               </Link>
             );
           })}
+          {g.items.some((it) => it.key !== active && hidden.has(it.key)) && (
+            <div className="side-more">
+              Not in use yet:{' '}
+              {g.items.filter((it) => it.key !== active && hidden.has(it.key)).map((it, i) => (
+                <span key={it.key}>{i > 0 && ', '}<Link to={it.to} onClick={onNavigate}>{it.label}</Link></span>
+              ))}
+            </div>
+          )}
         </div>
       ))}
       <div style={{ flex: 1 }} />

@@ -37,7 +37,11 @@ import Spots from './screens/Spots';
 import Satellites from './screens/Satellites';
 import { UtcClock } from './components/UtcClock';
 import { TxMeter } from './components/TxMeter';
+import { SyncBanner } from './components/SyncBanner';
 import Nets from './screens/Nets';
+
+/** Pages that show the LoTW failure banner: where new QSOs are made and where their upload state is read. */
+const SYNC_BANNER = new Set(['/', '/logbook']);
 
 const ROUTES: Record<string, ComponentType> = {
   '/': Operate, '/digital': Digital, '/tune': Tune, '/contest': Contest, '/logbook': Logbook, '/qsl': Qsl, '/awards': Awards,
@@ -61,8 +65,10 @@ function Shell() {
   const [open, setOpen] = useState(false);
   useReminderScheduler(go);
   const current = NAV.flatMap((g) => g.items).find((i) => i.key === activeKey(path));
+  const route = path.split('?')[0]!.replace(/\/+$/, '') || '/';
   return (
     <div className="app">
+      <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); setOpen(false); document.getElementById('main')?.focus(); }}>Skip to content</a>
       <div className="topbar">
         <button className="btn" aria-label={open ? 'Close menu' : 'Open menu'} aria-expanded={open} onClick={() => setOpen(!open)} style={{ padding: '0 8px' }}><Icon name="menu" /></button>
         <span style={{ fontWeight: 700 }}>W1GIV</span>
@@ -70,7 +76,7 @@ function Shell() {
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}><TxMeter compact /><UtcClock size={18} label={false} /></div>
       </div>
       <Sidebar status={status} open={open} onNavigate={() => setOpen(false)} />
-      <main className="page"><Page /></main>
+      <main className="page" id="main" tabIndex={-1}>{SYNC_BANNER.has(route) && <SyncBanner />}<Page /></main>
     </div>
   );
 }

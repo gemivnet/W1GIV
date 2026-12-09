@@ -61,7 +61,6 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
   lab: { file: 'AntennaLab.tsx', route: '/antenna-lab', panels: [
     { panel: 'Antennas (add / edit / delete)', real: '/api/rigs/antennas' },
     { panel: 'NanoVNA sweeps', real: '/api/rigs/sweeps (imported .s1p files)' },
-    { panel: 'WSPR A/B tests', real: '/api/rigs/abtests (the station\'s own spots from wspr.live)' },
   ] },
   perf: { file: 'Performance.tsx', route: '/performance', panels: [
     { panel: 'Compare, trend (against the neighbours)', real: '/api/perf/compare, /api/perf/daily (PSK Reporter, wspr.live, WSJT-X decodes, transmissions)' },
@@ -84,7 +83,7 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
     { panel: 'Arm Doppler tracking', real: '/api/sats/track (retunes the rig over rigctld, AOS to LOS)' },
   ] },
   nets: { file: 'Nets.tsx', route: '/nets', panels: [
-    { panel: 'Week and month calendar, detail card, check-in', real: '/api/nets/calendar, POST /api/nets/checkins (net directory sheet, your nets, hamfests, /api/contests, good satellite passes)' },
+    { panel: 'Week and month calendar, detail card, check-in', real: '/api/nets/calendar, POST /api/nets/checkins (net directory sheet, your nets, hamfests, /api/contests, satellite passes you set a reminder for)' },
     { panel: 'New net, New sked, Skeds, Your nets', real: '/api/nets/mine (POST, PUT, DELETE)' },
     { panel: 'Browse directory', real: '/api/nets/directory, POST/DELETE /api/nets/directory/:key/follow' },
     { panel: 'Upcoming hamfests', real: '/api/hamfests?upcoming=1 (hamfest sheet)' },
