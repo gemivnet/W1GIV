@@ -1,0 +1,25 @@
+// PSK Reporter reception reports of our call, through the server (src/features/psk.ts).
+export interface PskReceiver {
+  call: string; grid: string; lat: number | null; lon: number | null; km: number | null; bearing: number | null;
+  band: string; mode: string; freq: number; snr: number | null; best: number | null; reports: number; at: string; country: string;
+}
+export interface PskBand { band: string; receivers: number; best: number | null; median: number | null; farthestKm: number | null; farthest: string | null }
+export interface PskView {
+  enabled: boolean; call: string; from: { grid: string; lat: number | null; lon: number | null } | null; minutes: number;
+  okAt: string | null; error: string | null; nextAt: string | null;
+  receivers: PskReceiver[]; bands: PskBand[]; trend: { at: string; receivers: number; median: number | null }[];
+  summary: { receivers: number; reports: number; median: number | null; best: number | null; farthestKm: number | null };
+}
+export async function getPsk(o: { minutes?: number; band?: string; mode?: string } = {}): Promise<PskView> {
+  const q = new URLSearchParams();
+  if (o.minutes) q.set('minutes', String(o.minutes));
+  if (o.band) q.set('band', o.band);
+  if (o.mode) q.set('mode', o.mode);
+  const res = await fetch(`/api/psk?${q}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json() as Promise<PskView>;
+}
+/** SNR as one blue scale, weak (light) to strong (dark): the map's dots and the legend. */
+export const SNR_STEPS: [number, string, string][] = [[-99, '#B9D3F5', 'below -20'], [-20, '#7EAEEC', '-20 to -15'], [-15, '#3D86E0', '-15 to -10'], [-10, '#1764C4', '-10 to 0'], [0, '#0B3F85', 'above 0']];
+export const snrColor = (snr: number | null) => (snr === null ? '#C7CBD1' : [...SNR_STEPS].reverse().find(([lo]) => snr > lo || lo === -99)![1]);
+export const fmtSnr = (s: number | null) => (s === null ? '–' : `${s > 0 ? '+' : ''}${s} dB`);

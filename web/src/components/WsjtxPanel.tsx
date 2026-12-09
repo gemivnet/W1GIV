@@ -15,7 +15,12 @@ export const QUICK_TEXTS = ['TNX 73 GL', 'TU 73 GL', 'TNX QSO 73', '73 GL OM', '
 export function WsjtxStatus({ inst }: { inst: WInstance }) {
   const st = inst.status;
   if (!st) return null;
+  // Clock check: if this computer's clock drifts, every decode's DT shifts the same way. FT8 copes with about ±1 s.
+  const last = inst.decodes.at(-1)?.utc;
+  const dts = inst.decodes.filter((d) => d.utc === last && d.mode !== 'WSPR').map((d) => d.dt).sort((a, b) => a - b);
+  const dt = dts.length >= 3 ? dts[dts.length >> 1]! : null;
   const kv: [string, string][] = [
+    ['Clock (DT)', dt === null ? 'not enough decodes' : `${dt >= 0 ? '+' : ''}${dt.toFixed(1)} s median, ${Math.abs(dt) < 0.5 ? 'good' : Math.abs(dt) < 1 ? 'drifting, check the clock' : 'off: sync the clock'}`],
     ['Dial', `${dial(st.dialHz)} MHz`],
     ['Mode', `${st.mode}${st.subMode ? ` ${st.subMode}` : ''}${st.txMode && st.txMode !== st.mode ? ` · TX ${st.txMode}` : ''}`],
     ['T/R period', st.trPeriod ? `${st.trPeriod} s` : 'mode default'],

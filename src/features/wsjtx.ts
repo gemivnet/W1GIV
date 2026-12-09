@@ -222,7 +222,16 @@ export interface DecodeOut extends WDecode { seq: number; utc: string; at: strin
 export interface Instance {
   id: string; address: string; port: number; version: string; lastSeen: string; status: WStatus | null;
   decodes: DecodeOut[]; logged: { at: string; call: string; band: string; mode: string; id: number | null; error?: string; pending?: number }[];
+  /** Transmissions of the current message to the current call (see watchTries). */
+  tries?: { key: string; n: number; stopped: boolean; timer?: NodeJS.Timeout };
+  /** The last thing the server did on its own (stopped calling). */
+  notice?: { at: string; text: string };
 }
+
+/** How many times to call a station that does not answer before stopping auto TX; 0 = never stop (WSJT-X's watchdog only). */
+export const triesLimit = (log: Log) => { const v = Number(log.getState('wsjtx.tries') ?? 1); return Number.isInteger(v) && v >= 0 && v <= 20 ? v : 1; };
+/** Seconds per T/R period by mode, when WSJT-X does not say. */
+const PERIOD_S: Record<string, number> = { FT8: 15, FT4: 7.5, JT65: 60, JT9: 60, Q65: 60, FST4: 60, WSPR: 120, MSK144: 15 };
 
 const GRID = /^[A-R]{2}\d{2}$/;
 /** Caller and grid from a free-form FT8/FT4 message: "CQ DX K1ABC FN42", "W1XYZ K1ABC -12", "K1ABC W1XYZ RR73". */
@@ -316,7 +325,7 @@ export class Hub {
     inst.address = from.address; inst.port = from.port; inst.lastSeen = now;
     switch (m.type) {
       case 'heartbeat': inst.version = m.version; break;
-      case 'status': inst.status = m.status; break;
+      case 'status': this.watchTries(inst, m.status); inst.status = m.status; break;
       case 'clear': inst.decodes = []; break;
       case 'close': this.instances.delete(m.id); break;
       case 'decode': {
@@ -346,6 +355,39 @@ export class Hub {
         if (inst.decodes.length > MAX_DECODES) inst.decodes.splice(0, inst.decodes.length - MAX_DECODES);
         break;
       }
+    }
+  }
+
+  /**
+   * Give up on a station that does not answer. WSJT-X repeats the same message in every one of our periods until the
+   * watchdog; the owner wants to call once (the exchange itself stays automatic). After `tries` transmissions of one
+   * message to one call, the server waits for their period: just before our next slot, if WSJT-X still holds the same
+   * message (no answer, so auto-sequencing did not move on), it sends Halt Tx (auto only). An answer changes the
+   * message, the count starts again and nothing is stopped. CQs are not counted.
+   */
+  private watchTries(inst: Instance, next: WStatus): void {
+    const prev = inst.status;
+    const limit = triesLimit(this.log);
+    const msg = next.txMessage.trim();
+    const calling = !!next.dxCall && msg.startsWith(`${next.dxCall} `);
+    const key = calling ? `${next.dxCall}|${msg}` : '';
+    if (key !== inst.tries?.key) { if (inst.tries?.timer) clearTimeout(inst.tries.timer); inst.tries = { key, n: 0, stopped: false }; }
+    if (!calling || !limit) return;
+    const t = inst.tries!;
+    if (next.transmitting && !prev?.transmitting) t.n++;
+    if (prev?.transmitting && !next.transmitting && t.n >= limit && !t.stopped && !t.timer) {
+      const len = (next.trPeriod && next.trPeriod > 0 ? next.trPeriod : PERIOD_S[next.mode] ?? 15) * 1000;
+      const now = clock().getTime();
+      const ourNext = Math.floor(now / len) * len + 2 * len; // their period comes between
+      const wait = Math.max(0, ourNext - now - 350);
+      t.timer = setTimeout(() => {
+        t.timer = undefined;
+        if (inst.tries !== t || !inst.status?.txEnabled) return; // they answered (new message) or TX is already off
+        t.stopped = true;
+        this.send(inst, encode.haltTx(inst.id, true)).catch(() => {});
+        inst.notice = { at: clock().toISOString(), text: `No answer from ${next.dxCall} after ${t.n} call${t.n === 1 ? '' : 's'}: auto TX stopped before the repeat.` };
+      }, wait);
+      t.timer.unref?.();
     }
   }
 
@@ -394,7 +436,9 @@ export class Hub {
         id: i.id, address: i.address, version: i.version, lastSeen: i.lastSeen, online: now - Date.parse(i.lastSeen) < STALE_MS,
         status: i.status, band: i.status ? bandOf(i.status.dialHz) : null,
         decodes: i.decodes.filter((d) => d.seq > since), lastSeq: i.decodes.at(-1)?.seq ?? since, logged: i.logged,
+        tries: i.tries && i.tries.key ? { call: i.tries.key.split('|')[0], n: i.tries.n, stopped: i.tries.stopped } : null, notice: i.notice ?? null,
       })).sort((a, b) => b.lastSeen.localeCompare(a.lastSeen)),
+      triesLimit: triesLimit(this.log),
     };
   }
 
@@ -489,6 +533,15 @@ export const wsjtx: Feature = {
         if (!d) throw new Bad('that decode is gone (WSJT-X cleared its band activity)');
         await hubFor(c.log, c.cfg).send(inst, encode.reply(inst.id, d, 0));
         return { ok: true };
+      }),
+    },
+    {
+      method: 'POST', path: '/api/wsjtx/tries', handle: wrap(async (c) => {
+        const b = await obj(c);
+        const n = Number(b.tries);
+        if (!Number.isInteger(n) || n < 0 || n > 20) throw new Bad('tries: 0 (keep calling) to 20');
+        c.log.setState('wsjtx.tries', String(n));
+        return { tries: n };
       }),
     },
     { method: 'GET', path: '/api/wsjtx/pending', handle: ({ log }) => ({ pending: pendingList(log) }) },

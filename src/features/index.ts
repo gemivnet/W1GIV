@@ -16,8 +16,9 @@ import { dopplerTrack } from './doppler.js';
 import { radioMemories } from './radio-memories.js';
 import { wsjtx } from './wsjtx.js';
 import { health } from './health.js';
+import { psk } from './psk.js';
 
-export const FEATURES: Feature[] = [lookup, solar, spots, sats, nets, rigs, dxcc, reminders, contest, qsl, profiles, scanner, dopplerTrack, radioMemories, wsjtx, health];
+export const FEATURES: Feature[] = [lookup, solar, spots, sats, nets, rigs, dxcc, reminders, contest, qsl, profiles, scanner, dopplerTrack, radioMemories, wsjtx, health, psk];
 
 /** Create every feature's tables (idempotent). Called wherever a Log is opened for real use. */
 export function applySchemas(log: import('../db.js').Log): void {

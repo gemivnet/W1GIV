@@ -1,0 +1,132 @@
+// PSK Reporter: who decoded our signal. Every 5 minutes (their limit for a query) the server asks
+// retrieve.pskreporter.info for reception reports of the live station's call, keeps them in psk_reports (7 days), and
+// serves them with distance and bearing from the live station's grid: a map, per-band reach and SNR, and an SNR trend
+// that shows whether a power or antenna change helped. W1GIV_PSK=off turns it off.
+import type { Config } from '../config.js';
+import type { Log } from '../db.js';
+import { gridToLatLon, pathTo } from '../geo.js';
+import { bandFromFreq } from '../qso.js';
+import { liveStation } from '../stations.js';
+import type { Feature } from './types.js';
+
+export const PSK_URL = process.env.W1GIV_PSK_URL || 'https://retrieve.pskreporter.info/query';
+const EVERY_MS = 5 * 60_000;
+const KEEP_S = 7 * 86400;
+
+export interface PskReport { rxCall: string; rxGrid: string; freq: number; mode: string; snr: number | null; at: number; dxcc: string }
+
+/** Reception reports out of PSK Reporter's XML (attributes of <receptionReport .../>); the rest is ignored. */
+export function parsePskXml(xml: string): PskReport[] {
+  const out: PskReport[] = [];
+  for (const m of xml.matchAll(/<receptionReport\s([^>]*?)\/?>/g)) {
+    const a: Record<string, string> = {};
+    for (const kv of m[1]!.matchAll(/(\w+)="([^"]*)"/g)) a[kv[1]!] = kv[2]!;
+    const at = Number(a.flowStartSeconds), freq = Number(a.frequency);
+    if (!a.receiverCallsign || !Number.isFinite(at)) continue;
+    const snr = a.sNR !== undefined && a.sNR !== '' ? Number(a.sNR) : null;
+    out.push({ rxCall: a.receiverCallsign.toUpperCase(), rxGrid: a.receiverLocator ?? '', freq: Number.isFinite(freq) ? freq : 0, mode: a.mode ?? '', snr: Number.isFinite(snr) ? snr : null, at, dxcc: a.receiverDXCC ?? '' });
+  }
+  return out;
+}
+
+const state = { okAt: null as string | null, error: null as string | null, nextAt: 0, call: '' };
+export const pskHealth = () => ({ okAt: state.okAt, error: state.error });
+
+/** One query: reports of `call` over the last `seconds`, stored (duplicates ignored). Returns how many were new. */
+export async function pollPsk(log: Log, call: string, seconds = 3600, fetchImpl: typeof fetch = fetch): Promise<number> {
+  const url = `${PSK_URL}?senderCallsign=${encodeURIComponent(call)}&flowStartSeconds=-${seconds}&rronly=1&noactive=1`;
+  const res = await fetchImpl(url, { headers: { 'User-Agent': 'w1giv-station-console' }, signal: AbortSignal.timeout(60_000) });
+  if (!res.ok) throw new Error(`PSK Reporter answered HTTP ${res.status}`);
+  const text = await res.text();
+  if (!/<receptionReports/.test(text)) throw new Error(`PSK Reporter sent something else: ${text.slice(0, 80).replace(/\s+/g, ' ')}`);
+  const ins = log.db.prepare(`INSERT OR IGNORE INTO psk_reports (call, rx_call, rx_grid, freq, band, mode, snr, at, dxcc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  let n = 0;
+  for (const r of parsePskXml(text)) {
+    const band = bandFromFreq(String(r.freq / 1e6)) ?? '';
+    n += Number(ins.run(call, r.rxCall, r.rxGrid, r.freq, band, r.mode, r.snr, r.at, r.dxcc).changes);
+  }
+  log.db.prepare('DELETE FROM psk_reports WHERE at < ?').run(Math.floor(Date.now() / 1000) - KEEP_S);
+  return n;
+}
+
+interface Row { rx_call: string; rx_grid: string; freq: number; band: string; mode: string; snr: number | null; at: number; dxcc: string }
+const median = (xs: number[]) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m]! : Math.round((s[m - 1]! + s[m]!) / 2); };
+
+/** What the pages show: reports of the last `minutes` (optionally one band and mode), with paths, per-band summary and trend. */
+export function pskView(cfg: Config, log: Log, o: { minutes?: number; band?: string; mode?: string } = {}) {
+  const st = liveStation(cfg.stations);
+  const call = st?.callsign ?? cfg.stations[0]?.callsign ?? '';
+  const me = st ? gridToLatLon(st.grid) : null;
+  const minutes = Math.max(5, Math.min(7 * 1440, o.minutes ?? 60));
+  const since = Math.floor(Date.now() / 1000) - minutes * 60;
+  const rows = log.db.prepare(`SELECT rx_call, rx_grid, freq, band, mode, snr, at, dxcc FROM psk_reports WHERE call = ? AND at >= ?
+    ${o.band ? 'AND upper(band) = upper(?)' : ''} ${o.mode ? 'AND upper(mode) = upper(?)' : ''} ORDER BY at DESC`)
+    .all(...[call, since, ...(o.band ? [o.band] : []), ...(o.mode ? [o.mode] : [])]) as unknown as Row[];
+  // one row per receiver: its latest report, its best SNR and how many times it heard us
+  const by = new Map<string, { r: Row; best: number | null; n: number }>();
+  for (const r of rows) {
+    const k = `${r.rx_call}|${r.band}`;
+    const e = by.get(k);
+    if (!e) by.set(k, { r, best: r.snr, n: 1 });
+    else { e.n++; if (r.snr !== null && (e.best === null || r.snr > e.best)) e.best = r.snr; }
+  }
+  const receivers = [...by.values()].map(({ r, best, n }) => {
+    const p = gridToLatLon(r.rx_grid);
+    const path = p && me ? pathTo(me, p) : null;
+    return { call: r.rx_call, grid: r.rx_grid, lat: p?.lat ?? null, lon: p?.lon ?? null, km: path ? Math.round(path.km) : null, bearing: path ? Math.round(path.bearing) : null,
+      band: r.band, mode: r.mode, freq: r.freq, snr: r.snr, best, reports: n, at: new Date(r.at * 1000).toISOString(), country: r.dxcc };
+  }).sort((a, b) => (b.at.localeCompare(a.at)) || ((b.best ?? -99) - (a.best ?? -99)));
+  const bands = [...new Set(receivers.map((r) => r.band))].filter(Boolean).map((band) => {
+    const rs = receivers.filter((r) => r.band === band);
+    const snrs = rows.filter((r) => r.band === band && r.snr !== null).map((r) => r.snr!);
+    return { band, receivers: rs.length, best: snrs.length ? Math.max(...snrs) : null, median: median(snrs), farthestKm: Math.max(0, ...rs.map((r) => r.km ?? 0)) || null,
+      farthest: rs.reduce<null | (typeof rs)[number]>((m, r) => (r.km !== null && (!m || r.km > (m.km ?? 0)) ? r : m), null)?.call ?? null };
+  }).sort((a, b) => b.receivers - a.receivers);
+  // 5-minute buckets, oldest first: receivers and median SNR, to see a change take effect
+  const bucket = 300;
+  const trend: { at: string; receivers: number; median: number | null }[] = [];
+  for (let t = Math.floor(since / bucket) * bucket; t <= Date.now() / 1000; t += bucket) {
+    const in5 = rows.filter((r) => r.at >= t && r.at < t + bucket);
+    trend.push({ at: new Date(t * 1000).toISOString(), receivers: new Set(in5.map((r) => r.rx_call)).size, median: median(in5.filter((r) => r.snr !== null).map((r) => r.snr!)) });
+  }
+  return {
+    enabled: process.env.W1GIV_PSK !== 'off', call, from: st ? { grid: st.grid, lat: me?.lat ?? null, lon: me?.lon ?? null } : null,
+    minutes, okAt: state.okAt, error: state.error, nextAt: state.nextAt ? new Date(state.nextAt).toISOString() : null,
+    receivers, bands, trend: trend.slice(-72),
+    summary: { receivers: receivers.length, reports: rows.length, median: median(rows.filter((r) => r.snr !== null).map((r) => r.snr!)),
+      best: receivers.reduce((m, r) => (r.best !== null && (m === null || r.best > m) ? r.best : m), null as number | null),
+      farthestKm: Math.max(0, ...receivers.map((r) => r.km ?? 0)) || null },
+  };
+}
+
+export const psk: Feature = {
+  name: 'psk',
+  schema: `CREATE TABLE IF NOT EXISTS psk_reports (
+    call TEXT NOT NULL, rx_call TEXT NOT NULL, rx_grid TEXT NOT NULL DEFAULT '', freq INTEGER NOT NULL, band TEXT NOT NULL DEFAULT '',
+    mode TEXT NOT NULL DEFAULT '', snr INTEGER, at INTEGER NOT NULL, dxcc TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (call, rx_call, at, freq));
+    CREATE INDEX IF NOT EXISTS psk_reports_at ON psk_reports(call, at);`,
+  routes: [
+    {
+      method: 'GET', path: '/api/psk', handle: ({ cfg, log, url }) => pskView(cfg, log, {
+        minutes: Number(url.searchParams.get('minutes')) || 60, band: url.searchParams.get('band') || undefined, mode: url.searchParams.get('mode') || undefined,
+      }),
+    },
+  ],
+  start: (cfg, log) => {
+    if (process.env.W1GIV_PSK === 'off') return;
+    let first = true, timer: NodeJS.Timeout | undefined, stopped = false;
+    const tick = async () => {
+      const st = liveStation(cfg.stations);
+      const call = st?.callsign ?? cfg.stations[0]?.callsign ?? '';
+      try {
+        // the first query after a start fills the last 24 hours, then 30 minutes each time (overlap is ignored)
+        await pollPsk(log, call, first ? 86400 : 1800);
+        first = false; state.okAt = new Date().toISOString(); state.error = null;
+      } catch (e) { state.error = (e as Error).message; }
+      if (!stopped) { state.nextAt = Date.now() + EVERY_MS; timer = setTimeout(() => void tick(), EVERY_MS); timer.unref(); }
+    };
+    timer = setTimeout(() => void tick(), 5_000); timer.unref();
+    return () => { stopped = true; clearTimeout(timer); };
+  },
+};

@@ -258,7 +258,15 @@ export default function Digital() {
                     {st.config && <div style={{ color: 'var(--muted)' }}>Configuration {st.config}{st.deCall ? <> · <CallLink call={st.deCall} style={{ fontWeight: 400 }} /> {st.deGrid}</> : ''}</div>}
                   </div>
                 )}
+                {inst.notice && Date.now() - Date.parse(inst.notice.at) < 120_000 && <div role="status" style={{ fontSize: 12, color: '#9A3D00', background: '#FFF4E5', borderRadius: 8, padding: '6px 10px' }}>{inst.notice.text}</div>}
                 <Controls inst={inst} rig={rig} watts={watts} setWatts={setWatts} act={act} />
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span className="lbl" style={{ width: 52 }}>CALLS</span>
+                  <select className="inp" aria-label="Calls before giving up" value={data?.triesLimit ?? 1} onChange={(e) => void act(wsjtxApi.setTries(Number(e.target.value)), Number(e.target.value) ? `A station that does not answer gets ${e.target.value} call${e.target.value === '1' ? '' : 's'}.` : 'WSJT-X keeps calling until its watchdog.')}>
+                    {[1, 2, 3, 4, 6].map((x) => <option key={x} value={x}>{x} then stop</option>)}<option value={0}>keep calling</option>
+                  </select>
+                  <span style={{ fontSize: 11, color: 'var(--muted)' }}>{inst.tries && inst.tries.n ? `${inst.tries.call}: ${inst.tries.n} sent${inst.tries.stopped ? ', stopped' : ''}` : 'the exchange itself stays automatic'}</span>
+                </div>
                 <WsjtxSettings inst={inst} act={act} />
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button className="btn" disabled={!inst.online} onClick={() => void act(wsjtxApi.halt(inst.id, true), 'Auto TX turned off in WSJT-X.')}>Stop auto TX</button>
