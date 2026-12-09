@@ -68,6 +68,24 @@ function Restart-Wsjtx([string]$why) {
   Write-RigLog "restarting WSJT-X: $why"; $script:lastWsjtx = [DateTime]::Now
   Start-ScheduledTask -TaskName $RestartTask -ErrorAction SilentlyContinue
 }
+# "Restart radio" from the site (the radio dropped): rigctld fresh, a CAT power-on (harmless when the radio is on;
+# wakes an Icom that is off but still on USB), then WSJT-X fresh. Runs at once, past the watchdog's limits.
+function Restart-RadioLink {
+  Write-RigLog 'restart asked from the site: rigctld, power on, WSJT-X'
+  Get-Process rigctld-wsjtx -ErrorAction SilentlyContinue | Stop-Process -Force
+  Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" | ? CommandLine -like '*rigctld*' | % { Stop-Process -Id $_.ProcessId -Force }
+  Stop-ScheduledTask -TaskName $RigTask -ErrorAction SilentlyContinue; Start-Sleep 1
+  Start-ScheduledTask -TaskName $RigTask -ErrorAction SilentlyContinue; Start-Sleep 5
+  try {
+    $c = New-Object Net.Sockets.TcpClient('127.0.0.1', $RigPort); $st = $c.GetStream(); $st.ReadTimeout = 10000
+    $w = New-Object IO.StreamWriter($st); $w.AutoFlush = $true; $w.Write("\set_powerstat 1`n")
+    $ans = (New-Object IO.StreamReader($st)).ReadLine(); $c.Close(); Write-RigLog "power on: $ans"
+  } catch { Write-RigLog "power on: no answer" }
+  Start-Sleep 3
+  $script:lastWsjtx = [DateTime]::MinValue; Restart-Wsjtx 'restart asked from the site'
+  $script:rigBad = 0; $script:radioDown = $false; $script:needWsjtx = $false; $script:rigBackoff = 30
+  $script:nextRig = [DateTime]::Now.AddSeconds(40)
+}
 $lastWsjtx = [DateTime]::MinValue; $rigBad = 0; $radioDown = $false; $needWsjtx = $false; $rigBackoff = 30
 
 # Call CQ from the site while Enable Tx is off: press WSJT-X's Enable Tx button through UI Automation (WSJT-X's UDP
@@ -129,6 +147,7 @@ while ($true) {
       if ($null -ne $r.volume) { [void][W1Vol]::Set($Device, [float]$r.volume) }
       if ($r.pollMs) { $wait = [int]$r.pollMs }
       if ($r.enableTx) { Enable-WsjtxTx }
+      if ($r.restartRig -and $RestartTask) { Restart-RadioLink }
     } else { $wait = 30000 }
   } catch { $wait = 10000 }
   Start-Sleep -Milliseconds $wait

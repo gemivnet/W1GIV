@@ -38,10 +38,13 @@ import Satellites from './screens/Satellites';
 import { UtcClock } from './components/UtcClock';
 import { TxMeter } from './components/TxMeter';
 import { SyncBanner } from './components/SyncBanner';
+import { RadioGate } from './components/RadioGate';
 import Nets from './screens/Nets';
 
 /** Pages that show the LoTW failure banner: where new QSOs are made and where their upload state is read. */
 const SYNC_BANNER = new Set(['/', '/logbook']);
+/** Pages that drive the radio: grey and inert, with a Restart radio card, while it is not answering. */
+const RADIO_PAGES = new Set(['/', '/digital', '/tune', '/scanner']);
 
 const ROUTES: Record<string, ComponentType> = {
   '/': Operate, '/digital': Digital, '/tune': Tune, '/contest': Contest, '/logbook': Logbook, '/qsl': Qsl, '/awards': Awards,
@@ -76,7 +79,7 @@ function Shell() {
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}><TxMeter compact /><UtcClock size={18} label={false} /></div>
       </div>
       <Sidebar status={status} open={open} onNavigate={() => setOpen(false)} />
-      <main className="page" id="main" tabIndex={-1}>{SYNC_BANNER.has(route) && <SyncBanner />}<Page /></main>
+      <main className="page" id="main" tabIndex={-1}>{SYNC_BANNER.has(route) && <SyncBanner />}{RADIO_PAGES.has(route) ? <RadioGate><Page /></RadioGate> : <Page />}</main>
     </div>
   );
 }

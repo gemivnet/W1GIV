@@ -448,7 +448,22 @@ export class Hub {
    * The helper reports the level it has; the answer is the level it should set, or null. Changes only on a reading
    * taken with PTT on in the last 2.5 s, at most one step every 1.5 s, so each step is judged on fresh ALC.
    */
-  audioReport(volume: number): { volume: number | null; pollMs: number; enableTx?: true } {
+  /** When the site asked the PC to restart the radio link (rigctld, power-on, WSJT-X); the helper takes it once. */
+  private restartRigAt: number | undefined;
+  restartRig = { requestedAt: null as string | null, takenAt: null as string | null };
+  requestRestartRig(): void { this.restartRigAt = clock().getTime(); this.restartRig = { requestedAt: new Date(this.restartRigAt).toISOString(), takenAt: null }; }
+
+  audioReport(volume: number): { volume: number | null; pollMs: number; enableTx?: true; restartRig?: true } {
+    const r = this.audioReportInner(volume);
+    if (this.restartRigAt !== undefined) {
+      const fresh = clock().getTime() - this.restartRigAt < 60_000;
+      this.restartRigAt = undefined;
+      if (fresh) { this.restartRig.takenAt = clock().toISOString(); return { ...r, restartRig: true }; }
+    }
+    return r;
+  }
+
+  private audioReportInner(volume: number): { volume: number | null; pollMs: number; enableTx?: true } {
     const now = clock().getTime();
     this.audio.volume = volume; this.audio.at = new Date(now).toISOString();
     const live = [...this.instances.values()].find((i) => now - Date.parse(i.lastSeen) < STALE_MS && i.status);
@@ -955,6 +970,7 @@ export class Hub {
       lastHeard: instances.length ? null : this.lastHeard(),
       triesLimit: triesLimit(this.log), swr: swrLimits(this.log),
       audio: { ...this.audio, helper: !!this.audio.at && clock().getTime() - Date.parse(this.audio.at) < 15_000 },
+      restartRig: this.restartRig,
       // only on a full fetch (since=0) and once a minute after, to keep the 0.5 s polls small
       ...(since === 0 || Date.now() - this.awardsSent > 60_000 ? (this.awardsSent = Date.now(), { awards: this.awardsNow() }) : {}),
     };
@@ -1116,6 +1132,16 @@ export const wsjtx: Feature = {
         const v = Number((await obj(c)).volume);
         if (!(v >= 0 && v <= 1)) throw new Bad('volume: 0 to 1');
         return hubFor(c.log, c.cfg).audioReport(v);
+      }),
+    },
+    {
+      // The radio dropped: ask the PC helper to restart rigctld, try to power the radio on, and restart WSJT-X
+      method: 'POST', path: '/api/wsjtx/restart-rig', handle: wrap(async (c) => {
+        const hub = hubFor(c.log, c.cfg);
+        const helper = !!hub.audio.at && clock().getTime() - Date.parse(hub.audio.at) < 40_000;
+        if (!helper) throw new Bad('the PC helper is not running, so the radio link cannot be restarted from here');
+        hub.requestRestartRig();
+        return { ok: true, ...hub.restartRig };
       }),
     },
     {

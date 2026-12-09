@@ -551,3 +551,17 @@ test('wsjtx: Call CQ with Enable Tx off asks the helper once to tick it, and onl
   at('00:11.000'); st({});
   assert.equal(hub.audioReport(0.5).enableTx, undefined, 'a request over 10 s old is dropped');
 });
+
+test('wsjtx: Restart radio from the site reaches the helper once, and only within a minute', (t) => {
+  clean(t);
+  const { st, hub } = rig({ txEnabled: false });
+  at('00:00.000'); st({});
+  assert.equal(hub.audioReport(0.5).restartRig, undefined);
+  hub.requestRestartRig();
+  assert.equal(hub.audioReport(0.5).restartRig, true);
+  assert.ok(hub.restartRig.takenAt, 'the page can see the helper took it');
+  assert.equal(hub.audioReport(0.5).restartRig, undefined, 'once');
+  hub.requestRestartRig();
+  at('01:10.000');
+  assert.equal(hub.audioReport(0.5).restartRig, undefined, 'a request over a minute old is dropped');
+});
