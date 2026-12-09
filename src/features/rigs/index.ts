@@ -14,7 +14,7 @@
 //   GET    /api/rigs/:id/state               live state (id may be "active"); keeps polling ~5 s after the last call
 //   GET    /api/rigs/:id/stream              the same as server-sent events, polled while connected
 //   GET    /api/rigs/stream                  every rig's state, as server-sent events ({ [id]: state })
-//   POST   /api/rigs/:id/set                 { freq?: Hz, mode?: "USB", passband?: Hz } via rigctld
+//   POST   /api/rigs/:id/set                 { freq?: Hz, mode?: "USB", passband?: Hz, power?: W } via rigctld
 //   POST   /api/rigs/:id/morse               { text } keys CW through the radio, { stop: true } stops it
 //   GET    /api/rigs/antennas, POST, PUT/DELETE /api/rigs/antennas/:id
 //   GET    /api/rigs/memories, POST, PUT/DELETE /api/rigs/memories/:id
@@ -841,7 +841,16 @@ export async function setRig(log: Log, id: number, b: Record<string, unknown>): 
   const freq = b.freq === undefined ? undefined : hz(b.freq, 'freq');
   if (freq !== undefined && !(freq >= FREQ_MIN && freq <= FREQ_MAX)) throw new Bad(`frequency ${freq} Hz is outside 100 kHz to 10 GHz`);
   const mode = b.mode === undefined ? undefined : str(b.mode, 10).toUpperCase();
-  if (freq === undefined && mode === undefined) throw new Bad('send freq and/or mode');
+  // Power in watts, as a share of the rig's max power (hamlib RFPOWER 0..1). Rigs like the IC-7100 scale that share
+  // to each band's own maximum, so on 2 m and 70 cm the watts are the HF figure scaled down; the page says so.
+  let level: number | undefined;
+  if (b.power !== undefined) {
+    const w = num(b.power);
+    if (!t.maxPower) throw new Bad("set this rig's max power first, so watts can be turned into its power level");
+    if (w === null || !(w >= 1 && w <= t.maxPower)) throw new Bad(`power must be 1 to ${t.maxPower} W`);
+    level = Math.round((w / t.maxPower) * 1000) / 1000;
+  }
+  if (freq === undefined && mode === undefined && level === undefined) throw new Bad('send freq, mode and/or power');
   if (mode !== undefined && !MODE_RE.test(mode)) throw new Bad(`not a hamlib mode: ${mode}`);
   const pb = b.passband === undefined ? 0 : num(b.passband) ?? 0;
   if (!(Number.isInteger(pb) && pb >= 0 && pb <= PASSBAND_MAX)) throw new Bad(`passband must be 0 to ${PASSBAND_MAX} Hz (0 = the rig's default)`);
@@ -850,6 +859,7 @@ export async function setRig(log: Log, id: number, b: Record<string, unknown>): 
   const c = await w.link();
   if (freq !== undefined) await c.command(`F ${freq}`);
   if (mode !== undefined) await c.command(`M ${mode} ${pb}`);
+  if (level !== undefined) await c.command(`L RFPOWER ${level.toFixed(3)}`);
   await w.poll();
   return w.touch();
 }

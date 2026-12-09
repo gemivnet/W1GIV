@@ -7,7 +7,8 @@ import { useRouter } from '../router';
 import { CallLink } from '../components/CallLink';
 import { Seg } from '../components/ui';
 import { rst } from '../format';
-import { dial, NEEDED_LABEL, wsjtxApi, type WDecode, type WInstance, type WPending, type WsjtxReply } from '../api/wsjtx';
+import { rigsApi, useRigState } from '../api/rigs';
+import { bandOf, dial, DIAL, NEEDED_LABEL, WSJTX_MODES, wsjtxApi, type WDecode, type WInstance, type WPending, type WsjtxReply } from '../api/wsjtx';
 
 const big = (d: WDecode) => d.needed === 'entity' || d.needed === 'grid';
 /** You, then a new DXCC or grid; a new band, call or mode only on a CQ (on every reply it would be noise). */
@@ -30,6 +31,58 @@ function QsoRow({ id, children, style }: { id: number; children: React.ReactNode
 
 const canAnswer = (d: WDecode) => !!d.call && (d.cq || d.toMe);
 
+/**
+ * Run the station from the page: WSJT-X's mode (a Configure message), the band (the active rig tunes to that mode's
+ * standard dial frequency in data mode, and WSJT-X follows the rig), power in watts, and a CQ (free text, sent at the
+ * next period). Nothing here needs a click in WSJT-X.
+ */
+function Controls({ inst, rig, watts, setWatts, act }: {
+  inst: WInstance; rig: ReturnType<typeof useRigState>; watts: string; setWatts: (v: string) => void;
+  act: (p: Promise<void>, ok: string) => Promise<void>;
+}) {
+  const st = inst.status;
+  const mode = st?.mode && WSJTX_MODES.includes(st.mode) ? st.mode : (st?.mode ?? 'FT8');
+  const band = st ? bandOf(st.dialHz) : null;
+  const bands = Object.keys(DIAL[mode] ?? DIAL.FT8!);
+  const rigOk = rig?.status === 'online';
+  const myCall = st?.deCall ?? '';
+  const cq = myCall ? `CQ ${myCall} ${(st?.deGrid ?? '').slice(0, 4)}`.trim() : '';
+  const tune = (b: string) => {
+    const hz = (DIAL[mode] ?? DIAL.FT8!)[b];
+    if (hz) void act(rigsApi.set('active', { freq: hz, mode: 'PKTUSB' }).then(() => undefined), `Radio tuned to ${dial(hz)} (${b} ${mode}).`);
+  };
+  const row: React.CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' };
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={row}>
+        <span className="lbl" style={{ width: 52 }}>MODE</span>
+        <select className="inp" aria-label="WSJT-X mode" value={mode} disabled={!inst.online} style={{ flex: '1 1 100px' }}
+          onChange={(e) => void act(wsjtxApi.configure(inst.id, e.target.value), `WSJT-X switched to ${e.target.value}.`)}>
+          {[...new Set([mode, ...WSJTX_MODES])].map((m) => <option key={m}>{m}</option>)}
+        </select>
+        <span className="lbl" style={{ width: 44 }}>BAND</span>
+        <select className="inp" aria-label="Band" value={band ?? ''} disabled={!rigOk} style={{ flex: '1 1 90px' }} onChange={(e) => tune(e.target.value)}>
+          {!band && <option value="">{st ? dial(st.dialHz) : 'Band'}</option>}
+          {bands.map((b) => <option key={b} value={b}>{b}</option>)}
+        </select>
+      </div>
+      <form style={row} onSubmit={(e) => { e.preventDefault(); const w = Number(watts); void act(rigsApi.set('active', { power: w }).then(() => setWatts('')), `Power set to ${w} W.`); }}>
+        <span className="lbl" style={{ width: 52 }}>POWER</span>
+        <span className="m" style={{ fontSize: 14, fontWeight: 600, minWidth: 48 }}>{rig?.power !== undefined ? `${rig.power} W` : '–'}</span>
+        <input className="inp m" aria-label="Power in watts" inputMode="numeric" placeholder="W" value={watts} disabled={!rigOk}
+          onChange={(e) => setWatts(e.target.value.replace(/[^0-9]/g, ''))} style={{ width: 70 }} />
+        <button className="btn" type="submit" disabled={!rigOk || !watts}>Set</button>
+        {!rigOk && <span style={{ fontSize: 12, color: 'var(--muted)' }}>Radio not reachable: {rig?.error ?? rig?.status ?? 'no active rig'}</span>}
+      </form>
+      <div style={row}>
+        <button className="btn bp" disabled={!inst.online || !cq} title={cq ? `Sends "${cq}" from the next period, until a station answers or you halt` : 'WSJT-X has not said its callsign yet'}
+          onClick={() => void act(wsjtxApi.freeText(inst.id, cq, true), `Calling ${cq}. Answer a caller from the list; Halt TX stops it.`)}>Call CQ</button>
+        <span style={{ fontSize: 12, color: 'var(--muted)' }}>{cq ? `"${cq}"` : ''}</span>
+      </div>
+    </div>
+  );
+}
+
 export default function Digital() {
   const [data, setData] = useState<WsjtxReply | null>(null);
   const [err, setErr] = useState('');
@@ -38,6 +91,8 @@ export default function Digital() {
   const [cqOnly, setCqOnly] = useState(false);
   const [note, setNote] = useState('');
   const [free, setFree] = useState('');
+  const [watts, setWatts] = useState('');
+  const rig = useRigState('active');
   const ft8 = useLoad(() => api.qsos({ mode: 'FT8', limit: 4 }));
   const [pending, setPending] = useState<WPending[]>([]);
   const loadPending = () => wsjtxApi.pending().then(setPending, () => {});
@@ -137,6 +192,7 @@ export default function Digital() {
                     {st.config && <div style={{ color: 'var(--muted)' }}>Configuration {st.config}{st.deCall ? <> · <CallLink call={st.deCall} style={{ fontWeight: 400 }} /> {st.deGrid}</> : ''}</div>}
                   </div>
                 )}
+                <Controls inst={inst} rig={rig} watts={watts} setWatts={setWatts} act={act} />
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button className="btn" disabled={!inst.online} onClick={() => void act(wsjtxApi.halt(inst.id, true), 'Auto TX turned off in WSJT-X.')}>Stop auto TX</button>
                   <button className="btn br" disabled={!inst.online} onClick={() => void act(wsjtxApi.halt(inst.id), 'Halt TX sent to WSJT-X.')}>Halt TX now</button>

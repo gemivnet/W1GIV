@@ -18,7 +18,10 @@ import { neededFor } from './spots.js';
 import { Reply as HttpReply, type Ctx, type Feature } from './types.js';
 
 export const MAGIC = 0xadbccbda;
-export const T = { Heartbeat: 0, Status: 1, Decode: 2, Clear: 3, Reply: 4, QSOLogged: 5, Close: 6, Replay: 7, HaltTx: 8, FreeText: 9, WSPRDecode: 10, Location: 11, LoggedADIF: 12 } as const;
+export const T = { Heartbeat: 0, Status: 1, Decode: 2, Clear: 3, Reply: 4, QSOLogged: 5, Close: 6, Replay: 7, HaltTx: 8, FreeText: 9, WSPRDecode: 10, Location: 11, LoggedADIF: 12, Configure: 15 } as const;
+
+/** Modes WSJT-X switches to on a Configure message (its own names). */
+export const WSJTX_MODES = ['FT8', 'FT4', 'WSPR', 'JT65', 'JT9', 'Q65', 'FST4', 'MSK144'] as const;
 
 // ── QDataStream ─────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -124,6 +127,9 @@ export const encode = {
   haltTx: (id: string, autoOnly: boolean) => header(T.HaltTx, id).bool(autoOnly).done(),
   freeText: (id: string, text: string, send: boolean) => header(T.FreeText, id).str(text).bool(send).done(),
   replay: (id: string) => header(T.Replay, id).done(),
+  /** Switch WSJT-X's mode, as its Mode menu would: every other field "unchanged" (empty, max quint32, false). */
+  configure: (id: string, mode: string) => header(T.Configure, id).str(mode).u32(0xffffffff).str('').bool(false)
+    .u32(0xffffffff).u32(0xffffffff).str('').str('').bool(false).done(),
   // for tests and the simulator
   heartbeat: (id: string, version = '2.7.0') => header(T.Heartbeat, id).u32(3).str(version).str('').done(),
   decode: (id: string, d: WDecode) => header(T.Decode, id).bool(d.isNew).u32(d.timeMs).i32(d.snr).f64(d.dt).u32(d.df).str(d.mode).str(d.message).bool(d.lowConfidence).bool(d.offAir).done(),
@@ -409,6 +415,17 @@ export const wsjtx: Feature = {
         log.db.prepare('DELETE FROM wsjtx_pending WHERE id = ?').run(Number(params.id));
         return { ok: true };
       },
+    },
+    {
+      // Change WSJT-X's mode from the page (needs "Accept UDP requests", which the setup asks for)
+      method: 'POST', path: '/api/wsjtx/configure', handle: wrap(async (c) => {
+        const b = await obj(c);
+        const inst = target(c, b);
+        const mode = String(b.mode ?? '').toUpperCase();
+        if (!(WSJTX_MODES as readonly string[]).includes(mode)) throw new Bad(`mode must be one of ${WSJTX_MODES.join(', ')}`);
+        await hubFor(c.log, c.cfg).send(inst, encode.configure(inst.id, mode));
+        return { ok: true };
+      }),
     },
     {
       method: 'POST', path: '/api/wsjtx/halt', handle: wrap(async (c) => {

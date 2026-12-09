@@ -96,13 +96,14 @@ function RigForm({ title, initial, onCancel, onSave, focus = 'name' }: { title: 
 function Tune({ rig, state }: { rig: Rig; state: RigState }) {
   const [f, setF] = useState('');
   const [m, setM] = useState(state.mode ?? 'USB');
+  const [w, setW] = useState('');
   const [msg, setMsg] = useState('');
   async function go(e: FormEvent) {
     e.preventDefault();
     const mhz = Number(f.replace(/\.(?=.*\.)/g, ''));
     try {
-      await rigsApi.set(rig.id, { ...(mhz > 0 ? { freq: Math.round(mhz * 1e6) } : {}), mode: m });
-      setMsg(''); setF('');
+      await rigsApi.set(rig.id, { ...(mhz > 0 ? { freq: Math.round(mhz * 1e6) } : {}), mode: m, ...(w ? { power: Number(w) } : {}) });
+      setMsg(''); setF(''); setW('');
     } catch (x) { setMsg((x as Error).message); }
   }
   return (
@@ -110,6 +111,7 @@ function Tune({ rig, state }: { rig: Rig; state: RigState }) {
       <label style={{ ...fld, flex: '1 1 120px' }}><span className="lbl">TUNE TO (MHZ)</span><input className="inp m" inputMode="decimal" value={f} onChange={(e) => setF(e.target.value)} placeholder="14.074" /></label>
       <label style={{ ...fld, flex: '0 1 110px' }}><span className="lbl">MODE</span>
         <select className="inp" value={m} onChange={(e) => setM(e.target.value)}>{[...new Set([...(state.mode ? [state.mode] : []), ...MODES])].map((x) => <option key={x}>{x}</option>)}</select></label>
+      {rig.maxPower ? <label style={{ ...fld, flex: '0 1 90px' }}><span className="lbl">POWER (W)</span><input className="inp m" inputMode="numeric" value={w} onChange={(e) => setW(e.target.value.replace(/[^0-9]/g, ''))} placeholder={state.power !== undefined ? String(state.power) : `1-${rig.maxPower}`} /></label> : null}
       <button type="submit" className="btn">Set</button>
       {msg && <span role="alert" style={{ fontSize: 12, color: '#B0001A', flexBasis: '100%' }}>{msg}</span>}
     </form>

@@ -76,7 +76,7 @@ export const rigsApi = {
   /** One reading (also keeps the server polling the rig for ~5 s). id may be 'active'. */
   state: (id: number | 'active') => req<RigState>(`/api/rigs/${id}/state`),
   /** Tune through rigctld. freq in Hz, mode a hamlib mode (USB, LSB, CW, AM, FM, PKTUSB...). Returns the new state. */
-  set: (id: number | 'active', v: { freq?: number; mode?: string; passband?: number }) => req<RigState>(`/api/rigs/${id}/set`, { method: 'POST', json: v }),
+  set: (id: number | 'active', v: { freq?: number; mode?: string; passband?: number; power?: number }) => req<RigState>(`/api/rigs/${id}/set`, { method: 'POST', json: v }),
 
   antennas: () => req<Antenna[]>('/api/rigs/antennas'),
   createAntenna: (a: Partial<Antenna>) => req<Antenna>('/api/rigs/antennas', { method: 'POST', json: a }),

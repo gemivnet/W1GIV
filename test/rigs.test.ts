@@ -55,6 +55,7 @@ async function fakeRigctld(): Promise<Fake> {
         else if (cmd === 'l') s.write(f.levels[args[0]!] !== undefined ? `get_level: ${args[0]}\n${f.levels[args[0]!]}\nRPRT 0\n` : `get_level: ${args[0]}\nRPRT -11\n`);
         else if (cmd === 'F') { f.freq = Number(args[0]); s.write(`set_freq: ${args[0]}\nRPRT 0\n`); }
         else if (cmd === 'M') { f.mode = args[0]!; s.write(`set_mode: ${args.join(' ')}\nRPRT 0\n`); }
+        else if (cmd === 'L') { f.levels[args[0]!] = Number(args[1]).toFixed(6); s.write(`set_level: ${args.join(' ')}\nRPRT 0\n`); }
         else s.write(`${cmd}:\nRPRT -4\n`);
       }
     });
@@ -512,3 +513,19 @@ async function call(log: Log, method: string, path: string, body?: unknown, http
   }
   return { status: 404, body: null };
 }
+
+test('set power: watts become the RFPOWER level, bounded by the rig max', async () => {
+  const log = freshLog();
+  const f = await fakeRigctld(); fakes.push(f);
+  const r = saveRig(log, { name: 'Example HF-100', control: 'rigctld', rigctld: `127.0.0.1:${f.port}`, maxPower: 100 });
+  const st = await setRig(log, r.id, { power: 25 });
+  assert.ok(f.seen.includes('+L RFPOWER 0.250'));
+  assert.equal(st.power, 25);
+  await assert.rejects(setRig(log, r.id, { power: 101 }), /power must be 1 to 100 W/);
+  await assert.rejects(setRig(log, r.id, { power: 0 }), /power must be 1 to 100 W/);
+  await assert.rejects(setRig(log, r.id, { power: 'lots' }), /not a number/);
+  const nomax = saveRig(log, { name: 'No max', control: 'rigctld', rigctld: `127.0.0.1:${f.port}` });
+  await assert.rejects(setRig(log, nomax.id, { power: 10 }), /max power first/);
+  assert.equal(f.seen.filter((c) => c.startsWith('+L ')).length, 1, 'only the good one reached the rig');
+  watcher(log, r.id).stop(); watcher(log, nomax.id).stop();
+});
