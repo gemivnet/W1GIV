@@ -134,7 +134,9 @@ function Controls({ inst, rig, watts, setWatts, act }: {
       </form>
       <div style={row}>
         <button className="btn bp" disabled={!inst.online || !cq} title={cq ? `Sends "${cq}" from the next period, until a station answers or you halt` : 'WSJT-X has not said its callsign yet'}
-          onClick={() => void act(wsjtxApi.freeText(inst.id, cq, true), `Calling ${cq}. Answer a caller from the list; Halt TX stops it.`)}>Call CQ</button>
+          onClick={() => { let how: string | undefined; void act(wsjtxApi.freeText(inst.id, cq, true).then((r) => { how = r.enableTx; }),
+            () => how === 'click' ? `${cq} is set, but Enable Tx is off in WSJT-X and the PC helper is not running: click Enable Tx there.`
+              : `Calling ${cq}${how === 'helper' ? ' (Enable Tx turned on in WSJT-X)' : ''}. Answer a caller from the list; Halt TX stops it.`); }}>Call CQ</button>
         <span style={{ fontSize: 12, color: 'var(--muted)' }}>{cq ? `"${cq}"` : ''}</span>
       </div>
     </div>
@@ -409,7 +411,7 @@ export default function Digital() {
                   <button className="btn" disabled={!inst.online} onClick={() => void act(wsjtxApi.halt(inst.id, true), 'Auto TX turned off in WSJT-X.')}>Stop auto TX</button>
                   <button className="btn br" disabled={!inst.online} onClick={() => void act(wsjtxApi.halt(inst.id), 'Halt TX sent to WSJT-X.')}>Halt TX now</button>
                 </div>
-                {advanced && <form style={{ display: 'flex', gap: 6 }} onSubmit={(e) => { e.preventDefault(); const t = free.toUpperCase(); void act(wsjtxApi.freeText(inst.id, t, true), `Free text "${t}" queued in WSJT-X.`).then(() => setFree('')); }}>
+                {advanced && <form style={{ display: 'flex', gap: 6 }} onSubmit={(e) => { e.preventDefault(); const t = free.toUpperCase(); void act(wsjtxApi.freeText(inst.id, t, true).then(() => {}), `Free text "${t}" queued in WSJT-X.`).then(() => setFree('')); }}>
                   <input className="inp m" aria-label="Free text message" maxLength={13} placeholder="Free text, 13 characters" value={free} onChange={(e) => setFree(e.target.value.toUpperCase())} style={{ flex: 1 }} />
                   <button className="btn" type="submit" disabled={!inst.online || !free.trim()}>Send</button>
                 </form>}

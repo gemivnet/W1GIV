@@ -97,7 +97,13 @@ export const wsjtxApi = {
   replay: (id: string) => send('/api/wsjtx/replay', { id }),
   location: (id: string, grid: string) => send('/api/wsjtx/location', { id, grid }),
   configuration: (id: string, name: string) => send('/api/wsjtx/configuration', { id, name }),
-  freeText: (id: string, text: string, sendNow: boolean) => send('/api/wsjtx/freetext', { id, text, send: sendNow }),
+  /** enableTx: 'helper' when the PC helper ticks WSJT-X's Enable Tx, 'click' when it was off and nobody can but you. */
+  freeText: async (id: string, text: string, sendNow: boolean): Promise<{ enableTx?: 'helper' | 'click' }> => {
+    const res = await fetch('/api/wsjtx/freetext', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, text, send: sendNow }) });
+    const j = await res.json().catch(() => undefined) as { error?: string; enableTx?: 'helper' | 'click' } | undefined;
+    if (!res.ok) throw new ApiError(res.status, j?.error ?? `HTTP ${res.status}`, j);
+    return { enableTx: j?.enableTx };
+  },
 };
 
 /** A message that opens a QSO with you ("W1XYZ K1ABC", a grid or a plain report), not an R-report, RR73, RRR or 73. */

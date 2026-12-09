@@ -91,7 +91,7 @@ export function WsjtxSettings({ inst, act }: { inst: WInstance; act: Act }) {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <span className="lbl">STANDARD MESSAGES (SENT FROM THE NEXT PERIOD)</span>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {QUICK_TEXTS.map((t) => <button key={t} className="btn m" style={{ height: 28, fontSize: 12, padding: '0 8px' }} disabled={off} onClick={() => void act(wsjtxApi.freeText(id, t, true), `"${t}" queued in WSJT-X.`)}>{t}</button>)}
+          {QUICK_TEXTS.map((t) => <button key={t} className="btn m" style={{ height: 28, fontSize: 12, padding: '0 8px' }} disabled={off} onClick={() => void act(wsjtxApi.freeText(id, t, true).then(() => {}), `"${t}" queued in WSJT-X.`)}>{t}</button>)}
         </div>
       </div>
       <details>

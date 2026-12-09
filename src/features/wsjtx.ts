@@ -448,21 +448,31 @@ export class Hub {
    * The helper reports the level it has; the answer is the level it should set, or null. Changes only on a reading
    * taken with PTT on in the last 2.5 s, at most one step every 1.5 s, so each step is judged on fresh ALC.
    */
-  audioReport(volume: number): { volume: number | null; pollMs: number } {
+  audioReport(volume: number): { volume: number | null; pollMs: number; enableTx?: true } {
     const now = clock().getTime();
     this.audio.volume = volume; this.audio.at = new Date(now).toISOString();
     const live = [...this.instances.values()].find((i) => now - Date.parse(i.lastSeen) < STALE_MS && i.status);
     const tx = !!live?.status?.transmitting;
-    const pollMs = tx || live?.status?.txEnabled ? 1000 : 5000;
+    // Call CQ from the site with Enable Tx off: WSJT-X's UDP messages cannot turn it on, so the PC helper ticks the
+    // box (once, within 10 s of the click, and only while the CQ is still WSJT-X's free text and Tx is still off)
+    const want = this.enableTxAt !== undefined && now - this.enableTxAt < 10_000;
+    const enableTx = want && !!live?.status && !live.status.txEnabled && !!live.siteCq ? true as const : undefined;
+    if (enableTx || (want && live?.status?.txEnabled)) this.enableTxAt = undefined;
+    const pollMs = tx || live?.status?.txEnabled || want ? 1000 : 5000;
+    const out = (v: number | null) => enableTx ? { volume: v, pollMs, enableTx } : { volume: v, pollMs };
     const m = live?.meter;
-    if (!tx || !m || now - Date.parse(m.at) > 2500) return { volume: null, pollMs };
-    if (this.audio.changedAt && now - Date.parse(this.audio.changedAt) < 1500) return { volume: null, pollMs };
+    if (!tx || !m || now - Date.parse(m.at) > 2500) return out(null);
+    if (this.audio.changedAt && now - Date.parse(this.audio.changedAt) < 1500) return out(null);
     const next = audioStep(volume, m.alc, m.fwd, m.setW ?? null);
-    if (next === null) return { volume: null, pollMs };
+    if (next === null) return out(null);
     this.audio = { ...this.audio, changedAt: new Date(now).toISOString(), from: volume,
       reason: next < volume ? `ALC ${Math.round((m.alc ?? 0) * 100)}%: drive down` : `no ALC, ${m.fwd} W of ${m.setW} W: drive up` };
-    return { volume: next, pollMs };
+    return out(next);
   }
+
+  /** When the site last asked for Enable Tx (Call CQ while it was off); the helper picks it up on its next poll. */
+  private enableTxAt: number | undefined;
+  requestEnableTx(): void { this.enableTxAt = clock().getTime(); }
 
   readPower = async (): Promise<{ rid: number | null; watts: number | null }> => {
     const rid = activeRigId(this.log);
@@ -1230,6 +1240,12 @@ export const wsjtx: Feature = {
         await hub.send(inst, encode.freeText(inst.id, text, b.send === true));
         // a CQ sent from the site: its first caller is answered by the server (WSJT-X does not sequence free text)
         if (b.send === true) hub.markSiteCq(inst, text.trim().startsWith('CQ ') ? text : null);
+        // Enable Tx off: the PC helper ticks it (no UDP message can); without a helper the page says to click it
+        const helper = !!hub.audio.at && clock().getTime() - Date.parse(hub.audio.at) < 15_000;
+        if (b.send === true && text.trim().startsWith('CQ ') && !inst.status?.txEnabled) {
+          if (helper) hub.requestEnableTx();
+          return { ok: true, enableTx: helper ? 'helper' : 'click' };
+        }
         return { ok: true };
       }),
     },

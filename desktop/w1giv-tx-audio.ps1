@@ -57,6 +57,25 @@ function Test-Rigctld {
     return ($line -match '^\d+$')
   } catch { return $false }
 }
+# Call CQ from the site while Enable Tx is off: tick WSJT-X's Enable Tx box through UI Automation (WSJT-X's UDP
+# interface has no message for it). Only ever turns it on, and only when the server asks right after a Call CQ.
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+function Enable-WsjtxTx {
+  try {
+    $p = Get-Process wsjtx -ErrorAction Stop | Select-Object -First 1
+    $root = [Windows.Automation.AutomationElement]::RootElement
+    $pc = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ProcessIdProperty, $p.Id)
+    $ac = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, 'MainWindow.centralWidget.lower_panel_widget.autoButton')
+    foreach ($w in $root.FindAll([Windows.Automation.TreeScope]::Children, $pc)) {
+      $b = $w.FindFirst([Windows.Automation.TreeScope]::Descendants, $ac)
+      if ($b) {
+        $t = $b.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+        if ($t.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) { $t.Toggle() }
+        return
+      }
+    }
+  } catch { }
+}
 $rigFails = 0; $nextRig = [DateTime]::Now.AddSeconds(30)
 
 $headers = @{ 'X-W1GIV' = '1' }
@@ -79,6 +98,7 @@ while ($true) {
       $r = Invoke-RestMethod -Method Post -Uri "$Server/api/wsjtx/audio" -Headers $headers -ContentType 'application/json' -Body (@{ volume = [math]::Round($vol, 3) } | ConvertTo-Json) -TimeoutSec 5
       if ($null -ne $r.volume) { [void][W1Vol]::Set($Device, [float]$r.volume) }
       if ($r.pollMs) { $wait = [int]$r.pollMs }
+      if ($r.enableTx) { Enable-WsjtxTx }
     } else { $wait = 30000 }
   } catch { $wait = 10000 }
   Start-Sleep -Milliseconds $wait

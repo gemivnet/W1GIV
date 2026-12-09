@@ -537,3 +537,17 @@ test('wsjtx: directed CQs not meant for us are marked; POTA, our continent and D
   assert.equal(cqNotForMe('CQ K1ABC FN42', 'N0ZZZ', who), null, 'a plain CQ');
   assert.equal(cqNotForMe('CQ 290 K1ABC FN42', 'N0ZZZ', who), null, 'a frequency, not a direction');
 });
+
+test('wsjtx: Call CQ with Enable Tx off asks the helper once to tick it, and only for the site CQ', (t) => {
+  clean(t);
+  const { st, hub, inst } = rig({ txEnabled: false });
+  at('00:00.000'); st({});
+  hub.requestEnableTx();
+  assert.equal(hub.audioReport(0.5).enableTx, undefined, 'no site CQ marked: nothing');
+  hub.markSiteCq(inst(), 'CQ K1ABC FN42');
+  assert.equal(hub.audioReport(0.5).enableTx, true);
+  assert.equal(hub.audioReport(0.5).enableTx, undefined, 'asked once');
+  hub.requestEnableTx();
+  at('00:11.000'); st({});
+  assert.equal(hub.audioReport(0.5).enableTx, undefined, 'a request over 10 s old is dropped');
+});
