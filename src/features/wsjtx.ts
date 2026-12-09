@@ -14,6 +14,7 @@ import { liveStation, newQsoProblems } from '../stations.js';
 import { positionOf } from './profiles.js';
 import { kickQrz } from '../qrzlog/sync.js';
 import { activeRigId, getRig, watcher } from './rigs/index.js';
+import { recordRx, recordTx } from './perf.js';
 import { entityOf, neededFor } from './spots.js';
 import { lookupCall } from './lookup.js';
 import { awards } from '../extras.js';
@@ -220,7 +221,7 @@ export const encode = {
 // ── State ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A decode with what the page needs: who is calling, their grid, and whether the log still needs them. */
-export interface DecodeOut extends WDecode { seq: number; utc: string; at: string; cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: string | null; dx?: boolean; dxcc?: number; wspr?: { freqHz: number; drift: number; dbm: number } }
+export interface DecodeOut extends WDecode { seq: number; utc: string; at: string; band?: string; cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: string | null; dx?: boolean; dxcc?: number; wspr?: { freqHz: number; drift: number; dbm: number } }
 export interface Instance {
   id: string; address: string; port: number; version: string; lastSeen: string; status: WStatus | null;
   decodes: DecodeOut[]; logged: { at: string; call: string; band: string; mode: string; id: number | null; error?: string; pending?: number }[];
@@ -228,6 +229,8 @@ export interface Instance {
   tries?: { key: string; n: number; stopped: boolean; heardUntil?: number };
   /** The last thing the server did on its own (stopped calling, high SWR). */
   notice?: { at: string; text: string; level?: 'warn' | 'bad' };
+  /** The transmission in progress, collected for perf_tx. */
+  txAcc?: { start: number; band: string; freq: number; mode: string; msg: string; watts: number | null; swr: number[]; fwd: number[]; alc: number[] };
   /** When WSJT-X last started a decode pass (ms), to spot a stalled audio stream. */
   lastDecodeAt?: number;
   /** Meter readings of the current (or last) transmission. */
@@ -375,7 +378,7 @@ export class Hub {
     inst.address = from.address; inst.port = from.port; inst.lastSeen = now;
     switch (m.type) {
       case 'heartbeat': inst.version = m.version; break;
-      case 'status': if (m.status.decoding || !inst.lastDecodeAt) inst.lastDecodeAt = Date.now(); this.watchTries(inst, m.status); this.watchSwr(inst, m.status); inst.status = m.status; break;
+      case 'status': if (m.status.decoding || !inst.lastDecodeAt) inst.lastDecodeAt = Date.now(); this.watchStale(inst, m.status); this.watchTx(inst, m.status); this.watchTries(inst, m.status); this.watchSwr(inst, m.status); inst.status = m.status; break;
       case 'clear': inst.decodes = []; break;
       case 'close': this.instances.delete(m.id); break;
       case 'decode': {
@@ -391,7 +394,14 @@ export class Hub {
         const home = liveStation(this.cfg.stations)?.dxcc;
         const ent = p.call ? entityOf(p.call) : null;
         const dx = !!(ent?.dxcc && home && ent.dxcc !== home);
-        inst.decodes.push({ ...d, seq: ++this.seq, utc, at: now, ...p, needed, dx, ...(ent?.dxcc ? { dxcc: ent.dxcc } : {}) });
+        if (!d.offAir && !d.lowConfidence && p.call && band) {
+          // the period start: today's date with WSJT-X's time of day (yesterday's when that is ahead of the clock)
+          const day = Math.floor(Date.now() / 86400_000) * 86400_000;
+          const at = day + d.timeMs > Date.now() + 60_000 ? day - 86400_000 + d.timeMs : day + d.timeMs;
+          const md = d.mode === '~' ? 'FT8' : d.mode === '+' ? 'FT4' : d.mode === '`' ? 'FST4' : inst.status?.mode ?? d.mode;
+          try { recordRx(this.log, { at, band, freq: (inst.status?.dialHz ?? 0) + d.df, mode: md, call: p.call, grid: p.grid ?? null, snr: d.snr, dt: d.dt }); } catch { /* collecting never breaks decoding */ }
+        }
+        inst.decodes.push({ ...d, seq: ++this.seq, utc, at: now, band, ...p, needed, dx, ...(ent?.dxcc ? { dxcc: ent.dxcc } : {}) });
         // Calling CQ (the site sends it as free text, which WSJT-X does not auto-sequence): answer the first station
         // that calls us in a period, as WSJT-X's "Call 1st" would. The exchange then runs on WSJT-X's auto-sequencing.
         const tx = inst.status?.txMessage.trim() ?? '';
@@ -456,6 +466,46 @@ export class Hub {
   }
 
   /**
+   * Every transmission becomes a row in perf_tx (start, end, band, power set, and the medians of the forward watts,
+   * SWR and ALC the SWR guard reads once a second): the transmit side of the antenna comparisons.
+   */
+  private watchTx(inst: Instance, next: WStatus): void {
+    const was = inst.status?.transmitting ?? false;
+    if (next.transmitting && !was) {
+      const rid = activeRigId(this.log);
+      const st = rid ? watcher(this.log, rid).state : null;
+      inst.txAcc = { start: Date.now(), band: bandOf(next.dialHz), freq: next.dialHz + next.txDf, mode: next.mode, msg: next.txMessage.trim(),
+        watts: st && st.status === 'online' && st.power !== undefined ? st.power : null, swr: [], fwd: [], alc: [] };
+    } else if (!next.transmitting && was && inst.txAcc) {
+      const a = inst.txAcc; inst.txAcc = undefined;
+      const med = (xs: number[]) => { if (!xs.length) return null; const s = [...xs].sort((x, y) => x - y); return s[s.length >> 1]!; };
+      try { recordTx(this.log, { start: a.start, end: Date.now(), band: a.band, freq: a.freq, mode: a.mode, msg: a.msg, watts: a.watts, fwd: med(a.fwd), swr: med(a.swr), swrPeak: a.swr.length ? Math.max(...a.swr) : null, alc: med(a.alc) }); } catch { /* never break the link */ }
+    }
+  }
+
+  /**
+   * Never answer a station that did not call: a report, R-report, RR73, RRR or 73 goes only to a station decoded
+   * calling us on this band in the last 10 minutes. On 2026-12-09 WSJT-X, calling CQ, sent "KG6PH W1GIV 73" to a call
+   * left in its DX box from a QSO on another band, then auto-logged it. When the server has watched long enough to
+   * know (decodes going back two minutes), such a transmission is halted the moment it starts.
+   */
+  private watchStale(inst: Instance, next: WStatus): void {
+    if (!next.transmitting || inst.status?.transmitting) return;
+    const words = next.txMessage.trim().toUpperCase().split(/\s+/);
+    const dx = next.dxCall.toUpperCase();
+    if (!dx || words[0] !== dx || words.length < 3) return;
+    const last = words[words.length - 1]!;
+    if (!/^(R?[+-]\d{2}|RR73|RRR|73)$/.test(last)) return; // a first call ends in a grid (or nothing): fine
+    const now = clock().getTime();
+    const first = inst.decodes[0] ? Date.parse(inst.decodes[0].at) : now;
+    if (now - first < 120_000) return;
+    const band = bandOf(next.dialHz);
+    if (inst.decodes.some((d) => d.call === dx && d.toMe && now - Date.parse(d.at) < 600_000 && (!d.band || d.band === band))) return;
+    this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
+    inst.notice = { at: clock().toISOString(), text: `WSJT-X started "${next.txMessage.trim()}" but ${dx} has not called you on ${band.toLowerCase()}: stopped. A leftover DX call; pick a station or call CQ again.`, level: 'warn' };
+  }
+
+  /**
    * SWR guard. While WSJT-X transmits, keep the active rig's watcher polling (SWR, forward watts, ALC once a second)
    * and look at each reading with PTT on: SWR at or above `warn` leaves a notice; at or above `stop` on two readings
    * in a row (one can be a ramp-up glitch) the server sends Halt Tx at once and says why. The worst reading of each
@@ -474,9 +524,10 @@ export class Hub {
       const st = await watcher(this.log, rid).touch().catch(() => null);
       if (!st || st.status !== 'online' || !st.ptt || !inst.status?.transmitting) return;
       meter.at = clock().toISOString();
-      if (st.fwd !== undefined) meter.fwd = st.fwd;
-      if (st.alc !== undefined) meter.alc = st.alc;
+      if (st.fwd !== undefined) { meter.fwd = st.fwd; inst.txAcc?.fwd.push(st.fwd); }
+      if (st.alc !== undefined) { meter.alc = st.alc; inst.txAcc?.alc.push(st.alc); }
       if (st.swr === undefined) return;
+      inst.txAcc?.swr.push(st.swr);
       meter.swr = st.swr; meter.peakSwr = Math.max(meter.peakSwr ?? 0, st.swr);
       if (st.swr >= lim.stop) high++; else high = 0;
       if (high >= 2) {
@@ -529,7 +580,7 @@ export class Hub {
         if (st.status === 'online' && st.power !== undefined && Date.now() - Date.parse(st.at) < 120_000) rec.TX_PWR = String(st.power);
       }
       stampMobile(this.cfg, this.log, rec);
-      const r = logOrHold(this.cfg, this.log, rec, inst.id);
+      const r = logOrHold(this.cfg, this.log, rec, inst.id, unheard(inst, rec));
       inst.logged.unshift({ at, call, band: rec.BAND ?? '', mode: rec.MODE ?? '', id: r.id, ...(r.error ? { error: r.error, pending: r.pending } : {}) });
       if (r.id) this.logChanged = true;
     }
@@ -603,10 +654,10 @@ export function stampMobile(cfg: Config, log: Log, rec: Record<string, string>):
  * Log a WSJT-X QSO, or keep it in wsjtx_pending with the reason when no live profile takes it, so nothing WSJT-X
  * logged is lost: the Digital page lists those and retries them after a profile is fixed.
  */
-export function logOrHold(cfg: Config, log: Log, rec: Record<string, string>, instance: string): { id: number | null; error?: string; pending?: number } {
+export function logOrHold(cfg: Config, log: Log, rec: Record<string, string>, instance: string, hold?: string | null): { id: number | null; error?: string; pending?: number } {
   const problems = newQsoProblems(cfg, [rec]);
-  if (problems.length) {
-    const reason = problems[0]!.reason;
+  if (problems.length || hold) {
+    const reason = hold || problems[0]!.reason;
     const r = log.db.prepare('INSERT INTO wsjtx_pending (at, instance, call, adif, reason) VALUES (?, ?, ?, ?, ?)')
       .run(clock().toISOString(), instance, rec.CALL ?? '', JSON.stringify(rec), reason);
     return { id: null, error: reason, pending: Number(r.lastInsertRowid) };
@@ -614,6 +665,23 @@ export function logOrHold(cfg: Config, log: Log, rec: Record<string, string>, in
   const added = log.addQso(rec, 'wsjtx');
   if (added?.created) kickQrz(cfg, log);
   return { id: added?.id ?? null };
+}
+
+/**
+ * A QSO WSJT-X logged with a station it never decoded calling us: on 2026-12-09 WSJT-X sent "KG6PH W1GIV 73" to a
+ * call left over from a QSO on another band, and auto-logged it. Held for review (Log anyway / Discard on Digital)
+ * when the server saw this instance decoding over the whole QSO window and nothing from that call addressed us on
+ * the band. Without that coverage (a restart, a gap) the QSO is logged as before.
+ */
+export function unheard(inst: Pick<Instance, 'decodes'>, rec: Record<string, string>): string | null {
+  const call = (rec.CALL ?? '').toUpperCase();
+  const on = rec.QSO_DATE && rec.TIME_ON ? Date.parse(`${rec.QSO_DATE.slice(0, 4)}-${rec.QSO_DATE.slice(4, 6)}-${rec.QSO_DATE.slice(6, 8)}T${rec.TIME_ON.slice(0, 2)}:${rec.TIME_ON.slice(2, 4)}:${(rec.TIME_ON.slice(4, 6) || '00')}Z`) : NaN;
+  if (!call || !Number.isFinite(on) || !inst.decodes.length) return null;
+  const first = Date.parse(inst.decodes[0]!.at);
+  if (!(first < on - 120_000)) return null; // not watching long enough to know
+  const band = (rec.BAND ?? '').toUpperCase();
+  const heard = inst.decodes.some((d) => d.call === call && d.toMe && Date.parse(d.at) >= on - 600_000 && (!band || !d.band || d.band === band));
+  return heard ? null : `Never decoded ${call} calling you${band ? ` on ${band.toLowerCase()}` : ''}: WSJT-X may have logged a leftover DX call. Log it anyway or discard.`;
 }
 
 export const pendingList = (log: Log) => (log.db.prepare('SELECT id, at, instance, call, reason, adif FROM wsjtx_pending ORDER BY id DESC').all() as { id: number; at: string; instance: string; call: string; reason: string; adif: string }[])

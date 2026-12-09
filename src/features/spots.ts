@@ -4,6 +4,7 @@
 //
 // Env: W1GIV_DXCLUSTER=host:port (default dxc.ve7cc.net:23, "off" to disable), W1GIV_RBN=1 (telnet.reversebeacon.net:7000),
 // W1GIV_POTA=0 to stop POTA polling. The cluster and RBN logins use the first live station's callsign.
+import { recordRbn } from './perf.js';
 import { liveStation } from '../stations.js';
 import { Socket } from 'node:net';
 import type { Feature } from './types.js';
@@ -635,7 +636,7 @@ function startFeeds(cfg: Config, log: Log): () => void {
       status.rbn.okAt = new Date().toISOString();
       const keep = rbnFilter(s, home, myBase);
       if (keep === 'near') addSpot(s);
-      else if (keep === 'me') { heardMe.push(s); status.rbn.lastSpot = new Date().toISOString(); }
+      else if (keep === 'me') { heardMe.push(s); status.rbn.lastSpot = new Date().toISOString(); try { recordRbn(log, s); } catch { /* never stop the feed */ } }
     }));
   }
 

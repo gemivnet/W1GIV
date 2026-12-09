@@ -23,7 +23,7 @@ const fmtUtc = (u: string) => (/^\d{6}$/.test(u) ? `${u.slice(0, 2)}:${u.slice(2
 /** Worked this call on this band already (in any mode): the log needs nothing from them here. */
 const workedHere = (d: WDecode) => !!d.call && (d.needed === null || d.needed === 'mode');
 function rowColor(d: WDecode, hi: boolean, period: number): string | undefined {
-  if (d.toMe) return '#A8DDB6';
+  if (d.toMe) return '#FAD4D4'; // light red (the owner's call, 2026-12-09: CQs are the greens)
   if (workedHere(d)) return '#E6E7EA';
   if (hi) return '#E4EEFD';
   if (d.cq) return d.dx ? '#C9E9D2' : '#E8F5EB';
@@ -220,7 +220,7 @@ export default function Digital() {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 14px 6px', flexWrap: 'wrap' }}>
                 <h2>Band activity</h2>{inst.band && <span className="chip">{inst.band.toLowerCase()}</span>}<div style={{ flex: 1 }} />
                 <span style={{ display: 'flex', gap: 10, fontSize: 11, color: 'var(--muted)', alignItems: 'center' }} aria-label="Colors">
-                  {([['#E8F5EB', 'CQ'], ['#C9E9D2', 'DX CQ'], ['#A8DDB6', 'To you'], ['#E4EEFD', 'Needed'], ['#E6E7EA', 'Worked on this band']] as const).map(([c, t]) => (
+                  {([['#E8F5EB', 'CQ'], ['#C9E9D2', 'DX CQ'], ['#FAD4D4', 'To you'], ['#E4EEFD', 'Needed'], ['#E6E7EA', 'Worked on this band']] as const).map(([c, t]) => (
                     <span key={t} style={{ display: 'flex', gap: 4, alignItems: 'center' }}><span style={{ width: 10, height: 10, borderRadius: 3, background: c, border: '1px solid var(--line)' }} />{t}</span>))}
                 </span>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}><input type="checkbox" checked={highlight} onChange={(e) => setHighlight(e.target.checked)} />Highlight needed</label>

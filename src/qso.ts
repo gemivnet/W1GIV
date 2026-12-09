@@ -61,6 +61,9 @@ export function sameContact(a: QsoCore, b: QsoCore): boolean {
 }
 
 // ADIF band plan edges in MHz.
+/** Band edges in MHz, e.g. bandEdges('40M') = [7.0, 7.3]. */
+export function bandEdges(band: string): [number, number] | null { const b = BANDS.find(([, , l]) => l === band.toUpperCase()); return b ? [b[0], b[1]] : null; }
+
 const BANDS: [number, number, string][] = [
   [0.1357, 0.1378, '2190M'], [0.472, 0.479, '630M'], [1.8, 2.0, '160M'], [3.5, 4.0, '80M'],
   [5.06, 5.45, '60M'], [7.0, 7.3, '40M'], [10.1, 10.15, '30M'], [14.0, 14.35, '20M'],

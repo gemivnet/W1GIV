@@ -1,17 +1,17 @@
 // PSK Reporter: who decoded our signal. Every 5 minutes (their limit for a query) the server asks
-// retrieve.pskreporter.info for reception reports of the live station's call, keeps them in psk_reports (7 days), and
+// retrieve.pskreporter.info for reception reports of the live station's call, keeps them in psk_reports (for good: the
+// antenna comparisons in perf.ts read them), and
 // serves them with distance and bearing from the live station's grid: a map, per-band reach and SNR, and an SNR trend
 // that shows whether a power or antenna change helped. W1GIV_PSK=off turns it off.
 import type { Config } from '../config.js';
 import type { Log } from '../db.js';
 import { gridToLatLon, pathTo } from '../geo.js';
-import { bandFromFreq } from '../qso.js';
+import { bandEdges, bandFromFreq } from '../qso.js';
 import { liveStation } from '../stations.js';
 import type { Feature } from './types.js';
 
 export const PSK_URL = process.env.W1GIV_PSK_URL || 'https://retrieve.pskreporter.info/query';
 const EVERY_MS = 5 * 60_000;
-const KEEP_S = 7 * 86400;
 
 export interface PskReport { rxCall: string; rxGrid: string; freq: number; mode: string; snr: number | null; at: number; dxcc: string }
 
@@ -30,7 +30,7 @@ export function parsePskXml(xml: string): PskReport[] {
 }
 
 /** Poll status; exported so the screenshot script can mark a demo poll as done. */
-export const pskState = { okAt: null as string | null, error: null as string | null, nextAt: 0, call: '' };
+export const pskState = { okAt: null as string | null, error: null as string | null, nextAt: 0, call: '', neighbours: null as null | { at: string; kind: string; band: string; stored: number; error: string | null } };
 const state = pskState;
 export const pskHealth = () => ({ okAt: state.okAt, error: state.error });
 
@@ -47,9 +47,46 @@ export async function pollPsk(log: Log, call: string, seconds = 3600, fetchImpl:
     const band = bandFromFreq(String(r.freq / 1e6)) ?? '';
     n += Number(ins.run(call, r.rxCall, r.rxGrid, r.freq, band, r.mode, r.snr, r.at, r.dxcc).changes);
   }
-  log.db.prepare('DELETE FROM psk_reports WHERE at < ?').run(Math.floor(Date.now() / 1000) - KEEP_S);
   return n;
 }
+
+/**
+ * Neighbours, for the antenna comparisons (perf.ts): nearby stations judged at the same moment by the same receivers,
+ * so propagation cancels. `tx`: reports of every sender in our grid square on one band; `rx`: reports by every receiver
+ * in our grid square on one band. All are kept (reach compares how many receivers each station got, so the ones that
+ * missed us count too); our own call is left out. A busy evening is a few MB.
+ */
+export async function pollNeighbours(log: Log, kind: 'tx' | 'rx', grid4: string, band: string, me: string, seconds = 1500, fetchImpl: typeof fetch = fetch): Promise<number> {
+  const e = bandEdges(band);
+  if (!e || !/^[A-R]{2}\d{2}$/i.test(grid4)) return 0;
+  const who = kind === 'tx' ? 'senderCallsign' : 'receiverCallsign';
+  const url = `${PSK_URL}?${who}=${grid4.toUpperCase()}&modify=grid&flowStartSeconds=-${seconds}&rronly=1&noactive=1&frange=${Math.round(e[0] * 1e6)}-${Math.round(e[1] * 1e6)}`;
+  const res = await fetchImpl(url, { headers: { 'User-Agent': 'w1giv-station-console' }, signal: AbortSignal.timeout(90_000) });
+  if (!res.ok) throw new Error(`PSK Reporter answered HTTP ${res.status}`);
+  const text = await res.text();
+  if (!/<receptionReports/.test(text)) throw new Error(`PSK Reporter sent something else: ${text.slice(0, 80).replace(/\s+/g, ' ')}`);
+  const B = band.toUpperCase();
+  let n = 0;
+  if (kind === 'tx') {
+    const ins = log.db.prepare('INSERT OR IGNORE INTO psk_ref_tx (at, band, rx_call, rx_grid, ref_call, ref_grid, snr) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    for (const m of text.matchAll(/<receptionReport\s([^>]*?)\/?>/g)) {
+      const a = attrs(m[1]!);
+      const ref = (a.senderCallsign ?? '').toUpperCase(), rx = (a.receiverCallsign ?? '').toUpperCase();
+      if (!ref || !rx || ref === me || a.sNR === undefined) continue;
+      n += Number(ins.run(Number(a.flowStartSeconds), B, rx, a.receiverLocator ?? '', ref, a.senderLocator ?? '', Number(a.sNR)).changes);
+    }
+  } else {
+    const ins = log.db.prepare('INSERT OR IGNORE INTO psk_ref_rx (at, band, sender, rx_call, rx_grid, snr) VALUES (?, ?, ?, ?, ?, ?)');
+    for (const m of text.matchAll(/<receptionReport\s([^>]*?)\/?>/g)) {
+      const a = attrs(m[1]!);
+      const snd = (a.senderCallsign ?? '').toUpperCase(), rx = (a.receiverCallsign ?? '').toUpperCase();
+      if (!rx || !snd || rx === me || a.sNR === undefined) continue;
+      n += Number(ins.run(Number(a.flowStartSeconds), B, snd, rx, a.receiverLocator ?? '', Number(a.sNR)).changes);
+    }
+  }
+  return n;
+}
+const attrs = (s: string) => { const a: Record<string, string> = {}; for (const kv of s.matchAll(/(\w+)="([^"]*)"/g)) a[kv[1]!] = kv[2]!; return a; };
 
 interface Row { rx_call: string; rx_grid: string; freq: number; band: string; mode: string; snr: number | null; at: number; dxcc: string }
 const median = (xs: number[]) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m]! : Math.round((s[m - 1]! + s[m]!) / 2); };
@@ -107,7 +144,13 @@ export const psk: Feature = {
     call TEXT NOT NULL, rx_call TEXT NOT NULL, rx_grid TEXT NOT NULL DEFAULT '', freq INTEGER NOT NULL, band TEXT NOT NULL DEFAULT '',
     mode TEXT NOT NULL DEFAULT '', snr INTEGER, at INTEGER NOT NULL, dxcc TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (call, rx_call, at, freq));
-    CREATE INDEX IF NOT EXISTS psk_reports_at ON psk_reports(call, at);`,
+    CREATE INDEX IF NOT EXISTS psk_reports_at ON psk_reports(call, at);
+    CREATE TABLE IF NOT EXISTS psk_ref_tx (at INTEGER NOT NULL, band TEXT NOT NULL, rx_call TEXT NOT NULL, rx_grid TEXT NOT NULL DEFAULT '',
+      ref_call TEXT NOT NULL, ref_grid TEXT NOT NULL DEFAULT '', snr INTEGER NOT NULL, PRIMARY KEY (at, band, rx_call, ref_call)) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS psk_ref_rx (at INTEGER NOT NULL, band TEXT NOT NULL, sender TEXT NOT NULL, rx_call TEXT NOT NULL, rx_grid TEXT NOT NULL DEFAULT '',
+      snr INTEGER NOT NULL, PRIMARY KEY (at, band, sender, rx_call)) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS psk_ref_tx_band ON psk_ref_tx(band, at);
+    CREATE INDEX IF NOT EXISTS psk_ref_rx_band ON psk_ref_rx(band, at);`,
   routes: [
     {
       method: 'GET', path: '/api/psk', handle: ({ cfg, log, url }) => pskView(cfg, log, {
@@ -117,15 +160,35 @@ export const psk: Feature = {
   ],
   start: (cfg, log) => {
     if (process.env.W1GIV_PSK === 'off') return;
-    let first = true, timer: NodeJS.Timeout | undefined, stopped = false;
+    let first = true, timer: NodeJS.Timeout | undefined, stopped = false, k = 0;
+    const rr = { tx: 0, rx: 0 };
+    // One query per 5 minutes in all (PSK Reporter's limit): our own reports every other slot, the neighbours (transmit
+    // and receive side, one active band each time, in turn) in the slots between; a slot with nothing to ask is idle.
     const tick = async () => {
       const st = liveStation(cfg.stations);
       const call = st?.callsign ?? cfg.stations[0]?.callsign ?? '';
+      const slot = k++ % 4;
+      const kind = slot === 1 ? 'tx' : 'rx';
       try {
-        // the first query after a start fills the last 24 hours, then 30 minutes each time (overlap is ignored)
-        await pollPsk(log, call, first ? 86400 : 1800);
-        first = false; state.okAt = new Date().toISOString(); state.error = null;
-      } catch (e) { state.error = (e as Error).message; }
+        if (slot % 2 === 0 || first) {
+          // the first query after a start fills the last 24 hours, then 30 minutes each time (overlap is ignored)
+          await pollPsk(log, call, first ? 86400 : 1800);
+          first = false; state.okAt = new Date().toISOString(); state.error = null;
+        } else if (st && process.env.W1GIV_PSK_NEIGHBOURS !== 'off') {
+          const since = Date.now() - 40 * 60_000;
+          const bands = (kind === 'tx'
+            ? log.db.prepare('SELECT DISTINCT band FROM perf_tx WHERE start >= ? ORDER BY band').all(since)
+            : log.db.prepare('SELECT DISTINCT band FROM perf_rx WHERE at >= ? ORDER BY band').all(since)) as { band: string }[];
+          if (bands.length) {
+            const band = bands[rr[kind]++ % bands.length]!.band;
+            const n = await pollNeighbours(log, kind, st.grid.slice(0, 4), band, call);
+            state.neighbours = { at: new Date().toISOString(), kind, band, stored: n, error: null };
+          }
+        }
+      } catch (e) {
+        if (slot % 2 === 0) state.error = (e as Error).message;
+        else state.neighbours = { at: new Date().toISOString(), kind, band: '', stored: 0, error: (e as Error).message };
+      }
       if (!stopped) { state.nextAt = Date.now() + EVERY_MS; timer = setTimeout(() => void tick(), EVERY_MS); timer.unref(); }
     };
     timer = setTimeout(() => void tick(), 5_000); timer.unref();

@@ -1,5 +1,6 @@
 // Solar and propagation data from N0NBH (hamqsl.com/solarxml.php): fetched hourly, kept in memory and in the
 // solar_cache table so a restart shows the last value at once. N0NBH updates every few hours; once an hour is plenty.
+import { recordSolar } from './perf.js';
 import type { Feature } from './types.js';
 import { Reply } from './types.js';
 import type { Log } from '../db.js';
@@ -102,6 +103,7 @@ async function refresh(log: Log): Promise<void> {
       ON CONFLICT(id) DO UPDATE SET fetched_at = excluded.fetched_at, xml = excluded.xml`).run(fetchedAt, xml);
     current = { data, fetchedAt };
     lastError = null;
+    recordSolar(log, data);
   } catch (e) {
     lastError = (e as Error).message;
   }

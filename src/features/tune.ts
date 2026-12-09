@@ -3,6 +3,7 @@
 // had (frequency, mode, power) is put back afterwards, and the carrier is always unkeyed: in a finally block and by
 // a watchdog timer, whatever fails in between. Refuses while the radio is already transmitting, and stops WSJT-X
 // auto TX first so it does not start sending in the middle.
+import { recordTune } from './perf.js';
 import type { Log } from '../db.js';
 import type { Config } from '../config.js';
 import type { Feature } from './types.js';
@@ -108,7 +109,7 @@ async function tune(cfg: Config, log: Log, b: Record<string, unknown>): Promise<
     const r = await runTune(c, { freqs, mode, level: Math.round((watts / max) * 1000) / 1000, seconds });
     const f0 = r.points[0]?.freq ?? 0;
     const out: TuneResult = { at: new Date().toISOString(), band: bandFromFreq(String(f0 / 1e6)) ?? '', mode, watts, ...r };
-    if (out.band) log.setState(`tune.${out.band}`, JSON.stringify(out));
+    if (out.band) { log.setState(`tune.${out.band}`, JSON.stringify(out)); recordTune(log, out); }
     return out;
   } finally { j.close(); release(); BUSY.delete(log); }
 }

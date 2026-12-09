@@ -224,3 +224,31 @@ test('wsjtx: no decode pass for three periods reads as stalled audio', () => {
   hub.handle(encode.status('WSJT-X', { ...status, mode: 'FT8', trPeriod: 15, decoding: false }), from);
   assert.ok((hub.json().instances[0]!.stalledS ?? 0) >= 50);
 });
+
+test('wsjtx: a 73 to a leftover DX call is stopped at once and its auto-log held', (t) => {
+  t.after(() => { delete process.env.W1GIV_FAKE_NOW; });
+  const at = (s: string) => { process.env.W1GIV_FAKE_NOW = `2026-12-09T06:${s}Z`; };
+  const log = new Log(':memory:', stations); applySchemas(log);
+  const hub = new Hub(log, cfg);
+  const sent: [number, boolean][] = [];
+  (hub as unknown as { send: (i: unknown, b: Buffer) => Promise<void> }).send = async (_i, b) => { sent.push([b.readUInt32BE(8), b.at(-1) === 1]); };
+  const from = { address: '127.0.0.1', port: 50000 };
+  const me = live.callsign;
+  const st = (o: Partial<WStatus>) => hub.handle(encode.status('WSJT-X', { ...status, dialHz: 14_074_000, dxCall: 'KG6PH', txEnabled: true, ...o }), from);
+  at('10:00'); hub.handle(encode.decode('WSJT-X', dec('CQ XQ3SK FF46', 1650)), from); // watching 20 m for a while
+  at('13:00'); st({ transmitting: true, txMessage: `CQ ${me} EM58` });
+  at('13:14'); st({ transmitting: false, txMessage: `CQ ${me} EM58` });
+  at('14:30'); st({ transmitting: true, txMessage: `KG6PH ${me} 73` });
+  assert.deepEqual(sent.filter(([x]) => x !== T.Replay), [[T.HaltTx, false]], 'halted now');
+  assert.match(hub.json().instances[0]!.notice!.text, /KG6PH has not called you on 20m/);
+  // and if WSJT-X logs it anyway, it waits for review instead of going into the log and to QRZ
+  hub.handle(encode.adif('WSJT-X', `<CALL:5>KG6PH <QSO_DATE:8>20261209 <TIME_ON:6>061330 <BAND:3>20m <MODE:3>FT8 <FREQ:9>14.075310 <RST_SENT:3>-01 <RST_RCVD:3>-16 <STATION_CALLSIGN:${me.length}>${me} <MY_GRIDSQUARE:${live.grid.length}>${live.grid} <EOR>`), from);
+  const l = hub.json().instances[0]!.logged[0]!;
+  assert.equal(l.id, null);
+  assert.match(l.error!, /Never decoded KG6PH calling you on 20m/);
+  // a station that did call is answered and logged as usual
+  at('16:00'); hub.handle(encode.decode('WSJT-X', dec(`${me} XQ3SK -09`, 1650)), from);
+  sent.length = 0;
+  at('16:15'); st({ transmitting: true, dxCall: 'XQ3SK', txMessage: `XQ3SK ${me} R-18` });
+  assert.deepEqual(sent, []);
+});
