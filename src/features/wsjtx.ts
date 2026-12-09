@@ -17,6 +17,7 @@ import { activeRigId, getRig, setRig, watcher } from './rigs/index.js';
 import { check60, is60m, where60 } from '../rules60.js';
 import { recordRx, recordTx } from './perf.js';
 import { reportDecode, setReceiverSource } from './pskupload.js';
+import { audioStep, type AudioState } from './txaudio.js';
 import { entityOf, neededFor } from './spots.js';
 import { lookupCall } from './lookup.js';
 import { awards } from '../extras.js';
@@ -249,7 +250,7 @@ export interface Instance {
   /** When WSJT-X last started a decode pass (ms), to spot a stalled audio stream. */
   lastDecodeAt?: number;
   /** Meter readings of the current (or last) transmission. */
-  meter?: { at: string; swr: number | null; peakSwr: number | null; fwd: number | null; alc: number | null; band: string };
+  meter?: { at: string; swr: number | null; peakSwr: number | null; fwd: number | null; alc: number | null; band: string; setW?: number | null };
   swrTimer?: NodeJS.Timeout;
   /** The period (HHMMSS) in which the server last answered a caller of our CQ. */
   answeredUtc?: string;
@@ -415,6 +416,28 @@ export class Hub {
   constructor(private log: Log, private cfg: Config) {}
 
   /** The active rig and the power it is set to, read now; tests replace this. */
+  /** The desktop helper's playback level and the server's last change to it (txaudio.ts). */
+  audio: AudioState = { volume: null, at: null, changedAt: null, from: null, reason: null };
+  /**
+   * The helper reports the level it has; the answer is the level it should set, or null. Changes only on a reading
+   * taken with PTT on in the last 2.5 s, at most one step every 1.5 s, so each step is judged on fresh ALC.
+   */
+  audioReport(volume: number): { volume: number | null; pollMs: number } {
+    const now = clock().getTime();
+    this.audio.volume = volume; this.audio.at = new Date(now).toISOString();
+    const live = [...this.instances.values()].find((i) => now - Date.parse(i.lastSeen) < STALE_MS && i.status);
+    const tx = !!live?.status?.transmitting;
+    const pollMs = tx || live?.status?.txEnabled ? 1000 : 5000;
+    const m = live?.meter;
+    if (!tx || !m || now - Date.parse(m.at) > 2500) return { volume: null, pollMs };
+    if (this.audio.changedAt && now - Date.parse(this.audio.changedAt) < 1500) return { volume: null, pollMs };
+    const next = audioStep(volume, m.alc, m.fwd, m.setW ?? null);
+    if (next === null) return { volume: null, pollMs };
+    this.audio = { ...this.audio, changedAt: new Date(now).toISOString(), from: volume,
+      reason: next < volume ? `ALC ${Math.round((m.alc ?? 0) * 100)}%: drive down` : `no ALC, ${m.fwd} W of ${m.setW} W: drive up` };
+    return { volume: next, pollMs };
+  }
+
   readPower = async (): Promise<{ rid: number | null; watts: number | null }> => {
     const rid = activeRigId(this.log);
     if (!rid) return { rid: null, watts: null };
@@ -784,6 +807,7 @@ export class Hub {
         }
       }
       if (st.alc !== undefined) { meter.alc = st.alc; inst.txAcc?.alc.push(st.alc); }
+      meter.setW = st.power ?? null;
       if (st.swr === undefined) return;
       inst.txAcc?.swr.push(st.swr);
       meter.swr = st.swr; meter.peakSwr = Math.max(meter.peakSwr ?? 0, st.swr);
@@ -893,6 +917,7 @@ export class Hub {
       instances,
       lastHeard: instances.length ? null : this.lastHeard(),
       triesLimit: triesLimit(this.log), swr: swrLimits(this.log),
+      audio: { ...this.audio, helper: !!this.audio.at && clock().getTime() - Date.parse(this.audio.at) < 15_000 },
       // only on a full fetch (since=0) and once a minute after, to keep the 0.5 s polls small
       ...(since === 0 || Date.now() - this.awardsSent > 60_000 ? (this.awardsSent = Date.now(), { awards: this.awardsNow() }) : {}),
     };
@@ -1046,6 +1071,14 @@ export const wsjtx: Feature = {
         }
         await hubFor(c.log, c.cfg).send(inst, encode.reply(inst.id, d, 0));
         return { ok: true };
+      }),
+    },
+    {
+      // from the desktop helper: the playback level it has now; the answer is the level to set (null: leave it)
+      method: 'POST', path: '/api/wsjtx/audio', handle: wrap(async (c) => {
+        const v = Number((await obj(c)).volume);
+        if (!(v >= 0 && v <= 1)) throw new Bad('volume: 0 to 1');
+        return hubFor(c.log, c.cfg).audioReport(v);
       }),
     },
     {

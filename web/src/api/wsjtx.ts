@@ -53,6 +53,8 @@ export interface WsjtxReply {
   /** When no instance is linked: when WSJT-X was last heard, or last logged a QSO here. */
   lastHeard?: string | null;
   listening: { port: number; error: string | null; advertise: string | null }; instances: WInstance[]; triesLimit: number; swr: { warn: number; stop: number };
+  /** Automatic FT8 drive: the PC helper's playback level for the radio's USB audio and the last change. */
+  audio?: { volume: number | null; at: string | null; changedAt: string | null; from: number | null; reason: string | null; helper: boolean };
   /** DXCC entities (numbers as strings) and US states worked and confirmed, over all stations. */
   awards?: { dxcc: { worked: string[]; confirmed: string[] }; states: { worked: string[]; confirmed: string[] } } }
 

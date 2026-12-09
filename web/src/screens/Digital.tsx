@@ -360,7 +360,10 @@ export default function Digital() {
                       <span className="lbl" style={{ width: 52 }}>{st?.transmitting ? 'TX NOW' : 'LAST TX'}</span>
                       {m.fwd !== null && <span className="chip m">{m.fwd} W out</span>}
                       {peak !== null && <span className={tone + ' m'} title={`Warns at ${lim.warn}, stops TX at ${lim.stop}`}>SWR {(st?.transmitting ? m.swr ?? peak : peak).toFixed(1)}{peak >= lim.warn ? (peak >= lim.stop ? ' stopped' : ' high') : ''}</span>}
-                      {m.alc !== null && <span className="chip m" title="ALC: keep low for a clean signal; raise it means too much audio">ALC {Math.round(m.alc * 100)}%</span>}
+                      {m.alc !== null && <span className={m.alc > 0.3 ? 'chip warn m' : 'chip m'} title="ALC: near zero is a clean signal; the drive is set automatically to keep it there">ALC {Math.round(m.alc * 100)}%</span>}
+                      {data?.audio?.helper && data.audio.volume !== null
+                        ? <span className="chip m" title={data.audio.reason ? `Last change: ${data.audio.reason}` : 'Set automatically from the ALC reading'}>drive {Math.round(data.audio.volume * 100)}% auto</span>
+                        : <span className="chip warn" title="The helper on the WSJT-X computer that sets the audio level is not running">drive: helper off</span>}
                     </div>
                   );
                 })()}

@@ -1,0 +1,59 @@
+# w1giv TX audio helper, for the Windows computer running WSJT-X. Every second while WSJT-X may transmit (every 5 s
+# otherwise) it tells the w1giv server the Windows playback level of the radio's USB audio device and sets the level
+# the server answers with. The server decides from the radio's ALC and forward power (src/features/txaudio.ts), so
+# FT8 drive stays clean without anyone moving a slider.
+#   powershell -WindowStyle Hidden -File w1giv-tx-audio.ps1 -Server https://<w1giv host> [-Device 'Speakers (USB Audio CODEC )']
+# Run it at logon (a scheduled task). It only ever changes that one device's volume.
+param([Parameter(Mandatory = $true)][string]$Server, [string]$Device = 'USB Audio CODEC')
+
+Add-Type -TypeDefinition @"
+using System; using System.Runtime.InteropServices;
+[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioEndpointVolume {
+  int RegisterControlChangeNotify(IntPtr p); int UnregisterControlChangeNotify(IntPtr p);
+  int GetChannelCount(out uint n); int SetMasterVolumeLevel(float db, Guid ctx); int SetMasterVolumeLevelScalar(float v, Guid ctx);
+  int GetMasterVolumeLevel(out float db); int GetMasterVolumeLevelScalar(out float v);
+}
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice { int Activate(ref Guid iid, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); int OpenPropertyStore(int a, out IPropertyStore s); int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id); int GetState(out int s); }
+[Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceCollection { int GetCount(out uint n); int Item(uint i, out IMMDevice d); }
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator { int EnumAudioEndpoints(int flow, int mask, out IMMDeviceCollection c); }
+[Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IPropertyStore { int GetCount(out int n); int GetAt(int i, out PROPERTYKEY k); int GetValue(ref PROPERTYKEY k, out PROPVARIANT v); }
+[StructLayout(LayoutKind.Sequential)] struct PROPERTYKEY { public Guid fmtid; public int pid; }
+[StructLayout(LayoutKind.Explicit)] struct PROPVARIANT { [FieldOffset(0)] public short vt; [FieldOffset(8)] public IntPtr p; }
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator {}
+public static class W1Vol {
+  static IAudioEndpointVolume Find(string name) {
+    var e = (IMMDeviceEnumerator)new MMDeviceEnumerator(); IMMDeviceCollection c; e.EnumAudioEndpoints(0, 1, out c);
+    uint n; c.GetCount(out n);
+    var key = new PROPERTYKEY { fmtid = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), pid = 14 };
+    for (uint i = 0; i < n; i++) {
+      IMMDevice d; c.Item(i, out d); IPropertyStore s; d.OpenPropertyStore(0, out s); PROPVARIANT v; s.GetValue(ref key, out v);
+      string fn = Marshal.PtrToStringUni(v.p) ?? "";
+      if (fn.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0) {
+        var iid = typeof(IAudioEndpointVolume).GUID; object o; d.Activate(ref iid, 23, IntPtr.Zero, out o); return (IAudioEndpointVolume)o;
+      }
+    }
+    return null;
+  }
+  public static float Get(string name) { var v = Find(name); if (v == null) return -1; float x; v.GetMasterVolumeLevelScalar(out x); return x; }
+  public static bool Set(string name, float x) { var v = Find(name); if (v == null) return false; v.SetMasterVolumeLevelScalar(x, Guid.Empty); return true; }
+}
+"@
+
+$headers = @{ 'X-W1GIV' = '1' }
+$wait = 5000
+while ($true) {
+  try {
+    $vol = [W1Vol]::Get($Device)
+    if ($vol -ge 0) {
+      $r = Invoke-RestMethod -Method Post -Uri "$Server/api/wsjtx/audio" -Headers $headers -ContentType 'application/json' -Body (@{ volume = [math]::Round($vol, 3) } | ConvertTo-Json) -TimeoutSec 5
+      if ($null -ne $r.volume) { [void][W1Vol]::Set($Device, [float]$r.volume) }
+      if ($r.pollMs) { $wait = [int]$r.pollMs }
+    } else { $wait = 30000 }
+  } catch { $wait = 10000 }
+  Start-Sleep -Milliseconds $wait
+}

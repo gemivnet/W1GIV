@@ -506,3 +506,19 @@ test('wsjtx: our transmissions are kept per period for the page, and a band chan
   at('00:50.000'); st({ transmitting: false, dialHz: 7_074_000 });
   assert.ok(hub.json().instances[0]!.bandSince, 'moving to 40 m starts the list afresh');
 });
+
+test('wsjtx: the desktop helper gets a lower level only on a fresh reading with PTT on, one step at a time', (t) => {
+  clean(t);
+  const { st, hub, inst } = rig({ txEnabled: false });
+  at('00:00.000'); st({});
+  assert.deepEqual(hub.audioReport(0.8), { volume: null, pollMs: 5000 }, 'idle: nothing, poll slowly');
+  at('00:01.000'); st({ txEnabled: true, transmitting: true });
+  const i = inst() as unknown as { meter: { at: string; alc: number; fwd: number; setW: number; swr: null; peakSwr: null; band: string } };
+  i.meter = { at: new Date(Date.parse(process.env.W1GIV_FAKE_NOW!)).toISOString(), alc: 0.77, fwd: 24, setW: 25, swr: null, peakSwr: null, band: '20M' };
+  assert.deepEqual(hub.audioReport(0.8), { volume: 0.56, pollMs: 1000 });
+  assert.deepEqual(hub.audioReport(0.56), { volume: null, pollMs: 1000 }, 'the next step waits for a reading at the new level');
+  at('00:05.000');
+  assert.equal(hub.audioReport(0.56).volume, null, 'a reading 4 s old is not used');
+  assert.match(hub.json().audio.reason!, /ALC 77%: drive down/);
+  assert.equal(hub.json().audio.helper, true);
+});
