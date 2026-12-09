@@ -6,8 +6,8 @@
 
 /** ALC above this (0..1 of the meter) is too much drive. */
 export const ALC_HIGH = 0.3;
-/** ALC under this counts as none: room to raise the drive if the output is short of the power set. */
-export const ALC_NONE = 0.05;
+/** ALC under this leaves room to raise the drive when the output is short of the power set (the IC-7100 reads 10% or so even with no limiting). */
+export const ALC_NONE = 0.15;
 export const VOL_MIN = 0.05;
 
 /**
