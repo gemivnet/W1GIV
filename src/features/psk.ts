@@ -208,17 +208,18 @@ export const psk: Feature = {
     const rr = { tx: 0, rx: 0 };
     const asked = new Map<string, number>(); // receivers asked for the senders they heard (band|call -> when)
     // One query per 5 minutes in all (PSK Reporter's limit), in a 20-minute cycle: our own reports (from the last
-    // success, so a failed poll loses nothing), then two transmit-side neighbour queries (each asks one receiver that
-    // heard us), then the receive side. Neighbours are asked for only while we are on the band: data from other
+    // success, so a failed poll loses nothing), a transmit-side neighbour query (asks one receiver that heard us),
+    // our own reports again, then the receive side. Neighbours are asked for only while we are on the band: data from other
     // times can never be compared, so the slots stay idle then. Each neighbour query asks back to the end of the last
     // one on that band (5 to 25 minutes).
     const tick = async () => {
       const st = liveStation(cfg.stations);
       const call = st?.callsign ?? cfg.stations[0]?.callsign ?? '';
+      // own reports every 10 minutes (slots 0 and 2: "heard by" was up to 20 minutes behind), neighbours between
       const slot = k++ % 4;
-      const kind = slot === 1 || slot === 2 ? 'tx' : 'rx';
+      const kind = slot === 1 ? 'tx' : 'rx';
       try {
-        if (slot === 0 || lastOk === null) {
+        if (slot === 0 || slot === 2 || lastOk === null) {
           const started = Date.now();
           await pollPsk(log, call, ownWindow(lastOk));
           lastOk = started; state.okAt = new Date().toISOString(); state.error = null;
@@ -244,7 +245,7 @@ export const psk: Feature = {
           }
         }
       } catch (e) {
-        if (slot === 0 || lastOk === null) state.error = (e as Error).message;
+        if (slot === 0 || slot === 2 || lastOk === null) state.error = (e as Error).message;
         else state.neighbours = { at: new Date().toISOString(), kind, band: '', stored: 0, error: (e as Error).message };
       }
       if (!stopped) { state.nextAt = Date.now() + EVERY_MS; timer = setTimeout(() => void tick(), EVERY_MS); timer.unref(); }

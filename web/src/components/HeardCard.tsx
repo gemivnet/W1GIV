@@ -46,7 +46,7 @@ export function HeardCard({ band, mode, minutes = 30, map = true, size = 340, ba
                 </div>
               </>
             )}
-            <div style={{ fontSize: 11, color: 'var(--muted)' }}>Checked {ago(d.okAt)}, every 5 minutes.{d.error ? ` Last try failed: ${d.error}` : ''}</div>
+            <div style={{ fontSize: 11, color: 'var(--muted)' }}>Checked {ago(d.okAt)}, every 10 minutes.{d.error ? ` Last try failed: ${d.error}` : ''}</div>
           </>
         )}
     </section>
