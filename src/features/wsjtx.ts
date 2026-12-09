@@ -16,6 +16,7 @@ import { kickQrz } from '../qrzlog/sync.js';
 import { activeRigId, getRig, setRig, watcher } from './rigs/index.js';
 import { check60, is60m, where60 } from '../rules60.js';
 import { recordRx, recordTx } from './perf.js';
+import { reportDecode, setReceiverSource } from './pskupload.js';
 import { entityOf, neededFor } from './spots.js';
 import { lookupCall } from './lookup.js';
 import { awards } from '../extras.js';
@@ -531,6 +532,7 @@ export class Hub {
       const at = day + d.timeMs > Date.now() + 60_000 ? day - 86400_000 + d.timeMs : day + d.timeMs;
       const md = d.mode === '~' ? 'FT8' : d.mode === '+' ? 'FT4' : d.mode === '`' ? 'FST4' : inst.status?.mode ?? d.mode;
       try { recordRx(this.log, { at, band, freq: (inst.status?.dialHz ?? 0) + d.df, mode: md, call: p.call, grid: p.grid ?? null, snr: d.snr, dt: d.dt }); } catch { /* collecting never breaks decoding */ }
+      if (inst.status?.dialHz) try { reportDecode(this.log, { call: p.call, grid: p.grid ?? null, hz: inst.status.dialHz + d.df, snr: d.snr, mode: md, at, band }); } catch { /* nor does reporting */ }
       inst.seen.set(`${p.call}|${band}`, nowMs);
       if (p.toMe) inst.addressed.set(`${p.call}|${band}`, { call: p.call, band, at: nowMs, utc, snr: d.snr, message: d.message.trim() });
       if (inst.seen.size > 3000) this.prune(inst, nowMs);
@@ -974,6 +976,16 @@ export function retryPending(cfg: Config, log: Log, id?: number, force = false):
 }
 
 const hubs = new WeakMap<Log, Hub>();
+// PSK Reporter's receiver record: the call and grid WSJT-X is set to, and the active rig's antenna
+setReceiverSource((log) => {
+  const h = hubs.get(log);
+  const st = h ? [...h.instances.values()].find((i) => i.status?.deCall && i.status.deGrid)?.status : null;
+  if (!st) return null;
+  let antenna: string | undefined;
+  try { antenna = (() => { const id = activeRigId(log); return id === undefined ? undefined : getRig(log, id)?.preset?.antenna; })() || undefined; } catch { antenna = undefined; }
+  return { call: st.deCall, grid: st.deGrid, software: 'W1GIV 0.1 (WSJT-X decodes)', ...(antenna ? { antenna } : {}) };
+});
+
 export const hubFor = (log: Log, cfg: Config) => { let h = hubs.get(log); if (!h) { h = new Hub(log, cfg); hubs.set(log, h); } return h; };
 
 class Bad extends Error {}

@@ -1,6 +1,7 @@
 // "Heard by": PSK Reporter receivers that decoded us on this band and mode in the last 30 minutes, as numbers and a
 // map. The median SNR is the figure to watch after a power or antenna change (give it two or three periods).
-import { getPsk, fmtSnr } from '../api/psk';
+import { useState } from 'react';
+import { getPsk, fmtSnr, getPskUpload, setPskUpload, type PskUpload } from '../api/psk';
 import { usePoll } from '../api/spots';
 import { HeardMap, SnrLegend } from './HeardMap';
 import { miles } from '../geo';
@@ -18,6 +19,7 @@ export function HeardCard({ band, mode, minutes = 30, map = true, size = 340, ba
         <h2>Heard by</h2>{band && <span className="chip">{band.toLowerCase()}{mode ? ` ${mode}` : ''}</span>}<div style={{ flex: 1 }} />
         <span style={{ fontSize: 12, color: 'var(--muted)' }}>last {minutes} min · PSK Reporter</span>
       </div>
+      <UploadSwitch />
       {r.error ? <div style={{ fontSize: 13, color: '#9A3D00' }}>Could not load PSK Reporter data.</div>
         : !d ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>Loading…</div>
         : !d.enabled ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>PSK Reporter polling is off on the server.</div>
@@ -48,5 +50,24 @@ export function HeardCard({ band, mode, minutes = 30, map = true, size = 340, ba
           </>
         )}
     </section>
+  );
+}
+
+/** Whether the server reports what we decode to PSK Reporter (so the stations we hear see us on the map too). */
+function UploadSwitch() {
+  const r = usePoll(getPskUpload, [], 60_000);
+  const [now, setNow] = useState<PskUpload | null>(null);
+  const [err, setErr] = useState('');
+  const u = now ?? r.data;
+  if (!u) return null;
+  const flip = (on: boolean) => { setErr(''); setPskUpload(on).then(setNow, (e: Error) => setErr(e.message)); };
+  return (
+    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--ink2)', flexWrap: 'wrap' }}>
+      <input type="checkbox" checked={u.on} onChange={(e) => flip(e.target.checked)} />
+      Report what I decode to PSK Reporter
+      <span style={{ color: u.lastError ? '#9A3D00' : 'var(--muted)' }}>
+        {err ? `Could not change it: ${err}` : !u.on ? '' : u.lastError ? `Last send failed: ${u.lastError}` : u.lastSentAt ? `${u.sent} sent, last ${ago(u.lastSentAt)}${u.queued ? `, ${u.queued} waiting` : ''}` : u.queued ? `${u.queued} waiting, sent every 5 minutes` : 'nothing decoded yet'}
+      </span>
+    </label>
   );
 }

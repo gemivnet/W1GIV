@@ -23,3 +23,16 @@ export async function getPsk(o: { minutes?: number; band?: string; mode?: string
 export const SNR_STEPS: [number, string, string][] = [[-99, '#B9D3F5', 'below -20'], [-20, '#7EAEEC', '-20 to -15'], [-15, '#3D86E0', '-15 to -10'], [-10, '#1764C4', '-10 to 0'], [0, '#0B3F85', 'above 0']];
 export const snrColor = (snr: number | null) => (snr === null ? '#C7CBD1' : [...SNR_STEPS].reverse().find(([lo]) => snr > lo || lo === -99)![1]);
 export const fmtSnr = (s: number | null) => (s === null ? '–' : `${s > 0 ? '+' : ''}${s} dB`);
+
+/** Our own reports to PSK Reporter: the server sends what WSJT-X decodes (src/features/pskupload.ts). */
+export interface PskUpload { on: boolean; queued: number; sent: number; lastSentAt: string | null; lastError: string | null }
+export async function getPskUpload(): Promise<PskUpload> {
+  const res = await fetch('/api/psk/upload');
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json() as Promise<PskUpload>;
+}
+export async function setPskUpload(on: boolean): Promise<PskUpload> {
+  const res = await fetch('/api/psk/upload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json() as Promise<PskUpload>;
+}
