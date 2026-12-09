@@ -225,7 +225,7 @@ export interface Instance {
   id: string; address: string; port: number; version: string; lastSeen: string; status: WStatus | null;
   decodes: DecodeOut[]; logged: { at: string; call: string; band: string; mode: string; id: number | null; error?: string; pending?: number }[];
   /** Transmissions of the current message to the current call (see watchTries). */
-  tries?: { key: string; n: number; stopped: boolean };
+  tries?: { key: string; n: number; stopped: boolean; heardUntil?: number };
   /** The last thing the server did on its own (stopped calling, high SWR). */
   notice?: { at: string; text: string; level?: 'warn' | 'bad' };
   /** Meter readings of the current (or last) transmission. */
@@ -241,6 +241,10 @@ export const swrLimits = (log: Log) => {
   const [w, s] = (log.getState('wsjtx.swr') ?? '2,3').split(',').map(Number);
   return { warn: w! >= 1.2 && w! <= 5 ? w! : 2, stop: s! >= 1.5 && s! <= 10 ? s! : 3 };
 };
+/** Length of one T/R period in ms: WSJT-X's own, else the mode's. */
+/** Seconds per T/R period by mode, when WSJT-X does not say. */
+const PERIOD_S: Record<string, number> = { FT8: 15, FT4: 7.5, JT65: 60, JT9: 60, Q65: 60, FST4: 60, WSPR: 120, MSK144: 15 };
+const periodMs = (st: WStatus) => (st.trPeriod && st.trPeriod > 0 ? st.trPeriod : PERIOD_S[st.mode] ?? 15) * 1000;
 export const triesLimit = (log: Log) => { const v = Number(log.getState('wsjtx.tries') ?? 1); return Number.isInteger(v) && v >= 0 && v <= 20 ? v : 1; };
 
 const GRID = /^[A-R]{2}\d{2}$/;
@@ -415,12 +419,12 @@ export class Hub {
   }
 
   /**
-   * Give up on a station that does not answer. WSJT-X repeats the same message in every one of our periods until the
-   * watchdog; the owner wants to call once (the exchange itself stays automatic). Count transmissions of one message
-   * to one call; when WSJT-X starts sending it again past `tries`, the station did not answer (an answer, even one
-   * decoded at the last moment, changes the message first), so the server sends Halt Tx at once: a fraction of a
-   * second goes out, too little to decode. An earlier version stopped just before the slot and cut off an answer that
-   * was still being decoded (2026-12-09). CQs are not counted.
+   * One call, then stop (the owner's rule; the exchange itself stays automatic). WSJT-X repeats a call every period
+   * until its watchdog. After `tries` transmissions of one message to one call, the server waits for the other
+   * station's period to be decoded: when WSJT-X ends its last decode pass of that period (measured: about 14.8 s into
+   * a 15 s FT8 period, after passes near 11.9 and 13.6 s) and still holds the same message, nobody answered, so it
+   * sends Halt Tx (auto only) before the next slot keys the radio. An answer is decoded by then and has already moved
+   * the message on, so this cannot cut one off. Backstop: if the repeat starts anyway, it is halted at once.
    */
   private watchTries(inst: Instance, next: WStatus): void {
     const prev = inst.status;
@@ -431,12 +435,22 @@ export class Hub {
     if (key !== inst.tries?.key) inst.tries = { key, n: 0, stopped: false };
     if (!calling || !limit) return;
     const t = inst.tries!;
-    if (!next.transmitting || prev?.transmitting) return;
-    if (t.n < limit) { t.n++; return; }
-    if (t.stopped) return;
-    t.stopped = true;
-    this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
-    inst.notice = { at: clock().toISOString(), text: `No answer from ${next.dxCall} after ${t.n} call${t.n === 1 ? '' : 's'}: TX stopped as the repeat began.` };
+    const stop = (when: string, now: boolean) => {
+      t.stopped = true;
+      this.send(inst, encode.haltTx(inst.id, !now)).catch(() => {});
+      inst.notice = { at: clock().toISOString(), text: `No answer from ${next.dxCall} after ${t.n} call${t.n === 1 ? '' : 's'}: auto TX stopped ${when}.` };
+    };
+    if (next.transmitting && !prev?.transmitting) {
+      if (t.n < limit) { t.n++; return; }
+      if (!t.stopped) stop('as the repeat began', true);
+      return;
+    }
+    if (prev?.transmitting && !next.transmitting && t.n >= limit) t.heardUntil = clock().getTime() + 2 * periodMs(next);
+    // the last decode pass of their period just ended, the message is unchanged and WSJT-X still means to call again
+    if (prev?.decoding && !next.decoding && t.n >= limit && !t.stopped && next.txEnabled && t.heardUntil && clock().getTime() < t.heardUntil) {
+      const len = periodMs(next);
+      if (clock().getTime() % len >= len * 0.94) stop('after their period was decoded', false);
+    }
   }
 
   /**

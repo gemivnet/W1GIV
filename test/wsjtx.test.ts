@@ -171,6 +171,34 @@ test('wsjtx: one call, then TX halted as the repeat begins unless they answered'
   assert.deepEqual(run(true).sent, [], 'an answer keeps the exchange going');
 });
 
+test('wsjtx: one call, then auto TX off when their period is fully decoded, before our slot keys', (t) => {
+  t.after(() => { delete process.env.W1GIV_FAKE_NOW; });
+  const at = (s: string) => { process.env.W1GIV_FAKE_NOW = `2026-12-08T12:00:${s}Z`; };
+  const run = (answer: boolean) => {
+    const log = new Log(':memory:', stations); applySchemas(log);
+    const hub = new Hub(log, cfg);
+    const sent: [number, boolean][] = [];
+    (hub as unknown as { send: (i: unknown, b: Buffer) => Promise<void> }).send = async (_i, b) => { sent.push([b.readUInt32BE(8), b.at(-1) === 1]); };
+    const from = { address: '127.0.0.1', port: 50000 };
+    const me = live.callsign;
+    let msg = `K1ABC ${me} EM58`;
+    const st = (o: Partial<WStatus>) => hub.handle(encode.status('WSJT-X', { ...status, dxCall: 'K1ABC', txEnabled: true, txMessage: msg, mode: 'FT8', trPeriod: 15, ...o }), from);
+    at('00.300'); st({ transmitting: true });
+    at('13.000'); st({ transmitting: false });
+    at('26.900'); st({ decoding: true }); at('27.160'); st({ decoding: false }); // early pass: nothing yet
+    const early = sent.filter(([x]) => x !== T.Replay).length;
+    at('29.420'); st({ decoding: true });
+    if (answer) msg = `K1ABC ${me} R-05`; // their answer turns up in the last pass
+    at('29.830'); st({ decoding: false });
+    return { early, sent: sent.filter(([x]) => x !== T.Replay), j: hub.json() };
+  };
+  const a = run(false);
+  assert.equal(a.early, 0, 'the early pass does not stop anything');
+  assert.deepEqual(a.sent, [[T.HaltTx, true]], 'auto only, before 12:00:30');
+  assert.match(a.j.instances[0]!.notice!.text, /after their period was decoded/);
+  assert.deepEqual(run(true).sent, [], 'an answer in the last pass keeps the exchange going');
+});
+
 test('wsjtx: calling CQ, the first caller in a period is answered', () => {
   const log = new Log(':memory:', stations); applySchemas(log);
   const hub = new Hub(log, cfg);
