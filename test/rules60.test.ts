@@ -26,3 +26,17 @@ test('60 m: what gets refused', () => {
   assert.equal(limit60(5_300_000, 'USB'), null);
   assert.equal(limit60(7_074_000, 'PKTUSB'), null);
 });
+
+test('60 m channels: every signal centred on the channel centre (within 50 Hz)', () => {
+  assert.equal(check60(5_331_850, 5_332_150, 'CW', 100), null, 'CW carrier on 5332.0');
+  assert.match(check60(5_330_850, 5_331_150, 'CW', 100)!, /centred on the channel centre \(5332.0 kHz\): put the CW carrier on 5332.0 kHz/);
+  const v = spanOf(5_330_500, 'USB')!;
+  assert.equal(check60(v[0], v[1], 'USB', 100), null, 'voice at the channel dial');
+  const off = spanOf(5_330_700, 'USB')!;
+  assert.match(check60(off[0], off[1], 'USB', 100)!, /set the USB dial to 5330.5 kHz/);
+  assert.equal(check60(5_331_975, 5_332_025, 'PKTUSB', 100), null, 'FT8 at dial 5330.5 with the audio at 1475 to 1525 Hz');
+  assert.match(check60(5_330_800, 5_330_850, 'PKTUSB', 100)!, /audio centred on 1500 Hz/);
+  assert.equal(limit60(5_330_700, 'USB'), null, 'off-centre voice has no power limit because it is not allowed');
+  assert.equal(limit60(5_332_000, 'CW'), 100);
+  assert.equal(check60(5_357_200, 5_357_250, 'PKTUSB', 9), null, 'the segment needs no centring');
+});

@@ -1,14 +1,14 @@
 // Operate: the main station screen. REAL: header, Recent, log form, worked-before, lookup (/api/lookup), next net, spots (/api/spots), conditions
 // (/api/solar), next contest and satellite pass. The radio panel is live through rigctld when the active rig answers, else set by hand.
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, useLoad, type Qso } from '../api';
 import { liveStation, useApp } from '../app';
 import { Link, useRouter } from '../router';
 import { Icon } from '../components/Icon';
 import { Failed, Loading, useNarrow } from '../components/ui';
 import { band, date, freq as fmtFreq, lotw, mode, rst, utc } from '../format';
-import { BANDS, MODES, type ModeKey } from '../bandplan';
-import { rigsApi, setActiveRig, spotTune, useActiveRigState, fmtS } from '../api/rigs';
+import { BANDS, CHANNELS_60, MODES, bandTarget, type ModeKey } from '../bandplan';
+import { parseMhz, rigsApi, setActiveRig, spotTune, useActiveRigState, fmtS, type RigState } from '../api/rigs';
 import { spotsApi, spotFreq, usePoll, why } from '../api/spots';
 import { solarApi, conditionCls, bandRange } from '../api/solar';
 import { useNextPass } from '../api/sats';
@@ -73,15 +73,26 @@ export default function Operate() {
   // Rig control: the active rig through rigctld on the shack Pi. When it answers, the radio is the source of truth.
   const rig = useLoad(() => rigsApi.active().catch(() => undefined), []);
   const rs = useActiveRigState();
-  const online = rs?.status === 'online';
-  useEffect(() => {
-    if (!online) return;
-    if (rs!.freq) setMhz(Math.round(rs!.freq) / 1e6);
-    const m = fromHamlib(rs!.mode);
+  const online = rs?.status === 'online' && !rs.unreachable;
+  /** Show what the radio has (after a change, or when the server refused one: never a frequency it does not have). */
+  const follow = (st: RigState | undefined) => {
+    if (!st || st.status !== 'online') return;
+    if (st.freq) setMhz(Math.round(st.freq) / 1e6);
+    const m = fromHamlib(st.mode);
     if (m) setMd(m);
-  }, [online, rs?.freq, rs?.mode]);
+  };
+  const rsRef = useRef(rs);
+  rsRef.current = rs;
+  useEffect(() => { if (online) follow(rs); }, [online, rs?.freq, rs?.mode]);
   const [tuneErr, setTuneErr] = useState('');
-  const tune = (v: { freq?: number; mode?: string }) => { if (online) setActiveRig(v).then(() => setTuneErr(''), (e: Error) => setTuneErr(e.message)); };
+  const [tuneNote, setTuneNote] = useState('');
+  const tune = (v: { freq?: number; mode?: string }) => {
+    if (!online) return;
+    setActiveRig(v).then(
+      (st) => { setTuneErr(''); setTuneNote(st.notice ?? ''); follow(st); },
+      (e: Error) => { setTuneErr(e.message); setTuneNote(''); follow(rsRef.current); },
+    );
+  };
   const bnd = bandOf(mhz);
 
   // Log form
@@ -94,19 +105,31 @@ export default function Operate() {
     setF({ ...f, [k]: k === 'call' ? e.target.value.toUpperCase().replace(/\s/g, '') : e.target.value });
 
   function pickMode(m: ModeKey) {
+    // in a 60 m channel the dial moves with the mode: CW on the channel centre, voice and data 1.5 kHz below it
+    const ch = bnd?.adif === '60M' ? [5.332, 5.348, 5.373, 5.405].find((c) => Math.abs(mhz - c) <= 0.0018) : undefined;
+    if (ch !== undefined && (m === 'CW' || m === 'USB' || m === 'DATA')) { goTo(m === 'CW' ? ch : Math.round((ch - 0.0015) * 1e4) / 1e4, m); return; }
     if (sent === defRst(md)) setSent(defRst(m));
     if (rcvd === defRst(md)) setRcvd(defRst(m));
     setMd(m);
     tune({ mode: toHamlib(m) });
   }
+  /** Go to a frequency in a mode together (one request, so the server checks the pair, e.g. for 60 m). */
+  function goTo(mhzTo: number, m: ModeKey) {
+    if (sent === defRst(md)) setSent(defRst(m));
+    if (rcvd === defRst(md)) setRcvd(defRst(m));
+    setMhz(mhzTo); setMd(m);
+    tune({ freq: Math.round(mhzTo * 1e6), mode: toHamlib(m) });
+  }
   function pickBand(label: string) {
     const b = BANDS.find((x) => x.label === label)!;
-    if (bnd !== b) { setMhz(b.def); tune({ freq: Math.round(b.def * 1e6) }); }
+    if (bnd === b) return;
+    // keep the kind of operating: CW stays CW, data goes to the FT8 dial, phone to the band's sideband
+    const t = bandTarget(b, md);
+    goTo(t.mhz, t.mode);
   }
   function commitFreq() {
-    const parts = freqText.replace(/,/g, '.').replace(/[^\d.]/g, '').split('.');
-    const v = Number(parts.length > 1 ? `${parts[0]}.${parts.slice(1).join('')}` : parts[0]);
-    if (Number.isFinite(v) && v >= 0.1 && v < 1300) { setMhz(Math.round(v * 1e6) / 1e6); tune({ freq: Math.round(v * 1e6) }); }
+    const v = parseMhz(freqText);
+    if (v !== null) { setMhz(v); tune({ freq: Math.round(v * 1e6) }); }
     setEditing(false);
   }
 
@@ -120,6 +143,19 @@ export default function Operate() {
   const prev = worked.data?.rows[0];
   // Callsign lookup: local FCC license data, then callook, QRZ when configured, cty for the entity
   const look = useLoad(() => (lookCall.length >= 3 ? lookupApi.lookup(lookCall) : Promise.resolve(undefined)), [lookCall]);
+  // Fill name, grid and QTH from the lookup (or the last QSO with them) into empty fields; they stay editable
+  useEffect(() => {
+    const L = look.data?.found ? look.data : undefined;
+    const p = worked.data?.rows[0];
+    if (!L && !p) return;
+    const qth = L ? [L.city, L.state, L.state ? '' : L.country].filter(Boolean).join(', ') : '';
+    setF((cur) => (cur.call.trim() !== lookCall ? cur : {
+      ...cur,
+      name: cur.name || L?.name || p?.fields.NAME || '',
+      grid: cur.grid || L?.grid || p?.fields.GRIDSQUARE || '',
+      qth: cur.qth || qth || p?.fields.QTH || '',
+    }));
+  }, [look.data, worked.data, lookCall]);
   const net = usePoll(() => nextFollowedNet(), [], 300_000);
 
   // Live feeds: needed spots, solar conditions, the next satellite pass
@@ -136,7 +172,9 @@ export default function Operate() {
   /** A spot row: tune the radio to it when the radio answers, else open the Spots screen. */
   function pickSpot(s: { freq: number; mode: string }) {
     if (!online) { go('/spots'); return; }
-    const t = spotTune(s.freq, s.mode); setMhz(t.freq / 1e6); const m = fromHamlib(t.mode); if (m) setMd(m); tune(t);
+    const t = spotTune(s.freq, s.mode);
+    const m = fromHamlib(t.mode);
+    if (m) goTo(t.freq / 1e6, m); else { setMhz(t.freq / 1e6); tune(t); }
   }
 
   function clear() { setF(EMPTY); setSent(defRst(md)); setRcvd(defRst(md)); }
@@ -182,8 +220,7 @@ export default function Operate() {
   }
 
   const stationLabel = live ? `${live.name} · ${live.here?.grid ?? live.grid}` : 'No station';
-  const dateLabel = now.toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
-  const utcLabel = now.toLocaleTimeString('en-GB', { timeZone: 'UTC', hour12: false });
+  // UTC and the date are in the top bar; only local time here
   const localLabel = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' });
   const L = look.data?.found ? look.data : undefined;
   const theirGrid = f.grid.trim() || prev?.fields.GRIDSQUARE || L?.grid || '';
@@ -193,9 +230,13 @@ export default function Operate() {
   const today = now.toISOString().slice(0, 10);
   const freqLabel = fmtFreq(String(mhz));
   const rigName = rig.data?.name ?? live?.rig ?? 'No rig';
-  const linkText = online ? 'connected' : rs?.status === 'offline' ? 'offline' : rs?.status === 'unconfigured' ? 'no Pi address' : 'manual';
-  const linkNote = online ? 'Live from the radio. Band, mode and frequency changes tune it.'
-    : rs?.status === 'offline' ? `Radio not answering${rs.error ? ` (${rs.error})` : ''}. Set by hand.`
+  const unreachable = !!rs?.unreachable;
+  const checking = !rs && !unreachable;
+  const linkText = unreachable ? 'no server' : checking ? 'checking radio' : online ? 'connected' : rs?.status === 'offline' ? 'offline' : rs?.status === 'unconfigured' ? 'no Pi address' : 'manual';
+  const linkNote = unreachable ? 'The station server is not answering, so the frequency shown is the last one known.'
+    : checking ? 'Checking the radio.'
+    : online ? 'Live from the radio. Band, mode and frequency changes tune it.'
+    : rs?.status === 'offline' ? 'Radio offline. Check that it is on.'
     : rs?.status === 'unconfigured' ? 'Set the Pi address on the Rigs page to control this radio. Set by hand for now.'
     : rs?.status === 'none' ? 'No active rig. Set by hand.' : 'Manual rig. Set by hand.';
   // Power only when some recent QSO has it, and never on a phone (the LoTW chip must stay in view).
@@ -214,10 +255,9 @@ export default function Operate() {
         <Link to="/stations" className="btn"><Icon name="stations" size={14} color="var(--link)" width={2} />{stationLabel}</Link>
         <Link to="/stations" className="btn"><span style={muted}>Session</span>{live?.antenna ?? 'No antenna set'}<span style={{ color: 'var(--link)' }}>Edit</span></Link>
         <div style={{ flex: 1 }} />
-        <div className="m" style={{ fontSize: 13, color: 'var(--muted)' }}>
-          {dateLabel} · <span style={{ color: 'var(--ink)', fontWeight: 600 }}>{utcLabel} UTC</span> · {localLabel}
-        </div>
+        <div className="m" style={{ fontSize: 12, color: 'var(--muted)' }}>{localLabel}</div>
       </header>
+      {unreachable && <div role="alert" className="chip bad" style={{ height: 'auto', padding: '8px 12px', whiteSpace: 'normal' }}>The station server is not answering. The radio panel shows the last reading; it reconnects on its own.</div>}
 
       <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <div style={{ flex: '1 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -235,7 +275,7 @@ export default function Operate() {
                 ) : (
                   <button type="button" className="m" title="Click to type a frequency" aria-label={`Frequency ${freqLabel} MHz, click to change`}
                     onClick={() => { setFreqText(mhz.toFixed(3)); setEditing(true); }}
-                    style={{ ...bigFreq, border: 0, cursor: 'text', maxWidth: '100%' }}>
+                    style={{ ...bigFreq, ...(unreachable || checking ? { color: 'var(--muted)' } : {}), border: 0, cursor: 'text', maxWidth: '100%' }}>
                     {freqLabel}
                   </button>
                 )}
@@ -243,10 +283,15 @@ export default function Operate() {
               <div style={{ fontSize: 15, color: 'var(--muted)', paddingBottom: 8 }}>MHz</div>
               <div style={{ flex: 1 }} />
               <div style={{ display: 'grid', gridTemplateColumns: 'auto auto auto auto', gap: '4px 14px', fontSize: 12, paddingBottom: 8 }}>
-                <span style={muted}>Power</span><span className="m">{online && rs!.power != null ? `${Math.round(rs!.power)} W` : rig.data?.preset.power ? `${rig.data.preset.power} W` : '?'}</span>
-                <span style={muted}>SWR</span><span className="m">{online && rs!.swr != null ? rs!.swr.toFixed(1) : '?'}</span>
+                <span style={muted}>Power</span><span className="m">{online && rs!.power != null ? `${+rs!.power.toFixed(1)} W` : rig.data?.preset.power ? `${rig.data.preset.power} W` : '?'}</span>
                 <span style={muted}>Filter</span><span className="m">{online && rs!.passband ? `${(rs!.passband / 1000).toFixed(1)} kHz` : '?'}</span>
-                <span style={muted}>PTT</span><span className="m">{online ? (rs!.ptt ? 'TX' : 'RX') : '?'}</span>
+                <span style={muted}>PTT</span><span className="m" style={online && rs!.ptt ? { color: '#C8102E', fontWeight: 700 } : undefined}>{online ? (rs!.ptt ? 'TX' : 'RX') : '?'}</span>
+                {/* the meters only mean something while transmitting */}
+                {online && rs!.ptt ? <>
+                  <span style={muted}>SWR</span><span className="m">{rs!.swr != null ? rs!.swr.toFixed(1) : '?'}</span>
+                  <span style={muted}>Out</span><span className="m">{rs!.fwd != null ? `${rs!.fwd} W` : '?'}</span>
+                  <span style={muted}>ALC</span><span className="m">{rs!.alc != null ? `${Math.round(rs!.alc * 100)}%` : '?'}</span>
+                </> : null}
               </div>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -256,8 +301,12 @@ export default function Operate() {
               </div>
               <span className="m" style={{ fontSize: 12, width: 44, textAlign: 'right' }}>{online && rs!.strength != null ? fmtS(rs!.strength) : ''}</span>
             </div>
-            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: -6 }}>{linkNote}</div>
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: -6 }}>
+              {linkNote}
+              {!online && !unreachable && rs?.error && <details style={{ display: 'inline-block', marginLeft: 8 }}><summary style={{ cursor: 'pointer' }}>Details</summary>{rs.error}</details>}
+            </div>
             {tuneErr && <div role="alert" style={{ fontSize: 12, color: '#9A3D00', marginTop: -6 }}>Not tuned: {tuneErr}</div>}
+            {tuneNote && !tuneErr && <div role="status" style={{ fontSize: 12, color: 'var(--muted)', marginTop: -6 }}>{tuneNote}</div>}
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
               <div className="seg" role="group" aria-label="Mode">
                 {MODES.map((m) => <button key={m} type="button" className={m === md ? 'on' : ''} aria-pressed={m === md} onClick={() => pickMode(m)}>{m}</button>)}
@@ -265,13 +314,19 @@ export default function Operate() {
               <div className="seg" role="group" aria-label="Band">
                 {BANDS.map((b) => <button key={b.label} type="button" className={b === bnd ? 'on' : ''} aria-pressed={b === bnd} onClick={() => pickBand(b.label)}>{b.label}</button>)}
               </div>
+              {bnd?.adif === '60M' && (
+                // US 60 m: only these places; each sets the dial and the mode together
+                <div className="seg" role="group" aria-label="60 m channels">
+                  {CHANNELS_60.map((c) => { const on = Math.abs(mhz - c.mhz) < 0.0001 && md === c.mode; return <button key={c.label} type="button" className={on ? 'on' : ''} aria-pressed={on} onClick={() => goTo(c.mhz, c.mode)}>{c.label}</button>; })}
+                </div>
+              )}
             </div>
           </section>
 
           <section className="card" aria-label="Log a contact" style={{ padding: '18px 22px', display: 'flex', gap: 20, flexWrap: 'wrap' }}>
-            <form onSubmit={submit} style={{ flex: '1 1 380px', minWidth: 0, display: 'grid', gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 12 }}>
+            <form onSubmit={submit} style={{ flex: '1 1 380px', minWidth: 0, display: 'grid', gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 12, alignItems: 'start' }}>
               <label style={{ gridColumn: 'span 2', display: 'flex', flexDirection: 'column', gap: 5 }}><span className="lbl">CALLSIGN</span>
-                <input className="inp m" autoComplete="off" spellCheck={false} value={f.call} onChange={set('call')} style={{ height: 42, fontSize: 20, fontWeight: 600 }} /></label>
+                <input className="inp m" autoFocus autoComplete="off" spellCheck={false} value={f.call} onChange={set('call')} style={{ height: 42, fontSize: 20, fontWeight: 600 }} /></label>
               <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}><span className="lbl">SENT</span>
                 <input className="inp m" value={sent} onChange={(e) => setSent(e.target.value)} style={{ height: 42, fontSize: 16 }} /></label>
               <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}><span className="lbl">RCVD</span>

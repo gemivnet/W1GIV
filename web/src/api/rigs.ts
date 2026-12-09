@@ -1,6 +1,7 @@
 // Client for the rigs feature (src/features/rigs/): inventory, live rig state via rigctld, memories, antenna lab.
 import { netFetch } from '../api';
 import { useEffect, useState } from 'react';
+import { DIAL } from './wsjtx';
 
 export type RigKind = 'transceiver' | 'receiver' | 'accessory';
 export type Control = 'rigctld' | 'manual' | 'none';
@@ -24,6 +25,8 @@ export interface RigState {
   /** dB relative to S9 */ strength?: number;
   /** set RF power: fraction 0..1, and watts when the rig's max power is known */ powerLevel?: number; power?: number;
   swr?: number; fwd?: number; alc?: number; ptt?: boolean; error?: string; at: string;
+  /** Set by the page, not the server: the station server itself stopped answering, so the rest is the last known. */
+  unreachable?: boolean;
 }
 
 export interface Antenna { id: number; name: string; type: string; bands: string[]; status: AntStatus; notes: string; sort: number; sweeps: number }
@@ -33,12 +36,6 @@ export interface Memory {
 }
 export type MemoryInput = Partial<Omit<Memory, 'id' | 'radios'>>;
 export interface Sweep { id: number; antennaId: number; taken: string; label: string; filename: string; points: [number, number][] }
-export interface AbTest { id: number; a: number; b: number; band: string; method: 'sequential' | 'alternating'; start: string; days: number; callsign: string }
-export interface AbResult {
-  spots: [number, number]; reporters: [number, number]; common: number; snrDelta: number | null; bestDx: [number, number];
-  hourly: (number | null)[]; first: string | null; last: string | null;
-}
-export interface AbOutcome { test: AbTest; day: number; finished: boolean; fetchedAt: string | null; error?: string; result: AbResult | null }
 
 /** A rig the server can steer: control is rigctld and it has a rigctld address. */
 export const rigControllable = (r: Pick<Rig, 'control' | 'rigctld'>) => r.control === 'rigctld' && !!r.rigctld.trim();
@@ -101,10 +98,6 @@ export const rigsApi = {
   sweeps: (antenna?: number) => req<Sweep[]>(`/api/rigs/sweeps${antenna ? `?antenna=${antenna}` : ''}`),
   addSweep: (antenna: number, s1p: string, name: string) => req<Sweep>(`/api/rigs/antennas/${antenna}/sweeps?name=${encodeURIComponent(name)}`, text(s1p)),
   removeSweep: (id: number) => req<{ ok: true }>(`/api/rigs/sweeps/${id}`, { method: 'DELETE' }),
-  abTests: () => req<{ callsign: string; tests: AbTest[] }>('/api/rigs/abtests'),
-  createAbTest: (t: { a: number; b: number; band: string; method: AbTest['method']; days?: number; start?: string }) => req<AbTest>('/api/rigs/abtests', { method: 'POST', json: t }),
-  removeAbTest: (id: number) => req<{ ok: true }>(`/api/rigs/abtests/${id}`, { method: 'DELETE' }),
-  abResult: (id: number) => req<AbOutcome>(`/api/rigs/abtests/${id}/result`),
 };
 
 /** Live state of one rig ('active' follows the active rig) from the server-sent event stream. */
@@ -115,6 +108,8 @@ export function useRigState(id: number | 'active' | null): RigState | undefined 
     if (id === null) return;
     const es = new EventSource(`/api/rigs/${id}/stream`);
     es.onmessage = (e) => { try { setS(JSON.parse(e.data as string) as RigState); } catch { /* ignore */ } };
+    // the stream itself broke (server down, network gone): keep the last reading but say it is not current
+    es.onerror = () => setS((p) => ({ ...(p ?? { id: 0, status: 'offline', at: '' }), unreachable: true }));
     return () => es.close();
   }, [id]);
   return s;
@@ -176,12 +171,58 @@ export function rigCanWork(r: Pick<Rig, 'kind' | 'bands' | 'modes'>, band: strin
   return fam === 'DATA' ? has.has('DATA') || has.has('SSB') : has.has(fam);
 }
 
-/** A spot (kHz, its mode) as a rigctld tune request: Hz and a hamlib mode (sideband by the usual convention). */
+/**
+ * A tune point's SWR, only when RF went out (1 W or more forward, or a rig that cannot read forward power): an IC-7100
+ * with no carrier reads SWR 1.0, which is not a perfect match. Older stored checks have exactly that.
+ */
+export const tuneSwr = (p: { swr: number | null; fwd: number | null }): number | null =>
+  p.swr === null ? null : p.fwd === null || p.fwd >= 1 ? p.swr : null;
+
+/** US 60 m channel centres (kHz); the USB dial is 1.5 kHz below each. */
+const CH60 = [5332, 5348, 5373, 5405];
+
+/**
+ * A spot (kHz, its mode) as a rigctld tune request: Hz and a hamlib mode (sideband by the usual convention).
+ * FT8 and FT4 spots go to the standard dial for the band (the spot is the signal, the dial sits below it), and a
+ * 60 m spot in a channel goes to where the rules want the radio: USB voice and data at the channel dial, CW on the
+ * channel centre, whichever of the two the spotter wrote down.
+ */
 export function spotTune(khz: number, mode: string): { freq: number; mode?: string } {
   const fam = modeFamily(mode);
-  const sideband = khz >= 10_000 || (khz >= 5_300 && khz <= 5_410) ? 'USB' : 'LSB';
+  const sideband = khz >= 10_000 || (khz >= 5_250 && khz <= 5_450) ? 'USB' : 'LSB';
   const m = fam === 'CW' ? 'CW' : fam === 'SSB' ? sideband : fam === 'DATA' ? 'PKTUSB' : fam || undefined;
+  const ch = khz >= 5_250 && khz <= 5_450 ? CH60.find((c) => khz >= c - 1.8 && khz <= c + 1.4) : undefined;
+  if (ch !== undefined) return { freq: Math.round((m === 'CW' ? ch : ch - 1.5) * 1000), mode: m === 'CW' ? 'CW' : m === 'PKTUSB' ? 'PKTUSB' : 'USB' };
+  const wsjt = /^(FT8|FT4)$/.test(mode.toUpperCase()) ? DIAL[mode.toUpperCase()] : undefined;
+  if (wsjt) {
+    // the dial for this band whose 3 kHz passband holds the spot
+    const dial = Object.values(wsjt).find((d) => khz * 1000 >= d && khz * 1000 <= d + 3_000);
+    if (dial) return { freq: dial, mode: 'PKTUSB' };
+  }
   return { freq: Math.round(khz * 1000), mode: m };
+}
+
+/**
+ * A frequency as typed, in MHz: "14.074", "14,074", "14.074.000" (dots as thousands), "14074" (kHz) and
+ * "14074000" (Hz) all give 14.074. Null when it is not a frequency.
+ */
+export function parseMhz(text: string): number | null {
+  const t = text.trim().replace(/\s+/g, '').replace(/(mhz|khz|hz)$/i, '');
+  if (!/^[\d.,]+$/.test(t)) return null;
+  const parts = t.replace(/,/g, '.').split('.');
+  let v = Number(parts.length > 1 ? `${parts[0]}.${parts.slice(1).join('')}` : parts[0]);
+  if (!Number.isFinite(v) || v <= 0) return null;
+  if (parts.length === 1 && v >= 1_300_000) v /= 1e6; // Hz
+  else if (parts.length === 1 && v >= 1_300) v /= 1e3; // kHz
+  if (!(v >= 0.1 && v < 1_300)) return null;
+  return Math.round(v * 1e6) / 1e6;
+}
+
+/** Watts as typed ("9.1", "9,1", "50 W"); null when it is not a number. */
+export function parseWatts(text: string): number | null {
+  const t = text.trim().replace(/\s*w$/i, '').replace(',', '.');
+  if (!/^\d+(\.\d+)?$/.test(t)) return null;
+  return Number(t);
 }
 
 // ── Reading and writing a radio's memories over rigctld (a job on the server, polled) ──

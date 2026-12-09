@@ -9,7 +9,7 @@ import type { Config } from '../config.js';
 import type { Feature } from './types.js';
 import { Reply } from './types.js';
 import { check60, is60m, RULE_60, spanOf } from '../rules60.js';
-import { acquireRig, activeRigId, getRig, jobLink, watcher, readPtt, restoreVfo, snapshotVfo, type CommandLink } from './rigs/index.js';
+import { acquireRig, activeRigId, getRig, jobLink, readPtt, restoreVfo, snapshotVfo, type CommandLink } from './rigs/index.js';
 import { bandEdges, bandFromFreq } from '../qso.js';
 import { encode, hubFor } from './wsjtx.js';
 
@@ -34,16 +34,9 @@ export async function runTune(c: CommandLink, o: { freqs: number[] | null; mode:
   const lvl = await num(c, 'l RFPOWER');
   const points: TunePoint[] = [];
   // `keyed` is set BEFORE the key command: a timed-out reply may still have keyed the radio
-  let keyed = false, stopped = false;
-  const unkey = async (force = false) => {
-    if (!keyed && !force) return;
-    keyed = false;
-    for (let i = 0; i < 3; i++) { try { await c.command('T 0'); return; } catch { /* retry */ } }
-    warnings.push('could not unkey: check the radio');
-  };
-  const dog = setTimeout(() => { stopped = true; void unkey(true); }, (o.freqs?.length ?? 1) * (o.seconds + 3) * 1000 + 5000);
   const targets = o.freqs ?? [snap.a.freq];
-  // US 60 m: judged on the frequency the radio is really on (a single-point tune keys where it is)
+  // US 60 m: judged on the frequency the radio is really on (a single-point tune keys where it is). Checked before
+  // anything changes or the watchdog starts.
   for (const f of targets) {
     if (!bandFromFreq(String(f / 1e6))) throw new TuneError(`${(f / 1e6).toFixed(4)} MHz is outside the amateur bands`);
     if (!is60m(f)) continue;
@@ -51,6 +44,15 @@ export async function runTune(c: CommandLink, o: { freqs: number[] | null; mode:
     const why = sp ? check60(sp[0], sp[1], o.mode, o.watts ?? Infinity) : `${o.mode} is not allowed on 60 m (${RULE_60}).`;
     if (why) throw new TuneError(why);
   }
+  let keyed = false, stopped = false, stuck = false;
+  const unkey = async (force = false) => {
+    if (!keyed && !force) return;
+    keyed = false;
+    for (let i = 0; i < 3; i++) { try { await c.command('T 0'); stuck = false; return; } catch { /* retry */ } }
+    stuck = true;
+    warnings.push('could not unkey: check the radio');
+  };
+  const dog = setTimeout(() => { stopped = true; void unkey(true); }, (o.freqs?.length ?? 1) * (o.seconds + 3) * 1000 + 5000);
   try {
     await c.command(`M ${o.mode} 0`);
     await c.command(`L RFPOWER ${o.level.toFixed(3)}`);
@@ -84,9 +86,14 @@ export async function runTune(c: CommandLink, o: { freqs: number[] | null; mode:
   } finally {
     clearTimeout(dog);
     await unkey(true); // always, whatever the flag says
-    const back = await restoreVfo(c, snap).catch((e: Error) => ({ ok: false, warnings: [`frequency and mode could not be put back: ${e.message}`] }));
-    warnings.push(...back.warnings);
-    if (lvl !== null) await c.command(`L RFPOWER ${lvl.toFixed(3)}`).catch(() => warnings.push('power could not be put back'));
+    // never retune or raise the power on a carrier that may still be on
+    const rx = !stuck && (await readPtt(c)) === '0';
+    if (!rx) warnings.push('the radio may still be transmitting, so its frequency, mode and power were left as they are: check the radio');
+    else {
+      const back = await restoreVfo(c, snap).catch((e: Error) => ({ ok: false, warnings: [`frequency and mode could not be put back: ${e.message}`] }));
+      warnings.push(...back.warnings);
+      if (lvl !== null) await c.command(`L RFPOWER ${lvl.toFixed(3)}`).catch(() => warnings.push('power could not be put back'));
+    }
   }
   return { points, warnings };
 }

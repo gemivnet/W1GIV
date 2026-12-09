@@ -3,16 +3,17 @@
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { useLoad } from '../api';
 import { PageHeader, Seg, Loading, Failed, useNarrow } from '../components/ui';
-import { radioApi, rigsApi, rigControlWhy, fmtMhz, fmtOffset, type Memory, type RadioJob, type Rig } from '../api/rigs';
+import { parseMhz, radioApi, rigsApi, rigControlWhy, fmtMhz, fmtOffset, type Memory, type RadioJob, type Rig } from '../api/rigs';
 
 const GROUPS = ['Repeaters', 'Airports', 'Nets', 'Simplex', 'Satellites', 'Weather', 'Broadcast'];
 const MODES = ['FM', 'AM', 'USB', 'LSB', 'CW', 'DV'];
 interface Draft { n: string; f: string; mode: string; off: string; tone: string; group: string }
 const blank: Draft = { n: '', f: '', mode: 'FM', off: '', tone: '', group: 'Simplex' };
-const toDraft = (m: Memory): Draft => ({ n: m.name, f: fmtMhz(m.freq, m.freq % 1000 ? 4 : 3), mode: m.mode, off: m.offset ? String(m.offset / 1e6) : '', tone: m.tone?.toFixed(1) ?? '', group: m.group });
+const toDraft = (m: Memory): Draft => ({ n: m.name, f: fmtMhz(m.freq, m.freq % 1000 ? 4 : 3), mode: m.mode, off: !m.offset ? '' : Math.abs(m.offset) >= 100e6 ? String(m.offset) : String(m.offset / 1e6), tone: m.tone?.toFixed(1) ?? '', group: m.group });
 const fromDraft = (d: Draft) => ({
-  name: d.n.trim(), freq: Math.round(Number(d.f) * 1e6), mode: d.mode,
-  offset: Math.round(Number(d.off.replace('−', '-') || 0) * 1e6), tone: d.tone ? Number(d.tone) : null, group: d.group,
+  name: d.n.trim(), freq: Math.round((parseMhz(d.f) ?? NaN) * 1e6), mode: d.mode,
+  // as typed: the server reads the unit (under 100 is MHz, like +0.6 or 5; under 100000 kHz, like 600)
+  offset: Number(d.off.replace('−', '-').replace(',', '.').replace(/\s/g, '') || 0), tone: d.tone ? Number(d.tone) : null, group: d.group,
 });
 const radioLabel = (r: Rig) => r.model || r.name;
 

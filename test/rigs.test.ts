@@ -11,10 +11,10 @@ import { Log } from '../src/db.ts';
 import { rigs } from '../src/features/rigs.ts';
 import { RigctldClient, RigWatcher, parseAddress, readState, parseReply } from '../src/features/rigs/rigctld.ts';
 import { parseChirp, writeChirp, csvSplit } from '../src/features/rigs/chirp.ts';
-import { abStats, parseS1p, sideOf, fetchWsprSpots } from '../src/features/rigs/lab.ts';
+import { parseS1p } from '../src/features/rigs/lab.ts';
 import {
   saveRig, saveAntenna, listRigs, activate, importInventory, importChirp, exportChirp, saveMemory, assignSlot, listMemories,
-  addSweep, abResult, stopWatchers, watcher, setRig, sendMorse, rigAddressError,
+  addSweep, stopWatchers, watcher, setRig, sendMorse, rigAddressError, acquireRig, RigBusy, offsetHz,
 } from '../src/features/rigs/index.ts';
 import type { Ctx } from '../src/features/types.ts';
 import { Reply } from '../src/features/types.ts';
@@ -30,9 +30,9 @@ function freshLog(): Log {
 
 // ---------- a fake rigctld ----------
 
-interface Fake { server: Server; port: number; freq: number; mode: string; levels: Record<string, string>; errors: Record<string, number>; seen: string[]; silent: boolean; morseDelayMs: number; sockets: Socket[] }
+interface Fake { server: Server; port: number; freq: number; mode: string; levels: Record<string, string>; errors: Record<string, number>; seen: string[]; silent: boolean; morseDelayMs: number; sockets: Socket[]; ptt: string; cmdErrors: Record<string, number>; onCmd?: (line: string) => void }
 async function fakeRigctld(): Promise<Fake> {
-  const f: Fake = { server: createServer(), port: 0, freq: 14_074_000, mode: 'USB', levels: { STRENGTH: '-12', RFPOWER: '0.500000' }, errors: {}, seen: [], silent: false, morseDelayMs: 0, sockets: [] };
+  const f: Fake = { server: createServer(), port: 0, freq: 14_074_000, mode: 'USB', levels: { STRENGTH: '-12', RFPOWER: '0.500000' }, errors: {}, seen: [], silent: false, morseDelayMs: 0, sockets: [], ptt: '0', cmdErrors: {} };
   f.server.on('connection', (s: Socket) => {
     f.sockets.push(s);
     let buf = '';
@@ -44,14 +44,17 @@ async function fakeRigctld(): Promise<Fake> {
         const line = buf.slice(0, i).trim();
         buf = buf.slice(i + 1);
         f.seen.push(line);
+        f.onCmd?.(line);
         if (f.silent) continue;
         const [cmd, ...args] = line.replace(/^\+/, '').split(' ');
+        if (f.cmdErrors[cmd!] !== undefined) { s.write(`${cmd}:\nRPRT ${f.cmdErrors[cmd!]}\n`); continue; }
         if (cmd === 'l' && f.errors[args[0]!] !== undefined) s.write(`get_level: ${args[0]}\nRPRT ${f.errors[args[0]!]}\n`);
         else if (cmd === 'b') setTimeout(() => s.write(`send_morse: ${args.join(' ')}\nRPRT 0\n`), f.morseDelayMs);
         else if (cmd === '\\stop_morse') s.write('stop_morse:\nRPRT 0\n');
         else if (cmd === 'f') s.write(`get_freq:\nFrequency: ${f.freq}\nRPRT 0\n`);
         else if (cmd === 'm') s.write(`get_mode:\nMode: ${f.mode}\nPassband: 2400\nRPRT 0\n`);
-        else if (cmd === 't') s.write('get_ptt:\nPTT: 0\nRPRT 0\n');
+        else if (cmd === 't') s.write(`get_ptt:\nPTT: ${f.ptt}\nRPRT 0\n`);
+        else if (cmd === 'T') { f.ptt = args[0]!; s.write('set_ptt:\nRPRT 0\n'); }
         else if (cmd === 'l') s.write(f.levels[args[0]!] !== undefined ? `get_level: ${args[0]}\n${f.levels[args[0]!]}\nRPRT 0\n` : `get_level: ${args[0]}\nRPRT -11\n`);
         else if (cmd === 'F') { f.freq = Number(args[0]); s.write(`set_freq: ${args[0]}\nRPRT 0\n`); }
         else if (cmd === 'M') { f.mode = args[0]!; s.write(`set_mode: ${args.join(' ')}\nRPRT 0\n`); }
@@ -93,9 +96,13 @@ test('rigctld client reads state, remembers what the rig cannot do, and sets fre
   const f = await fakeRigctld(); fakes.push(f);
   const c = new RigctldClient('127.0.0.1', f.port, 1000);
   const skip = new Set<string>();
+  const rx = await readState(c, skip, 100);
+  assert.deepEqual(rx, { freq: 14_074_000, mode: 'USB', passband: 2400, ptt: false, strength: -12, powerLevel: 0.5, power: 50 });
+  assert.deepEqual([...skip], [], 'receiving: SWR, forward power and ALC are not asked (an IC-7100 reads SWR 1.0 on receive)');
+  f.ptt = '1';
   const s = await readState(c, skip, 100);
-  assert.deepEqual(s, { freq: 14_074_000, mode: 'USB', passband: 2400, ptt: false, strength: -12, powerLevel: 0.5, power: 50 });
-  assert.deepEqual([...skip], ['swr']);
+  assert.deepEqual(s, { freq: 14_074_000, mode: 'USB', passband: 2400, ptt: true, strength: -12, powerLevel: 0.5, power: 50 });
+  assert.deepEqual([...skip].sort(), ['alc', 'fwd', 'swr']);
   f.seen.length = 0;
   await readState(c, skip, 100);
   assert.ok(!f.seen.includes('+l SWR'), 'an unsupported level is not asked again');
@@ -111,9 +118,10 @@ test('rigctld: only "not available" (-11) and "not implemented" (-4) are remembe
   const c = new RigctldClient('127.0.0.1', f.port, 1000);
   const skip = new Set<string>();
   f.errors = { STRENGTH: -9, RFPOWER: -5 }; // a busy rig and a CI-V timeout: one-off errors
+  f.ptt = '1'; // transmitting, so SWR is asked
   const s = await readState(c, skip, 100);
   assert.equal(s.strength, undefined);
-  assert.deepEqual([...skip], ['swr'], 'only the -11 read is skipped');
+  assert.deepEqual([...skip].sort(), ['alc', 'fwd', 'swr'], 'only the -11 reads are skipped');
   f.errors = {};
   assert.equal((await readState(c, skip, 100)).strength, -12, 'a one-off error is asked again next time');
   c.close();
@@ -373,60 +381,20 @@ test('.s1p sweeps are parsed and stored per antenna', () => {
   assert.throws(() => addSweep(log, ant.id, 'hello'), /Touchstone/);
 });
 
-const spot = (time: string, rx: string, snr: number, power = 23, distance = 1000) => ({ time, rx, snr, power, distance });
-
-test('WSPR A/B: sides, power-normalised SNR over common reporters, hourly deltas', () => {
-  const def = { start: '2025-03-01T00:00:00Z', days: 4, method: 'sequential' as const };
-  assert.equal(sideOf(new Date('2025-03-01T23:00:00Z'), def), 0);
-  assert.equal(sideOf(new Date('2025-03-02T01:00:00Z'), def), 1);
-  assert.equal(sideOf(new Date('2025-03-03T01:00:00Z'), def), 0);
-  const alt = { ...def, method: 'alternating' as const };
-  assert.equal(sideOf(new Date('2025-03-01T10:04:00Z'), alt), 0);
-  assert.equal(sideOf(new Date('2025-03-01T10:14:00Z'), alt), 1);
-  const r = abStats([
-    spot('2025-03-01 12:00:00', 'K1AAA', -10), spot('2025-03-01 12:10:00', 'K1AAA', -12),
-    spot('2025-03-02 12:00:00', 'K1AAA', -15), // B, same hour: A median -11, B -15 => +4
-    spot('2025-03-01 13:00:00', 'K1BBB', -20, 23, 5000),
-    spot('2025-03-02 13:00:00', 'K1BBB', -14, 30), // B at 30 dBm: normalised -44 vs A -43 => +1
-    spot('2025-03-02 14:00:00', 'K1CCC', -5), // B only
-    spot('2025-02-28 12:00:00', 'K1AAA', 10), // before the test: ignored
-  ], def);
-  assert.deepEqual(r.spots, [3, 3]);
-  assert.deepEqual(r.reporters, [2, 3]);
-  assert.equal(r.common, 2);
-  assert.equal(r.snrDelta, 2.5);
-  assert.deepEqual(r.bestDx, [5000, 1000]);
-  assert.equal(r.hourly[12], 4);
-  assert.equal(r.hourly[13], 1);
-  assert.equal(r.hourly[14], null);
+test('.s1p thinning keeps the lowest SWR point (the resonance)', () => {
+  // 1,000 points with the dip on an index the every-5th thinning would skip
+  const lines = ['# MHZ S RI R 50'];
+  for (let i = 0; i < 1000; i++) lines.push(`${(14 + i / 1000).toFixed(3)} ${i === 503 ? 0.01 : 0.5} 0`);
+  const pts = parseS1p(lines.join('\n'));
+  assert.ok(pts.length <= 202);
+  const low = pts.reduce((m, p) => (p[1] < m[1] ? p : m));
+  assert.equal(low[0], 14.503);
+  assert.ok(low[1] < 1.03);
 });
 
-test('wspr.live fetch: query shape, parse, cached result in the test row', async () => {
-  let asked = '';
-  const fake = (async (url: string | URL) => {
-    asked = decodeURIComponent(String(url));
-    return new Response(JSON.stringify({ meta: [], data: [['2025-03-01 12:00:00', 'K1AAA', -10, 23, 900], ['2025-03-02 12:00:00', 'K1AAA', -13, 23, 900]] }));
-  }) as typeof fetch;
-  const spots = await fetchWsprSpots('N0CALL', 14, new Date('2025-03-01T00:00:00Z'), new Date('2025-03-03T00:00:00Z'), fake);
-  assert.equal(spots.length, 2);
-  assert.match(asked, /tx_sign = 'N0CALL' AND band = 14 AND time >= '2025-03-01 00:00:00' AND time < '2025-03-03 00:00:00'/);
-  await assert.rejects(fetchWsprSpots("N0CALL' OR 1=1", 14, new Date(), new Date(), fake), /not a callsign/);
-
-  const log = freshLog();
-  const a = saveAntenna(log, { name: 'A' }), b = saveAntenna(log, { name: 'B' });
-  log.db.prepare(`INSERT INTO rigs_abtests (a, b, band, method, start, days, callsign, created_at) VALUES (?, ?, '20 M', 'sequential', '2025-03-01T00:00:00.000Z', 2, 'N0CALL', '')`).run(a.id, b.id);
-  let calls = 0;
-  const counting = (async (u: string | URL) => { calls++; return fake(u); }) as typeof fetch;
-  const r1 = await abResult(log, 1, counting);
-  assert.equal(r1.finished, true);
-  assert.equal(r1.result!.snrDelta, 3);
-  await abResult(log, 1, counting);
-  assert.equal(calls, 1, 'a finished test is fetched once');
-  const failing = (async () => new Response('nope', { status: 500 })) as typeof fetch;
-  log.db.prepare(`INSERT INTO rigs_abtests (a, b, band, method, start, days, callsign, created_at) VALUES (?, ?, '20 M', 'sequential', '2025-03-01T00:00:00.000Z', 2, 'N0CALL', '')`).run(a.id, b.id);
-  const r2 = await abResult(log, 2, failing);
-  assert.match(r2.error!, /HTTP 500/);
-  assert.equal(r2.result, null);
+test('the retired WSPR A/B test routes are gone', () => {
+  const paths = rigs.routes.map((r) => String(r.path));
+  assert.ok(!paths.some((p) => p.includes('abtests')));
 });
 
 // ---------- safety of set, morse and addresses ----------
@@ -537,7 +505,7 @@ test('60 m rules: power lowered before the dial moves into the segment; off-allo
   // the radio is at 50 W on 20 m; FT8 on 60 m
   const st = await setRig(log, r.id, { freq: 5_357_000, mode: 'PKTUSB' });
   const cmds = f.seen.filter((c) => /^\+[LFM] /.test(c));
-  assert.deepEqual(cmds.slice(-3), ['+L RFPOWER 0.091', '+F 5357000', '+M PKTUSB 0'], 'power first, then the dial');
+  assert.deepEqual(cmds.slice(-3), ['+L RFPOWER 0.091', '+M PKTUSB 0', '+F 5357000'], 'into 60 m: power first, then the mode, then the dial');
   assert.match(st.notice!, /Power set to 9.1 W: the 60 m limit/);
   await assert.rejects(setRig(log, r.id, { power: 15 }), /over the 60 m limit of 9.1 W/);
   await assert.rejects(setRig(log, r.id, { freq: 5_287_200 }), /outside the 60 m allocation/);
@@ -545,4 +513,145 @@ test('60 m rules: power lowered before the dial moves into the segment; off-allo
   const ch = await setRig(log, r.id, { freq: 5_330_500, mode: 'USB', power: 80 }); // the 5332 channel, voice
   assert.equal(ch.notice, undefined);
   watcher(log, r.id).stop();
+});
+
+test('60 m: judged on what the radio really has, never on a stale or partial cached state', async () => {
+  const mk = async (o: { freq?: number; mode?: string; rf?: string; maxPower?: number | null } = {}) => {
+    const log = freshLog();
+    const f = await fakeRigctld(); fakes.push(f);
+    f.freq = o.freq ?? 14_074_000; f.mode = o.mode ?? 'USB'; f.levels.RFPOWER = o.rf ?? '1.000000';
+    const r = saveRig(log, { name: 'Example HF-100', control: 'rigctld', rigctld: `127.0.0.1:${f.port}`, ...(o.maxPower === null ? {} : { maxPower: o.maxPower ?? 100 }) });
+    return { log, f, r };
+  };
+  // no max power: 60 m cannot be checked, so it is refused
+  { const { log, f, r } = await mk({ maxPower: null });
+    await assert.rejects(setRig(log, r.id, { freq: 5_357_000, mode: 'PKTUSB' }), /max power first/);
+    assert.equal(f.freq, 14_074_000); watcher(log, r.id).stop(); }
+  // 9.4 W must not pass as "9 W"
+  { const { log, f, r } = await mk({ rf: '0.094000' });
+    const st = await setRig(log, r.id, { freq: 5_357_000, mode: 'PKTUSB' });
+    assert.equal(f.levels.RFPOWER, '0.091000'); assert.match(st.notice!, /9.1 W/); watcher(log, r.id).stop(); }
+  // the poller is in its back-off after a failure (no frequency cached): the radio is still read live
+  { const { log, f, r } = await mk({ freq: 5_357_000, mode: 'PKTUSB', rf: '0.091000' });
+    f.silent = true; await watcher(log, r.id).touch(); f.silent = false;
+    f.sockets.forEach((x) => x.destroy());
+    assert.equal(watcher(log, r.id).state.status, 'offline');
+    await assert.rejects(setRig(log, r.id, { power: 100 }), /over the 60 m limit/);
+    await assert.rejects(setRig(log, r.id, { mode: 'AM' }), /AM is not allowed/);
+    assert.equal(f.levels.RFPOWER, '0.091000'); watcher(log, r.id).stop(); }
+  // the mode cannot be read: refused on 60 m instead of skipping the check
+  { const { log, f, r } = await mk();
+    f.cmdErrors.m = -5;
+    await assert.rejects(setRig(log, r.id, { freq: 5_357_000 }), /could not read the radio's mode/);
+    assert.equal(f.levels.RFPOWER, '1.000000'); watcher(log, r.id).stop(); }
+  // two requests at once (two browser tabs) are run one after the other, each checked on the radio as it is then
+  { const { log, f, r } = await mk({ rf: '0.091000' });
+    const [a, b] = await Promise.allSettled([setRig(log, r.id, { power: 100 }), setRig(log, r.id, { freq: 5_357_000, mode: 'PKTUSB' })]);
+    assert.equal(a.status, 'fulfilled'); assert.equal(b.status, 'fulfilled');
+    assert.equal(f.freq, 5_357_000); assert.equal(f.levels.RFPOWER, '0.091000', 'the second one saw 100 W and brought it down');
+    watcher(log, r.id).stop(); }
+  // leaving 60 m: dial first, power last; if the dial fails, the power never went up
+  { const { log, f, r } = await mk({ freq: 5_357_000, mode: 'PKTUSB', rf: '0.091000' });
+    f.cmdErrors.F = -5;
+    await assert.rejects(setRig(log, r.id, { freq: 14_074_000, power: 100 }), /rigctld error/);
+    assert.equal(f.freq, 5_357_000); assert.equal(f.levels.RFPOWER, '0.091000');
+    delete f.cmdErrors.F;
+    await setRig(log, r.id, { freq: 14_074_000, mode: 'USB', power: 100 });
+    const cmds = f.seen.filter((c) => /^\+[LFM] /.test(c)).slice(-3);
+    assert.deepEqual(cmds, ['+F 14074000', '+M USB 0', '+L RFPOWER 1.000'], 'out of 60 m: power goes up last');
+    watcher(log, r.id).stop(); }
+  // into 60 m, the mode fails after the power came down: the radio is put back where it was
+  { const { log, f, r } = await mk({ freq: 7_200_000, mode: 'LSB' });
+    f.cmdErrors.F = -9;
+    await assert.rejects(setRig(log, r.id, { freq: 5_330_500, mode: 'USB' }), /rigctld error/);
+    assert.equal(f.freq, 7_200_000); watcher(log, r.id).stop(); }
+  // transmitting: nothing is changed under the carrier
+  { const { log, f, r } = await mk();
+    f.ptt = '1';
+    await assert.rejects(setRig(log, r.id, { freq: 7_074_000 }), /transmitting/);
+    assert.equal(f.freq, 14_074_000); watcher(log, r.id).stop(); }
+  // in a channel, CW sits on the centre and voice at the channel dial
+  { const { log, f, r } = await mk({ freq: 5_330_500, mode: 'USB' });
+    await assert.rejects(setRig(log, r.id, { freq: 5_331_000, mode: 'CW' }), /centred on the channel centre \(5332.0 kHz\)/);
+    await setRig(log, r.id, { freq: 5_332_000, mode: 'CW' });
+    assert.equal(f.mode, 'CW'); watcher(log, r.id).stop(); }
+});
+
+test('set: a tune or scan cannot start while a manual set is sending its commands', async () => {
+  const log = freshLog();
+  const f = await fakeRigctld(); fakes.push(f);
+  const r = saveRig(log, { name: 'Example HF-100', control: 'rigctld', rigctld: `127.0.0.1:${f.port}`, maxPower: 100 });
+  let busy = false;
+  f.onCmd = (line) => {
+    if (!line.startsWith('+F ')) return;
+    try { acquireRig(log, r.id, 'the tune carrier')(); } catch (e) { busy = e instanceof RigBusy; }
+  };
+  await setRig(log, r.id, { freq: 7_074_000, mode: 'PKTUSB' });
+  assert.ok(busy, 'the set held the rig while it worked');
+  assert.doesNotThrow(() => acquireRig(log, r.id, 'the tune carrier')(), 'and let go afterwards');
+  watcher(log, r.id).stop();
+});
+
+test('morse on 60 m: only where and as loud as the rules allow', async () => {
+  const log = freshLog();
+  const f = await fakeRigctld(); fakes.push(f);
+  const r = saveRig(log, { name: 'Example HF-100', control: 'rigctld', rigctld: `127.0.0.1:${f.port}`, maxPower: 100 });
+  f.mode = 'CW'; f.levels.RFPOWER = '1.000000';
+  f.freq = 5_300_000;
+  await assert.rejects(sendMorse(log, r.id, { text: 'CQ' }), /outside the 60 m allocation/);
+  f.freq = 5_357_000;
+  await assert.rejects(sendMorse(log, r.id, { text: 'CQ' }), /over the 60 m segment limit/);
+  f.freq = 5_331_000;
+  await assert.rejects(sendMorse(log, r.id, { text: 'CQ' }), /centred/);
+  f.freq = 5_332_000;
+  assert.deepEqual(await sendMorse(log, r.id, { text: 'CQ' }), { sent: 'CQ' }, '100 W on a channel centre is fine');
+  f.freq = 5_357_000; f.levels.RFPOWER = '0.090000';
+  assert.deepEqual(await sendMorse(log, r.id, { text: 'CQ' }), { sent: 'CQ' }, '9 W in the segment');
+  f.errors.RFPOWER = -11;
+  await assert.rejects(sendMorse(log, r.id, { text: 'CQ' }), /could not be read/);
+  assert.equal(f.seen.filter((c) => c.startsWith('+b ')).length, 2);
+  watcher(log, r.id).stop();
+});
+
+test('memories: a channel the radio must not transmit on is refused; offsets typed as MHz, kHz or Hz', () => {
+  const log = freshLog();
+  assert.equal(offsetHz(0.6), 600_000); assert.equal(offsetHz(-5), -5_000_000); assert.equal(offsetHz(600), 600_000); assert.equal(offsetHz(-600_000), -600_000);
+  assert.throws(() => saveMemory(log, { name: '60 LSB', freq: 5.3335, mode: 'LSB' }), /LSB is not allowed in the 60 m channels/);
+  assert.throws(() => saveMemory(log, { name: '60 centre as dial', freq: 5.332, mode: 'USB' }), /centred|outside the 60 m allocation/);
+  assert.throws(() => saveMemory(log, { name: '60 AM', freq: 5.357, mode: 'AM' }), /AM is not allowed/);
+  assert.throws(() => saveMemory(log, { name: 'Edge rpt', freq: 147.99, mode: 'FM', offset: 0.6 }), /outside the amateur bands/);
+  assert.equal(saveMemory(log, { name: 'Ch 1', freq: 5.3305, mode: 'USB' }).freq, 5_330_500);
+  assert.equal(saveMemory(log, { name: 'Cross', freq: 146.52, mode: 'FM', offset: 299_480_000 }).offset, 299_480_000, '2 m in, 70 cm out');
+  assert.equal(saveMemory(log, { name: 'NOAA', freq: 162.55, mode: 'FM' }).freq, 162_550_000, 'receive only, outside the bands');
+  assert.equal(saveMemory(log, { name: 'Rpt', freq: 146.94, mode: 'FM', offset: 600 }).offset, 600_000, '"600" is kHz, not 600 MHz');
+  const csv = 'Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq,cToneFreq,DtcsCode,DtcsPolarity,RxDtcsCode,CrossMode,Mode,TStep,Skip,Power,Comment,URCALL,RPT1CALL,RPT2CALL,DVCODE\n1,BAD60,5.357000,,0.000000,,88.5,88.5,023,NN,023,Tone->Tone,AM,5.00,,,,,,,\n';
+  const res = importChirp(log, csv);
+  assert.equal(res.added, 0); assert.match(res.rejected!.join(), /BAD60: AM is not allowed on 60 m/);
+});
+
+test('memory jobs: wait for the radio to stop transmitting before each retune; an illegal 60 m entry is not written', async () => {
+  const { writePlan, waitRx } = await import('../src/features/radio-memories.ts');
+  const sent: string[] = [];
+  let ptt = '1', polls = 0;
+  const link = { command: async (cmd: string) => {
+    sent.push(cmd);
+    if (cmd === 't') { if (++polls >= 3) ptt = '0'; return { lines: [ptt], values: { PTT: ptt } }; }
+    if (cmd === 'f') return { lines: ['146520000'], values: { Frequency: '146520000' } };
+    return { lines: [], values: {} };
+  } };
+  const waits: number[] = [];
+  await waitRx(link as never, async (ms) => { waits.push(ms); });
+  assert.equal(waits.length, 2, 'waited while PTT read 1');
+  ptt = '1'; polls = -1000;
+  await assert.rejects(waitRx(link as never, async () => {}, 1000, 500), /stayed in transmit/);
+  ptt = '0'; polls = 0; sent.length = 0;
+  const job = { rig: 1, kind: 'write' as const, status: 'running' as const, total: 2, done: 0, results: [], read: [], startedAt: '', endedAt: null };
+  await writePlan(job, link as never, [
+    { channel: 1, name: 'BAD60', freq: 5_357_000, mode: 'AM', offset: 0, toneMode: '', tone: null },
+    { channel: 2, name: 'Simplex', freq: 146_520_000, mode: 'FM', offset: 0, toneMode: '', tone: null },
+  ], async () => {});
+  assert.match(job.results[0]!.error!, /AM is not allowed on 60 m/);
+  assert.ok(!sent.includes('F 5357000'), 'the illegal channel never reached the radio');
+  assert.equal(job.results[1]!.ok, true);
+  assert.ok(sent.indexOf('t') < sent.indexOf('F 146520000'), 'PTT read before the retune');
 });

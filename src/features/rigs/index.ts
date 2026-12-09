@@ -24,16 +24,15 @@
 //   GET    /api/rigs/memories.csv            CHIRP CSV export (?rig= for one radio's channel plan, ?group=)
 //   GET    /api/rigs/sweeps?antenna=         NanoVNA sweeps; POST /api/rigs/antennas/:id/sweeps (.s1p body, ?name=)
 //   GET    /api/rigs/sweeps/:id.s1p, DELETE /api/rigs/sweeps/:id
-//   GET    /api/rigs/abtests, POST, DELETE /api/rigs/abtests/:id, GET /api/rigs/abtests/:id/result (wspr.live)
-import { check60, is60m, RULE_60, spanOf, where60 } from '../../rules60.js';
+import { check60, is60m, radioWatts, RULE_60, SEGMENT_60, spanOf, where60 } from '../../rules60.js';
 import type { Feature, Route, Ctx } from '../types.js';
 import { Reply } from '../types.js';
 import type { Log } from '../../db.js';
 import type { Config } from '../../config.js';
 import { RigWatcher, RigctldClient, RigctldError, first, parseAddress, type Reply as RigReply, type RigState, type RigTarget } from './rigctld.js';
-import { parseChirp, writeChirp, type MemoryInput } from './chirp.js';
+import { isRxOnly, parseChirp, writeChirp, type MemoryInput } from './chirp.js';
 import { bandFromFreq } from '../../qso.js';
-import { WSPR_BANDS, abStats, fetchWsprSpots, parseS1p, type AbMethod, type AbResult } from './lab.js';
+import { parseS1p } from './lab.js';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS rigs_antennas (
@@ -99,6 +98,8 @@ CREATE TABLE IF NOT EXISTS rigs_sweeps (
   raw TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL
 );
+-- Retired: the WSPR A/B tests (on-air comparisons are antenna variants on the Performance page). The table stays so
+-- an old database keeps its rows; nothing reads or writes it.
 CREATE TABLE IF NOT EXISTS rigs_abtests (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   a INTEGER NOT NULL REFERENCES rigs_antennas(id) ON DELETE CASCADE,
@@ -356,16 +357,44 @@ function memFields(b: Record<string, unknown>, base?: MemRow): MemoryInput {
   let toneMode = has('toneMode') ? str(b.toneMode, 10) : base?.tone_mode ?? '';
   if (toneMode && toneMode !== 'Tone' && toneMode !== 'TSQL') throw new Bad('toneMode must be "", "Tone" or "TSQL"');
   if (tone && !toneMode) toneMode = 'Tone';
-  const offset = has('offset') ? num(b.offset) ?? 0 : base?.offset_hz ?? 0;
-  return {
+  const offset = has('offset') ? offsetHz(num(b.offset) ?? 0) : base?.offset_hz ?? 0;
+  const m: MemoryInput = {
     name, freq: has('freq') ? hz(b.freq, 'freq') : base?.freq_hz ?? hz(undefined, 'freq'),
     mode: (has('mode') ? str(b.mode, 12) : base?.mode ?? 'FM').toUpperCase() || 'FM',
-    // Offsets under 1000 are MHz (+0.6), like frequencies.
-    offset: Math.round(Math.abs(offset) < 1000 ? offset * 1e6 : offset),
+    offset,
     toneMode: tone ? toneMode : '', tone: tone || null,
     group: has('group') ? str(b.group, 60) : base?.grp ?? '',
     notes: has('notes') ? str(b.notes, 2000) : base?.notes ?? '',
   };
+  const why = memoryProblem(m);
+  if (why) throw new Bad(why);
+  return m;
+}
+
+/** A repeater offset as typed: under 100 is MHz (+0.6, 5), under 100000 kHz (600), else Hz (600000). */
+export function offsetHz(v: number): number {
+  const a = Math.abs(v);
+  return Math.round(a < 100 ? v * 1e6 : a < 100_000 ? v * 1e3 : v);
+}
+
+/**
+ * Why a memory channel would put the radio somewhere it must not transmit, or null. Receive-only channels (outside
+ * the amateur bands, or CHIRP Duplex off) are fine; in a band the transmit frequency (with the offset) must stay in
+ * it, and on 60 m the channel must be one the 60 m rules allow (USB dial 1.5 kHz below a channel centre, and so on).
+ */
+export function memoryProblem(m: { freq: number; mode?: string; offset?: number; notes?: string }): string | null {
+  const band = bandFromFreq(String(m.freq / 1e6));
+  if (!band || isRxOnly(m.notes)) return null;
+  const tx = m.freq + (m.offset ?? 0);
+  // a cross-band split (2 m in, 70 cm out) is fine; a transmit frequency outside every band is not
+  if (m.offset && !bandFromFreq(String(tx / 1e6))) return `the transmit frequency ${(tx / 1e6).toFixed(4)} MHz (with the ${(m.offset / 1e6).toFixed(3)} MHz offset) is outside the amateur bands`;
+  if (is60m(m.freq) || is60m(tx)) {
+    const mode = (m.mode ?? 'FM').toUpperCase();
+    const sp = spanOf(tx, mode);
+    const why = sp ? check60(sp[0], sp[1], mode, null) : `${mode} is not allowed on 60 m (${RULE_60}).`;
+    if (why) return why;
+  }
+  return null;
 }
 export function saveMemory(log: Log, b: Record<string, unknown>, id?: number): MemoryJson {
   const base = id === undefined ? undefined : log.db.prepare('SELECT * FROM rigs_memories WHERE id = ?').get(id) as unknown as MemRow | undefined;
@@ -413,6 +442,8 @@ export function importChirp(log: Log, text: string, opts: { group?: string; rig?
   for (const m of got) {
     const key = `${m.name.toUpperCase()}|${m.freq}`;
     if (existing.has(key)) { skipped++; continue; }
+    const why = memoryProblem(m);
+    if (why) { rejected.push(`${m.name}: ${why}`); continue; }
     existing.add(key);
     const { location: _loc, ...row } = m;
     placed.push({ id: insertMemory(log, { ...row, group: opts.group || m.group }), m });
@@ -506,42 +537,6 @@ export function addSweep(log: Log, antenna: number, text: string, opts: { name?:
   return listSweeps(log, antenna).find((s) => s.id === id)!;
 }
 
-interface AbRow { id: number; a: number; b: number; band: string; method: AbMethod; start: string; days: number; callsign: string; result: string | null; result_at: string | null; error: string | null }
-const abJson = (t: AbRow) => ({ id: t.id, a: t.a, b: t.b, band: t.band, method: t.method, start: t.start, days: t.days, callsign: t.callsign });
-
-/** The callsign whose WSPR spots count: RIGS_WSPR_CALL, else the live (non-archive) station's call. */
-export function wsprCall(cfg: Config): string {
-  return (process.env.RIGS_WSPR_CALL || cfg.stations.find((s) => !s.archive)?.callsign || '').trim().toUpperCase();
-}
-
-const WSPR_CACHE_MS = 10 * 60_000;
-const inflight = new Map<number, Promise<unknown>>();
-
-/** A/B result from wspr.live, cached in the row: refreshed at most every 10 minutes while the test runs, then final. */
-export async function abResult(log: Log, id: number, fetchFn: typeof fetch = fetch) {
-  const t = log.db.prepare('SELECT * FROM rigs_abtests WHERE id = ?').get(id) as unknown as AbRow | undefined;
-  if (!t) throw new NotFound();
-  const start = new Date(t.start), end = new Date(start.getTime() + t.days * 86_400_000);
-  const n = Date.now();
-  const day = Math.min(t.days, Math.max(0, Math.floor((n - start.getTime()) / 86_400_000) + 1));
-  const finished = n >= end.getTime();
-  const fresh = t.result_at && (finished ? Date.parse(t.result_at) >= end.getTime() : n - Date.parse(t.result_at) < WSPR_CACHE_MS);
-  const out = (r: AbRow) => ({ test: abJson(r), day, finished, fetchedAt: r.result_at, error: r.error ?? undefined, result: r.result ? JSON.parse(r.result) as AbResult : null });
-  if (fresh || n < start.getTime()) return out(t);
-  if (!inflight.has(id)) {
-    inflight.set(id, (async () => {
-      try {
-        const spots = await fetchWsprSpots(t.callsign, WSPR_BANDS[t.band] ?? 14, start, new Date(Math.min(n, end.getTime())), fetchFn);
-        const r = abStats(spots, { start: t.start, days: t.days, method: t.method });
-        log.db.prepare('UPDATE rigs_abtests SET result = ?, result_at = ?, error = NULL WHERE id = ?').run(JSON.stringify(r), now(), id);
-      } catch (e) {
-        log.db.prepare('UPDATE rigs_abtests SET error = ?, result_at = ? WHERE id = ?').run(`wspr.live: ${(e as Error).message}`, now(), id);
-      }
-    })().finally(() => inflight.delete(id)));
-  }
-  await inflight.get(id);
-  return out(log.db.prepare('SELECT * FROM rigs_abtests WHERE id = ?').get(id) as unknown as AbRow);
-}
 
 // ---------- live state ----------
 
@@ -834,6 +829,58 @@ function checkBusy(log: Log, id: number): void {
   if (h) throw new RigBusy(h);
 }
 
+// ---------- one command sequence per rig at a time ----------
+//
+// Two browser tabs (or WSJT-X's power trim) setting the same rig must not interleave: each reads the radio, checks the
+// rules and sends its commands as one unit, so a check can never be made against a state another request is changing.
+
+const rigLocks = new WeakMap<Log, Map<number, Promise<unknown>>>();
+export function withRigLock<T>(log: Log, id: number, fn: () => Promise<T>): Promise<T> {
+  let m = rigLocks.get(log);
+  if (!m) { m = new Map(); rigLocks.set(log, m); }
+  const prev = m.get(id) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  const tail = run.catch(() => undefined);
+  m.set(id, tail);
+  void tail.then(() => { if (m!.get(id) === tail) m!.delete(id); });
+  return run;
+}
+
+/** What the radio says right now (not the poller's cache, which can be seconds old or empty after a failed poll). */
+export interface LiveRig { freq: number; mode?: string; ptt: string | null; level?: number }
+export async function readLive(c: CommandLink): Promise<LiveRig> {
+  const fr = await c.command('f');
+  const freq = Math.round(Number(fr.values.Frequency ?? first(fr)));
+  if (!(freq > 0)) throw new RigctldError('could not read the radio\'s frequency');
+  const out: LiveRig = { freq, ptt: await readPtt(c) };
+  try { const m = await c.command('m'); const v = (m.values.Mode ?? m.lines[0] ?? '').trim().toUpperCase(); if (v) out.mode = v; } catch (e) { if (!rigSaidNo(e)) throw e; }
+  try { const v = Number(first(await c.command('l RFPOWER'))); if (Number.isFinite(v)) out.level = v; } catch (e) { if (!rigSaidNo(e)) throw e; }
+  return out;
+}
+
+const W = (w: number) => `${Math.round(w * 10) / 10} W`;
+
+/**
+ * The 60 m verdict for a radio state about to be set: the power level to put (or keep), or an error. `level` is the
+ * level asked for (undefined = keep), `cur` the level the radio has now (undefined = unknown).
+ */
+function plan60(f: number, m: string | undefined, maxPower: number | null, asked: number | undefined, cur: number | undefined): { level?: number; notice?: string } {
+  if (!m) throw new Bad('could not read the radio\'s mode, so the 60 m rules cannot be checked: set the mode with the frequency');
+  if (!maxPower) throw new Bad("set this rig's max power first: on 60 m the power has to be checked against the limit");
+  const sp = spanOf(f, m);
+  const why = sp ? check60(sp[0], sp[1], m, null) : `${m} is not allowed on 60 m (${RULE_60}).`;
+  if (why) throw new Bad(why);
+  const lim = where60(sp![0], sp![1])!.maxW;
+  const limLevel = Math.floor((lim / maxPower) * 1000) / 1000;
+  if (asked !== undefined) {
+    if (asked * maxPower > lim + 0.05) throw new Bad(`${W(asked * maxPower)} is over the 60 m limit of ${lim} W from the radio here (${RULE_60}).`);
+    return { level: asked };
+  }
+  // compare the raw level, not rounded watts: 9.4 W must not pass as "9 W"
+  if (cur === undefined || cur > limLevel + 0.0005) return { level: limLevel, notice: `Power set to ${lim} W: the 60 m limit here.` };
+  return {};
+}
+
 export async function setRig(log: Log, id: number, b: Record<string, unknown>): Promise<RigState> {
   const t = target(log, id);
   if (!t) throw new NotFound();
@@ -844,48 +891,88 @@ export async function setRig(log: Log, id: number, b: Record<string, unknown>): 
   const mode = b.mode === undefined ? undefined : str(b.mode, 10).toUpperCase();
   // Power in watts, as a share of the rig's max power (hamlib RFPOWER 0..1). Rigs like the IC-7100 scale that share
   // to each band's own maximum, so on 2 m and 70 cm the watts are the HF figure scaled down; the page says so.
-  let level: number | undefined;
+  let asked: number | undefined;
   if (b.power !== undefined) {
     const w = num(b.power);
     if (!t.maxPower) throw new Bad("set this rig's max power first, so watts can be turned into its power level");
     if (w === null || !(w >= 1 && w <= t.maxPower)) throw new Bad(`power must be 1 to ${t.maxPower} W`);
-    level = Math.round((w / t.maxPower) * 1000) / 1000;
+    asked = Math.round((w / t.maxPower) * 1000) / 1000;
   }
-  if (freq === undefined && mode === undefined && level === undefined) throw new Bad('send freq, mode and/or power');
+  if (freq === undefined && mode === undefined && asked === undefined) throw new Bad('send freq, mode and/or power');
   if (mode !== undefined && !MODE_RE.test(mode)) throw new Bad(`not a hamlib mode: ${mode}`);
   const pb = b.passband === undefined ? 0 : num(b.passband) ?? 0;
   if (!(Number.isInteger(pb) && pb >= 0 && pb <= PASSBAND_MAX)) throw new Bad(`passband must be 0 to ${PASSBAND_MAX} Hz (0 = the rig's default)`);
   checkBusy(log, id);
   const w = watcher(log, id);
-  // US 60 m rules (src/rules60.ts): refuse a frequency, mode or power the rules do not allow, and when tuning into
-  // 60 m above its power limit, lower the power first, so the radio is never there set too high.
-  let notice: string | undefined;
-  const now = await w.touch();
-  const f = freq ?? now.freq, m = mode ?? now.mode;
-  if (f !== undefined && m !== undefined && is60m(f)) {
-    const sp = spanOf(f, m);
-    const why = sp ? check60(sp[0], sp[1], m, null) : `${m} is not allowed on 60 m (${RULE_60}).`;
-    if (why) throw new Bad(why);
-    const lim = where60(sp![0], sp![1])!.maxW;
-    const asked = b.power === undefined ? null : num(b.power);
-    if (asked !== null && asked > lim + 0.05) throw new Bad(`${asked} W is over the 60 m limit of ${lim} W from the radio here (${RULE_60}).`);
-    if (asked === null && (now.power === undefined || now.power > lim + 0.05) && t.maxPower) {
-      level = Math.floor((lim / t.maxPower) * 1000) / 1000;
-      notice = `Power set to ${lim} W: the 60 m limit here.`;
-    }
-  }
-  const c = await w.link();
-  if (level !== undefined) await c.command(`L RFPOWER ${level.toFixed(3)}`);
-  if (freq !== undefined) await c.command(`F ${freq}`);
-  if (mode !== undefined) await c.command(`M ${mode} ${pb}`);
-  await w.poll();
+  const result = await withRigLock(log, id, async () => {
+    // the lease for the length of the commands: a tune or a scan cannot start in the middle (and if one holds the
+    // rig now, this throws busy)
+    const release = acquireRig(log, id, 'a manual tune');
+    try {
+      const c = await w.link();
+      const live = await readLive(c);
+      if (live.ptt !== null && live.ptt !== '0') throw new Bad('the radio is transmitting: wait until it stops, then change it');
+      const f = freq ?? live.freq, m = mode ?? live.mode;
+      const in60 = is60m(f), was60 = is60m(live.freq);
+      let level = asked, notice: string | undefined;
+      // US 60 m rules (src/rules60.ts), judged on what the radio really has: refuse a frequency, mode or power they
+      // do not allow, and bring the power down to the limit when it is over
+      if (in60) ({ level = asked, notice } = plan60(f, m, t.maxPower, asked, live.level));
+      // Order: into 60 m the power comes down first, then the mode (still on the old band), then the dial; out of
+      // 60 m the dial and mode move first and the power goes up last, so a failure halfway never leaves the radio
+      // on 60 m above its limit or in a mode 60 m does not allow.
+      const steps: string[] = [];
+      const pw = level !== undefined && level !== live.level ? `L RFPOWER ${level.toFixed(3)}` : null;
+      const fq = freq !== undefined ? `F ${freq}` : null, md = mode !== undefined ? `M ${mode} ${pb}` : null;
+      if (in60) steps.push(...[pw, md, fq].filter((x): x is string => !!x));
+      else if (was60) steps.push(...[fq, md, pw].filter((x): x is string => !!x));
+      else steps.push(...[pw, fq, md].filter((x): x is string => !!x));
+      try {
+        for (const s of steps) await c.command(s);
+      } catch (e) {
+        const fix = await rescue60(c, t.maxPower, live);
+        if (fix && e instanceof Error) e.message = `${e.message}; ${fix}`;
+        throw e;
+      }
+      return notice;
+    } finally { release(); }
+  });
+  await w.refresh();
   const out = await w.touch();
-  return notice ? { ...out, notice } : out;
+  return result ? { ...out, notice: result } : out;
+}
+
+/**
+ * After a command failed halfway: if the radio now sits on 60 m somewhere or somehow the rules do not allow, or above
+ * the limit, put it right (power down first, then back where it was). Returns what it did, or null.
+ */
+async function rescue60(c: CommandLink, maxPower: number | null, before: LiveRig): Promise<string | null> {
+  try {
+    const now = await readLive(c);
+    if (!is60m(now.freq)) return null;
+    const sp = now.mode ? spanOf(now.freq, now.mode) : null;
+    const legal = !!(sp && now.mode && !check60(sp[0], sp[1], now.mode, null));
+    const lim = legal ? where60(sp![0], sp![1])!.maxW : radioWatts(SEGMENT_60.erpW);
+    const did: string[] = [];
+    if (maxPower && (now.level === undefined || now.level * maxPower > lim + 0.05)) {
+      await c.command(`L RFPOWER ${(Math.floor((lim / maxPower) * 1000) / 1000).toFixed(3)}`);
+      did.push(`power put down to ${lim} W`);
+    }
+    if (!legal) {
+      await c.command(`F ${before.freq}`);
+      if (before.mode) await c.command(`M ${before.mode} 0`);
+      did.push(`radio put back on ${(before.freq / 1e6).toFixed(4)} MHz`);
+    }
+    return did.length ? did.join(', ') : null;
+  } catch { return 'the radio could not be checked afterwards: look at it before transmitting'; }
 }
 
 const morseBusy = new WeakMap<Log, Set<number>>();
 
-/** Key CW through the radio's own keyer (hamlib send_morse), or stop sending. Text: letters, digits, / ? . , = and spaces. */
+/**
+ * Key CW through the radio's own keyer (hamlib send_morse), or stop sending. Text: letters, digits, / ? . , = and
+ * spaces. Only in CW, inside an amateur band, and on 60 m only where and as loud as the rules allow.
+ */
 export async function sendMorse(log: Log, id: number, b: Record<string, unknown>): Promise<{ sent: string } | { stopped: true }> {
   const t = target(log, id);
   if (!t) throw new NotFound();
@@ -903,13 +990,21 @@ export async function sendMorse(log: Log, id: number, b: Record<string, unknown>
   if (busy.has(id)) throw new RigBusy('another morse send');
   busy.add(id);
   try {
-    // Key only inside an amateur band, and only in CW: anything else would put a carrier where it does not belong
-    const f = Math.round(Number(first(await c.command('f'))));
-    if (!bandFromFreq(String(f / 1e6))) throw new Bad(`the rig is on ${(f / 1e6).toFixed(4)} MHz, outside the amateur bands: tune into a band before sending CW`);
-    const m = await c.command('m');
-    const mode = (m.values.Mode ?? m.lines[0] ?? '').trim().toUpperCase();
-    if (mode !== 'CW' && mode !== 'CWR') throw new Bad(`the rig is in ${mode || 'an unknown mode'}, not CW: switch it to CW before sending`);
-    await c.command(`b ${text}`);
+    await withRigLock(log, id, async () => {
+      checkBusy(log, id);
+      // Key only inside an amateur band, and only in CW: anything else would put a carrier where it does not belong
+      const live = await readLive(c);
+      const f = live.freq;
+      if (!bandFromFreq(String(f / 1e6))) throw new Bad(`the rig is on ${(f / 1e6).toFixed(4)} MHz, outside the amateur bands: tune into a band before sending CW`);
+      const mode = live.mode ?? '';
+      if (mode !== 'CW' && mode !== 'CWR') throw new Bad(`the rig is in ${mode || 'an unknown mode'}, not CW: switch it to CW before sending`);
+      if (is60m(f)) {
+        if (!t.maxPower || live.level === undefined) throw new Bad('on 60 m the power has to be checked, and it could not be read: set this rig\'s max power, or send from the radio');
+        const why = check60(f - 150, f + 150, mode, Math.round(live.level * t.maxPower * 10) / 10);
+        if (why) throw new Bad(why);
+      }
+      await c.command(`b ${text}`);
+    });
   } finally { busy.delete(id); }
   return { sent: text };
 }
@@ -958,30 +1053,6 @@ const routes: Route[] = ([
     return new Reply(200, s.raw, 'text/plain');
   } },
   { method: 'DELETE', path: R('/sweeps/(?<id>\\d+)'), handle: del('rigs_sweeps') },
-  { method: 'GET', path: '/api/rigs/abtests', handle: (c) => ({
-    callsign: wsprCall(c.cfg),
-    tests: (c.log.db.prepare('SELECT * FROM rigs_abtests ORDER BY start DESC, id DESC').all() as unknown as AbRow[]).map(abJson),
-  }) },
-  { method: 'POST', path: '/api/rigs/abtests', handle: async (c) => {
-    const b = obj(await parseJsonBody(c));
-    const a = num(b.a), bb = num(b.b);
-    if (a === null || bb === null || a === bb) throw new Bad('pick two different antennas (a, b)');
-    checkAntenna(c.log, a); checkAntenna(c.log, bb);
-    const band = str(b.band, 10).toUpperCase().replace(/^(\d+)\s*M$/, '$1 M');
-    if (!(band in WSPR_BANDS)) throw new Bad(`band must be one of ${Object.keys(WSPR_BANDS).join(', ')}`);
-    const method = oneOf(b.method, ['sequential', 'alternating'] as const, 'sequential', 'method');
-    const days = Math.trunc(num(b.days) ?? 7);
-    if (!(days >= 1 && days <= 60)) throw new Bad('days must be 1 to 60');
-    const start = b.start ? new Date(String(b.start)) : (() => { const d = new Date(); d.setUTCMinutes(0, 0, 0); return d; })();
-    if (Number.isNaN(start.getTime())) throw new Bad('start must be a date');
-    const call = wsprCall(c.cfg);
-    if (!call) throw new Bad('no callsign: set RIGS_WSPR_CALL or a live station');
-    const id = Number(c.log.db.prepare('INSERT INTO rigs_abtests (a, b, band, method, start, days, callsign, created_at) VALUES (?,?,?,?,?,?,?,?)')
-      .run(a, bb, band, method, start.toISOString(), days, call, now()).lastInsertRowid);
-    return abJson(c.log.db.prepare('SELECT * FROM rigs_abtests WHERE id = ?').get(id) as unknown as AbRow);
-  } },
-  { method: 'DELETE', path: R('/abtests/(?<id>\\d+)'), handle: del('rigs_abtests') },
-  { method: 'GET', path: R('/abtests/(?<id>\\d+)/result'), handle: (c) => abResult(c.log, idOf(c)) },
 
   { method: 'GET', path: '/api/rigs/memories', handle: (c) => listMemories(c.log) },
   { method: 'POST', path: '/api/rigs/memories', handle: async (c) => saveMemory(c.log, obj(await parseJsonBody(c))) },

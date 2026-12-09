@@ -202,11 +202,12 @@ export async function readState(c: RigctldClient, skip: Set<string>, maxPower: n
   await opt('strength', 'l STRENGTH', (r) => { const v = Number(r.lines[0]); if (Number.isFinite(v)) out.strength = v; });
   await opt('rfpower', 'l RFPOWER', (r) => {
     const v = Number(r.lines[0]);
-    if (Number.isFinite(v)) { out.powerLevel = v; if (maxPower) out.power = Math.round(v * maxPower); }
+    // to 0.1 W: whole watts would hide 9.4 W behind "9 W" next to the 60 m limit of 9.1 W
+    if (Number.isFinite(v)) { out.powerLevel = v; if (maxPower) out.power = Math.round(v * maxPower * 10) / 10; }
   });
-  await opt('swr', 'l SWR', (r) => { const v = Number(r.lines[0]); if (Number.isFinite(v) && v >= 1) out.swr = v; });
-  // forward power and ALC only mean something while transmitting
+  // SWR, forward power and ALC only mean something while transmitting (a receiving IC-7100 reads SWR 1.0)
   if (out.ptt) {
+    await opt('swr', 'l SWR', (r) => { const v = Number(r.lines[0]); if (Number.isFinite(v) && v >= 1) out.swr = v; });
     await opt('fwd', 'l RFPOWER_METER_WATTS', (r) => { const v = Number(r.lines[0]); if (Number.isFinite(v)) out.fwd = Math.round(v * 10) / 10; });
     await opt('alc', 'l ALC', (r) => { const v = Number(r.lines[0]); if (Number.isFinite(v)) out.alc = Math.round(v * 100) / 100; });
   }
@@ -279,6 +280,12 @@ export class RigWatcher {
       if (this.timer) this.timer = setTimeout(loop, this.opts.pollMs);
     };
     this.timer = setTimeout(loop, 0);
+  }
+
+  /** Poll now even inside the back-off after a failure (a set command just worked, so the rig answers). */
+  refresh(): Promise<void> {
+    this.retryAt = 0;
+    return this.poll();
   }
 
   poll(): Promise<void> {

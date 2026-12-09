@@ -3,7 +3,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { useLoad } from '../api';
 import { PageHeader, Loading, Failed } from '../components/ui';
-import { rigsApi, rigControllable, useAllRigStates, fmtFreq, fmtS, type Rig, type RigInput, type RigState, type Antenna } from '../api/rigs';
+import { parseMhz, parseWatts, rigsApi, rigControllable, useAllRigStates, fmtFreq, fmtS, type Rig, type RigInput, type RigState, type Antenna } from '../api/rigs';
 
 const G = '#28A745', N = '#C7C7CC', Y = '#E8A400';
 const tile = { background: '#F5F5F7', borderRadius: 10, padding: '10px 12px' } as const;
@@ -95,25 +95,35 @@ function RigForm({ title, initial, onCancel, onSave, focus = 'name' }: { title: 
 
 function Tune({ rig, state }: { rig: Rig; state: RigState }) {
   const [f, setF] = useState('');
-  const [m, setM] = useState(state.mode ?? 'USB');
+  // '' = keep the radio's mode: a mode remembered from when the page opened must not be sent with every change
+  const [m, setM] = useState('');
   const [w, setW] = useState('');
   const [msg, setMsg] = useState('');
+  const [note, setNote] = useState('');
   async function go(e: FormEvent) {
     e.preventDefault();
-    const mhz = Number(f.replace(/\.(?=.*\.)/g, ''));
+    const mhz = f.trim() ? parseMhz(f) : null;
+    if (f.trim() && mhz === null) { setMsg(`"${f}" is not a frequency: type it in MHz, like 14.074`); return; }
+    const watts = w.trim() ? parseWatts(w) : null;
+    if (w.trim() && watts === null) { setMsg(`"${w}" is not a power: type watts, like 9.1`); return; }
+    if (mhz === null && !m && watts === null) { setMsg('Type a frequency, pick a mode or type a power.'); return; }
     try {
-      await rigsApi.set(rig.id, { ...(mhz > 0 ? { freq: Math.round(mhz * 1e6) } : {}), mode: m, ...(w ? { power: Number(w) } : {}) });
-      setMsg(''); setF(''); setW('');
-    } catch (x) { setMsg((x as Error).message); }
+      const st = await rigsApi.set(rig.id, { ...(mhz !== null ? { freq: Math.round(mhz * 1e6) } : {}), ...(m ? { mode: m } : {}), ...(watts !== null ? { power: watts } : {}) });
+      setMsg(''); setNote(st.notice ?? ''); setF(''); setW(''); setM('');
+    } catch (x) { setMsg((x as Error).message); setNote(''); }
   }
   return (
     <form onSubmit={go} style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
       <label style={{ ...fld, flex: '1 1 120px' }}><span className="lbl">TUNE TO (MHZ)</span><input className="inp m" inputMode="decimal" value={f} onChange={(e) => setF(e.target.value)} placeholder="14.074" /></label>
       <label style={{ ...fld, flex: '0 1 110px' }}><span className="lbl">MODE</span>
-        <select className="inp" value={m} onChange={(e) => setM(e.target.value)}>{[...new Set([...(state.mode ? [state.mode] : []), ...MODES])].map((x) => <option key={x}>{x}</option>)}</select></label>
-      {rig.maxPower ? <label style={{ ...fld, flex: '0 1 90px' }}><span className="lbl">POWER (W)</span><input className="inp m" inputMode="numeric" value={w} onChange={(e) => setW(e.target.value.replace(/[^0-9]/g, ''))} placeholder={state.power !== undefined ? String(state.power) : `1-${rig.maxPower}`} /></label> : null}
+        <select className="inp" value={m} onChange={(e) => setM(e.target.value)}>
+          <option value="">{state.mode ? `Keep ${state.mode}` : 'Keep'}</option>
+          {MODES.map((x) => <option key={x}>{x}</option>)}
+        </select></label>
+      {rig.maxPower ? <label style={{ ...fld, flex: '0 1 90px' }}><span className="lbl">POWER (W)</span><input className="inp m" inputMode="decimal" value={w} onChange={(e) => setW(e.target.value.replace(/[^0-9.,]/g, ''))} placeholder={state.power !== undefined ? String(state.power) : `1-${rig.maxPower}`} /></label> : null}
       <button type="submit" className="btn">Set</button>
       {msg && <span role="alert" style={{ fontSize: 12, color: '#B0001A', flexBasis: '100%' }}>{msg}</span>}
+      {note && !msg && <span role="status" style={{ fontSize: 12, color: 'var(--muted)', flexBasis: '100%' }}>{note}</span>}
     </form>
   );
 }

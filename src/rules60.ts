@@ -1,7 +1,9 @@
 // US 60 m rules, enforced wherever the server can make the radio transmit (47 CFR 97.303(h), as amended effective
 // 2026-02-13; ARRL "60 Meter FAQ", the owner's source, 2026-12-09):
 //   - the segment 5351.5 to 5366.5 kHz: any Part 97 mode up to 2.8 kHz wide, at most 9.15 W ERP (15 W EIRP);
-//   - the channels centred on 5332, 5348, 5373 and 5405 kHz: 2.8 kHz wide, USB voice, CW and data, 100 W PEP ERP;
+//   - the channels centred on 5332, 5348, 5373 and 5405 kHz: 2.8 kHz wide, USB voice, CW and data, 100 W PEP ERP,
+//     every signal centred on the channel centre (the FAQ: digital centred on the channel centre, CW carrier on it):
+//     here the signal's middle within CENTRE_TOL_HZ of the centre, so USB voice and data at dial = centre - 1.5 kHz;
 //   - nothing else on 60 m.
 // ERP to radio watts: W1GIV_60M_GAIN_DBD is the antenna's gain over a dipole (default 0). Feed line loss is ignored,
 // which errs on the safe side (the real ERP is lower than the radio's output).
@@ -9,6 +11,10 @@
 export const SEGMENT_60 = { lo: 5_351_500, hi: 5_366_500, erpW: 9.15 } as const;
 export const CHANNELS_60 = [5_332_000, 5_348_000, 5_373_000, 5_405_000] as const;
 export const CHANNEL_HALF_HZ = 1_400;
+/** How far a channel signal's middle may sit from the channel centre. */
+export const CENTRE_TOL_HZ = 50;
+/** The USB dial for each channel (1.5 kHz below its centre). */
+export const CHANNEL_DIALS_60 = CHANNELS_60.map((c) => c - 1_500);
 export const CHANNEL_ERP_W = 100;
 export const is60m = (hz: number) => hz >= 5_250_000 && hz <= 5_450_000;
 
@@ -48,6 +54,11 @@ export function check60(lo: number, hi: number, mode: string, watts: number | nu
   const w = where60(lo, hi);
   if (!w) return `${kHz(lo)} to ${kHz(hi)} kHz is outside the 60 m allocation (${RULE_60}).`;
   if (w.kind === 'channel' && /LSB/.test(m)) return `LSB is not allowed in the 60 m channels: USB voice, CW and data only.`;
+  if (w.kind === 'channel' && Math.abs((lo + hi) / 2 - w.channel!) > CENTRE_TOL_HZ) {
+    const c = w.channel!;
+    const how = /^CW/.test(m) ? `put the CW carrier on ${kHz(c)} kHz` : /^RTTY/.test(m) ? `centre the signal on ${kHz(c)} kHz` : `set the USB dial to ${kHz(c - 1_500)} kHz${/PKT/.test(m) ? ' with the audio centred on 1500 Hz' : ''}`;
+    return `In the 60 m channels the signal must be centred on the channel centre (${kHz(c)} kHz): ${how}.`;
+  }
   if (watts !== null && watts > w.maxW + 0.05) return `${watts} W is over the 60 m ${w.kind} limit of ${w.maxW} W from the radio (${w.kind === 'segment' ? '9.15' : '100'} W ERP).`;
   return null;
 }
@@ -56,5 +67,6 @@ export function check60(lo: number, hi: number, mode: string, watts: number | nu
 export function limit60(dial: number, mode: string): number | null {
   if (!is60m(dial)) return null;
   const s = spanOf(dial, mode);
-  return s ? where60(s[0], s[1])?.maxW ?? null : null;
+  if (!s || check60(s[0], s[1], mode, null)) return null;
+  return where60(s[0], s[1])?.maxW ?? null;
 }

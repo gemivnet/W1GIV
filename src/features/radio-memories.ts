@@ -10,7 +10,7 @@
 // it back at the end, checked by reading the frequency back. Runs as a job the page polls; one per rig at a time.
 import type { Log } from '../db.js';
 import { clock } from '../extras.js';
-import { acquireRig, assignSlot, jobLink, listMemories, restoreVfo, RigBusy, saveMemory, snapshotVfo, target } from './rigs/index.js';
+import { acquireRig, assignSlot, jobLink, listMemories, memoryProblem, readPtt, restoreVfo, RigBusy, saveMemory, snapshotVfo, target } from './rigs/index.js';
 import { chirpToneNote, isRxOnly } from './rigs/chirp.js';
 import { first, parseAddress, RigctldError } from './rigs/rigctld.js';
 import type { ScanLink } from './scanner.js';
@@ -47,6 +47,20 @@ async function soft(c: ScanLink, cmd: string, warn: string[], what: string): Pro
   }
 }
 
+/**
+ * Wait until the radio is receiving before a retune (WSJT-X does not hold the rig's lease and may be sending): moving
+ * the VFO under a keyed carrier would drag it across the band. Polls every `stepMs`, gives up after `maxMs`. A rig
+ * that cannot report PTT is taken as receiving.
+ */
+export async function waitRx(c: ScanLink, wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)), maxMs = 60_000, stepMs = 500): Promise<void> {
+  for (let t = 0; ; t += stepMs) {
+    const p = await readPtt(c);
+    if (p === null || p === '0') return;
+    if (t >= maxMs) throw new RigctldError('the radio stayed in transmit for a minute, so the job stopped: try again when it is receiving');
+    await wait(stepMs);
+  }
+}
+
 export interface PlanEntry { channel: number; name: string; freq: number; mode: string; offset: number; toneMode: string; tone: number | null; notes?: string }
 
 export function planFor(log: Log, rig: number): PlanEntry[] {
@@ -67,13 +81,17 @@ async function readChannel(c: ScanLink, ch: number): Promise<{ freq: number; mod
   } catch (e) { if (e instanceof RigctldError && e.code !== undefined) return undefined; throw e; }
 }
 
-export async function writePlan(job: Job, c: ScanLink, plan: PlanEntry[]): Promise<void> {
+export async function writePlan(job: Job, c: ScanLink, plan: PlanEntry[], wait?: (ms: number) => Promise<void>): Promise<void> {
   for (const p of plan) {
     const warn: string[] = [];
     const res: ChannelResult = { channel: p.channel, name: p.name, freq: p.freq, ok: false, warnings: warn };
     try {
       const mode = hamlibMode(p.mode);
       if (!mode) throw new Bad(`${p.mode} is a digital mode hamlib cannot set`);
+      // entries saved before the checks existed: never plant a channel the radio must not transmit on
+      const why = memoryProblem({ freq: p.freq, mode, offset: p.offset, notes: p.notes });
+      if (why) throw new Bad(why);
+      await waitRx(c, wait);
       // A CHIRP channel with Duplex off is receive only; written here it would become a normal simplex channel
       if (isRxOnly(p.notes)) throw new Bad('this channel is receive only (CHIRP Duplex off), which hamlib cannot set: program it with CHIRP');
       const toneNote = chirpToneNote(p.notes);
@@ -113,8 +131,9 @@ export async function writePlan(job: Job, c: ScanLink, plan: PlanEntry[]): Promi
   }
 }
 
-export async function readRange(job: Job, c: ScanLink, from: number, to: number): Promise<void> {
+export async function readRange(job: Job, c: ScanLink, from: number, to: number, wait?: (ms: number) => Promise<void>): Promise<void> {
   for (let ch = from; ch <= to; ch++) {
+    await waitRx(c, wait);
     try {
       await c.command(`E ${ch}`);
       await c.command('G TO_VFO');
@@ -156,7 +175,9 @@ async function runJob(job: Job, lease: Lease, work: (c: ScanLink) => Promise<voi
     status = 'error'; error = (e as Error).message;
   } finally {
     if (c && snap) {
-      job.restore = await restoreVfo(c, snap);
+      // put the VFO back only on a receiving radio
+      const rx = await waitRx(c).then(() => true, () => false);
+      job.restore = rx ? await restoreVfo(c, snap) : { ok: false, warnings: ['the radio was transmitting, so the VFO was not put back: check the radio'] };
       if (!job.restore.ok && status === 'done') { status = 'error'; error = `the channels were done but the VFO was not put back: ${job.restore.warnings.join('; ')}`; }
     }
     lease.end();
