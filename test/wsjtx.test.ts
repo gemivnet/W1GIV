@@ -211,3 +211,16 @@ test('wsjtx: calling CQ, the first caller in a period is answered', () => {
   hub.handle(encode.decode('WSJT-X', dec(`${me} W2XYZ FN20`, 1500)), from);
   assert.deepEqual(sent.filter((x) => x !== T.Replay), [T.Reply], 'one reply, to the first caller');
 });
+
+test('wsjtx: no decode pass for three periods reads as stalled audio', () => {
+  const log = new Log(':memory:', stations); applySchemas(log);
+  const hub = new Hub(log, cfg);
+  const from = { address: '127.0.0.1', port: 50000 };
+  hub.handle(encode.heartbeat('WSJT-X'), from);
+  hub.handle(encode.status('WSJT-X', { ...status, mode: 'FT8', trPeriod: 15, decoding: true }), from);
+  assert.equal(hub.json().instances[0]!.stalledS, null, 'decoding now');
+  const inst = (hub as unknown as { instances: Map<string, { lastDecodeAt?: number }> }).instances.get('WSJT-X')!;
+  inst.lastDecodeAt = Date.now() - 50_000;
+  hub.handle(encode.status('WSJT-X', { ...status, mode: 'FT8', trPeriod: 15, decoding: false }), from);
+  assert.ok((hub.json().instances[0]!.stalledS ?? 0) >= 50);
+});

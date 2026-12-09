@@ -290,6 +290,7 @@ export default function Digital() {
                     {advanced && st.config && <div style={{ color: 'var(--muted)' }}>Configuration {st.config}{st.deCall ? <> · <CallLink call={st.deCall} style={{ fontWeight: 400 }} /> {st.deGrid}</> : ''}</div>}
                   </div>
                 )}
+                {inst.stalledS ? <div role="alert" style={{ fontSize: 12, fontWeight: 600, color: '#9B0013', background: '#FDE4E4', borderRadius: 8, padding: '6px 10px' }}>WSJT-X has not decoded for {inst.stalledS} s: its audio from the radio has stalled (waterfall frozen). Restart WSJT-X on the computer.</div> : null}
                 {inst.notice && Date.now() - Date.parse(inst.notice.at) < (inst.notice.level === 'bad' ? 600_000 : 120_000) && <div role={inst.notice.level === 'bad' ? 'alert' : 'status'} style={{ fontSize: 12, fontWeight: inst.notice.level === 'bad' ? 600 : 400, color: inst.notice.level === 'bad' ? '#9B0013' : '#9A3D00', background: inst.notice.level === 'bad' ? '#FDE4E4' : '#FFF4E5', borderRadius: 8, padding: '6px 10px' }}>{inst.notice.text}</div>}
                 {inst.meter && Date.now() - Date.parse(inst.meter.at) < 300_000 && (inst.meter.swr !== null || inst.meter.fwd !== null) && (() => {
                   const m = inst.meter!, lim = data!.swr, peak = m.peakSwr ?? m.swr;

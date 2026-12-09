@@ -228,6 +228,8 @@ export interface Instance {
   tries?: { key: string; n: number; stopped: boolean; heardUntil?: number };
   /** The last thing the server did on its own (stopped calling, high SWR). */
   notice?: { at: string; text: string; level?: 'warn' | 'bad' };
+  /** When WSJT-X last started a decode pass (ms), to spot a stalled audio stream. */
+  lastDecodeAt?: number;
   /** Meter readings of the current (or last) transmission. */
   meter?: { at: string; swr: number | null; peakSwr: number | null; fwd: number | null; alc: number | null; band: string };
   swrTimer?: NodeJS.Timeout;
@@ -373,7 +375,7 @@ export class Hub {
     inst.address = from.address; inst.port = from.port; inst.lastSeen = now;
     switch (m.type) {
       case 'heartbeat': inst.version = m.version; break;
-      case 'status': this.watchTries(inst, m.status); this.watchSwr(inst, m.status); inst.status = m.status; break;
+      case 'status': if (m.status.decoding || !inst.lastDecodeAt) inst.lastDecodeAt = Date.now(); this.watchTries(inst, m.status); this.watchSwr(inst, m.status); inst.status = m.status; break;
       case 'clear': inst.decodes = []; break;
       case 'close': this.instances.delete(m.id); break;
       case 'decode': {
@@ -559,6 +561,9 @@ export class Hub {
         // name and place of every call in the last 200 decodes (filled in as lookups finish, so sent whole each time)
         who: Object.fromEntries([...new Set(i.decodes.slice(-200).map((d) => d.call).filter((c): c is string => !!c))].map((c) => [c, this.whoFor(c)]).filter(([, w]) => w)), lastSeq: i.decodes.at(-1)?.seq ?? since, logged: i.logged,
         tries: i.tries && i.tries.key ? { call: i.tries.key.split('|')[0], n: i.tries.n, stopped: i.tries.stopped } : null, notice: i.notice ?? null, meter: i.meter ?? null,
+        // WSJT-X decodes every period it receives; none for 3 periods while online means its audio input stalled
+        // (seen 2026-12-09 after a band change: Monitor on, waterfall frozen, fixed by restarting WSJT-X)
+        stalledS: i.status && now - Date.parse(i.lastSeen) < STALE_MS && i.lastDecodeAt && now - i.lastDecodeAt > 3 * periodMs(i.status) ? Math.round((now - i.lastDecodeAt) / 1000) : null,
       })).sort((a, b) => b.lastSeen.localeCompare(a.lastSeen)),
       triesLimit: triesLimit(this.log), swr: swrLimits(this.log),
       // only on a full fetch (since=0) and once a minute after, to keep the 0.5 s polls small
