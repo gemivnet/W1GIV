@@ -84,6 +84,15 @@ test('against the neighbours: a better antenna shows up even when the band gets 
   assert.equal(sb.bands[0]!.band, '40M');
   assert.equal(sb.sectors.reduce((n, x) => n + x.tx.pairs, 0), sb.tx.pairs, 'every pair has a direction');
   assert.equal(sb.rx.pct, null, 'nothing received in the test');
+  assert.equal(sb.distance[0]!.tx.pairs + sb.distance[1]!.tx.pairs, sb.tx.pairs, 'every pair is near or far');
+  assert.ok(sb.distance[0]!.tx.pairs > 0 && sb.distance[1]!.tx.pairs > 0, 'the test receivers span both');
+  // B as an antenna variant after A: the change is judged automatically
+  log.db.prepare("INSERT INTO perf_variants (station, name, details, effective, notes, bands, created_at) VALUES ('', 'old', '', ?, '', '[]', '2026-12-01T00:00:00Z')").run(new Date(A.from).toISOString());
+  log.db.prepare("INSERT INTO perf_variants (station, name, details, effective, notes, bands, created_at) VALUES ('', 'new', '', ?, '', '[]', '2026-12-01T00:00:00Z')").run(new Date(B.from).toISOString());
+  const nv = listVariants(log).find((v) => v.name === 'new')!;
+  const sv = scorecard(cfg, log, { ...B, to: B.to, variant: nv.id });
+  assert.equal(sv.previous?.label, 'old');
+  assert.equal(sv.previous?.tx.change, 4, 'the new antenna is 4 dB better against the neighbours');
 });
 
 test('pct: share of the neighbours\' signal power', () => {

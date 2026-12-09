@@ -275,9 +275,22 @@ function ScoreCard({ variants }: { variants: Variant[] }) {
       </div>
       {err ? <Failed error={err} retry={() => { all.reload(); one.reload(); }} /> : !sc ? <Loading /> : <>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <ScoreTile title="Transmit" s={sc.tx} how="PSK Reporter and WSPR" />
+          <ScoreTile title="Transmit" s={sc.tx} how="PSK Reporter and WSPR"
+            extra={sc.wspr.pct !== null && sc.wspr.pairs >= MIN_PAIRS ? `WSPR alone, where both powers are known: ${sc.wspr.pct}% (${sdb(sc.wspr.db)}).` : undefined} />
           <ScoreTile title="Receive" s={sc.rx} how="WSJT-X decodes" extra={sc.rx.decodes !== null ? `You decoded ${sc.rx.decodes}% as many stations as the typical neighbour receiver.` : undefined} />
         </div>
+        {sc.previous && (
+          <div style={{ ...tile, display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div style={{ fontWeight: 600 }}>Against the setup before: {sc.previous.label}</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '2px 12px', alignItems: 'baseline', fontSize: 13 }}>
+              <span>Transmit</span><VerdictLine s={sc.previous.tx} />
+              <span>Receive</span><VerdictLine s={sc.previous.rx} />
+              <span>Near</span><VerdictLine s={sc.previous.nearTx} />
+              <span>Far</span><VerdictLine s={sc.previous.farTx} />
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--muted)' }}>Better or worse only once the 95% range is clear of zero; until then it says no clear difference.</div>
+          </div>
+        )}
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' }}>
             <div role="group" aria-label="Direction chart side" style={{ display: 'flex', gap: 4 }}>
@@ -289,8 +302,19 @@ function ScoreCard({ variants }: { variants: Variant[] }) {
           </div>
           <div style={{ flex: '1 1 260px', minWidth: 0 }}>
             <div style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 6 }}>
-              By direction from you ({side === 'tx' ? 'where the receivers are' : 'where the senders are'}). Blue is ahead of the neighbours, orange behind, gray not enough data. Useful when you care about one direction more than the total.
+              By direction from you ({side === 'tx' ? 'where the receivers are' : 'where the senders are'}). Blue is ahead of the neighbours, orange behind, gray not enough data. Useful when you care about one direction more than the total. Near paths go out at a high angle, far ones low: a higher antenna usually trades near for far.
             </div>
+            <table className="tbl" style={{ width: '100%', fontSize: 13, marginBottom: 10 }}>
+              <thead><tr><th>Distance</th><th style={{ textAlign: 'right' }}>Transmit</th><th style={{ textAlign: 'right' }}>Receive</th></tr></thead>
+              <tbody>
+                {sc.distance.map((d) => (
+                  <tr key={d.key}>
+                    <td>{d.label}</td>
+                    {[d.tx, d.rx].map((v, i) => <td key={i} className="m" style={{ textAlign: 'right', color: tone(v.db, v.pairs) }}>{v.pct !== null && v.pairs >= MIN_PAIRS ? `${v.pct}% (${sdb(v.db)})` : v.pairs ? `${v.pairs} so far` : '–'}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
             {!band && sc.bands.length > 0 && (
               <table className="tbl" style={{ width: '100%', fontSize: 13 }}>
                 <thead><tr><th>Band</th><th style={{ textAlign: 'right' }}>Transmit</th><th style={{ textAlign: 'right' }}>Receive</th></tr></thead>
@@ -355,13 +379,13 @@ function TrendCard({ variants }: { variants: Variant[] }) {
           <div style={{ display: 'flex', gap: 14, fontSize: 12, flexWrap: 'wrap', alignItems: 'center' }}>
             <span><span style={{ display: 'inline-block', width: 14, height: 2, background: AHEAD, verticalAlign: 'middle', marginRight: 4 }} />Transmit</span>
             <span><span style={{ display: 'inline-block', width: 14, height: 2, background: '#0F9D8A', verticalAlign: 'middle', marginRight: 4 }} />Receive</span>
-            <span style={{ color: 'var(--muted)' }}>{hover ? `${hover.day}: transmit ${sdb(hover.vsTx)} (${hover.vsTxPairs} pairs), receive ${sdb(hover.vsRx)} (${hover.vsRxPairs} pairs), ${hover.txMinutes} min on the air, ${hover.qsos} QSOs, SFI ${hover.sfi ?? '–'}` : 'Hover a day for its numbers. Dashed lines: variant changes.'}</span>
+            <span style={{ color: 'var(--muted)' }}>{hover ? `${hover.day}: transmit ${sdb(hover.vsTx)}${hover.vsTx === null ? '' : ` = ${pctOf(hover.vsTx)}%`} (${hover.vsTxPairs} pairs), receive ${sdb(hover.vsRx)}${hover.vsRx === null ? '' : ` = ${pctOf(hover.vsRx)}%`} (${hover.vsRxPairs} pairs), ${hover.txMinutes} min on the air, ${hover.qsos} QSOs, SFI ${hover.sfi ?? '–'}` : 'Hover a day for its numbers. Dashed lines: variant changes.'}</span>
           </div>
           <details>
             <summary style={{ cursor: 'pointer', fontSize: 12 }}>Table</summary>
             <table style={{ fontSize: 12, borderCollapse: 'collapse', width: '100%' }}>
-              <thead><tr>{['Day', 'TX vs nbrs', 'pairs', 'reach', 'RX vs nbrs', 'pairs', 'TX min', 'W', 'SWR', 'heard by', 'QSOs', 'SFI', 'K'].map((h) => <th key={h} className="lbl" style={{ textAlign: 'right' }}>{h}</th>)}</tr></thead>
-              <tbody>{days.map((d) => <tr key={d.day} style={{ borderTop: '1px solid var(--line2)' }}>{[d.day, sdb(d.vsTx), d.vsTxPairs, d.vsTxReach ?? '–', sdb(d.vsRx), d.vsRxPairs, d.txMinutes, d.watts ?? '–', d.swr ?? '–', d.heardBy, d.qsos, d.sfi ?? '–', d.kMax ?? '–'].map((v, i) => <td key={i} className="m" style={{ textAlign: 'right', padding: '3px 4px' }}>{v}</td>)}</tr>)}</tbody>
+              <thead><tr>{['Day', 'TX vs nbrs', 'TX %', 'pairs', 'RX vs nbrs', 'RX %', 'pairs', 'TX min', 'W', 'SWR', 'heard by', 'QSOs', 'SFI', 'K'].map((h) => <th key={h} className="lbl" style={{ textAlign: 'right' }}>{h}</th>)}</tr></thead>
+              <tbody>{days.map((d) => <tr key={d.day} style={{ borderTop: '1px solid var(--line2)' }}>{[d.day, sdb(d.vsTx), d.vsTx === null ? '–' : `${pctOf(d.vsTx)}%`, d.vsTxPairs, sdb(d.vsRx), d.vsRx === null ? '–' : `${pctOf(d.vsRx)}%`, d.vsRxPairs, d.txMinutes, d.watts ?? '–', d.swr ?? '–', d.heardBy, d.qsos, d.sfi ?? '–', d.kMax ?? '–'].map((v, i) => <td key={i} className="m" style={{ textAlign: 'right', padding: '3px 4px' }}>{v}</td>)}</tr>)}</tbody>
             </table>
           </details>
         </>

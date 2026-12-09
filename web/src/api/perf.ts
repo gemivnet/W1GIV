@@ -29,10 +29,13 @@ export interface Day {
   heard: number; heardPer10Rx: number | null; rxSnr: number | null; sfi: number | null; kMax: number | null;
 }
 export interface Score { db: number | null; lo: number | null; hi: number | null; pct: number | null; pctLo: number | null; pctHi: number | null; pairs: number; neighbours: number; receivers: number }
+export interface Side { db: number | null; pct: number | null; pairs: number }
 export interface Scorecard {
   period: { from: number; to: number; label: string };
-  tx: Score; rx: Score & { decodes: number | null };
-  sectors: { sector: string; tx: { db: number | null; pct: number | null; pairs: number }; rx: { db: number | null; pct: number | null; pairs: number } }[];
+  tx: Score; wspr: Score; rx: Score & { decodes: number | null };
+  distance: { key: string; label: string; tx: Side; rx: Side }[];
+  sectors: { sector: string; tx: Side; rx: Side }[];
+  previous: null | { label: string; variant: number; tx: Shift; rx: Shift; nearTx: Shift; farTx: Shift };
   bands: { band: string; tx: Score; rx: Score; decodes: number | null; txMinutes: number; watts: number | null }[];
 }
 export interface SourceStatus { source: string; rows: number; first: string | null; last: string | null }

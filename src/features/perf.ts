@@ -328,7 +328,15 @@ function periodBand(cfg: Config, log: Log, p: Period, band: string, call: string
 // 10-minute window: the median over the neighbours it heard of (our SNR - theirs). Power-adjusted values put ours at
 // 100 W (theirs is unknown on FT8, and steady enough to cancel between two periods); WSPR is exact both ways.
 
-interface BenchSide { values: number[]; raw: number[]; sectors: Map<string, number[]>; reach: number[]; refs: Set<string>; receivers: Set<string> }
+interface BenchSide { values: number[]; raw: number[]; sectors: Map<string, number[]>; dist: { near: number[]; far: number[] }; reach: number[]; refs: Set<string>; receivers: Set<string> }
+/** Near paths (under 1,000 km: high-angle, one short hop) against far ones (low-angle, DX): where an antenna's height shows. */
+export const NEAR_KM = 1000;
+const place = (out: BenchSide, g: { km: number; bearing: number } | null, v: number) => {
+  if (!g) return;
+  const sc = sector(g.bearing); const a = out.sectors.get(sc); if (a) a.push(v); else out.sectors.set(sc, [v]);
+  out.dist[g.km < NEAR_KM ? 'near' : 'far'].push(v);
+};
+const blank = (): BenchSide => ({ values: [], raw: [], sectors: new Map(), dist: { near: [], far: [] }, reach: [], refs: new Set(), receivers: new Set() });
 
 function benchTx(cfg: Config, log: Log, p: Period, band: string, call: string, wattsAt: (ms: number) => number | null): BenchSide {
   const geo = geoFor(cfg);
@@ -337,7 +345,7 @@ function benchTx(cfg: Config, log: Log, p: Period, band: string, call: string, w
   const byRx = new Map<string, typeof refs>();
   for (const r of refs) { const a = byRx.get(r.rx_call); if (a) a.push(r); else byRx.set(r.rx_call, [r]); }
   const cell = new Map<string, { adj: number[]; raw: number[]; grid: string; at: number }>();
-  const out: BenchSide = { values: [], raw: [], sectors: new Map(), reach: [], refs: new Set(), receivers: new Set() };
+  const out = blank();
   for (const m of mine) {
     const near = (byRx.get(m.rx_call) ?? []).filter((r) => Math.abs(r.at - m.at) <= 300);
     if (!near.length) continue;
@@ -351,8 +359,7 @@ function benchTx(cfg: Config, log: Log, p: Period, band: string, call: string, w
   }
   for (const c of cell.values()) {
     const v = median(c.adj.length ? c.adj : c.raw)!; out.values.push(v); out.raw.push(median(c.raw)!);
-    const g = geo(c.at, c.grid);
-    if (g) { const sc = sector(g.bearing); const a = out.sectors.get(sc); if (a) a.push(v); else out.sectors.set(sc, [v]); }
+    place(out, geo(c.at, c.grid), v);
   }
   // No transmit reach: neighbour reports come only from receivers that heard us (PSK Reporter has no
   // search for the senders in a grid), so counting receivers would always flatter us.
@@ -369,7 +376,7 @@ function benchRx(cfg: Config, log: Log, p: Period, band: string): BenchSide {
   const refs = log.db.prepare('SELECT sender, rx_call, snr, at FROM psk_ref_rx WHERE band = ? AND at >= ? AND at < ?').all(band, Math.floor(p.from / 1000) - 60, Math.ceil(p.to / 1000) + 60) as { sender: string; rx_call: string; snr: number; at: number }[];
   const bySender = new Map<string, typeof refs>();
   for (const r of refs) { const a = bySender.get(r.sender); if (a) a.push(r); else bySender.set(r.sender, [r]); }
-  const out: BenchSide = { values: [], raw: [], sectors: new Map(), reach: [], refs: new Set(), receivers: new Set() };
+  const out = blank();
   const cell = new Map<string, number[]>();
   for (const m of mine) {
     const t = m.at / 1000;
@@ -379,11 +386,11 @@ function benchRx(cfg: Config, log: Log, p: Period, band: string): BenchSide {
       const key = `${r.rx_call}|${Math.floor(t / 600)}`;
       const c = cell.get(key); if (c) c.push(m.snr - r.snr); else cell.set(key, [m.snr - r.snr]);
       const g = gridOf.get(m.call) ? geo(m.at, gridOf.get(m.call)!) : null;
-      if (g) { const k = `${sector(g.bearing)}|${key}`; const x = sectCell.get(k); if (x) x.push(m.snr - r.snr); else sectCell.set(k, [m.snr - r.snr]); }
+      if (g) { const k = `${Math.round(g.bearing)}|${Math.round(g.km)}|${key}`; const x = sectCell.get(k); if (x) x.push(m.snr - r.snr); else sectCell.set(k, [m.snr - r.snr]); }
     }
   }
   for (const v of cell.values()) { const x = median(v)!; out.values.push(x); out.raw.push(x); }
-  for (const [k, v] of sectCell) { const sc = k.split('|')[0]!; const a = out.sectors.get(sc); const x = median(v)!; if (a) a.push(x); else out.sectors.set(sc, [x]); }
+  for (const [k, v] of sectCell) { const [b, km] = k.split('|'); place(out, { bearing: Number(b), km: Number(km) }, median(v)!); }
   // decodes: in each 10-minute window we listened, our distinct senders over the typical neighbour receiver's
   const buckets = new Set(mine.map((m) => Math.floor(m.at / 600_000)));
   for (const b of buckets) {
@@ -401,13 +408,12 @@ function benchWspr(cfg: Config, log: Log, p: Period, band: string): BenchSide {
   const geo = geoFor(cfg);
   const rows = log.db.prepare(`SELECT w.rx_call, w.rx_grid, w.at, (w.snr - w.dbm) - (r.snr - r.dbm) AS d, r.ref_call FROM perf_wspr w JOIN perf_wspr_ref r
     ON r.at = w.at AND r.band = w.band AND r.rx_call = w.rx_call WHERE w.band = ? AND w.at >= ? AND w.at < ? AND w.dbm IS NOT NULL`).all(band, p.from, p.to) as { rx_call: string; rx_grid: string; at: number; d: number; ref_call: string }[];
-  const out: BenchSide = { values: [], raw: [], sectors: new Map(), reach: [], refs: new Set(rows.map((r) => r.ref_call)), receivers: new Set(rows.map((r) => r.rx_call)) };
+  const out: BenchSide = { ...blank(), refs: new Set(rows.map((r) => r.ref_call)), receivers: new Set(rows.map((r) => r.rx_call)) };
   const cell = new Map<string, { d: number[]; grid: string; at: number }>();
   for (const r of rows) { const k = `${r.rx_call}|${Math.floor(r.at / 600_000)}`; const c = cell.get(k); if (c) c.d.push(r.d); else cell.set(k, { d: [r.d], grid: r.rx_grid, at: r.at }); }
   for (const c of cell.values()) {
     const x = median(c.d)!; out.values.push(x); out.raw.push(x);
-    const g = geo(c.at, c.grid);
-    if (g) { const sc = sector(g.bearing); const a = out.sectors.get(sc); if (a) a.push(x); else out.sectors.set(sc, [x]); }
+    place(out, geo(c.at, c.grid), x);
   }
   return out;
 }
@@ -478,32 +484,65 @@ function scoreOf(values: number[], neighbours: number, receivers: number) {
   return { db: r1(d.median), lo: d.lo, hi: d.hi, pct: pct(d.median), pctLo: pct(d.lo), pctHi: pct(d.hi), pairs: values.length, neighbours, receivers };
 }
 
-export function scorecard(cfg: Config, log: Log, p: Period, bands?: string[]) {
-  const call = liveStation(cfg.stations)?.callsign ?? cfg.stations[0]?.callsign ?? '';
-  const seen = (log.db.prepare(`SELECT band FROM perf_tx WHERE start >= ? AND start < ? UNION SELECT band FROM perf_rx WHERE at >= ? AND at < ?
-    UNION SELECT band FROM perf_wspr WHERE at >= ? AND at < ?`).all(p.from, p.to, p.from, p.to, p.from, p.to) as { band: string }[]).map((r) => r.band).filter(Boolean);
-  const list = (bands?.length ? bands.map((x) => x.toUpperCase()) : [...new Set(seen)]).sort((x, y) => parseFloat(y) - parseFloat(x));
-  const all = { tx: [] as number[], rx: [] as number[], txN: new Set<string>(), rxN: new Set<string>(), txR: new Set<string>(), reach: [] as number[] };
-  const sect = new Map(SECTORS.map((s) => [s, { tx: [] as number[], rx: [] as number[] }]));
+type Pool = { tx: number[]; rx: number[]; wspr: number[]; txN: Set<string>; rxN: Set<string>; wsprN: Set<string>; txR: Set<string>; reach: number[];
+  near: { tx: number[]; rx: number[] }; far: { tx: number[]; rx: number[] }; sect: Map<string, { tx: number[]; rx: number[] }> };
+const pool = (): Pool => ({ tx: [], rx: [], wspr: [], txN: new Set(), rxN: new Set(), wsprN: new Set(), txR: new Set(), reach: [],
+  near: { tx: [], rx: [] }, far: { tx: [], rx: [] }, sect: new Map(SECTORS.map((x) => [x, { tx: [], rx: [] }])) });
+
+function collect(cfg: Config, log: Log, p: Period, call: string, list: string[]) {
+  const all = pool();
   const per = list.map((band) => {
     const r = periodBand(cfg, log, p, band, call);
     const t = r.bench.tx, w = r.bench.wspr, x = r.bench.rx;
     const tx = [...t.values, ...w.values];
-    all.tx.push(...tx); all.rx.push(...x.values); all.reach.push(...x.reach);
-    for (const n of [...t.refs, ...w.refs]) all.txN.add(n);
+    all.tx.push(...tx); all.rx.push(...x.values); all.wspr.push(...w.values); all.reach.push(...x.reach);
+    for (const n of t.refs) all.txN.add(n);
+    for (const n of w.refs) { all.txN.add(n); all.wsprN.add(n); }
     for (const n of x.refs) all.rxN.add(n);
     for (const n of [...t.receivers, ...w.receivers]) all.txR.add(n);
-    for (const [s, v] of [...t.sectors, ...w.sectors]) sect.get(s)!.tx.push(...v);
-    for (const [s, v] of x.sectors) sect.get(s)!.rx.push(...v);
+    for (const [k, v] of [...t.sectors, ...w.sectors]) all.sect.get(k)!.tx.push(...v);
+    for (const [k, v] of x.sectors) all.sect.get(k)!.rx.push(...v);
+    all.near.tx.push(...t.dist.near, ...w.dist.near); all.far.tx.push(...t.dist.far, ...w.dist.far);
+    all.near.rx.push(...x.dist.near); all.far.rx.push(...x.dist.far);
     return { band, tx: scoreOf(tx, new Set([...t.refs, ...w.refs]).size, new Set([...t.receivers, ...w.receivers]).size), rx: scoreOf(x.values, x.refs.size, 0),
       decodes: x.reach.length ? Math.round(median(x.reach)! * 100) : null, txMinutes: r.tx.minutes, watts: r.tx.watts };
   }).filter((b) => b.tx.pairs || b.rx.pairs || b.txMinutes);
+  return { all, per };
+}
+
+const bandsIn = (log: Log, p: Period) => (log.db.prepare(`SELECT band FROM perf_tx WHERE start >= ? AND start < ? UNION SELECT band FROM perf_rx WHERE at >= ? AND at < ?
+    UNION SELECT band FROM perf_wspr WHERE at >= ? AND at < ?`).all(p.from, p.to, p.from, p.to, p.from, p.to) as { band: string }[]).map((r) => r.band).filter(Boolean);
+
+/** The scorecard for a period; for an antenna variant, also the change from the variant before it (automatic). */
+export function scorecard(cfg: Config, log: Log, p: Period, bands?: string[]) {
+  const call = liveStation(cfg.stations)?.callsign ?? cfg.stations[0]?.callsign ?? '';
+  const pick = (q: Period) => (bands?.length ? bands.map((x) => x.toUpperCase()) : [...new Set(bandsIn(log, q))]).sort((x, y) => parseFloat(y) - parseFloat(x));
+  const { all, per } = collect(cfg, log, p, call, pick(p));
+  const m = (xs: number[]) => r1(median(xs));
+  const sideScore = (xs: number[]) => ({ db: m(xs), pct: pct(m(xs)), pairs: xs.length });
+  // the variant before this one (the one that ended when this began), judged the same way
+  let previous: null | { label: string; variant: number; tx: ReturnType<typeof shift>; rx: ReturnType<typeof shift>; nearTx: ReturnType<typeof shift>; farTx: ReturnType<typeof shift> } = null;
+  if (p.variant) {
+    const vs = listVariants(log), cur = vs.find((v) => v.id === p.variant);
+    const prev = cur && vs.find((v) => v.until === cur.effective && v.id !== cur.id);
+    if (prev) {
+      const q = parsePeriod(log, `v:${prev.id}`);
+      const before = collect(cfg, log, q, call, bands?.length ? pick(q) : [...new Set([...pick(q), ...pick(p)])]).all;
+      previous = { label: prev.name, variant: prev.id, tx: shift(before.tx, all.tx), rx: shift(before.rx, all.rx), nearTx: shift(before.near.tx, all.near.tx), farTx: shift(before.far.tx, all.far.tx) };
+    }
+  }
   return {
     period: p,
     tx: scoreOf(all.tx, all.txN.size, all.txR.size),
+    wspr: scoreOf(all.wspr, all.wsprN.size, 0),
     rx: { ...scoreOf(all.rx, all.rxN.size, 0), decodes: all.reach.length ? Math.round(median(all.reach)! * 100) : null },
-    sectors: SECTORS.map((s) => { const v = sect.get(s)!; const m = (xs: number[]) => r1(median(xs)); return { sector: s, tx: { db: m(v.tx), pct: pct(m(v.tx)), pairs: v.tx.length }, rx: { db: m(v.rx), pct: pct(m(v.rx)), pairs: v.rx.length } }; }),
+    distance: [
+      { key: 'near', label: `Near (under ${NEAR_KM.toLocaleString('en-US')} km)`, tx: sideScore(all.near.tx), rx: sideScore(all.near.rx) },
+      { key: 'far', label: `Far (${NEAR_KM.toLocaleString('en-US')} km and more)`, tx: sideScore(all.far.tx), rx: sideScore(all.far.rx) },
+    ],
+    sectors: SECTORS.map((x) => { const v = all.sect.get(x)!; return { sector: x, tx: sideScore(v.tx), rx: sideScore(v.rx) }; }),
     bands: per,
+    previous,
   };
 }
 

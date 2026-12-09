@@ -170,15 +170,16 @@ export const psk: Feature = {
     const rr = { tx: 0, rx: 0 };
     const tried = new Map<string, number>(); // backfills asked for (kind|band -> when), once per 6 hours
     const asked = new Map<string, number>(); // receivers asked for the senders they heard (band|call -> when)
-    // One query per 5 minutes in all (PSK Reporter's limit): our own reports every other slot, the neighbours (transmit
-    // and receive side, one active band each time, in turn) in the slots between; a slot with nothing to ask is idle.
+    // One query per 5 minutes in all (PSK Reporter's limit), in a 20-minute cycle: our own reports (30 minutes back, so
+    // nothing is missed), then two transmit-side neighbour queries (each asks one receiver that heard us, the scarce
+    // data), then the receive side (25 minutes back). With nothing on the air the neighbour slots are idle.
     const tick = async () => {
       const st = liveStation(cfg.stations);
       const call = st?.callsign ?? cfg.stations[0]?.callsign ?? '';
       const slot = k++ % 4;
-      const kind = slot === 1 ? 'tx' : 'rx';
+      const kind = slot === 1 || slot === 2 ? 'tx' : 'rx';
       try {
-        if (slot % 2 === 0 || first) {
+        if (slot === 0 || first) {
           // the first query after a start fills the last 24 hours, then 30 minutes each time (overlap is ignored)
           await pollPsk(log, call, first ? 86400 : 1800);
           first = false; state.okAt = new Date().toISOString(); state.error = null;
@@ -210,7 +211,7 @@ export const psk: Feature = {
           }
         }
       } catch (e) {
-        if (slot % 2 === 0) state.error = (e as Error).message;
+        if (slot === 0) state.error = (e as Error).message;
         else state.neighbours = { at: new Date().toISOString(), kind, band: '', stored: 0, error: (e as Error).message };
       }
       if (!stopped) { state.nextAt = Date.now() + EVERY_MS; timer = setTimeout(() => void tick(), EVERY_MS); timer.unref(); }
