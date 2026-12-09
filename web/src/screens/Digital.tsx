@@ -168,19 +168,24 @@ export default function Digital() {
   const toggleAdvanced = (v: boolean) => { setAdvanced(v); localStorage.setItem('digital.advanced', v ? '1' : '0'); };
   const rig = useRigState('active');
   // the last few QSOs of any mode, at the foot of the page; a new one slides in and glows for a few seconds
-  const ft8 = usePoll(() => api.qsos({ limit: 8 }), [], 15_000);
+  const ft8 = usePoll(() => api.qsos({ limit: 5 }), [], 15_000);
   const seenIds = useRef<Set<number> | null>(null);
+  const freshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [fresh, setFresh] = useState<Set<number>>(new Set());
   useEffect(() => {
     if (!ft8.data) return;
     const ids = ft8.data.rows.map((q) => q.id);
     const prev = seenIds.current;
-    if (prev) {
-      const n = ids.filter((i) => !prev.has(i));
-      if (n.length) { setFresh(new Set(n)); const t = setTimeout(() => setFresh(new Set()), 4000); seenIds.current = new Set(ids); return () => clearTimeout(t); }
-    }
     seenIds.current = new Set(ids);
+    if (!prev) return;
+    const n = ids.filter((i) => !prev.has(i));
+    if (!n.length) return;
+    // the timer lives in a ref, not an effect cleanup: the next poll must not cancel it and leave the glow on
+    setFresh(new Set(n));
+    clearTimeout(freshTimer.current);
+    freshTimer.current = setTimeout(() => setFresh(new Set()), 4000);
   }, [ft8.data]);
+  useEffect(() => () => clearTimeout(freshTimer.current), []);
   const [pending, setPending] = useState<WPending[]>([]);
   const loadPending = () => wsjtxApi.pending().then(setPending, () => {});
   useEffect(() => { void loadPending(); const t = setInterval(loadPending, 15_000); return () => clearInterval(t); }, []);
@@ -437,27 +442,27 @@ export default function Digital() {
                     : <div key={i} style={{ fontSize: 12, color: '#9A3D00' }}><CallLink call={l.call} /> held, not logged yet: {l.error}</div>)}
               </section>
 
-              {advanced && <RecentFt8 />}
+              {advanced && RecentFt8()}
             </div>
           </div>
         </>
       )}
 
-      <RecentFt8 />
+      {RecentFt8()}
     </>
   );
 
   function RecentFt8() {
     return (
-      <section className="card" aria-label="Logbook" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8, maxWidth: inst ? undefined : 720 }}>
-        <div style={{ display: 'flex', alignItems: 'center' }}><h2>Logbook</h2><div style={{ flex: 1 }} /><a href="/logbook" style={{ fontSize: 12 }}>{ft8.data ? `All ${ft8.data.total.toLocaleString('en-US')} QSOs` : 'Logbook'}</a></div>
+      <section className="card" aria-label="Logbook" style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 2, maxWidth: 720 }}>
+        <div style={{ display: 'flex', alignItems: 'center' }}><h2 style={{ fontSize: 13, margin: 0 }}>Recent contacts</h2><div style={{ flex: 1 }} /><a href="/logbook" style={{ fontSize: 12 }}>{ft8.data ? `All ${ft8.data.total.toLocaleString('en-US')} QSOs` : 'Logbook'}</a></div>
         {ft8.error ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>Could not load: {ft8.error}</div>
           : !ft8.data ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>Loading…</div>
           : ft8.data.rows.length === 0 ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>No contacts in the log yet.</div>
           : ft8.data.rows.map((q) => {
             const parts = [rst(q), q.fields.TX_PWR ? `${Math.round(Number(q.fields.TX_PWR))} W` : '', q.fields.MY_ANTENNA ?? ''].filter(Boolean);
             return (
-              <QsoRow key={q.id} id={q.id} className={fresh.has(q.id) ? 'qso-new' : undefined} style={{ fontSize: 13, display: 'flex', justifyContent: 'space-between', gap: 10, padding: '2px 6px', borderRadius: 6 }}>
+              <QsoRow key={q.id} id={q.id} className={fresh.has(q.id) ? 'qso-new' : undefined} style={{ fontSize: 12, lineHeight: '18px', display: 'flex', justifyContent: 'space-between', gap: 10, padding: '0 6px', borderRadius: 5 }}>
                 <span><CallLink call={q.call} />{fresh.has(q.id) && <span className="chip ok" style={{ marginLeft: 6 }}>logged</span>}</span>
                 <span style={{ color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{[`${q.time.slice(11, 16)} UTC`, q.band.toLowerCase(), q.mode, ...parts].join(' · ')}</span>
               </QsoRow>
