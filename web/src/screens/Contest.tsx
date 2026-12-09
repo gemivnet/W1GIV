@@ -14,11 +14,13 @@ const localFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: '
 const localTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 const z = (d: Date) => `${String(d.getUTCHours()).padStart(2, '0')}${String(d.getUTCMinutes()).padStart(2, '0')}Z`;
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+/** The browser's zone as a short label (CST, GMT+1), so local times never pass for UTC. */
+const zoneLabel = (d: Date) => new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' }).formatToParts(d).find((p) => p.type === 'timeZoneName')?.value ?? '';
 
 function span(c: ContestItem): { local: string; utc: string } {
   if (!c.start) return { local: '', utc: c.when };
   const s = new Date(c.start), e = c.end ? new Date(c.end) : undefined;
-  const local = e ? `${localFmt.format(s)} – ${sameDay(s, e) ? localTime.format(e) : localFmt.format(e)}` : localFmt.format(s);
+  const local = `${e ? `${localFmt.format(s)} to ${sameDay(s, e) ? localTime.format(e) : localFmt.format(e)}` : localFmt.format(s)} ${zoneLabel(s)}`;
   const utc = `${z(s)}${e ? `–${z(e)}` : ''}, ${s.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}${e && e.toISOString().slice(0, 10) !== s.toISOString().slice(0, 10) ? ` to ${e.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}` : ''}`;
   return { local, utc };
 }
@@ -107,9 +109,16 @@ function NewSession({ onMade }: { onMade: (s: Session) => void }) {
   const [def, setDef] = useState('');
   const [title, setTitle] = useState('');
   const [sent, setSent] = useState<Record<string, string>>({});
-  const [cat, setCat] = useState<Record<string, string>>({ operator: 'SINGLE-OP', power: 'LOW', mode: 'MIXED', assisted: 'ASSISTED' });
+  // Not assisted unless the operator says so: single-op with no spotting help is the default category in every contest
+  const [cat, setCat] = useState<Record<string, string>>({ operator: 'SINGLE-OP', power: 'LOW', mode: 'MIXED', assisted: 'NON-ASSISTED' });
+  const [cabName, setCabName] = useState('');
   const [err, setErr] = useState('');
-  useEffect(() => { if (!def && sug.data?.[0]) { setDef(sug.data[0].def); setTitle(sug.data[0].title); } }, [sug.data, def]);
+  // The contest on now picks the rules and, when its title names one (", SSB", "RTTY"), the mode
+  useEffect(() => {
+    const first = sug.data?.[0];
+    if (!def && first) { setDef(first.def); setTitle(first.title); if (first.mode) setCat((c) => ({ ...c, mode: first.mode! })); }
+  }, [sug.data, def]);
+  const nameOk = !cabName || /^[A-Z0-9-]{1,32}$/.test(cabName);
   const d = defs.data?.find((x) => x.id === (def || 'GENERIC'));
   const fields = d?.sent.filter((f) => f.kind !== 'rst' && f.kind !== 'serial') ?? [];
   // Readable labels; the value sent is the Cabrillo CATEGORY-* keyword.
@@ -120,12 +129,13 @@ function NewSession({ onMade }: { onMade: (s: Session) => void }) {
   async function start(e: FormEvent) {
     e.preventDefault();
     if (!d) return;
-    try { onMade(await contestApi.create({ def: d.id, title: title || d.name, sent, category: cat })); } catch (x) { setErr((x as Error).message); }
+    if (!nameOk) { setErr('The Cabrillo contest name is letters, digits and hyphens, at most 32 characters.'); return; }
+    try { onMade(await contestApi.create({ def: d.id, title: title || d.name, sent, category: cat, ...(cabName ? { cabrillo: cabName } : {}) })); } catch (x) { setErr((x as Error).message); }
   }
   return (
     <form className="card" aria-label="Start a contest" onSubmit={start} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><h2>Log a contest</h2>
-        {sug.data?.length ? <span style={{ fontSize: 12, color: 'var(--muted)' }}>On now or soon: {sug.data.map((x) => x.title).join(', ')}</span> : null}</div>
+        {sug.data?.length ? <span style={{ fontSize: 12, color: 'var(--muted)' }}>On now or soon: {sug.data.map((x) => (x.sessions > 1 ? `${x.title}, ${x.sessions} sessions` : x.title)).join('; ')}</span> : null}</div>
       {defs.error ? <Failed error={defs.error} retry={defs.reload} /> : !defs.data ? <Loading /> : (
         <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 12 }}>
@@ -133,6 +143,10 @@ function NewSession({ onMade }: { onMade: (s: Session) => void }) {
               <select className="inp" value={def || 'GENERIC'} onChange={(e) => { setDef(e.target.value); setSent({}); }}>{defs.data.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">NAME</span>
               <input className="inp" value={title} placeholder={d?.name} onChange={(e) => setTitle(e.target.value)} /></label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">CABRILLO CONTEST NAME</span>
+              <input className="inp m" value={cabName} placeholder="Automatic" aria-invalid={!nameOk} maxLength={32}
+                title="Leave it empty and the name follows the contest and the mode you work. Type the sponsor's name for a state QSO party (OH-QSO-PARTY)."
+                onChange={(e) => setCabName(e.target.value.toUpperCase().replace(/\s+/g, '-'))} /></label>
             {fields.map((f) => (
               <label key={f.key} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">YOU SEND: {f.label.toUpperCase()}</span>
                 <input className="inp m" value={sent[f.key] ?? ''} onChange={(e) => setSent({ ...sent, [f.key]: e.target.value.toUpperCase() })} /></label>
@@ -141,7 +155,7 @@ function NewSession({ onMade }: { onMade: (s: Session) => void }) {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 12 }}>
             {sel('operator', [['SINGLE-OP', 'Single operator'], ['MULTI-OP', 'Multi operator'], ['CHECKLOG', 'Check log only']])}
             {sel('power', [['LOW', 'Low power'], ['HIGH', 'High power'], ['QRP', 'QRP']])}
-            {sel('mode', [['MIXED', 'Mixed'], ['CW', 'CW'], ['PH', 'Phone'], ['DG', 'Digital']])}
+            {sel('mode', [['MIXED', 'Follow the QSOs'], ['CW', 'CW'], ['PH', 'Phone'], ['DG', 'Digital']])}
             {sel('assisted', [['ASSISTED', 'Assisted'], ['NON-ASSISTED', 'Not assisted']])}
           </div>
           {d?.note && <div style={{ fontSize: 12, color: 'var(--muted)' }}>{d.note}</div>}
@@ -176,11 +190,24 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
   const callRef = useRef<HTMLInputElement>(null);
   const C = call.trim().toUpperCase();
 
+  // What the call check filled in: when the call changes, those values go (a busted call's zone must not stay)
+  const prefilled = useRef<Record<string, string>>({});
+  const dropPrefill = (r: Record<string, string>) => {
+    const n = { ...r };
+    for (const [k, v] of Object.entries(prefilled.current)) if (n[k] === v) delete n[k];
+    prefilled.current = {};
+    return n;
+  };
   useEffect(() => {
-    if (C.length < 3) { setChk(undefined); return; }
+    if (C.length < 3) { setChk(undefined); if (!editing) setRcvd(dropPrefill); return; }
     const t = setTimeout(() => contestApi.check(id, C, band, mode).then((c) => {
       setChk(c);
-      if (!editing) setRcvd((r) => { const n = { ...r }; for (const [k, v] of Object.entries(c.prefill)) if (!n[k]) n[k] = v; return n; });
+      if (!editing) setRcvd((r) => {
+        const n = dropPrefill(r), took: Record<string, string> = {};
+        for (const [k, v] of Object.entries(c.prefill)) if (!n[k]) { n[k] = v; took[k] = v; }
+        prefilled.current = took;
+        return n;
+      });
     }, () => setChk(undefined)), 250);
     return () => clearTimeout(t);
   }, [C, band, mode, id, editing]);
@@ -197,12 +224,12 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
 
   /** A band map spot: into the entry, and the radio tuned to it when it answers. */
   function pickSpot(b: { call: string; freq: number }) {
-    setCall(b.call); setRcvd({});
+    setCall(b.call); setRcvd({}); prefilled.current = {};
     if (online) void setActiveRig({ freq: Math.round(b.freq * 1000) }).catch((x: Error) => setMsg(`Not tuned: ${x.message}`));
     callRef.current?.focus();
   }
 
-  function clear() { setCall(''); setRcvd({}); setEditing(null); setChk(undefined); callRef.current?.focus(); }
+  function clear() { setCall(''); setRcvd({}); prefilled.current = {}; setEditing(null); setChk(undefined); callRef.current?.focus(); }
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!C) return;
@@ -245,7 +272,7 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
         <span className={s.endedAt ? 'chip' : 'chip ok'}>{s.endedAt ? 'Ended' : 'Logging'}</span>
         <div style={{ flex: 1 }} />
         <span className="chip m">{online ? `${rigFreq(rs!.freq ?? 0)} · ${mode}` : 'Rig not connected: band and mode set here'}</span>
-        <a className="btn" href={contestApi.cabrilloUrl(id)} download>Export Cabrillo</a>
+        <a className="btn" href={contestApi.cabrilloUrl(id)} download title={`CONTEST: ${s.cabrillo}`}>Export Cabrillo</a>
         {!s.endedAt && <button className="btn" type="button" onClick={() => void end()}>End contest</button>}
       </div>
 
@@ -273,7 +300,8 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
                   style={{ ...inp, ...(dupe ? { borderColor: '#C93400', boxShadow: '0 0 0 3px #FBE3D3' } : {}) }} /></label>
               {rf.map((f) => (
                 <label key={f.key} style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}><span className="lbl">{f.label.toUpperCase()}</span>
-                  <input className="inp m" autoComplete="off" value={rcvd[f.key] ?? ''} placeholder={f.kind === 'rst' ? (mode === 'CW' ? '599' : '59') : ''}
+                  <input className="inp m" autoComplete="off" value={rcvd[f.key] ?? ''} placeholder={f.kind === 'rst' ? (mode === 'CW' ? '599' : '59') : chk?.hints?.[f.key] ? `${chk.hints[f.key]}?` : ''}
+                    title={chk?.hints?.[f.key] ? 'A guess from the call area. Type the zone they send.' : undefined}
                     onChange={(e) => setRcvd({ ...rcvd, [f.key]: e.target.value.toUpperCase() })} style={inp} /></label>
               ))}
             </div>
@@ -311,7 +339,7 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
                       <td>{q.dupe ? <span className="chip">Dupe</span> : q.newMults.map((m) => <span key={m} className="chip info" style={{ marginRight: 3 }}>{m.replace(/^[^:]*:/, '')}</span>)}</td><td className="m">{q.points}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>
                         <button className="btn" type="button" style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => { setEditing(q); setCall(q.call); setRcvd(q.rcvd); callRef.current?.focus(); }}>Fix</button>{' '}
-                        <button className="btn" type="button" style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => { if (confirm(`Delete ${q.call} (QSO ${q.n})?`)) void contestApi.remove(id, q.id).then(reload); }}>Delete</button>
+                        <button className="btn" type="button" style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => { if (confirm(`Delete ${q.call} (QSO ${q.n})?`)) void contestApi.remove(id, q.id).then((r) => { setMsg(r.mainLog.startsWith('kept') ? `QSO ${q.n} deleted from the contest log. The main logbook ${r.mainLog.replace('kept: ', 'keeps it: ')}.` : `QSO ${q.n} deleted.`); return reload(); }); }}>Delete</button>
                       </td>
                     </tr>
                   ))}

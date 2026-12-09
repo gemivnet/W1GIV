@@ -8,9 +8,9 @@ export interface Session { id: number; def: string; title: string; cabrillo: str
 export interface ContestQso { id: number; n: number; ts: string; call: string; band: string; mode: string; fam: Fam; freq: number | null; sent: Record<string, string>; rcvd: Record<string, string>; points: number; mults: string[]; newMults: string[]; dupe: boolean; qsoId: number | null }
 export interface Stats { qsos: number; dupes: number; points: number; mults: number; score: number; rate10: number; rate60: number; hourly: { hour: string; qsos: number }[] }
 export interface SessionView { session: Session; def: ContestDef; stats: Stats; nextSerial: number; needed: string[] | null; qsos: ContestQso[] }
-export interface Check { call: string; dupe: ContestQso | null; worked: { band: string; mode: string; ts: string; dupe: boolean }[]; newMults: string[]; entity: string | null; cont: string | null; prefill: Record<string, string>; points: number }
+export interface Check { call: string; dupe: ContestQso | null; worked: { band: string; mode: string; ts: string; dupe: boolean }[]; newMults: string[]; entity: string | null; cont: string | null; prefill: Record<string, string>; /** USA and Canada: a zone guessed from the call area, for the placeholder only. */ hints?: Record<string, string>; points: number }
 export interface BandSpot { call: string; freq: number; mode: string; tag: 'Dupe' | 'Mult' | 'New'; time: string }
-export interface Suggestion { title: string; start?: string; end?: string; def: string }
+export interface Suggestion { title: string; start?: string; end?: string; def: string; mode?: Fam; sessions: number }
 
 async function req<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
   const res = await netFetch(path, init?.body === undefined ? { method: init?.method } : {
@@ -31,7 +31,7 @@ export const contestApi = {
   update: (id: number, b: Partial<{ title: string; cabrillo: string; sent: Record<string, string>; category: Record<string, string>; end: boolean }>) => req<Session>(S(id), { method: 'PUT', body: b }),
   log: (id: number, b: { call: string; freq?: number | null; band?: string; mode: string; rcvd: Record<string, string>; sent?: Record<string, string>; force?: boolean }) => req<ContestQso>(S(id, '/qsos'), { method: 'POST', body: b }),
   edit: (id: number, qid: number, b: Partial<{ call: string; rcvd: Record<string, string>; band: string; mode: string; freq: number | null }>) => req<{ qso: ContestQso; mainLog: string }>(S(id, `/qsos/${qid}`), { method: 'PUT', body: b }),
-  remove: (id: number, qid: number) => req<{ deleted: number }>(S(id, `/qsos/${qid}`), { method: 'DELETE' }),
+  remove: (id: number, qid: number) => req<{ deleted: number; mainLog: string }>(S(id, `/qsos/${qid}`), { method: 'DELETE' }),
   check: (id: number, call: string, band: string, mode: string) => req<Check>(S(id, `/check?call=${encodeURIComponent(call)}&band=${band}&mode=${mode}`)),
   bandMap: (id: number, band: string) => req<BandSpot[]>(S(id, `/bandmap?band=${band}`)),
   cabrilloUrl: (id: number) => S(id, '/cabrillo'),

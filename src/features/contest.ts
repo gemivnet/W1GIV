@@ -7,7 +7,7 @@ import { clock, contests } from '../extras.js';
 import { bandFromFreq } from '../qso.js';
 import { liveStation, newQsoProblems } from '../stations.js';
 import { positionOf } from './profiles.js';
-import { CONTESTS, contestDef, cabrilloName, defForTitle, US_STATES, type ContestDef, type Fam, type Field, type Q, type Station } from './contest/defs.js';
+import { CONTESTS, CABRILLO_NAME, autoNames, contestDef, cabrilloName, defForTitle, famForTitle, sectionOfState, US_STATES, zoneHint, type ContestDef, type Fam, type Field, type Q, type Station } from './contest/defs.js';
 import { resolveCall } from './dxcc.js';
 import { currentSpots } from './spots.js';
 import { Reply, type Ctx, type Feature } from './types.js';
@@ -60,13 +60,38 @@ export function createSession(cfg: Config, log: Log, b: Record<string, unknown>)
   if (!d) throw new Bad(`unknown contest: ${String(b.def)}; one of ${CONTESTS.map((c) => c.id).join(', ')}`);
   const st = liveStation(cfg.stations);
   if (!st) throw new Bad('no live station profile to log from');
-  const fam = (['CW', 'PH', 'DG'].includes(up((b.category as Record<string, unknown> | undefined)?.mode)) ? up((b.category as Record<string, unknown>).mode) : 'MIXED') as Fam | 'MIXED';
+  const fam = famOfCategory(b.category);
   const now = new Date().toISOString();
   const r = log.db.prepare(`INSERT INTO contest_sessions (def, title, cabrillo, station, callsign, sent, category, started_at, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(d.id, String(b.title ?? d.name).slice(0, 100), cabrilloName(d, fam, b.cabrillo ? up(b.cabrillo).slice(0, 40) : undefined, clock()),
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(d.id, String(b.title ?? d.name).slice(0, 100), cabrilloName(d, fam, customName(b.cabrillo), clock()),
     st.id, st.callsign.toUpperCase(), JSON.stringify(cleanFields(d.sent.filter((x) => x.kind !== 'serial' && x.kind !== 'rst'), b.sent)),
     JSON.stringify(category(b.category)), now, now);
   return getSession(log, Number(r.lastInsertRowid))!;
+}
+
+const famOfCategory = (cat: unknown): Fam | 'MIXED' => {
+  const m = up((cat as Record<string, unknown> | undefined)?.mode);
+  return (['CW', 'PH', 'DG'].includes(m) ? m : 'MIXED') as Fam | 'MIXED';
+};
+/** A typed Cabrillo CONTEST name, checked; empty means the automatic one. */
+function customName(v: unknown): string | undefined {
+  const n = up(v);
+  if (!n) return undefined;
+  if (!CABRILLO_NAME.test(n)) throw new Bad('the Cabrillo contest name is letters, digits and hyphens, at most 32 characters (like OH-QSO-PARTY)');
+  return n;
+}
+/** The QSOs' mode when they all share one, else the category's (Mixed when none is set). */
+function sessionFam(s: Session, fams: Fam[]): Fam | 'MIXED' {
+  const set = new Set(fams);
+  if (set.size === 1) return [...set][0]!;
+  return famOfCategory(s.category);
+}
+/** The automatic CONTEST name for the session as it stands (a typed one is kept as typed). */
+function contestName(log: Log, s: Session, d: ContestDef, extra?: Fam): string {
+  if (!autoNames(d).has(s.cabrillo)) return s.cabrillo;
+  const fams = (log.db.prepare('SELECT mode FROM contest_qsos WHERE session = ?').all(s.id) as { mode: string }[]).map((r) => famOf(r.mode));
+  if (extra) fams.push(extra);
+  return cabrilloName(d, sessionFam(s, fams), undefined, new Date(s.startedAt));
 }
 
 const CATEGORY_KEYS = ['operator', 'band', 'mode', 'power', 'assisted', 'station', 'transmitter', 'overlay', 'location', 'club', 'operators', 'name', 'email', 'address'];
@@ -82,17 +107,26 @@ export function updateSession(log: Log, id: number, b: Record<string, unknown>):
   const sent = b.sent !== undefined ? cleanFields(d.sent.filter((x) => x.kind !== 'serial' && x.kind !== 'rst'), b.sent) : s.sent;
   const cat = b.category !== undefined ? category(b.category) : s.category;
   const ended = b.end === true ? new Date().toISOString() : b.end === false ? null : s.endedAt;
+  // A typed name stays; '' goes back to the automatic one, which follows the category and the QSOs' mode.
+  let name = s.cabrillo;
+  if (b.cabrillo !== undefined) name = customName(b.cabrillo) ?? d.cabrillo;
+  if (autoNames(d).has(name)) name = contestName(log, { ...s, category: cat, cabrillo: d.cabrillo }, d);
   log.db.prepare('UPDATE contest_sessions SET title = ?, cabrillo = ?, sent = ?, category = ?, ended_at = ? WHERE id = ?').run(
-    b.title !== undefined ? String(b.title).slice(0, 100) : s.title, b.cabrillo !== undefined ? up(b.cabrillo).slice(0, 40) : s.cabrillo,
+    b.title !== undefined ? String(b.title).slice(0, 100) : s.title, name,
     JSON.stringify(sent), JSON.stringify(cat), ended, id);
   return getSession(log, id)!;
 }
+
+/** USA and Canada span several CQ and ITU zones; the country file has one per entity, so never fill theirs in. */
+const NO_CTY_ZONE = new Set([291, 1]);
 
 /** The two stations as the rules see them: entity, continent and zones from the DXCC resolver. */
 function stationOf(log: Log, call: string, zones: { cqz?: string; ituz?: string } = {}): Station {
   const r = resolveCall(log, call);
   const n = (x?: string) => (x && /^\d+$/.test(x) ? Number(x) : undefined);
-  return { call, dxcc: r?.dxcc, cont: r?.cont, cqz: n(zones.cqz) ?? r?.cqz, ituz: n(zones.ituz) ?? r?.ituz };
+  // cty gives all of the USA one zone (5/8) and most of Canada too: only the exchange knows theirs
+  const own = r && !NO_CTY_ZONE.has(r.dxcc);
+  return { call, dxcc: r?.dxcc, cont: r?.cont, cqz: n(zones.cqz) ?? (own ? r.cqz : undefined), ituz: n(zones.ituz) ?? (own ? r.ituz : undefined) };
 }
 const zoneKeys = (d: ContestDef, x: Record<string, string>) => ({
   cqz: d.rcvd.concat(d.sent).find((fl) => fl.kind === 'cqzone' && x[fl.key]) ? x[d.rcvd.concat(d.sent).find((fl) => fl.kind === 'cqzone')!.key] : undefined,
@@ -161,10 +195,19 @@ export function sessionView(log: Log, s: Session) {
     session: s,
     def: defJson(d),
     stats: stats(d, list),
-    nextSerial: list.length + 1,
+    nextSerial: nextSerial(list),
     needed: d.multList ? d.multList.filter((m) => !worked.has(m)) : null,
     qsos: list.reverse(),
   };
+}
+
+/** The next serial to send: one past the highest sent so far (a deleted QSO's number is never sent again). */
+function nextSerial(list: { sent: Record<string, string> }[], d?: ContestDef): number {
+  let max = 0;
+  for (const q of list) for (const [k, v] of Object.entries(q.sent)) {
+    if ((d ? d.sent.some((fl) => fl.key === k && fl.kind === 'serial') : k === 'nr') && /^\d+$/.test(v)) max = Math.max(max, Number(v));
+  }
+  return Math.max(max, list.length) + 1;
 }
 
 export const defJson = (d: ContestDef) => ({
@@ -190,14 +233,18 @@ export function check(log: Log, s: Session, call: string, band: string, mode: st
     if (fl.kind === 'serial') continue;
     const h = hist ? json<Record<string, string>>(hist.rcvd)[fl.key] : undefined;
     if (h) prefill[fl.key] = h;
-    else if (fl.kind === 'cqzone' && r) prefill[fl.key] = String(r.cqz);
-    else if (fl.kind === 'ituzone' && r) prefill[fl.key] = String(r.ituz);
+    else if (fl.kind === 'cqzone' && r && !NO_CTY_ZONE.has(r.dxcc)) prefill[fl.key] = String(r.cqz);
+    else if (fl.kind === 'ituzone' && r && !NO_CTY_ZONE.has(r.dxcc)) prefill[fl.key] = String(r.ituz);
   }
+  // USA and Canada: a guess from the call area, for the placeholder only (the operator types what they send)
+  const hints: Record<string, string> = {};
+  const zh = r ? zoneHint(c, r.dxcc) : undefined;
+  if (zh) for (const fl of d.rcvd) if (!prefill[fl.key] && (fl.kind === 'cqzone' || fl.kind === 'ituzone')) hints[fl.key] = String(fl.kind === 'cqzone' ? zh.cqz : zh.ituz);
   const have = new Set(list.flatMap((q) => q.mults));
   const would = dupe ? [] : (d.mults?.({ call: c, band, fam, rcvd: prefill, them }, me) ?? []).filter((m) => !have.has(m));
   return {
     call: c, dupe, worked: list.filter((q) => q.call === c).map((q) => ({ band: q.band, mode: q.mode, ts: q.ts, dupe: q.dupe })),
-    newMults: would.map(multLabel), entity: r?.entity ?? null, cont: r?.cont ?? null, prefill,
+    newMults: would.map(multLabel), entity: r?.entity ?? null, cont: r?.cont ?? null, prefill, hints,
     points: dupe ? 0 : d.points({ call: c, band, fam, rcvd: prefill, them }, me),
   };
 }
@@ -290,10 +337,11 @@ function qsoInput(d: ContestDef, s: Session, b: Record<string, unknown>, nextSer
   }
   const rcvd = cleanFields(d.rcvd, b.rcvd);
   for (const fl of d.rcvd) if (fl.kind === 'rst' && !rcvd[fl.key]) rcvd[fl.key] = famOf(mode) === 'PH' ? '59' : '599';
-  // A zone left empty is the callsign's zone (what the operator would copy anyway; a different one is typed in)
+  // A zone left empty is the callsign's zone (what the operator would copy anyway; a different one is typed in).
+  // Not for the USA and Canada, whose zone follows the state or province: there it must be copied.
   const r = log ? resolveCall(log, call) : null;
   for (const fl of d.rcvd) {
-    if (rcvd[fl.key] || !r) continue;
+    if (rcvd[fl.key] || !r || NO_CTY_ZONE.has(r.dxcc)) continue;
     if (fl.kind === 'cqzone') rcvd[fl.key] = String(r.cqz);
     if (fl.kind === 'ituzone') rcvd[fl.key] = String(r.ituz);
   }
@@ -304,8 +352,12 @@ function qsoInput(d: ContestDef, s: Session, b: Record<string, unknown>, nextSer
 
 export function logQso(cfg: Config, log: Log, s: Session, b: Record<string, unknown>) {
   const d = contestDef(s.def)!;
-  const n = (log.db.prepare('SELECT COUNT(*) AS n FROM contest_qsos WHERE session = ?').get(s.id) as { n: number }).n;
-  const q = qsoInput(d, s, b, n + 1, log);
+  const rows = (log.db.prepare('SELECT sent FROM contest_qsos WHERE session = ?').all(s.id) as { sent: string }[]).map((r) => ({ sent: json<Record<string, string>>(r.sent) }));
+  const q0 = qsoInput(d, s, b, nextSerial(rows, d), log);
+  // The automatic CONTEST name follows the mode actually worked (ARRL-SS-SSB for a phone weekend)
+  const name = contestName(log, s, d, famOf(q0.mode));
+  if (name !== s.cabrillo) { log.db.prepare('UPDATE contest_sessions SET cabrillo = ? WHERE id = ?').run(name, s.id); s = { ...s, cabrillo: name }; }
+  const q = q0;
   const st = cfg.stations.find((x) => x.id === s.station);
   if (!st) throw new Bad(`station ${s.station} is no longer in stations.yaml`);
   const at = hereAt(log, st, q.ts);
@@ -363,12 +415,13 @@ function dropMain(log: Log, row: QsoRow): boolean {
   return Number(r.changes) > 0;
 }
 
-export function deleteQso(log: Log, s: Session, qid: number): { deleted: number } {
+export function deleteQso(log: Log, s: Session, qid: number): { deleted: number; mainLog: string } {
   const row = log.db.prepare('SELECT * FROM contest_qsos WHERE id = ? AND session = ?').get(qid, s.id) as unknown as QsoRow | undefined;
   if (!row) throw new Bad('no such QSO in this session');
-  dropMain(log, row);
+  const gone = dropMain(log, row);
   log.db.prepare('DELETE FROM contest_qsos WHERE id = ?').run(qid);
-  return { deleted: qid };
+  const mainLog = !row.qso_id ? 'none' : gone ? 'deleted' : unsent(log, row.qso_id) ? 'kept: another log holds this QSO' : 'kept: already uploaded to LoTW';
+  return { deleted: qid, mainLog };
 }
 
 const MY_KEYS = ['MY_GRIDSQUARE', 'MY_STATE', 'MY_CNTY'] as const;
@@ -459,20 +512,36 @@ const CAB_BAND: Record<string, string> = { '6M': '50', '4M': '70', '2M': '144', 
  * written, which is a frequency in the band. */
 const CAB_HF: Record<string, string> = { '160M': '1800', '80M': '3500', '60M': '5330', '40M': '7000', '30M': '10100', '20M': '14000', '17M': '18068', '15M': '21000', '12M': '24890', '10M': '28000' };
 
+/**
+ * Cabrillo LOCATION when the operator set none. WWROF Cabrillo v3: "required for IARU-HF and for all ARRL and CQ
+ * contests"; USA and Canada give the ARRL section, others DX. The ARRL DX contest takes the state or province sent.
+ */
+function cabrilloLocation(log: Log, d: ContestDef, s: Session, st: StationProfile | undefined): string | undefined {
+  const r = resolveCall(log, s.callsign);
+  const dxcc = r?.dxcc ?? st?.dxcc;
+  if (dxcc !== undefined && !NO_CTY_ZONE.has(dxcc)) return 'DX';
+  const sentOf = (kind: Field['kind']) => { const fl = d.sent.find((x) => x.kind === kind); return fl ? s.sent[fl.key] : undefined; };
+  if (d.id === 'ARRL-DX') return sentOf('state') || st?.state;
+  return sentOf('section') || sectionOfState(st?.state) || sectionOfState(sentOf('loc') || sentOf('state'));
+}
+
 /** Cabrillo 3.0 for the session. Category lines come from the session; QSOs in time order, dupes included (checkers expect them). */
 export function cabrillo(log: Log, s: Session, st: StationProfile | undefined): string {
   const d = contestDef(s.def)!;
   const list = scored(log, s);
   const st0 = stats(d, list);
   const c = s.category;
+  const fam = sessionFam(s, list.map((q) => q.fam));
+  const catMode = fam === 'CW' ? 'CW' : fam === 'PH' ? 'SSB' : fam === 'DG' ? (list.length && list.every((q) => q.mode.toUpperCase() === 'RTTY') ? 'RTTY' : 'DIGI') : 'MIXED';
+  const location = (c.location || cabrilloLocation(log, d, s, st) || '').toUpperCase();
   const lines = [
-    'START-OF-LOG: 3.0', `CONTEST: ${s.cabrillo}`, `CALLSIGN: ${s.callsign}`,
+    'START-OF-LOG: 3.0', `CONTEST: ${contestName(log, s, d)}`, `CALLSIGN: ${s.callsign}`,
     `CATEGORY-OPERATOR: ${(c.operator || 'SINGLE-OP').toUpperCase()}`, `CATEGORY-BAND: ${(c.band || 'ALL').toUpperCase()}`,
-    `CATEGORY-MODE: ${(c.mode === 'PH' ? 'SSB' : c.mode === 'DG' ? 'DIGI' : c.mode || 'MIXED').toUpperCase()}`, `CATEGORY-POWER: ${(c.power || 'LOW').toUpperCase()}`,
-    `CATEGORY-ASSISTED: ${(c.assisted || 'NON-ASSISTED').toUpperCase()}`, `CATEGORY-STATION: ${(c.station || 'FIXED').toUpperCase()}`,
+    `CATEGORY-MODE: ${catMode}`, `CATEGORY-POWER: ${(c.power || 'LOW').toUpperCase()}`,
+    `CATEGORY-ASSISTED: ${(c.assisted || 'NON-ASSISTED').toUpperCase()}`, `CATEGORY-STATION: ${(c.station || (st?.kind === 'mobile' ? 'MOBILE' : st?.kind === 'portable' ? 'PORTABLE' : 'FIXED')).toUpperCase()}`,
     `CATEGORY-TRANSMITTER: ${(c.transmitter || 'ONE').toUpperCase()}`,
     ...(c.overlay ? [`CATEGORY-OVERLAY: ${c.overlay.toUpperCase()}`] : []),
-    ...(c.location ? [`LOCATION: ${c.location.toUpperCase()}`] : []),
+    ...(location ? [`LOCATION: ${location}`] : []),
     ...(st ? [`GRID-LOCATOR: ${st.grid.slice(0, 6).toUpperCase()}`] : []),
     `CLAIMED-SCORE: ${st0.score}`,
     ...(c.club ? [`CLUB: ${c.club}`] : []), ...(c.operators ? [`OPERATORS: ${c.operators.toUpperCase()}`] : []),
@@ -490,11 +559,21 @@ export function cabrillo(log: Log, s: Session, st: StationProfile | undefined): 
 }
 
 /** Major contests on now or starting within a day, with the definition that fits each. */
-export async function suggestions(): Promise<{ title: string; start?: string; end?: string; def: string }[]> {
+export async function suggestions(): Promise<{ title: string; start?: string; end?: string; def: string; mode?: Fam; sessions: number }[]> {
   const now = clock().getTime();
   const list = await contests();
-  return list.filter((c) => c.major && c.start && Date.parse(c.start) - now < 86_400_000 && (!c.end || Date.parse(c.end) > now))
-    .map((c) => ({ title: c.title, start: c.start, end: c.end, def: defForTitle(c.title)?.id ?? 'GENERIC' }));
+  // A weekly test run several times a day (CWT) is one suggestion, the next session first, with how many there are
+  const out = new Map<string, { title: string; start?: string; end?: string; def: string; mode?: Fam; sessions: number }>();
+  for (const c of list) {
+    if (!(c.major && c.start && Date.parse(c.start) - now < 86_400_000 && (!c.end || Date.parse(c.end) > now))) continue;
+    const had = out.get(c.title);
+    if (had) { had.sessions++; continue; }
+    const d = defForTitle(c.title);
+    // the mode the title names, else the only one the rules allow (CWT is CW)
+    const mode = famForTitle(c.title) ?? (d?.fams.length === 1 ? d.fams[0] : undefined);
+    out.set(c.title, { title: c.title, start: c.start, end: c.end, def: d?.id ?? 'GENERIC', ...(mode ? { mode } : {}), sessions: 1 });
+  }
+  return [...out.values()];
 }
 
 const idOf = (c: Ctx) => {

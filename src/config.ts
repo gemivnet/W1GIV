@@ -103,6 +103,13 @@ export function parseQrzLogbooks(text: string | undefined): Record<string, strin
   return out;
 }
 
+/** YYYY-MM-DD and a day that exists (no 2026-02-30). */
+export function realDay(s: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
 export function parseStations(text: string): Station[] {
   const doc = YAML.parse(text) as { callsign?: string; stations?: Record<string, unknown>[] } | null;
   const defaultCall = doc?.callsign;
@@ -122,7 +129,7 @@ export function parseStations(text: string): Station[] {
       const v = get(k);
       if (v === undefined || v === null || v === '') return undefined;
       const str = (v as unknown) instanceof Date ? (v as unknown as Date).toISOString().slice(0, 10) : String(v);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) throw new Error(`stations[${i}].${k} must be YYYY-MM-DD`);
+      if (!realDay(str)) throw new Error(`stations[${i}].${k} must be a real day, YYYY-MM-DD (not "${str}")`);
       return str;
     };
     // YAML 1.2 reads yes/no as strings; take them, and true/false written either way.
@@ -142,6 +149,7 @@ export function parseStations(text: string): Station[] {
     const from = date('from');
     // An undated outing would claim every QSO in its square; a portable profile says when it started.
     if (kind === 'portable' && !from) throw new Error(`stations[${i}] is portable and needs from (its first day, YYYY-MM-DD)`);
+    if (from && date('to') && date('to')! < from) throw new Error(`stations[${i}] ends (to ${date('to')}) before it starts (from ${from})`);
     const archive = bool('archive');
     const tqslLocation = opt('tqsl_location');
     if (tqslLocation) {

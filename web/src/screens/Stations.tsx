@@ -8,7 +8,7 @@ import { liveStation, useApp } from '../app';
 import { Link } from '../router';
 import { Loading, PageHeader, Seg, useNarrow } from '../components/ui';
 import { date, n } from '../format';
-import { useLoad } from '../api';
+import { netFetch, useLoad } from '../api';
 import { qrzApi, runLine, type QrzStation } from '../api/qrz';
 const SETS = ['Call suffix', 'Grid', 'County / state', 'CQ + ITU zones', 'LoTW station location', 'Which awards a QSO counts toward'];
 
@@ -76,7 +76,7 @@ function ProfileCard({ s, sum, live, certs, qrz, onEdit }: { s: Station; sum?: S
   // null: /api/qrz failed, so say nothing rather than guess
   if (qrz !== null) rows.push(['QRZ logbook', qrzRow(qrz)]);
   const note = s.archive
-    ? 'Pulled from LoTW. Kept as history: no rig, antenna or power fields, nothing new can be logged to it, and nothing goes to LoTW again. Its QRZ logbook still gets the whole history.'
+    ? `Pulled from LoTW. Kept as history: no rig, antenna or power fields, nothing new can be logged to it, and nothing goes to LoTW again.${qrz?.linked ? ' Its QRZ logbook still gets the whole history.' : ''}`
     : `${live ? 'New QSOs are logged here.' : planned ? 'Takes over as the live profile on its first day.' : s.kind !== 'fixed' && !s.from && !s.to ? 'Not live: give it the days you will be out, and it takes over on those days.' : 'Not the current profile: its dates do not cover today.'}${s.rig || s.antenna ? ` ${[s.rig, s.antenna].filter(Boolean).join(' on ')}.` : ''}`;
   return (
     <section className="card" aria-label={s.name} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12, borderColor: live ? '#0071E3' : undefined }}>
@@ -192,6 +192,8 @@ export default function Stations() {
   const [note, setNote] = useState('');
   const [editing, setEditing] = useState<{ s?: Station; kind: StationKind } | null>(null);
   const qrz = useLoad(() => qrzApi.state());
+  // Profiles that overlap in a way the assignment rules cannot settle (their shared QSOs would stay unassigned)
+  const warn = useLoad(async () => (await (await netFetch('/api/stations/warnings')).json()) as { warnings: { ids: [string, string]; text: string }[] }, [stations]);
   const [qrzNote, setQrzNote] = useState('');
   const [qrzBusy, setQrzBusy] = useState(false);
   const qrzById = new Map(qrz.data?.stations.map((z) => [z.station, z]));
@@ -231,11 +233,12 @@ export default function Stations() {
       </PageHeader>
 
       {note && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{note}</div>}
+      {warn.data?.warnings.map((w) => <div key={w.ids.join('|')} role="alert" className="chip warn" style={{ height: 'auto', padding: '8px 12px', fontSize: 13, whiteSpace: 'normal', lineHeight: 1.45 }}>{w.text}</div>)}
       {qrzNote && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{qrzNote}</div>}
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 14, background: 'var(--soft)', borderRadius: 12, padding: '12px 16px', fontSize: 13, color: 'var(--ink2)', flexWrap: 'wrap' }}>
         <span className="lbl">A PROFILE SETS</span>
-        {narrow ? <span>{SETS.map((x, i) => (i && /^[A-Z][a-z]/.test(x) ? x[0]!.toLowerCase() + x.slice(1) : x)).join(', ')}.</span>
+        {narrow ? <span>{SETS.map((x, i) => (i && /^[A-Z][a-z]+(?=\s|$)/.test(x) ? x[0]!.toLowerCase() + x.slice(1) : x)).join(', ')}.</span>
           : SETS.map((x, i) => <Fragment key={x}>{i > 0 && <span style={{ color: '#C7C7CC' }}>·</span>}<span>{x}</span></Fragment>)}
       </div>
 

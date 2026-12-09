@@ -3,7 +3,8 @@
 // also has a current position (grid, state, county) that logging stamps on each QSO; it changes as you move.
 import { copyFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import YAML, { isMap, isSeq, YAMLMap, YAMLSeq } from 'yaml';
-import { parseStations, type Config, type Station, type StationKind } from '../config.js';
+import { parseStations, realDay, type Config, type Station, type StationKind } from '../config.js';
+import { profileWarnings } from '../stations.js';
 import type { Log } from '../db.js';
 import { gridToLatLon } from '../geo.js';
 import { clock } from '../extras.js';
@@ -27,7 +28,6 @@ export const stationsJson = (cfg: Config, log: Log) => cfg.stations.map((s) => (
 
 const GRID = /^[A-R]{2}\d{2}([A-X]{2})?$/i;
 const fmtGrid = (g: string) => g.slice(0, 4).toUpperCase() + g.slice(4).toLowerCase();
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** ITU zone for the 48 states by longitude (zones 6, 7, 8 split at 110 W and 90 W). */
 export function usItuZone(grid: string): number | undefined {
@@ -48,7 +48,7 @@ function fieldsFrom(b: Record<string, unknown>, old: Station | undefined, defaul
   if (!/^[A-Z0-9]{3,}(\/[A-Z0-9]{1,4})?$/.test(callsign) || !/\d/.test(callsign)) throw new Bad('callsign looks wrong');
   const from = str('from') ?? old?.from ?? '';
   const to = str('to') ?? old?.to ?? '';
-  for (const d of [from, to]) if (d && !DATE.test(d)) throw new Bad('dates are YYYY-MM-DD');
+  for (const d of [from, to]) if (d && !realDay(d)) throw new Bad(`${d} is not a real day; dates are YYYY-MM-DD`);
   if (from && to && to < from) throw new Bad('the last day is before the first');
   // An undated outing would claim QSOs from its square for ever; a portable profile says when it started.
   if (kind === 'portable' && !from) throw new Bad('a portable outing needs its first day (from)');
@@ -56,7 +56,6 @@ function fieldsFrom(b: Record<string, unknown>, old: Station | undefined, defaul
   if (!Number.isInteger(dxcc) || dxcc < 1 || dxcc > 600) throw new Bad('dxcc is an entity number (291 is the USA)');
   const state = (str('state', 2) ?? old?.state ?? '').toUpperCase();
   const us = dxcc === 291;
-  const num = (k: string, oldV?: number) => { const v = b[k] === undefined || b[k] === '' ? oldV : Number(b[k]); return v && Number.isInteger(v) ? v : undefined; };
   // A zone follows the state and grid unless it was typed: '' means derive it; a value equal to the stored one that
   // was itself derived (the form sends the stored zone back) is re-derived, so moving a profile moves its zones.
   const zone = (k: string, oldV: number | undefined, oldDerived: number | undefined, derived: number | undefined) => {
@@ -203,6 +202,8 @@ const P = (rest = '') => new RegExp(`^/api/stations/(?<id>[a-z0-9-]+)${rest}$`);
 export const profiles: Feature = {
   name: 'profiles',
   routes: [
+    // Pairs of profiles that would leave QSOs unassigned (overlapping dates the assignment rules cannot settle)
+    { method: 'GET', path: '/api/stations/warnings', handle: ({ cfg }) => ({ warnings: profileWarnings(cfg.stations) }) },
     { method: 'POST', path: '/api/stations', handle: wrap(async (c) => createProfile(c.cfg, c.log, await obj(c))) },
     { method: 'PUT', path: P(), handle: wrap(async (c) => updateProfile(c.cfg, c.log, c.params.id!, await obj(c))) },
     { method: 'DELETE', path: P(), handle: wrap((c) => deleteProfile(c.cfg, c.log, c.params.id!)) },

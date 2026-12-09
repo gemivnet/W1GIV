@@ -66,7 +66,10 @@ const W_VE = new Set([291, 1]);
 const NAQP_HOME = new Set([291, 1, 6, 110]);
 /** CQ WW RTTY: the 48 continental states and DC, and the 14 Canadian call areas, as multipliers. */
 const RTTY_STATES = [...US_STATES.filter((x) => x !== 'AK' && x !== 'HI'), 'DC'];
-const RTTY_VE = ['NB', 'NS', 'QC', 'ON', 'MB', 'SK', 'AB', 'BC', 'NWT', 'NF', 'LB', 'NU', 'YT', 'PEI'];
+const RTTY_VE = ['NB', 'NS', 'QC', 'ON', 'MB', 'SK', 'AB', 'BC', 'NT', 'NL', 'LB', 'NU', 'YT', 'PE'];
+/** Older spellings of the same Canadian areas, as some loggers and operators still send them. */
+const VE_ALIAS: Record<string, string> = { NWT: 'NT', NF: 'NL', VO1: 'NL', VO2: 'LB', PEI: 'PE', NFL: 'NL', LAB: 'LB' };
+const veArea = (l: string) => VE_ALIAS[l] ?? l;
 const grid4 = (g: string | undefined) => up(g).slice(0, 4);
 
 const f = (key: string, label: string, kind: FieldKind): Field => ({ key, label, kind });
@@ -79,12 +82,18 @@ export function wpxPrefix(call: string): string {
   const parts = up(call).split('/').filter(Boolean);
   const drop = new Set(['P', 'M', 'MM', 'AM', 'QRP', 'A']);
   const rest = parts.filter((p) => !drop.has(p));
-  let base = rest.reduce((a, b) => (b.length > a.length ? b : a), '');
+  // The home call has the shape of a callsign (prefix, digit, suffix letters); of two such parts the longer one.
+  const callLike = (p: string) => /^[A-Z0-9]{1,3}\d[A-Z]+$/.test(p) && /[A-Z]$/.test(p);
+  const homes = rest.filter(callLike);
+  let base = (homes.length ? homes : rest).reduce((a, b) => (b.length > a.length ? b : a), '');
+  // a two-part call where both look like calls (VP2E/W1XX): the part after the slash is the home call
+  if (homes.length > 1 && rest.length === 2 && homes[0]!.length === homes[1]!.length) base = rest[1]!;
   const pre = rest.find((p) => p !== base && p.length <= 4 && !/^\d$/.test(p));
   const area = rest.find((p) => /^\d$/.test(p));
   if (pre) base = pre;
   const m = base.match(/^(.*\d)/);
-  let px = m ? m[1]! : `${base.slice(0, 2)}0`;
+  // a prefix ending in letters after its digit (4X, VP2E) counts as itself up to the digit, never a lone digit
+  let px = m ? (/^\d+$/.test(m[1]!) ? `${base}0` : m[1]!) : `${base.slice(0, 2)}0`;
   if (area && !pre) px = px.replace(/\d+$/, area);
   return px;
 }
@@ -121,7 +130,7 @@ export const CONTESTS: ContestDef[] = [
     multName: 'States, provinces, DXCC per mode',
   },
   {
-    id: 'ARRL-DX', name: 'ARRL International DX (W/VE side)', cabrillo: 'ARRL-DX-CW', match: /^ARRL (International )?DX/i, bands: HF, fams: ['CW', 'PH'],
+    id: 'ARRL-DX', name: 'ARRL International DX (W/VE side)', cabrillo: 'ARRL-DX-CW', match: /^ARRL Inter(national|\.)? DX\b/i, bands: HF, fams: ['CW', 'PH'],
     sent: [RST, f('loc', 'State', 'state')], rcvd: [RST, f('power', 'Power', 'power')],
     // https://contests.arrl.org/ContestRules/DX-Rules.pdf 5.1 "Each contact counts for three (3) points." 5.2.2 "W/VE
     // stations count DXCC entities (except USA and Canada)", per band; 2.3 KH6 and KL7 participate as DX stations.
@@ -134,20 +143,20 @@ export const CONTESTS: ContestDef[] = [
     // Points 3 different continents, 2 same continent different countries, 1 same country. Multipliers per band:
     // CQ zones, countries, "each continental US state (48), The District of Columbia and each Canadian call area
     // (14)"; KL7 and KH6 count as countries only. Five bands, 80 to 10 m. Cabrillo CONTEST: CQ-WW-RTTY.
-    id: 'CQ-WW-RTTY', name: 'CQ WW RTTY DX', cabrillo: 'CQ-WW-RTTY', match: /^CQ (WW|World ?Wide) RTTY/i, bands: ['80M', '40M', '20M', '15M', '10M'], fams: ['DG'],
+    id: 'CQ-WW-RTTY', name: 'CQ WW RTTY DX', cabrillo: 'CQ-WW-RTTY', match: /^CQ (WW|World[- ]?Wide) (DX Contest, )?RTTY(?! WPX)/i, bands: ['80M', '40M', '20M', '15M', '10M'], fams: ['DG'],
     sent: [RST, f('zone', 'CQ zone', 'cqzone'), { ...f('loc', 'State / prov (W/VE)', 'loc'), optional: true, blank: 'DX' }],
     rcvd: [RST, f('zone', 'CQ zone', 'cqzone'), { ...f('loc', 'State / prov (W/VE)', 'loc'), optional: true, blank: 'DX' }],
     dupe: 'band',
     points: (q, me) => (sameCountry(q, me) ? 1 : sameCont(q, me) ? 2 : 3),
     mults: (q) => {
-      const l = up(q.rcvd.loc);
+      const l = q.them.dxcc === 1 ? veArea(up(q.rcvd.loc)) : up(q.rcvd.loc);
       const qth = (q.them.dxcc === 291 && RTTY_STATES.includes(l)) || (q.them.dxcc === 1 && RTTY_VE.includes(l)) ? `${q.band}:S${l}` : '';
       return [q.rcvd.zone || q.them.cqz ? `${q.band}:Z${Number(q.rcvd.zone || q.them.cqz)}` : '', q.them.dxcc !== undefined ? `${q.band}:C${q.them.dxcc}` : '', qth].filter(Boolean);
     },
     multName: 'Zones, countries, W/VE areas per band',
   },
   {
-    id: 'CQ-WW', name: 'CQ World Wide DX', cabrillo: 'CQ-WW-CW', match: /^CQ (WW|World ?Wide)\b(?!.*(VHF|RTTY))/i, bands: HF, fams: ['CW', 'PH'],
+    id: 'CQ-WW', name: 'CQ World Wide DX', cabrillo: 'CQ-WW-CW', match: /^CQ (WW|World[- ]?Wide)\b(?!.*(VHF|RTTY|WPX))/i, bands: HF, fams: ['CW', 'PH'],
     sent: [RST, f('zone', 'CQ zone', 'cqzone')], rcvd: [RST, f('zone', 'CQ zone', 'cqzone')],
     dupe: 'band',
     points: (q, me) => (sameCountry(q, me) ? 0 : !sameCont(q, me) ? 3 : me.cont === 'NA' ? 2 : 1),
@@ -155,11 +164,13 @@ export const CONTESTS: ContestDef[] = [
     multName: 'Zones and countries per band',
   },
   {
-    id: 'CQ-WPX', name: 'CQ WPX', cabrillo: 'CQ-WPX-CW', match: /^CQ WPX/i, bands: HF, fams: ['CW', 'PH', 'DG'],
+    id: 'CQ-WPX', name: 'CQ WPX', cabrillo: 'CQ-WPX-CW', match: /^CQ (WW )?(RTTY )?WPX/i, bands: HF, fams: ['CW', 'PH', 'DG'],
     sent: [RST, f('nr', 'Nr', 'serial')], rcvd: [RST, f('nr', 'Nr', 'serial')],
     dupe: 'band',
+    // CQ WPX RTTY (cqwpxrtty.com) has no North American exception and doubles same-country QSOs on 80 and 40 m too.
     points: (q, me) => {
       const low = ['160M', '80M', '40M'].includes(q.band) ? 2 : 1;
+      if (q.fam === 'DG') return (sameCont(q, me) ? 1 : 3) * low;
       if (!sameCont(q, me)) return 3 * low;
       if (!sameCountry(q, me)) return (me.cont === 'NA' ? 2 : 1) * low;
       return 1;
@@ -199,7 +210,7 @@ export const CONTESTS: ContestDef[] = [
     mults: (q) => { const g = up(q.rcvd.grid).slice(0, 4); return /^[A-R]{2}\d{2}$/.test(g) ? [`${q.band}:${g}`] : []; }, multName: 'Grids per band',
   },
   {
-    id: 'CQ-VHF', name: 'CQ World Wide VHF', cabrillo: 'CQ-VHF', match: /^CQ (WW|World ?Wide) VHF/i, bands: ['6M', '2M'], fams: ['CW', 'PH', 'DG'],
+    id: 'CQ-VHF', name: 'CQ World Wide VHF', cabrillo: 'CQ-VHF', match: /^CQ (WW|World[- ]?Wide) VHF/i, bands: ['6M', '2M'], fams: ['CW', 'PH', 'DG'],
     sent: [f('grid', 'Grid', 'grid')], rcvd: [f('grid', 'Grid', 'grid')],
     // https://cqww-vhf.com/rules/2026_cq_ww_vhf_rules.pdf: one point on 50 MHz, two on 144 MHz; a rover "becomes a new
     // QSO to the stations working him or her when that rover changes grid locator" (2012 wording), so either end's
@@ -256,4 +267,50 @@ export function cabrilloName(d: ContestDef, fam: Fam | 'MIXED', custom?: string,
   if (d.id === 'CQ-WW' || d.id === 'CQ-WPX') return `${d.cabrillo.replace(/-CW$/, '')}-${m}`;
   if (d.id === 'NAQP') return `NAQP-${m}`;
   return d.cabrillo;
+}
+
+/** The mode a calendar title names ("..., SSB", "RTTY", "Digital"), or undefined when it names none or several. */
+export function famForTitle(title: string): Fam | undefined {
+  const t = title.toUpperCase();
+  const hits = new Set<Fam>();
+  if (/\bCW\b/.test(t)) hits.add('CW');
+  if (/\b(SSB|PHONE)\b/.test(t)) hits.add('PH');
+  if (/\b(RTTY|DIGITAL|DIGI|FT8|FT4)\b/.test(t)) hits.add('DG');
+  return hits.size === 1 ? [...hits][0] : undefined;
+}
+
+/** Every CONTEST name cabrilloName can give a definition: a session whose name is one of these follows its QSOs. */
+export function autoNames(d: ContestDef): Set<string> {
+  const out = new Set<string>([d.cabrillo]);
+  for (const fam of ['CW', 'PH', 'DG', 'MIXED'] as const) for (const m of [0, 5, 8]) out.add(cabrilloName(d, fam, undefined, new Date(Date.UTC(2026, m, 15))));
+  return out;
+}
+
+/** A Cabrillo CONTEST value: A-Z, 0-9 and hyphen, at most 32 characters (WWROF Cabrillo v3 header). */
+export const CABRILLO_NAME = /^[A-Z0-9-]{1,32}$/;
+
+/** ARRL sections for states that are one section each (the others, CA, FL, MA, NJ, NY, PA, TX, WA, need the operator's). */
+export function sectionOfState(state: string | undefined): string | undefined {
+  const s = (state ?? '').trim().toUpperCase();
+  return SECTIONS.includes(s) && US_STATES.includes(s) ? s : undefined;
+}
+
+/**
+ * A rough CQ and ITU zone for a US or Canadian call from its call area, shown as a hint only: the real zone follows
+ * the state or province, which the call does not tell (a W6 may live in Ohio).
+ */
+export function zoneHint(call: string, dxcc: number | undefined): { cqz: number; ituz: number } | undefined {
+  const c = up(call).split('/').find((p) => /\d/.test(p) && /[A-Z]/.test(p)) ?? up(call);
+  const digit = c.match(/\d/)?.[0];
+  if (dxcc === 291 && digit) {
+    const t: Record<string, [number, number]> = { '1': [5, 8], '2': [5, 8], '3': [5, 8], '4': [5, 8], '5': [4, 7], '6': [3, 6], '7': [3, 6], '8': [4, 8], '9': [4, 8], '0': [4, 7] };
+    const z = t[digit]; return z && { cqz: z[0], ituz: z[1] };
+  }
+  if (dxcc === 1) {
+    const p = c.slice(0, 3);
+    const t: Record<string, [number, number]> = { VE1: [5, 9], VA1: [5, 9], VE9: [5, 9], VY2: [5, 9], VO1: [5, 9], VO2: [2, 9], VE2: [2, 4], VA2: [2, 4], VE3: [4, 4], VA3: [4, 4],
+      VE4: [4, 3], VA4: [4, 3], VE5: [4, 3], VA5: [4, 3], VE6: [4, 2], VA6: [4, 2], VE7: [3, 2], VA7: [3, 2], VE8: [1, 4], VY1: [1, 2], VY0: [2, 4] };
+    const z = t[p]; return z && { cqz: z[0], ituz: z[1] };
+  }
+  return undefined;
 }

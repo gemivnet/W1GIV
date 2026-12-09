@@ -1,19 +1,14 @@
-// Antenna Lab: the real antenna inventory, NanoVNA .s1p sweeps stored per antenna, and WSPR A/B tests computed from
-// the station's own spots on wspr.live (the backend queries and caches them).
+// Antennas: the antenna inventory and NanoVNA .s1p sweeps stored per antenna. On-air comparisons of antennas live on
+// the Performance page (antenna variants on a timeline, judged from PSK Reporter, RBN, WSPR and what we decode).
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLoad } from '../api';
-import { PageHeader, Seg, Loading, Failed } from '../components/ui';
-import { rigsApi, type Antenna, type AntStatus, type AbTest, type Sweep } from '../api/rigs';
+import { Link } from '../router';
+import { PageHeader, Loading, Failed } from '../components/ui';
+import { rigsApi, type Antenna, type AntStatus, type Sweep } from '../api/rigs';
 
-const tile = { background: '#F5F5F7', borderRadius: 10, padding: '10px 12px' } as const;
 const fld = { display: 'flex', flexDirection: 'column', gap: 4 } as const;
 const STATE_CLS: Record<AntStatus, string> = { up: 'chip ok', retired: 'chip', planned: 'chip info', stored: 'chip' };
 const STATE_LABEL: Record<AntStatus, string> = { up: 'Up', retired: 'Retired', planned: 'Planned', stored: 'Stored' };
-const BANDS = ['160 M', '80 M', '60 M', '40 M', '30 M', '20 M', '17 M', '15 M', '12 M', '10 M', '6 M', '2 M'];
-const METHODS: { key: AbTest['method']; label: string; note: string }[] = [
-  { key: 'sequential', label: 'Sequential', note: 'One antenna up at a time, swapped every UTC day (A on day 1, B on day 2). Only reporters who heard both count, with SNR normalised by your reported power, so different days compare fairly.' },
-  { key: 'alternating', label: 'Alternating', note: 'Both antennas up, switched every 10 minutes of the UTC clock (A on :00 to :09, B on :10 to :19, and so on). Most accurate.' },
-];
 const BAND_EDGES: [number, number, string][] = [
   [1.8, 2, '160 m'], [3.5, 4, '80 m'], [5.3, 5.41, '60 m'], [7, 7.3, '40 m'], [10.1, 10.15, '30 m'], [14, 14.35, '20 m'], [18.068, 18.168, '17 m'],
   [21, 21.45, '15 m'], [24.89, 24.99, '12 m'], [28, 29.7, '10 m'], [50, 54, '6 m'], [144, 148, '2 m'], [420, 450, '70 cm'], [1240, 1300, '23 cm'],
@@ -83,116 +78,34 @@ function SwrChart({ main, cmp }: { main: Sweep; cmp?: Sweep }) {
   );
 }
 
-function AbPanel({ test, nameOf, onDelete }: { test: AbTest; nameOf: (id: number) => string; onDelete: () => void }) {
-  const res = useLoad(() => rigsApi.abResult(test.id), [test.id]);
-  // Refresh while the test runs (the server caches wspr.live for 10 minutes).
-  useEffect(() => {
-    if (res.data?.finished) return;
-    const t = setInterval(res.reload, 10 * 60_000);
-    return () => clearInterval(t);
-  }, [res.data?.finished, res.reload]);
-  const o = res.data, r = o?.result;
-  const method = METHODS.find((m) => m.key === test.method)!;
-  const hourly = r?.hourly ?? [];
-  const has = hourly.some((v) => v !== null);
-  const bars = hourly.map((v) => {
-    if (v === null) return null;
-    const h = Math.min(60, Math.round(Math.abs(v) * 12));
-    return v >= 0 ? { top: 60 - h, h, c: '#0071E3', v } : { top: 60, h, c: '#E8833A', v };
-  });
-  const startsIn = Date.parse(test.start) > Date.now();
-  const best = r ? Math.max(r.bestDx[0], r.bestDx[1]) : 0;
-  return (
-    <section className="card" aria-label="A/B test" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <div>
-          <div className="lbl">A/B TEST · {test.band} WSPR · {o?.finished ? `FINISHED · ${test.days} DAYS` : `DAY ${Math.max(1, o?.day ?? 1)} OF ${test.days}`} · {test.callsign}</div>
-          <div style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>{nameOf(test.a)} <span style={{ color: 'var(--muted)', fontWeight: 500 }}>vs</span> {nameOf(test.b)}</div>
-        </div>
-        <div style={{ flex: 1 }} />
-        <span className="chip">{method.label}</span>
-        <button className="btn br" style={{ height: 28 }} onClick={onDelete}>Delete test</button>
-      </div>
-      <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: -6 }}>{method.note}</div>
-      {res.error && <div role="alert" style={{ fontSize: 13, color: '#B0001A' }}>Could not load the result: {res.error}</div>}
-      {o?.error && <div role="alert" style={{ fontSize: 13, color: '#9A3D00' }}>{o.error}. Showing the last result we have.</div>}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(130px,1fr))', gap: 10 }}>
-        <div style={tile}><div className="lbl">SPOTS A / B</div><div className="m" style={{ fontSize: 20, fontWeight: 600 }}>{r ? <>{r.spots[0]} <span style={{ color: 'var(--muted)', fontWeight: 500 }}>/ {r.spots[1]}</span></> : '…'}</div></div>
-        <div style={tile}><div className="lbl">MEDIAN SNR Δ</div><div className="m" style={{ fontSize: 20, fontWeight: 600, color: !r || r.snrDelta === null ? undefined : r.snrDelta >= 0 ? '#0058B0' : '#9A3D00' }}>{!r ? '…' : r.snrDelta === null ? 'No data' : `${r.snrDelta >= 0 ? '+' : '−'}${Math.abs(r.snrDelta).toFixed(1)} dB ${r.snrDelta >= 0 ? 'A' : 'B'}`}</div></div>
-        <div style={tile}><div className="lbl">UNIQUE REPORTERS</div><div className="m" style={{ fontSize: 20, fontWeight: 600 }}>{r ? <>{r.reporters[0]} <span style={{ color: 'var(--muted)', fontWeight: 500 }}>/ {r.reporters[1]}</span></> : '…'}</div></div>
-        <div style={tile}><div className="lbl">BEST DX</div><div className="m" style={{ fontSize: 20, fontWeight: 600 }}>{!r ? '…' : best ? `${best.toLocaleString('en-US')} km` : 'No data'}</div></div>
-      </div>
-      <div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14, fontSize: 12, color: 'var(--ink2)', marginBottom: 8, flexWrap: 'wrap' }}>
-          <span className="lbl" style={{ flex: 1 }}>SNR DIFFERENCE BY HOUR (A − B), COMMON REPORTERS</span>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}><span style={{ width: 10, height: 10, borderRadius: 2, background: '#0071E3' }} />A better</span>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}><span style={{ width: 10, height: 10, borderRadius: 2, background: '#E8833A' }} />B better</span>
-        </div>
-        {has ? (
-          <div role="img" aria-label={`Hourly SNR difference, A minus B: ${hourly.map((v, i) => `${String(i).padStart(2, '0')}Z ${v === null ? 'no data' : `${v > 0 ? '+' : ''}${v} dB`}`).join(', ')}`}
-            style={{ position: 'relative', height: 120, display: 'flex', alignItems: 'center', gap: 4 }}>
-            <div style={{ position: 'absolute', left: 0, right: 0, top: 60, height: 1, background: 'var(--field)' }} />
-            {bars.map((d, i) => (
-              <div key={i} title={`${String(i).padStart(2, '0')}Z: ${d ? `${d.v > 0 ? '+' : ''}${d.v} dB` : 'no common reporters'}`} style={{ flex: 1, height: 120, position: 'relative' }}>
-                {d && <div style={{ position: 'absolute', left: 0, right: 0, top: d.top, height: d.h, background: d.c, borderRadius: 2 }} />}
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="soft" style={{ height: 120, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, color: 'var(--muted)', textAlign: 'center', padding: '0 12px' }}>
-            {res.loading && !o ? 'Loading spots from wspr.live…' : startsIn ? 'The test has not started yet.' : 'Collecting spots. The chart fills in as reporters hear both antennas.'}
-          </div>
-        )}
-        <div className="m" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--muted)', marginTop: 4 }}><span>00Z</span><span>06Z</span><span>12Z</span><span>18Z</span><span>23Z</span></div>
-      </div>
-      {o?.fetchedAt && <div style={{ fontSize: 11, color: 'var(--muted)' }}>From wspr.live, fetched {new Date(o.fetchedAt).toLocaleString('en-US', { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' })}.</div>}
-    </section>
-  );
-}
-
 interface AntDraft { name: string; type: string; bands: string; status: AntStatus; notes: string }
 const blankAnt: AntDraft = { name: '', type: '', bands: '', status: 'up', notes: '' };
 
 export default function AntennaLab() {
   const ants = useLoad(rigsApi.antennas);
   const sweepsQ = useLoad(() => rigsApi.sweeps());
-  const tests = useLoad(rigsApi.abTests);
   const [selId, setSel] = useState<number | null>(null);
-  const [form, setForm] = useState<{ a: number; b: number; band: string; method: AbTest['method']; days: string } | null>(null);
   const [antForm, setAntForm] = useState<{ id: number | null; d: AntDraft } | null>(null);
   const [note, setNote] = useState('');
   const file = useRef<HTMLInputElement>(null);
 
-  if (ants.error) return <><PageHeader title="Antenna Lab" /><Failed error={ants.error} retry={ants.reload} /></>;
-  if (!ants.data) return <><PageHeader title="Antenna Lab" /><Loading /></>;
+  if (ants.error) return <><PageHeader title="Antennas" /><Failed error={ants.error} retry={ants.reload} /></>;
+  if (!ants.data) return <><PageHeader title="Antennas" /><Loading /></>;
   const list: Antenna[] = ants.data;
   const sweeps = sweepsQ.data ?? [];
   const sel = list.find((a) => a.id === selId) ?? list.find((a) => a.status === 'up') ?? list[0];
   const nameOf = (id: number) => list.find((a) => a.id === id)?.name ?? `#${id}`;
-  const allTests = tests.data?.tests ?? [];
-  const test = sel ? allTests.find((t) => t.a === sel.id || t.b === sel.id) : undefined;
-  const latest = allTests[0];
 
   const own = sel ? sweeps.filter((s) => s.antennaId === sel.id) : [];
   const main = own[own.length - 1];
   const overlaps = (s: Sweep) => !!main && s.points.some(([f]) => f >= main.points[0]![0] && f <= main.points[main.points.length - 1]![0]);
-  const partner = test && sel ? (test.a === sel.id ? test.b : test.a) : undefined;
-  // Compare with this antenna's previous sweep over the same range, else the test partner's latest one.
-  const cmp = main && ([...own.slice(0, -1)].reverse().find(overlaps) ?? (partner ? [...sweeps].reverse().find((s) => s.antennaId === partner && overlaps(s)) : undefined));
+  // Compare with this antenna's previous sweep over the same range, else another antenna's latest one there.
+  const cmp = main && ([...own.slice(0, -1)].reverse().find(overlaps) ?? [...sweeps].reverse().find((s) => s.antennaId !== sel?.id && overlaps(s)));
   const cmpLabel = cmp && (cmp.antennaId !== sel?.id ? `${cmp.label} (${nameOf(cmp.antennaId)})` : cmp.label);
   const mainBand = main && bandOf((main.points[0]![0] + main.points[main.points.length - 1]![0]) / 2);
 
   async function act(fn: () => Promise<unknown>, done?: string) {
     try { await fn(); if (done !== undefined) setNote(done); } catch (e) { setNote((e as Error).message); }
-  }
-  async function startTest(e: FormEvent) {
-    e.preventDefault();
-    if (!form || form.a === form.b) return;
-    await act(async () => {
-      await rigsApi.createAbTest({ a: form.a, b: form.b, band: form.band, method: form.method, days: Number(form.days) || 7 });
-      if (sel && form.a !== sel.id && form.b !== sel.id) setSel(form.a);
-      setForm(null); tests.reload();
-    }, `A/B test started on ${form.band.toLowerCase()} WSPR. Results come from wspr.live as reporters upload spots.`);
   }
   async function importSweep(f: File) {
     const text = await f.text();
@@ -214,8 +127,8 @@ export default function AntennaLab() {
     }, '');
   }
   async function removeAnt(a: Antenna) {
-    if (!window.confirm(`Delete ${a.name}? Its sweeps and A/B tests go with it, and rigs using it as a preset lose the preset.`)) return;
-    await act(async () => { await rigsApi.removeAntenna(a.id); setSel(null); ants.reload(); sweepsQ.reload(); tests.reload(); }, `${a.name} deleted.`);
+    if (!window.confirm(`Delete ${a.name}? Its sweeps go with it, and rigs using it as a preset lose the preset.`)) return;
+    await act(async () => { await rigsApi.removeAntenna(a.id); setSel(null); ants.reload(); sweepsQ.reload(); }, `${a.name} deleted.`);
   }
 
   const sub = (a: Antenna) => [a.type, a.bands.join(' ')].filter(Boolean).join(' · ') || a.notes || ' ';
@@ -223,11 +136,10 @@ export default function AntennaLab() {
 
   return (
     <>
-      <PageHeader title="Antenna Lab" sub="WSPR A/B tests and NanoVNA sweeps, kept per antenna">
+      <PageHeader title="Antennas" sub="Your antennas and their NanoVNA sweeps. To compare antennas on the air, add each setup as a variant on the Performance page.">
         <input ref={file} type="file" accept=".s1p" hidden onChange={(e) => e.target.files?.[0] && importSweep(e.target.files[0])} />
         <button className="btn" disabled={!sel} onClick={() => file.current?.click()}>Import sweep (.s1p)</button>
-        {list.length < 2 && <span style={{ fontSize: 12, color: 'var(--muted)' }}>An A/B test needs two antennas</span>}
-        <button className="btn bp" disabled={list.length < 2} title={list.length < 2 ? 'An A/B test needs two antennas' : undefined} onClick={() => sel && setForm({ a: sel.id, b: list.find((a) => a.id !== sel.id)!.id, band: '20 M', method: 'sequential', days: '7' })}>New A/B test</button>
+        <Link to="/performance" className="btn">Compare on the air</Link>
       </PageHeader>
 
       {note && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{note}</div>}
@@ -272,39 +184,8 @@ export default function AntennaLab() {
             </form>
           )}
 
-          {form && (
-            <form className="card" onSubmit={startTest} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <h2>New A/B test</h2>
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-                <label style={{ ...fld, flex: '1 1 180px' }}><span className="lbl">ANTENNA A</span>
-                  <select className="inp" value={form.a} onChange={(e) => setForm({ ...form, a: Number(e.target.value) })}>{list.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-                <label style={{ ...fld, flex: '1 1 180px' }}><span className="lbl">ANTENNA B</span>
-                  <select className="inp" value={form.b} onChange={(e) => setForm({ ...form, b: Number(e.target.value) })}>{list.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-                <label style={{ ...fld, flex: '0 1 100px' }}><span className="lbl">BAND</span>
-                  <select className="inp" value={form.band} onChange={(e) => setForm({ ...form, band: e.target.value })}>{BANDS.map((b) => <option key={b} value={b}>{b.toLowerCase()}</option>)}</select></label>
-                <label style={{ ...fld, flex: '0 1 80px' }}><span className="lbl">DAYS</span><input className="inp m" inputMode="numeric" value={form.days} onChange={(e) => setForm({ ...form, days: e.target.value })} /></label>
-              </div>
-              <Seg label="Method" value={form.method} options={METHODS.map((m) => ({ value: m.key, label: m.label }))} onChange={(v) => setForm({ ...form, method: v })} />
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{METHODS.find((m) => m.key === form.method)!.note}</div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 12, color: form.a === form.b ? '#B0001A' : 'var(--muted)', flex: 1 }}>{form.a === form.b ? 'Pick two different antennas.' : `Starts at the top of this hour. Spots for ${tests.data?.callsign || 'your call'} come from wspr.live.`}</span>
-                <button type="button" className="btn" onClick={() => setForm(null)}>Cancel</button>
-                <button type="submit" className="btn bp" disabled={form.a === form.b}>Start test</button>
-              </div>
-            </form>
-          )}
-
-          {!sel ? <div className="card empty">Add an antenna to keep sweeps and A/B tests for it.</div> : (
+          {!sel ? <div className="card empty">Add an antenna to keep its sweeps.</div> : (
             <>
-              {test ? <AbPanel key={test.id} test={test} nameOf={nameOf} onDelete={() => {
-                if (window.confirm('Delete this A/B test? The spots stay on wspr.live.')) void act(async () => { await rigsApi.removeAbTest(test.id); tests.reload(); }, 'A/B test deleted.');
-              }} /> : (
-                <section className="card" aria-label="A/B test" style={{ padding: '16px 18px', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  <div style={{ flex: 1, minWidth: 200 }}><h2>No A/B test for {sel.name}</h2>
-                    <div style={{ fontSize: 13, color: 'var(--muted)', marginTop: 2 }}>{latest ? `The latest test compares ${nameOf(latest.a)} and ${nameOf(latest.b)}.` : 'Run WSPR on two antennas and compare them from your own spots.'}</div></div>
-                  {list.length > 1 && <button className="btn" onClick={() => setForm({ a: sel.id, b: list.find((a) => a.id !== sel.id)!.id, band: '20 M', method: 'sequential', days: '7' })}>Test this antenna</button>}
-                </section>
-              )}
 
               <section className="card" aria-label="NanoVNA sweep" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>

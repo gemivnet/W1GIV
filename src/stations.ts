@@ -123,3 +123,34 @@ export function newQsoProblems(cfg: { stations: Station[] }, records: AdifRecord
   });
   return out;
 }
+
+/**
+ * Profiles that would fight over the same QSOs: two of the same call whose dates overlap, where the rules above
+ * cannot pick one (two fixed stations, two dated outings, two mobiles), so the QSOs they share stay unassigned.
+ * Archives count too (their history is re-sorted on every start). Plain sentences, one per pair.
+ */
+export function profileWarnings(stations: Station[]): { ids: [string, string]; text: string }[] {
+  const out: { ids: [string, string]; text: string }[] = [];
+  const overlap = (a: Station, b: Station) => (!a.from || !b.to || a.from <= b.to) && (!b.from || !a.to || b.from <= a.to);
+  const span = (s: Station) => (s.from || s.to ? `${s.from ?? 'the start'} to ${s.to ?? 'open'}` : 'all dates');
+  const outing = (s: Station) => s.kind === 'portable' && !!(s.from || s.to);
+  for (let i = 0; i < stations.length; i++) {
+    for (let j = i + 1; j < stations.length; j++) {
+      const a = stations[i]!, b = stations[j]!;
+      if (baseCall(a.callsign) !== baseCall(b.callsign) || !overlap(a, b)) continue;
+      const both = `${a.name} (${span(a)}) and ${b.name} (${span(b)})`;
+      const sameSquare = a.grid.slice(0, 4).toUpperCase() === b.grid.slice(0, 4).toUpperCase();
+      const sameGrid = a.grid.toUpperCase() === b.grid.toUpperCase();
+      if (a.kind === 'mobile' && b.kind === 'mobile') {
+        out.push({ ids: [a.id, b.id], text: `${both} are both mobile on the same days. A QSO from a grid no other profile has cannot be placed. Give them days that do not overlap.` });
+      } else if (a.kind === 'fixed' && b.kind === 'fixed') {
+        out.push({ ids: [a.id, b.id], text: sameGrid
+          ? `${both} are fixed stations at the same grid on the same days. Their QSOs stay unassigned. Give each one its own dates.`
+          : `${both} are fixed stations on the same days. QSOs with no grid on those days stay unassigned${sameSquare ? ', and so do QSOs that give only the 4 character square' : ''}. Set the last day of the old one and the first day of the new one.` });
+      } else if (outing(a) && outing(b) && sameSquare) {
+        out.push({ ids: [a.id, b.id], text: `${both} are outings in the same square on the same days. QSOs there stay unassigned unless their 6 character grid tells them apart. Give them days that do not overlap.` });
+      }
+    }
+  }
+  return out;
+}
