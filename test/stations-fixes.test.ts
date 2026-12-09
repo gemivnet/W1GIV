@@ -105,9 +105,9 @@ test('L5: reassign keeps defaults of sent QSOs; archiving holds only QSOs after 
     const late = t.log.addQso(rec({ QSO_DATE: '20250401', MY_GRIDSQUARE: 'EN52wa', CALL: 'K3ZZZ' }), 'logger')!;
     const before = t.log.qso(sent.id)!.defaults;
     assert.match(before, /Lake/);
-    updateProfile(t.cfg, t.log, 'home', { county: 'Cook' });
+    updateProfile(t.cfg, t.log, 'home', { county: 'Oakvale' });
     assert.equal(t.log.qso(sent.id)!.defaults, before, 'what went to LoTW keeps the county it went with');
-    assert.match(t.log.qso(early.id)!.defaults, /Cook/, 'an unsent QSO takes the edit');
+    assert.match(t.log.qso(early.id)!.defaults, /Oakvale/, 'an unsent QSO takes the edit');
     // moved house: the profile ends on 2025-03-15 and is archived
     updateProfile(t.cfg, t.log, 'home', { to: '2025-03-15', archive: true });
     assert.equal(t.log.qso(early.id)!.lotw_status, 'new', 'an unsent QSO from before the move keeps its queue');

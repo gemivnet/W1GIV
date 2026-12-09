@@ -37,5 +37,8 @@
     "react-dom": "^19",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0"
+  },
+  "resolutions": {
+    "tar": "^8.0.2"
   }
 }

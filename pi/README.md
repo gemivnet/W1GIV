@@ -84,15 +84,12 @@ W1GIV does not move audio yet. The codec is there for a program running on the P
 | radio | hamlib model | CI-V address (default) | baud | notes |
 |---|---|---|---|---|
 | Icom IC-7100 | 3070 | 0x88 | 19200 (USB) | built-in USB, see above |
-| Icom IC-735 | 3019 | 0x04 | 1200 | CI-V jack needs a level converter (CT-17 or a USB CI-V cable). Old 4-byte frequency format, hamlib handles it ("731 mode") |
-| Icom IC-275H | 3004 | 0x10 | 1200 | hamlib's IC-275 driver notes it was written for the IC-275A/E; the H uses the same CI-V commands, expect it to work |
-| Icom IC-475H | 3007 | 0x14 | 1200 | |
-| Icom IC-1275A | 3002 | 0x18 | 1200 | |
-| Collins KWM-2A | | | | no CAT: manual in W1GIV, logged by name |
-| Kenwood TS-520S | | | | no CAT: manual in W1GIV, logged by name |
+| Icom IC-7300 / IC-9700 / IC-705 | 3073 / 3081 / 3085 | 0x94 / 0xA2 / 0xA4 | 19200 or 115200 (USB) | built-in USB, same as the IC-7100 |
+| older Icom with a CI-V jack | `rigctl -l \| grep -i icom` | the driver's default, or the radio's menu | usually 1200 | needs a level converter (CT-17 or a USB CI-V cable); some use the old 4-byte frequency format, which hamlib handles |
+| any radio without CAT | | | | manual in W1GIV, logged by name |
 
 Sources: hamlib `riglist.h` (model numbers) and each driver's `priv_caps` default address. The 1200 baud figure is
-what these 1980s Icoms run on CI-V by default; hamlib allows up to 9600, and some units have an internal option for
+what 1980s Icoms run on CI-V by default; hamlib allows up to 9600, and some units have an internal option for
 a faster rate. If one does not answer at 1200, check its manual and any address change made by a previous owner
 (the address is set by internal jumpers or a menu on some of them). None of these older radios report S meter,
 power or SWR over CI-V, so W1GIV shows only frequency and mode for them.

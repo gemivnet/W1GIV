@@ -142,16 +142,16 @@ log.setState('lotw.qsls.since', '2025-06-14 08:30:55');
   const from = { address: '127.0.0.1', port: 52237 };
   hub.handle(encode.heartbeat('WSJT-X', '2.7.0'), from);
   hub.handle(encode.status('WSJT-X', {
-    dialHz: 14_074_000, mode: 'FT8', dxCall: 'CT1EHX', report: '-14', txMode: 'FT8', txEnabled: true, transmitting: false, decoding: true,
+    dialHz: 14_074_000, mode: 'FT8', dxCall: 'CT1ZZE', report: '-14', txMode: 'FT8', txEnabled: true, transmitting: false, decoding: true,
     rxDf: 1412, txDf: 1690, deCall: 'N0CALL', deGrid: 'EN52', dxGrid: 'IM58', txWatchdog: false, subMode: '', fastMode: false,
-    trPeriod: 15, config: 'Default', txMessage: 'CT1EHX N0CALL R-09',
+    trPeriod: 15, config: 'Default', txMessage: 'CT1ZZE N0CALL R-09',
   }), from);
   const t0 = (Date.parse(NOW) % 86400_000) - 60_000;
   const periods: [number, string, number, number][][] = [
-    [[-14, 'CQ CT1EHX IM58', 1412, 0.2], [-3, 'CQ K9JM EN52', 612, 0.1], [-19, 'JA1QOW VK2DX R-11', 1890, 0.4], [-8, 'CQ DX EA7HG IM76', 2240, 0.0], [-21, 'CQ ZL1BYZ RF73', 330, 0.3]],
-    [[-12, 'N0CALL CT1EHX -14', 1690, 0.2], [-6, 'N0AX W4GJ EM73', 980, 0.1], [-17, 'CQ PJ4MM FK52', 2510, 0.5], [-10, 'KD8RTL VE7CC RR73', 1130, 0.2]],
-    [[-2, 'CQ K9JM EN52', 612, 0.1], [-15, 'CQ OH8X KP34', 2780, 0.3], [-9, 'W5KFT HK3W -07', 1505, 0.1], [-13, 'CQ POTA KI5ZZQ EM10', 420, 0.2]],
-    [[-11, 'N0CALL CT1EHX RR73', 1690, 0.2], [-7, 'CQ W4GJ EM73', 980, 0.1], [-16, 'VK2DX JA1QOW RR73', 1890, 0.3]],
+    [[-14, 'CQ CT1ZZE IM58', 1412, 0.2], [-3, 'CQ K9ZZQ EN52', 612, 0.1], [-19, 'JA1ZZQ VK2ZZX R-11', 1890, 0.4], [-8, 'CQ DX EA7ZZH IM76', 2240, 0.0], [-21, 'CQ ZL1ZZY RF73', 330, 0.3]],
+    [[-12, 'N0CALL CT1ZZE -14', 1690, 0.2], [-6, 'N0ZZX W4ZZG EM73', 980, 0.1], [-17, 'CQ PJ4ZZM FK52', 2510, 0.5], [-10, 'KD8ZZT VE7ZZC RR73', 1130, 0.2]],
+    [[-2, 'CQ K9ZZQ EN52', 612, 0.1], [-15, 'CQ OH8ZZX KP34', 2780, 0.3], [-9, 'W5ZZK HK3ZZW -07', 1505, 0.1], [-13, 'CQ POTA KI5ZZQ EM10', 420, 0.2]],
+    [[-11, 'N0CALL CT1ZZE RR73', 1690, 0.2], [-7, 'CQ W4ZZG EM73', 980, 0.1], [-16, 'VK2ZZX JA1ZZQ RR73', 1890, 0.3]],
   ];
   periods.forEach((list, i) => list.forEach(([snr, message, df, dt]) => hub.handle(encode.decode('WSJT-X', {
     isNew: true, timeMs: t0 + i * 15_000, snr, dt, df, mode: '~', message, lowConfidence: false, offAir: false,
@@ -162,9 +162,9 @@ log.setState('lotw.qsls.since', '2025-06-14 08:30:55');
 {
   const { hubFor } = await import('../src/features/wsjtx.ts');
   const who = (hubFor(log, cfg) as unknown as { who: Map<string, { name: string; place: string; state?: string }> }).who;
-  for (const [c, name, place, state] of [['CT1EHX', 'Rui', 'Lisbon, Portugal'], ['K9JM', 'Jim', 'Peoria, IL', 'IL'], ['W4GJ', 'Gail', 'Asheville, NC', 'NC'],
-    ['KI5ZZQ', 'Ann', 'Tyler, TX', 'TX'], ['HK3W', 'Luis', 'Bogota, Colombia'], ['PJ4MM', 'Mia', 'Bonaire'], ['OH8X', '', 'Finland'], ['ZL1BYZ', 'Bob', 'Auckland, New Zealand'],
-    ['VE7CC', 'Lee', 'Surrey, BC'], ['EA7HG', 'Paco', 'Seville, Spain'], ['JA1QOW', 'Ken', 'Tokyo, Japan'], ['VK2DX', 'Sam', 'Sydney, Australia']] as [string, string, string, string?][])
+  for (const [c, name, place, state] of [['CT1ZZE', 'Rui', 'Lisbon, Portugal'], ['K9ZZQ', 'Jim', 'Peoria, IL', 'IL'], ['W4ZZG', 'Gail', 'Asheville, NC', 'NC'],
+    ['KI5ZZQ', 'Ann', 'Tyler, TX', 'TX'], ['HK3ZZW', 'Luis', 'Bogota, Colombia'], ['PJ4ZZM', 'Mia', 'Bonaire'], ['OH8ZZX', '', 'Finland'], ['ZL1ZZY', 'Bob', 'Auckland, New Zealand'],
+    ['VE7ZZC', 'Lee', 'Surrey, BC'], ['EA7ZZH', 'Paco', 'Seville, Spain'], ['JA1ZZQ', 'Ken', 'Tokyo, Japan'], ['VK2ZZX', 'Sam', 'Sydney, Australia']] as [string, string, string, string?][])
     who.set(c, { name, place, ...(state ? { state } : {}) });
 }
 // PSK Reporter: invented receivers that heard N0CALL in the last half hour (the server counts back from its own clock).
