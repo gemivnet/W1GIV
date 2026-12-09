@@ -30,7 +30,7 @@ export function parsePskXml(xml: string): PskReport[] {
 }
 
 /** Poll status; exported so the screenshot script can mark a demo poll as done. */
-export const pskState = { okAt: null as string | null, error: null as string | null, nextAt: 0, call: '', neighbours: null as null | { at: string; kind: string; band: string; stored: number; error: string | null } };
+export const pskState = { okAt: null as string | null, error: null as string | null, nextAt: 0, call: '', neighbours: null as null | { at: string; kind: string; band: string; stored: number; error: string | null; via?: string } };
 const state = pskState;
 export const pskHealth = () => ({ okAt: state.okAt, error: state.error });
 
@@ -56,14 +56,17 @@ export async function pollPsk(log: Log, call: string, seconds = 3600, fetchImpl:
  * in our grid square on one band. All are kept (reach compares how many receivers each station got, so the ones that
  * missed us count too); our own call is left out. A busy evening is a few MB.
  */
-export async function pollNeighbours(log: Log, kind: 'tx' | 'rx', grid4: string, band: string, me: string, seconds = 1500, fetchImpl: typeof fetch = fetch): Promise<number> {
+export async function pollNeighbours(log: Log, kind: 'tx' | 'rx', grid4: string, band: string, me: string, seconds = 1500, fetchImpl: typeof fetch = fetch, via = ''): Promise<number> {
   const e = bandEdges(band);
   if (!e || !/^[A-R]{2}\d{2}$/i.test(grid4)) return 0;
-  // PSK Reporter matches a grid only as callsign=<grid>&modify=grid (sender or receiver in it);
-  // senderCallsign=<grid> silently returns nothing. The side is picked from the locators below.
+  // PSK Reporter's grid search (callsign=<grid>&modify=grid) matches receivers in the grid only, and
+  // senderCallsign=<grid> returns nothing. So the receive side asks for the receivers in our grid, and the
+  // transmit side asks one receiver that heard us (`via`) for everything it heard, keeping the senders in our grid.
   const G = grid4.toUpperCase();
   const inGrid = (loc: string | undefined) => (loc ?? '').toUpperCase().startsWith(G);
-  const url = `${PSK_URL}?callsign=${G}&modify=grid&flowStartSeconds=-${seconds}&rronly=1&noactive=1&frange=${Math.round(e[0] * 1e6)}-${Math.round(e[1] * 1e6)}`;
+  if (kind === 'tx' && !via) return 0;
+  const q = kind === 'tx' ? `receiverCallsign=${encodeURIComponent(via.toUpperCase())}` : `callsign=${G}&modify=grid`;
+  const url = `${PSK_URL}?${q}&flowStartSeconds=-${seconds}&rronly=1&noactive=1&frange=${Math.round(e[0] * 1e6)}-${Math.round(e[1] * 1e6)}`;
   const res = await fetchImpl(url, { headers: { 'User-Agent': 'w1giv-station-console' }, signal: AbortSignal.timeout(90_000) });
   if (!res.ok) throw new Error(`PSK Reporter answered HTTP ${res.status}`);
   const text = await res.text();
@@ -166,6 +169,7 @@ export const psk: Feature = {
     let first = true, timer: NodeJS.Timeout | undefined, stopped = false, k = 0;
     const rr = { tx: 0, rx: 0 };
     const tried = new Map<string, number>(); // backfills asked for (kind|band -> when), once per 6 hours
+    const asked = new Map<string, number>(); // receivers asked for the senders they heard (band|call -> when)
     // One query per 5 minutes in all (PSK Reporter's limit): our own reports every other slot, the neighbours (transmit
     // and receive side, one active band each time, in turn) in the slots between; a slot with nothing to ask is idle.
     const tick = async () => {
@@ -192,8 +196,17 @@ export const psk: Feature = {
           const bands = active(40 * 60_000);
           if (backfill || bands.length) {
             const band = backfill ?? bands[rr[kind]++ % bands.length]!;
-            const n = await pollNeighbours(log, kind, st.grid.slice(0, 4), band, call, backfill ? 86400 : 1500);
-            state.neighbours = { at: new Date().toISOString(), kind, band, stored: n, error: null };
+            const secs = backfill ? 86400 : 1500;
+            // transmit side: the receiver that heard us most in that window and has not been asked in the last hour
+            let via = '';
+            if (kind === 'tx') {
+              const rows = log.db.prepare('SELECT rx_call, COUNT(*) n FROM psk_reports WHERE call = ? AND band = ? AND at >= ? GROUP BY rx_call ORDER BY n DESC LIMIT 40')
+                .all(call, band, Math.floor(Date.now() / 1000) - secs) as { rx_call: string }[];
+              via = rows.map((x) => x.rx_call).find((c) => Date.now() - (asked.get(`${band}|${c}`) ?? 0) > 3600_000) ?? '';
+              if (via) asked.set(`${band}|${via}`, Date.now());
+            }
+            const n = await pollNeighbours(log, kind, st.grid.slice(0, 4), band, call, secs, fetch, via);
+            state.neighbours = { at: new Date().toISOString(), kind, band, stored: n, error: null, via: via || undefined };
           }
         }
       } catch (e) {
