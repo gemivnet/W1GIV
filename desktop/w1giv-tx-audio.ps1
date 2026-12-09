@@ -3,8 +3,9 @@
 # the server answers with. The server decides from the radio's ALC and forward power (src/features/txaudio.ts), so
 # FT8 drive stays clean without anyone moving a slider.
 #   powershell -WindowStyle Hidden -File w1giv-tx-audio.ps1 -Server https://<w1giv host> [-Device 'Speakers (USB Audio CODEC )']
-# Run it at logon (a scheduled task). It only ever changes that one device's volume.
-param([Parameter(Mandatory = $true)][string]$Server, [string]$Device = 'USB Audio CODEC')
+# Run it at logon (a scheduled task). It only ever changes that one device's volume. With -RestartTask it also watches
+# rigctld on -RigPort and restarts it (and WSJT-X, through that task) when it stops answering.
+param([Parameter(Mandatory = $true)][string]$Server, [string]$Device = 'USB Audio CODEC', [int]$RigPort = 4532, [string]$RestartTask = '')
 
 Add-Type -TypeDefinition @"
 using System; using System.Runtime.InteropServices;
@@ -44,9 +45,34 @@ public static class W1Vol {
 }
 "@
 
+# rigctld health: it has been seen alive but refusing every connection (WSJT-X then shows rig control errors). Every
+# 30 s ask it for the frequency; after two failures in a row stop it (its .cmd loop starts it again) and restart
+# WSJT-X so it reconnects. Each recovery goes to w1giv-rigctld-exits.log.
+function Test-Rigctld {
+  try {
+    $c = New-Object Net.Sockets.TcpClient; $t = $c.ConnectAsync('127.0.0.1', $RigPort)
+    if (-not $t.Wait(3000)) { $c.Close(); return $false }
+    $s = $c.GetStream(); $s.ReadTimeout = 3000; $w = New-Object IO.StreamWriter($s); $w.AutoFlush = $true; $w.Write("f`n")
+    $r = New-Object IO.StreamReader($s); $line = $r.ReadLine(); $c.Close()
+    return ($line -match '^\d+$')
+  } catch { return $false }
+}
+$rigFails = 0; $nextRig = [DateTime]::Now.AddSeconds(30)
+
 $headers = @{ 'X-W1GIV' = '1' }
 $wait = 5000
 while ($true) {
+  if ([DateTime]::Now -ge $nextRig -and (Get-Process rigctld-wsjtx -ErrorAction SilentlyContinue)) {
+    $nextRig = [DateTime]::Now.AddSeconds(30)
+    if (Test-Rigctld) { $rigFails = 0 } else { $rigFails++ }
+    if ($rigFails -ge 2) {
+      "$(Get-Date -Format s) rigctld alive but not answering: restarted it and WSJT-X" | Add-Content (Join-Path $PSScriptRoot 'w1giv-rigctld-exits.log')
+      Get-Process rigctld-wsjtx -ErrorAction SilentlyContinue | Stop-Process -Force
+      Start-Sleep 6
+      if ($RestartTask) { Start-ScheduledTask -TaskName $RestartTask -ErrorAction SilentlyContinue }
+      $rigFails = 0; $nextRig = [DateTime]::Now.AddSeconds(60)
+    }
+  }
   try {
     $vol = [W1Vol]::Get($Device)
     if ($vol -ge 0) {
