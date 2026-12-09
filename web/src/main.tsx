@@ -31,6 +31,7 @@ import Rigs from './screens/Rigs';
 import Memories from './screens/Memories';
 import Scanner from './screens/Scanner';
 import AntennaLab from './screens/AntennaLab';
+import Performance from './screens/Performance';
 import Stations from './screens/Stations';
 import Spots from './screens/Spots';
 import Satellites from './screens/Satellites';
@@ -40,7 +41,7 @@ import Nets from './screens/Nets';
 
 const ROUTES: Record<string, ComponentType> = {
   '/': Operate, '/digital': Digital, '/tune': Tune, '/contest': Contest, '/logbook': Logbook, '/qsl': Qsl, '/awards': Awards,
-  '/rigs': Rigs, '/memories': Memories, '/scanner': Scanner, '/antenna-lab': AntennaLab, '/stations': Stations,
+  '/rigs': Rigs, '/memories': Memories, '/scanner': Scanner, '/antenna-lab': AntennaLab, '/performance': Performance, '/stations': Stations,
   '/spots': Spots, '/satellites': Satellites, '/nets': Nets,
 };
 

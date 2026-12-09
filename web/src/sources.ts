@@ -63,6 +63,11 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
     { panel: 'NanoVNA sweeps', real: '/api/rigs/sweeps (imported .s1p files)' },
     { panel: 'WSPR A/B tests', real: '/api/rigs/abtests (the station\'s own spots from wspr.live)' },
   ] },
+  perf: { file: 'Performance.tsx', route: '/performance', panels: [
+    { panel: 'Compare, trend (against the neighbours)', real: '/api/perf/compare, /api/perf/daily (PSK Reporter, wspr.live, WSJT-X decodes, transmissions)' },
+    { panel: 'Antenna variants', real: '/api/perf/variants' },
+    { panel: 'Always collecting', real: '/api/perf/status' },
+  ] },
   stations: { file: 'Stations.tsx', route: '/stations', panels: [
     { panel: 'Configured profiles, counts, certificate', real: '/api/stations, /api/status' },
     { panel: 'New, edit, archive profiles; portable and mobile; position', real: 'POST/PUT/DELETE /api/stations, PUT /api/stations/:id/position (stations.yaml)' },
