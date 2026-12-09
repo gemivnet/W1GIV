@@ -150,7 +150,7 @@ export default function Digital() {
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}><input type="checkbox" checked={cqOnly} onChange={(e) => setCqOnly(e.target.checked)} />CQ only</label>
               </div>
               <div style={{ overflowX: 'auto' }}>
-                {rows.length === 0 ? <div className="empty">{st?.decoding === false ? 'WSJT-X is not decoding (Monitor is off).' : 'No decodes yet. They show here at the end of each period.'}</div> : (
+                {rows.length === 0 ? <div className="empty">{'No decodes yet. They show here at the end of each period (every 15 s for FT8); a band or mode change clears the list.'}</div> : (
                   <table>
                     <thead><tr><th>UTC</th><th>dB</th><th>DT</th><th>Hz</th><th style={{ width: '100%' }}>Message</th><th /></tr></thead>
                     <tbody>
