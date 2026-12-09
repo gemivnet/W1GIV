@@ -10,6 +10,7 @@ import { rst } from '../format';
 import { rigsApi, useRigState } from '../api/rigs';
 import { ModeCard, WsjtxSettings, WsjtxStatus } from '../components/WsjtxPanel';
 import { HeardCard } from '../components/HeardCard';
+import { useChange, useToasts } from '../components/Toasts';
 import { bandOf, dial, DIAL, NEEDED_LABEL, WSJTX_MODES, wsjtxApi, type WDecode, type WInstance, type WPending, type WsjtxReply } from '../api/wsjtx';
 
 /** "050915" -> "05:09:15" */
@@ -142,7 +143,9 @@ export default function Digital() {
   const [pick, setPick] = useState<string | null>(null);
   const [highlight, setHighlight] = useState(true);
   const [cqOnly, setCqOnly] = useState(false);
-  const [note, setNote] = useState('');
+  const [note, setNoteRaw] = useState('');
+  const toasts = useToasts();
+  const setNote = (t: string) => { setNoteRaw(t); if (t) toasts.push(t, /refused|could not|failed|error|not /i.test(t) ? 'warn' : 'info'); };
   const [free, setFree] = useState('');
   const [watts, setWatts] = useState('');
   // Simple: click a CQ and let it run. Advanced: every WSJT-X control. Remembered in this browser.
@@ -196,7 +199,8 @@ export default function Digital() {
       </header>
 
       {err && <div role="alert" className="soft" style={{ padding: '8px 12px', fontSize: 13 }}>Could not reach the server: {err}</div>}
-      {note && <div role="status" className="soft" style={{ padding: '8px 12px', fontSize: 13 }}>{note}</div>}
+      {toasts.view}
+      <Confirmations inst={inst} push={toasts.push} />
 
       {pending.length > 0 && <Held list={pending} reload={loadPending} setNote={setNote} />}
 
@@ -221,7 +225,7 @@ export default function Digital() {
               <div style={{ overflowX: 'auto' }}>
                 {rows.length === 0 ? <div className="empty">{'No decodes yet. They show here at the end of each period (every 15 s for FT8); a band or mode change clears the list.'}</div> : (
                   <table>
-                    <thead><tr><th>UTC</th><th>dB</th><th>DT</th><th>Hz</th><th style={{ width: '100%' }}>Message</th><th /></tr></thead>
+                    <thead><tr><th>UTC</th><th>dB</th><th>DT</th><th>Hz</th><th style={{ width: '55%' }}>Message</th><th style={{ width: '45%' }}>Who</th><th /></tr></thead>
                     <tbody>
                       {rows.map((d, i) => {
                         const tag = tagOf(d);
@@ -231,7 +235,7 @@ export default function Digital() {
                         return [
                           first && (
                             <tr key={`p${d.utc}`} aria-hidden="true">
-                              <td colSpan={6} className="m" style={{ background: p === 0 ? '#EAF2FF' : '#F1F2F4', color: p === 0 ? '#0058B0' : 'var(--muted)', fontSize: 11, fontWeight: 600, padding: '3px 10px', borderTop: i ? '2px solid var(--line)' : undefined }}>
+                              <td colSpan={7} className="m" style={{ background: p === 0 ? '#EAF2FF' : '#F1F2F4', color: p === 0 ? '#0058B0' : 'var(--muted)', fontSize: 11, fontWeight: 600, padding: '3px 10px', borderTop: i ? '2px solid var(--line)' : undefined }}>
                                 {fmtUtc(d.utc)}{p === 0 ? ' · latest' : ''} · {rows.filter((x) => x.utc === d.utc).length} decodes
                               </td>
                             </tr>
@@ -244,6 +248,7 @@ export default function Digital() {
                             <td className="m" style={{ color: 'var(--muted)' }}>{d.dt.toFixed(1)}</td>
                             <td className="m">{d.df}</td>
                             <td className="m" style={{ fontWeight: hi ? 600 : 400, color: d.lowConfidence ? 'var(--muted)' : undefined }}>{<Message d={d} muted={workedHere(d) && !d.toMe} />}</td>
+                            <td style={{ fontSize: 12, color: workedHere(d) && !d.toMe ? '#8E939B' : 'var(--ink2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 220 }} title={d.call ? inst.who?.[d.call] : undefined}>{d.call ? inst.who?.[d.call] ?? '' : ''}</td>
                             <td>{tag && !(workedHere(d) && !d.toMe) ? <span className={tag[1]}>{tag[0]}</span> : workedHere(d) && !d.toMe ? <span className="chip" style={{ color: '#A3A8B0' }} title={`You have worked ${d.call} on this band`}>Worked</span> : null}</td>
                           </tr>,
                         ];
@@ -430,4 +435,16 @@ function Setup({ port, error, host }: { port: number; error: string | null; host
       )}
     </section>
   );
+}
+
+/** Toasts for what WSJT-X and the server do on their own: TX on and off, each transmission, a QSO logged, notices. */
+function Confirmations({ inst, push }: { inst: WInstance | undefined; push: (t: string, tone?: 'ok' | 'info' | 'tx' | 'warn' | 'bad') => void }) {
+  const st = inst?.status;
+  const msg = st?.txMessage.trim() ?? '';
+  useChange(st?.txEnabled ?? false, (a, b) => { if (!inst) return; push(b ? `TX enabled. Next: ${msg || 'from the next period'}` : 'TX off.', b ? 'info' : 'info'); });
+  useChange(st?.transmitting ?? false, (a, b) => { if (b) push(`Transmitting: ${msg}`, 'tx'); });
+  const last = inst?.logged[0];
+  useChange(last ? `${last.at}|${last.call}|${last.id}` : '', (_a, b) => { if (b && last) push(last.id ? `Logged ${last.call}, ${last.band.toLowerCase()} ${last.mode}.` : `${last.call} held, not logged: ${last.error ?? ''}`, last.id ? 'ok' : 'warn'); });
+  useChange(inst?.notice?.at ?? '', (_a, b) => { if (b && inst?.notice) push(inst.notice.text, inst.notice.level ?? 'info'); });
+  return null;
 }

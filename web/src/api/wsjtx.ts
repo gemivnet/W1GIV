@@ -25,6 +25,8 @@ export interface WInstance {
   id: string; address: string; version: string; lastSeen: string; online: boolean; status: WStatus | null; band: string | null;
   decodes: WDecode[]; lastSeq: number; logged: WLogged[];
   tries: { call: string; n: number; stopped: boolean } | null; notice: { at: string; text: string; level?: 'warn' | 'bad' } | null;
+  /** "Pat · Dayton, OH" by call, for calls in recent decodes whose lookup has finished. */
+  who?: Record<string, string>;
   meter: { at: string; swr: number | null; peakSwr: number | null; fwd: number | null; alc: number | null; band: string } | null;
 }
 export interface WsjtxReply { listening: { port: number; error: string | null; advertise: string | null }; instances: WInstance[]; triesLimit: number; swr: { warn: number; stop: number } }

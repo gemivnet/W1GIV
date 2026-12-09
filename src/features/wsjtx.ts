@@ -15,6 +15,7 @@ import { positionOf } from './profiles.js';
 import { kickQrz } from '../qrzlog/sync.js';
 import { activeRigId, getRig, watcher } from './rigs/index.js';
 import { entityOf, neededFor } from './spots.js';
+import { lookupCall } from './lookup.js';
 import { Reply as HttpReply, type Ctx, type Feature } from './types.js';
 
 export const MAGIC = 0xadbccbda;
@@ -309,6 +310,39 @@ export class Hub {
 
   constructor(private log: Log, private cfg: Config) {}
 
+  /**
+   * Who each decoded call is ("Pat · Dayton, OH"), for the band activity list. Looked up in the background
+   * through the lookup feature (its lookup_cache table keeps every answer, so a call costs QRZ one query a month), one at
+   * a time, a second after each real QRZ query (cache hits go straight on); a miss is remembered
+   * as empty so it is not asked again this run.
+   */
+  private who = new Map<string, string | null>();
+  private whoQueue: string[] = [];
+  private whoBusy = 0;
+  whoFor(call: string): string | undefined {
+    const v = this.who.get(call);
+    if (v !== undefined) return v ?? undefined;
+    if (process.env.W1GIV_WSJTX_WHO === 'off' || this.whoQueue.includes(call)) return undefined;
+    this.whoQueue.push(call);
+    this.pumpWho();
+    return undefined;
+  }
+  private pumpWho(): void {
+    while (this.whoBusy < 1 && this.whoQueue.length) {
+      const call = this.whoQueue.shift()!;
+      this.whoBusy++;
+      let gap = 0;
+      lookupCall(this.log, call).then((l) => {
+        // only a query that really went to QRZ (or callook) earns the pause; a cache hit goes straight on
+        gap = l.sources.some((x) => (x.source === 'qrz' || x.source === 'callook') && x.status !== 'skipped' && !x.cachedAt) ? 1000 : 0;
+        const first = l.name ? titleWord(l.name.split(/\s+/)[0]!) : '';
+        const where = l.city && l.state ? `${titleWord(l.city)}, ${l.state}` : l.city ? `${titleWord(l.city)}${l.entity ? `, ${l.entity}` : ''}` : l.state ? `${l.state}${l.entity && l.entity !== 'United States' ? `, ${l.entity}` : ''}` : l.entity ?? '';
+        this.who.set(call, [first, where].filter(Boolean).join(' · ') || null);
+      }, () => { this.who.set(call, null); gap = 1000; }).finally(() => { const t = setTimeout(() => { this.whoBusy--; this.pumpWho(); }, gap); t.unref?.(); });
+    }
+    if (this.who.size > 5000) this.who.clear();
+  }
+
   handle(buf: Buffer, from: { address: string; port: number }): void {
     if (buf.length > MAX_PACKET || !allowed(from.address)) return;
     const m = parse(buf);
@@ -489,7 +523,9 @@ export class Hub {
       instances: [...this.instances.values()].map((i) => ({
         id: i.id, address: i.address, version: i.version, lastSeen: i.lastSeen, online: now - Date.parse(i.lastSeen) < STALE_MS,
         status: i.status, band: i.status ? bandOf(i.status.dialHz) : null,
-        decodes: i.decodes.filter((d) => d.seq > since), lastSeq: i.decodes.at(-1)?.seq ?? since, logged: i.logged,
+        decodes: i.decodes.filter((d) => d.seq > since),
+        // name and place of every call in the last 200 decodes (filled in as lookups finish, so sent whole each time)
+        who: Object.fromEntries([...new Set(i.decodes.slice(-200).map((d) => d.call).filter((c): c is string => !!c))].map((c) => [c, this.whoFor(c)]).filter(([, w]) => w)), lastSeq: i.decodes.at(-1)?.seq ?? since, logged: i.logged,
         tries: i.tries && i.tries.key ? { call: i.tries.key.split('|')[0], n: i.tries.n, stopped: i.tries.stopped } : null, notice: i.notice ?? null, meter: i.meter ?? null,
       })).sort((a, b) => b.lastSeen.localeCompare(a.lastSeen)),
       triesLimit: triesLimit(this.log), swr: swrLimits(this.log),
@@ -697,3 +733,9 @@ export const wsjtx: Feature = {
     return () => hub.close();
   },
 };
+
+/** "CHICAGO" or "chicago" -> "Chicago"; mixed case is left alone. */
+function titleWord(s: string): string {
+  if (s !== s.toUpperCase() && s !== s.toLowerCase()) return s;
+  return s.toLowerCase().replace(/(^|[\s-])([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase());
+}
