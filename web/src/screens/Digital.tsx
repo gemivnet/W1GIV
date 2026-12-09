@@ -16,8 +16,11 @@ const fmtUtc = (u: string) => (/^\d{6}$/.test(u) ? `${u.slice(0, 2)}:${u.slice(2
  * Row colors in WSJT-X's spirit, softened: a call to you red, a needed DXCC or grid blue, a CQ green; otherwise the
  * periods alternate white and grey so each period reads as one block (older ones are also dimmed).
  */
+/** Worked this call on this band already (in any mode): the log needs nothing from them here. */
+const workedHere = (d: WDecode) => !!d.call && (d.needed === null || d.needed === 'mode');
 function rowColor(d: WDecode, hi: boolean, period: number): string | undefined {
   if (d.toMe) return '#FDE4E4';
+  if (workedHere(d)) return period % 2 ? '#F7F7F8' : undefined;
   if (hi) return '#E4EEFD';
   if (d.cq) return '#E3F5E7';
   return period % 2 ? '#F7F7F8' : undefined;
@@ -52,9 +55,9 @@ const big = (d: WDecode) => d.needed === 'entity' || d.needed === 'grid';
 const tagOf = (d: WDecode): [string, string] | null =>
   d.toMe ? ['You', 'chip warn'] : big(d) ? [NEEDED_LABEL[d.needed!], 'chip info'] : d.needed && d.cq ? [NEEDED_LABEL[d.needed], 'chip'] : null;
 /** A decode's text with the sending call as a QRZ link (also inside <> for a hashed call); the rest stays text. */
-function Message({ d }: { d: WDecode }) {
+function Message({ d, muted }: { d: WDecode; muted?: boolean }) {
   if (!d.call) return <>{d.message}</>;
-  return <>{d.message.split(/(\s+)/).map((tok, i) => (tok.replace(/[<>]/g, '') === d.call ? <CallLink key={i} call={d.call!} style={{ fontWeight: 'inherit' }} /> : tok))}</>;
+  return <>{d.message.split(/(\s+)/).map((tok, i) => (tok.replace(/[<>]/g, '') === d.call ? <CallLink key={i} call={d.call!} style={{ fontWeight: 'inherit', ...(muted ? { color: 'inherit' } : {}) }} /> : tok))}</>;
 }
 
 /** A row that opens a QSO: a div, so the call inside can be its own link. */
@@ -194,6 +197,10 @@ export default function Digital() {
             <section className="card" aria-label="Band activity" style={{ flex: '1 1 560px', minWidth: 0, overflow: 'hidden' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 14px 6px', flexWrap: 'wrap' }}>
                 <h2>Band activity</h2>{inst.band && <span className="chip">{inst.band.toLowerCase()}</span>}<div style={{ flex: 1 }} />
+                <span style={{ display: 'flex', gap: 10, fontSize: 11, color: 'var(--muted)', alignItems: 'center' }} aria-label="Colors">
+                  {([['#E3F5E7', 'CQ'], ['#FDE4E4', 'To you'], ['#E4EEFD', 'Needed'], ['#F1F2F4', 'Worked on this band']] as const).map(([c, t]) => (
+                    <span key={t} style={{ display: 'flex', gap: 4, alignItems: 'center' }}><span style={{ width: 10, height: 10, borderRadius: 3, background: c, border: '1px solid var(--line)' }} />{t}</span>))}
+                </span>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}><input type="checkbox" checked={highlight} onChange={(e) => setHighlight(e.target.checked)} />Highlight needed</label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}><input type="checkbox" checked={cqOnly} onChange={(e) => setCqOnly(e.target.checked)} />CQ only</label>
               </div>
@@ -217,13 +224,13 @@ export default function Digital() {
                           ),
                           <tr key={d.seq} className={canAnswer(d) ? 'click' : undefined} title={canAnswer(d) ? `Answer ${d.call}` : undefined} onClick={() => answer(d)}
                             tabIndex={canAnswer(d) ? 0 : undefined} onKeyDown={(e) => { if (e.key === 'Enter') answer(d); }}
-                            style={{ background: rowColor(d, hi, p), opacity: p === 0 ? 1 : 0.62 }}>
+                            style={{ background: rowColor(d, hi, p), opacity: p === 0 ? 1 : 0.62, color: workedHere(d) && !d.toMe ? '#A3A8B0' : undefined }}>
                             <td className="m" style={{ color: 'var(--muted)' }}>{d.utc}</td>
                             <td className="m">{d.snr > 0 ? `+${d.snr}` : d.snr}</td>
                             <td className="m" style={{ color: 'var(--muted)' }}>{d.dt.toFixed(1)}</td>
                             <td className="m">{d.df}</td>
-                            <td className="m" style={{ fontWeight: hi ? 600 : 400, color: d.lowConfidence ? 'var(--muted)' : undefined }}>{<Message d={d} />}</td>
-                            <td>{tag && <span className={tag[1]}>{tag[0]}</span>}</td>
+                            <td className="m" style={{ fontWeight: hi ? 600 : 400, color: d.lowConfidence ? 'var(--muted)' : undefined }}>{<Message d={d} muted={workedHere(d) && !d.toMe} />}</td>
+                            <td>{tag && !(workedHere(d) && !d.toMe) ? <span className={tag[1]}>{tag[0]}</span> : workedHere(d) && !d.toMe ? <span className="chip" style={{ color: '#A3A8B0' }} title={`You have worked ${d.call} on this band`}>Worked</span> : null}</td>
                           </tr>,
                         ];
                       })}
