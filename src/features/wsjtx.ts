@@ -643,6 +643,16 @@ export const wsjtx: Feature = {
         return { warn, stop };
       }),
     },
+    {
+      // name and place for any calls (the logbook's Who column): from the lookup cache, missing ones queued
+      method: 'GET', path: '/api/who', handle: ({ cfg, log, url }) => {
+        const calls = (url.searchParams.get('calls') ?? '').toUpperCase().split(',').map((c) => c.trim()).filter((c) => /^[A-Z0-9/]{3,15}$/.test(c)).slice(0, 300);
+        const hub = hubFor(log, cfg);
+        const out: Record<string, string> = {};
+        for (const c of new Set(calls)) { const w = hub.whoFor(c); if (w) out[c] = w; }
+        return out;
+      },
+    },
     { method: 'GET', path: '/api/wsjtx/pending', handle: ({ log }) => ({ pending: pendingList(log) }) },
     {
       method: 'POST', path: '/api/wsjtx/pending/retry', handle: wrap(async (c) => {
@@ -734,7 +744,7 @@ export const wsjtx: Feature = {
   },
 };
 
-/** "CHICAGO" or "chicago" -> "Chicago"; mixed case is left alone. */
+/** "DAYTON" or "dayton" -> "Dayton"; mixed case is left alone. */
 function titleWord(s: string): string {
   if (s !== s.toUpperCase() && s !== s.toLowerCase()) return s;
   return s.toLowerCase().replace(/(^|[\s-])([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase());

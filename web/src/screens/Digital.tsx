@@ -10,6 +10,7 @@ import { rst } from '../format';
 import { rigsApi, useRigState } from '../api/rigs';
 import { ModeCard, WsjtxSettings, WsjtxStatus } from '../components/WsjtxPanel';
 import { HeardCard } from '../components/HeardCard';
+import { gridPath } from '../geo';
 import { useChange, useToasts } from '../components/Toasts';
 import { bandOf, dial, DIAL, NEEDED_LABEL, WSJTX_MODES, wsjtxApi, type WDecode, type WInstance, type WPending, type WsjtxReply } from '../api/wsjtx';
 
@@ -248,7 +249,7 @@ export default function Digital() {
                             <td className="m" style={{ color: 'var(--muted)' }}>{d.dt.toFixed(1)}</td>
                             <td className="m">{d.df}</td>
                             <td className="m" style={{ fontWeight: hi ? 600 : 400, color: d.lowConfidence ? 'var(--muted)' : undefined }}>{<Message d={d} muted={workedHere(d) && !d.toMe} />}</td>
-                            <td style={{ fontSize: 12, color: workedHere(d) && !d.toMe ? '#8E939B' : 'var(--ink2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 220 }} title={d.call ? inst.who?.[d.call] : undefined}>{d.call ? inst.who?.[d.call] ?? '' : ''}</td>
+                            <td style={{ fontSize: 12, color: workedHere(d) && !d.toMe ? '#8E939B' : 'var(--ink2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 300 }} title={d.call ? [inst.who?.[d.call], d.grid].filter(Boolean).join(' · ') : undefined}>{d.call ? [inst.who?.[d.call], gridPath(st?.deGrid, d.grid)].filter(Boolean).join(' · ') : ''}</td>
                             <td>{tag && !(workedHere(d) && !d.toMe) ? <span className={tag[1]}>{tag[0]}</span> : workedHere(d) && !d.toMe ? <span className="chip" style={{ color: '#A3A8B0' }} title={`You have worked ${d.call} on this band`}>Worked</span> : null}</td>
                           </tr>,
                         ];
