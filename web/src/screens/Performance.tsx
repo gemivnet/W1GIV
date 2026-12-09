@@ -326,7 +326,7 @@ function CollectingCard() {
           <colgroup><col /><col style={{ width: 56 }} /><col style={{ width: 92 }} /></colgroup>
           <thead><tr><th className="lbl" style={{ textAlign: 'left' }}>SOURCE</th><th className="lbl" style={{ textAlign: 'right' }}>ROWS</th><th className="lbl" style={{ textAlign: 'right' }}>LATEST</th></tr></thead>
           <tbody>{res.data.sources.map((s) => (
-            <tr key={s.source} style={{ borderTop: '1px solid var(--line2)' }}><td style={{ padding: '4px 0' }}>{s.source}</td><td className="m" style={{ textAlign: 'right' }}>{s.rows.toLocaleString('en-US')}</td><td style={{ textAlign: 'right', paddingLeft: 8, fontSize: 11, color: 'var(--muted)' }}>{s.last ? new Date(s.last).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '–'}</td></tr>
+            <tr key={s.source} style={{ borderTop: '1px solid var(--line2)' }}><td style={{ padding: '4px 8px 4px 0', whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{s.source}</td><td className="m" style={{ textAlign: 'right' }}>{s.rows.toLocaleString('en-US')}</td><td style={{ textAlign: 'right', paddingLeft: 8, fontSize: 11, color: 'var(--muted)' }}>{s.last ? new Date(s.last).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '–'}</td></tr>
           ))}</tbody>
         </table>
       )}
