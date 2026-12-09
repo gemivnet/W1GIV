@@ -57,7 +57,7 @@ function Test-Rigctld {
     return ($line -match '^\d+$')
   } catch { return $false }
 }
-# Call CQ from the site while Enable Tx is off: tick WSJT-X's Enable Tx box through UI Automation (WSJT-X's UDP
+# Call CQ from the site while Enable Tx is off: press WSJT-X's Enable Tx button through UI Automation (WSJT-X's UDP
 # interface has no message for it). Only ever turns it on, and only when the server asks right after a Call CQ.
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 function Enable-WsjtxTx {
@@ -69,8 +69,9 @@ function Enable-WsjtxTx {
     foreach ($w in $root.FindAll([Windows.Automation.TreeScope]::Children, $pc)) {
       $b = $w.FindFirst([Windows.Automation.TreeScope]::Descendants, $ac)
       if ($b) {
+        # Invoke is a real press (WSJT-X's click handler arms transmit); Toggle only ticks the box and leaves Tx off
         $t = $b.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-        if ($t.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) { $t.Toggle() }
+        if ($t.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
         return
       }
     }
