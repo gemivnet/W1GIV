@@ -178,8 +178,8 @@ export const psk: Feature = {
         } else if (st && process.env.W1GIV_PSK_NEIGHBOURS !== 'off') {
           const table = kind === 'tx' ? 'psk_ref_tx' : 'psk_ref_rx';
           const active = (ms: number) => ((kind === 'tx'
-            ? log.db.prepare('SELECT DISTINCT band FROM perf_tx WHERE start >= ? ORDER BY band').all(Date.now() - ms)
-            : log.db.prepare('SELECT DISTINCT band FROM perf_rx WHERE at >= ? ORDER BY band').all(Date.now() - ms)) as { band: string }[]).map((b) => b.band);
+            ? log.db.prepare('SELECT band FROM perf_tx WHERE start >= ? GROUP BY band ORDER BY MAX(start) DESC').all(Date.now() - ms)
+            : log.db.prepare('SELECT band FROM perf_rx WHERE at >= ? GROUP BY band ORDER BY MAX(at) DESC').all(Date.now() - ms)) as { band: string }[]).map((b) => b.band);
           const hasRef = (band: string) => !!log.db.prepare(`SELECT 1 FROM ${table} WHERE band = ? AND at >= ? LIMIT 1`).get(band, Math.floor(Date.now() / 1000) - 86400);
           // a band used in the last day with no neighbour data yet: fetch the whole day PSK Reporter still holds
           const fresh = (b: string) => !hasRef(b) && Date.now() - (tried.get(`${kind}|${b}`) ?? 0) > 6 * 3600_000;
