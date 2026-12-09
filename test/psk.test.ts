@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Log } from '../src/db.ts';
 import { parseStations } from '../src/config.ts';
 import { applySchemas } from '../src/features/index.ts';
-import { parsePskXml, pollNeighbours, pollPsk, pskView } from '../src/features/psk.ts';
+import { ensureRefColumns, ownWindow, parsePskXml, pickVia, pollNeighbours, pollPsk, pskView } from '../src/features/psk.ts';
 import type { Config } from '../src/config.ts';
 
 const now = Math.floor(Date.now() / 1000);
@@ -61,10 +61,32 @@ test('neighbours: every sender in the grid square (transmit side), every receive
   assert.equal(await pollNeighbours(log, 'tx', 'EM58', '40M', 'N0CALL', 1500, f(tx)), 0, 'the transmit side needs a receiver to ask');
   assert.equal(await pollNeighbours(log, 'tx', 'EM58', '40M', 'N0CALL', 1500, f(tx), 'K1AAA'), 1, 'ours and the one without an SNR are left out');
   assert.match(url, /\?receiverCallsign=K1AAA&flowStartSeconds=-1500&rronly=1&noactive=1&frange=7000000-7300000/);
-  assert.deepEqual({ ...(log.db.prepare('SELECT band, rx_call, ref_call, snr FROM psk_ref_tx').get() as object) }, { band: '40M', rx_call: 'K1AAA', ref_call: 'W9NBR', snr: -12 });
+  assert.deepEqual({ ...(log.db.prepare('SELECT band, rx_call, ref_call, snr, mode, freq FROM psk_ref_tx').get() as object) }, { band: '40M', rx_call: 'K1AAA', ref_call: 'W9NBR', snr: -12, mode: 'FT8', freq: 7075100 });
+  const cov = { ...(log.db.prepare("SELECT kind, band, via, from_s, to_s, rows FROM psk_ref_cov").get() as Record<string, number | string>) };
+  assert.deepEqual([cov.kind, cov.band, cov.via, cov.rows], ['tx', '40M', 'K1AAA', 1]);
+  assert.ok(Number(cov.from_s) >= now - 60 - 1 && Number(cov.from_s) <= now - 60 + 1, 'coverage starts at the earliest report returned, not at what was asked');
   const rx = `<receptionReports><receptionReport receiverCallsign="W9RX" receiverLocator="EM58cc" senderCallsign="EA8ZZ" frequency="14075000" flowStartSeconds="${now - 45}" mode="FT8" sNR="-15" />
 <receptionReport receiverCallsign="DL1XX" receiverLocator="JO40" senderCallsign="W9NBR" senderLocator="EM58bb" frequency="14075100" flowStartSeconds="${now - 45}" mode="FT8" sNR="-11" /></receptionReports>`;
   assert.equal(await pollNeighbours(log, 'rx', 'EM58', '20M', 'N0CALL', 1500, f(rx)), 1);
   assert.match(url, /\?callsign=EM58&modify=grid/);
   assert.equal(await pollNeighbours(log, 'tx', 'not a grid', '20M', 'N0CALL', 1500, f(rx)), 0);
+});
+
+test('neighbour tables of an older database gain mode and freq; asking is random and from the last success', () => {
+  const stations = parseStations('callsign: N0CALL\nstations:\n  - id: home\n    grid: EM58aa\n    dxcc: 291\n');
+  const log = new Log(':memory:', stations);
+  log.db.exec(`CREATE TABLE psk_ref_rx (at INTEGER NOT NULL, band TEXT NOT NULL, sender TEXT NOT NULL, rx_call TEXT NOT NULL, rx_grid TEXT NOT NULL DEFAULT '', snr INTEGER NOT NULL, PRIMARY KEY (at, band, sender, rx_call)) WITHOUT ROWID;
+    INSERT INTO psk_ref_rx VALUES (1, '40M', 'K0SA', 'W9RA', 'EM58', -10);`);
+  ensureRefColumns(log); ensureRefColumns(log);
+  const cols = (log.db.prepare('PRAGMA table_info(psk_ref_rx)').all() as { name: string }[]).map((c) => c.name);
+  assert.ok(cols.includes('mode') && cols.includes('freq'));
+  assert.equal((log.db.prepare('SELECT COUNT(*) n FROM psk_ref_rx').get() as { n: number }).n, 1, 'old rows kept');
+  const asked = new Map([['40M|K1AAA', Date.now()]]);
+  assert.equal(pickVia(['K1AAA', 'K2BBB', 'K3CCC'], asked, '40M', Date.now(), () => 0), 'K2BBB', 'one asked in the last hour is skipped');
+  assert.equal(pickVia(['K1AAA', 'K2BBB', 'K3CCC'], asked, '40M', Date.now(), () => 0.99), 'K3CCC');
+  assert.equal(pickVia(['K1AAA'], asked, '40M'), '');
+  const t = Date.UTC(2026, 0, 10, 12);
+  assert.equal(ownWindow(null, t), 86400);
+  assert.equal(ownWindow(t - 20 * 60_000, t), 1800);
+  assert.equal(ownWindow(t - 3 * 3600_000, t), 3 * 3600 + 300, 'after failed polls, back to the last success');
 });
