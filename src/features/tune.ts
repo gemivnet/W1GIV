@@ -8,7 +8,8 @@ import type { Log } from '../db.js';
 import type { Config } from '../config.js';
 import type { Feature } from './types.js';
 import { Reply } from './types.js';
-import { acquireRig, activeRigId, getRig, jobLink, readPtt, restoreVfo, snapshotVfo, type CommandLink } from './rigs/index.js';
+import { check60, is60m, RULE_60, spanOf } from '../rules60.js';
+import { acquireRig, activeRigId, getRig, jobLink, watcher, readPtt, restoreVfo, snapshotVfo, type CommandLink } from './rigs/index.js';
 import { bandFromFreq } from '../qso.js';
 import { encode, hubFor } from './wsjtx.js';
 
@@ -96,6 +97,14 @@ async function tune(cfg: Config, log: Log, b: Record<string, unknown>): Promise<
     if (!(Number.isInteger(n) && n >= 2 && n <= 9)) throw new TuneError('points: 2 to 9');
     if (seconds > 4) throw new TuneError('a sweep keys up to 4 seconds a point');
     freqs = sweepFreqs(lo, hi, n);
+  }
+  // US 60 m rules: the carrier must sit in the segment or a channel, in an allowed mode, under the power limit
+  const at = freqs ?? [(await watcher(log, id).touch()).freq ?? 0];
+  for (const f of at) {
+    if (!is60m(f)) continue;
+    const sp = spanOf(f, mode);
+    const why = sp ? check60(sp[0], sp[1], mode, watts) : `${mode} is not allowed on 60 m (${RULE_60}).`;
+    if (why) throw new TuneError(why);
   }
   if (BUSY.has(log)) throw new TuneError('a tune is already running');
   BUSY.add(log);

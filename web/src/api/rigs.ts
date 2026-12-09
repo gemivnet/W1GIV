@@ -20,6 +20,7 @@ export type LinkStatus = 'online' | 'offline' | 'unconfigured' | 'manual' | 'non
 export interface RigState {
   id: number; status: LinkStatus;
   /** Hz */ freq?: number; mode?: string; passband?: number;
+  /** Something the server did on its own with the last change (lowered power for the 60 m rules). */ notice?: string;
   /** dB relative to S9 */ strength?: number;
   /** set RF power: fraction 0..1, and watts when the rig's max power is known */ powerLevel?: number; power?: number;
   swr?: number; fwd?: number; alc?: number; ptt?: boolean; error?: string; at: string;

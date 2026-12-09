@@ -13,7 +13,8 @@ import { bandFromFreq } from '../qso.js';
 import { liveStation, newQsoProblems } from '../stations.js';
 import { positionOf } from './profiles.js';
 import { kickQrz } from '../qrzlog/sync.js';
-import { activeRigId, getRig, watcher } from './rigs/index.js';
+import { activeRigId, getRig, setRig, watcher } from './rigs/index.js';
+import { check60, is60m, where60 } from '../rules60.js';
 import { recordRx, recordTx } from './perf.js';
 import { entityOf, neededFor } from './spots.js';
 import { lookupCall } from './lookup.js';
@@ -246,6 +247,8 @@ export const swrLimits = (log: Log) => {
   const [w, s] = (log.getState('wsjtx.swr') ?? '2,3').split(',').map(Number);
   return { warn: w! >= 1.2 && w! <= 5 ? w! : 2, stop: s! >= 1.5 && s! <= 10 ? s! : 3 };
 };
+/** Width of each mode's signal above its Tx offset, in Hz (for the 60 m edges). */
+const SIGNAL_HZ: Record<string, number> = { FT8: 50, FT4: 90, WSPR: 6, JT65: 180, JT9: 16, Q65: 700, FST4: 100, MSK144: 2_400 };
 /** How long the one-call guard waits for a late decode before it stops TX (0 decides at once; tests). */
 export const guardTiming = { answerWaitMs: 150 };
 /** Length of one T/R period in ms: WSJT-X's own, else the mode's. */
@@ -380,7 +383,7 @@ export class Hub {
     inst.address = from.address; inst.port = from.port; inst.lastSeen = now;
     switch (m.type) {
       case 'heartbeat': inst.version = m.version; break;
-      case 'status': if (m.status.decoding || !inst.lastDecodeAt) inst.lastDecodeAt = Date.now(); this.watchStale(inst, m.status); this.watchTx(inst, m.status); this.watchTries(inst, m.status); this.watchSwr(inst, m.status); inst.status = m.status; break;
+      case 'status': if (m.status.decoding || !inst.lastDecodeAt) inst.lastDecodeAt = Date.now(); this.watch60(inst, m.status); this.watchStale(inst, m.status); this.watchTx(inst, m.status); this.watchTries(inst, m.status); this.watchSwr(inst, m.status); inst.status = m.status; break;
       case 'clear': inst.decodes = []; break;
       case 'close': this.instances.delete(m.id); break;
       case 'decode': {
@@ -479,6 +482,40 @@ export class Hub {
   }
 
   /**
+   * US 60 m rules (src/rules60.ts) for WSJT-X, which keys the radio on its own. On 60 m: a signal (dial + Tx offset,
+   * the mode's width) outside the segment or a channel turns Enable Tx off before it can key; a radio set over the
+   * limit while TX is enabled is turned down to it; and a transmission that starts against the rules anyway is
+   * halted at once. The SWR guard also halts on a forward reading well over the limit.
+   */
+  private last60 = 0;
+  private watch60(inst: Instance, next: WStatus): void {
+    if (!is60m(next.dialHz)) return;
+    const lo = next.dialHz + next.txDf, hi = lo + (SIGNAL_HZ[next.mode] ?? 200);
+    const rid = activeRigId(this.log);
+    const st = rid ? watcher(this.log, rid).state : null;
+    const watts = st && st.status === 'online' && st.power !== undefined && Date.now() - Date.parse(st.at) < 120_000 ? st.power : null;
+    const where = check60(lo, hi, 'PKTUSB', null);
+    const over = !where && watts !== null ? check60(lo, hi, 'PKTUSB', watts) : null;
+    const startedNow = next.transmitting && !inst.status?.transmitting;
+    if (startedNow && (where || over)) {
+      this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
+      inst.notice = { at: clock().toISOString(), text: `Transmit stopped: ${where ?? over}`, level: 'bad' };
+      return;
+    }
+    if (next.transmitting || !next.txEnabled || Date.now() - this.last60 < 20_000) return;
+    if (where) {
+      this.last60 = Date.now();
+      this.send(inst, encode.haltTx(inst.id, true)).catch(() => {});
+      inst.notice = { at: clock().toISOString(), text: `Enable Tx turned off: ${where} Move the Tx offset or the dial.`, level: 'bad' };
+    } else if (over && rid) {
+      this.last60 = Date.now();
+      const lim = where60(lo, hi)!.maxW;
+      setRig(this.log, rid, { power: lim }).catch(() => {});
+      inst.notice = { at: clock().toISOString(), text: `Power turned down to ${lim} W: the 60 m limit (9.15 W ERP).`, level: 'warn' };
+    }
+  }
+
+  /**
    * Every transmission becomes a row in perf_tx (start, end, band, power set, and the medians of the forward watts,
    * SWR and ALC the SWR guard reads once a second): the transmit side of the antenna comparisons.
    */
@@ -537,7 +574,17 @@ export class Hub {
       const st = await watcher(this.log, rid).touch().catch(() => null);
       if (!st || st.status !== 'online' || !st.ptt || !inst.status?.transmitting) return;
       meter.at = clock().toISOString();
-      if (st.fwd !== undefined) { meter.fwd = st.fwd; inst.txAcc?.fwd.push(st.fwd); }
+      if (st.fwd !== undefined) {
+        meter.fwd = st.fwd; inst.txAcc?.fwd.push(st.fwd);
+        const dial = inst.status?.dialHz ?? 0;
+        const lim = is60m(dial) ? where60(dial + (inst.status?.txDf ?? 0), dial + (inst.status?.txDf ?? 0) + 50)?.maxW : undefined;
+        if (lim !== undefined && st.fwd > lim * 1.5) {
+          clearInterval(inst.swrTimer); inst.swrTimer = undefined;
+          this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
+          inst.notice = { at: clock().toISOString(), text: `Transmit stopped: the radio reads ${st.fwd.toFixed(0)} W forward on 60 m, over the ${lim} W limit. Check the power setting.`, level: 'bad' };
+          return;
+        }
+      }
       if (st.alc !== undefined) { meter.alc = st.alc; inst.txAcc?.alc.push(st.alc); }
       if (st.swr === undefined) return;
       inst.txAcc?.swr.push(st.swr);

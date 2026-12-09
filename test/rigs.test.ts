@@ -529,3 +529,20 @@ test('set power: watts become the RFPOWER level, bounded by the rig max', async 
   assert.equal(f.seen.filter((c) => c.startsWith('+L ')).length, 1, 'only the good one reached the rig');
   watcher(log, r.id).stop(); watcher(log, nomax.id).stop();
 });
+
+test('60 m rules: power lowered before the dial moves into the segment; off-allocation, AM and too much power refused', async () => {
+  const log = freshLog();
+  const f = await fakeRigctld(); fakes.push(f);
+  const r = saveRig(log, { name: 'Example HF-100', control: 'rigctld', rigctld: `127.0.0.1:${f.port}`, maxPower: 100 });
+  // the radio is at 50 W on 20 m; FT8 on 60 m
+  const st = await setRig(log, r.id, { freq: 5_357_000, mode: 'PKTUSB' });
+  const cmds = f.seen.filter((c) => /^\+[LFM] /.test(c));
+  assert.deepEqual(cmds.slice(-3), ['+L RFPOWER 0.091', '+F 5357000', '+M PKTUSB 0'], 'power first, then the dial');
+  assert.match(st.notice!, /Power set to 9.1 W: the 60 m limit/);
+  await assert.rejects(setRig(log, r.id, { power: 15 }), /over the 60 m limit of 9.1 W/);
+  await assert.rejects(setRig(log, r.id, { freq: 5_287_200 }), /outside the 60 m allocation/);
+  await assert.rejects(setRig(log, r.id, { freq: 5_357_000, mode: 'AM' }), /AM is not allowed on 60 m/);
+  const ch = await setRig(log, r.id, { freq: 5_330_500, mode: 'USB', power: 80 }); // the 5332 channel, voice
+  assert.equal(ch.notice, undefined);
+  watcher(log, r.id).stop();
+});

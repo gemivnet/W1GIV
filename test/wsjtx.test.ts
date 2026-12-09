@@ -267,3 +267,20 @@ test('wsjtx: a 73 to a leftover DX call is stopped at once and its auto-log held
   at('16:15'); st({ transmitting: true, dxCall: 'XQ3SK', txMessage: `XQ3SK ${me} R-18` });
   assert.deepEqual(sent, []);
 });
+
+test('wsjtx 60 m: a Tx offset past the segment edge turns Enable Tx off; a transmission there is halted', () => {
+  const log = new Log(':memory:', stations); applySchemas(log);
+  const hub = new Hub(log, cfg);
+  const sent: [number, boolean][] = [];
+  (hub as unknown as { send: (i: unknown, b: Buffer) => Promise<void> }).send = async (_i, b) => { sent.push([b.readUInt32BE(8), b.at(-1) === 1]); };
+  const from = { address: '127.0.0.1', port: 50000 };
+  const st = (o: Partial<WStatus>) => hub.handle(encode.status('WSJT-X', { ...status, mode: 'FT8', dialHz: 5_357_000, txEnabled: true, ...o }), from);
+  st({ txDf: 1500 });
+  assert.deepEqual(sent.filter(([x]) => x !== T.Replay), [], 'FT8 at 5358.5 kHz: fine');
+  st({ txDf: 9_480 });
+  assert.deepEqual(sent.filter(([x]) => x !== T.Replay), [[T.HaltTx, true]], 'top edge at 5366.5 kHz: Enable Tx off');
+  assert.match(hub.json().instances[0]!.notice!.text, /outside the 60 m allocation/);
+  sent.length = 0;
+  st({ txDf: 9_480, transmitting: true });
+  assert.deepEqual(sent, [[T.HaltTx, false]], 'and halted at once if it keys anyway');
+});

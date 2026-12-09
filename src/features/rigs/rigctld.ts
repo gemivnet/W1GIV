@@ -152,6 +152,8 @@ export interface RigState {
   passband?: number;
   /** dB relative to S9 (hamlib STRENGTH): -54 = S0, 0 = S9, +20 = S9+20. */
   strength?: number;
+  /** Something the server did on its own with the last change (e.g. lowered power for the 60 m rules). */
+  notice?: string;
   /** RF power setting as a fraction 0..1, and in watts when the rig's max power is known. */
   powerLevel?: number;
   power?: number;

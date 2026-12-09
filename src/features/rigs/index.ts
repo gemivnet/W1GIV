@@ -25,6 +25,7 @@
 //   GET    /api/rigs/sweeps?antenna=         NanoVNA sweeps; POST /api/rigs/antennas/:id/sweeps (.s1p body, ?name=)
 //   GET    /api/rigs/sweeps/:id.s1p, DELETE /api/rigs/sweeps/:id
 //   GET    /api/rigs/abtests, POST, DELETE /api/rigs/abtests/:id, GET /api/rigs/abtests/:id/result (wspr.live)
+import { check60, is60m, RULE_60, spanOf, where60 } from '../../rules60.js';
 import type { Feature, Route, Ctx } from '../types.js';
 import { Reply } from '../types.js';
 import type { Log } from '../../db.js';
@@ -856,12 +857,30 @@ export async function setRig(log: Log, id: number, b: Record<string, unknown>): 
   if (!(Number.isInteger(pb) && pb >= 0 && pb <= PASSBAND_MAX)) throw new Bad(`passband must be 0 to ${PASSBAND_MAX} Hz (0 = the rig's default)`);
   checkBusy(log, id);
   const w = watcher(log, id);
+  // US 60 m rules (src/rules60.ts): refuse a frequency, mode or power the rules do not allow, and when tuning into
+  // 60 m above its power limit, lower the power first, so the radio is never there set too high.
+  let notice: string | undefined;
+  const now = await w.touch();
+  const f = freq ?? now.freq, m = mode ?? now.mode;
+  if (f !== undefined && m !== undefined && is60m(f)) {
+    const sp = spanOf(f, m);
+    const why = sp ? check60(sp[0], sp[1], m, null) : `${m} is not allowed on 60 m (${RULE_60}).`;
+    if (why) throw new Bad(why);
+    const lim = where60(sp![0], sp![1])!.maxW;
+    const asked = b.power === undefined ? null : num(b.power);
+    if (asked !== null && asked > lim + 0.05) throw new Bad(`${asked} W is over the 60 m limit of ${lim} W from the radio here (${RULE_60}).`);
+    if (asked === null && (now.power === undefined || now.power > lim + 0.05) && t.maxPower) {
+      level = Math.floor((lim / t.maxPower) * 1000) / 1000;
+      notice = `Power set to ${lim} W: the 60 m limit here.`;
+    }
+  }
   const c = await w.link();
+  if (level !== undefined) await c.command(`L RFPOWER ${level.toFixed(3)}`);
   if (freq !== undefined) await c.command(`F ${freq}`);
   if (mode !== undefined) await c.command(`M ${mode} ${pb}`);
-  if (level !== undefined) await c.command(`L RFPOWER ${level.toFixed(3)}`);
   await w.poll();
-  return w.touch();
+  const out = await w.touch();
+  return notice ? { ...out, notice } : out;
 }
 
 const morseBusy = new WeakMap<Log, Set<number>>();

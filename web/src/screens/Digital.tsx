@@ -81,7 +81,7 @@ const canAnswer = (d: WDecode) => !!d.call && (d.cq || d.toMe);
  * next period). Nothing here needs a click in WSJT-X.
  */
 /** Mode and band, in the page header: the two things changed most. */
-function ModeBand({ inst, rig, act }: { inst: WInstance; rig: ReturnType<typeof useRigState>; act: (p: Promise<void>, ok: string) => Promise<void> }) {
+function ModeBand({ inst, rig, act }: { inst: WInstance; rig: ReturnType<typeof useRigState>; act: (p: Promise<void>, ok: string | (() => string)) => Promise<void> }) {
   const st = inst.status;
   const mode = st?.mode && WSJTX_MODES.includes(st.mode) ? st.mode : (st?.mode ?? 'FT8');
   // Hold the picked band until WSJT-X reports the new dial (it polls the rig about once a second)
@@ -94,7 +94,8 @@ function ModeBand({ inst, rig, act }: { inst: WInstance; rig: ReturnType<typeof 
     const hz = (DIAL[mode] ?? DIAL.FT8!)[b];
     if (!hz) return;
     setWant({ band: b, at: Date.now() });
-    void act(rigsApi.set('active', { freq: hz, mode: 'PKTUSB' }).then(() => undefined, (e: Error) => { setWant(null); throw e; }), `Radio tuned to ${dial(hz)} (${b} ${mode}).`);
+    let extra = '';
+    void act(rigsApi.set('active', { freq: hz, mode: 'PKTUSB' }).then((st) => { extra = st.notice ? ` ${st.notice}` : ''; }, (e: Error) => { setWant(null); throw e; }), () => `Radio tuned to ${dial(hz)} (${b} ${mode}).${extra}`);
   };
   return (
     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -112,7 +113,7 @@ function ModeBand({ inst, rig, act }: { inst: WInstance; rig: ReturnType<typeof 
 
 function Controls({ inst, rig, watts, setWatts, act }: {
   inst: WInstance; rig: ReturnType<typeof useRigState>; watts: string; setWatts: (v: string) => void;
-  act: (p: Promise<void>, ok: string) => Promise<void>;
+  act: (p: Promise<void>, ok: string | (() => string)) => Promise<void>;
 }) {
   const st = inst.status;
   const rigOk = rig?.status === 'online';
@@ -171,7 +172,7 @@ export default function Digital() {
   useEffect(() => { if (data?.awards) setAwards(data.awards); }, [data]);
   const inst: WInstance | undefined = data?.instances.find((i) => i.id === pick) ?? data?.instances[0];
   const st = inst?.status ?? null;
-  const act = (p: Promise<void>, ok: string) => p.then(() => setNote(ok), (e: Error & { status?: number }) => setNote(
+  const act = (p: Promise<void>, ok: string | (() => string)) => p.then(() => setNote(typeof ok === 'function' ? ok() : ok), (e: Error & { status?: number }) => setNote(
     e.status === 403 || /\b403\b|forbidden/i.test(e.message)
       ? 'Refused (403): the server takes changes only from the home network, and this browser is coming in through Tailscale (the Pi), so nothing was sent.'
       : e.message));
