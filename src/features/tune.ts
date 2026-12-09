@@ -10,7 +10,7 @@ import type { Feature } from './types.js';
 import { Reply } from './types.js';
 import { check60, is60m, RULE_60, spanOf } from '../rules60.js';
 import { acquireRig, activeRigId, getRig, jobLink, watcher, readPtt, restoreVfo, snapshotVfo, type CommandLink } from './rigs/index.js';
-import { bandFromFreq } from '../qso.js';
+import { bandEdges, bandFromFreq } from '../qso.js';
 import { encode, hubFor } from './wsjtx.js';
 
 export const TUNE_MODES = ['RTTY', 'FM', 'AM'] as const;
@@ -26,42 +26,64 @@ const num = async (c: CommandLink, cmd: string): Promise<number | null> => {
  * Key at each frequency for `seconds` (the first 0.8 s is skipped while the power settles), reading the meters every
  * 300 ms; each point keeps its median SWR and forward power. `link` and `onWait` are for tests.
  */
-export async function runTune(c: CommandLink, o: { freqs: number[] | null; mode: string; level: number; seconds: number }, onWait: (ms: number) => Promise<void> = sleep): Promise<{ points: TunePoint[]; warnings: string[] }> {
+export async function runTune(c: CommandLink, o: { freqs: number[] | null; mode: string; level: number; seconds: number; watts?: number }, onWait: (ms: number) => Promise<void> = sleep): Promise<{ points: TunePoint[]; warnings: string[] }> {
   const warnings: string[] = [];
   const ptt = await readPtt(c);
   if (ptt !== null && ptt !== '0') throw new TuneError('the radio is transmitting now; stop it first');
   const snap = await snapshotVfo(c);
   const lvl = await num(c, 'l RFPOWER');
   const points: TunePoint[] = [];
-  let keyed = false;
-  const unkey = async () => { if (keyed) { keyed = false; await c.command('T 0').catch(() => warnings.push('could not unkey: check the radio')); } };
-  const dog = setTimeout(() => void unkey(), (o.freqs?.length ?? 1) * (o.seconds + 3) * 1000 + 5000);
+  // `keyed` is set BEFORE the key command: a timed-out reply may still have keyed the radio
+  let keyed = false, stopped = false;
+  const unkey = async (force = false) => {
+    if (!keyed && !force) return;
+    keyed = false;
+    for (let i = 0; i < 3; i++) { try { await c.command('T 0'); return; } catch { /* retry */ } }
+    warnings.push('could not unkey: check the radio');
+  };
+  const dog = setTimeout(() => { stopped = true; void unkey(true); }, (o.freqs?.length ?? 1) * (o.seconds + 3) * 1000 + 5000);
+  const targets = o.freqs ?? [snap.a.freq];
+  // US 60 m: judged on the frequency the radio is really on (a single-point tune keys where it is)
+  for (const f of targets) {
+    if (!bandFromFreq(String(f / 1e6))) throw new TuneError(`${(f / 1e6).toFixed(4)} MHz is outside the amateur bands`);
+    if (!is60m(f)) continue;
+    const sp = spanOf(f, o.mode);
+    const why = sp ? check60(sp[0], sp[1], o.mode, o.watts ?? Infinity) : `${o.mode} is not allowed on 60 m (${RULE_60}).`;
+    if (why) throw new TuneError(why);
+  }
   try {
     await c.command(`M ${o.mode} 0`);
     await c.command(`L RFPOWER ${o.level.toFixed(3)}`);
-    for (const f of o.freqs ?? [snap.a.freq]) {
+    for (const f of targets) {
+      if (stopped) break;
       await c.command(`F ${f}`);
-      await c.command('T 1'); keyed = true;
+      keyed = true; await c.command('T 1');
       await onWait(800);
       const swrs: number[] = [], fwds: number[] = [], alcs: number[] = [];
       const end = Date.now() + Math.max(400, o.seconds * 1000 - 800);
       do {
         const s = await num(c, 'l SWR'), w = await num(c, 'l RFPOWER_METER_WATTS'), a = await num(c, 'l ALC');
-        if (s !== null && s >= 1) swrs.push(s);
+        // SWR means nothing without RF going out: only readings with at least 1 W forward count
+        if (s !== null && s >= 1 && (w === null || w >= 1)) swrs.push(s);
         if (w !== null) fwds.push(w);
         if (a !== null) alcs.push(a);
+        // a bad match: unkey now rather than hold the carrier into it
+        if (s !== null && s >= 3 && w !== null && w >= 1) break;
         await onWait(300);
-      } while (Date.now() < end);
+      } while (Date.now() < end && !stopped);
       await unkey();
       const med = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[xs.length >> 1]! : null);
       const fwd = med(fwds);
-      points.push({ freq: f, swr: med(swrs) !== null ? Math.round(med(swrs)! * 100) / 100 : null, fwd: fwd !== null ? Math.round(fwd * 10) / 10 : null, alc: med(alcs) });
-      if (fwd !== null && fwd < 0.5 && !warnings.some((w) => w.startsWith('No RF'))) warnings.push(`No RF out in ${o.mode}: try another tune mode.`);
+      const noRf = fwd !== null && fwd < 1;
+      const swr = noRf ? null : med(swrs);
+      points.push({ freq: f, swr: swr !== null ? Math.round(swr * 100) / 100 : null, fwd: fwd !== null ? Math.round(fwd * 10) / 10 : null, alc: med(alcs) });
+      if (noRf && !warnings.some((w) => w.startsWith('No RF'))) warnings.push(`No RF out in ${o.mode}: no SWR reading. Try another tune mode.`);
+      if (swr !== null && swr >= 3) { warnings.push(`SWR ${swr.toFixed(1)} at ${(f / 1e6).toFixed(3)} MHz: stopped the tune there.`); break; }
       if ((o.freqs?.length ?? 1) > 1) await onWait(400);
     }
   } finally {
     clearTimeout(dog);
-    await unkey();
+    await unkey(true); // always, whatever the flag says
     const back = await restoreVfo(c, snap).catch((e: Error) => ({ ok: false, warnings: [`frequency and mode could not be put back: ${e.message}`] }));
     warnings.push(...back.warnings);
     if (lvl !== null) await c.command(`L RFPOWER ${lvl.toFixed(3)}`).catch(() => warnings.push('power could not be put back'));
@@ -93,19 +115,15 @@ async function tune(cfg: Config, log: Log, b: Record<string, unknown>): Promise<
   let freqs: number[] | null = null;
   if (b.lo !== undefined || b.hi !== undefined) {
     const lo = Number(b.lo), hi = Number(b.hi), n = Number(b.points ?? 5);
-    if (!(lo > 100_000 && hi > lo && hi - lo <= 2_000_000 && bandFromFreq(String(lo / 1e6)) === bandFromFreq(String(hi / 1e6)))) throw new TuneError('lo and hi: two frequencies in one band');
+    const bl = bandFromFreq(String(lo / 1e6));
+    if (!(lo > 100_000 && hi > lo && hi - lo <= 2_000_000 && bl && bl === bandFromFreq(String(hi / 1e6)))) throw new TuneError('lo and hi: two frequencies in one band');
     if (!(Number.isInteger(n) && n >= 2 && n <= 9)) throw new TuneError('points: 2 to 9');
     if (seconds > 4) throw new TuneError('a sweep keys up to 4 seconds a point');
-    freqs = sweepFreqs(lo, hi, n);
+    // keep the carrier (and its sidebands) off the band edges
+    const e = bandEdges(bl);
+    freqs = sweepFreqs(Math.max(lo, e ? e[0] * 1e6 + 3000 : lo), Math.min(hi, e ? e[1] * 1e6 - 3000 : hi), n);
   }
-  // US 60 m rules: the carrier must sit in the segment or a channel, in an allowed mode, under the power limit
-  const at = freqs ?? [(await watcher(log, id).touch()).freq ?? 0];
-  for (const f of at) {
-    if (!is60m(f)) continue;
-    const sp = spanOf(f, mode);
-    const why = sp ? check60(sp[0], sp[1], mode, watts) : `${mode} is not allowed on 60 m (${RULE_60}).`;
-    if (why) throw new TuneError(why);
-  }
+  // US 60 m rules and band edges are checked inside runTune, against the frequency the radio is really on
   if (BUSY.has(log)) throw new TuneError('a tune is already running');
   BUSY.add(log);
   const release = acquireRig(log, id, 'the tune carrier');
@@ -115,7 +133,7 @@ async function tune(cfg: Config, log: Log, b: Record<string, unknown>): Promise<
   const j = jobLink(log, id);
   try {
     const c = await j.link();
-    const r = await runTune(c, { freqs, mode, level: Math.round((watts / max) * 1000) / 1000, seconds });
+    const r = await runTune(c, { freqs, mode, level: Math.round((watts / max) * 1000) / 1000, seconds, watts });
     const f0 = r.points[0]?.freq ?? 0;
     const out: TuneResult = { at: new Date().toISOString(), band: bandFromFreq(String(f0 / 1e6)) ?? '', mode, watts, ...r };
     if (out.band) { log.setState(`tune.${out.band}`, JSON.stringify(out)); recordTune(log, out); }
