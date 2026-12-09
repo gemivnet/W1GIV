@@ -60,12 +60,13 @@ test('awards: each award counts the profiles its rules allow; no station means t
   log.addQso(q({ CALL: 'G3AAA', DXCC: '223', STATE: '', QSO_DATE: '20200101', MY_GRIDSQUARE: 'FN42aa' }), 't');
   log.addQso(q({ CALL: 'K3AAA', DXCC: '291', STATE: 'PA', QSO_DATE: '20200101', MY_GRIDSQUARE: 'FN42aa' }), 't');
   const s = awardScope(stations, 'home').scope;
-  assert.deepEqual(s.dxcc.stations.sort(), ['home', 'oldqth', 'park']);
+  assert.deepEqual(s.dxcc.stations.sort(), ['home', 'park'], 'an archived profile no longer counts toward another station');
   assert.deepEqual(s.was.stations.sort(), ['home', 'park'], 'WAS: within 50 miles only');
   assert.deepEqual(s.vucc.stations.sort(), ['home', 'park']);
   const a = awards(log, 'home');
   assert.equal(a.station, 'home');
-  assert.deepEqual(a.dxcc.entities.map((e) => e.dxcc).sort(), ['223', '291'], 'DXCC: the old QTH is the same entity');
+  assert.deepEqual(a.dxcc.entities.map((e) => e.dxcc).sort(), ['291'], 'DXCC: the archived old QTH (G3AAA) is left out');
+  assert.deepEqual(awards(log, 'oldqth').dxcc.entities.map((e) => e.dxcc).sort(), ['223', '291'], 'picked itself, the old QTH still counts its own');
   assert.deepEqual(a.was.states.map((x) => x.state), ['CT', 'NY'], 'the old QTH is 1,000 km away: not for WAS');
   assert.equal(a.totals.qsos, 1, "totals are the station's own contacts");
   assert.equal(awards(log).station, 'home', 'the live station by default');

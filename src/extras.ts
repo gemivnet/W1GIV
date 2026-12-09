@@ -70,13 +70,16 @@ export function awardScope(stations: Station[], station?: string): { home: strin
     const s = { stations: only, rule: station ? 'This station only' : 'Every contact' };
     return { home: station ?? null, scope: { dxcc: s, was: s, waz: s, vucc: s } };
   }
-  const entity = stations.filter((s) => s.id === home.id || s.dxcc === home.dxcc).map((s) => s.id);
-  const near = (r: number) => stations.filter((s) => s.id === home.id || km(home, s) <= r).map((s) => s.id);
+  // An archived profile is a station the owner has left (2026-12-09: "I don't want to count CT stuff"): it counts for
+  // itself when picked, never toward another station's awards
+  const pool = stations.filter((s) => s.id === home.id || !s.archive);
+  const entity = pool.filter((s) => s.id === home.id || s.dxcc === home.dxcc).map((s) => s.id);
+  const near = (r: number) => pool.filter((s) => s.id === home.id || km(home, s) <= r).map((s) => s.id);
   return {
     home: home.id,
     scope: {
-      dxcc: { stations: entity, rule: 'Every profile in the same DXCC entity' },
-      waz: { stations: entity, rule: 'Every profile in the same DXCC entity' },
+      dxcc: { stations: entity, rule: 'Every profile in the same DXCC entity, archived ones left out' },
+      waz: { stations: entity, rule: 'Every profile in the same DXCC entity, archived ones left out' },
       was: { stations: near(WAS_RADIUS_KM), rule: 'Profiles within 50 miles of this station' },
       vucc: { stations: near(VUCC_RADIUS_KM), rule: 'Profiles within 200 km of this station' },
     },
