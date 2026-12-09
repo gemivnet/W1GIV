@@ -252,7 +252,7 @@ export class Log {
       if (!sources.includes(source)) sources.push(source);
       const status = opts.lotwStatus === 'in_lotw' ? 'in_lotw' : existing.lotw_status;
       // Defaults only fill what no source said, so they shrink as sources fill in fields.
-      const defaults = keepStamped(existing.defaults, defaultsFor(merged, this.station(existing.station)), merged);
+      const defaults = keepStamped(existing.defaults, defaultsFor(merged, this.station(existing.station), this.db), merged);
       this.db
         .prepare('UPDATE qsos SET fields = ?, defaults = ?, lotw_status = ?, freq = COALESCE(freq, ?), sources = ?, updated_at = ? WHERE id = ?')
         .run(JSON.stringify(sortKeys(merged)), JSON.stringify(defaults), status, rec.FREQ ?? null, sources.join(','), now, existing.id);
@@ -266,7 +266,7 @@ export class Log {
            defaults, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(stationId, c.call, c.band, c.mode, c.submode, c.modeGroup, c.ts, rec.FREQ ?? null, source, source,
-        statusFor(opts.lotwStatus ?? 'new', st), JSON.stringify(sortKeys(rec)), JSON.stringify(defaultsFor(rec, st)), now, now);
+        statusFor(opts.lotwStatus ?? 'new', st), JSON.stringify(sortKeys(rec)), JSON.stringify(defaultsFor(rec, st, this.db)), now, now);
     this.qrzRefresh([Number(r.lastInsertRowid)]);
     return { id: Number(r.lastInsertRowid), created: true, station: stationId };
   }
@@ -421,7 +421,7 @@ export class Log {
         }
         // the rig and antenna stamped when the QSO was logged stay: a later profile change is not history
         const defaults = sent && station === r.station ? r.defaults
-          : JSON.stringify(station === r.station ? keepStamped(r.defaults, defaultsFor(rec, st), rec) : defaultsFor(rec, st));
+          : JSON.stringify(station === r.station ? keepStamped(r.defaults, defaultsFor(rec, st, this.db), rec) : defaultsFor(rec, st, this.db));
         if (station === r.station && status === r.lotw_status && defaults === r.defaults) continue;
         this.db.prepare('UPDATE qsos SET station = ?, lotw_status = ?, defaults = ?, updated_at = ? WHERE id = ?')
           .run(station, status, defaults, new Date().toISOString(), r.id);
@@ -630,10 +630,31 @@ function statusFor(wanted: LotwStatus, st: Station | undefined): LotwStatus {
   return st && st.upload && !st.archive ? 'new' : 'not_for_upload';
 }
 
-function defaultsFor(rec: AdifRecord, st: Station | undefined): AdifRecord {
+function defaultsFor(rec: AdifRecord, st: Station | undefined, db?: DatabaseSync): AdifRecord {
   const out: AdifRecord = {};
   if (st) for (const [k, v] of Object.entries(stationDefaults(st))) if (!rec[k]) out[k] = v;
+  if (out.MY_ANTENNA && db) {
+    const a = antennaForBand(db, out.MY_ANTENNA, rec.BAND ?? '');
+    if (a === null) delete out.MY_ANTENNA; else out.MY_ANTENNA = a;
+  }
   return out;
+}
+
+/**
+ * The antenna a QSO on `band` was made on: the station's own when it covers the band (or its bands are unknown),
+ * else the one antenna in the inventory that is up and covers it (a 2 m vertical beside an HF wire), else null:
+ * better no antenna than the wrong one.
+ */
+export function antennaForBand(db: DatabaseSync, station: string, band: string): string | null {
+  if (!band) return station;
+  let rows: { name: string; bands: string; status: string }[];
+  try { rows = db.prepare('SELECT name, bands, status FROM rigs_antennas ORDER BY sort, id').all() as typeof rows; } catch { return station; }
+  const bands = (r: { bands: string }) => { try { return (JSON.parse(r.bands) as string[]).map((b) => b.toUpperCase()); } catch { return []; } };
+  const b = band.toUpperCase();
+  const own = rows.find((r) => r.name === station);
+  if (!own || !bands(own).length || bands(own).includes(b)) return station;
+  const other = rows.filter((r) => r.status === 'up' && bands(r).includes(b));
+  return other.length === 1 ? other[0]!.name : null;
 }
 
 /** Mode as two loggers may write it: USB, LSB and SSB are one. */
