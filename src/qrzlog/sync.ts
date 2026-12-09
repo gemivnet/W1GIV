@@ -121,7 +121,7 @@ async function qrzSyncLocked(cfg: Config, log: Log, opts: RunOpts): Promise<QrzR
       run.left = (log.db.prepare("SELECT COUNT(*) n FROM qsos WHERE station = ? AND qrz_status = 'new'").get(st.id) as { n: number }).n;
       if (run.errors) log.event('qrz', false, `QRZ ${st.id}: ${run.errors} QSOs refused before the book stopped`);
     }
-    const summary = `${st.id}: ${run.uploaded} uploaded, ${run.duplicates} already in QRZ, ${run.errors} refused, ${run.left} left; ${run.confirmed} new confirmations, ${run.unmatched} QRZ records not in the log${run.error ? `; stopped: ${run.error}` : ''}`;
+    const summary = `${st.id}: ${run.uploaded} uploaded, ${run.duplicates} already in QRZ, ${run.errors} refused, ${run.left} left${run.deleted ? `, ${run.deleted} deleted` : ''}; ${run.confirmed} new confirmations, ${run.unmatched} QRZ records not in the log${run.error ? `; stopped: ${run.error}` : ''}`;
     log.event('qrz', run.ok && run.errors === 0, `QRZ ${summary}`, run);
     log.setState(`qrz.${st.id}.last`, JSON.stringify({ at: now().toISOString(), ...run }));
     out.push(run);
@@ -195,6 +195,7 @@ function bookCall(log: Log, st: Station): string | undefined {
 /** Take QSOs that left this station (deleted, or moved to another book) off its QRZ book. */
 async function deleteGone(log: Log, st: Station, key: string, run: BookRun, opts: RunOpts): Promise<void> {
   const gone = log.db.prepare('SELECT id, logid FROM qrz_deletes WHERE station = ? ORDER BY id').all(st.id) as { id: number; logid: string }[];
+  const refused = new Map<string, number>();
   for (const g of gone) {
     const r = await qrzPost(key, { ACTION: 'DELETE', LOGIDS: g.logid }, opts.fetchImpl);
     if (isAuth(r)) throw new Error(`QRZ refused the API key for ${st.id}`);
@@ -202,9 +203,14 @@ async function deleteGone(log: Log, st: Station, key: string, run: BookRun, opts
     if (r.result === 'OK' || /not found|no such|invalid logid/i.test(r.reason ?? '')) {
       log.db.prepare('DELETE FROM qrz_deletes WHERE id = ?').run(g.id);
       run.deleted = (run.deleted ?? 0) + 1;
+    } else {
+      const why = redact(r.reason ?? `QRZ answered ${r.result || 'nothing'}`, key).slice(0, 200);
+      refused.set(why, (refused.get(why) ?? 0) + 1);
     }
     await sleep(opts.delayMs ?? 300);
   }
+  // kept for the next run, and said: a record QRZ will not delete stays on the book until someone looks
+  if (refused.size) log.event('qrz', false, `QRZ ${st.id}: ${[...refused.values()].reduce((a, b) => a + b, 0)} deletes refused, tried again next run`, { reasons: Object.fromEntries(refused) });
 }
 
 /** QRZ's QSL date (YYYYMMDD) as YYYY-MM-DD; today when it gives none. */
@@ -283,6 +289,8 @@ export function qrzStatus(cfg: Config, log: Log, running = false) {
         station: s.id, name: s.name, callsign: s.callsign, archive: s.archive,
         linked: !!keys[s.id], keyHint: keys[s.id] ? keyHint(keys[s.id]!) : null,
         counts: { total: sum?.total ?? 0, new: sum?.new ?? 0, uploaded: sum?.uploaded ?? 0, confirmed: sum?.confirmed ?? 0, error: sum?.error ?? 0, skip: sum?.skip ?? 0 },
+        /** QRZ records still to delete (a QSO deleted, moved or busted); a book that is no longer linked never sends them. */
+        pendingDeletes: (log.db.prepare('SELECT COUNT(*) n FROM qrz_deletes WHERE station = ?').get(s.id) as { n: number }).n,
         book: parse<BookInfo>(`qrz.${s.id}.book`),
         since: log.getState(`qrz.${s.id}.since`) ?? null,
         lastRun: last,

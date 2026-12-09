@@ -31,13 +31,25 @@ export interface Status {
   certificates: CertInfo[] | { error: string };
   watermarks: { qsos: string | null; qsls: string | null };
   lastSync: { started: string; finished: string; ok: boolean; error?: string } | null;
+  /** The last LoTW upload, and the retry the server set after a network failure. */
+  lastUpload?: { at: string; ok: boolean; summary: string } | null;
+  retry?: { at: string; attempt: number } | null;
   events: LogEvent[];
 }
+export interface AwardScope { stations: string[]; rule: string }
 export interface Awards {
   station: string | null;
-  dxcc: { worked: number; confirmed: number; byBand: Record<string, { worked: number; confirmed: number }>; entities: { dxcc: string; country: string; confirmed: boolean; bands: string[] }[] };
-  was: { worked: number; confirmed: number; states: { state: string; confirmed: boolean }[]; combos?: Record<string, { state: string; confirmed: boolean }[]> };
+  /** Which profiles each award counts from (DXCC and WAZ: the whole entity; WAS: 50 miles; VUCC: 200 km). */
+  scope?: { dxcc: AwardScope; was: AwardScope; waz: AwardScope; vucc: AwardScope };
+  dxcc: { worked: number; confirmed: number; byBand: Record<string, { worked: number; confirmed: number }>; entities: { dxcc: string; country: string; confirmed: boolean; bands: string[]; fromCall?: boolean }[] };
+  was: { worked: number; confirmed: number; states: { state: string; confirmed: boolean; derived?: boolean }[]; combos?: Record<string, { state: string; confirmed: boolean }[]> };
   totals: { qsos: number; confirmed: number; bands: number; modes: number };
+  busted?: number;
+}
+/** What the QSO page may change (PUT /api/qsos/:id). */
+export interface QsoEdit {
+  call?: string; band?: string; mode?: string; submode?: string; freq?: string; time?: string;
+  rstSent?: string; rstRcvd?: string; grid?: string; name?: string; qth?: string; comment?: string; notes?: string;
 }
 export interface Contest { title: string; link: string; when: string; start?: string; end?: string; /** hundreds to thousands of entrants */ major: boolean }
 
@@ -84,10 +96,29 @@ export const api = {
   contests: () => call<Contest[]>('/api/contests').then((r) => r.data),
   logQso: (rec: Record<string, string>) =>
     call<{ added: number; merged: number; skipped: number }>('/api/qsos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rec) }).then((r) => r.data),
-  importAdif: (text: string) =>
-    call<{ added: number; merged: number; skipped: number; records: number }>('/api/qsos', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: text }).then((r) => r.data),
+  /** An ADIF file as bytes (lengths are byte counts), history included: POST /api/import. */
+  importAdif: async (file: File) =>
+    call<{ added: number; merged: number; skipped: number; records: number }>(`/api/import?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: await file.arrayBuffer() }).then((r) => r.data),
+  /** An unsent QSO changes in place; a sent one whose call, band, mode or time changes comes back as a new id (the old one busted). */
+  editQso: (id: number, e: QsoEdit) =>
+    call<{ id: number; busted?: number; qso: Qso }>(`/api/qsos/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(e) }).then((r) => r.data),
+  deleteQso: (id: number) => call<{ deleted: boolean; busted: boolean }>(`/api/qsos/${id}`, { method: 'DELETE' }).then((r) => r.data),
+  /** ADIF download URL for these filters (or ids). */
+  adifUrl: (params: Record<string, string | number | boolean | undefined>) => {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '' && k !== 'limit' && k !== 'offset') q.set(k, String(v));
+    return `/api/qsos.adi${q.size ? `?${q}` : ''}`;
+  },
+  heldCount: () => netFetch('/api/wsjtx/pending').then((r) => (r.ok ? r.json() : { pending: [] })).then((j: { pending?: unknown[] }) => j.pending?.length ?? 0, () => 0),
   sync: (upload: boolean) => call<{ ok: boolean }>(`/api/sync?upload=${upload}`, { method: 'POST' }).then((r) => r.data),
 };
+
+/** ARRL DXCC endorsements: every 50 to 250, every 25 to 300, then every 5. */
+export function nextEndorsement(confirmed: number): number {
+  if (confirmed < 250) return Math.floor(confirmed / 50) * 50 + 50;
+  if (confirmed < 300) return Math.floor(confirmed / 25) * 25 + 25;
+  return Math.floor(confirmed / 5) * 5 + 5;
+}
 
 /** Load once (and again when deps change); `reload` refetches. */
 export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {

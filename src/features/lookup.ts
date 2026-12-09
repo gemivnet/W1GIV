@@ -536,7 +536,9 @@ export const lookup: Feature = {
       let call: string;
       try { call = decodeURIComponent(params.call!).toUpperCase().trim(); } catch { return new Reply(400, { error: 'bad callsign' }); }
       if (!/^[A-Z0-9/]{3,20}$/.test(call) || !/\d/.test(call)) return new Reply(400, { error: 'bad callsign' });
-      return lookupCall(log, call, { refresh: url.searchParams.get('refresh') === '1' });
+      // the providers' own records stay in the cache: the page gets the merged fields only
+      const { raw: _raw, ...out } = (await lookupCall(log, call, { refresh: url.searchParams.get('refresh') === '1' })) as LookupResult & { raw?: unknown };
+      return out;
     },
   }],
 };

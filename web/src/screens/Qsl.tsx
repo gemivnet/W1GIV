@@ -177,6 +177,7 @@ function Paper() {
   const chosen = sel.size ? [...sel] : list.map((c) => c.id);
   async function mailed() {
     if (!chosen.length) return;
+    if (!confirm(`Mark ${chosen.length} card${chosen.length === 1 ? '' : 's'} as mailed today, with the default postage?`)) return;
     const r = await qslApi.markSent(chosen);
     setMsg(`${r.sent} card${r.sent === 1 ? '' : 's'} marked mailed${r.postageCents ? `, ${dollars(r.postageCents)} postage` : ''}.`);
     setSel(new Set()); reload();
@@ -192,7 +193,7 @@ function Paper() {
         {tab === 'send' && list.length > 0 && <>
           <a className="btn" href={qslApi.labelsUrl(chosen, 'qso')} target="_blank" rel="noreferrer">Print QSO labels</a>
           <a className="btn" href={qslApi.labelsUrl(chosen.filter((id) => list.find((c) => c.id === id)?.route !== 'bureau'), 'address')} target="_blank" rel="noreferrer">Print address labels</a>
-          <button className="btn bp" type="button" onClick={() => void mailed()}>{sel.size ? `Mark ${sel.size} mailed` : 'Mark all mailed'}</button>
+          <button className="btn" type="button" onClick={() => void mailed()}>{sel.size ? `Mark ${sel.size} mailed` : 'Mark all mailed'}</button>
         </>}
         <button className="btn" type="button" onClick={() => setSetup(!setup)} aria-expanded={setup}>Postage and return address</button>
       </div>
@@ -232,7 +233,7 @@ function Paper() {
                 <tbody>
                   {sug.data.slice(0, 12).map((x) => (
                     <tr key={x.qsoId}>
-                      <td style={{ whiteSpace: narrow ? 'normal' : undefined }}>{title(x.entity ?? '')}</td>
+                      <td style={{ whiteSpace: narrow ? 'normal' : undefined }}>{title(x.entity ?? '')}{(x as { fromCall?: boolean }).fromCall && <span className="chip" style={{ marginLeft: 6 }} title="No QSO with this entity carries a DXCC field: it comes from the callsign prefix. Check the QSO before you send a card.">From the call</span>}</td>
                       <td><CallLink call={x.call} style={{ color: 'var(--ink)' }} /></td>
                       <td style={{ color: 'var(--ink2)' }}><Link to={`/qso/${x.qsoId}`} style={{ color: 'inherit', textDecoration: 'none' }}>{narrow ? `${band(x.band)} ${x.mode}` : `${date(x.ts)} · ${band(x.band)} ${x.mode}`}</Link></td>
                       {!narrow && <td className="m">{x.qsos}</td>}
@@ -242,7 +243,11 @@ function Paper() {
                         {x.via && narrow && x.advice.paper !== false && <span className="m" style={{ fontSize: 11, color: 'var(--ink2)' }}>via {x.via}</span>}
                         <Alternatives a={x.advice} />
                       </div></td>
-                      <td><button className="btn" type="button" style={{ height: 26, fontSize: 12, padding: narrow ? '0 8px' : undefined }} onClick={() => void qslApi.queue({ qsoId: x.qsoId, reason: x.reason, route: x.route, via: x.via }).then(reload)}>{narrow ? 'Queue' : 'Queue a card'}</button></td>
+                      <td><button className="btn" type="button" style={{ height: 26, fontSize: 12, padding: narrow ? '0 8px' : undefined }} onClick={() => {
+                        const why = [x.advice.paper === false ? `${x.call} says on QRZ that they do not return paper cards.` : '', (x as { fromCall?: boolean }).fromCall ? 'The entity comes from the callsign only.' : ''].filter(Boolean).join(' ');
+                        if (why && !confirm(`${why} Queue a card anyway?`)) return;
+                        void qslApi.queue({ qsoId: x.qsoId, reason: x.reason, route: x.route, via: x.via }).then(reload);
+                      }}>{narrow ? 'Queue' : 'Queue a card'}</button></td>
                     </tr>
                   ))}
                 </tbody>
@@ -251,7 +256,7 @@ function Paper() {
           </section>
         </div>
 
-        <div style={{ flex: '0 1 360px', minWidth: 'min(300px, 100%)', display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ flex: '1 1 300px', maxWidth: '100%', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
           {cur && <CardDetail c={cur} onChange={reload} />}
           <ScanInbox onChange={reload} />
         </div>
@@ -355,6 +360,7 @@ export default function Qsl() {
       <Paper />
       <style>{`
         @media (max-width: 1000px) { .qsl-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } }
+        @media (max-width: 520px) { .qsl-stats { grid-template-columns: minmax(0, 1fr) !important; } }
       `}</style>
     </>
   );

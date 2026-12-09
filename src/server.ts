@@ -6,7 +6,10 @@
 //   GET  /api/qsos                   QSOs as JSON. ?station= &since= &until= &call= &lotw= &limit= &offset=
 //   GET  /api/qsos.adi               same filters, as ADIF
 //   GET  /api/qsos/:id               one QSO with every field
+//   PUT  /api/qsos/:id               change a QSO (call, band, mode, time, reports, name, notes); a sent one is corrected
+//   DELETE /api/qsos/:id             delete a QSO LoTW has not seen; a sent one is marked busted
 //   POST /api/qsos                   log QSOs: a JSON object or array of ADIF fields, or an ADIF body
+//   POST /api/import?name=           import an ADIF file (raw bytes): history too, archive stations included
 //   POST /api/sync                   run the LoTW sync now (?upload=false to only pull)
 //   GET  /api/qrz                    QRZ Logbook per station: linked (key hint only), counts, last run, last error
 //   POST /api/qrz/sync               run the QRZ Logbook sync now (?station= ?retry=errors); 202 while it runs on
@@ -21,13 +24,13 @@ import { FEATURES } from './features/index.js';
 import { Reply, type Ctx } from './features/types.js';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Config } from './config.js';
-import { Log, type QsoFilter, type QsoRow } from './db.js';
+import { Log, type QsoEdit, type QsoFilter, type QsoRow } from './db.js';
 import { writeAdif, type AdifRecord } from './adif.js';
 import { importAdifText } from './importer.js';
 import { parseAdif } from './adif.js';
 import { newQsoProblems } from './stations.js';
 export { newQsoProblems };
-import { sync } from './sync.js';
+import { sync, transientFailure } from './sync.js';
 import { listCertificates, type CertInfo } from './lotw/tqsl.js';
 import { processInbox } from './inbox.js';
 import { kickQrz, qrzStatus, qrzSync, type QrzRunSummary } from './qrzlog/sync.js';
@@ -46,6 +49,49 @@ export function qsoJson(r: QsoRow, linked?: Record<string, string>) {
   };
 }
 
+/** ADIF QSL_SENT_VIA / QSL_RCVD_VIA for a card route. */
+const VIA: Record<string, string> = { direct: 'D', bureau: 'B', manager: 'M' };
+const ymd = (iso: string | null | undefined) => (iso ? iso.slice(0, 10).replace(/-/g, '') : '');
+
+/**
+ * The ADIF of rows for an export. LoTW state goes in LOTW_QSL_SENT / LOTW_QSL_RCVD (and dates); QSL_SENT /
+ * QSL_RCVD say what happened to paper cards (the QSL Cards page), and a QSL_RCVD that came from LoTW's own report
+ * (which uses that field for LoTW) is left out. Internal fields (APP_W1GIV_*) only with `internal`.
+ */
+export function exportRecords(log: Log, rows: QsoRow[], opts: { internal?: boolean } = {}): AdifRecord[] {
+  const has = (t: string) => !!log.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
+  const cards = new Map<number, { route: string; queued_at: string | null; sent_at: string | null; rcvd_at: string | null; rcvd_route: string | null }>();
+  if (has('qsl_cards')) for (const c of log.db.prepare('SELECT qso_id, route, queued_at, sent_at, rcvd_at, rcvd_route FROM qsl_cards').all() as { qso_id: number; route: string; queued_at: string | null; sent_at: string | null; rcvd_at: string | null; rcvd_route: string | null }[]) cards.set(c.qso_id, c);
+  const fromLotw = new Set((log.db.prepare('SELECT DISTINCT qso_id FROM lotw_records').all() as { qso_id: number }[]).map((r) => r.qso_id));
+  return rows.map((r) => {
+    const f = Log.fullFields(r);
+    if (!opts.internal) for (const k of Object.keys(f)) if (k.startsWith('APP_W1GIV_')) delete f[k];
+    if (fromLotw.has(r.id)) { delete f.QSL_RCVD; delete f.QSLRDATE; }
+    const c = cards.get(r.id);
+    if (c) {
+      if (c.sent_at) { f.QSL_SENT = 'Y'; f.QSLSDATE = ymd(c.sent_at); f.QSL_SENT_VIA = VIA[c.route] ?? ''; }
+      else if (c.queued_at) { f.QSL_SENT = 'Q'; delete f.QSLSDATE; }
+      if (c.rcvd_at) { f.QSL_RCVD = 'Y'; f.QSLRDATE = ymd(c.rcvd_at); f.QSL_RCVD_VIA = VIA[c.rcvd_route ?? c.route] ?? ''; }
+    }
+    const sent = r.lotw_status === 'uploaded' || r.lotw_status === 'in_lotw' || !!r.lotw_uploaded_at;
+    if (sent) {
+      f.LOTW_QSL_SENT = 'Y';
+      if (r.lotw_uploaded_at) f.LOTW_QSLSDATE = ymd(r.lotw_uploaded_at);
+      f.LOTW_QSL_RCVD = r.lotw_qsl === 1 ? 'Y' : 'N';
+      if (r.lotw_qsl === 1 && r.lotw_qsl_date) f.LOTW_QSLRDATE = r.lotw_qsl_date.replace(/-/g, '').slice(0, 8);
+    } else if (r.lotw_status === 'new') f.LOTW_QSL_SENT = 'R';
+    else f.LOTW_QSL_SENT = 'N';
+    return f;
+  });
+}
+
+/** The last LoTW upload event, and when the server tries again after a network failure. */
+function uploadState(log: Log) {
+  const e = log.db.prepare("SELECT at, ok, summary FROM events WHERE kind = 'upload' ORDER BY id DESC LIMIT 1").get() as { at: string; ok: number; summary: string } | undefined;
+  const retry = log.getState('sync.retry');
+  return { lastUpload: e ? { at: e.at, ok: e.ok === 1, summary: e.summary } : null, retry: retry ? JSON.parse(retry) as { at: string; attempt: number } : null };
+}
+
 export async function statusReport(cfg: Config, log: Log) {
   let certificates: CertInfo[] | { error: string };
   try { certificates = await listCertificates(cfg); } catch (e) { certificates = { error: (e as Error).message }; }
@@ -54,6 +100,7 @@ export async function statusReport(cfg: Config, log: Log) {
     certificates,
     watermarks: { qsos: log.getState('lotw.qsos.since') ?? null, qsls: log.getState('lotw.qsls.since') ?? null },
     lastSync: log.getState('sync.last') ? JSON.parse(log.getState('sync.last')!) : null,
+    ...uploadState(log),
     events: log.events(20),
   };
 }
@@ -155,24 +202,73 @@ export function watchInbox(cfg: Config, log: Log): void {
   setTimeout(tick, 10_000);
 }
 
+/** After a network failure (or LoTW busy) the sync runs again this long after the failed run: 1 h, then 3 h more. */
+export const RETRY_DELAYS_MS = [3600_000, 3 * 3600_000];
+
+/** The delay before retry number `attempt` (0 first), or null: the failure is not transient or the retries are used up. */
+export function retryDelay(result: unknown, attempt: number): number | null {
+  if (attempt >= RETRY_DELAYS_MS.length) return null;
+  if (!result || typeof result !== 'object') return null;
+  if (!transientFailure(result instanceof Error ? result : (result as Parameters<typeof transientFailure>[0]))) return null;
+  return RETRY_DELAYS_MS[attempt]!;
+}
+
+/** Run the sync again later when it failed for a reason that fixes itself; the status page shows when. */
+function retryLater(cfg: Config, log: Log, result: unknown, attempt: number): void {
+  const ms = retryDelay(result, attempt);
+  if (ms === null) { log.db.prepare("DELETE FROM state WHERE k = 'sync.retry'").run(); return; }
+  const at = new Date(Date.now() + ms).toISOString();
+  log.setState('sync.retry', JSON.stringify({ at, attempt: attempt + 1 }));
+  log.event('sync', false, `LoTW could not be reached; trying again at ${at.slice(11, 16)} UTC (retry ${attempt + 1} of ${RETRY_DELAYS_MS.length})`);
+  setTimeout(async () => {
+    let r: unknown;
+    try { r = await runSync(cfg, log, {}); } catch (e) { r = e; console.error('sync retry failed:', (e as Error).message); }
+    retryLater(cfg, log, r, attempt + 1);
+  }, ms).unref();
+}
+
 export function schedule(cfg: Config, log: Log): void {
   const arm = () => {
     setTimeout(async () => {
       // the QRZ logbooks follow LoTW every night (src/sync.ts), even when LoTW failed
-      try { await runSync(cfg, log, { qrz: true }); } catch (e) { console.error('nightly sync failed:', (e as Error).message); }
+      let r: unknown;
+      try { r = await runSync(cfg, log, { qrz: true }); } catch (e) { r = e; console.error('nightly sync failed:', (e as Error).message); }
+      retryLater(cfg, log, r, 0);
       arm();
     }, msUntil(cfg.syncAt));
   };
   arm();
 }
 
+/**
+ * On every response: no framing (clickjacking), no MIME sniffing, no referrer to other sites, and a CSP that allows
+ * only this server plus the Google Fonts stylesheet the page loads, and images over https (QRZ photos on Operate). Inline style attributes and <style> blocks are
+ * how the screens are styled, so styles allow 'unsafe-inline'; scripts do not.
+ */
+export const SECURITY_HEADERS: Record<string, string> = {
+  'X-Frame-Options': 'DENY',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy': [
+    "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com", "img-src 'self' data: blob: https:", "connect-src 'self'", "object-src 'none'",
+    "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+  ].join('; '),
+};
+
 function send(res: ServerResponse, code: number, body: unknown, type = 'application/json'): void {
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) if (!res.headersSent) res.setHeader(k, v);
   const data = type === 'application/json' ? JSON.stringify(body, null, 2) : String(body);
   res.writeHead(code, { 'Content-Type': `${type}; charset=utf-8` });
   res.end(data);
 }
 
 async function readBody(req: IncomingMessage, max = 20 * 1024 * 1024): Promise<string> {
+  return (await readBytes(req, max)).toString('utf8');
+}
+
+/** The body as bytes (ADIF lengths are byte counts: a latin1 file must not be re-decoded). */
+async function readBytes(req: IncomingMessage, max = 20 * 1024 * 1024): Promise<Buffer> {
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const c of req) {
@@ -180,7 +276,7 @@ async function readBody(req: IncomingMessage, max = 20 * 1024 * 1024): Promise<s
     if (size > max) throw new Error('body too large');
     chunks.push(c as Buffer);
   }
-  return Buffer.concat(chunks).toString('utf8');
+  return Buffer.concat(chunks);
 }
 
 /** The built web app (web/dist), next to dist/ in the image and next to src/ in a checkout. */
@@ -216,6 +312,7 @@ export function createApp(cfg: Config, log: Log) {
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://local');
     const p = url.pathname;
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
     try {
       const refused = guard(req);
       if (refused) return send(res, refused.status, { error: refused.error });
@@ -234,6 +331,7 @@ export function createApp(cfg: Config, log: Log) {
           confirmed: q.get('confirmed') === null ? undefined : q.get('confirmed') === 'true' || q.get('confirmed') === '1',
           sort: q.get('sort') === 'qsl' ? 'qsl' : 'time',
           notStations: q.get('archive') === 'false' ? cfg.stations.filter((s) => s.archive).map((s) => s.id) : undefined,
+          ids: q.get('ids') ? q.get('ids')!.split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0) : undefined,
         };
         // a QRZ state means a QRZ logbook: rows of stations without one (and unassigned rows) are not "to upload"
         if (filter.qrzStatus) {
@@ -245,7 +343,10 @@ export function createApp(cfg: Config, log: Log) {
           limit: q.get('limit') ? Number(q.get('limit')) : p.endsWith('.adi') ? undefined : 500,
           offset: q.get('offset') ? Number(q.get('offset')) : undefined,
         });
-        if (p.endsWith('.adi')) return send(res, 200, writeAdif(rows.map((r) => Log.fullFields(r))), 'text/plain');
+        if (p.endsWith('.adi')) {
+          res.setHeader('Content-Disposition', `attachment; filename="w1giv-${rows.length}-qsos.adi"`);
+          return send(res, 200, writeAdif(exportRecords(log, rows, { internal: q.get('internal') === '1' })), 'text/plain');
+        }
         res.setHeader('X-Total-Count', String(log.countQsos(filter)));
         return send(res, 200, rows.map((r) => qsoJson(r, cfg.qrzLogbooks)));
       }
@@ -253,6 +354,31 @@ export function createApp(cfg: Config, log: Log) {
       if (req.method === 'GET' && one) {
         const r = log.qso(Number(one[1]));
         return r ? send(res, 200, qsoJson(r, cfg.qrzLogbooks)) : send(res, 404, { error: 'not found' });
+      }
+      if ((req.method === 'PUT' || req.method === 'DELETE') && one) {
+        const id = Number(one[1]);
+        if (!log.qso(id)) return send(res, 404, { error: 'not found' });
+        try {
+          if (req.method === 'DELETE') { const r = log.deleteQso(id); kickQrz(cfg, log); return send(res, 200, r); }
+          const body = JSON.parse((await readBody(req)) || '{}') as Record<string, unknown>;
+          const edit: QsoEdit = {};
+          for (const k of ['call', 'band', 'mode', 'submode', 'freq', 'time', 'rstSent', 'rstRcvd', 'grid', 'name', 'qth', 'comment', 'notes'] as const) {
+            if (body[k] !== undefined && body[k] !== null) edit[k] = String(body[k]);
+          }
+          const r = log.editQso(id, edit);
+          kickQrz(cfg, log);
+          return send(res, 200, { ...r, qso: qsoJson(log.qso(r.id)!, cfg.qrzLogbooks) });
+        } catch (e) {
+          if (e instanceof SyntaxError) return send(res, 400, { error: 'send JSON' });
+          return send(res, 422, { error: (e as Error).message });
+        }
+      }
+      if (req.method === 'POST' && p === '/api/import') {
+        // A whole file, history included: archive stations may be filled, nothing is refused for its station
+        const name = (url.searchParams.get('name') ?? 'upload.adi').replace(/[^\w.\- ]/g, '').slice(0, 80) || 'upload.adi';
+        const imported = importAdifText(log, await readBytes(req), `import:${name}`);
+        kickQrz(cfg, log);
+        return send(res, 200, imported);
       }
       if (req.method === 'POST' && p === '/api/qsos') {
         const body = await readBody(req);

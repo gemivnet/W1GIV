@@ -1,6 +1,6 @@
 // QSO detail: one contact from /api/qsos/<id>, every ADIF field, its LoTW history, other contacts with the call,
 // and a callsign lookup (/api/lookup/<call>) with each field's source. QRZ Logbook state sits beside LoTW's.
-import { api, ApiError, useLoad, type Qso, type Station } from '../api';
+import { api, ApiError, useLoad, type Qso, type QsoEdit, type Station } from '../api';
 import { lookupApi, qslLine, SOURCE_LABEL, type Lookup, type LookupField } from '../api/lookup';
 import { dollars, qslApi, type Route } from '../api/qsl';
 import { useState } from 'react';
@@ -10,36 +10,25 @@ import { Failed, Loading } from '../components/ui';
 import { band, date, freq, lotw, mode, n, utc } from '../format';
 import { CallLink } from '../components/CallLink';
 import { qrzChip } from '../api/qrz';
+import { gridToLatLon, miles, pathTo } from '../geo';
 
 /** ADIF date "20261204" or "2026-12-04 12:24:17" to "2026-12-04". */
 const adifDate = (d?: string) => (!d ? '' : /^\d{8}$/.test(d) ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}` : d.slice(0, 10));
 /** ADIF time "2334" or "233400" to "23:34". */
 const adifTime = (t?: string) => (t && /^\d{4}/.test(t) ? `${t.slice(0, 2)}:${t.slice(2, 4)}` : '');
 
-/** Maidenhead locator (4 or 6 characters) to the centre of its square, in degrees. */
-function grid2ll(g?: string): [number, number] | undefined {
-  if (!g || !/^[A-R]{2}\d{2}([A-X]{2})?/i.test(g)) return undefined;
-  const u = g.toUpperCase();
-  let lon = (u.charCodeAt(0) - 65) * 20 - 180 + Number(u[2]) * 2;
-  let lat = (u.charCodeAt(1) - 65) * 10 - 90 + Number(u[3]);
-  if (/^[A-R]{2}\d{2}[A-X]{2}/.test(u)) { lon += (u.charCodeAt(4) - 65) / 12 + 1 / 24; lat += (u.charCodeAt(5) - 65) / 24 + 1 / 48; }
-  else { lon += 1; lat += 0.5; }
-  return [lat, lon];
-}
-/** Great-circle distance and bearing between two locators, e.g. "3,486 km · 163°". */
+/** Great-circle distance and bearing between two locators, e.g. "2,166 mi · 163°" (miles, like the logbook). */
 function path(from?: string, to?: string): string {
-  const a = grid2ll(from), b = grid2ll(to);
+  const a = from ? gridToLatLon(from) : null, b = to ? gridToLatLon(to) : null;
   if (!a || !b) return '';
-  const r = Math.PI / 180, la1 = a[0] * r, lo1 = a[1] * r, la2 = b[0] * r, lo2 = b[1] * r;
-  const d = 2 * Math.asin(Math.sqrt(Math.sin((la2 - la1) / 2) ** 2 + Math.cos(la1) * Math.cos(la2) * Math.sin((lo2 - lo1) / 2) ** 2)) * 6371;
-  const y = Math.sin(lo2 - lo1) * Math.cos(la2), x = Math.cos(la1) * Math.sin(la2) - Math.sin(la1) * Math.cos(la2) * Math.cos(lo2 - lo1);
-  const brg = (Math.atan2(y, x) / r + 360) % 360;
-  return `${n(Math.round(d))} km · ${Math.round(brg)}°`;
+  const p = pathTo(a, b);
+  return `${miles(p.km)} · ${Math.round(p.bearing)}°`;
 }
 /** "UNITED STATES OF AMERICA" to "United States of America"; mixed case is left alone. */
 const title = (s?: string) => (s && s === s.toUpperCase() ? s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\b(Of|And|The)\b/g, (w) => w.toLowerCase()) : s ?? '');
 
-const SOURCE: [RegExp, string][] = [[/^lotw.*/, 'LoTW download'], [/^import:(.+)/, 'ADIF import · $1'], [/^operate.*/, 'Operate'], [/^api.*/, 'Logged in the app']];
+const SOURCE: [RegExp, string][] = [[/^lotw.*/, 'LoTW download'], [/^import:(.+)/, 'ADIF import · $1'], [/^operate.*/, 'Operate'], [/^api.*/, 'Logged in the app'],
+  [/^wsjtx.*/, 'WSJT-X auto-log'], [/^contest.*/, 'Contest log'], [/^edit.*/, 'Corrected in the app'], [/^import$/, 'ADIF import']];
 const source = (s: string) => { for (const [re, l] of SOURCE) if (re.test(s)) return s.replace(re, l); return s; };
 
 interface Ev { title: string; sub: string; d: string; c: string }
@@ -59,10 +48,11 @@ function timeline(q: Qso): Ev[] {
     if (z.uploadedAt) out.push({ title: 'QRZ uploaded', sub: z.logid ? `In the QRZ logbook, log id ${z.logid}` : 'In the QRZ logbook', d: adifDate(z.uploadedAt), c: Q });
     if (z.status === 'new') out.push({ title: z.logid ? 'QRZ update waiting' : 'Not on QRZ yet', sub: z.logid ? 'Changed since it went up: QRZ gets the new version next sync' : 'Goes to QRZ with the next sync', d: '', c: N });
     if (z.status === 'error') out.push({ title: 'QRZ refused it', sub: z.error ?? 'No reason given', d: '', c: '#B0001A' });
-    if (z.status === 'skip') out.push({ title: 'Not sent to QRZ', sub: 'A busted call', d: '', c: N });
-    if (z.confirmedOn) out.push({ title: 'Confirmed on QRZ', sub: 'Shown only: awards count LoTW and cards', d: z.confirmedOn, c: G });
+    if (z.status === 'skip') out.push({ title: 'Not sent to QRZ', sub: f.APP_W1GIV_BUSTED === 'Y' ? 'A busted call' : 'Made before QRZ logging began', d: '', c: N });
+    if (z.confirmedOn) out.push({ title: 'Confirmed on QRZ', sub: 'Shown only: awards count LoTW confirmations', d: z.confirmedOn, c: G });
   }
   if (f.QSL_SENT === 'Y') out.push({ title: 'QSL sent', sub: f.QSL_SENT_VIA ? `Via ${f.QSL_SENT_VIA}` : 'Marked sent in the log', d: adifDate(f.QSLSDATE), c: B });
+  if (f.APP_W1GIV_BUSTED === 'Y') out.push({ title: 'Busted call', sub: f.APP_W1GIV_CORRECTED_BY ? `Corrected as QSO ${f.APP_W1GIV_CORRECTED_BY}; this one no longer counts` : 'It no longer counts for awards', d: '', c: '#B0001A' });
   return out;
 }
 
@@ -79,7 +69,7 @@ export default function QsoDetail({ id }: { id: number }) {
   if (q === null) return (
     <>{crumb}<section className="card"><div className="empty">This QSO does not exist. <Link to="/logbook">Back to the logbook</Link></div></section></>
   );
-  return <Detail key={q.id} q={q} crumb={crumb} />;
+  return <Detail key={q.id} q={q} crumb={crumb} onChanged={one.reload} />;
 }
 
 type Row = [string, React.ReactNode, boolean?];
@@ -95,9 +85,23 @@ function Kv({ rows }: { rows: Row[] }) {
   );
 }
 
-function Detail({ q, crumb }: { q: Qso; crumb: React.ReactNode }) {
+function Detail({ q, crumb, onChanged }: { q: Qso; crumb: React.ReactNode; onChanged: () => void }) {
   const { stations } = useApp();
   const { go } = useRouter();
+  const [editing, setEditing] = useState(false);
+  const [msg, setMsg] = useState('');
+  const busted = q.fields.APP_W1GIV_BUSTED === 'Y';
+  const sent = !!q.lotw.uploadedAt || q.lotw.status === 'uploaded' || q.lotw.status === 'in_lotw';
+  async function remove() {
+    const ask = sent
+      ? `LoTW already has this QSO with ${q.call} and keeps it. Mark it busted, so it no longer counts and comes off QRZ?`
+      : `Delete the QSO with ${q.call}? It comes off QRZ too.`;
+    if (!confirm(ask)) return;
+    try {
+      const r = await api.deleteQso(q.id);
+      if (r.deleted) go('/logbook'); else { setMsg('Marked busted.'); onChanged(); }
+    } catch (e) { setMsg((e as Error).message); }
+  }
   const others = useLoad(() => api.qsos({ call: q.call, limit: 20 }), [q.call]);
   const lk = useLoad(() => lookupApi.lookup(q.call), [q.call]);
   const f = q.fields;
@@ -164,8 +168,19 @@ function Detail({ q, crumb }: { q: Qso; crumb: React.ReactNode }) {
           {f.CONTEST_ID && <span className="chip info">{f.CONTEST_ID}</span>}
         </div>
         <div style={{ flex: 1 }} />
+        {!busted && <button className="btn" type="button" onClick={() => setEditing(!editing)}>{editing ? 'Close' : 'Edit'}</button>}
+        {!busted && <button className="btn" type="button" onClick={() => void remove()}>{sent ? 'Mark busted' : 'Delete'}</button>}
         <Link className="btn" to="/logbook">Back to logbook</Link>
       </header>
+      {msg && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{msg}</div>}
+      {busted && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13, color: '#9A3D00' }}>
+        This QSO is marked busted. It stays in LoTW as it was sent, but it no longer counts for awards and is off QRZ.
+        {f.APP_W1GIV_CORRECTED_BY && <> The corrected contact is <Link to={`/qso/${f.APP_W1GIV_CORRECTED_BY}`}>QSO {f.APP_W1GIV_CORRECTED_BY}</Link>.</>}</div>}
+      {editing && <EditForm q={q} sent={sent} onDone={(r) => {
+        setEditing(false);
+        if (r.busted) { setMsg('LoTW already has the old version, so the corrected contact was added as a new QSO and this one is marked busted.'); go(`/qso/${r.id}`); }
+        else { setMsg('Saved.'); onChanged(); }
+      }} />}
 
       <div className="qd-g3" style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 16 }}>
         <section className="card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
@@ -191,8 +206,8 @@ function Detail({ q, crumb }: { q: Qso; crumb: React.ReactNode }) {
       </div>
 
       <div className="qd-g2" style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 16, alignItems: 'start' }}>
-        <section className="card" aria-label="All fields" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><h2>{rest.length ? `${rest.length} more ${rest.length === 1 ? 'field' : 'fields'} (${Object.keys(f).length} in all)` : `All fields (${Object.keys(f).length})`}</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>ADIF fields not shown above, station defaults included</span></div>
+        <details className="card" aria-label="All fields" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+          <summary style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><h2 style={{ display: 'inline' }}>{rest.length ? `${rest.length} more ADIF ${rest.length === 1 ? 'field' : 'fields'}` : `All fields (${Object.keys(f).length})`}</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>Show the raw record, station defaults included</span></summary>
           {rest.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>Every field is shown above.</div> : (
             <div className="kv qd-kv" style={{ gridTemplateColumns: 'minmax(120px,max-content) minmax(0,1fr)' }}>
               {rest.flatMap((k) => [
@@ -201,7 +216,7 @@ function Detail({ q, crumb }: { q: Qso; crumb: React.ReactNode }) {
               ])}
             </div>
           )}
-        </section>
+        </details>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
           <LookupCard call={q.call} state={lk} />
@@ -302,6 +317,7 @@ function PaperCard({ qsoId }: { qsoId: number }) {
   const st = useLoad(() => qslApi.forQso(qsoId), [qsoId]);
   const [err, setErr] = useState('');
   const c = st.data?.card;
+  const warnings = (st.data as { warnings?: string[] } | undefined)?.warnings ?? [];
   const act = (p: Promise<unknown>) => p.then(() => { setErr(''); st.reload(); }, (e: Error) => setErr(e.message));
   const ROUTE: Record<Route, string> = { direct: 'Direct', bureau: 'Bureau', manager: 'Manager' };
   return (
@@ -310,8 +326,9 @@ function PaperCard({ qsoId }: { qsoId: number }) {
       {st.error ? <Failed error={st.error} retry={st.reload} /> : !st.data ? <Loading /> : !c ? (
         <>
           <div style={{ fontSize: 13, color: 'var(--muted)' }}>No card sent or received for this contact.</div>
+          {warnings.length > 0 && <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: '#9A3D00' }}>{warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button className="btn" type="button" onClick={() => act(qslApi.queue({ qsoId }))}>Queue a card</button>
+            <button className="btn" type="button" onClick={() => { if (!warnings.length || confirm(`${warnings.join(' ')} Queue a card anyway?`)) act(qslApi.queue({ qsoId })); }}>Queue a card</button>
             <button className="btn" type="button" onClick={() => act(qslApi.received(qsoId))}>Their card arrived</button>
           </div>
         </>
@@ -331,5 +348,50 @@ function PaperCard({ qsoId }: { qsoId: number }) {
       )}
       {err && <div role="status" style={{ fontSize: 12, color: '#9A3D00' }}>{err}</div>}
     </section>
+  );
+}
+
+/** Change the contact: an unsent QSO in place; a sent one whose call, band, mode or time changes is corrected as a new QSO. */
+function EditForm({ q, sent, onDone }: { q: Qso; sent: boolean; onDone: (r: { id: number; busted?: number }) => void }) {
+  const f = q.fields;
+  const initial: Required<Pick<QsoEdit, 'call' | 'band' | 'mode' | 'time' | 'freq' | 'rstSent' | 'rstRcvd' | 'grid' | 'name' | 'qth' | 'comment'>> = {
+    call: q.call, band: q.band, mode: q.submode || q.mode, time: q.time.slice(0, 16), freq: q.freq ?? '', rstSent: f.RST_SENT ?? '', rstRcvd: f.RST_RCVD ?? '',
+    grid: f.GRIDSQUARE ?? '', name: f.NAME ?? '', qth: f.QTH ?? '', comment: f.COMMENT ?? '',
+  };
+  const [v, setV] = useState(initial);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const field = (k: keyof typeof v, label: string, w = 120) => (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}><span className="lbl">{label}</span>
+      <input className="inp" value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} style={{ width: w }} /></label>
+  );
+  async function save(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true); setErr('');
+    // the mode box holds the submode for FT4 and friends; the server keeps MODE and SUBMODE apart
+    // only what changed goes up: an untouched time (shown to the minute) must not move the QSO
+    const body: QsoEdit = {};
+    for (const k of Object.keys(v) as (keyof typeof v)[]) if (v[k] !== initial[k]) body[k] = v[k];
+    if (body.time !== undefined) body.time = `${v.time}${v.time.length === 16 ? ':00' : ''}Z`;
+    if (body.mode !== undefined) body.submode = '';
+    if (!Object.keys(body).length) { setBusy(false); onDone({ id: q.id }); return; }
+    try { const r = await api.editQso(q.id, body); onDone(r); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+  }
+  return (
+    <form className="card" onSubmit={save} aria-label="Edit QSO" style={{ padding: '14px 16px', display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+      {field('call', 'CALL', 110)}
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}><span className="lbl">UTC START</span>
+        <input className="inp m" type="datetime-local" value={v.time} onChange={(e) => setV({ ...v, time: e.target.value })} /></label>
+      {field('band', 'BAND', 70)}{field('mode', 'MODE', 80)}{field('freq', 'MHZ', 100)}
+      {field('rstSent', 'RST SENT', 70)}{field('rstRcvd', 'RST RCVD', 70)}{field('grid', 'GRID', 90)}
+      {field('name', 'NAME', 140)}{field('qth', 'QTH', 160)}{field('comment', 'COMMENT', 220)}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <button className="btn bp" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+      </div>
+      <div style={{ flexBasis: '100%', fontSize: 12, color: 'var(--muted)' }}>
+        {sent ? 'LoTW already has this QSO. A new call, band, mode or time is saved as a corrected QSO that uploads, and this one is marked busted. Name, QTH, grid, reports and comment change here.'
+          : 'LoTW has not seen this QSO yet, so everything changes in place. QRZ gets the new version with the next sync.'}
+      </div>
+      {err && <div role="status" style={{ flexBasis: '100%', fontSize: 12, color: '#9A3D00' }}>{err}</div>}
+    </form>
   );
 }

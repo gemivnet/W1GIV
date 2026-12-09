@@ -12,6 +12,7 @@ import { clock } from '../extras.js';
 import { utcTime } from './contest.js';
 import { resolveCall } from './dxcc.js';
 import { lookupCall, type LookupOptions, type LookupSource } from './lookup.js';
+import { liveStation } from '../stations.js';
 import { Reply, type Ctx, type Feature } from './types.js';
 
 export type Route = 'direct' | 'bureau' | 'manager';
@@ -54,11 +55,55 @@ function entityOf(log: Log, q: QsoRow): { dxcc: number | null; entity: string | 
   return { dxcc: adif ?? r?.dxcc ?? null, entity: (adif && r?.dxcc !== adif ? f.COUNTRY : r?.entity) ?? f.COUNTRY ?? null };
 }
 
+const busted = (q: Pick<QsoRow, 'fields'>) => (JSON.parse(q.fields) as Record<string, string>).APP_W1GIV_BUSTED === 'Y';
+
+/** What the lookup cache already knows about how a call confirms (no network): QRZ's paper, LoTW and eQSL flags. */
+export function cachedQsl(log: Log, call: string): { paper?: boolean; lotw?: boolean; eqsl?: boolean } {
+  let rows: { data: string }[] = [];
+  try { rows = log.db.prepare('SELECT data FROM lookup_cache WHERE call = ? AND found = 1 AND data IS NOT NULL').all(call.toUpperCase()) as typeof rows; } catch { return {}; }
+  const out: { paper?: boolean; lotw?: boolean; eqsl?: boolean } = {};
+  for (const r of rows) {
+    try {
+      const f = (JSON.parse(r.data) as { fields?: Record<string, unknown> }).fields ?? {};
+      if (typeof f.qslPaper === 'boolean' && out.paper === undefined) out.paper = f.qslPaper;
+      if (typeof f.qslLotw === 'boolean' && out.lotw === undefined) out.lotw = f.qslLotw;
+      if (typeof f.qslEqsl === 'boolean' && out.eqsl === undefined) out.eqsl = f.qslEqsl;
+    } catch { /* bad row */ }
+  }
+  return out;
+}
+
+/**
+ * Before a card goes in the queue: reasons it may not be worth the postage. The entity already confirmed (LoTW or a
+ * card), the station does not return paper cards, the QSO is a busted call, the entity comes from the call alone.
+ */
+export function cardWarnings(log: Log, qsoId: number): string[] {
+  const q = log.qso(qsoId);
+  if (!q) return [];
+  const out: string[] = [];
+  if (busted(q)) out.push('This QSO is marked busted.');
+  const e = entityOf(log, q);
+  const conf = confirmedEntities(log);
+  const name = e.entity ? titleName(e.entity) : 'This entity';
+  if (q.lotw_qsl === 1) out.push('This QSO is already confirmed on LoTW.');
+  else if (e.dxcc !== null && conf.lotw.has(e.dxcc)) out.push(`${name} is already confirmed on LoTW.`);
+  else if (e.dxcc !== null && conf.paper.has(e.dxcc)) out.push(`${name} is already confirmed by a card.`);
+  const f = JSON.parse(q.fields) as Record<string, string>;
+  if (!(f.DXCC && Number(f.DXCC) > 0) && e.dxcc !== null && !conf.lotw.has(e.dxcc)) out.push('The entity comes from the callsign only. Check the QSO before you send a card.');
+  const p = cachedQsl(log, q.call);
+  if (p.paper === false) out.push(`${q.call} says on QRZ that they do not return paper cards.`);
+  if (p.lotw) out.push(`${q.call} uses LoTW, which confirms without a card.`);
+  return out;
+}
+
+const titleName = (s: string) => (s === s.toUpperCase() ? s.toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase()).replace(/(?!^)\b(Of|And|The)\b/g, (w) => w.toLowerCase()) : s);
+
 /** DXCC entities confirmed by LoTW, and by a paper card received. */
 function confirmedEntities(log: Log): { lotw: Set<number>; paper: Set<number> } {
   const lotw = new Set<number>(), paper = new Set<number>();
   const rows = log.db.prepare(`SELECT q.*, c.rcvd_at FROM qsos q LEFT JOIN qsl_cards c ON c.qso_id = q.id WHERE q.lotw_qsl = 1 OR c.rcvd_at IS NOT NULL`).all() as unknown as (QsoRow & { rcvd_at: string | null })[];
   for (const r of rows) {
+    if (busted(r)) continue;
     const { dxcc } = entityOf(log, r);
     if (dxcc === null) continue;
     if (r.lotw_qsl) lotw.add(dxcc);
@@ -180,13 +225,15 @@ export async function suggestions(log: Log, limit = 30, opts: LookupOptions = {}
   const conf = confirmedEntities(log);
   const carded = new Set((log.db.prepare('SELECT qso_id FROM qsl_cards').all() as { qso_id: number }[]).map((r) => r.qso_id));
   const cardedEntities = new Set<number>();
-  const best = new Map<number, { qso: QsoRow; entity: string | null; n: number }>();
+  const best = new Map<number, { qso: QsoRow; entity: string | null; n: number; fromCall: boolean }>();
   for (const q of log.db.prepare('SELECT * FROM qsos ORDER BY ts DESC').all() as unknown as QsoRow[]) {
+    if (busted(q)) continue;
     const e = entityOf(log, q);
     if (e.dxcc === null || conf.lotw.has(e.dxcc) || conf.paper.has(e.dxcc)) continue;
     if (carded.has(q.id)) { cardedEntities.add(e.dxcc); continue; }
     const b = best.get(e.dxcc);
-    if (b) b.n++; else best.set(e.dxcc, { qso: q, entity: e.entity, n: 1 });
+    const fromCall = !(Number((JSON.parse(q.fields) as Record<string, string>).DXCC) > 0);
+    if (b) { b.n++; if (!fromCall) b.fromCall = false; } else best.set(e.dxcc, { qso: q, entity: e.entity, n: 1, fromCall });
   }
   const picks = [...best.entries()].filter(([d]) => !cardedEntities.has(d)).slice(0, limit);
   return pool(picks, 4, async ([dxcc, b]) => {
@@ -194,7 +241,9 @@ export async function suggestions(log: Log, limit = 30, opts: LookupOptions = {}
     const advice = await adviseCard(log, b.qso.call, dxcc, f.QSL_VIA ?? '', opts);
     return {
       qsoId: b.qso.id, call: b.qso.call, ts: b.qso.ts, band: b.qso.band, mode: b.qso.submode || b.qso.mode, entity: b.entity, dxcc, qsos: b.n,
-      via: advice.manager ?? '', reason: `${b.entity ?? 'Entity'} not confirmed`, route: advice.route, advice,
+      via: advice.manager ?? '', route: advice.route, advice,
+      reason: `${b.entity ?? 'Entity'} not confirmed`,
+      fromCall: b.fromCall,
     };
   });
 }
@@ -361,11 +410,15 @@ const mhz = (freq: string | null) => (freq ? Number(freq).toFixed(3) : '');
 export async function labels(log: Log, myCall: string, ids: number[], kind: 'qso' | 'address', opts: LookupOptions = {}): Promise<string> {
   const cards = ids.map((id) => cardRow(log, id)).filter((c): c is CardRow => !!c).map((c) => toCard(log, c));
   const cells: string[] = [];
+  const live = liveStation(log.stationList);
   for (const c of cards) {
     const t = new Date(c.qso.ts);
     const to = c.route === 'manager' && c.via ? `${c.qso.call} via ${c.via}` : c.qso.call;
     if (kind === 'qso') {
-      cells.push(`<b>To: ${esc(to)}</b><br>${esc(myCall)} confirms our QSO<br>${t.toISOString().slice(0, 10)} ${t.toISOString().slice(11, 16)} UTC · ${esc(mhz(c.qso.freq) || c.qso.band.toLowerCase())} ${c.qso.freq ? 'MHz' : ''} · ${esc(c.qso.mode)}${c.qso.rstSent ? ` · RST ${esc(c.qso.rstSent)}` : ''}<br>${c.rcvdAt ? 'TNX QSL' : 'PSE QSL'} · 73`);
+      // a QSO made from another location than the one printed on the card says where it was made
+      const st = log.station(c.qso.station);
+      const from = st && live && st.id !== live.id ? `<br>QSO from ${esc(st.grid)}${st.state ? `, ${esc(st.state)}` : ''}` : '';
+      cells.push(`<b>To: ${esc(to)}</b><br>${esc(myCall)} confirms our QSO<br>${t.toISOString().slice(0, 10)} ${t.toISOString().slice(11, 16)} UTC · ${esc(mhz(c.qso.freq) || c.qso.band.toLowerCase())} ${c.qso.freq ? 'MHz' : ''} · ${esc(c.qso.mode)}${c.qso.rstSent ? ` · RST ${esc(c.qso.rstSent)}` : ''}${from}<br>${c.rcvdAt ? 'TNX QSL' : 'PSE QSL'} · 73`);
     } else {
       // The manager's address for a manager card, else the station's: attention line first, all from one provider.
       const who = c.route === 'manager' && c.via ? c.via : c.qso.call;
@@ -415,7 +468,7 @@ CREATE TABLE IF NOT EXISTS qsl_scans (
     {
       method: 'GET', path: /^\/api\/qsl\/qso\/(?<id>\d+)$/, handle: ({ log, params }) => {
         const c = cardFor(log, Number(params.id));
-        return { card: c ? toCard(log, c, confirmedEntities(log)) : null };
+        return { card: c ? toCard(log, c, confirmedEntities(log)) : null, warnings: cardWarnings(log, Number(params.id)) };
       },
     },
     { method: 'POST', path: /^\/api\/qsl\/qso\/(?<id>\d+)\/received$/, handle: wrap(async (c) => { const b = await obj(c); return receiveCard(c.log, Number(c.params.id), { at: b.at, route: b.route, reply: b.reply !== false }); }) },

@@ -69,6 +69,18 @@ export interface UploadSummary {
   /** True only when TQSL actually sent QSOs to LoTW. */
   sent: boolean;
   meaning: string;
+  /** TQSL's exit code (TQSL_EXIT) when it ran. */
+  code?: number;
+}
+
+/** TQSL exits that a later try can fix by itself: no connection to LoTW, LoTW busy. */
+const TRANSIENT_CODES = new Set([11, 13]);
+const TRANSIENT_ERROR = /fetch failed|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|timed? ?out|aborted|socket hang up|LoTW busy/i;
+
+/** Whether a sync result (or the error it threw) failed for a reason worth retrying soon (network, LoTW busy). */
+export function transientFailure(r: { uploads?: UploadSummary[] } | Error): boolean {
+  if (r instanceof Error) return TRANSIENT_ERROR.test(r.message);
+  return (r.uploads ?? []).some((u) => !u.ok && u.code !== undefined && TRANSIENT_CODES.has(u.code));
 }
 
 export async function upload(cfg: Config, log: Log, opts: { dryRun?: boolean; fetchImpl?: typeof fetch } = {}): Promise<UploadSummary[]> {
@@ -128,7 +140,7 @@ export async function upload(cfg: Config, log: Log, opts: { dryRun?: boolean; fe
       if (res.ok) for (const r of g.rows) log.setLotw(r.id, { status: 'uploaded', uploadedAt: now });
       const label = g.loc === st ? st.id : `${st.id} ${g.loc.grid}`;
       log.event('upload', res.ok, `${label}: ${g.rows.length} QSOs, TQSL ${res.meaning}${cert.call !== st.callsign ? ` (signed as ${cert.call})` : ''}`, { code: res.code, output: res.output.slice(-4000) });
-      out.push({ station: st.id, count: g.rows.length, ok: res.ok, sent: res.code === 0 || res.code === 9, meaning: g.loc === st ? res.meaning : `${g.loc.grid}: ${res.meaning}` });
+      out.push({ station: st.id, count: g.rows.length, ok: res.ok, sent: res.code === 0 || res.code === 9, meaning: g.loc === st ? res.meaning : `${g.loc.grid}: ${res.meaning}`, code: res.code });
     }
   }
   return out;

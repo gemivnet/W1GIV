@@ -5,11 +5,15 @@ import { ApiError, netFetch, type Qso } from '../api';
 export interface QrzBookRun {
   station: string; ok: boolean; uploaded: number; duplicates: number; errors: number; left: number;
   confirmed: number; matched: number; unmatched: number; error?: string; at?: string;
+  /** Records taken off the book (QSOs deleted, moved or busted). */
+  deleted?: number;
 }
 export interface QrzRun { ok: boolean; books: QrzBookRun[]; started: string; finished: string }
 export interface QrzStation {
   station: string; name: string; callsign: string; archive: boolean; linked: boolean; keyHint: string | null;
   counts: { total: number; new: number; uploaded: number; confirmed: number; error: number; skip: number };
+  /** QRZ records still to delete (QSOs deleted, moved or busted); a book no longer linked never sends them. */
+  pendingDeletes?: number;
   book: { callsign?: string; count?: number; confirmed?: number; checkedAt: string } | null;
   since: string | null; lastRun: (QrzBookRun & { at: string }) | null; lastError: string | null;
 }
@@ -40,6 +44,8 @@ export function runLine(r: QrzRun): string {
   if (sum('errors')) parts.push(`${sum('errors')} refused`);
   if (sum('left')) parts.push(`${sum('left')} left for the next run`);
   if (sum('unmatched')) parts.push(`${sum('unmatched')} QRZ records not in the log`);
+  const deleted = r.books.reduce((a, b) => a + (b.deleted ?? 0), 0);
+  if (deleted) parts.push(`${deleted} deleted`);
   const stopped = r.books.filter((b) => b.error).map((b) => `${b.station}: ${b.error}`);
   return `QRZ sync ${r.ok ? 'finished' : 'had a problem'}: ${parts.join(', ')}.${stopped.length ? ` ${stopped.join('. ')}.` : ''}`;
 }

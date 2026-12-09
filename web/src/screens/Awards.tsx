@@ -1,7 +1,8 @@
-// Awards: DXCC, WAS, WAZ, VUCC and contacts by rig, counted live by /api/awards, per station or all. The entity
-// is the record's DXCC field, else the callsign through the cty resolver; confirmed means confirmed in LoTW.
+// Awards: DXCC, WAS, WAZ, VUCC and contacts by rig, counted live by /api/awards for one station (the live one until
+// another is picked). Each award counts what its rules allow: DXCC and WAZ every profile in the same entity, WAS the
+// profiles within 50 miles, VUCC within 200 km; each tile says which. Confirmed means confirmed in LoTW.
 import { useState } from 'react';
-import { useLoad } from '../api';
+import { nextEndorsement, useLoad } from '../api';
 import { dxccApi } from '../api/dxcc';
 import { useApp } from '../app';
 import { Failed, Loading, Seg, useNarrow } from '../components/ui';
@@ -14,7 +15,7 @@ const bandIdx = (b: string) => { const i = BANDS.indexOf(b.toUpperCase()); retur
 type Basis = 'Confirmed' | 'Worked';
 const plural = (x: number, one: string) => `${n(x)} ${one}${x === 1 ? '' : 's'}`;
 
-function Tile({ name, conf, worked, goal, tag, next }: { name: string; conf: number; worked: number; goal: number; tag: React.ReactNode; next: string }) {
+function Tile({ name, conf, worked, goal, tag, next, scope }: { name: string; conf: number; worked: number; goal: number; tag: React.ReactNode; next: string; scope?: string }) {
   const cp = Math.min(100, (conf / goal) * 100), wp = Math.min(100, (worked / goal) * 100);
   return (
     <div className="card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
@@ -28,9 +29,11 @@ function Tile({ name, conf, worked, goal, tag, next }: { name: string; conf: num
         <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${cp}%`, background: 'var(--blue)' }} />
       </div>
       <div style={{ fontSize: 12, color: 'var(--muted)' }}>{next}</div>
+      {scope && <div style={{ fontSize: 11, color: 'var(--muted)' }}>{scope}</div>}
     </div>
   );
 }
+
 
 const legend = (bg: string, label: string, border?: string) => (
   <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}>
@@ -40,16 +43,23 @@ const legend = (bg: string, label: string, border?: string) => (
 
 export default function Awards() {
   const { stations } = useApp();
-  // the home station (the first one not archived) until another is picked; '' = all stations
+  // the live station until another is picked: each award then counts the profiles its own rules allow
   const [picked, setStation] = useState<string | null>(null);
-  const station = picked ?? stations.find((s) => !s.archive)?.id ?? '';
+  const station = picked ?? '';
   const [basis, setBasis] = useState<Basis>('Confirmed');
   const narrow = useNarrow();
   const aw = useLoad(() => dxccApi.awards(station || undefined), [station]);
   const d = aw.data;
 
   const dx = d?.dxcc;
-  const nextDx = dx ? (dx.confirmed < 100 ? `${100 - dx.confirmed} more confirmed for the DXCC award` : dx.confirmed >= DXCC_CURRENT ? 'Every current entity confirmed' : `Next endorsement at ${dx.confirmed < 250 ? Math.floor(dx.confirmed / 50) * 50 + 50 : Math.floor(dx.confirmed / 25) * 25 + 25}`) : '';
+  const nextDx = dx ? (dx.confirmed < 100 ? `${100 - dx.confirmed} more confirmed for the DXCC award` : dx.confirmed >= DXCC_CURRENT ? 'Every current entity confirmed' : `Next endorsement at ${nextEndorsement(dx.confirmed)}`) : '';
+  const nameOf = (id: string) => stations.find((s) => s.id === id)?.name ?? id;
+  const scopeLine = (k: 'dxcc' | 'was' | 'waz' | 'vucc') => {
+    const sc = d?.scope?.[k];
+    if (!sc) return undefined;
+    return `${sc.rule}: ${sc.stations.map(nameOf).join(', ')}`;
+  };
+  const derived = new Set((d?.was.states ?? []).filter((s) => s.derived).map((s) => s.state));
   // WAS for one band and/or mode group (ARRL endorsements), from the per band and mode counts
   const [wasBand, setWasBand] = useState('');
   const [wasMode, setWasMode] = useState('');
@@ -94,7 +104,7 @@ export default function Awards() {
           <span style={{ color: 'var(--muted)' }}>Counting from</span>
           <select aria-label="Station" value={station} onChange={(e) => setStation(e.target.value)}
             style={{ border: 0, background: 'transparent', font: 'inherit', fontSize: 13, fontWeight: 500, color: 'var(--ink)', cursor: 'pointer', padding: 0, maxWidth: 240 }}>
-            <option value="">All stations</option>
+            <option value="">Live station{d?.station ? ` (${nameOf(d.station)})` : ''}</option>
             {stations.map((s) => <option key={s.id} value={s.id}>{s.name} · {s.grid}</option>)}
           </select>
         </label>
@@ -107,16 +117,16 @@ export default function Awards() {
         <>
           <div className="aw-tiles">
             <Tile name="DXCC MIXED" conf={dx.confirmed} worked={dx.worked} goal={DXCC_CURRENT}
-              tag={dx.confirmed >= 100 ? <span className="chip ok">Earned</span> : <span className="chip info">In progress</span>} next={nextDx} />
+              tag={dx.confirmed >= 100 ? <span className="chip ok" title="Enough LoTW confirmations to apply">Qualifies</span> : <span className="chip info">In progress</span>} next={nextDx} scope={scopeLine('dxcc')} />
             <Tile name="WORKED ALL STATES" conf={wasConf} worked={wasWorked} goal={50}
-              tag={wasConf >= 50 ? <span className="chip ok">Earned</span> : <span className="chip warn">{50 - wasConf} to go</span>}
-              next={needed.length ? `${needed.slice(0, 6).join(', ')}${needed.length > 6 ? ` and ${needed.length - 6} more` : ''} still needed` : waiting.length ? `${waiting.join(', ')} worked, awaiting QSL` : 'All 50 states confirmed'} />
+              tag={wasConf >= 50 ? <span className="chip ok" title="Enough LoTW confirmations to apply">Qualifies</span> : <span className="chip warn">{50 - wasConf} to go</span>}
+              next={needed.length ? `${needed.slice(0, 6).join(', ')}${needed.length > 6 ? ` and ${needed.length - 6} more` : ''} still needed` : waiting.length ? `${waiting.join(', ')} worked, awaiting QSL` : 'All 50 states confirmed'} scope={scopeLine('was')} />
             <Tile name={`VUCC · ${band(vucc.band).toUpperCase()}`} conf={vucc.confirmed} worked={vucc.worked} goal={vucc.goal}
-              tag={vucc.confirmed >= vucc.goal ? <span className="chip ok">Earned</span> : <span className="chip info">{vucc.goal - vucc.confirmed} to go</span>}
-              next={vucc.worked === 0 ? `No grids logged on ${band(vucc.band)} yet` : vuccWaiting ? `${vuccWaiting} ${vuccWaiting === 1 ? 'grid' : 'grids'} awaiting confirmation` : 'Every worked grid confirmed'} />
+              tag={vucc.confirmed >= vucc.goal ? <span className="chip ok" title="Enough LoTW confirmations to apply">Qualifies</span> : <span className="chip info">{vucc.goal - vucc.confirmed} to go</span>}
+              next={vucc.worked === 0 ? `No grids logged on ${band(vucc.band)} yet` : vuccWaiting ? `${vuccWaiting} ${vuccWaiting === 1 ? 'grid' : 'grids'} awaiting confirmation` : 'Every worked grid confirmed'} scope={scopeLine('vucc')} />
             <Tile name="WAZ" conf={zConf.size} worked={zWorked.size} goal={40}
-              tag={zConf.size >= 40 ? <span className="chip ok">Earned</span> : <span className="chip warn">{40 - zConf.size} to go</span>}
-              next={zNeeded.length ? `${zNeeded.length === 40 ? 'No zones worked yet' : `Zones ${list(zNeeded)} never worked`}` : zWaiting.length ? `Zones ${list(zWaiting)} awaiting QSL` : 'All 40 zones confirmed'} />
+              tag={zConf.size >= 40 ? <span className="chip ok" title="Enough LoTW confirmations to apply">Qualifies</span> : <span className="chip warn">{40 - zConf.size} to go</span>}
+              next={zNeeded.length ? `${zNeeded.length === 40 ? 'No zones worked yet' : `Zones ${list(zNeeded)} never worked`}` : zWaiting.length ? `Zones ${list(zWaiting)} awaiting QSL` : 'All 40 zones confirmed'} scope={scopeLine('waz')} />
           </div>
 
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
@@ -134,13 +144,15 @@ export default function Awards() {
                     const st = conf.has(s) ? { background: 'var(--blue)', color: '#fff', border: '1.5px solid var(--blue)' }
                       : worked.has(s) ? { background: '#B9D5F6', color: '#0B3E78', border: '1.5px solid #B9D5F6' }
                         : { background: '#fff', color: 'var(--ink2)', border: '1.5px solid #C7C7CC' };
-                    return <div key={s} className="m" title={`${s}: ${conf.has(s) ? 'confirmed' : worked.has(s) ? 'worked, not confirmed' : 'needed'}`}
+                    return <div key={s} className="m" title={`${s}: ${conf.has(s) ? 'confirmed' : worked.has(s) ? (derived.has(s) ? 'worked; the state comes from the callsign lookup, not the QSO' : 'worked, not confirmed') : 'needed'}`}
                       style={{ height: 34, borderRadius: 7, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 600, boxSizing: 'border-box', ...st }}>{s}</div>;
                   })}
                 </div>
                 <div style={{ fontSize: 13, color: 'var(--ink2)' }}>
                   {needed.length ? <>Needed: <span style={{ fontWeight: 600 }}>{needed.join(', ')}</span>. </> : 'Every state worked. '}
                   {waiting.length ? <>Worked, awaiting QSL: {waiting.join(', ')}.</> : needed.length ? '' : 'All confirmed.'}
+                  {derived.size > 0 && <span style={{ color: 'var(--muted)' }}> {[...derived].sort().join(', ')}: the state comes from the callsign lookup, so it counts as worked only.</span>}
+                  {!!d.busted && <span style={{ color: 'var(--muted)' }}> {plural(d.busted, 'busted call')} left out.</span>}
                 </div>
               </section>
 
@@ -159,7 +171,8 @@ export default function Awards() {
                             <td style={{ fontWeight: 500, whiteSpace: 'normal' }}>{e.country || `DXCC ${e.dxcc}`}</td>
                             {!narrow && <td className="m" style={{ color: 'var(--muted)' }}>{e.dxcc}</td>}
                             <td style={{ color: 'var(--ink2)', whiteSpace: 'normal', minWidth: narrow ? 90 : 160 }}>{e.bands.slice().sort((a, b) => bandIdx(a) - bandIdx(b)).map(band).join(', ')}</td>
-                            <td><span className={e.confirmed ? 'chip ok' : 'chip warn'}>{e.confirmed ? 'Confirmed' : 'Worked'}</span></td>
+                            <td style={{ whiteSpace: 'nowrap' }}><span className={e.confirmed ? 'chip ok' : 'chip warn'}>{e.confirmed ? 'Confirmed' : 'Worked'}</span>
+                              {!e.confirmed && e.fromCall && <span className="chip" style={{ marginLeft: 4 }} title="No QSO with this entity carries a DXCC field: it comes from the callsign prefix. Check the QSO.">From the call</span>}</td>
                           </tr>
                         ))}
                       </tbody>

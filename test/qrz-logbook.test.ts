@@ -402,6 +402,7 @@ test('a deleted QSO, or one moved to another station, comes off its old QRZ book
   assert.equal(q.inserts().filter((c) => c.key === KEY_OLD).length, 1, 'inserted into the old book');
   assert.equal((log.db.prepare('SELECT COUNT(*) n FROM qrz_deletes').get() as { n: number }).n, 0);
   assert.ok(idA && idB);
+  assert.ok(log.events(10).some((e) => /QRZ home: .*2 deleted/.test(e.summary)), 'the event says how many came off');
 });
 
 test("records carry the book's own call (a /M profile with a book made for the base call)", async () => {
