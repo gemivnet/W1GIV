@@ -2,7 +2,8 @@
 // rigctld (usually on the shack Pi) for rigs set to control = rigctld. Manual rigs are logged by name.
 import { useRef, useState, type FormEvent } from 'react';
 import { useLoad } from '../api';
-import { PageHeader, Loading, Failed } from '../components/ui';
+import { PageHeader, Loading, Failed, useConfirm, useNotes } from '../components/ui';
+import { Link, useQueryState } from '../router';
 import { parseMhz, parseWatts, rigsApi, rigControllable, useAllRigStates, fmtFreq, fmtS, type Rig, type RigInput, type RigState, type Antenna } from '../api/rigs';
 
 const G = '#28A745', N = '#C7C7CC', Y = '#E8A400';
@@ -132,18 +133,19 @@ export default function Rigs() {
   const rigs = useLoad(rigsApi.list);
   const ants = useLoad(rigsApi.antennas);
   const live = useAllRigStates();
-  const [selId, setSel] = useState<number | null>(null);
+  const [picked, setPicked] = useQueryState('rig', '');
+  const setSel = (id: number | null) => setPicked(id === null ? '' : String(id));
+  const confirm = useConfirm(), say = useNotes();
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<false | 'name' | 'rigctld'>(false);
   const [presetEdit, setPresetEdit] = useState<{ antennaId: string; power: string } | null>(null);
-  const [note, setNote] = useState('');
   const detail = useRef<HTMLElement>(null);
 
   if (rigs.error) return <><PageHeader title="Rigs" /><Failed error={rigs.error} retry={rigs.reload} /></>;
   if (!rigs.data) return <><PageHeader title="Rigs" /><Loading /></>;
   const list = rigs.data;
   const antennas: Antenna[] = ants.data ?? [];
-  const sel = list.find((r) => r.id === selId) ?? list.find((r) => r.active) ?? list[0];
+  const sel = list.find((r) => String(r.id) === picked) ?? list.find((r) => r.active) ?? list[0];
   const st = sel ? live[sel.id] : undefined;
 
   // Controllable means the server can actually reach it: rigctld with an address. One set to rigctld without one is not yet.
@@ -157,10 +159,10 @@ export default function Rigs() {
     if (window.matchMedia('(max-width: 820px)').matches) requestAnimationFrame(() => detail.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
   async function act(fn: () => Promise<unknown>, done?: string) {
-    try { await fn(); setNote(done ?? ''); rigs.reload(); } catch (e) { setNote((e as Error).message); }
+    try { await fn(); if (done) say(done, { tone: 'ok' }); rigs.reload(); } catch (e) { say((e as Error).message, { tone: 'bad' }); }
   }
   async function remove(r: Rig) {
-    if (!window.confirm(`Remove ${r.name} from the inventory? Its memory channel plan goes with it.`)) return;
+    if (!(await confirm({ title: `Remove ${r.name}?`, body: 'Its memory channel plan goes with it. Contacts made with it stay in the log. This cannot be undone.', action: 'Remove', danger: true }))) return;
     await act(() => rigsApi.remove(r.id), `${r.name} removed.`);
     setSel(null);
   }
@@ -225,13 +227,11 @@ export default function Rigs() {
         <button className="btn bp" onClick={() => { setAdding(true); setEditing(false); }}>Add rig</button>
       </PageHeader>
 
-      {note && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{note}</div>}
-
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <section aria-label="Rig list" style={{ flex: '0 1 400px', minWidth: 'min(320px, 100%)', display: 'flex', flexDirection: 'column', gap: 16 }}>
           {adding && (
             <RigForm title="Add rig" initial={blank} onCancel={() => setAdding(false)}
-              onSave={async (d) => { const r = await rigsApi.create(fromDraft(d)); setAdding(false); setSel(r.id); setNote(''); rigs.reload(); }} />
+              onSave={async (d) => { const r = await rigsApi.create(fromDraft(d)); setAdding(false); setSel(r.id); say(`${r.name} added.`, { tone: 'ok' }); rigs.reload(); }} />
           )}
           {GROUPS.map((g) => {
             const rows = list.filter((r) => groupOf(r) === g.key);
@@ -246,8 +246,8 @@ export default function Rigs() {
                   const sub = [r.model && r.model !== r.name ? r.model : '', r.control === 'rigctld' ? r.rigctld || 'rigctld, no address' : '', r.bands.slice(0, 4).join(' ')].filter(Boolean).join(' · ') || KIND[r.kind];
                   return (
                     <a key={r.id} href={`#rig-${r.id}`} aria-current={r.id === sel?.id ? 'true' : undefined} onClick={(e) => { e.preventDefault(); pick(r.id); }}
-                      style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderTop: '1px solid var(--line2)', textDecoration: 'none', color: 'var(--ink)', background: r.id === sel?.id ? '#F3F8FE' : 'transparent' }}>
-                      <span style={{ width: 8, height: 8, borderRadius: '50%', flex: 'none', background: ls.dot }} />
+                      style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', margin: 0, borderTop: '1px solid var(--line2)', textDecoration: 'none', color: 'var(--ink)', background: r.id === sel?.id ? '#F3F8FE' : 'transparent' }}>
+                      <span style={{ width: 8, height: 8, borderRadius: '50%', flex: 'none', background: ls.dot }} aria-hidden="true" />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: 14, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>{r.name}{r.active && <span className="chip info" style={{ height: 18, fontSize: 11 }}>Active</span>}</div>
                         <div style={{ fontSize: 12, color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sub}</div>
@@ -264,14 +264,14 @@ export default function Rigs() {
         {sel && editing ? (
           <section ref={detail} aria-label={`Edit ${sel.name}`} style={{ scrollMarginTop: 64, flex: '1 1 520px', minWidth: 0 }}>
             <RigForm key={sel.id} title={`Edit ${sel.name}`} initial={toDraft(sel)} focus={editing} onCancel={() => setEditing(false)}
-              onSave={async (d) => { await rigsApi.update(sel.id, fromDraft(d)); setEditing(false); rigs.reload(); }} />
+              onSave={async (d) => { await rigsApi.update(sel.id, fromDraft(d)); setEditing(false); say('Saved.', { tone: 'ok' }); rigs.reload(); }} />
           </section>
         ) : sel ? (
           <section ref={detail} aria-label={sel.name} style={{ scrollMarginTop: 64, flex: '1 1 520px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
             <div className="card" style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                 <div>
-                  <div style={{ fontSize: 22, fontWeight: 700, letterSpacing: '-0.01em' }}>{sel.name}</div>
+                  <h2 style={{ fontSize: 22, fontWeight: 700, letterSpacing: '-0.01em' }}>{sel.name}</h2>
                   <div style={{ fontSize: 13, color: 'var(--muted)' }}>{desc}</div>
                 </div>
                 <div style={{ flex: 1 }} />
@@ -280,7 +280,7 @@ export default function Rigs() {
                   ? <button className="btn" disabled>Active</button>
                   : <button className="btn bp" onClick={() => act(() => rigsApi.activate(sel.id), `${sel.name} is the active rig.`)}>Make active</button>)}
                 <button className="btn" onClick={() => { setEditing('name'); setAdding(false); }}>Edit</button>
-                <button className="btn br" onClick={() => remove(sel)}>Remove</button>
+                <button className="btn br" onClick={() => void remove(sel)}>Remove</button>
               </div>
               {liveBox}
               {sel.notes && <div style={{ fontSize: 13, color: 'var(--ink2)' }}>{sel.notes}</div>}
@@ -312,7 +312,7 @@ export default function Rigs() {
                       <button className="btn bp" style={{ height: 28 }} onClick={() => act(async () => {
                         await rigsApi.update(sel.id, { preset: { antennaId: presetEdit.antennaId ? Number(presetEdit.antennaId) : null, power: presetEdit.power ? Number(presetEdit.power) : null } });
                         setPresetEdit(null);
-                      })}>Save</button>
+                      }, 'Presets saved.')}>Save</button>
                     </>
                   ) : <button className="btn" style={{ height: 28 }} onClick={() => setPresetEdit({ antennaId: sel.preset.antennaId?.toString() ?? '', power: sel.preset.power?.toString() ?? '' })}>Edit</button>}
                 </div>
@@ -328,7 +328,7 @@ export default function Rigs() {
                     </>
                   ) : (
                     <>
-                      <div style={tile}><div className="lbl">ANTENNA</div><div style={{ fontSize: 14, fontWeight: 600 }}>{sel.preset.antenna ?? 'None'}</div></div>
+                      <div style={tile}><div className="lbl">ANTENNA</div><div style={{ fontSize: 14, fontWeight: 600 }}>{sel.preset.antennaId !== null && sel.preset.antenna ? <Link to={`/antenna-lab?antenna=${sel.preset.antennaId}`} title="Its NanoVNA scans">{sel.preset.antenna}</Link> : 'None'}</div></div>
                       <div style={tile}><div className="lbl">POWER</div><div className="m" style={{ fontSize: 14, fontWeight: 600 }}>{sel.preset.power ? `${sel.preset.power} W` : 'Not set'}</div></div>
                     </>
                   )}

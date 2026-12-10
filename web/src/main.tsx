@@ -13,12 +13,15 @@ import { createRoot } from 'react-dom/client';
     return raw(input, { ...init, headers });
   };
 }
-import { useState, type ComponentType } from 'react';
-import { RouterProvider, useRouter } from './router';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from 'react';
+import { Link, RouterProvider, useRouter } from './router';
 import { AppProvider, useApp } from './app';
 import { useReminderScheduler } from './api/reminders';
 import { Sidebar, NAV, activeKey } from './components/Sidebar';
 import { Icon } from './components/Icon';
+import { CallPanel, useCallPanel } from './components/CallPanel';
+import { Palette, usePaletteKeys } from './components/Palette';
+import { Notes } from './components/ui';
 import Operate from './screens/Operate';
 import Digital from './screens/Digital';
 import Tune from './screens/Tune';
@@ -58,7 +61,7 @@ function Page() {
   const qso = p.match(/^\/qso\/(\d+)$/);
   if (qso) return <QsoDetail id={Number(qso[1])} />;
   const Screen = ROUTES[p];
-  if (!Screen) return <div className="empty">Nothing here. <a href="/">Back to Operate</a></div>;
+  if (!Screen) return <div className="empty">Nothing here. <Link to="/">Back to Operate</Link></div>;
   return <Screen />;
 }
 
@@ -66,20 +69,39 @@ function Shell() {
   const { status } = useApp();
   const { path, go } = useRouter();
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState(false);
+  const panel = useCallPanel();
+  const menu = useRef<HTMLButtonElement>(null);
+  usePaletteKeys(() => { setOpen(false); setSearch(true); });
   useReminderScheduler(go);
   const current = NAV.flatMap((g) => g.items).find((i) => i.key === activeKey(path));
   const route = path.split('?')[0]!.replace(/\/+$/, '') || '/';
+  const name = route.startsWith('/qso/') ? 'Contact' : current?.label ?? 'Not found';
+  // before the page's own effects, so a page that puts something in the title (Digital's callers) has the last word
+  useLayoutEffect(() => { document.title = `${name} · W1GIV`; }, [route, name]);
+  // Escape closes the phone menu and puts the focus back on its button
+  useEffect(() => {
+    if (!open) return;
+    const on = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); menu.current?.focus(); } };
+    addEventListener('keydown', on);
+    return () => removeEventListener('keydown', on);
+  }, [open]);
   return (
-    <div className="app">
+    <div className={panel ? 'app with-call' : 'app'}>
       <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); setOpen(false); document.getElementById('main')?.focus(); }}>Skip to content</a>
       <div className="topbar">
-        <button className="btn" aria-label={open ? 'Close menu' : 'Open menu'} aria-expanded={open} onClick={() => setOpen(!open)} style={{ padding: '0 8px' }}><Icon name="menu" /></button>
-        <span style={{ fontWeight: 700 }}>W1GIV</span>
-        <span className="dim" style={{ fontSize: 13, minWidth: 0, flex: '0 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{current?.label}</span>
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}><TxMeter compact /><UtcClock size={18} label={false} /></div>
+        <button ref={menu} className="btn" aria-label={open ? 'Close menu' : 'Open menu'} aria-expanded={open} onClick={() => setOpen(!open)} style={{ padding: '0 8px' }}><Icon name="menu" /></button>
+        <span className="brand" style={{ fontWeight: 700 }}>W1GIV</span>
+        <span style={{ fontSize: 15, fontWeight: 600, minWidth: 0, flex: '0 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{current?.label}</span>
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}><TxMeter compact /><UtcClock size={18} label={false} /><button className="btn" aria-label="Search" onClick={() => { setOpen(false); setSearch(true); }} style={{ padding: '0 8px' }}><Icon name="search" /></button></div>
       </div>
-      <Sidebar status={status} open={open} onNavigate={() => setOpen(false)} />
-      <main className="page" id="main" tabIndex={-1}>{SYNC_BANNER.has(route) && <SyncBanner />}{RADIO_PAGES.has(route) ? <RadioGate>{route === '/scanner' || route === '/tune' ? <RadioPart><Page /></RadioPart> : <Page />}</RadioGate> : <Page />}</main>
+      <Sidebar status={status} open={open} onNavigate={() => setOpen(false)} onSearch={() => { setOpen(false); setSearch(true); }} />
+      <CallPanel />
+      <main className="page" id="main" tabIndex={-1}>{SYNC_BANNER.has(route) && <SyncBanner />}{RADIO_PAGES.has(route) ? <RadioGate>{route === '/scanner' || route === '/tune' ? <RadioPart style={{ display: 'flex', flexDirection: 'column', gap: 18 }}><Page /></RadioPart> : <Page />}</RadioGate> : <Page />}</main>
+      <Palette open={search} onClose={() => setSearch(false)} />
+      <Notes />
+      {/* says the new page's name to a screen reader */}
+      <div className="sr" role="status">{name}</div>
     </div>
   );
 }

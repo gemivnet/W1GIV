@@ -9,7 +9,9 @@ export interface SatPass {
   /** On the server's curated list of voice satellites in use. */
   active: boolean;
   aos: string; los: string; tca: string; maxEl: number; aosAz: number; losAz: number; maxAz: number;
-  durationS: number; track: TrackPoint[];
+  durationS: number;
+  /** Its path across the sky: fetched for one pass at a time (satsApi.track). */
+  track?: TrackPoint[];
 }
 export interface LinkInfo { hz: number; lowHz?: number; highHz?: number; mode: string | null }
 export interface SatInfo {
@@ -29,16 +31,17 @@ async function get<T>(path: string): Promise<T> {
 
 export const satsApi = {
   list: () => get<SatsReply>('/api/sats'),
-  passes: (hours = 24, minEl = 0) => get<PassesReply>(`/api/sats/passes?hours=${hours}&minEl=${minEl}`),
+  /** Without the path points, which are 90% of the size. */
+  passes: (hours = 24, minEl = 0) => get<PassesReply>(`/api/sats/passes?hours=${hours}&minEl=${minEl}&track=0`),
+  track: (p: Pick<SatPass, 'norad' | 'aos'>) => get<{ id: string; track: TrackPoint[] }>(`/api/sats/passes/track?norad=${p.norad}&aos=${encodeURIComponent(p.aos)}`),
 };
 
 /** The next pass (in progress or upcoming) at or above `minEl` degrees, optionally of one kind ('FM', 'Linear'), of a
  *  satellite on the curated active list unless `active: false`. Undefined when there is none in the next 24 hours or
  *  no elements yet. For Operate's "Up next". */
 export async function nextPass(opts: { minEl?: number; kinds?: SatKind[]; active?: boolean } = {}): Promise<SatPass | undefined> {
-  const r = await satsApi.passes(24, opts.minEl ?? 15);
-  const now = Date.now();
-  return r.passes.find((p) => Date.parse(p.los) > now && (!opts.kinds || opts.kinds.includes(p.kind)) && (opts.active === false || p.active !== false));
+  const q = new URLSearchParams({ minEl: String(opts.minEl ?? 15), ...(opts.kinds ? { kinds: opts.kinds.join() } : {}), ...(opts.active === false ? { active: '0' } : {}) });
+  return (await get<{ pass: SatPass | null }>(`/api/sats/next?${q}`)).pass ?? undefined;
 }
 
 /** Hook form of nextPass: `{ data, error, loading, reload }`. */
@@ -58,7 +61,7 @@ const C = 299_792.458;
 export const doppler = (hz: number, rangeRate: number, dir: 'up' | 'down') => (dir === 'down' ? hz * (1 - rangeRate / C) : hz / (1 - rangeRate / C));
 
 /** Range rate (km/s) at time t, interpolated along the pass track; clamped to the ends outside the pass. */
-export function rangeRateAt(p: SatPass, t: number): { rr: number; rate: number } {
+export function rangeRateAt(p: { track: TrackPoint[] }, t: number): { rr: number; rate: number } {
   const tr = p.track;
   const ts = tr.map((x) => Date.parse(x.t));
   let i = ts.findIndex((x) => x > t);

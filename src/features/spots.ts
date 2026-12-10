@@ -12,9 +12,10 @@ import { Reply, type Feature } from './types.js';
 import type { Config, Station } from '../config.js';
 import type { Log } from '../db.js';
 import { bandFromFreq, modeGroup } from '../qso.js';
-import { resolveCall } from './dxcc.js';
+import { resolveCall, usCqZone } from './dxcc.js';
 import { gridToLatLon, pathTo } from '../geo.js';
-import { awardScope, clock } from '../extras.js';
+import { awardBehind, awardMissing, awards, awardScope, cachedStates, clock, VUCC_GOAL, type AwardKind } from '../extras.js';
+import { AwardNeeds, isNeeded, parkState, type SpotNeed } from './spots/needs.js';
 
 export type SpotSource = 'cluster' | 'rbn' | 'pota';
 export type Needed = 'entity' | 'grid' | 'call' | 'band' | 'mode' | null;
@@ -498,17 +499,21 @@ export class Worked {
   entityBandMode = new Set<string>();
   private sig = '';
   private checked = 0;
+  private log: Log | null = null;
+  private needs: AwardNeeds | null = null;
 
   refresh(log: Log, force = false): void {
-    if (!force && Date.now() - this.checked < 30_000) return;
+    if (!force && this.log === log && Date.now() - this.checked < 30_000) return;
     this.checked = Date.now();
     const s = log.db.prepare('SELECT COUNT(*) AS n, MAX(updated_at) AS u FROM qsos').get() as { n: number; u: string | null };
     // Only what counts for the live station's own awards: never an archived profile's contacts, never a busted call
     const { home, scope } = awardScope(log.stationList);
     const ids = home === null ? null : [...new Set([...scope.dxcc.stations, ...scope.vucc.stations])];
     const sig = `${s.n}|${s.u}|${ids?.join(',')}`;
-    if (sig === this.sig) return;
+    if (sig === this.sig && this.log === log) return;
     this.sig = sig;
+    this.log = log;
+    this.needs = null;
     this.calls.clear(); this.callBand.clear(); this.callBandMode.clear(); this.entities.clear(); this.grids.clear();
     this.entityBand.clear(); this.entityBandMode.clear();
     const rows = log.db.prepare(`SELECT DISTINCT call, band, mode_group AS mg, json_extract(fields, '$.DXCC') AS dx,
@@ -543,6 +548,21 @@ export class Worked {
     if (!this.entityBand.has(`${k}|${s.band}`)) return 'band';
     if (s.mode && !this.entityBandMode.has(`${k}|${s.band}|${modeGroup(s.mode)}`)) return 'mode';
     return null;
+  }
+
+  /** What the spot would add to each award, worked and confirmed kept apart (worked out on first use after the log changed). */
+  awards(s: Spot): { state?: string; stateFrom?: 'park' | 'lookup'; awards: SpotNeed[]; entityKnown: boolean } {
+    if (!this.log || isBeacon(s)) return { awards: [], entityKnown: false };
+    this.needs ??= new AwardNeeds(awards(this.log));
+    const r = resolveCall(this.log, s.call);
+    const us = r && [291, 6, 110].includes(r.dxcc);
+    const park = us ? parkState(s.location) : null;
+    // W1AW/4 is not in the state his license says
+    const looked = us && !park && !/\/(\d|P|M)$/.test(s.call.toUpperCase()) ? cachedStates(this.log).get(splitCall(s.call).base) : undefined;
+    const state = park ?? looked ?? (r?.dxcc === 6 ? 'AK' : r?.dxcc === 110 ? 'HI' : null);
+    const zone = !r ? null : r.dxcc === 291 ? (state ? usCqZone(state) ?? null : null) : r.cqz;
+    const needs = this.needs.of({ dxcc: r?.dxcc ?? null, entity: r?.entity ?? null, state, zone, grid: VHF.has(s.band) ? commentGrid(s.comment) ?? null : null, band: s.band });
+    return { ...(state ? { state } : {}), ...(park || looked ? { stateFrom: park ? 'park' as const : 'lookup' as const } : {}), awards: needs, entityKnown: !!r };
   }
 
   /** A call never worked (any band). Beacons and WSPR never count. */
@@ -736,16 +756,26 @@ export interface SpotOut extends Spot {
   newCall: boolean;
   /** Every source that has this station on this band (cluster, POTA, RBN), newest first. */
   sources: SpotSource[];
+  /** US state: from the park, or from the callsign lookup cache. */
+  state?: string; stateFrom?: 'park' | 'lookup';
+  /** What it would add to the live station's awards (new, or worked but not confirmed), strongest first. Empty: all confirmed. */
+  awards?: SpotNeed[];
+  /** The DXCC entity is known: an empty awards list then means everything is confirmed. */
+  entityKnown?: boolean;
 }
+
+type Marks = Pick<Worked, 'needed' | 'newCall'> & Partial<Pick<Worked, 'awards'>>;
 
 /**
  * The spots that pass the filters, newest first, one row per station and band: a station spotted by the cluster,
  * POTA and RBN at once is one row, carrying the park from the POTA spot. needed=true keeps what is needed;
- * newcalls=true also keeps calls never worked. band is left out by bandCounts.
+ * newcalls=true also keeps calls never worked. award=DXCC,WAS keeps what moves one of those awards; status=new or
+ * unconfirmed only what is that for one. band is left out by bandCounts.
  */
-function filtered(list: Spot[], w: Pick<Worked, 'needed' | 'newCall'>, q: URLSearchParams, useBand: boolean): SpotOut[] {
+function filtered(list: Spot[], w: Marks, q: URLSearchParams, useBand: boolean): SpotOut[] {
   const set = (k: string) => { const v = q.get(k); return v ? new Set(v.toUpperCase().split(',').map((x) => x.trim()).filter(Boolean)) : null; };
-  const bands = useBand ? set('band') : null, modes = set('mode'), sources = set('source');
+  const bands = useBand ? set('band') : null, modes = set('mode'), sources = set('source'), award = set('award');
+  const status = ['new', 'unconfirmed'].includes(q.get('status') ?? '') ? q.get('status') : null;
   const onlyNeeded = q.get('needed') === 'true', calls = q.get('newcalls') === 'true';
   const out: SpotOut[] = [];
   const seen = new Map<string, SpotOut>();
@@ -757,25 +787,35 @@ function filtered(list: Spot[], w: Pick<Worked, 'needed' | 'newCall'>, q: URLSea
     const kept = seen.get(key);
     if (kept) {
       if (!kept.sources.includes(s.source)) kept.sources.push(s.source);
-      if (!kept.park && s.park) Object.assign(kept, { park: s.park, parkName: s.parkName, location: s.location });
+      if (!kept.park && s.park) {
+        Object.assign(kept, { park: s.park, parkName: s.parkName, location: s.location });
+        // the park also says the state
+        if (w.awards) Object.assign(kept, w.awards(kept));
+      }
       continue;
     }
     const needed = w.needed(s), newCall = w.newCall(s);
-    if (onlyNeeded && !needed && !(calls && newCall)) continue;
-    const o: SpotOut = { ...s, needed, newCall, sources: [s.source] };
+    const o: SpotOut = { ...s, needed, newCall, sources: [s.source], ...w.awards?.(s) };
     seen.set(key, o);
     out.push(o);
   }
-  return out;
+  // filtered after the sources are folded together: a park spot can tell the state of a cluster one
+  return out.filter((o) => {
+    const a = o.awards ?? [];
+    if (onlyNeeded && !o.needed && !(calls && o.newCall) && !a.some(isNeeded)) return false;
+    if (award && !a.some((n) => award.has(n.award) && (!status || n.status === status))) return false;
+    if (status && !award && !a.some((n) => n.status === status)) return false;
+    return true;
+  });
 }
 
-export function querySpots(list: Spot[], w: Pick<Worked, 'needed' | 'newCall'>, q: URLSearchParams): SpotOut[] {
+export function querySpots(list: Spot[], w: Marks, q: URLSearchParams): SpotOut[] {
   const limit = Math.min(Math.max(Number(q.get('limit')) || 200, 1), 500);
   return filtered(list, w, q, true).slice(0, limit);
 }
 
 /** Rows per band for the same filters as querySpots (without the band one), so the band chips match the list. */
-export function bandCounts(list: Spot[], w: Pick<Worked, 'needed' | 'newCall'>, q: URLSearchParams): Record<string, number> {
+export function bandCounts(list: Spot[], w: Marks, q: URLSearchParams): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const s of filtered(list, w, q, false)) counts[s.band] = (counts[s.band] ?? 0) + 1;
   return counts;
@@ -795,6 +835,23 @@ export function seedSpots(list: { call: string; freq: number; mode: string; sour
   }
 }
 
+/** Current spots that would fill one entity, state, CQ zone or grid for the live station, one row per station and band. */
+export function spotsFilling(log: Log, kind: AwardKind, key: string, band?: string): SpotOut[] {
+  useResolver(log);
+  worked.refresh(log);
+  const K = key.toUpperCase(), B = band?.toUpperCase();
+  return filtered(currentSpots(), worked, new URLSearchParams(), false).filter((s) => {
+    if (B && s.band !== B) return false;
+    if (isBeacon(s)) return false;
+    if (kind === 'state') return s.state === K;
+    if (kind === 'grid') return !!VUCC_GOAL[s.band] && commentGrid(s.comment) === K;
+    const r = resolveCall(log, s.call);
+    if (!r) return false;
+    if (kind === 'dxcc') return String(r.dxcc) === K;
+    return (r.dxcc === 291 ? (s.state ? String(usCqZone(s.state)) : '') : String(r.cqz)) === K;
+  });
+}
+
 export const spots: Feature = {
   name: 'spots',
   routes: [
@@ -807,6 +864,21 @@ export const spots: Feature = {
         return querySpots(buffer.list(), worked, url.searchParams);
       },
     },
+    {
+      // Behind one square of an award: ?kind=dxcc|state|zone|grid &key= &band= &station=. The contacts that count (by the
+      // station's own award rules) and, for the live station, who is on the air now that would fill it.
+      method: 'GET', path: '/api/awards/detail',
+      handle: ({ log, url }) => {
+        const q = url.searchParams, kind = q.get('kind') as AwardKind, key = q.get('key') ?? '';
+        if (!['dxcc', 'state', 'zone', 'grid'].includes(kind) || !key) return new Reply(400, { error: 'send kind (dxcc, state, zone or grid) and key' });
+        const band = q.get('band') || undefined;
+        const live = awardScope(log.stationList).home;
+        const b = awardBehind(log, kind, key, { band, station: q.get('station') || undefined });
+        const isLive = b.station === live;
+        return { kind, key, ...b, live: isLive, spots: isLive ? spotsFilling(log, kind, key, band).slice(0, 40) : [] };
+      },
+    },
+    { method: 'GET', path: '/api/awards/missing', handle: ({ log, url }) => awardMissing(log, url.searchParams.get('station') || undefined) },
     {
       // Spot our own signal on the DX cluster (the owner's "Spot me" button): once per band per 15 minutes, only on an
       // amateur band, through the cluster login the feed already holds. The cluster's echo of the spot is the proof.

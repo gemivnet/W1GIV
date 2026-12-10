@@ -2,9 +2,10 @@
 // scan's numbers and curves, and what changed against the baseline and the previous scan from the same place.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Antenna } from '../api/rigs';
+import { useConfirm } from './ui';
 import { vnaApi, type Analysis, type BandRow, type Job, type LiveFrame, type Profile, type Profiles, type ScanItem, type VnaStatus } from '../api/vna';
 
-const BLUE = '#0071E3', ORANGE = '#E8682A', GREEN = '#1B9E6B', GRID = '#EEEEF0', MUTED = '#6E6E73';
+const BLUE = '#0071E3', ORANGE = '#E8682A', GREEN = '#1B9E6B', GRID = '#EEEEF0', MUTED = '#5E5E63';
 const ROLE: Record<string, { color: string; label: string; dash?: string }> = {
   now: { color: BLUE, label: 'This scan' }, baseline: { color: ORANGE, label: 'Baseline', dash: '5 4' }, previous: { color: GREEN, label: 'Previous', dash: '2 3' },
 };
@@ -63,7 +64,7 @@ function SwrPlot({ curves, lo, hi, bands = [], markers = [], height = 190, title
           return (
             <g key={bd.name}>
               <rect x={x(Math.max(lo, bd.lo))} y={Y0} width={Math.max(1, x(Math.min(hi, bd.hi)) - x(Math.max(lo, bd.lo)))} height={Y1 - Y0} fill="#F4F4F6" />
-              {show && <text x={cx} y={Y0 - 5} textAnchor="middle" fontSize="10" fill={MUTED}>{bd.name}</text>}
+              {show && <text x={cx} y={Y0 - 5} textAnchor="middle" fontSize="10.5" fill={MUTED}>{bd.name}</text>}
             </g>
           ); }); })()}
         <g stroke={GRID} strokeWidth="1"><path d={SWR_TICKS.filter((t) => t <= top).map((t) => `M${X0} ${y(t).toFixed(1)}H${X1}`).join(' ')} /></g>
@@ -98,14 +99,14 @@ function Smith({ curves, dots }: { curves: { role: string; pts: [number, number]
       </g>
       <circle cx={c} cy={c} r={R} fill="none" stroke="#C7C7CC" />
       <circle cx={c} cy={c} r={R / 3} fill="none" stroke="#C7C7CC" strokeDasharray="3 3" />
-      <text x={c + R / 3 * 0.75} y={c - R / 3 * 0.75} fontSize="9" fill={MUTED}>SWR 2</text>
-      <text x={c} y={11} textAnchor="middle" fontSize="9" fill={MUTED}>inductive (+jX)</text>
-      <text x={c} y={S - 3} textAnchor="middle" fontSize="9" fill={MUTED}>capacitive (-jX)</text>
+      <text x={c + R / 3 * 0.75} y={c - R / 3 * 0.75} fontSize="10.5" fill={MUTED}>SWR 2</text>
+      <text x={c} y={11} textAnchor="middle" fontSize="10.5" fill={MUTED}>inductive (+jX)</text>
+      <text x={c} y={S - 3} textAnchor="middle" fontSize="10.5" fill={MUTED}>capacitive (-jX)</text>
       {[...curves].reverse().map((k) => {
         const r = ROLE[k.role] ?? ROLE.now!;
         return <path key={k.role} d={k.pts.map(([re, im], i) => `${i ? 'L' : 'M'}${X(re).toFixed(1)} ${Y(im).toFixed(1)}`).join(' ')} fill="none" stroke={r.color} strokeWidth={k.role === 'now' ? 1.6 : 1.2} strokeDasharray={r.dash} />;
       })}
-      {dots.map((d) => <g key={d.label}><circle cx={X(d.g[0])} cy={Y(d.g[1])} r="3.2" fill={BLUE} stroke="#fff" /><text x={X(d.g[0]) + 5} y={Y(d.g[1]) - 4} fontSize="9.5" fill="#1D1D1F">{d.label}</text></g>)}
+      {dots.map((d) => <g key={d.label}><circle cx={X(d.g[0])} cy={Y(d.g[1])} r="3.2" fill={BLUE} stroke="#fff" /><text x={X(d.g[0]) + 5} y={Y(d.g[1]) - 4} fontSize="10.5" fill="#1D1D1F">{d.label}</text></g>)}
     </svg>
   );
 }
@@ -137,7 +138,7 @@ function Dtf({ dtf }: { dtf: NonNullable<Analysis['dtf']> }) {
 
 type Mode = null | 'calibrate' | 'measure' | 'live' | 'settings';
 
-export default function VnaPanel({ antenna, onNote }: { antenna: Antenna; onNote: (s: string) => void }) {
+export default function VnaPanel({ antenna, onNote, onScan }: { antenna: Antenna; onNote: (s: string) => void; /** The scan on screen, for the page around it. */ onScan?: (a: Analysis | null) => void }) {
   const [st, setSt] = useState<VnaStatus | null>(null);
   const [profs, setProfs] = useState<Profiles | null>(null);
   const [scans, setScans] = useState<ScanItem[]>([]);
@@ -154,6 +155,7 @@ export default function VnaPanel({ antenna, onNote }: { antenna: Antenna; onNote
   useEffect(() => { void loadStatus(); vnaApi.profiles().then(setProfs, (e: Error) => setErr(e.message)); }, []);
   useEffect(() => { setMode(null); setAn(null); void loadScans(); }, [antenna.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (sel === null) { setAn(null); return; } vnaApi.scan(sel).then(setAn, (e: Error) => setErr(e.message)); }, [sel]);
+  useEffect(() => { onScan?.(an); }, [an]); // eslint-disable-line react-hooks/exhaustive-deps
   // status: every 10 s, every second while a job runs
   useEffect(() => { const t = setInterval(() => { void loadStatus(); }, busy ? 1000 : 10_000); return () => clearInterval(t); }, [busy]);
 
@@ -189,14 +191,14 @@ export default function VnaPanel({ antenna, onNote }: { antenna: Antenna; onNote
         {st && <span className={calAge === null ? 'chip warn' : calAge > 7 ? 'chip warn' : 'chip'}>{calAge === null ? 'Not calibrated' : `Calibrated ${ago(calAge)}`}</span>}
         {st?.txHeld && <span className="chip warn" title={st.txHeld}>Transmit held</span>}
         <div style={{ flex: 1 }} />
-        <input ref={file} type="file" accept=".s1p,.s2p,.json" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
+        <input ref={file} aria-label="NanoVNA file to import" type="file" accept=".s1p,.s2p,.json" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
         {profile && <>
-          <button className={mode === 'calibrate' ? 'btn bp' : 'btn'} disabled={busy && mode !== 'calibrate'} onClick={() => setMode(mode === 'calibrate' ? null : 'calibrate')}>Calibrate</button>
-          <button className={mode === 'measure' ? 'btn bp' : 'btn'} disabled={busy && mode !== 'measure'} onClick={() => setMode(mode === 'measure' ? null : 'measure')}>Measure</button>
-          <button className={mode === 'live' ? 'btn bp' : 'btn'} disabled={busy} onClick={() => setMode(mode === 'live' ? null : 'live')}>Live SWR</button>
+          <button className={mode === 'calibrate' ? 'btn bp' : 'btn'} aria-expanded={mode === 'calibrate'} disabled={busy && mode !== 'calibrate'} onClick={() => setMode(mode === 'calibrate' ? null : 'calibrate')}>Calibrate</button>
+          <button className={mode === 'measure' ? 'btn bp' : 'btn'} aria-expanded={mode === 'measure'} disabled={busy && mode !== 'measure'} onClick={() => setMode(mode === 'measure' ? null : 'measure')}>Measure</button>
+          <button className={mode === 'live' ? 'btn bp' : 'btn'} aria-expanded={mode === 'live'} disabled={busy} onClick={() => setMode(mode === 'live' ? null : 'live')}>Live SWR</button>
         </>}
         <button className="btn" onClick={() => file.current?.click()}>Import</button>
-        {profile && <button className={mode === 'settings' ? 'btn bp' : 'btn'} onClick={() => setMode(mode === 'settings' ? null : 'settings')}>Settings</button>}
+        {profile && <button className={mode === 'settings' ? 'btn bp' : 'btn'} aria-expanded={mode === 'settings'} onClick={() => setMode(mode === 'settings' ? null : 'settings')}>Settings</button>}
       </div>
       {err && <div className="soft" role="alert" style={{ padding: '8px 12px', fontSize: 13, color: '#B0001A' }}>{err}</div>}
       {st?.agent.online && st.agent.error && <div className="soft" style={{ padding: '8px 12px', fontSize: 13 }}>Last problem on the PC: {st.agent.error}</div>}
@@ -222,7 +224,7 @@ function SetUp({ profs, antenna, done }: { profs: Profiles; antenna: Antenna; do
       <label style={{ ...fld, flex: '1 1 260px' }}><span className="lbl">WHAT KIND OF ANTENNA IS {antenna.name.toUpperCase()}?</span>
         <select className="inp" value={tpl} onChange={(x) => setTpl(x.target.value)}>{Object.entries(profs.templates).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
       <button className="btn bp" onClick={() => vnaApi.saveProfile(antenna.id, { template: tpl }).then((r) => done(r.profile), (x: Error) => setE(x.message))}>Set up the NanoVNA for it</button>
-      {e && <span style={{ color: '#B0001A', fontSize: 13 }}>{e}</span>}
+      {e && <span role="alert" style={{ color: '#B0001A', fontSize: 13 }}>{e}</span>}
     </div>
   );
 }
@@ -257,7 +259,7 @@ function Calibrate({ st, act, waitJob }: { st: VnaStatus | null; act: (fn: () =>
   });
   return (
     <div className="soft" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div style={{ display: 'flex', gap: 6 }}>
+      <div aria-label="Calibration steps" role="group" style={{ display: 'flex', gap: 6 }}>
         {(['open', 'short', 'load'] as const).map((s, i) => <span key={s} className={step === s ? 'chip info' : (['short', 'load', 'done'].indexOf(step) >= i) ? 'chip ok' : 'chip'}>{i + 1} {s.toUpperCase()}</span>)}
       </div>
       {step !== 'done' && <>
@@ -268,8 +270,8 @@ function Calibrate({ st, act, waitJob }: { st: VnaStatus | null; act: (fn: () =>
         </div>
       </>}
       {job && <Progress job={job} />}
-      {result?.ok && <div style={{ fontSize: 13 }}>Calibrated {result.grids} sweep{result.grids === 1 ? '' : 's'}. With the LOAD still on, the corrected reflection is {result.loadRlDb?.toFixed(0)} dB down{(result.loadRlDb ?? 99) < 30 ? ': that is poor; check the LOAD is screwed on firmly and calibrate again' : ', which is good'}. Put your SMA-to-coax adapter on PORT 1 and use the same one every time.</div>}
-      {result && !result.ok && <div style={{ fontSize: 13, color: '#B0001A' }}>Not saved: {result.problems.join('; ')}. Start again with the OPEN.</div>}
+      {result?.ok && <div role="status" style={{ fontSize: 13 }}>Calibrated {result.grids} sweep{result.grids === 1 ? '' : 's'}. With the LOAD still on, the corrected reflection is {result.loadRlDb?.toFixed(0)} dB down{(result.loadRlDb ?? 99) < 30 ? ': that is poor; check the LOAD is screwed on firmly and calibrate again' : ', which is good'}. Put your SMA-to-coax adapter on PORT 1 and use the same one every time.</div>}
+      {result && !result.ok && <div role="alert" style={{ fontSize: 13, color: '#B0001A' }}>Not saved: {result.problems.join('; ')}. Start again with the OPEN.</div>}
     </div>
   );
 }
@@ -330,7 +332,7 @@ function Live({ profile, antenna }: { profile: Profile; antenna: Antenna }) {
         <button className={on ? 'btn br' : 'btn bp'} onClick={() => setOn(!on)}>{on ? 'Stop' : 'Start'}</button>
         <span style={{ fontSize: 12, color: 'var(--muted)' }}>For trimming an antenna, or wiggling connectors to find a bad one. Transmitting is held while it runs.</span>
       </div>
-      {e && <div style={{ fontSize: 13, color: '#B0001A' }}>{e}</div>}
+      {e && <div role="alert" style={{ fontSize: 13, color: '#B0001A' }}>{e}</div>}
       {frame && <>
         <SwrPlot curves={[{ f: frame.f, swr: frame.swr, role: 'now' }]} lo={frame.f[0]!} hi={frame.f[frame.f.length - 1]!} markers={frame.markers} height={220} />
         <div style={{ fontSize: 12, color: 'var(--muted)' }}>{frame.calibrated ? `Calibrated (${frame.calibrated}).` : 'Not calibrated for this range: the NanoVNA\'s raw reading.'}{frame.z0 !== 50 ? ` Against ${frame.z0} Ω.` : ''}</div>
@@ -377,7 +379,7 @@ function Settings({ profile, profs, antenna, act, saved }: { profile: Profile; p
       </div>
       <div style={{ fontSize: 12, color: 'var(--muted)' }}>Other sweeps: {p.sweeps.map((s) => `${s.name} (${s.start}-${s.stop} MHz, ${s.points} points)`).join(', ') || 'none'}{p.dtfSweep ? `; distance to fault from ${p.dtfSweep}` : ''}. A new or changed sweep needs a fresh calibration.</div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-        <select className="inp" style={{ width: 'auto' }} value={tpl} onChange={(e) => setTpl(e.target.value)}><option value="">Start from a template...</option>{Object.entries(profs.templates).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        <select className="inp" aria-label="Template" style={{ width: 'auto' }} value={tpl} onChange={(e) => setTpl(e.target.value)}><option value="">Start from a template...</option>{Object.entries(profs.templates).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
         <button className="btn" disabled={!tpl} onClick={() => act(async () => { const r = await vnaApi.saveProfile(antenna.id, { template: tpl }); setP(r.profile); setMarkers(r.profile.markers.join(', ')); })}>Apply template</button>
         <div style={{ flex: 1 }} />
         <button className="btn bp" onClick={save}>Save</button>
@@ -477,17 +479,21 @@ function ScanView({ an }: { an: Analysis }) {
 }
 
 function History({ scans, sel, pick, act, reload }: { scans: ScanItem[]; sel: number | null; pick: (id: number) => void; act: (fn: () => Promise<unknown>) => Promise<void>; reload: () => void }) {
+  const confirm = useConfirm();
+  const remove = async (s: ScanItem) => {
+    if (await confirm({ title: 'Delete this scan?', body: `${when(s.taken)}, at the ${s.location}${s.baseline ? '. It is the baseline the others are compared with' : ''}. This cannot be undone.`, action: 'Delete', danger: true })) await act(async () => { await vnaApi.removeScan(s.id); reload(); });
+  };
   return (
     <div style={{ display: 'flex', flexDirection: 'column' }}>
       <span className="lbl" style={{ padding: '4px 0 6px' }}>ALL SCANS</span>
       {[...scans].reverse().map((s) => (
-        <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 34, borderTop: '1px solid var(--line2)', fontSize: 12, background: s.id === sel ? '#F4F7FD' : undefined, padding: '0 6px' }}>
-          <a href={`#scan-${s.id}`} onClick={(e) => { e.preventDefault(); pick(s.id); }} style={{ fontWeight: 600, width: 150, color: 'var(--ink)' }}>{when(s.taken)}</a>
+        <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', minHeight: 34, borderTop: '1px solid var(--line2)', fontSize: 12, background: s.id === sel ? '#F4F7FD' : undefined, padding: '0 6px' }}>
+          <button type="button" className="linkbtn" aria-current={s.id === sel ? 'true' : undefined} onClick={() => pick(s.id)} style={{ fontWeight: 600, width: 150, color: 'var(--ink)', textAlign: 'left', flex: 'none' }}>{when(s.taken)}</button>
           <span className="chip" style={{ height: 20 }}>{s.location}</span>
           {s.baseline && <span className="chip info" style={{ height: 20 }}>baseline</span>}
           <span style={{ flex: 1, color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.note}</span>
           {!s.baseline && <button className="btn" style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => act(async () => { await vnaApi.setBaseline(s.id); reload(); })}>Make baseline</button>}
-          <button className="btn" style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => { if (window.confirm('Delete this scan?')) void act(async () => { await vnaApi.removeScan(s.id); reload(); }); }}>Delete</button>
+          <button className="btn" style={{ height: 24, padding: '0 8px', fontSize: 12 }} aria-label={`Delete the scan of ${when(s.taken)}`} onClick={() => void remove(s)}>Delete</button>
         </div>
       ))}
     </div>

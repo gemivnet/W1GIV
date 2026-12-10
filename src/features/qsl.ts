@@ -8,7 +8,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Log, QsoRow } from '../db.js';
-import { clock } from '../extras.js';
+import { awardScope, clock } from '../extras.js';
 import { utcTime } from './contest.js';
 import { resolveCall } from './dxcc.js';
 import { lookupCall, type LookupOptions, type LookupSource } from './lookup.js';
@@ -83,7 +83,7 @@ export function cardWarnings(log: Log, qsoId: number): string[] {
   const out: string[] = [];
   if (busted(q)) out.push('This QSO is marked busted.');
   const e = entityOf(log, q);
-  const conf = confirmedEntities(log);
+  const conf = confirmedEntities(log, q.station);
   const name = e.entity ? titleName(e.entity) : 'This entity';
   if (q.lotw_qsl === 1) out.push('This QSO is already confirmed on LoTW.');
   else if (e.dxcc !== null && conf.lotw.has(e.dxcc)) out.push(`${name} is already confirmed on LoTW.`);
@@ -98,12 +98,17 @@ export function cardWarnings(log: Log, qsoId: number): string[] {
 
 const titleName = (s: string) => (s === s.toUpperCase() ? s.toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase()).replace(/(?!^)\b(Of|And|The)\b/g, (w) => w.toLowerCase()) : s);
 
-/** DXCC entities confirmed by LoTW, and by a paper card received. */
-function confirmedEntities(log: Log): { lotw: Set<number>; paper: Set<number> } {
+/**
+ * DXCC entities confirmed by LoTW, and by a paper card received, for one station by the award rules (the live one when
+ * none is given): an archived profile's confirmations count for itself, never for the live station.
+ */
+function confirmedEntities(log: Log, station?: string): { lotw: Set<number>; paper: Set<number> } {
+  const { home, scope } = awardScope(log.stationList, station);
+  const ids = home === null ? null : new Set(scope.dxcc.stations);
   const lotw = new Set<number>(), paper = new Set<number>();
   const rows = log.db.prepare(`SELECT q.*, c.rcvd_at FROM qsos q LEFT JOIN qsl_cards c ON c.qso_id = q.id WHERE q.lotw_qsl = 1 OR c.rcvd_at IS NOT NULL`).all() as unknown as (QsoRow & { rcvd_at: string | null })[];
   for (const r of rows) {
-    if (busted(r)) continue;
+    if (busted(r) || (ids && !ids.has(r.station))) continue;
     const { dxcc } = entityOf(log, r);
     if (dxcc === null) continue;
     if (r.lotw_qsl) lotw.add(dxcc);
@@ -112,7 +117,14 @@ function confirmedEntities(log: Log): { lotw: Set<number>; paper: Set<number> } 
   return { lotw, paper };
 }
 
-function toCard(log: Log, c: CardRow, conf?: { lotw: Set<number> }): Card {
+type Conf = (station: string) => { lotw: Set<number> };
+/** confirmedEntities per station, each worked out once. */
+function confirmedBy(log: Log): Conf {
+  const m = new Map<string, { lotw: Set<number> }>();
+  return (station) => { let c = m.get(station); if (!c) m.set(station, c = confirmedEntities(log, station)); return c; };
+}
+
+function toCard(log: Log, c: CardRow, conf?: Conf): Card {
   const q = log.qso(c.qso_id)!;
   const f = JSON.parse(q.fields) as Record<string, string>;
   const e = entityOf(log, q);
@@ -123,7 +135,7 @@ function toCard(log: Log, c: CardRow, conf?: { lotw: Set<number> }): Card {
     postageCents: c.postage_cents, enclosed: c.enclosed, rcvdAt: c.rcvd_at, rcvdRoute: c.rcvd_route, note: c.note,
     qso: { call: q.call, ts: q.ts, band: q.band, mode: q.submode || q.mode, freq: q.freq, rstSent: f.RST_SENT ?? '', rstRcvd: f.RST_RCVD ?? '', station: q.station },
     entity: e.entity, dxcc: e.dxcc, domestic: e.dxcc !== null && US_POST.has(e.dxcc),
-    lotwConfirmed: e.dxcc !== null && !!conf?.lotw.has(e.dxcc),
+    lotwConfirmed: e.dxcc !== null && !!conf?.(q.station).lotw.has(e.dxcc),
     waitingDays: c.sent_at && !c.rcvd_at ? Math.floor((now - Date.parse(c.sent_at)) / 86_400_000) : null,
     scans,
   };
@@ -196,7 +208,7 @@ export function listCards(log: Log, tab: Tab): Card[] {
   const where = tab === 'send' ? 'queued_at IS NOT NULL AND sent_at IS NULL ORDER BY route, queued_at'
     : tab === 'await' ? 'sent_at IS NOT NULL AND rcvd_at IS NULL ORDER BY sent_at'
       : 'rcvd_at IS NOT NULL ORDER BY rcvd_at DESC';
-  const conf = confirmedEntities(log);
+  const conf = confirmedBy(log);
   return (log.db.prepare(`SELECT * FROM qsl_cards WHERE qso_id IN (SELECT id FROM qsos) AND ${where}`).all() as unknown as CardRow[]).map((c) => toCard(log, c, conf));
 }
 
@@ -222,12 +234,14 @@ export function summary(log: Log) {
  * return paper cards) and the LoTW or eQSL alternative.
  */
 export async function suggestions(log: Log, limit = 30, opts: LookupOptions = {}) {
+  const { home, scope } = awardScope(log.stationList);
+  const ids = home === null ? null : new Set(scope.dxcc.stations); // the live station's own: never an archive's
   const conf = confirmedEntities(log);
   const carded = new Set((log.db.prepare('SELECT qso_id FROM qsl_cards').all() as { qso_id: number }[]).map((r) => r.qso_id));
   const cardedEntities = new Set<number>();
   const best = new Map<number, { qso: QsoRow; entity: string | null; n: number; fromCall: boolean }>();
   for (const q of log.db.prepare('SELECT * FROM qsos ORDER BY ts DESC').all() as unknown as QsoRow[]) {
-    if (busted(q)) continue;
+    if (busted(q) || (ids && !ids.has(q.station))) continue;
     const e = entityOf(log, q);
     if (e.dxcc === null || conf.lotw.has(e.dxcc) || conf.paper.has(e.dxcc)) continue;
     if (carded.has(q.id)) { cardedEntities.add(e.dxcc); continue; }
@@ -267,11 +281,11 @@ export function queueCard(log: Log, b: Record<string, unknown>): Card {
   const reason = String(b.reason ?? ex?.reason ?? '').slice(0, 80);
   if (ex) {
     log.db.prepare('UPDATE qsl_cards SET route = ?, via = ?, reason = ?, queued_at = COALESCE(queued_at, ?) WHERE id = ?').run(route, via, reason, now, ex.id);
-    return toCard(log, cardRow(log, ex.id)!, confirmedEntities(log));
+    return toCard(log, cardRow(log, ex.id)!, confirmedBy(log));
   }
   const r = log.db.prepare('INSERT INTO qsl_cards (qso_id, route, via, reason, queued_at, enclosed, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .run(qsoId, route, via, reason, now, '', '', now);
-  return toCard(log, cardRow(log, Number(r.lastInsertRowid))!, confirmedEntities(log));
+  return toCard(log, cardRow(log, Number(r.lastInsertRowid))!, confirmedBy(log));
 }
 
 /**
@@ -340,7 +354,7 @@ export function updateCard(log: Log, id: number, b: Record<string, unknown>): Ca
   log.db.prepare(`UPDATE qsl_cards SET route = ?, via = ?, reason = ?, note = ?, queued_at = ?, sent_at = ?, postage_cents = ?, enclosed = ?,
     rcvd_at = ?, rcvd_route = ? WHERE id = ?`).run(next.route, next.via, next.reason, next.note, next.queued_at, next.sent_at, next.postage_cents,
     next.enclosed, next.rcvd_at, next.rcvd_route, id);
-  return toCard(log, cardRow(log, id)!, confirmedEntities(log));
+  return toCard(log, cardRow(log, id)!, confirmedBy(log));
 }
 
 /** A card arrived for a QSO: mark it received, and queue a reply when none was sent. */
@@ -395,7 +409,7 @@ export function matchScan(log: Log, scanId: number, b: Record<string, unknown>):
   if (!log.qso(qsoId)) throw new Bad('no such QSO');
   const card = receiveCard(log, qsoId, { route: b.route, at: b.at });
   log.db.prepare('UPDATE qsl_scans SET card_id = ?, call = ? WHERE id = ?').run(card.id, log.qso(qsoId)!.call, scanId);
-  return toCard(log, cardRow(log, card.id)!, confirmedEntities(log));
+  return toCard(log, cardRow(log, card.id)!, confirmedBy(log));
 }
 
 // ── labels ────────────────────────────────────────────────────────────
@@ -468,7 +482,7 @@ CREATE TABLE IF NOT EXISTS qsl_scans (
     {
       method: 'GET', path: /^\/api\/qsl\/qso\/(?<id>\d+)$/, handle: ({ log, params }) => {
         const c = cardFor(log, Number(params.id));
-        return { card: c ? toCard(log, c, confirmedEntities(log)) : null, warnings: cardWarnings(log, Number(params.id)) };
+        return { card: c ? toCard(log, c, confirmedBy(log)) : null, warnings: cardWarnings(log, Number(params.id)) };
       },
     },
     { method: 'POST', path: /^\/api\/qsl\/qso\/(?<id>\d+)\/received$/, handle: wrap(async (c) => { const b = await obj(c); return receiveCard(c.log, Number(c.params.id), { at: b.at, route: b.route, reply: b.reply !== false }); }) },

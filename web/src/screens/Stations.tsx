@@ -1,15 +1,15 @@
 // Station profiles: stations.yaml through /api/stations (create, edit, archive, delete), per-station counts from
 // /api/status, and a mobile profile's current position (typed or from the browser's GPS). Each profile's QRZ logbook
 // (/api/qrz: linked or not, counts) and "Sync QRZ now".
-import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { CertInfo, Station, StationKind, StationSummary } from '../api';
 import { gpsGrid, profilesApi, type ProfileInput } from '../api/stations';
 import { liveStation, useApp } from '../app';
 import { Link } from '../router';
-import { Loading, PageHeader, Seg, useNarrow } from '../components/ui';
+import { Loading, PageHeader, Seg, useConfirm, useNarrow, useNotes } from '../components/ui';
 import { date, n } from '../format';
 import { netFetch, useLoad } from '../api';
-import { qrzApi, runLine, type QrzStation } from '../api/qrz';
+import { qrzApi, runLine, type QrzRun, type QrzStation } from '../api/qrz';
 const SETS = ['Call suffix', 'Grid', 'County / state', 'CQ + ITU zones', 'LoTW station location', 'Which awards a QSO counts toward'];
 
 function Kv({ rows }: { rows: [string, ReactNode, boolean?][] }) {
@@ -82,7 +82,7 @@ function ProfileCard({ s, sum, live, certs, qrz, onEdit }: { s: Station; sum?: S
     <section className="card" aria-label={s.name} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12, borderColor: live ? '#0071E3' : undefined }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 17, fontWeight: 700 }}>{s.name}</div>
+          <h2 style={{ fontSize: 17, fontWeight: 700 }}>{s.name}</h2>
           <div className="m" style={{ fontSize: 13, color: 'var(--ink2)', marginTop: 2 }}>{s.callsign}</div>
         </div>
         <span className={st.cls}>{st.label}</span>
@@ -91,7 +91,7 @@ function ProfileCard({ s, sum, live, certs, qrz, onEdit }: { s: Station; sum?: S
       {s.kind === 'mobile' && !s.archive && <MobilePosition s={s} />}
       <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5, borderTop: '1px solid var(--line2)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 6, marginTop: 'auto' }}>
         <span>{note}</span>
-        <span style={{ display: 'flex', gap: 14 }}><Link to="/logbook" style={{ fontWeight: 500 }}>Open in logbook</Link><button type="button" onClick={onEdit} style={{ border: 0, background: 'none', padding: 0, font: 'inherit', fontWeight: 500, color: 'var(--blue)', cursor: 'pointer' }}>Edit</button></span>
+        <span style={{ display: 'flex', gap: 14 }}><Link to={`/logbook?station=${encodeURIComponent(s.id)}`} style={{ fontWeight: 500 }}>Open in logbook</Link><button type="button" className="linkbtn" aria-label={`Edit ${s.name}`} onClick={onEdit} style={{ fontWeight: 500 }}>Edit</button></span>
       </div>
     </section>
   );
@@ -133,6 +133,7 @@ function ProfileForm({ s, kind, qsos, onDone }: { s?: Station; kind: StationKind
   const { stations } = useApp();
   const [f, setF] = useState<ProfileInput>(s ? { ...s, cqZone: s.cqZone ?? '', ituZone: s.ituZone ?? '' } : { ...BLANK[kind], callsign: stations.find((x) => !x.archive)?.callsign ?? '' });
   const [err, setErr] = useState('');
+  const confirm = useConfirm();
   const set = (k: keyof ProfileInput) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const k = f.kind ?? 'fixed';
   async function submit(e: FormEvent) {
@@ -176,11 +177,11 @@ function ProfileForm({ s, kind, qsos, onDone }: { s?: Station; kind: StationKind
         {s && <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={!!f.archive} onChange={set('archive')} /> Archive (history only)</label>}
         {(f.upload ?? true) && !f.archive && <label style={{ display: 'flex', gap: 6, alignItems: 'center', flex: '1 1 260px' }}><span style={{ color: 'var(--muted)' }}>TQSL location</span><input className="inp" value={f.tqslLocation ?? ''} placeholder="made from the call and grid" onChange={set('tqslLocation')} style={{ flex: 1 }} /></label>}
       </div>
-      {err && <div role="status" className="chip bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{err}</div>}
+      {err && <div role="alert" className="chip bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{err}</div>}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <button className="btn bp" type="submit">{s ? 'Save' : 'Add profile'}</button>
         <button className="btn" type="button" onClick={() => onDone()}>Cancel</button>
-        {s && qsos === 0 && <button className="btn" type="button" onClick={() => { if (confirm(`Delete ${s.name}? It has no QSOs.`)) void profilesApi.drop(s.id).then(() => onDone(`${s.name} deleted.`), (x: Error) => setErr(x.message)); }}>Delete</button>}
+        {s && qsos === 0 && <button className="btn" type="button" onClick={() => void confirm({ title: `Delete ${s.name}?`, body: 'It has no QSOs, so nothing in the log changes.', action: 'Delete', danger: true }).then((yes) => { if (yes) void profilesApi.drop(s.id).then(() => onDone(`${s.name} deleted.`), (x: Error) => setErr(x.message)); })}>Delete</button>}
       </div>
     </form>
   );
@@ -189,13 +190,13 @@ function ProfileForm({ s, kind, qsos, onDone }: { s?: Station; kind: StationKind
 export default function Stations() {
   const { stations, status, refresh } = useApp();
   const narrow = useNarrow();
-  const [note, setNote] = useState('');
+  const say = useNotes();
   const [editing, setEditing] = useState<{ s?: Station; kind: StationKind } | null>(null);
   const qrz = useLoad(() => qrzApi.state());
   // Profiles that overlap in a way the assignment rules cannot settle (their shared QSOs would stay unassigned)
   const warn = useLoad(async () => (await (await netFetch('/api/stations/warnings')).json()) as { warnings: { ids: [string, string]; text: string }[] }, [stations]);
-  const [qrzNote, setQrzNote] = useState('');
   const [qrzBusy, setQrzBusy] = useState(false);
+  const before = useRef<string | null>(null);
   const qrzById = new Map(qrz.data?.stations.map((z) => [z.station, z]));
   const anyLinked = !!qrz.data?.stations.some((z) => z.linked);
   const syncing = qrzBusy || !!qrz.data?.running;
@@ -206,23 +207,26 @@ export default function Stations() {
     return () => clearTimeout(t);
   }, [qrz.data, qrz.reload]);
   useEffect(() => {
-    if (qrzBusy && qrz.data && !qrz.data.running && qrzNote.startsWith('QRZ sync running')) {
+    // the run ours became (a later finish than the one before it) is over: say how it went
+    if (before.current !== null && qrz.data && !qrz.data.running && qrz.data.lastRun && qrz.data.lastRun.finished !== before.current) {
+      before.current = null;
       setQrzBusy(false);
-      if (qrz.data.lastRun) setQrzNote(runLine(qrz.data.lastRun));
+      say(runLine(qrz.data.lastRun), { tone: qrz.data.lastRun.ok ? 'ok' : 'warn' });
     }
-  }, [qrz.data, qrzBusy, qrzNote]);
+  }, [qrz.data, say]);
   async function syncQrz() {
-    setQrzBusy(true); setQrzNote('');
+    setQrzBusy(true);
     try {
       const r = await qrzApi.sync();
-      if (r.status === 202) { setQrzNote('QRZ sync running: a long queue takes a few minutes. This page updates when it is done.'); qrz.reload(); return; }
-      setQrzNote(runLine(r.body as Parameters<typeof runLine>[0]));
+      if (r.status === 202) { before.current = qrz.data?.lastRun?.finished ?? ''; say('QRZ sync running: a long queue takes a few minutes. This page updates when it is done.'); qrz.reload(); return; }
+      const run = r.body as QrzRun;
+      say(runLine(run), { tone: run.ok ? 'ok' : 'warn' });
       setQrzBusy(false); qrz.reload();
-    } catch (e) { setQrzNote(`QRZ sync failed: ${(e as Error).message}`); setQrzBusy(false); qrz.reload(); }
+    } catch (e) { say(`QRZ sync failed: ${(e as Error).message}`, { tone: 'bad' }); setQrzBusy(false); qrz.reload(); }
   }
   const live = liveStation(stations);
   const sums = new Map(status?.stations.map((x) => [x.station, x]));
-  const done = (msg?: string) => { setEditing(null); if (msg) { setNote(msg); refresh(); } };
+  const done = (msg?: string) => { setEditing(null); if (msg) { say(msg, { tone: 'ok' }); refresh(); } };
   const order = [...stations].sort((a, b) => Number(a.archive) - Number(b.archive) || Number(b.id === live?.id) - Number(a.id === live?.id) || (b.from ?? '').localeCompare(a.from ?? ''));
 
   return (
@@ -232,9 +236,7 @@ export default function Stations() {
         <button className="btn bp" onClick={() => setEditing({ kind: 'portable' })}>New profile</button>
       </PageHeader>
 
-      {note && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{note}</div>}
       {warn.data?.warnings.map((w) => <div key={w.ids.join('|')} role="alert" className="chip warn" style={{ height: 'auto', padding: '8px 12px', fontSize: 13, whiteSpace: 'normal', lineHeight: 1.45 }}>{w.text}</div>)}
-      {qrzNote && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{qrzNote}</div>}
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 14, background: 'var(--soft)', borderRadius: 12, padding: '12px 16px', fontSize: 13, color: 'var(--ink2)', flexWrap: 'wrap' }}>
         <span className="lbl">A PROFILE SETS</span>

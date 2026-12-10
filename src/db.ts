@@ -17,7 +17,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { AdifRecord } from './adif.js';
 import type { Station } from './config.js';
-import { bandEdges, core, modeGroup, sameContact, MATCH_WINDOW_MS, type QsoCore } from './qso.js';
+import { adifMode, bandEdges, bandFromFreq, core, modeGroup, sameContact, MATCH_WINDOW_MS, type QsoCore } from './qso.js';
 import { assignStation, localDay, stationDefaults, UNASSIGNED } from './stations.js';
 import { qrzAdif, qrzFields, qrzHash } from './qrzlog/record.js';
 
@@ -32,6 +32,25 @@ export interface QsoFilter {
   /** Only these rows (an export of a selection). */
   ids?: number[];
   limit?: number; offset?: number;
+}
+
+/** List order: newest first (two QSOs in one second keep a fixed order, so paging and previous / next agree). */
+const orderOf = (f: QsoFilter): string => (f.sort === 'qsl' ? 'lotw_qsl_date DESC, ts DESC, id DESC' : 'ts DESC, id DESC');
+
+/** The Logbook's filters from a query string, as GET /api/qsos reads them. */
+export function qsoFilter(q: URLSearchParams, cfg: { stations: Station[]; qrzLogbooks?: Record<string, string> }): QsoFilter {
+  const get = (k: string) => q.get(k) || undefined;
+  const f: QsoFilter = {
+    station: get('station'), since: get('since'), until: get('until'), call: get('call'), lotwStatus: get('lotw'), qrzStatus: get('qrz'),
+    q: get('q'), band: get('band'), mode: get('mode'),
+    confirmed: q.get('confirmed') === null ? undefined : q.get('confirmed') === 'true' || q.get('confirmed') === '1',
+    sort: q.get('sort') === 'qsl' ? 'qsl' : 'time',
+    notStations: q.get('archive') === 'false' ? cfg.stations.filter((s) => s.archive).map((s) => s.id) : undefined,
+    ids: q.get('ids') ? q.get('ids')!.split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0) : undefined,
+  };
+  // a QRZ state means a QRZ logbook: rows of stations without one (and unassigned rows) are not "to upload"
+  if (f.qrzStatus) f.notStations = [...(f.notStations ?? []), ...cfg.stations.filter((s) => !(cfg.qrzLogbooks ?? {})[s.id]).map((s) => s.id), UNASSIGNED];
+  return f;
 }
 
 function qsoWhere(f: QsoFilter): { where: string[]; args: (string | number)[] } {
@@ -134,19 +153,38 @@ CREATE TABLE IF NOT EXISTS events (
   summary TEXT NOT NULL,
   detail TEXT
 );
+-- One row per ADIF import (src/importer.ts), and the qsos rows it added, filled in or found already there, so an
+-- import can be undone. 'state' is how an added row looked right after the import: one that looks different now has
+-- been changed since, and undo leaves it alone. A QSO that is deleted drops out (its id may be used again).
+CREATE TABLE IF NOT EXISTS log_imports (
+  id INTEGER PRIMARY KEY, at TEXT NOT NULL, source TEXT NOT NULL, records INTEGER NOT NULL, added INTEGER NOT NULL,
+  merged INTEGER NOT NULL, skipped INTEGER NOT NULL, by_station TEXT NOT NULL, undone_at TEXT, result TEXT, removed TEXT
+);
+CREATE TABLE IF NOT EXISTS log_import_rows (
+  import_id INTEGER NOT NULL, qso_id INTEGER NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (import_id, qso_id)
+);
+CREATE INDEX IF NOT EXISTS log_import_rows_qso ON log_import_rows(qso_id);
+CREATE TRIGGER IF NOT EXISTS log_import_rows_gone AFTER DELETE ON qsos BEGIN
+  DELETE FROM log_import_rows WHERE qso_id = OLD.id;
+END;
 `;
 
-/** What the QSO page may change (src/server.ts PUT /api/qsos/:id). Empty strings clear a field. */
+/** What the QSO page may change (PUT /api/qsos/:id, PUT /api/logentry/:id). Empty strings clear a field. */
 export interface QsoEdit {
   call?: string; band?: string; mode?: string; submode?: string; freq?: string;
   /** ISO 8601 UTC start time. */
   time?: string;
   rstSent?: string; rstRcvd?: string; grid?: string; name?: string; qth?: string; comment?: string; notes?: string;
+  /** Their state; my power in watts, rig and antenna (empty: back to the station's own). */
+  state?: string; power?: string; rig?: string; antenna?: string;
 }
 
 export interface AddResult {
   id: number;
   created: boolean;
+  /** Merged into a row that was already there, and filled in something that row was missing. */
+  filled?: boolean;
   station: string;
 }
 
@@ -257,7 +295,7 @@ export class Log {
         .prepare('UPDATE qsos SET fields = ?, defaults = ?, lotw_status = ?, freq = COALESCE(freq, ?), sources = ?, updated_at = ? WHERE id = ?')
         .run(JSON.stringify(sortKeys(merged)), JSON.stringify(defaults), status, rec.FREQ ?? null, sources.join(','), now, existing.id);
       this.qrzRefresh([existing.id]);
-      return { id: existing.id, created: false, station: existing.station };
+      return { id: existing.id, created: false, station: existing.station, filled: JSON.stringify(sortKeys(merged)) !== existing.fields };
     }
     const st = this.station(stationId);
     const r = this.db
@@ -284,14 +322,22 @@ export class Log {
     const rows = this.db
       .prepare('SELECT * FROM qsos WHERE call = ? AND band = ? AND station = ? AND ts BETWEEN ? AND ? ORDER BY ts')
       .all(c.call, c.band, stationId, lo, hi) as unknown as QsoRow[];
-    const hits = rows.filter((r) => {
-      if (!sameContact(c, { call: r.call, band: r.band, modeGroup: r.mode_group as QsoCore['modeGroup'], ts: r.ts } as QsoCore)) return false;
-      if (fromLotw || r.source === 'lotw') return true;
-      const sameMode = modeKey(r.mode, r.submode) === modeKey(c.mode, c.submode);
-      return sameMode || Math.abs(Date.parse(r.ts) - Date.parse(c.ts)) <= 2 * 60 * 1000;
-    });
-    hits.sort((a, b) => Math.abs(Date.parse(a.ts) - Date.parse(c.ts)) - Math.abs(Date.parse(b.ts) - Date.parse(c.ts)));
-    return hits[0];
+    return alike(c, rows, fromLotw)[0];
+  }
+
+  /**
+   * QSOs already in the log that a contact typed by hand is probably the same as: findMatch's rule, but on every
+   * station (a wrong date or grid may have put one of the two elsewhere). Nearest in time first.
+   */
+  probableDuplicates(c: QsoCore): QsoRow[] {
+    const at = (ms: number) => new Date(Date.parse(c.ts) + ms).toISOString().replace('.000Z', 'Z');
+    return alike(c, this.db.prepare('SELECT * FROM qsos WHERE call = ? AND band = ? AND ts BETWEEN ? AND ? ORDER BY ts')
+      .all(c.call, c.band, at(-MATCH_WINDOW_MS), at(MATCH_WINDOW_MS)) as unknown as QsoRow[], false);
+  }
+
+  /** The fields a new QSO would take from its station (rig, the antenna for its band), before it is saved. */
+  defaultsOf(rec: AdifRecord, stationId: string): AdifRecord {
+    return defaultsFor(rec, this.station(stationId), this.db);
   }
 
   /** Every field of a QSO as served and exported: the station's defaults under what the sources said. */
@@ -301,11 +347,17 @@ export class Log {
 
   qsos(filter: QsoFilter = {}): QsoRow[] {
     const { where, args } = qsoWhere(filter);
-    const order = filter.sort === 'qsl' ? 'lotw_qsl_date DESC, ts DESC' : 'ts DESC';
+    const order = orderOf(filter);
     const sql = `SELECT * FROM qsos ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY ${order}
       LIMIT ? OFFSET ?`;
     args.push(filter.limit ?? -1, filter.offset ?? 0);
     return this.db.prepare(sql).all(...args) as unknown as QsoRow[];
+  }
+
+  /** Every matching id, in list order (paging left out). */
+  qsoIds(filter: QsoFilter = {}): number[] {
+    const { where, args } = qsoWhere(filter);
+    return (this.db.prepare(`SELECT id FROM qsos ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY ${orderOf(filter)}`).all(...args) as { id: number }[]).map((r) => r.id);
   }
 
   countQsos(filter: QsoFilter = {}): number {
@@ -476,17 +528,33 @@ export class Log {
     if (f.APP_W1GIV_BUSTED === 'Y') throw new Error('this QSO is marked busted; edit the corrected one');
     const set = (k: string, v: string | undefined) => { if (v === undefined) return; const t = v.trim(); if (t) f[k] = t; else delete f[k]; };
     set('RST_SENT', e.rstSent); set('RST_RCVD', e.rstRcvd); set('NAME', e.name); set('QTH', e.qth);
-    set('COMMENT', e.comment); set('NOTES', e.notes);
+    set('COMMENT', e.comment); set('NOTES', e.notes); set('MY_RIG', e.rig); set('MY_ANTENNA', e.antenna);
+    if (e.power !== undefined) set('TX_PWR', watts(e.power));
+    if (e.state !== undefined) { const t = e.state.trim(); if (t && !/^[A-Z0-9]{1,3}$/i.test(t)) throw new Error('state: the two letter code'); set('STATE', t.toUpperCase()); }
     if (e.grid !== undefined) { const g = e.grid.trim(); if (g && !/^[A-R]{2}\d{2}([A-X]{2}(\d{2})?)?$/i.test(g)) throw new Error('grid: a 4, 6 or 8 character locator'); set('GRIDSQUARE', g); }
     const next = { ...f };
-    if (e.call !== undefined) { const c = e.call.trim().toUpperCase(); if (!/^[A-Z0-9/]{3,20}$/.test(c) || !/\d/.test(c)) throw new Error('call: not a callsign'); next.CALL = c; }
+    if (e.call !== undefined) { const c = e.call.trim().toUpperCase(); if (!isCall(c)) throw new Error('call: not a callsign'); next.CALL = c; }
     if (e.band !== undefined) next.BAND = e.band.trim().toUpperCase();
-    if (e.mode !== undefined) next.MODE = e.mode.trim().toUpperCase();
-    if (e.submode !== undefined) { const m = e.submode.trim().toUpperCase(); if (m) next.SUBMODE = m; else delete next.SUBMODE; }
-    if (e.freq !== undefined) { const fr = e.freq.trim(); if (fr && !(Number(fr) > 0)) throw new Error('freq: MHz'); if (fr) next.FREQ = fr; else delete next.FREQ; }
+    if (e.mode !== undefined) {
+      // FT4 or USB typed as the mode is a submode in ADIF (MFSK, SSB)
+      const m = adifMode(e.mode, e.submode);
+      next.MODE = m.MODE;
+      if (m.SUBMODE) next.SUBMODE = m.SUBMODE; else delete next.SUBMODE;
+    } else if (e.submode !== undefined) { const m = e.submode.trim().toUpperCase(); if (m) next.SUBMODE = m; else delete next.SUBMODE; }
+    if (e.freq !== undefined) {
+      const fr = e.freq.trim();
+      if (fr && !(Number(fr) > 0)) throw new Error('freq: MHz');
+      if (fr) next.FREQ = fr; else delete next.FREQ;
+      // a frequency and a band that disagree would go to LoTW as a QSO nobody can match
+      const on = bandFromFreq(fr);
+      if (fr && !on) throw new Error(`freq: ${fr} MHz is not on an amateur band`);
+      if (on && e.band === undefined) next.BAND = on;
+      else if (on && next.BAND !== on) throw new Error(`freq: ${fr} MHz is not on ${next.BAND}`);
+    }
     if (e.time !== undefined) {
       const t = new Date(e.time);
       if (Number.isNaN(t.getTime())) throw new Error('time: not a date');
+      if (t.getTime() > Date.now() + FUTURE_MS && t.toISOString().slice(0, 19) !== r.ts.slice(0, 19)) throw new Error('time: that is in the future (the time is UTC)');
       const iso = t.toISOString();
       next.QSO_DATE = iso.slice(0, 10).replace(/-/g, '');
       next.TIME_ON = iso.slice(11, 19).replace(/:/g, '');
@@ -497,13 +565,28 @@ export class Log {
       if (edges && (Number(next.FREQ) < edges[0] || Number(next.FREQ) > edges[1])) delete next.FREQ;
     }
     // a new call: the old call's entity and places are someone else's
-    if (next.CALL !== r.call) for (const k of CALL_FIELDS) delete next[k];
+    if (next.CALL !== r.call) {
+      for (const k of CALL_FIELDS) delete next[k];
+      if (e.state?.trim()) next.STATE = e.state.trim().toUpperCase();
+    }
     const c = core(next);
     if (!c) throw new Error('call, band, date and time are needed');
     if (!bandEdges(c.band)) throw new Error(`band: ${c.band} is not an amateur band`);
     const coreChanged = c.call !== r.call || c.band !== r.band || c.mode !== r.mode || c.submode !== (r.submode || '') || c.ts !== r.ts;
-    const sent = !!r.lotw_uploaded_at || r.lotw_status === 'uploaded' || r.lotw_status === 'in_lotw';
+    const sent = isSent(r);
     const now = new Date().toISOString();
+    // A new time may be another station's day: never onto an archive or nowhere, and never left where it was made up
+    let station = r.station;
+    if (c.ts !== r.ts) {
+      const to = assignStation(next, this.stations), st = this.station(to);
+      if (to !== r.station) {
+        if (!st) throw new Error('time: no station profile covers that date');
+        if (st.archive) throw new Error(`time: that date belongs to ${st.name}, an archived station`);
+        station = to;
+      }
+      const inDates = (x: Station | undefined, ts: string) => !x || ((!x.from || localDay(ts) >= x.from) && (!x.to || localDay(ts) <= x.to));
+      if (st && !inDates(st, c.ts) && (to !== r.station || inDates(st, r.ts))) throw new Error(`time: ${st.name} is dated ${st.from ?? 'the start'} to ${st.to ?? 'now'}`);
+    }
     if (coreChanged && sent) {
       // the old call's entity, state and LoTW notes belong to the old record
       const fresh: AdifRecord = {};
@@ -516,8 +599,17 @@ export class Log {
       this.markBusted(id, a.id);
       return { id: a.id, busted: id };
     }
-    this.db.prepare(`UPDATE qsos SET call = ?, band = ?, mode = ?, submode = ?, mode_group = ?, ts = ?, freq = ?, fields = ?, updated_at = ? WHERE id = ?`)
-      .run(c.call, c.band, c.mode, c.submode, modeGroup(c.mode, c.submode), c.ts, next.FREQ ?? null, JSON.stringify(sortKeys(next)), now, id);
+    const st = this.station(station);
+    let defaults = JSON.parse(r.defaults || '{}') as AdifRecord;
+    if (station !== r.station) defaults = defaultsFor(next, st, this.db);
+    else if (c.band !== r.band && defaults.MY_ANTENNA) {
+      // the antenna came from the station for the old band
+      const a = antennaForBand(this.db, st?.antenna ?? defaults.MY_ANTENNA, c.band);
+      if (a === null) delete defaults.MY_ANTENNA; else defaults.MY_ANTENNA = a;
+    }
+    this.db.prepare(`UPDATE qsos SET station = ?, lotw_status = ?, defaults = ?, call = ?, band = ?, mode = ?, submode = ?, mode_group = ?, ts = ?, freq = ?, fields = ?, updated_at = ? WHERE id = ?`)
+      .run(station, station === r.station ? r.lotw_status : statusFor('new', st), JSON.stringify(defaults),
+        c.call, c.band, c.mode, c.submode, modeGroup(c.mode, c.submode), c.ts, next.FREQ ?? null, JSON.stringify(sortKeys(next)), now, id);
     this.qrzRefresh([id]);
     this.event('edit', true, `QSO ${id} (${r.call}) changed${coreChanged ? `: now ${c.call} ${c.band} ${c.mode} ${c.ts}` : ''}`, { id });
     return { id };
@@ -531,19 +623,11 @@ export class Log {
   deleteQso(id: number): { deleted: boolean; busted: boolean; undo?: number } {
     const r = this.qso(id);
     if (!r) throw new Error('no such QSO');
-    const sent = !!r.lotw_uploaded_at || r.lotw_status === 'uploaded' || r.lotw_status === 'in_lotw';
-    if (sent) { this.markBusted(id); return { deleted: false, busted: true }; }
+    if (isSent(r)) { this.markBusted(id); return { deleted: false, busted: true }; }
     let undo = 0;
     this.db.exec('BEGIN');
     try {
-      const has = (t: string) => !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
-      if (has('qsl_cards')) {
-        if (has('qsl_scans')) this.db.prepare('UPDATE qsl_scans SET card_id = NULL WHERE card_id IN (SELECT id FROM qsl_cards WHERE qso_id = ?)').run(id);
-        this.db.prepare('DELETE FROM qsl_cards WHERE qso_id = ?').run(id);
-      }
-      if (has('contest_qsos')) this.db.prepare('UPDATE contest_qsos SET qso_id = NULL, created_main = 0 WHERE qso_id = ?').run(id);
-      this.db.prepare('DELETE FROM lotw_records WHERE qso_id = ?').run(id);
-      this.db.prepare('DELETE FROM qsos WHERE id = ?').run(id);
+      this.drop(id);
       undo = this.event('delete', true, `QSO ${id} (${r.call} ${r.band} ${r.mode} ${r.ts}) deleted`, { id, call: r.call, fields: JSON.parse(r.fields) as AdifRecord });
       this.db.exec('COMMIT');
     } catch (err) {
@@ -551,6 +635,24 @@ export class Log {
       throw err;
     }
     return { deleted: true, busted: false, undo };
+  }
+
+  /**
+   * Take one QSO out of the log and off everything that points at it (the caller holds the transaction). Refuses one
+   * that was sent to LoTW: that can only be marked busted.
+   */
+  drop(id: number): void {
+    const r = this.qso(id);
+    if (!r) return;
+    if (isSent(r)) throw new Error(`QSO ${id} was sent to LoTW`);
+    const has = (t: string) => !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
+    if (has('qsl_cards')) {
+      if (has('qsl_scans')) this.db.prepare('UPDATE qsl_scans SET card_id = NULL WHERE card_id IN (SELECT id FROM qsl_cards WHERE qso_id = ?)').run(id);
+      this.db.prepare('DELETE FROM qsl_cards WHERE qso_id = ?').run(id);
+    }
+    if (has('contest_qsos')) this.db.prepare('UPDATE contest_qsos SET qso_id = NULL, created_main = 0 WHERE qso_id = ?').run(id);
+    this.db.prepare('DELETE FROM lotw_records WHERE qso_id = ?').run(id);
+    this.db.prepare('DELETE FROM qsos WHERE id = ?').run(id);
   }
 
   /** Put back a QSO deleted from the QSO page, from the record its delete event kept. Once only. */
@@ -643,6 +745,33 @@ export class Log {
   unlock(name: string): void {
     this.db.prepare('DELETE FROM state WHERE k = ?').run(`lock.${name}`);
   }
+}
+
+/** LoTW has it, or was sent it: what LoTW holds can never be taken back. */
+export const isSent = (r: Pick<QsoRow, 'lotw_status' | 'lotw_uploaded_at'>): boolean => !!r.lotw_uploaded_at || r.lotw_status === 'uploaded' || r.lotw_status === 'in_lotw';
+
+/** A QSO may be dated this far ahead of the server's clock (another clock running fast), no more. */
+export const FUTURE_MS = 10 * 60_000;
+
+/** A callsign as it may be logged: W1AW, W1AW/M, VP2E/W1AW. */
+export const isCall = (c: string): boolean => /^[A-Z0-9/]{3,20}$/.test(c) && /\d/.test(c) && /[A-Z]/.test(c) && !/^\/|\/\/|\/$/.test(c);
+
+/** Power as typed ("100", "100 W"): watts for TX_PWR, '' for none. Throws when it is not a power. */
+export function watts(text: string): string {
+  const t = text.trim().replace(/\s*w(atts?)?$/i, '').replace(',', '.');
+  if (!t) return '';
+  if (!/^\d+(\.\d+)?$/.test(t) || !(Number(t) > 0) || Number(t) > 2000) throw new Error('power: watts, for example 100');
+  return String(Number(t));
+}
+
+/** The rows that are the same contact as c, nearest in time first (see Log.findMatch). */
+function alike(c: QsoCore, rows: QsoRow[], fromLotw: boolean): QsoRow[] {
+  const off = (r: QsoRow) => Math.abs(Date.parse(r.ts) - Date.parse(c.ts));
+  return rows.filter((r) => {
+    if (!sameContact(c, { call: r.call, band: r.band, modeGroup: r.mode_group as QsoCore['modeGroup'], ts: r.ts } as QsoCore)) return false;
+    if (fromLotw || r.source === 'lotw') return true;
+    return modeKey(r.mode, r.submode) === modeKey(c.mode, c.submode) || off(r) <= 2 * 60 * 1000;
+  }).sort((a, b) => off(a) - off(b));
 }
 
 /** Fields that describe the other station by its call. */

@@ -5,8 +5,8 @@
 // word (ahead, behind, even, unclear) with one rule; this page only shows them, with the evidence next to each number.
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useLoad } from '../api';
-import { PageHeader, Loading, Failed } from '../components/ui';
-import { useToasts } from '../components/Toasts';
+import { PageHeader, Loading, Failed, useNotes } from '../components/ui';
+import { Link, useQueryState } from '../router';
 import { rigsApi } from '../api/rigs';
 import { perfApi, evidence, notEnough, sdb, standing, verdict, type Change, type Compare, type Day, type Judged, type Scorecard, type Source, type Variant, type VariantIn, type Word } from '../api/perf';
 
@@ -174,8 +174,8 @@ function ScoreCard({ sc, p, setP, band, setBand, variants, loading }: { sc: Scor
                 <table className="tbl" style={{ width: '100%', fontSize: 12 }}>
                   <thead><tr><th>Band</th><th style={{ textAlign: 'right' }}>Transmit</th><th style={{ textAlign: 'right' }}>Receive</th></tr></thead>
                   <tbody>{sc.bands.map((b) => (
-                    <tr key={b.band} className="click" onClick={() => setBand(b.band)} title={`Show ${b.band.toLowerCase()} only`}>
-                      <td>{b.band.toLowerCase()}{b.tx.pairs ? <span style={{ color: 'var(--muted)' }}> {b.source === 'wspr' ? 'WSPR' : 'PSK'}</span> : null}</td>
+                    <tr key={b.band}>
+                      <td><button type="button" className="linkbtn" onClick={() => setBand(b.band)} title={`Show ${b.band.toLowerCase()} only`}>{b.band.toLowerCase()}</button>{b.tx.pairs ? <span style={{ color: 'var(--muted)' }}> {b.source === 'wspr' ? 'WSPR' : 'PSK'}</span> : null}</td>
                       {[b.tx, b.rx].map((s, i) => <td key={i} className="m" title={s.pairs ? evidence(s) : ''} style={{ textAlign: 'right', color: wordColour(s.ok ? s.word : null) }}>{cellText(s)}</td>)}
                     </tr>
                   ))}</tbody>
@@ -343,10 +343,10 @@ function TrendBody({ variants }: { variants: Variant[] }) {
 
 const emptyForm = (): VariantIn => ({ name: '', details: '', effective: new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16), antennaId: null, bands: [], notes: '' });
 
-function VariantsBody({ variants, reload }: { variants: Variant[]; reload: () => void }) {
-  const toast = useToasts();
+function VariantsBody({ variants, reload, add, onAdded }: { variants: Variant[]; reload: () => void; /** start a new one for this antenna */ add: number | null; onAdded: () => void }) {
+  const say = useNotes();
   const ants = useLoad(() => rigsApi.antennas(), []);
-  const [form, setForm] = useState<VariantIn | null>(null);
+  const [form, setForm] = useState<VariantIn | null>(add ? { ...emptyForm(), antennaId: add } : null);
   const [editing, setEditing] = useState<number | null>(null);
   const save = async (e: FormEvent) => {
     e.preventDefault();
@@ -354,21 +354,25 @@ function VariantsBody({ variants, reload }: { variants: Variant[]; reload: () =>
     const body = { ...form, effective: new Date(form.effective).toISOString() };
     try {
       if (editing) await perfApi.saveVariant(editing, body); else await perfApi.addVariant(body);
-      toast.push(editing ? 'Variant saved.' : 'New variant: data from its effective date on counts toward it.');
-      setForm(null); setEditing(null); reload();
-    } catch (err) { toast.push((err as Error).message, 'bad'); }
+      say(editing ? 'Variant saved.' : 'New variant: data from its effective date on counts toward it.', { tone: 'ok' });
+      setForm(null); setEditing(null); reload(); onAdded();
+    } catch (err) { say((err as Error).message, { tone: 'bad' }); }
   };
   const edit = (v: Variant) => {
     setEditing(v.id);
     setForm({ name: v.name, details: v.details, effective: new Date(Date.parse(v.effective) - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16), antennaId: v.antennaId, bands: v.bands, notes: v.notes });
   };
   const remove = async (v: Variant) => {
-    if (!confirm(`Delete the variant "${v.name}"? The data stays; it then counts toward the variant before it.`)) return;
-    await perfApi.deleteVariant(v.id); reload();
+    try { await perfApi.deleteVariant(v.id); } catch (e) { say((e as Error).message, { tone: 'bad' }); return; }
+    reload();
+    say(`"${v.name}" deleted. Its data now counts toward the variant before it.`, { undo: async () => {
+      await perfApi.addVariant({ name: v.name, details: v.details, effective: v.effective, antennaId: v.antennaId, bands: v.bands, notes: v.notes });
+      reload();
+      return `"${v.name}" is back.`;
+    } });
   };
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      {toast.view}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <Note>One entry per change to the antenna. Each runs from its date until the next one for the same bands.</Note><div style={{ flex: 1 }} />
         {!form && <button className="btn" type="button" onClick={() => { setEditing(null); setForm(emptyForm()); }}>New variant</button>}
@@ -383,7 +387,7 @@ function VariantsBody({ variants, reload }: { variants: Variant[]; reload: () =>
             </select></label>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">BANDS (EMPTY = ALL)</span><input className="inp" value={form.bands.join(', ')} placeholder="40m, 20m" onChange={(e) => setForm({ ...form, bands: e.target.value.split(/[,\s]+/).filter(Boolean) })} /></label>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4, gridColumn: '1 / -1' }}><span className="lbl">DETAILS</span><textarea className="inp" rows={3} value={form.details} placeholder="Height, shape, feed line, tuner, where it runs" onChange={(e) => setForm({ ...form, details: e.target.value })} /></label>
-          <div style={{ display: 'flex', gap: 8, gridColumn: '1 / -1' }}><button className="btn primary" type="submit">{editing ? 'Save' : 'Add variant'}</button><button className="btn" type="button" onClick={() => { setForm(null); setEditing(null); }}>Cancel</button></div>
+          <div style={{ display: 'flex', gap: 8, gridColumn: '1 / -1' }}><button className="btn bp" type="submit">{editing ? 'Save' : 'Add variant'}</button><button className="btn" type="button" onClick={() => { setForm(null); setEditing(null); onAdded(); }}>Cancel</button></div>
         </form>
       )}
       {variants.length === 0 ? <Note>No variants yet. Add the antenna as it is now.</Note> : variants.map((v) => (
@@ -393,8 +397,9 @@ function VariantsBody({ variants, reload }: { variants: Variant[]; reload: () =>
             <Note>{fmtDay(v.effective)} to {v.until ? fmtDay(v.until) : 'now'}{v.bands.length ? ` · ${v.bands.join(', ').toLowerCase()}` : ''}</Note>
             {v.details && <div style={{ fontSize: 13 }}>{v.details}</div>}
           </div>
-          <button className="btn" type="button" style={{ height: 28 }} onClick={() => edit(v)}>Edit</button>
-          <button className="btn" type="button" style={{ height: 28 }} onClick={() => void remove(v)}>Delete</button>
+          {v.antennaId !== null && <Link className="btn" style={{ height: 28 }} to={`/antenna-lab?antenna=${v.antennaId}`}>NanoVNA scans</Link>}
+          <button className="btn" type="button" style={{ height: 28 }} aria-label={`Edit ${v.name}`} onClick={() => edit(v)}>Edit</button>
+          <button className="btn" type="button" style={{ height: 28 }} aria-label={`Delete ${v.name}`} onClick={() => void remove(v)}>Delete</button>
         </div>
       ))}
     </div>
@@ -432,9 +437,12 @@ export default function Performance() {
   const vs = useLoad(() => perfApi.variants(), []);
   const variants = vs.data?.variants ?? [];
   const cur = variants.find((v) => v.current);
-  const [p, setP] = useState<string | null>(null);
-  const [band, setBand] = useState('');
-  const period = p ?? (cur ? `v:${cur.id}` : periodOptions(variants).find((o) => o.label === 'Last 7 days')!.value);
+  const [p, setP] = useQueryState('period', '');
+  const [band, setBand] = useQueryState('band', '');
+  const [add, setAdd] = useQueryState('add', '');
+  // a variant that has since been deleted is no period
+  const gone = p.startsWith('v:') && !!vs.data && !variants.some((v) => `v:${v.id}` === p);
+  const period = (gone ? '' : p) || (cur ? `v:${cur.id}` : periodOptions(variants).find((o) => o.label === 'Last 7 days')!.value);
   const score = useLoad(() => (vs.data ? perfApi.score(period, band) : Promise.resolve(null)), [period, band, !!vs.data]);
   const sc = score.data ?? null;
   const has = !!sc && (sc.psk.pairs + sc.wspr.pairs + sc.rx.pairs) > 0;
@@ -446,7 +454,7 @@ export default function Performance() {
           <ScoreCard sc={sc} p={period} setP={setP} band={band} setBand={setBand} variants={variants} loading={score.error ? <Failed error={score.error} retry={score.reload} /> : <Loading />} />
           <Fold title="Compare two periods" open={has}><CompareBody variants={variants} /></Fold>
           <Fold title="Day by day" open={has}><TrendBody variants={variants} /></Fold>
-          <Fold title={`Antenna variants (${variants.length})`} open={false}><VariantsBody variants={variants} reload={vs.reload} /></Fold>
+          <Fold title={`Antenna variants (${variants.length})`} open={!!Number(add)}><VariantsBody variants={variants} reload={vs.reload} add={Number(add) || null} onAdded={() => setAdd('')} /></Fold>
           <Fold title="Always collecting" open={false}><CollectingBody /></Fold>
         </div>
       )}

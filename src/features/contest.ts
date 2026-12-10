@@ -603,6 +603,16 @@ CREATE INDEX IF NOT EXISTS contest_qsos_call ON contest_qsos(call);`,
   routes: [
     { method: 'GET', path: '/api/contest/defs', handle: () => CONTESTS.map(defJson) },
     { method: 'GET', path: '/api/contest/suggest', handle: wrap(() => suggestions().catch(() => [])) },
+    {
+      // Which rules and mode fit a contest's title, for starting a log from a calendar row
+      method: 'GET', path: '/api/contest/match',
+      handle: ({ url }) => {
+        const title = (url.searchParams.get('title') ?? '').trim().slice(0, 120);
+        const d = title ? defForTitle(title) : undefined;
+        const mode = famForTitle(title) ?? (d?.fams.length === 1 ? d.fams[0] : undefined);
+        return { title, def: d?.id ?? 'GENERIC', ...(mode ? { mode } : {}) };
+      },
+    },
     { method: 'GET', path: '/api/contest/sessions', handle: ({ log }) => listSessions(log) },
     { method: 'POST', path: '/api/contest/sessions', handle: wrap(async (c) => createSession(c.cfg, c.log, await obj(c))) },
     { method: 'GET', path: S(), handle: wrap((c) => sessionView(c.log, idOf(c))) },

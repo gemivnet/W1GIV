@@ -5,7 +5,8 @@ import { useLoad } from '../api';
 import { Link } from '../router';
 import { CallLink } from '../components/CallLink';
 import { remindersApi, useNotifyPermission } from '../api/reminders';
-import { Failed, Loading, Seg } from '../components/ui';
+import { confirmAsk, Failed, Loading, Seg, say } from '../components/ui';
+import { TuneLog } from '../components/nets/TuneLog';
 import { band as fmtBand } from '../format';
 import { netsApi, type CalEvent, type Calendar, type DirectoryNet, type Hamfest, type Kind, type MyNet, type MyNetInput, type SourceState } from '../api/nets';
 
@@ -194,6 +195,7 @@ function NetDetail({ e, cal, now, onChange, note, edit }: { e: CalEvent; cal: Ca
         </div>
       )}
       {mine && (tone || e.mode) && <div className="kv"><span>Mode</span><span>{[e.mode, tone].filter(Boolean).join(' · ')}</span></div>}
+      <TuneLog freqs={e.freqs?.length ? e.freqs : e.freq ? [e.freq] : []} mode={e.mode} name={e.title} note={note} />
       {!mine && <DirReminder netKey={e.ref} note={note} />}
       {about && <div style={{ fontSize: 13, color: 'var(--ink2)', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{about}</div>}
       <Links links={e.links} />
@@ -235,6 +237,7 @@ function Detail({ it, cal, now, onChange, note, edit }: { it: Item | undefined; 
                 {c.links?.[0] ? <a href={c.links[0]} target="_blank" rel="noreferrer" style={{ fontSize: 13, fontWeight: 600 }}>{c.title}</a> : <span style={{ fontSize: 13, fontWeight: 600 }}>{c.title}</span>}
                 <div className="m" style={{ fontSize: 12, color: 'var(--muted)' }}>{c.timeText}</div>
               </div>
+              <Link to={`/contest?start=${encodeURIComponent(c.title)}`} style={{ fontSize: 13, whiteSpace: 'nowrap' }}>Log it</Link>
             </div>
           ))}
         </div>
@@ -283,6 +286,7 @@ function Detail({ it, cal, now, onChange, note, edit }: { it: Item | undefined; 
         <>
           <Boxes items={[['WITH', e.title, true], ['REPEATS', isoDate(e.schedule ?? '') ? 'Once' : e.schedule], ['REMINDER', e.reminderMin != null ? `${e.reminderMin} min before` : 'Off']]} />
           {e.notes && <div style={{ fontSize: 13, color: 'var(--ink2)', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{e.notes}</div>}
+          <TuneLog freqs={e.freq ? [e.freq] : []} mode={e.mode} call={isCall(e.title) ? e.title.trim().toUpperCase() : undefined} name={e.title} note={note} />
           <div style={{ display: 'flex', gap: 8 }}><button className="btn" onClick={() => edit(Number(e.ref))}>Edit</button></div>
         </>
       )}
@@ -308,6 +312,7 @@ function Detail({ it, cal, now, onChange, note, edit }: { it: Item | undefined; 
         <>
           <div className="kv"><span>When (UTC)</span><span className="m">{e.timeText}</span></div>
           <Links links={e.links} />
+          <div><Link className="btn" to={`/contest?start=${encodeURIComponent(e.title)}`}>Log this contest</Link></div>
         </>
       )}
     </>
@@ -343,7 +348,7 @@ function NetForm({ st, today, done, cancel }: { st: FormState; today: string; do
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   }
   async function del() {
-    if (!n || !confirm(`Delete ${n.name}?`)) return;
+    if (!n || !(await confirmAsk({ title: `Delete ${n.name}?`, action: 'Delete', danger: true }))) return;
     try { await netsApi.remove(n.id); done(`${n.name} deleted.`); } catch (e) { setErr((e as Error).message); }
   }
   const field = (label: string, input: ReactNode, wide = false) => (
@@ -401,7 +406,7 @@ function Directory({ note }: { note: (s: string) => void }) {
   const [busy, setBusy] = useState('');
   async function toggle(n: DirectoryNet) {
     setBusy(n.key);
-    try { await netsApi.follow(n.key, !n.following); note(n.following ? `${n.name} is off your calendar.` : `${n.name} is on your calendar.`); dir.reload(); }
+    try { await netsApi.follow(n.key, !n.following); note(n.following ? `${n.name} is off your calendar.` : `${n.name} is on your calendar. Pick a reminder under it.`); dir.reload(); }
     catch (e) { note(`Not saved: ${(e as Error).message}`); } finally { setBusy(''); }
   }
   const d = dir.data;
@@ -409,6 +414,7 @@ function Directory({ note }: { note: (s: string) => void }) {
     <section className="card" aria-label="Net directory" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' }}>
         <h2>Area net directory</h2>
+        <span style={{ fontSize: 13, color: 'var(--ink2)' }}>Follow a net to put it on your calendar and be reminded of it.</span>
         {d && <span style={{ fontSize: 12, color: 'var(--muted)' }}>{sourceLine(d.source, 'net directory')}</span>}
       </div>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -440,6 +446,7 @@ function Directory({ note }: { note: (s: string) => void }) {
               </div>
               <div className="m" style={{ flex: '1 1 200px', fontSize: 12, color: 'var(--ink2)', minWidth: 0 }}>{n.freqs.map((f, i) => <div key={i}>{f.text}{f.label ? ` (${f.label})` : ''}</div>)}</div>
               <button className={n.following ? 'btn' : 'btn bp'} style={{ width: 96, justifyContent: 'center' }} disabled={busy === n.key} aria-pressed={n.following} onClick={() => void toggle(n)}>{n.following ? 'Following' : 'Follow'}</button>
+              {n.following && <div style={{ flexBasis: '100%' }}><DirReminder netKey={n.key} note={note} /></div>}
             </div>
           ))}
         </div>
@@ -450,17 +457,18 @@ function Directory({ note }: { note: (s: string) => void }) {
 
 // ─── Side panels ─────────────────────────────────────────────────────────────
 
-function Skeds({ list, today, edit }: { list: MyNet[]; today: string; edit: (id: number) => void }) {
+function Skeds({ list, today, edit, note }: { list: MyNet[]; today: string; edit: (id: number) => void; note: (s: string) => void }) {
   const sortKey = (n: MyNet) => `${isoDate(n.recurrence) ? n.recurrence : '9'} ${n.time}`;
   const skeds = list.filter((n) => n.kind === 'sked' && !(isoDate(n.recurrence) && n.recurrence < today)).sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
   const nets = list.filter((n) => n.kind === 'net');
   const when = (r: string) => (isoDate(r) ? (span(today, r) >= 0 && span(today, r) < 7 ? `${DAY_NAMES[wday(r)]!.slice(0, 3)} ${dnum(r)}` : short(r)) : r);
   const row = (n: MyNet, right: ReactNode) => (
-    <button key={n.id} type="button" onClick={() => edit(n.id)} title={`Edit ${n.name}`} style={{ display: 'flex', gap: 12, padding: '9px 0', border: 0, borderTop: '1px solid var(--line2)', background: 'none', font: 'inherit', color: 'inherit', textAlign: 'left', cursor: 'pointer', width: '100%', alignItems: 'flex-start' }}>
+    <div key={n.id} style={{ borderTop: '1px solid var(--line2)', paddingBottom: 9 }}><button type="button" onClick={() => edit(n.id)} title={`Edit ${n.name}`} style={{ display: 'flex', gap: 12, padding: '9px 0', border: 0, background: 'none', font: 'inherit', color: 'inherit', textAlign: 'left', cursor: 'pointer', width: '100%', alignItems: 'flex-start' }}>
       <div style={{ width: 74, flex: '0 0 auto' }}><div style={{ fontSize: 13, fontWeight: 600 }}>{when(n.recurrence)}</div><div className="m" style={{ fontSize: 12, color: 'var(--muted)' }}>{n.time || 'Any time'}</div></div>
       <div style={{ flex: 1, minWidth: 0 }}><div className={n.kind === 'sked' ? 'm' : undefined} style={{ fontSize: 13, fontWeight: 600 }}>{n.name}</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>{[`${n.freq} ${n.mode}`.trim(), n.notes].filter(Boolean).join(' · ')}</div></div>
       {right}
     </button>
+    <TuneLog freqs={n.freq ? [n.freq] : []} mode={n.mode} call={isCall(n.name) ? n.name.trim().toUpperCase() : undefined} name={n.name} note={note} /></div>
   );
   return (
     <section className="card" aria-label="Skeds" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -513,7 +521,7 @@ export default function Nets() {
   const [browsing, setBrowsing] = useState(false);
   const [form, setForm] = useState<FormState | null>(null);
   const [selId, setSel] = useState<string | null>(null);
-  const [msg, setMsg] = useState('');
+  const setMsg = (t: string) => say(t);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 60000); return () => clearInterval(t); }, []);
 
@@ -522,6 +530,9 @@ export default function Nets() {
   const cal = useLoad(() => netsApi.calendar(from ? { from, to } : { view: range === 'Week' ? 'week' : 'month' }), [from, to, range]);
   const mineL = useLoad(() => netsApi.mine());
   const ham = useLoad(() => netsApi.hamfests(true));
+  const dirAll = useLoad(() => netsApi.directory(), [browsing]);
+  // directory nets followed and own nets on the calendar; only when there is a directory to follow from
+  const followed = dirAll.data?.nets.length && mineL.data ? dirAll.data.nets.filter((x) => x.following).length + mineL.data.filter((x) => x.kind === 'net' && x.following).length : undefined;
   // The first load asks the server for "this week", so today follows the server's zone (and its demo clock).
   useEffect(() => { if (!anchor && cal.data) setAnchor(cal.data.today); }, [anchor, cal.data]);
   const refresh = () => { cal.reload(); mineL.reload(); };
@@ -577,13 +588,15 @@ export default function Nets() {
         <button className="btn bp" onClick={() => { setForm({ kind: 'sked' }); setBrowsing(false); }}>New sked</button>
       </header>
 
-      {msg && (
-        <div className="soft" role="status" style={{ padding: '6px 8px 6px 12px', fontSize: 13, display: 'flex', gap: 8, alignItems: 'center' }}>
-          <span style={{ flex: 1 }}>{msg}</span><button className="btn" style={{ height: 26 }} onClick={() => setMsg('')}>Dismiss</button>
-        </div>
-      )}
-
       {form && <NetForm key={`${form.kind}-${form.net?.id ?? 'new'}`} st={form} today={c?.today ?? ''} cancel={() => setForm(null)} done={(m) => { setForm(null); setMsg(m); refresh(); }} />}
+
+      {!browsing && followed === 0 && (
+        <section className="card" aria-label="Follow nets" style={{ padding: '14px 16px', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', background: '#F5F9FF' }}>
+          <div style={{ flex: '1 1 280px' }}><div style={{ fontSize: 15, fontWeight: 600 }}>You do not follow any nets yet</div>
+            <div style={{ fontSize: 13, color: 'var(--ink2)', marginTop: 2 }}>The directory lists {dirAll.data!.nets.length} nets in the area. The ones you follow show up here with their times, a Tune button and a reminder.</div></div>
+          <button type="button" className="btn bp" onClick={() => { setBrowsing(true); setForm(null); }}>Choose nets to follow</button>
+        </section>
+      )}
 
       {browsing ? <Directory note={setMsg} /> : cal.error ? <Failed error={cal.error} retry={cal.reload} /> : !c ? <Loading what="Loading the calendar" /> : (
         <>
@@ -626,7 +639,7 @@ export default function Nets() {
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
           {c && <Detail key={sel?.id ?? 'none'} it={sel} cal={c} now={now} onChange={refresh} note={setMsg} edit={edit} />}
           <div className="nets-side">
-            {mineL.error ? <Failed error={mineL.error} retry={mineL.reload} /> : mineL.data && <Skeds list={mineL.data} today={c?.today ?? ''} edit={edit} />}
+            {mineL.error ? <Failed error={mineL.error} retry={mineL.reload} /> : mineL.data && <Skeds list={mineL.data} today={c?.today ?? ''} edit={edit} note={setMsg} />}
             {ham.error ? <Failed error={ham.error} retry={ham.reload} /> : ham.data && <Hamfests list={ham.data.hamfests} source={ham.data.source} />}
           </div>
         </div>

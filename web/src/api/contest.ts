@@ -25,6 +25,8 @@ const S = (id: number, rest = '') => `/api/contest/sessions/${id}${rest}`;
 export const contestApi = {
   defs: () => req<ContestDef[]>('/api/contest/defs'),
   suggest: () => req<Suggestion[]>('/api/contest/suggest'),
+  /** The rules and mode that fit a contest's title. */
+  match: (title: string) => req<{ title: string; def: string; mode?: Fam }>(`/api/contest/match?title=${encodeURIComponent(title)}`),
   sessions: () => req<Session[]>('/api/contest/sessions'),
   create: (b: { def: string; title?: string; cabrillo?: string; sent: Record<string, string>; category: Record<string, string> }) => req<Session>('/api/contest/sessions', { method: 'POST', body: b }),
   get: (id: number) => req<SessionView>(S(id)),

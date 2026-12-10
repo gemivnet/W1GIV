@@ -60,6 +60,20 @@ export function sameContact(a: QsoCore, b: QsoCore): boolean {
   );
 }
 
+/** Names people and radios use that ADIF files under another mode. */
+const SUBMODES: Record<string, [string, string?]> = {
+  USB: ['SSB', 'USB'], LSB: ['SSB', 'LSB'], PHONE: ['SSB'], FT4: ['MFSK', 'FT4'], JS8: ['MFSK', 'JS8'], Q65: ['MFSK', 'Q65'], FST4: ['MFSK', 'FST4'],
+  PSK31: ['PSK', 'PSK31'], PSK63: ['PSK', 'PSK63'], C4FM: ['DIGITALVOICE', 'C4FM'], DMR: ['DIGITALVOICE', 'DMR'], DSTAR: ['DIGITALVOICE', 'DSTAR'],
+  'D-STAR': ['DIGITALVOICE', 'DSTAR'], FREEDV: ['DIGITALVOICE', 'FREEDV'],
+};
+/** ADIF MODE and SUBMODE for a mode as typed or picked: FT4 is MFSK / FT4, USB is SSB / USB, FT8 stands alone. */
+export function adifMode(mode: string, submode?: string): { MODE: string; SUBMODE?: string } {
+  const m = mode.trim().toUpperCase(), s = (submode ?? '').trim().toUpperCase();
+  if (s) return { MODE: m, SUBMODE: s };
+  const hit = SUBMODES[m];
+  return hit ? { MODE: hit[0], ...(hit[1] ? { SUBMODE: hit[1] } : {}) } : { MODE: m };
+}
+
 // ADIF band plan edges in MHz.
 /** Band edges in MHz, e.g. bandEdges('40M') = [7.0, 7.3]. */
 export function bandEdges(band: string): [number, number] | null { const b = BANDS.find(([, , l]) => l === band.toUpperCase()); return b ? [b[0], b[1]] : null; }

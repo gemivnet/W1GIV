@@ -3,12 +3,11 @@
 // back afterwards and always unkeys. A tuner (manual or an AH-4) is adjusted while the carrier is on.
 import { useEffect, useState } from 'react';
 import { useLoad } from '../api';
-import { tuneSwr, useRigState } from '../api/rigs';
+import { rigsApi, tuneSwr, useRigState } from '../api/rigs';
 import { BANDS } from '../bandplan';
-import { useToasts } from '../components/Toasts';
-
-interface Point { freq: number; swr: number | null; fwd: number | null; alc: number | null }
-interface Result { at: string; band: string; mode: string; watts: number; points: Point[]; warnings: string[] }
+import { useNotes } from '../components/ui';
+import { Link, useQueryState } from '../router';
+import { loadTune, sameBand, swrTone, tuneWords, type Point, type Result } from '../tunechecks';
 
 const post = async (body: unknown): Promise<Result> => {
   const r = await fetch('/api/tune', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-W1GIV': '1' }, body: JSON.stringify(body) });
@@ -18,7 +17,6 @@ const post = async (body: unknown): Promise<Result> => {
 };
 const realSwr = tuneSwr;
 const noRf = (p: Point) => realSwr(p) === null;
-const swrTone = (s: number | null) => (s === null ? 'chip warn' : s >= 3 ? 'chip bad' : s >= 2 ? 'chip warn' : 'chip ok');
 const swrWord = (s: number | null, p?: Point) => (s === null ? (p && noRf(p) ? `No reading (${p.fwd ?? 0} W out)` : 'No reading') : s >= 3 ? 'too high: do not transmit' : s >= 2 ? 'high: tune before you transmit' : s >= 1.5 ? 'fine' : 'good');
 const mhz = (hz: number) => (hz / 1e6).toFixed(3);
 
@@ -26,19 +24,19 @@ function SwrChart({ r }: { r: Result }) {
   const [hover, setHover] = useState<Point | null>(null);
   const pts = r.points.filter((p) => realSwr(p) !== null).map((p) => ({ ...p, swr: realSwr(p) }));
   if (pts.length < 2) return null;
-  const W = 640, H = 220, L = 40, B = 28, T = 10, Rr = 12;
+  const W = 640, H = 220, L = 40, B = 28, T = 10, Rr = 24;
   const lo = r.points[0]!.freq, hi = r.points.at(-1)!.freq;
   const x = (f: number) => L + ((f - lo) / (hi - lo)) * (W - L - Rr);
   const y = (s: number) => T + (1 - (Math.min(4, s) - 1) / 3) * (H - T - B);
   const ticks = [1, 1.5, 2, 3, 4];
   return (
     <div style={{ position: 'relative' }}>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`SWR across ${r.band.toLowerCase()}`} style={{ width: '100%', height: 'auto', display: 'block' }}>
-        {ticks.map((t) => <g key={t}><line x1={L} x2={W - Rr} y1={y(t)} y2={y(t)} stroke={t === 2 ? '#F0B866' : t === 3 ? '#F08A8A' : '#ECEEF1'} strokeDasharray={t === 2 || t === 3 ? '4 3' : undefined} /><text x={L - 6} y={y(t) + 4} fontSize={11} textAnchor="end" fill="#8A93A0">{t === 4 ? '4+' : t}</text></g>)}
-        {r.points.map((p) => <text key={p.freq} x={x(p.freq)} y={H - 8} fontSize={11} textAnchor="middle" fill="#8A93A0" style={{ fontFamily: 'var(--mono, monospace)' }}>{mhz(p.freq)}</text>)}
+      <svg viewBox={`0 0 ${W} ${H}`} role="group" aria-label={`SWR across ${r.band.toLowerCase()}`} style={{ width: '100%', height: 'auto', display: 'block' }}>
+        {ticks.map((t) => <g key={t}><line x1={L} x2={W - Rr} y1={y(t)} y2={y(t)} stroke={t === 2 ? '#F0B866' : t === 3 ? '#F08A8A' : '#ECEEF1'} strokeDasharray={t === 2 || t === 3 ? '4 3' : undefined} /><text x={L - 6} y={y(t) + 4} fontSize={11} textAnchor="end" fill="#5E5E63">{t === 4 ? '4+' : t}</text></g>)}
+        {r.points.map((p) => <text key={p.freq} x={x(p.freq)} y={H - 8} fontSize={11} textAnchor="middle" fill="#5E5E63" style={{ fontFamily: 'var(--mono, monospace)' }}>{mhz(p.freq)}</text>)}
         <polyline points={pts.map((p) => `${x(p.freq)},${y(p.swr!)}`).join(' ')} fill="none" stroke="#1764C4" strokeWidth={2} />
         {pts.map((p) => (
-          <g key={p.freq} onMouseEnter={() => setHover(p)} onMouseLeave={() => setHover(null)}>
+          <g key={p.freq} tabIndex={0} role="img" aria-label={`${mhz(p.freq)} MHz, SWR ${p.swr!.toFixed(2)}`} onFocus={() => setHover(p)} onBlur={() => setHover(null)} onMouseEnter={() => setHover(p)} onMouseLeave={() => setHover(null)}>
             <circle cx={x(p.freq)} cy={y(p.swr!)} r={14} fill="transparent" />
             <circle cx={x(p.freq)} cy={y(p.swr!)} r={hover === p ? 6 : 4.5} fill={p.swr! >= 3 ? '#C8102E' : p.swr! >= 2 ? '#C77700' : '#1764C4'} stroke="#fff" strokeWidth={2} />
           </g>
@@ -54,8 +52,11 @@ function SwrChart({ r }: { r: Result }) {
 
 export default function Tune() {
   const rig = useRigState('active');
-  const last = useLoad(() => fetch('/api/tune').then((r) => r.json() as Promise<Record<string, Result>>), []);
-  const toasts = useToasts();
+  const last = useLoad(loadTune);
+  const ants = useLoad(rigsApi.antennas);
+  const [want, setWant] = useQueryState('band', '');
+  const notes = useNotes();
+  const push = (text: string, tone: 'ok' | 'info' | 'tx' | 'warn' | 'bad' = 'info') => notes(text, { tone });
   const [mode, setMode] = useState('RTTY');
   const [watts, setWatts] = useState(10);
   const [seconds, setSeconds] = useState(3);
@@ -65,7 +66,9 @@ export default function Tune() {
   useEffect(() => { fetch('/api/tune/auto').then((r) => r.json()).then((j: { on: boolean }) => setAuto(j.on)).catch(() => {}); }, []);
   const setAutoOn = (on: boolean) => {
     setAuto(on);
-    fetch('/api/tune/auto', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-W1GIV': '1' }, body: JSON.stringify({ on }) }).catch(() => setAuto(!on));
+    fetch('/api/tune/auto', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-W1GIV': '1' }, body: JSON.stringify({ on }) })
+      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); push(on ? 'Tunes by itself on a band change.' : 'No tuning on a band change.', 'ok'); })
+      .catch((e: Error) => { setAuto(!on); push(`Not saved: ${e.message}`, 'bad'); });
   };
   const [result, setResult] = useState<Result | null>(null);
   const band = rig?.freq ? BANDS.find((b) => rig.freq! / 1e6 >= b.lo && rig.freq! / 1e6 <= b.hi) : undefined;
@@ -83,28 +86,29 @@ export default function Tune() {
       const r = (await res.json()) as { swr: number | null; fwd: number | null; keyed: boolean; warnings: string[]; error?: string };
       if (!res.ok) throw new Error(r.error ?? `HTTP ${res.status}`);
       setTuned(r);
-      if (r.keyed) toasts.push(`Tuned${r.swr !== null ? `: SWR ${r.swr.toFixed(1)}` : ''}.`, r.swr !== null && r.swr >= 2 ? 'warn' : 'ok');
-      r.warnings.forEach((w) => toasts.push(w, 'warn'));
-    } catch (e) { toasts.push((e as Error).message, 'bad'); } finally { setBusy(''); }
+      if (r.keyed) push(`Tuned${r.swr !== null ? `: SWR ${r.swr.toFixed(1)}` : ''}.`, r.swr !== null && r.swr >= 2 ? 'warn' : 'ok');
+      r.warnings.forEach((w) => push(w, 'warn'));
+    } catch (e) { push((e as Error).message, 'bad'); } finally { setBusy(''); }
   };
   const run = async (body: Record<string, unknown>, what: string) => {
     setBusy(what);
-    toasts.push(`${what}: transmitting a ${w} W carrier.`, 'tx');
+    push(`${what}: transmitting a ${w} W carrier.`, 'tx');
     try {
       const r = await post(body);
-      setResult(r); last.reload();
+      setResult(r); setWant(''); last.reload();
       const worst = Math.max(0, ...r.points.map((p) => realSwr(p) ?? 0));
-      toasts.push(`${what} done: ${worst ? `SWR ${worst.toFixed(1)}` : 'no SWR reading'}. Radio put back.`, !worst ? 'warn' : worst >= 3 ? 'bad' : worst >= 2 ? 'warn' : 'ok');
-      r.warnings.forEach((w) => toasts.push(w, 'warn'));
-    } catch (e) { toasts.push((e as Error).message, 'bad'); } finally { setBusy(''); }
+      push(`${what} done: ${worst ? `SWR ${worst.toFixed(1)}` : 'no SWR reading'}. Radio put back.`, !worst ? 'warn' : worst >= 3 ? 'bad' : worst >= 2 ? 'warn' : 'ok');
+      r.warnings.forEach((w) => push(w, 'warn'));
+    } catch (e) { push((e as Error).message, 'bad'); } finally { setBusy(''); }
   };
   const rows = Object.values(last.data ?? {}).sort((a, b) => b.at.localeCompare(a.at));
-  // this visit's check, else the most recent one stored
-  const shown = result ?? rows[0] ?? null;
+  // this visit's check, else the band asked for (?band=), else the most recent one stored
+  const asked = want ? rows.find((r) => sameBand(r.band, want)) : undefined;
+  const shown = result ?? asked ?? (want ? null : rows[0]) ?? null;
+  const up = (ants.data ?? []).filter((a) => a.status === 'up');
   const one = shown && shown.points.length === 1 ? shown.points[0]! : null;
   return (
     <>
-      {toasts.view}
       <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <h1>Tune &amp; SWR</h1><div style={{ flex: 1 }} />
         {rig?.freq ? <span className="chip m">{mhz(rig.freq)} MHz · {rig.mode}{band ? ` · ${band.adif.toLowerCase()}` : ''}</span> : null}
@@ -138,8 +142,8 @@ export default function Tune() {
         </section>
         <section className="card" style={{ flex: '1 1 420px', padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 160 }}>
           <h2>Result</h2>
-          {shown && !result && <div style={{ fontSize: 12, color: 'var(--muted)' }}>Last check, {shown.band.toLowerCase()}, {shown.at.slice(0, 16).replace('T', ' ')} UTC</div>}
-          {!shown ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>No check run yet.</div> : one ? (
+          {shown && !result && <div style={{ fontSize: 12, color: 'var(--muted)' }}>Last check on {shown.band.toLowerCase()}, {shown.at.slice(0, 16).replace('T', ' ')} UTC</div>}
+          {!shown ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>{last.error ? `Not loaded: ${last.error}` : want && rows.length ? `No check on ${want.toLowerCase()} yet.` : 'No check run yet.'}</div> : one ? (
             <div style={{ display: 'flex', gap: 24, alignItems: 'baseline', flexWrap: 'wrap' }}>
               <div><div className="lbl">SWR</div><div className="m" style={{ fontSize: 40, fontWeight: 700 }}>{realSwr(one)?.toFixed(2) ?? '–'}</div><span className={swrTone(realSwr(one))}>{swrWord(realSwr(one), one)}</span></div>
               <div><div className="lbl">OUT</div><div className="m" style={{ fontSize: 22, fontWeight: 600 }}>{one.fwd ?? '–'} W</div></div>
@@ -163,11 +167,21 @@ export default function Tune() {
       </div>
       <section className="card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
         <h2>Last check per band</h2>
+        <div style={{ fontSize: 12, color: 'var(--muted)' }}>Antennas up for each band: follow one to its NanoVNA scans.</div>
         {rows.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>None yet.</div> : (
-          <div style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>Band</th><th>When</th><th>Points</th><th>SWR</th><th>Out</th></tr></thead><tbody>
-            {rows.map((r) => { const s = r.points.map(realSwr).filter((x): x is number => x !== null); const lo = s.length ? Math.min(...s) : null, hi = s.length ? Math.max(...s) : null; return (
-              <tr key={r.band}><td style={{ fontWeight: 600 }}>{r.band.toLowerCase()}</td><td className="m" style={{ color: 'var(--muted)' }}>{r.at.slice(0, 16).replace('T', ' ')} UTC</td><td>{r.points.length === 1 ? mhz(r.points[0]!.freq) : `${mhz(r.points[0]!.freq)} to ${mhz(r.points.at(-1)!.freq)}`}</td>
-                <td><span className={swrTone(hi)}>{lo === null ? `No reading (${r.points[0]?.fwd ?? 0} W out)` : lo === hi ? lo.toFixed(2) : `${lo.toFixed(2)} to ${hi!.toFixed(2)}`}</span></td><td className="m">{r.points[0]?.fwd ?? '–'} W</td></tr>); })}
+          <div style={{ overflowX: 'auto' }}><table className="tbl"><thead><tr><th>Band</th><th>When</th><th>Points</th><th>SWR</th><th>Out</th><th>Antenna</th></tr></thead><tbody>
+            {rows.map((r) => {
+              const w = tuneWords(r), on = !!shown && shown === r;
+              const here = up.filter((a) => a.bands.some((b) => sameBand(b, r.band)));
+              return (
+                <tr key={r.band} style={on ? { background: '#F3F8FE' } : undefined}>
+                  <td style={{ fontWeight: 600 }}><button type="button" className="linkbtn" aria-pressed={on} title="Show this check above" onClick={() => { setResult(null); setWant(r.band); }} style={{ fontWeight: 600 }}>{r.band.toLowerCase() || 'other'}</button></td>
+                  <td className="m" style={{ color: 'var(--muted)' }}>{r.at.slice(0, 16).replace('T', ' ')} UTC</td><td>{r.points.length === 1 ? mhz(r.points[0]!.freq) : `${mhz(r.points[0]!.freq)} to ${mhz(r.points.at(-1)!.freq)}`}</td>
+                  <td><span className={w.cls}>{w.text}</span></td><td className="m">{r.points[0]?.fwd ?? '–'} W</td>
+                  <td>{here.map((a, i) => <span key={a.id}>{i > 0 && ', '}<Link to={`/antenna-lab?antenna=${a.id}`} title="Its NanoVNA scans">{a.name}</Link></span>)}</td>
+                </tr>
+              );
+            })}
           </tbody></table></div>
         )}
       </section>

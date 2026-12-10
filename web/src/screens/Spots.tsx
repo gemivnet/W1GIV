@@ -4,15 +4,22 @@ import { HeardCard } from '../components/HeardCard';
 import { useEffect, useState } from 'react';
 import { liveStation, useApp } from '../app';
 import { Failed, Loading, Seg, useNarrow } from '../components/ui';
-import { band as bandLabel, ago, n } from '../format';
-import { spotFreq, spotsApi, usePoll, why, type SpotSource } from '../api/spots';
+import { band as bandLabel, ago } from '../format';
+import { spotsApi, usePoll, why, type SpotSource } from '../api/spots';
 import { bandRange, conditionCls, solarApi, vhfLabel } from '../api/solar';
-import { rigCanWork, rigControlWhy, rigsApi, setActiveRig, spotTune, RigApiError } from '../api/rigs';
-import { ApiError, useLoad } from '../api';
+import { rigCanWork } from '../api/rigs';
+import { useSpotAlerts } from '../api/reminders';
+import { useLoad } from '../api';
+import { miles } from '../geo';
+import { Link, useQueryState } from '../router';
+import { needLabel } from '../components/spots/needs';
+import { noSpottingHelp } from '../components/spots/contestGuard';
+import { useTuneWork } from '../components/spots/TuneWork';
 import { CallLink } from '../components/CallLink';
 
-type Filter = 'Needed' | 'All' | 'My rigs can work';
-const FILTERS: readonly Filter[] = ['Needed', 'All', 'My rigs can work'];
+type Filter = 'needed' | 'unconfirmed' | 'all';
+const FILTERS: { value: Filter; label: string }[] = [{ value: 'needed', label: 'Needed' }, { value: 'unconfirmed', label: 'Not confirmed' }, { value: 'all', label: 'All' }];
+const AWARDS: { value: string; label: string }[] = [{ value: '', label: 'Any award' }, { value: 'DXCC', label: 'DXCC' }, { value: 'WAS', label: 'States (WAS)' }, { value: 'WAZ', label: 'Zones (WAZ)' }, { value: 'VUCC', label: 'Grids (VUCC)' }];
 const SOURCES: { key: SpotSource; label: string }[] = [{ key: 'cluster', label: 'DX cluster' }, { key: 'rbn', label: 'RBN' }, { key: 'pota', label: 'POTA' }];
 const BAND_ORDER = ['160M', '80M', '60M', '40M', '30M', '20M', '17M', '15M', '12M', '10M', '6M', '2M', '1.25M', '70CM', '23CM'];
 const hhmm = (iso: string) => iso.slice(11, 13) + iso.slice(14, 16);
@@ -21,49 +28,48 @@ const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct
 const solarWhen = (iso: string) => `${Number(iso.slice(8, 10))} ${MON[Number(iso.slice(5, 7)) - 1]} ${hhmm(iso)}`;
 const PAGE = 50;
 
-/** Why a tune did not happen, in words: server unreachable, the rig refused it, or the radio did not answer. */
-function tuneFailed(e: unknown, f: string, call: string): string {
-  const msg = e instanceof Error ? e.message : '';
-  const real = msg && !/^HTTP \d+$/.test(msg) ? msg : '';
-  if (e instanceof ApiError && e.status === 0) return `Could not reach the w1giv server, so ${f} for ${call} was not sent.`;
-  // Another job holds the rig ("busy: the scanner is using this rig; stop it first"): its own words.
-  if (e instanceof RigApiError && e.status === 422) return real || 'The rig is busy with another job.';
-  if (e instanceof RigApiError && e.status === 404) return `No active rig, so ${f} was not sent. Pick one on the Rigs page.`;
-  if (e instanceof RigApiError && e.status === 400) return `${f} was not sent: ${real || 'the active rig is not under rig control'}.`;
-  return `The radio did not answer${real ? ` (${real})` : ''}, so ${f} for ${call} was not sent.`;
-}
-
 export default function Spots() {
   const { stations } = useApp();
   const live = liveStation(stations);
-  const [f, setF] = useState<Filter>('Needed');
-  const [src, setSrc] = useState<Record<SpotSource, boolean>>({ cluster: true, rbn: true, pota: true });
-  const [band, setBand] = useState('');
+  // Every filter lives in the address, so a reload or a link keeps it
+  const [fq, setF] = useQueryState('show', 'needed');
+  const f: Filter = fq === 'all' || fq === 'unconfirmed' ? fq : 'needed';
+  const [offQ, setOff] = useQueryState('off', ''); // sources switched off
+  const offList = offQ.split(',').filter(Boolean);
+  const src = Object.fromEntries(SOURCES.map((s) => [s.key, !offList.includes(s.key)])) as Record<SpotSource, boolean>;
+  const [band, setBand] = useQueryState('band', '');
+  const [award, setAward] = useQueryState('award', '');
+  const [mineQ, setMine] = useQueryState('rigs', '');
+  const onlyMine = mineQ === '1';
   // New calls (never worked, any entity) are off by default: on HF nearly every spot is one.
-  const [newCalls, setNewCalls] = useState(false);
-  const [note, setNote] = useState('');
+  const [callsQ, setCalls] = useQueryState('calls', '');
+  const newCalls = callsQ === '1';
+  const { rigs, noCtl, buttons } = useTuneWork();
+  const alerts = useSpotAlerts();
+  const contest = useLoad(noSpottingHelp, []);
+  const [anyway, setAnyway] = useState(false);
   const [shown, setShown] = useState(PAGE);
   const narrow = useNarrow();
   const status = usePoll(() => spotsApi.status(), []);
   const st = status.data?.sources;
   const on = SOURCES.map((s) => s.key).filter((k) => src[k] && st?.[k]?.enabled !== false);
   const key = on.join(',');
-  useEffect(() => setShown(PAGE), [key, f, band, newCalls]);
+  useEffect(() => setShown(PAGE), [key, f, band, newCalls, award, onlyMine]);
 
-  const rigs = useLoad(() => rigsApi.list(), []);
-  const mine = (rigs.data ?? []).filter((r) => r.kind === 'transceiver');
-  // Tune needs the active rig under rig control with an address; until then the buttons say why.
-  const noCtl = rigs.data ? rigControlWhy(rigs.data.find((r) => r.active)) : '';
-  const needed = f === 'Needed';
-  const raw = usePoll(() => spotsApi.list({ source: on, needed, newCalls: needed && newCalls, band: band || undefined, limit: 200 }), [key, f, band, newCalls]);
+  const mine = (rigs ?? []).filter((r) => r.kind === 'transceiver');
+  const needed = f === 'needed';
+  const q = { source: on, needed, newCalls: needed && newCalls, award: award || undefined, status: f === 'unconfirmed' ? 'unconfirmed' as const : undefined };
+  const deps = [key, f, newCalls, award];
+  const raw = usePoll(() => spotsApi.list({ ...q, band: band || undefined, limit: 200 }), [...deps, band]);
   // "My rigs can work": a transceiver in the inventory covers the spot's band and mode
-  const spots = f === 'My rigs can work' && raw.data ? { ...raw, data: raw.data.filter((s) => mine.some((r) => rigCanWork(r, s.band, s.mode))) } : raw;
-  const bands = usePoll(() => spotsApi.bands({ source: on, needed, newCalls: needed && newCalls }), [key, f, newCalls]);
+  const spots = onlyMine && raw.data ? { ...raw, data: raw.data.filter((s) => mine.some((r) => rigCanWork(r, s.band, s.mode))) } : raw;
+  const bands = usePoll(() => spotsApi.bands(q), deps);
   const heard = usePoll(() => spotsApi.heard(), []);
   const solar = usePoll(() => solarApi.get(), [], 10 * 60_000);
 
   const bandList = Object.entries(bands.data ?? {}).sort((a, b) => BAND_ORDER.indexOf(a[0]) - BAND_ORDER.indexOf(b[0]));
   const maxHeard = Math.max(1, ...(heard.data?.bands ?? []).map((h) => h.reporters));
+  const hidden = !!contest.data && !anyway;
   const anyConnected = st && Object.values(st).some((s) => s.connected);
   const call = live?.callsign ?? 'this station';
 
@@ -123,33 +129,42 @@ export default function Spots() {
     <>
       <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <h1>Spots &amp; Propagation</h1>
-        <Seg label="Filter" value={f} options={FILTERS} onChange={setF} large />
-        {needed && (
+        <Seg label="Show" value={f} options={FILTERS} onChange={setF} large />
+        <select className="inp" aria-label="Award" value={award} onChange={(e) => setAward(e.target.value)} style={{ width: 'auto' }}>{AWARDS.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}</select>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}><input type="checkbox" checked={onlyMine} onChange={(e) => setMine(e.target.checked ? '1' : '')} />My rigs can work</label>
+        {f === 'needed' && !award && (
           <label title="Also list calls you have never worked, in entities, bands and modes you already have" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
-            <input type="checkbox" checked={newCalls} onChange={(e) => setNewCalls(e.target.checked)} />New calls too
+            <input type="checkbox" checked={newCalls} onChange={(e) => setCalls(e.target.checked ? '1' : '')} />New calls too
           </label>
         )}
         <div style={{ flex: 1 }} />
-        {SOURCES.map((x) => {
+        <button type="button" className="btn" aria-pressed={alerts.on} disabled={alerts.perm === 'unsupported'} onClick={() => alerts.set(!alerts.on)}
+          title="A browser notification when a new DXCC entity or state that your rigs can work is spotted. At most one per station and band an hour, while W1GIV is open.">
+          Alerts: {alerts.on ? 'on' : 'off'}</button>
+        <span style={{ display: 'inline-flex', gap: 12, flexWrap: 'wrap', flexBasis: '100%' }}>{SOURCES.map((x) => {
           const s = st?.[x.key];
           const off = !!s && !s.enabled;
           const tip = !s ? '' : !s.enabled ? (x.key === 'rbn' ? 'RBN is off on the server (W1GIV_RBN=1 turns it on)' : 'Off on the server')
             : s.connected ? `Connected to ${s.target}, last spot ${ago(s.lastSpot)}` : `Not connected${s.lastError ? `: ${s.lastError}` : ''}`;
           return (
             <label key={x.key} title={tip} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: off ? 'var(--muted)' : undefined }}>
-              <input type="checkbox" checked={src[x.key] && !off} disabled={off} onChange={(e) => setSrc({ ...src, [x.key]: e.target.checked })} />{x.label}
+              <input type="checkbox" checked={src[x.key] && !off} disabled={off} onChange={(e) => setOff((e.target.checked ? offList.filter((k) => k !== x.key) : [...offList, x.key]).join(','))} />{x.label}
               {s?.enabled && <span role="img" aria-label={s.connected ? 'connected' : 'not connected'} style={{ width: 6, height: 6, borderRadius: 3, background: s.connected ? 'var(--green)' : '#C7C7CC' }} />}
             </label>
           );
-        })}
+        })}</span>
       </header>
 
-      {note && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{note}</div>}
+      {alerts.on && alerts.perm === 'denied' && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>Alerts are on, but this browser blocks notifications for W1GIV. Allow them in the site settings.</div>}
+      {hidden && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <span style={{ flex: '1 1 260px' }}>You are logging {contest.data!.title} as not assisted, so spots are hidden. <Link to="/contest">Change that in the contest log</Link>.</span>
+        <button type="button" className="btn" onClick={() => setAnyway(true)}>Show anyway</button>
+      </div>}
 
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-        <section className="card" aria-label="Spots" style={{ flex: '1 1 620px', minWidth: 0, overflow: 'hidden' }}>
+        {!hidden && <section className="card" aria-label="Spots" style={{ flex: '1 1 620px', minWidth: 0, overflow: 'hidden' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 14px 6px', flexWrap: 'wrap' }}>
-            <h2>Live spots</h2><span style={{ fontSize: 12, color: 'var(--muted)' }}>{noCtl ? `Tune is off. ${noCtl}` : 'Tune sets the active rig to the spot'}</span>
+            <h2>Live spots</h2><span style={{ fontSize: 12, color: 'var(--muted)' }}>{noCtl ? `Tune is off. ${noCtl} Work opens the log form.` : 'Work tunes the rig and opens the log form'}</span>
             <div style={{ flex: 1 }} />
             {status.data && <span style={{ fontSize: 12, color: 'var(--muted)' }}>Last spot {ago(status.data.lastSpot)}</span>}
           </div>
@@ -169,39 +184,35 @@ export default function Spots() {
               <div className="empty">
                 {on.length === 0 ? 'Every source is switched off.'
                   : (status.data?.spots ?? 0) === 0 ? (anyConnected || !st ? 'No spots yet.' : 'No spots yet: no spot source is connected.')
-                  : f === 'My rigs can work' && mine.length === 0 ? 'No transceiver in the rig inventory yet. Add one in Rigs.'
-                  : 'No spots match these filters.'}
+                  : onlyMine && mine.length === 0 ? 'No transceiver in the rig inventory yet. Add one in Rigs.'
+                  : f === 'all' ? 'No spots match these filters.' : f === 'unconfirmed' ? 'Nothing on the air right now that waits for a confirmation.' : 'Nothing on the air right now that you need.'}
+                {f !== 'all' && (status.data?.spots ?? 0) > 0 && <div style={{ marginTop: 8 }}><button type="button" className="btn" onClick={() => setF('all')}>Show all spots</button></div>}
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
                 <style>{'.sp-t td:last-child, .sp-t th:last-child { padding-right: 14px; } @media (max-width: 820px) { .sp-t th, .sp-t td { padding: 7px 5px; } .sp-t td:last-child { padding-right: 10px; } }'}</style>
                 <table className="sp-t" style={{ width: '100%' }}>
-                  <thead><tr>{!narrow && <th>UTC</th>}<th>Freq</th><th>Call</th>{!narrow && <><th>Entity</th><th>Park</th><th>Mode</th><th>Spotter</th></>}<th>Why</th><th></th></tr></thead>
+                  <thead><tr>{!narrow && <th>UTC</th>}<th>kHz</th><th>Call</th>{!narrow && <><th>Entity</th><th>Spotter</th></>}<th>Need</th><th></th></tr></thead>
                   <tbody>
                     {spots.data.slice(0, shown).map((s) => {
                       const w = why(s);
-                      const tune = () => {
-                        if (noCtl) return;
-                        const t = spotTune(s.freq, s.mode);
-                        setActiveRig(t).then(() => setNote(`Tuned to ${spotFreq(s.freq)}${t.mode ? ` ${t.mode}` : ''} for ${s.call}.`))
-                          .catch((e: unknown) => setNote(tuneFailed(e, spotFreq(s.freq), s.call)));
-                      };
+                      const rest = (s.awards ?? []).filter((x) => needLabel(x) !== w.label && !(w.label === 'New band' && x.award === 'DXCC'));
+                      const also2 = rest.length ? `also ${needLabel(rest[0]!).replace(/^New/, 'new')}${rest.length > 1 ? ` and ${rest.length - 1} more` : ''}` : '';
                       const spotter = s.spotter.replace(/-#$/, '');
                       // RBN: count is skimmer reports in the last 15 minutes, not distinct skimmers
                       const more = s.source === 'rbn' && s.count > 1 ? ` · ${s.count} reports` : '';
                       const also = (s.sources ?? []).filter((x) => x !== s.source).map((x) => SOURCES.find((y) => y.key === x)?.label ?? x);
-                      const tip = [s.parkName && `${s.park} ${s.parkName}${s.location ? ` (${s.location})` : ''}`, s.park && s.entity, s.comment].filter(Boolean).join('\n');
+                      const tip = [s.parkName && `${s.park} ${s.parkName}${s.location ? ` (${s.location})` : ''}`, s.park && s.entity, s.comment, w.title].filter(Boolean).join('\n');
                       return (
-                        <tr key={`${s.call}|${s.band}`} title={tip || undefined} style={{ background: s.needed === 'entity' ? '#F3F8FE' : undefined }}>
+                        <tr key={`${s.call}|${s.band}`} title={tip || undefined} style={{ background: s.needed === 'entity' || s.awards?.some((x) => x.status === 'new' && x.award === 'DXCC' && !x.band) ? '#F3F8FE' : undefined }}>
                           {!narrow && <td className="m" style={{ color: 'var(--muted)' }}>{hhmm(s.time)}</td>}
-                          <td className="m" style={{ whiteSpace: 'nowrap', fontSize: narrow ? 12 : undefined }}>{spotFreq(s.freq)}{narrow && <div style={{ fontSize: 11, color: 'var(--muted)' }}>{s.mode}</div>}</td>
-                          <td><CallLink call={s.call} />{narrow && <div style={{ fontSize: 11, fontWeight: 400, color: 'var(--muted)', fontFamily: 'Inter, system-ui, sans-serif', maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis' }}>{[s.entity || 'Unknown', s.park].filter(Boolean).join(' · ')}</div>}</td>
-                          {!narrow && <><td>{s.entity ?? <span style={{ color: 'var(--muted)' }}>Unknown</span>}</td>
-                          <td>{s.park ? <span className="m" style={{ fontSize: 12 }} title={s.parkName}>{s.park}</span> : null}</td>
-                          <td>{s.mode}</td></>}
+                          <td className="m" style={{ whiteSpace: 'nowrap', fontSize: narrow ? 12 : undefined }}>{s.freq.toFixed(1)}<div style={{ fontSize: 11, color: 'var(--muted)' }}>{s.mode}</div></td>
+                          <td><CallLink call={s.call} freq={s.freq / 1000} mode={s.mode} />{narrow && <div style={{ fontSize: 11, fontWeight: 400, color: 'var(--muted)', fontFamily: 'Inter, system-ui, sans-serif', maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis' }}>{[s.state ?? (s.entity || 'Unknown'), s.park].filter(Boolean).join(' · ')}</div>}</td>
+                          {!narrow && <><td>{s.entity ?? <span style={{ color: 'var(--muted)' }}>Unknown</span>}{s.state && <span title={s.stateFrom === 'park' ? 'The state the park is in' : 'The state on the license, from the callsign lookup'} style={{ color: 'var(--muted)' }}> · {s.state}</span>}{s.park && <div className="m" style={{ fontSize: 11, color: 'var(--muted)' }} title={s.parkName}>{s.park}</div>}</td>
+                          </>}
                           {!narrow && <td className="m" style={{ color: 'var(--muted)', whiteSpace: 'nowrap' }}>{spotter ? <CallLink call={spotter} style={{ fontWeight: 400 }} /> : null}{more}{also.length ? <div style={{ fontSize: 11 }}>also {also.join(', ')}</div> : null}</td>}
-                          <td><span className={w.cls}>{w.label}</span></td>
-                          <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}><button className="btn" disabled={!!noCtl} title={noCtl || undefined} style={{ height: 26, padding: '0 9px', fontSize: 12 }} onClick={tune}>Tune</button></td>
+                          <td><span className={w.cls} title={w.title} style={narrow ? { whiteSpace: 'normal', height: 'auto', padding: '3px 6px', lineHeight: 1.2 } : undefined}>{w.label}</span>{!narrow && also2 && <div style={{ fontSize: 11, color: 'var(--muted)', whiteSpace: 'nowrap' }}>{also2}</div>}</td>
+                          <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>{buttons(s)}</td>
                         </tr>
                       );
                     })}
@@ -215,7 +226,7 @@ export default function Spots() {
                 )}
               </div>
             )}
-        </section>
+        </section>}
 
         <div style={{ flex: '0 1 380px', minWidth: 'min(300px, 100%)', display: 'flex', flexDirection: 'column', gap: 16 }}>
           <HeardCard minutes={60} size={360} bands />
@@ -231,7 +242,7 @@ export default function Spots() {
                   {heard.data.bands.map((h) => [
                     <span key={h.band + 'b'} style={{ fontWeight: 600 }}>{bandLabel(h.band)}</span>,
                     <div key={h.band + 'p'} title={`${h.reporters} reporters`} style={{ height: 8, borderRadius: 4, background: '#EEEEF0', overflow: 'hidden' }}><div style={{ height: '100%', width: `${(h.reporters / maxHeard) * 100}%`, background: 'var(--blue)' }} /></div>,
-                    <span key={h.band + 'f'} className="m" style={{ fontSize: 12 }}>{h.farthestKm === null ? '' : `${n(h.farthestKm)} km`}</span>,
+                    <span key={h.band + 'f'} className="m" style={{ fontSize: 12 }}>{h.farthestKm === null ? '' : miles(h.farthestKm)}</span>,
                     <span key={h.band + 's'} className="m" style={{ fontSize: 12 }}>{h.bestSnr === null ? '' : `${h.bestSnr > 0 ? '+' : ''}${h.bestSnr} dB`}</span>,
                   ])}
                 </div>

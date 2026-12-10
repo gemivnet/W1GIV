@@ -1,6 +1,10 @@
 // Reminders: the server keeps what to be reminded of; this tab shows browser notifications for them.
 import { useEffect, useState } from 'react';
 import { ApiError, netFetch } from '../api';
+import { neededAlerts } from '../components/spots/alerts';
+import { noSpottingHelp } from '../components/spots/contestGuard';
+import { rigsApi } from './rigs';
+import { spotsApi } from './spots';
 
 export interface Reminder { id: string; kind: 'net' | 'sked' | 'sat'; title: string; at: string; leadMin: number; detail: string; link: string }
 export interface SatReminder { id: number; norad: number; sat: string; aos: string; los: string; leadMin: number }
@@ -83,6 +87,44 @@ export function useReminderScheduler(navigate: (to: string) => void): void {
     const tick = () => { remindersApi.upcoming(REMINDER_WINDOW_H).then(plan, () => {}); };
     tick();
     const t = setInterval(tick, 5 * 60_000);
-    return () => { clearInterval(t); timers.forEach(clearTimeout); };
+    // Needed spots: once a minute, and only with the switch on the Spots page turned on
+    const spots = () => { if (spotAlertsOn() && notifyState() === 'granted') void alertSpots(navigate).catch(() => {}); };
+    spots();
+    const ts = setInterval(spots, 60_000);
+    return () => { clearInterval(t); clearInterval(ts); timers.forEach(clearTimeout); };
   }, [navigate]);
+}
+
+// ── Needed-spot notifications ────────────────────────────────────────────────
+
+const ALERTS = 'w1giv.spotAlerts', ALERTED = 'w1giv.spotAlerts.shown';
+/** Off until the operator turns it on (Spots page), per browser. */
+export const spotAlertsOn = () => { try { return localStorage.getItem(ALERTS) === '1'; } catch { return false; } };
+
+/** The switch for needed-spot notifications. Turning it on asks for permission, so call it from a click. */
+export function useSpotAlerts(): { on: boolean; perm: NotifyState; set: (on: boolean) => void } {
+  const [on, setOn] = useState(spotAlertsOn);
+  const [perm, ask] = useNotifyPermission();
+  return { on, perm, set: (v) => {
+    if (v && perm === 'default') ask();
+    try { localStorage.setItem(ALERTS, v ? '1' : '0'); } catch { /* private window */ }
+    setOn(v);
+  } };
+}
+
+async function alertSpots(navigate: (to: string) => void): Promise<void> {
+  const list = await spotsApi.list({ award: 'DXCC,WAS', status: 'new', limit: 200 });
+  if (!list.length) return;
+  // silent while a contest log in a "not assisted" category runs: an alert is spotting help
+  const [rigs, contest] = await Promise.all([rigsApi.list(), noSpottingHelp()]);
+  if (contest) return;
+  // Read, decide and write in one go, so two tabs do not both show it
+  let shown: Record<string, number> = {};
+  try { shown = JSON.parse(localStorage.getItem(ALERTED) ?? '{}') as Record<string, number>; } catch { /* start again */ }
+  const r = neededAlerts(list, rigs, shown, Date.now());
+  try { localStorage.setItem(ALERTED, JSON.stringify(r.shown)); } catch { return; }
+  for (const a of r.alerts) {
+    const n = new Notification(a.title, { body: a.body, tag: `spot ${a.key}` });
+    n.onclick = () => { window.focus(); navigate('/spots'); n.close(); };
+  }
 }

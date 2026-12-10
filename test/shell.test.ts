@@ -1,0 +1,111 @@
+// The shell of the web app: the callsign panel (a call inside a row that transmits), search, the status card's words.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { callClick, callPanel, closeCall, logbookUrl, looksLikeCall, needsFor, openCall, settle, SETTLE_MS, swallows, swallowsKey, workUrl } from '../web/src/callpanel.ts';
+import { lotwWords, qrzWords, staleWords, syncLine, type Feed } from '../web/src/status.ts';
+import { loadTune, sameBand, tuneWords } from '../web/src/tunechecks.ts';
+
+/** A click on a call link inside a row, as React delivers it. */
+function click(over: Record<string, unknown> = {}) {
+  const did = { stopped: false, prevented: false };
+  return { did, e: { stopPropagation: () => { did.stopped = true; }, preventDefault: () => { did.prevented = true; }, button: 0, ...over } };
+}
+
+test('a click on a call opens the panel and never reaches the row, which on Digital transmits', () => {
+  for (const over of [{}, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { button: 1 }]) {
+    closeCall();
+    const { e, did } = click(over);
+    callClick(e, { call: 'k9zza', freq: 14.074, mode: 'FT8' });
+    assert.equal(did.stopped, true, `the row must not see it: ${JSON.stringify(over)}`);
+    const plain = Object.keys(over).length === 0;
+    assert.equal(did.prevented, plain, 'ctrl, shift and middle click stay a link to QRZ');
+    assert.equal(callPanel.get()?.info.call, plain ? 'K9ZZA' : undefined);
+  }
+});
+
+const on = (main: boolean, button = '') => ({ closest: (s: string) => (s === '#main' ? (main ? {} : null) : s === 'button' ? (button ? { textContent: button } : null) : null) }) as never;
+test('the click after the panel opens or closes does not land on a row that moved; Halt TX always works', () => {
+  openCall({ call: 'K9ZZA' });
+  assert.equal(swallows(on(true)), true);
+  assert.equal(swallows(on(true, 'Call CQ')), true);
+  assert.equal(swallows(on(true, 'Halt TX')), false);
+  assert.equal(swallows(on(false)), false, 'the panel itself takes clicks');
+  assert.equal(swallows(on(true), Date.now() + SETTLE_MS + 5), false);
+  closeCall();
+  assert.equal(swallows(on(true)), true);
+  // Enter held down while search closes must not press the row that gets the focus back
+  settle();
+  const key = (k: string, target: never, repeat = false) => swallowsKey({ key: k, repeat, target });
+  assert.equal(key('Enter', on(true)), true);
+  assert.equal(key('Enter', on(true, 'Halt TX')), false);
+  assert.equal(key('a', on(true)), false);
+  assert.equal(key('Enter', on(false)), false);
+  assert.equal(key('Enter', on(true), true), true, 'a held key never presses a row, however long');
+});
+
+test('callsign panel: links and what counts as a call', () => {
+  assert.equal(workUrl({ call: 'k9zza' }), '/?call=K9ZZA');
+  assert.equal(workUrl({ call: 'K9ZZA/P', freq: 14.074, mode: 'ft8' }), '/?call=K9ZZA%2FP&freq=14.074&mode=FT8');
+  assert.equal(logbookUrl('K9ZZA/P'), '/logbook?q=K9ZZA%2FP');
+  for (const c of ['K9ZZA', 'w1zz', 'VE3/K9ZZA', '2E0ZZA', 'N0CALL']) assert.equal(looksLikeCall(c), true, c);
+  for (const c of ['logbook', 'K9', '14074', '', 'spots & prop']) assert.equal(looksLikeCall(c), false, c);
+});
+
+test('callsign panel: what a contact would add', () => {
+  const a = { dxcc: { entities: [{ dxcc: '291', country: 'United States', confirmed: true, bands: ['20M'] }, { dxcc: '339', country: 'Japan', confirmed: false, bands: ['20M'] }] },
+    was: { states: [{ state: 'OH', confirmed: true }, { state: 'TX', confirmed: false }] } };
+  const t = (s: Parameters<typeof needsFor>[1]) => needsFor(a, s)?.map((x) => x.text);
+  assert.deepEqual(t({ dxcc: 291, entity: 'United States', state: 'OH' }), ['Nothing new for DXCC or WAS']);
+  assert.deepEqual(t({ dxcc: 291, entity: 'United States', state: 'TX' }), ['TX worked, not confirmed yet']);
+  assert.deepEqual(t({ dxcc: 291, entity: 'United States', state: 'ME' }), ['New state: ME']);
+  assert.deepEqual(t({ dxcc: 291, entity: 'United States', state: 'OH', band: '40M' }), ['United States is new on 40 m']);
+  assert.deepEqual(t({ dxcc: 339, entity: 'Japan' }), ['Japan worked, not confirmed yet']);
+  assert.deepEqual(t({ dxcc: 63, entity: 'French Guiana' }), ['New country: French Guiana']);
+  // a Japanese "OH" is not Ohio, DC is not a state, and an unknown country is not "nothing needed"
+  assert.deepEqual(t({ dxcc: 339, entity: 'Japan', state: 'ME' }), ['Japan worked, not confirmed yet']);
+  assert.deepEqual(t({ dxcc: 291, entity: 'United States', state: 'DC' }), ['Nothing new for DXCC or WAS']);
+  assert.equal(needsFor(a, {}), null);
+});
+
+const now = Date.parse('2026-12-10T12:00:00Z');
+const st = (to_upload: number) => [{ to_upload } as never];
+test('status card: LoTW in plain words', () => {
+  const ok = { started: '', finished: '2026-12-10T09:00:00Z', ok: true };
+  assert.deepEqual(lotwWords({ stations: st(0), lastSync: ok }, [], now), { tone: 'ok', text: 'LoTW: all sent, synced 3 h ago' });
+  assert.deepEqual(lotwWords({ stations: st(1), lastSync: ok }, [], now), { tone: 'ok', text: 'LoTW: 1 new QSO waiting, synced 3 h ago' });
+  assert.equal(lotwWords({ stations: st(0), lastSync: null }, [], now).text, 'LoTW: not synced yet');
+  const bad = lotwWords({ stations: st(4), lastSync: { ...ok, ok: false }, retry: { at: '2026-12-10T13:00:00Z', attempt: 1 } }, [], now);
+  assert.deepEqual(bad, { tone: 'bad', text: 'LoTW: failed 3 h ago, 4 new QSOs waiting, trying again at 13:00 UTC' });
+});
+
+test('status card: QRZ and stopped feeds', () => {
+  const book = (c: object, more: object = {}) => ({ running: false, lastRun: { ok: true, books: [], started: '', finished: '2026-12-10T11:00:00Z' }, stations: [{ linked: true, lastError: null, counts: { total: 9, new: 0, uploaded: 9, confirmed: 0, error: 0, skip: 0, ...c }, ...more }] }) as never;
+  assert.equal(qrzWords(book({}), now).text, 'QRZ: all sent, synced 1 h ago');
+  assert.equal(qrzWords(book({ new: 2, error: 1 }), now).text, 'QRZ: 2 new QSOs waiting, 1 refused, synced 1 h ago');
+  assert.equal(qrzWords(book({}, { lastError: 'invalid api key' }), now).tone, 'bad');
+  assert.equal(qrzWords({ running: false, lastRun: null, stations: [] }, now).linked, false);
+  const f = (id: string, label: string, stale: boolean, okAt: string | null, error: string | null = null): Feed => ({ id, label, enabled: true, okAt, error, stale });
+  assert.deepEqual(staleWords([f('solar', 'Solar (HamQSL)', true, '2026-12-10T07:00:00Z'), f('pota', 'POTA spots', false, null), f('lotw', 'LoTW sync', true, null), f('rbn', 'Reverse Beacon Network', true, null)], now),
+    ['Solar (HamQSL): last data 5 h ago', 'Reverse Beacon Network: no data yet']);
+});
+
+test('status card: what an upload did', () => {
+  assert.equal(syncLine({ ok: true, pull: { newToLog: 0, newQsls: 0 }, uploads: [] }), 'Nothing new to upload to LoTW. No new confirmations.');
+  assert.equal(syncLine({ ok: true, pull: { newToLog: 1, newQsls: 1 }, confirm: { newToLog: 0, newQsls: 1 }, uploads: [{ count: 3, ok: true, sent: true, meaning: 'success' }] }),
+    '3 QSOs uploaded to LoTW. 2 new confirmations. 1 QSO from LoTW added to your log.');
+  // "waiting for certificate" is ok:true on the server, but nothing went out: it must not read as sent
+  assert.equal(syncLine({ ok: true, uploads: [{ count: 2, ok: true, sent: false, meaning: 'waiting for certificate' }] }), '2 QSOs not sent: waiting for certificate. No new confirmations.');
+});
+
+test('Tune & SWR: a saved setting among the checks does not break the page', async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ auto: 0, '40M': { at: '2026-12-10T00:00:00Z', band: '40M', mode: 'RTTY', watts: 10, points: [{ freq: 7_100_000, swr: 1.4, fwd: 10, alc: null }], warnings: [] } }))) as typeof fetch;
+  try {
+    const r = await loadTune();
+    assert.deepEqual(Object.keys(r), ['40M']);
+    assert.deepEqual(tuneWords(r['40M']!), { text: '1.40', cls: 'chip ok' });
+    // an IC with no carrier reads 1.0: not a match
+    assert.equal(tuneWords({ ...r['40M']!, points: [{ freq: 7_100_000, swr: 1, fwd: 0, alc: 0 }] }).text, 'No reading (0 W out)');
+  } finally { globalThis.fetch = real; }
+  assert.equal(sameBand('40m', '40M'), true);
+});

@@ -140,7 +140,10 @@ export async function upload(cfg: Config, log: Log, opts: { dryRun?: boolean; fe
       // A contact edited while it was being signed: LoTW got the old version, so the new one stays queued.
       if (res.ok) for (const r of g.rows) {
         const cur = log.qso(r.id);
-        if (!cur) continue;
+        if (!cur) {
+          log.event('upload', false, `QSO ${r.id} (${r.call} ${r.band} ${r.ts}) was deleted while it was uploading, so LoTW has it anyway`, { id: r.id });
+          continue;
+        }
         if (cur.call !== r.call || cur.band !== r.band || cur.mode !== r.mode || cur.submode !== r.submode || cur.ts !== r.ts) {
           log.event('upload', false, `QSO ${r.id} (${r.call}) was edited while it was uploading; the corrected version goes up next time`, { id: r.id });
           continue;

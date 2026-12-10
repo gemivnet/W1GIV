@@ -4,8 +4,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useLoad } from '../api';
 import { fmtS, rigsApi, rigControlWhy } from '../api/rigs';
 import { running, scannerApi, type ScanHit, type ScannerView } from '../api/scanner';
-import { Failed, Loading, Seg } from '../components/ui';
-import { Link } from '../router';
+import { Failed, Loading, Seg, useConfirm, useNotes } from '../components/ui';
+import { Link, useRouter } from '../router';
 
 type SortKey = 'at' | 'name' | 'freq' | 'seconds' | 'peak';
 const mhz = (hz: number) => (hz / 1e6).toFixed(hz % 1000 ? 4 : 3);
@@ -92,7 +92,7 @@ function Setup({ lists, onStarted }: { lists: ScannerView['lists']; onStarted: (
       </div>
       {why && <div style={{ fontSize: 12, color: 'var(--muted)' }}>{why}</div>}
       <div style={{ fontSize: 12, color: 'var(--muted)' }}>The scan runs on the server and keeps going with this page closed. It retunes the radio, so stop it before you operate.</div>
-      {err && <div role="status" className="chip bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{err}</div>}
+      {err && <div role="alert" className="chip bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{err}</div>}
     </form>
   );
 }
@@ -134,7 +134,7 @@ function NowHearing({ v, reload }: { v: ScannerView; reload: () => void }) {
         </div>
       )}
       {(s.tx || s.note) && live && <div role="status" className={s.tx ? 'chip warn' : 'chip'} style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{s.tx ? `Holding while you transmit.${s.note ? ` ${s.note}` : ''}` : s.note}</div>}
-      {s.error && <div role="status" className="chip bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{s.error}</div>}
+      {s.error && <div role="alert" className="chip bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{s.error}</div>}
       <div role="img" aria-label={`Signal per channel, ${bars.length} bars`} style={{ display: 'flex', alignItems: 'flex-end', gap: 2, height: 90, borderBottom: '1px solid var(--line2)' }}>
         {bars.map((b, i) => (
           <div key={i} title={`${b.label}: ${b.db <= -60 ? 'not read yet' : fmtS(b.db)}${b.locked ? ' · locked out' : ''}`}
@@ -143,14 +143,24 @@ function NowHearing({ v, reload }: { v: ScannerView; reload: () => void }) {
       </div>
       <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12, color: 'var(--muted)' }}>
         <span>{s.steps} steps · {s.hits} hits since {new Date(s.startedAt).toLocaleTimeString()}</span>
-        {s.lockouts.length > 0 && <span>{s.lockouts.length} locked out: {s.lockouts.slice(0, 6).map(mhz).join(', ')}{s.lockouts.length > 6 ? '…' : ''} <button type="button" onClick={() => act(scannerApi.clearLockouts())} style={{ border: 0, background: 'none', padding: 0, color: 'var(--blue)', font: 'inherit', cursor: 'pointer' }}>Clear</button></span>}
+        {s.lockouts.length > 0 && <span>{s.lockouts.length} locked out: {s.lockouts.slice(0, 6).map(mhz).join(', ')}{s.lockouts.length > 6 ? '…' : ''} <button type="button" onClick={() => act(scannerApi.clearLockouts())} className="linkbtn" aria-label="Clear the lockouts">Clear</button></span>}
       </div>
-      {err && <div role="status" style={{ fontSize: 12, color: '#9A3D00' }}>{err}</div>}
+      {err && <div role="alert" style={{ fontSize: 12, color: '#9A3D00' }}>{err}</div>}
     </section>
   );
 }
 
-function Hits({ hits, onClear }: { hits: ScanHit[]; onClear: () => void }) {
+function Hits({ hits, scanning, onClear }: { hits: ScanHit[]; scanning: boolean; onClear: () => void }) {
+  const confirm = useConfirm(), say = useNotes();
+  const { go } = useRouter();
+  /** Put the radio on what was heard and open the log form there. Listening only: nothing is keyed. */
+  const tune = async (h: ScanHit) => {
+    try {
+      await rigsApi.set(h.rig, { freq: h.freq, mode: h.mode });
+      say(`Radio on ${mhz(h.freq)} MHz ${h.mode}.`, { tone: 'ok' });
+      go(`/?freq=${h.freq / 1e6}&mode=${encodeURIComponent(h.mode)}`);
+    } catch (e) { say((e as Error).message, { tone: 'bad' }); }
+  };
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'at', desc: true });
   const sorted = [...hits].sort((a, b) => { const va = a[sort.key] ?? 0, vb = b[sort.key] ?? 0; const c = va < vb ? -1 : va > vb ? 1 : 0; return sort.desc ? -c : c; });
   const th = (key: SortKey, label: string) => (
@@ -161,13 +171,14 @@ function Hits({ hits, onClear }: { hits: ScanHit[]; onClear: () => void }) {
   return (
     <section className="card" aria-label="Activity" style={{ overflow: 'hidden' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px 6px' }}><h2>Activity</h2><div style={{ flex: 1 }} />
-        {hits.length > 0 && <button className="btn" type="button" style={{ height: 28 }} onClick={() => { if (confirm('Clear the activity log?')) onClear(); }}>Clear</button>}</div>
+        {hits.length > 0 && <button className="btn" type="button" style={{ height: 28 }} onClick={() => void confirm({ title: 'Clear the activity log?', body: `${hits.length} stop${hits.length === 1 ? '' : 's'} on a signal will be forgotten. The log of contacts is not touched.`, action: 'Clear', danger: true }).then((yes) => { if (yes) onClear(); })}>Clear</button>}</div>
       {hits.length === 0 ? <div className="empty">Nothing heard yet. Each stop on a signal is logged here with how long it lasted.</div> : (
         <div style={{ overflowX: 'auto', maxHeight: 480, overflowY: 'auto' }}><table>
-          <thead><tr>{th('at', 'Local')}{th('name', 'Channel')}{th('freq', 'MHz')}<th>Mode</th>{th('seconds', 'Length')}{th('peak', 'Peak')}</tr></thead>
+          <thead><tr>{th('at', 'Local')}{th('name', 'Channel')}{th('freq', 'MHz')}<th>Mode</th>{th('seconds', 'Length')}{th('peak', 'Peak')}<th><span className="sr">Action</span></th></tr></thead>
           <tbody>{sorted.map((h) => (
             <tr key={h.id}><td className="m">{new Date(h.at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td>
-              <td style={{ fontWeight: 600 }}>{h.name}</td><td className="m">{mhz(h.freq)}</td><td>{h.mode}</td><td className="m">{dur(h.seconds)}</td><td className="m">{h.peak === null ? '' : fmtS(h.peak)}</td></tr>
+              <td style={{ fontWeight: 600 }}>{h.name}</td><td className="m">{mhz(h.freq)}</td><td>{h.mode}</td><td className="m">{dur(h.seconds)}</td><td className="m">{h.peak === null ? '' : fmtS(h.peak)}</td>
+              <td style={{ textAlign: 'right' }}><button className="btn" type="button" style={{ height: 26, fontSize: 12, padding: '0 9px' }} disabled={scanning} title={scanning ? 'Stop the scan first: it would move the radio away again' : 'Tunes the radio there and opens the log form. It does not transmit.'} aria-label={`Work ${h.name}`} onClick={() => void tune(h)}>Work</button></td></tr>
           ))}</tbody>
         </table></div>
       )}
@@ -178,6 +189,7 @@ function Hits({ hits, onClear }: { hits: ScanHit[]; onClear: () => void }) {
 export default function Scanner() {
   const { v, err, load } = useScanner();
   const [setup, setSetup] = useState(false);
+  const say = useNotes();
   const live = running(v?.scan);
   return (
     <>
@@ -191,7 +203,7 @@ export default function Scanner() {
         <>
           {(!v.scan || setup) && !live && <Setup lists={v.lists} onStarted={() => { setSetup(false); void load(); }} />}
           {v.scan && <NowHearing v={v} reload={load} />}
-          <Hits hits={v.hits} onClear={() => void scannerApi.clearHits().then(load)} />
+          <Hits hits={v.hits} scanning={live} onClear={() => void scannerApi.clearHits().then(() => { say('Activity log cleared.', { tone: 'ok' }); return load(); }, (e: Error) => say(e.message, { tone: 'bad' }))} />
         </>
       )}
     </>

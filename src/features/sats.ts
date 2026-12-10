@@ -378,6 +378,9 @@ export function allPasses(log: Log, obs: Observer, hours: number, now: number): 
   return passCache.passes.filter((p) => Date.parse(p.los) > now && Date.parse(p.aos) <= want);
 }
 
+/** A pass without its path points, which are most of its size: a list draws none of them. */
+export const bare = ({ track: _, ...p }: Pass): Omit<Pass, 'track'> => p;
+
 export function satsStatus(log: Log) {
   return {
     tleUpdated: meta(log, 'tle_fetched') ?? null, txUpdated: meta(log, 'tx_fetched') ?? null,
@@ -412,8 +415,30 @@ export const sats: Feature = {
         const now = clock().getTime();
         const o = observerFor(cfg);
         if (!o) return { ...satsStatus(log), grid: null, now: iso(now), passes: [] };
-        const passes = allPasses(log, o.obs, hours, now).filter((p) => p.maxEl >= minEl && (!norad || String(p.norad) === norad));
-        return { ...satsStatus(log), grid: o.grid, now: iso(now), passes };
+        const kinds = q.get('kinds')?.split(','), active = q.get('active') === '1';
+        const passes = allPasses(log, o.obs, hours, now).filter((p) => p.maxEl >= minEl && (!norad || String(p.norad) === norad) && (!kinds || kinds.includes(p.kind)) && (!active || p.active));
+        return { ...satsStatus(log), grid: o.grid, now: iso(now), passes: q.get('track') === '0' ? passes.map(bare) : passes };
+      },
+    },
+    {
+      // The next pass, on its own (Operate's "Up next"): ?minEl=15&kinds=FM,Linear; active=0 for every satellite.
+      method: 'GET', path: '/api/sats/next',
+      handle: ({ log, cfg, url }) => {
+        const q = url.searchParams, kinds = q.get('kinds')?.split(','), minEl = Number(q.get('minEl') ?? 15) || 0;
+        const o = observerFor(cfg);
+        const p = o && allPasses(log, o.obs, 24, clock().getTime()).find((x) => x.maxEl >= minEl && (!kinds || kinds.includes(x.kind)) && (q.get('active') === '0' || x.active));
+        return { pass: p ? bare(p) : null };
+      },
+    },
+    {
+      // The path of one pass across the sky: ?norad=25544&aos=<the pass's own aos>. A pass recomputed from newer elements may have moved a little.
+      method: 'GET', path: '/api/sats/passes/track',
+      handle: ({ log, cfg, url }) => {
+        const o = observerFor(cfg), norad = url.searchParams.get('norad'), at = Date.parse(url.searchParams.get('aos') ?? '');
+        if (Number.isNaN(at)) return new Reply(400, { error: 'send norad and aos' });
+        const now = clock().getTime();
+        const p = o && allPasses(log, o.obs, 48, now).find((x) => String(x.norad) === norad && Math.abs(Date.parse(x.aos) - at) < 120_000);
+        return p ? { id: p.id, track: p.track } : new Reply(404, { error: 'no such pass' });
       },
     },
     {

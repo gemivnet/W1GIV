@@ -20,9 +20,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
 export const useApp = () => useContext(Ctx);
 
+/** Today where the operator is: station dates are local days, and the UTC date is already tomorrow in the evening. */
+const localToday = () => new Date().toLocaleDateString('en-CA');
+
 /** The station new QSOs go to today: not an archive, dates cover today; a dated outing wins over the home station
  * (the same rule as src/stations.ts). */
-export function liveStation(stations: Station[], today = new Date().toISOString().slice(0, 10)): Station | undefined {
+export function liveStation(stations: Station[], today = localToday()): Station | undefined {
   const on = stations.filter((s) => !s.archive && (!s.from || s.from <= today) && (!s.to || s.to >= today));
   return on.find((s) => s.kind !== 'fixed' && (s.from || s.to)) ?? on[0] ?? stations.find((s) => !s.archive);
 }

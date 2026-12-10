@@ -1,14 +1,15 @@
-// Operate: the main station screen. REAL: header, Recent, log form, worked-before, lookup (/api/lookup), next net, spots (/api/spots), conditions
+// Operate: the main station screen. REAL: header, Recent, log form (now or another time), worked-before, lookup (/api/lookup), next net, spots (/api/spots), conditions
 // (/api/solar), next contest and satellite pass. The radio panel is live through rigctld when the active rig answers, else set by hand.
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, useLoad, type Qso } from '../api';
+import { api, useLoad, type ApiError, type EntryCheck, type Qso } from '../api';
 import { liveStation, useApp } from '../app';
+import { noSpottingHelp } from '../components/spots/contestGuard';
 import { Link, useRouter } from '../router';
 import { Icon } from '../components/Icon';
-import { Failed, Loading, useNarrow } from '../components/ui';
+import { Failed, Loading, Seg, useNarrow } from '../components/ui';
 import { band, date, freq as fmtFreq, lotw, mode, rst, utc } from '../format';
 import { BANDS, CHANNELS_60, MODES, bandTarget, type ModeKey } from '../bandplan';
-import { parseMhz, rigsApi, setActiveRig, spotTune, useActiveRigState, fmtS, type RigState } from '../api/rigs';
+import { parseMhz, rigsApi, setActiveRig, useActiveRigState, fmtS, type RigState } from '../api/rigs';
 import { spotsApi, spotFreq, usePoll, why } from '../api/spots';
 import { solarApi, conditionCls, bandRange } from '../api/solar';
 import { useNextPass } from '../api/sats';
@@ -16,38 +17,23 @@ import { localTime, lookupApi, lookupSources, qslLine } from '../api/lookup';
 import { CallLink, qrzUrl } from '../components/CallLink';
 import { RadioPart } from '../components/RadioGate';
 import { nextFollowedNet } from '../api/nets';
+import { gridToLatLon, miles, pathTo } from '../geo';
+import { AddQso } from '../components/log/AddQso';
+import { Duplicates } from '../components/log/Duplicates';
+import { MineFields } from '../components/log/fields';
+import { fromHamlib, targetFrom, targetOf, type Target } from '../components/log/target';
 
-const pad = (x: number) => String(x).padStart(2, '0');
 const bandOf = (mhz: number) => BANDS.find((b) => mhz >= b.lo && mhz <= b.hi);
 const defRst = (m: ModeKey) => (m === 'CW' ? '599' : m === 'DATA' ? '' : '59');
-/** hamlib mode names to the panel's buttons, and back. */
-const fromHamlib = (m?: string): ModeKey | undefined =>
-  !m ? undefined : m === 'USB' || m === 'LSB' || m === 'AM' ? m : m.startsWith('CW') ? 'CW' : m.includes('FM') ? 'FM' : m.startsWith('PKT') || m.startsWith('RTTY') ? 'DATA' : undefined;
+/** The panel's buttons as hamlib mode names. */
 const toHamlib = (m: ModeKey) => (m === 'DATA' ? 'PKTUSB' : m);
 /** S meter: dB over S9 to lit segments out of 20 (S1-S9 fill 12, +60 dB fills the rest). */
 const segs = (db: number) => Math.max(0, Math.min(20, db <= 0 ? Math.round(((db + 54) / 54) * 12) : 12 + Math.round((db / 60) * 8)));
 
-/** Maidenhead locator (4 or 6 characters) to the centre of its square, in degrees. */
-function gridLL(g: string): [number, number] | undefined {
-  const s = g.trim().toUpperCase();
-  if (!/^[A-R]{2}\d{2}([A-X]{2})?$/.test(s)) return undefined;
-  const c = (i: number) => s.charCodeAt(i) - 65;
-  let lon = c(0) * 20 - 180 + Number(s[2]) * 2;
-  let lat = c(1) * 10 - 90 + Number(s[3]);
-  if (s.length === 6) { lon += c(4) * (5 / 60) + 2.5 / 60; lat += c(5) * (2.5 / 60) + 1.25 / 60; }
-  else { lon += 1; lat += 0.5; }
-  return [lat, lon];
-}
-/** Great-circle distance (km) and short-path bearing between two locators. */
+/** Distance and short-path bearing between two locators. */
 function path(from: string, to: string) {
-  const a = gridLL(from), b = gridLL(to);
-  if (!a || !b) return undefined;
-  const r = Math.PI / 180;
-  const [f1, l1, f2, l2] = [a[0] * r, a[1] * r, b[0] * r, b[1] * r];
-  const d = 2 * 6371 * Math.asin(Math.sqrt(Math.sin((f2 - f1) / 2) ** 2 + Math.cos(f1) * Math.cos(f2) * Math.sin((l2 - l1) / 2) ** 2));
-  const y = Math.sin(l2 - l1) * Math.cos(f2);
-  const x = Math.cos(f1) * Math.sin(f2) - Math.sin(f1) * Math.cos(f2) * Math.cos(l2 - l1);
-  return { km: Math.round(d), deg: Math.round((Math.atan2(y, x) / r + 360) % 360) };
+  const a = gridToLatLon(from), b = gridToLatLon(to);
+  return a && b ? pathTo(a, b) : undefined;
 }
 
 function useNow() {
@@ -56,19 +42,21 @@ function useNow() {
   return now;
 }
 
-/** Data modes as ADIF writes them: mode, and submode where there is one. */
-const DATA_ADIF: Record<string, [string, string?]> = { FT8: ['FT8'], FT4: ['MFSK', 'FT4'], RTTY: ['RTTY'], PSK31: ['PSK', 'PSK31'], JS8: ['MFSK', 'JS8'], OLIVIA: ['OLIVIA'], JT65: ['JT65'], MSK144: ['MSK144'], Q65: ['MFSK', 'Q65'] };
+/** Data modes to log; the server files each under its ADIF mode and submode. */
+const DATA_MODES = ['FT8', 'FT4', 'RTTY', 'PSK31', 'JS8', 'OLIVIA', 'JT65', 'MSK144', 'Q65'];
 const EMPTY = { call: '', name: '', grid: '', qth: '', notes: '' };
 const muted = { color: 'var(--muted)' };
 
 export default function Operate() {
   const { stations, refresh } = useApp();
-  const { go } = useRouter();
+  const { go, path: here, replace } = useRouter();
   const live = liveStation(stations);
   const now = useNow();
   const narrow = useNarrow();
 
-  // Radio panel (sample until rig control): frequency in MHz, mode and band feed the log form.
+  // Radio panel: frequency in MHz, mode and band feed the log form. `known`: the radio or the operator set it (the
+  // number the page starts with is neither, and must not end up in the log).
+  const [known, setKnown] = useState(false);
   const [mhz, setMhz] = useState(14.205);
   const [md, setMd] = useState<ModeKey>('USB');
   const [editing, setEditing] = useState(false);
@@ -80,7 +68,7 @@ export default function Operate() {
   /** Show what the radio has (after a change, or when the server refused one: never a frequency it does not have). */
   const follow = (st: RigState | undefined) => {
     if (!st || st.status !== 'online') return;
-    if (st.freq) setMhz(Math.round(st.freq) / 1e6);
+    if (st.freq) { setMhz(Math.round(st.freq) / 1e6); setKnown(true); }
     const m = fromHamlib(st.mode);
     if (m) setMd(m);
   };
@@ -105,8 +93,34 @@ export default function Operate() {
   const [sent, setSent] = useState(defRst('USB'));
   const [rcvd, setRcvd] = useState(defRst('USB'));
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<{ ok: boolean; text: string }>();
-  const set = (k: keyof typeof EMPTY) => (e: { target: { value: string } }) =>
+  const [note, setNote] = useState<{ ok: boolean; text: string; id?: number }>();
+  const [mhzText, setMhzText] = useState<string>();
+  const [when, setWhen] = useState<'now' | 'past'>('now');
+  // rig, power and antenna for QSOs logged now; they stay for the next one
+  const [mine, setMine] = useState({ rig: '', power: '', antenna: '' });
+  const [mineOpen, setMineOpen] = useState(false);
+  // A QSO made on another radio (a tube rig) than the one the computer reads: that one's frequency and mode are typed
+  const otherRig = online && !!mine.rig && mine.rig !== (rig.data?.model || rig.data?.name);
+  const [hand, setHand] = useState<{ mhz: number | null; md: ModeKey }>({ mhz: null, md: 'USB' });
+  const logMhz = otherRig ? hand.mhz : known ? mhz : null;
+  const logMd = otherRig ? hand.md : md;
+  const logBand = logMhz === null ? undefined : bandOf(logMhz);
+  // the usual report follows the mode, however it changed (the radio's own knob too), until one is typed
+  const reported = useRef(logMd);
+  useEffect(() => {
+    const was = defRst(reported.current), is = defRst(logMd);
+    reported.current = logMd;
+    if (was !== is) { setSent((x) => (x === was ? is : x)); setRcvd((x) => (x === was ? is : x)); }
+  }, [logMd]);
+  const [pastOpen, setPastOpen] = useState(false); // opened once: it keeps what was typed when switched away
+  const [pastCall, setPastCall] = useState('');
+  // "Work this station", from another page or a spot: the call goes in the form, the frequency waits for its button
+  const [target, setTarget] = useState<Target['tune']>();
+  const [aside, setAside] = useState<{ f: typeof EMPTY; sent: string; rcvd: string }>();
+  /** Something in the form was typed, not filled in from a spot. */
+  const typed = useRef(false);
+  const set = (k: keyof typeof EMPTY) => (e: { target: { value: string } }) => {
+    typed.current = true;
     setF((cur) => {
       if (k !== 'call') return { ...cur, [k]: e.target.value };
       const call = e.target.value.toUpperCase().replace(/\s/g, '');
@@ -115,6 +129,7 @@ export default function Operate() {
       if (call !== cur.call) for (const x of ['name', 'grid', 'qth'] as const) if (auto.current[x] !== undefined && cur[x] === auto.current[x]) next[x] = '';
       return next;
     });
+  };
 
   function pickMode(m: ModeKey) {
     // in a 60 m channel the dial moves with the mode: CW on the channel centre, voice and data 1.5 kHz below it
@@ -129,19 +144,19 @@ export default function Operate() {
   function goTo(mhzTo: number, m: ModeKey) {
     if (sent === defRst(md)) setSent(defRst(m));
     if (rcvd === defRst(md)) setRcvd(defRst(m));
-    setMhz(mhzTo); setMd(m);
+    setMhz(mhzTo); setMd(m); setKnown(true);
     tune({ freq: Math.round(mhzTo * 1e6), mode: toHamlib(m) });
   }
   function pickBand(label: string) {
     const b = BANDS.find((x) => x.label === label)!;
-    if (bnd === b) return;
+    if (bnd === b && known) return;
     // keep the kind of operating: CW stays CW, data goes to the FT8 dial, phone to the band's sideband
     const t = bandTarget(b, md);
     goTo(t.mhz, t.mode);
   }
   function commitFreq() {
     const v = parseMhz(freqText);
-    if (v !== null) { setMhz(v); tune({ freq: Math.round(v * 1e6) }); }
+    if (v !== null) { setMhz(v); setKnown(true); tune({ freq: Math.round(v * 1e6) }); }
     setEditing(false);
   }
 
@@ -150,7 +165,8 @@ export default function Operate() {
 
   // Worked before: the typed call, across every station
   const [lookCall, setLookCall] = useState('');
-  useEffect(() => { const t = setTimeout(() => setLookCall(f.call.trim()), 300); return () => clearTimeout(t); }, [f.call]);
+  const callNow = when === 'now' ? f.call : pastCall;
+  useEffect(() => { const t = setTimeout(() => setLookCall(callNow.trim()), 300); return () => clearTimeout(t); }, [callNow]);
   const worked = useLoad(() => (lookCall.length >= 3 ? api.qsos({ call: lookCall, limit: 5 }).then((r) => ({ ...r, for: lookCall })) : Promise.resolve(undefined)), [lookCall]);
   const prev = worked.data?.rows[0];
   // Callsign lookup: local FCC license data, then callook, QRZ when configured, cty for the entity
@@ -177,7 +193,7 @@ export default function Operate() {
   const net = usePoll(() => nextFollowedNet(), [], 300_000);
 
   // Live feeds: needed spots, solar conditions, the next satellite pass
-  const spots = usePoll(() => spotsApi.list({ needed: true, limit: 6 }), [], 30_000);
+  const spots = usePoll(async () => ((await noSpottingHelp()) ? null : spotsApi.list({ needed: true, limit: 6 })), [], 30_000);
   const solar = usePoll(() => solarApi.get(), [], 600_000);
   const pass = useNextPass({ minEl: 15, kinds: ['FM', 'Linear'] });
 
@@ -187,61 +203,78 @@ export default function Operate() {
     ?.filter((c) => c.major && c.start && Date.parse(c.start) > now.getTime())
     .sort((a, b) => Date.parse(a.start!) - Date.parse(b.start!))[0];
 
-  /** A spot row: tune the radio to it when the radio answers, else open the Spots screen. */
-  function pickSpot(s: { freq: number; mode: string }) {
-    if (!online) { go('/spots'); return; }
-    const t = spotTune(s.freq, s.mode);
-    const m = fromHamlib(t.mode);
-    if (m) goTo(t.freq / 1e6, m); else { setMhz(t.freq / 1e6); tune(t); }
+  /** Put a station in the log form. A contact being typed by hand for someone else is set aside, never lost. */
+  function fill(t: Target) {
+    setWhen('now'); setNote(undefined);
+    if (t.data && DATA_MODES.includes(t.data)) setDataMode(t.data);
+    if (!t.call || t.call === f.call) return;
+    if (typed.current && f.call) setAside({ f, sent, rcvd });
+    typed.current = false;
+    auto.current = t.grid ? { grid: t.grid } : {};
+    setF({ ...EMPTY, call: t.call, grid: t.grid });
+  }
+  useEffect(() => {
+    const t = targetFrom(here.split('?')[1] ?? '');
+    if (!t) return;
+    fill(t); setTarget(t.tune);
+    replace('/');
+  }, [here]);
+  function tuneTo(t: NonNullable<Target['tune']>) {
+    if (t.mode) { goTo(t.mhz, t.mode); return; }
+    setMhz(t.mhz); setKnown(true); tune({ freq: Math.round(t.mhz * 1e6) });
+  }
+  // without a radio to tune there is nothing to press: the frequency goes into the form
+  const offAir = !!rs && !rs.unreachable && rs.status !== 'online';
+  useEffect(() => { if (target && offAir) { tuneTo(target); setTarget(undefined); } }, [target, offAir]);
+  const tuned = !!target && Math.abs(mhz - target.mhz) < 0.00005 && (!target.mode || target.mode === md);
+
+  /** A spot row: fill the log form, and tune the radio when it answers. */
+  function pickSpot(s: { call: string; freq: number; mode: string }) {
+    const t = targetOf(s.call, s.freq, s.mode);
+    fill(t); setTarget(undefined);
+    if (t.tune) tuneTo(t.tune);
   }
 
-  function clear() { setF(EMPTY); setSent(defRst(md)); setRcvd(defRst(md)); }
+  function clear() { typed.current = false; setF(EMPTY); setSent(defRst(md)); setRcvd(defRst(md)); }
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  // What logging this now would do, from the server: the station by its own date rules, and a likely duplicate
+  const modeName = logMd === 'DATA' ? dataMode : logMd;
+  const entry = {
+    call: f.call.trim(), when: 'now', freq: logMhz?.toFixed(6), mode: modeName, rstSent: sent, rstRcvd: rcvd, name: f.name, grid: f.grid, qth: f.qth,
+    comment: f.notes, power: mine.power, rig: mine.rig || rig.data?.model || rig.data?.name, antenna: mine.antenna, // no antenna: the server knows the one for this band
+  };
+  const [check, setCheck] = useState<EntryCheck>();
+  const checkKey = JSON.stringify([lookCall, logMhz === null ? '' : logBand?.label ?? 'out', modeName, stations.length, mine.rig]);
+  useEffect(() => {
+    if (when !== 'now') return;
+    let on = true;
+    api.checkEntry({ ...entry, call: lookCall }).then((c) => { if (on) setCheck({ ...c, duplicates: lookCall.length >= 3 ? c.duplicates : [] }); }, () => { if (on) setCheck(undefined); });
+    return () => { on = false; };
+  }, [checkKey, when]);
+  const dup = check && f.call.trim() && check.rec.CALL === f.call.trim() ? check.duplicates : [];
+
+  async function submit(e: FormEvent | null, duplicateOk = false) {
+    e?.preventDefault();
     if (!f.call.trim() || busy) return;
-    if (!live) { setNote({ ok: false, text: 'No live station profile to log to.' }); return; }
-    const t = new Date();
-    const rec: Record<string, string> = {
-      CALL: f.call.trim(),
-      QSO_DATE: `${t.getUTCFullYear()}${pad(t.getUTCMonth() + 1)}${pad(t.getUTCDate())}`,
-      TIME_ON: `${pad(t.getUTCHours())}${pad(t.getUTCMinutes())}${pad(t.getUTCSeconds())}`,
-      FREQ: mhz.toFixed(6),
-      STATION_CALLSIGN: live.callsign,
-      MY_GRIDSQUARE: live.here?.grid ?? live.grid,
-    };
-    // A mobile station stamps where it is now on each QSO
-    if (live.kind === 'mobile' && live.here?.state) rec.MY_STATE = live.here.state;
-    if (live.kind === 'mobile' && live.here?.county) rec.MY_CNTY = live.here.state ? `${live.here.state},${live.here.county}` : live.here.county;
-    if (bnd) rec.BAND = bnd.adif;
-    if (md === 'LSB' || md === 'USB') { rec.MODE = 'SSB'; rec.SUBMODE = md; } else {
-      const [m, sm] = md === 'DATA' ? DATA_ADIF[dataMode] ?? [dataMode] : [md];
-      rec.MODE = m!; if (sm) rec.SUBMODE = sm;
-    }
-    const opt: Record<string, string | undefined> = {
-      RST_SENT: sent, RST_RCVD: rcvd, NAME: f.name, GRIDSQUARE: f.grid, QTH: f.qth, COMMENT: f.notes, // the antenna is left to the server, which knows the one for this band
-      MY_RIG: rig.data?.model || rig.data?.name || live.rig,
-    };
-    for (const [k, v] of Object.entries(opt)) if (v?.trim()) rec[k] = v.trim();
+    if (logMhz === null) { setNote({ ok: false, text: 'Not logged: give the frequency first, since the radio does not say.' }); return; }
     setBusy(true); setNote(undefined);
     try {
-      const r = await api.logQso(rec);
-      setNote({
-        ok: true,
-        text: r.added
-          ? `Logged ${rec.CALL} at ${utc(t.toISOString())} UTC, ${bnd ? band(bnd.adif) : `${rec.FREQ} MHz`} ${rec.SUBMODE ?? rec.MODE}.`
-          : `${rec.CALL} at this time was already in the log.`,
-      });
-      clear();
+      // the server stamps the time and the station; `station` is the one on screen, so it can refuse a surprise
+      const r = await api.addEntry({ ...entry, station: check?.station?.id, duplicateOk });
+      setNote({ ok: true, id: r.id, text: `Logged ${r.qso.call} at ${utc(r.qso.time)} UTC, ${band(r.qso.band)} ${mode(r.qso)}, to ${r.station?.name ?? r.qso.station}.` });
+      clear(); setTarget(undefined);
       recent.reload();
       refresh();
     } catch (err) {
-      const body = (err as { body?: { refused?: { reason: string }[] } }).body;
-      setNote({ ok: false, text: `Not logged: ${body?.refused?.[0]?.reason ?? (err as Error).message}` });
+      const b = (err as ApiError).body as (EntryCheck & { duplicate?: boolean }) | undefined;
+      if (b?.rec) setCheck(b);
+      if (!b?.duplicate) setNote({ ok: false, text: `Not logged: ${(err as Error).message}` });
     } finally { setBusy(false); }
   }
 
   const stationLabel = live ? `${live.name} · ${live.here?.grid ?? live.grid}` : 'No station';
+  // where this QSO really goes: the server decides by its own local day
+  const logTo = check?.station ? `${check.station.name} · ${check.station.grid}` : stationLabel;
   // UTC and the date are in the top bar; only local time here
   const localLabel = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' });
   const L = look.data?.found ? look.data : undefined;
@@ -297,7 +330,7 @@ export default function Operate() {
                 ) : (
                   <button type="button" className="m" title="Click to type a frequency" aria-label={`Frequency ${freqLabel} MHz, click to change`}
                     onClick={() => { setFreqText(mhz.toFixed(3)); setEditing(true); }}
-                    style={{ ...bigFreq, ...(unreachable || checking ? { color: 'var(--muted)' } : {}), border: 0, cursor: 'text', maxWidth: '100%' }}>
+                    style={{ ...bigFreq, ...(unreachable || checking || !known ? { color: 'var(--muted)' } : {}), border: 0, cursor: 'text', maxWidth: '100%' }}>
                     {freqLabel}
                   </button>
                 )}
@@ -345,8 +378,30 @@ export default function Operate() {
             </div>
           </RadioPart></section>
 
-          <section className="card" aria-label="Log a contact" style={{ padding: '18px 22px', display: 'flex', gap: 20, flexWrap: 'wrap' }}>
-            <form onSubmit={submit} style={{ flex: '1 1 380px', minWidth: 0, display: 'grid', gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 12, alignItems: 'start' }}>
+          <section className="card" aria-label="Log a contact" style={{ padding: '18px 22px', display: 'flex', gap: '14px 20px', flexWrap: 'wrap' }}>
+            <div style={{ flexBasis: '100%', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <h2>Log a contact</h2><div style={{ flex: 1 }} />
+              <Seg label="When" value={when} options={[{ value: 'now', label: 'Now' }, { value: 'past', label: 'Another time' }]} onChange={(w) => { setWhen(w); if (w === 'past') setPastOpen(true); }} />
+            </div>
+            {pastOpen && <div style={{ flex: '1 1 380px', minWidth: 0, display: when === 'past' ? undefined : 'none' }}>
+              <AddQso onCall={setPastCall} onSaved={() => { recent.reload(); refresh(); }}
+                suggest={L && look.data?.for === pastCall.trim() ? { name: L.name, grid: L.grid, qth: [L.city, L.state, L.state ? '' : L.country].filter(Boolean).join(', '), state: L.dxcc === 291 || L.dxcc === 1 ? L.state : undefined } : undefined} />
+            </div>}
+            <form hidden={when === 'past'} onSubmit={(e) => void submit(e)} style={{ ...(when === 'past' ? { display: 'none' } : { display: 'grid' }), flex: '1 1 380px', minWidth: 0, gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 12, alignItems: 'start' }}>
+              {target && !tuned && !offAir && (
+                <div style={{ gridColumn: 'span 4', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', background: '#E8F1FC', borderRadius: 10, padding: '8px 12px', fontSize: 13 }}>
+                  <button type="button" className="btn bp" disabled={!online} onClick={() => tuneTo(target)}>Tune to {target.label}</button>
+                  <span style={muted}>{online ? `The radio is on ${freqLabel} ${md}.` : 'Waiting for the radio.'}</span><div style={{ flex: 1 }} />
+                  <button type="button" className="btn" style={{ height: 26 }} onClick={() => setTarget(undefined)}>Dismiss</button>
+                </div>
+              )}
+              {aside && (
+                <div style={{ gridColumn: 'span 4', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
+                  <span style={muted}>What you had typed for {aside.f.call} was set aside.</span>
+                  <button type="button" className="btn" style={{ height: 26 }} onClick={() => { setF(aside.f); setSent(aside.sent); setRcvd(aside.rcvd); typed.current = true; auto.current = {}; setAside(undefined); }}>Put it back</button>
+                  <button type="button" className="btn" style={{ height: 26 }} onClick={() => setAside(undefined)}>Drop it</button>
+                </div>
+              )}
               <label style={{ gridColumn: 'span 2', display: 'flex', flexDirection: 'column', gap: 5 }}><span className="lbl">CALLSIGN</span>
                 <input className="inp m" autoFocus autoComplete="off" spellCheck={false} value={f.call} onChange={set('call')} style={{ height: 42, fontSize: 20, fontWeight: 600 }} /></label>
               <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}><span className="lbl">SENT</span>
@@ -357,22 +412,36 @@ export default function Operate() {
               <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}><span className="lbl">GRID</span><input className="inp m" value={f.grid} onChange={set('grid')} /></label>
               <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}><span className="lbl">QTH</span><input className="inp" value={f.qth} onChange={set('qth')} /></label>
               <label style={{ gridColumn: 'span 4', display: 'flex', flexDirection: 'column', gap: 5 }}><span className="lbl">NOTES</span><input className="inp" placeholder="Anything worth remembering" value={f.notes} onChange={set('notes')} /></label>
+              {mineOpen && <MineFields v={mine} set={(p) => setMine((x) => ({ ...x, ...p }))} defaults={{ rig: rig.data?.model || rig.data?.name || check?.defaults.rig || '', antenna: check?.defaults.antenna ?? '' }} />}
               <div style={{ gridColumn: 'span 4', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <span className="chip m">{freqLabel}</span>
-                <span className="chip">{bnd ? band(bnd.adif) : 'Out of band'}</span>
-                {md === 'DATA'
+                {online && !otherRig ? <span className="chip m">{freqLabel}</span>
+                  // no radio to read: the frequency and mode are set right here (the radio panel may be greyed out, or show another radio)
+                  : <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
+                      <input className="inp m" aria-label="Frequency in MHz" placeholder="MHz" inputMode="decimal" value={mhzText ?? (logMhz === null ? '' : String(logMhz))}
+                        onChange={(e) => { setMhzText(e.target.value); const v = parseMhz(e.target.value); if (otherRig) { setHand((h) => ({ ...h, mhz: v })); return; } if (v !== null) setMhz(v); setKnown(v !== null); }} onBlur={() => setMhzText(undefined)}
+                        style={{ height: 28, width: 96, fontSize: 13, ...(logMhz !== null ? {} : { borderColor: '#E0A060' }) }} />
+                      <select className="inp" aria-label="Mode to log" value={logMd} onChange={(e) => { const m = e.target.value as ModeKey; if (otherRig) setHand((h) => ({ ...h, md: m })); else pickMode(m); }} style={{ height: 28, width: 'auto', fontSize: 12, padding: '0 6px' }}>
+                        {MODES.map((m) => <option key={m}>{m}</option>)}
+                      </select>
+                    </span>}
+                <span className="chip">{logMhz === null ? 'No frequency yet' : logBand ? band(logBand.adif) : 'Out of band'}</span>
+                {logMd === 'DATA'
                   ? <select className="inp" aria-label="Data mode" value={dataMode} onChange={(e) => { setDataMode(e.target.value); localStorage.setItem('operate.dataMode', e.target.value); }} style={{ height: 26, width: 'auto', fontSize: 12, padding: '0 6px' }}>
-                      {Object.keys(DATA_ADIF).map((m) => <option key={m}>{m}</option>)}
+                      {DATA_MODES.map((m) => <option key={m}>{m}</option>)}
                     </select>
-                  : <span className="chip">{md}</span>}
-                <span className="chip">{rigName}</span>
-                <span className="chip">{stationLabel}</span>
+                  : online && !otherRig && <span className="chip">{md}</span>}
+                <button type="button" className="flt" style={{ height: 26 }} aria-expanded={mineOpen} onClick={() => setMineOpen(!mineOpen)}>{[mine.rig || rigName, mine.power && `${mine.power} W`, mine.antenna].filter(Boolean).join(' · ')}<Icon name="chevron" size={10} color="var(--muted)" width={2.4} /></button>
+                <span className="chip" title="Where this QSO is logged">{logTo}</span>
                 <div style={{ flex: 1 }} />
-                <button className="btn" type="button" onClick={() => { clear(); setNote(undefined); }}>Clear</button>
-                <button className="btn bp" type="submit" disabled={busy || !f.call.trim()}>{busy ? 'Logging…' : 'Log QSO'}<span style={{ opacity: 0.75 }} aria-hidden="true">⏎</span></button>
+                <button className="btn" type="button" onClick={() => { clear(); setNote(undefined); setTarget(undefined); }}>Clear</button>
+                <button className="btn bp" type="submit" disabled={busy || !f.call.trim() || dup.length > 0}>{busy ? 'Logging…' : 'Log QSO'}<span style={{ opacity: 0.75 }} aria-hidden="true">⏎</span></button>
               </div>
+              {dup.length > 0 && <div style={{ gridColumn: 'span 4' }}><Duplicates list={dup}>
+                <button type="button" className="btn" disabled={busy} onClick={() => void submit(null, true)}>Log it again as a new contact</button>
+              </Duplicates></div>}
+              {check?.warnings.map((w) => <div key={w} style={{ gridColumn: 'span 4', fontSize: 12, color: '#9A3D00' }}>{w}</div>)}
               {note && (
-                <div role="status" className={note.ok ? 'chip ok' : 'chip bad'} style={{ gridColumn: 'span 4', height: 'auto', minHeight: 28, padding: '5px 10px', whiteSpace: 'normal', justifySelf: 'start' }}>{note.text}</div>
+                <div role="status" className={note.ok ? 'chip ok' : 'chip bad'} style={{ gridColumn: 'span 4', height: 'auto', minHeight: 28, padding: '5px 10px', whiteSpace: 'normal', justifySelf: 'start' }}>{note.text}{note.id !== undefined && <Link to={`/qso/${note.id}`}>Open it</Link>}</div>
               )}
             </form>
             <div aria-live="polite" style={{ flex: '0 1 250px', minWidth: 0, background: 'var(--soft)', borderRadius: 12, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 9 }}>
@@ -404,8 +473,8 @@ export default function Operate() {
                       {L?.licenseClass && <><span style={muted}>License</span><span>{L.licenseClass}{L.licenseStatus && L.licenseStatus !== 'Active' ? ` · ${L.licenseStatus}` : ''}</span></>}
                       {L?.entity && <><span style={muted}>Entity</span><span>{L.entity}{L.cqz ? ` · CQ ${L.cqz}` : ''}</span></>}
                       {theirGrid && <><span style={muted}>Grid</span><span className="m">{theirGrid}</span></>}
-                      {dist && <><span style={muted}>Distance</span><span className="m">{dist.km.toLocaleString('en-US')} km</span></>}
-                      {dist && <><span style={muted}>Bearing</span><span className="m">{dist.deg}° SP</span></>}
+                      {dist && <><span style={muted}>Distance</span><span className="m">{miles(dist.km)}</span></>}
+                      {dist && <><span style={muted}>Bearing</span><span className="m">{Math.round(dist.bearing)}° SP</span></>}
                       {prev && <><span style={muted}>Last</span><span>{band(prev.band)} {mode(prev)}</span></>}
                       {L?.iota && <><span style={muted}>IOTA</span><span className="m">{L.iota}</span></>}
                       {L?.utcOffset !== undefined && <><span style={muted}>Local</span><span className="m">{localTime(L.utcOffset, now)}</span></>}
@@ -427,7 +496,7 @@ export default function Operate() {
                   )}
                   <div style={{ fontSize: 12, color: 'var(--muted)' }}>
                     {worked.error ? `Could not check the log: ${worked.error}` : !worked.data ? 'Checking the log…' : prev
-                      ? <>Worked {worked.data.total === 1 ? 'once' : `${worked.data.total} times`}, last on <Link to={`/qso/${prev.id}`}>{date(prev.time)}</Link>.</>
+                      ? <>Worked <Link to={`/logbook?q=${encodeURIComponent(lookCall)}`}>{worked.data.total === 1 ? 'once' : `${worked.data.total} times`}</Link>, last on <Link to={`/qso/${prev.id}`}>{date(prev.time)}</Link>.</>
                       : 'Never worked from any station.'}
                   </div>
                   <div style={{ fontSize: 11, color: 'var(--muted)' }}>
@@ -440,7 +509,7 @@ export default function Operate() {
           </section>
 
           <section className="card" aria-label="Recent contacts" style={{ overflow: 'hidden' }}>
-            <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px 6px' }}><h2>Recent</h2><div style={{ flex: 1 }} /><Link to="/logbook" style={{ fontSize: 13, textDecoration: 'none' }}>Open logbook</Link></div>
+            <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px 6px' }}><h2>Recent</h2><div style={{ flex: 1 }} /><Link to={live ? `/logbook?station=${encodeURIComponent(live.id)}` : '/logbook'} style={{ fontSize: 13, textDecoration: 'none' }}>Open logbook</Link></div>
             {recent.error ? <Failed error={recent.error} retry={recent.reload} /> : !recent.data ? <Loading /> : recent.data.rows.length === 0 ? (
               <div className="empty">{live ? 'Nothing logged from this station yet.' : 'No live station profile.'}</div>
             ) : (
@@ -476,17 +545,18 @@ export default function Operate() {
               <Link to="/spots" style={{ fontSize: 13, textDecoration: 'none' }}>All</Link>
             </div>
             {spots.error ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>Spot feed unavailable.</div>
+              : spots.data === null ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>Hidden while you log a contest as not assisted.</div>
               : !spots.data ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>Loading spots…</div>
               : spots.data.length === 0 ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>No needed spots right now.</div>
               : spots.data.map((s) => {
                 const w = why(s);
                 return (
-                  // A row, not a link: the call inside is its own link to QRZ. Online the row tunes, else it opens Spots.
-                  <div key={`${s.source}-${s.call}-${s.band}`} role="button" tabIndex={0} className="click" title={online ? `Tune to ${s.call}` : s.comment || s.parkName || ''}
+                  // A row, not a link: the call inside is its own link. The row fills the log form, and tunes when the radio answers.
+                  <div key={`${s.source}-${s.call}-${s.band}`} role="button" tabIndex={0} className="click" title={online ? `Tune to ${s.call} and put the call in the log form` : `Put ${s.call} in the log form`}
                     onClick={() => pickSpot(s)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickSpot(s); } }}
                     style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderTop: '1px solid var(--line2)', color: 'var(--ink)', cursor: 'pointer' }}>
                     <span className="m" style={{ fontSize: 12, width: 84, flex: 'none' }}>{spotFreq(s.freq)}</span>
-                    <span style={{ fontSize: 13, flex: 1, minWidth: 0 }}><CallLink call={s.call} /></span>
+                    <span style={{ fontSize: 13, flex: 1, minWidth: 0 }}><CallLink call={s.call} freq={s.freq / 1000} mode={s.mode} /></span>
                     <span style={{ fontSize: 12, color: 'var(--muted)' }}>{s.mode}</span>
                     <span className={w.cls}>{w.label}</span>
                   </div>

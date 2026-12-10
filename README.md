@@ -194,9 +194,11 @@ radio or write the log. Requests from a foreign `Origin` are refused too, and `W
 | `GET /api/qsos` | QSOs as JSON, newest first: `?station= &since= &until= &call= &lotw= &qrz= &q= &band= &mode= &confirmed= &archive=false &sort=qsl &limit= &offset=`; total in `X-Total-Count`. Each QSO has `lotw` and `qrz` (`status`, `linked`, `logid`, `uploadedAt`, `confirmedOn`, `error`); `?qrz=` only lists stations with a QRZ logbook |
 | `GET /api/facets` | bands and modes in the log |
 | `GET /api/awards` | DXCC, WAS, WAZ, VUCC (6 m and up) and contacts per rig (`?station=`); the entity is the QSO's DXCC field, else the call through the cty resolver; confirmed = LoTW |
+| `GET /api/awards/detail`, `GET /api/awards/missing` | the contacts and live spots behind one state, entity, zone or grid; the entities and states not worked yet |
 | `GET /api/dxcc/:call` | DXCC entity, CQ/ITU zones, continent for a call (cty.csv: exact calls, prefixes, /P /M /MM, VP2E/W1AW, call areas, zone overrides); `GET /api/dxcc` says which file is in use |
 | `GET /api/lookup/:call` | who holds a call: QRZ, local FCC license data, callook.info, cty, merged with each field's source in `from`; cached 30 days (not found 3 days), `?refresh=1` skips the cache |
 | `GET /api/contests` | the WA7BNM contest calendar, next 8 days, cached 6 h |
+| `GET /api/contest/match` | the rules that fit a contest on the calendar |
 | `GET /api/qsos.adi` | the same, as ADIF |
 | `GET /api/qsos/:id` | one QSO with every ADIF field |
 | `POST /api/qsos` | log QSOs: JSON (an object or array of ADIF fields) or an ADIF body. Refused whole (422) if any QSO would land on an archive or on no station |
@@ -204,7 +206,8 @@ radio or write the log. Requests from a foreign `Origin` are refused too, and `W
 | `GET /api/qrz` | QRZ Logbook per station profile: `linked`, `keyHint` (last four characters), counts (`new` to upload, `uploaded`, `confirmed`, `error`, `skip`), the book's call and size from QRZ, the pull watermark, the last run and its error; `running` |
 | `POST /api/qrz/sync` | run the QRZ Logbook sync now (`?station=` one book, `?retry=errors` sends refused QSOs again): the result, or 202 `{ running: true }` when it takes longer than 20 s (poll `GET /api/qrz`); 409 while one runs |
 | `GET /api/sats` | tracked amateur satellites: elements epoch, kind (FM, linear, other), main uplink and downlink from SatNOGS |
-| `GET /api/sats/passes` | passes over the first non-archive station's grid: `?hours=24 &minEl=0 &norad=`; AOS, LOS, peak, azimuths and an az/el/range-rate track every 15 s |
+| `GET /api/sats/passes` | passes over the first non-archive station's grid: `?hours=24 &minEl=0 &norad=`; AOS, LOS, peak, azimuths and an az/el/range-rate track every 15 s; `track=0` leaves the path out, `active=1` and `kinds=` narrow the list |
+| `GET /api/sats/next`, `GET /api/sats/passes/track` | the next pass; the path of one pass |
 | `GET /api/sats/:norad/doppler` | live az/el, range rate and Doppler-corrected uplink and downlink (`?at=` ISO time) |
 | `GET /api/spots` | live spots, newest first: `?band=20M,40M &mode=CW &source=cluster,pota,rbn &needed=true &limit=200`; each marked `needed` (`entity`, `call`, `band` or null) against the log |
 | `GET /api/spots/status` | per source: enabled, connected, last spot, last error |

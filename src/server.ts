@@ -18,7 +18,8 @@
 
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { awards, contests, serveStatic } from './extras.js';
+import { awards, contests } from './extras.js';
+import { sendBody, serveStatic } from './http.js';
 import { stationsJson } from './features/profiles.js';
 import { FEATURES } from './features/index.js';
 import { Reply, type Ctx } from './features/types.js';
@@ -258,9 +259,8 @@ export const SECURITY_HEADERS: Record<string, string> = {
 
 function send(res: ServerResponse, code: number, body: unknown, type = 'application/json'): void {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) if (!res.headersSent) res.setHeader(k, v);
-  const data = type === 'application/json' ? JSON.stringify(body, null, 2) : String(body);
-  res.writeHead(code, { 'Content-Type': `${type}; charset=utf-8` });
-  res.end(data);
+  if (res.headersSent) return;
+  void sendBody(res, code, `${type}; charset=utf-8`, type === 'application/json' ? JSON.stringify(body) : String(body));
 }
 
 async function readBody(req: IncomingMessage, max = 20 * 1024 * 1024): Promise<string> {
@@ -425,7 +425,7 @@ export function createApp(cfg: Config, log: Log) {
         if (out instanceof Reply) return send(res, out.status, out.body, out.type);
         return send(res, 200, out ?? { ok: true });
       }
-      if (req.method === 'GET' && !p.startsWith('/api/') && serveStatic(WEB_ROOT, p, res)) return;
+      if (req.method === 'GET' && !p.startsWith('/api/') && serveStatic(WEB_ROOT, p, res, url.searchParams.get('v'))) return;
       return send(res, 404, { error: 'not found' });
     } catch (e) {
       return send(res, 500, { error: (e as Error).message });

@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, useLoad } from '../api';
 import { useApp } from '../app';
-import { useRouter, Link } from '../router';
-import { Failed, Loading, Seg, useNarrow } from '../components/ui';
+import { useRouter, Link, useQueryState } from '../router';
+import { confirmAsk, Failed, Loading, Seg, useNarrow } from '../components/ui';
 import { band, date, mode, n } from '../format';
 import { dollars, qslApi, shrinkImage, type Card, type QslAdvice, type Route, type Tab } from '../api/qsl';
 import { CallLink } from '../components/CallLink';
@@ -97,7 +97,7 @@ function CardDetail({ c, onChange }: { c: Card; onChange: () => void }) {
           : <button className="btn" type="button" onClick={() => act(qslApi.update(c.id, { rcvd: false }))}>Not received</button>}
         {c.queuedAt && !c.sentAt && <button className="btn" type="button" onClick={() => act(qslApi.update(c.id, { skip: true }))}>Not sending</button>}
         {!c.queuedAt && !c.sentAt && <button className="btn" type="button" onClick={() => act(qslApi.queue({ qsoId: c.qsoId }))}>Send a reply</button>}
-        <button className="btn" type="button" onClick={() => { if (confirm(`Forget the card record for ${c.qso.call}? The QSO stays in the log.`)) void act(qslApi.drop(c.id)); }}>Forget</button>
+        <button className="btn" type="button" onClick={() => void (async () => { if (await confirmAsk({ title: `Forget the card record for ${c.qso.call}?`, body: 'The QSO stays in the log.', action: 'Forget', danger: true })) void act(qslApi.drop(c.id)); })()}>Forget</button>
       </div>
       {err && <div role="status" style={{ fontSize: 12, color: '#9A3D00' }}>{err}</div>}
     </section>
@@ -165,7 +165,7 @@ function Paper() {
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [msg, setMsg] = useState('');
   const [setup, setSetup] = useState(false);
-  const reload = () => { sum.reload(); cards.reload(); sug.reload(); window.dispatchEvent(new Event('w1giv:qsl')); };
+  const reload = () => { sum.reload(); cards.reload(); sug.reload(); };
   useEffect(() => { setSel(new Set()); setPick(null); }, [tab]);
   const list = cards.data ?? [];
   const cur = list.find((c) => c.id === pick) ?? list[0];
@@ -177,7 +177,7 @@ function Paper() {
   const chosen = sel.size ? [...sel] : list.map((c) => c.id);
   async function mailed() {
     if (!chosen.length) return;
-    if (!confirm(`Mark ${chosen.length} card${chosen.length === 1 ? '' : 's'} as mailed today, with the default postage?`)) return;
+    if (!(await confirmAsk({ title: `Mark ${chosen.length} card${chosen.length === 1 ? '' : 's'} as mailed today?`, body: 'With the default postage.', action: 'Mark mailed' }))) return;
     const r = await qslApi.markSent(chosen);
     setMsg(`${r.sent} card${r.sent === 1 ? '' : 's'} marked mailed${r.postageCents ? `, ${dollars(r.postageCents)} postage` : ''}.`);
     setSel(new Set()); reload();
@@ -186,8 +186,7 @@ function Paper() {
 
   return (
     <>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 4 }}>
-        <h2 style={{ fontSize: 18 }}>Paper and bureau cards</h2>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <Seg label="Queue" value={tab} options={tabs} onChange={setTab} />
         <div style={{ flex: 1 }} />
         {tab === 'send' && list.length > 0 && <>
@@ -197,6 +196,7 @@ function Paper() {
         </>}
         <button className="btn" type="button" onClick={() => setSetup(!setup)} aria-expanded={setup}>Postage and return address</button>
       </div>
+      {s && (s.postageAll > 0 || s.toSend > 0) && <div style={{ fontSize: 13, color: 'var(--muted)' }}>{[s.toSend > 0 && `${s.toSendDirect} to send direct, ${s.toSend - s.toSendDirect} through the bureau`, `Postage ${dollars(s.postageYear)} in ${s.year}, ${dollars(s.postageAll)} in all`].filter(Boolean).join('. ')}.</div>}
       {msg && <div role="status" style={{ fontSize: 13, color: 'var(--ink2)' }}>{msg}</div>}
       {setup && s && <Setup s={s.settings} onSaved={sum.reload} />}
 
@@ -243,11 +243,11 @@ function Paper() {
                         {x.via && narrow && x.advice.paper !== false && <span className="m" style={{ fontSize: 11, color: 'var(--ink2)' }}>via {x.via}</span>}
                         <Alternatives a={x.advice} />
                       </div></td>
-                      <td><button className="btn" type="button" style={{ height: 26, fontSize: 12, padding: narrow ? '0 8px' : undefined }} onClick={() => {
+                      <td><button className="btn" type="button" style={{ height: 26, fontSize: 12, padding: narrow ? '0 8px' : undefined }} onClick={() => void (async () => {
                         const why = [x.advice.paper === false ? `${x.call} says on QRZ that they do not return paper cards.` : '', (x as { fromCall?: boolean }).fromCall ? 'The entity comes from the callsign only.' : ''].filter(Boolean).join(' ');
-                        if (why && !confirm(`${why} Queue a card anyway?`)) return;
+                        if (why && !(await confirmAsk({ title: 'Queue a card anyway?', body: why, action: 'Queue a card' }))) return;
                         void qslApi.queue({ qsoId: x.qsoId, reason: x.reason, route: x.route, via: x.via }).then(reload);
-                      }}>{narrow ? 'Queue' : 'Queue a card'}</button></td>
+                      })()}>{narrow ? 'Queue' : 'Queue a card'}</button></td>
                     </tr>
                   ))}
                 </tbody>
@@ -286,36 +286,40 @@ function Setup({ s, onSaved }: { s: { returnAddress: string; postageUs: number; 
 }
 
 export default function Qsl() {
+  const [view, setView] = useQueryState('view', 'cards');
+  const lotw = view === 'lotw';
+  return (
+    <>
+      <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <h1>QSL Cards</h1>
+        <Seg label="Section" large value={lotw ? 'lotw' : 'cards'} options={[{ value: 'cards', label: 'Paper cards' }, { value: 'lotw', label: 'LoTW confirmations' }]} onChange={setView} />
+      </header>
+      {lotw ? <Lotw /> : <Paper />}
+    </>
+  );
+}
+
+function Lotw() {
   const { stations, status } = useApp();
   const { go } = useRouter();
+  const [old, setOld] = useQueryState('archive', '');
   const [page, setPage] = useState(0);
-  const list = useLoad(() => api.qsos({ confirmed: true, sort: 'qsl', limit: PAGE, offset: page * PAGE }), [page]);
-  const per = status?.stations ?? [];
-  const confirmed = per.reduce((a, s) => a + s.confirmed, 0);
-  const awaiting = per.reduce((a, s) => a + Math.max(0, s.in_lotw + s.uploaded - s.confirmed), 0);
+  useEffect(() => setPage(0), [old]);
+  const list = useLoad(() => api.qsos({ confirmed: true, sort: 'qsl', limit: PAGE, offset: page * PAGE, ...(old ? {} : { archive: false }) }), [page, old]);
   const stName = (id: string) => stations.find((s) => s.id === id);
+  // The live stations' counts; an archived profile's are its own and never added in
+  const per = status?.stations ?? [];
+  const live = per.filter((s) => !stName(s.station)?.archive), gone = per.filter((s) => stName(s.station)?.archive);
+  const confirmed = live.reduce((a, s) => a + s.confirmed, 0);
+  const awaiting = live.reduce((a, s) => a + Math.max(0, s.in_lotw + s.uploaded - s.confirmed), 0);
   const wide2 = !useNarrow();
   const rows = list.data?.rows ?? [];
 
   return (
     <>
-      <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <h1>QSL Cards</h1>
-        <span style={{ fontSize: 14, color: 'var(--muted)' }}>LoTW confirmations from the log, paper cards below</span>
-      </header>
-
-      <div className="qsl-stats" style={{ display: 'grid', gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 12 }}>
-        <div className="card" style={{ padding: '12px 14px', minWidth: 0 }}>
-          <div className="lbl">LOTW CONFIRMED</div>
-          <div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{status ? n(confirmed) : '…'}</div>
-          <div style={{ fontSize: 12, color: 'var(--muted)' }}>{per.map((s) => `${stName(s.station)?.grid ?? s.name} ${n(s.confirmed)}`).join(' · ')}</div>
-        </div>
-        <div className="card" style={{ padding: '12px 14px', minWidth: 0 }}>
-          <div className="lbl">AWAITING LOTW MATCH</div>
-          <div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{status ? n(awaiting) : '…'}</div>
-          <div style={{ fontSize: 12, color: 'var(--muted)' }}>In LoTW, the other station has not uploaded</div>
-        </div>
-        <PaperStat />
+      <div style={{ display: 'flex', gap: '4px 14px', flexWrap: 'wrap', alignItems: 'center', fontSize: 14 }}>
+        {status && <span><span className="m" style={{ fontWeight: 600 }}>{n(confirmed)}</span> confirmed, <span className="m" style={{ fontWeight: 600 }}>{n(awaiting)}</span> waiting for the other station to upload.</span>}
+        {gone.length > 0 && <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--muted)' }}><input type="checkbox" checked={!!old} onChange={(e) => setOld(e.target.checked ? '1' : '')} />List archived stations too ({gone.map((s) => `${stName(s.station)?.grid ?? s.name} ${n(s.confirmed)}`).join(', ')})</label>}
       </div>
 
       <section className="card" aria-label="LoTW confirmations" style={{ overflow: 'hidden' }}>
@@ -357,31 +361,6 @@ export default function Qsl() {
         )}
       </section>
 
-      <Paper />
-      <style>{`
-        @media (max-width: 1000px) { .qsl-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } }
-        @media (max-width: 520px) { .qsl-stats { grid-template-columns: minmax(0, 1fr) !important; } }
-      `}</style>
-    </>
-  );
-}
-
-function PaperStat() {
-  const sum = useLoad(() => qslApi.summary(), []);
-  useEffect(() => { const f = () => sum.reload(); window.addEventListener('w1giv:qsl', f); return () => window.removeEventListener('w1giv:qsl', f); }, [sum.reload]);
-  const s = sum.data;
-  return (
-    <>
-      <div className="card" style={{ padding: '12px 14px', minWidth: 0 }}>
-        <div className="lbl">CARDS TO SEND</div>
-        <div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{s ? n(s.toSend) : '…'}</div>
-        <div style={{ fontSize: 12, color: 'var(--muted)' }}>{s ? `${s.toSendDirect} direct · ${s.toSend - s.toSendDirect} bureau · ${s.awaiting} awaiting reply` : ''}</div>
-      </div>
-      <div className="card" style={{ padding: '12px 14px', minWidth: 0 }}>
-        <div className="lbl">POSTAGE {s?.year ?? ''}</div>
-        <div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{s ? dollars(s.postageYear) : '…'}</div>
-        <div style={{ fontSize: 12, color: 'var(--muted)' }}>{s ? `${s.received} card${s.received === 1 ? "" : "s"} received · ${dollars(s.postageAll)} all time` : ''}</div>
-      </div>
     </>
   );
 }

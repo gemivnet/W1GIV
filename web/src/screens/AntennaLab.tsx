@@ -3,10 +3,13 @@
 // Performance page (antenna variants on a timeline, judged from PSK Reporter, RBN, WSPR and what we decode).
 import { useState, type FormEvent } from 'react';
 import { useLoad } from '../api';
-import { Link } from '../router';
-import { PageHeader, Loading, Failed } from '../components/ui';
+import { Link, useQueryState } from '../router';
+import { PageHeader, Loading, Failed, useConfirm, useNotes } from '../components/ui';
 import { rigsApi, type Antenna, type AntStatus } from '../api/rigs';
+import { perfApi } from '../api/perf';
+import type { Analysis } from '../api/vna';
 import VnaPanel from '../components/VnaPanel';
+import { loadTune, sameBand, tuneWords } from '../tunechecks';
 
 const fld = { display: 'flex', flexDirection: 'column', gap: 4 } as const;
 const STATE_CLS: Record<AntStatus, string> = { up: 'chip ok', retired: 'chip', planned: 'chip info', stored: 'chip' };
@@ -16,18 +19,21 @@ const blankAnt: AntDraft = { name: '', type: '', bands: '', status: 'up', notes:
 
 export default function AntennaLab() {
   const ants = useLoad(rigsApi.antennas);
-  const [selId, setSel] = useState<number | null>(null);
+  const [picked, setPicked] = useQueryState('antenna', '');
+  const setSel = (id: number | null) => setPicked(id === null ? '' : String(id));
+  const [scan, setScan] = useState<Analysis | null>(null);
+  const confirm = useConfirm();
   const [antForm, setAntForm] = useState<{ id: number | null; d: AntDraft } | null>(null);
-  const [note, setNote] = useState('');
+  const say = useNotes();
 
   if (ants.error) return <><PageHeader title="Antennas" /><Failed error={ants.error} retry={ants.reload} /></>;
   if (!ants.data) return <><PageHeader title="Antennas" /><Loading /></>;
   const list: Antenna[] = ants.data;
-  const sel = list.find((a) => a.id === selId) ?? list.find((a) => a.status === 'up') ?? list[0];
+  const sel = list.find((a) => String(a.id) === picked) ?? list.find((a) => a.status === 'up') ?? list[0];
   const nameOf = (id: number) => list.find((a) => a.id === id)?.name ?? `#${id}`;
 
   async function act(fn: () => Promise<unknown>, done?: string) {
-    try { await fn(); if (done !== undefined) setNote(done); } catch (e) { setNote((e as Error).message); }
+    try { await fn(); if (done) say(done, { tone: 'ok' }); } catch (e) { say((e as Error).message, { tone: 'bad' }); }
   }
   async function saveAnt(e: FormEvent) {
     e.preventDefault();
@@ -36,10 +42,11 @@ export default function AntennaLab() {
     await act(async () => {
       const a = antForm.id ? await rigsApi.updateAntenna(antForm.id, body) : await rigsApi.createAntenna(body);
       setSel(a.id); setAntForm(null); ants.reload();
-    }, '');
+    }, `${body.name} saved.`);
   }
   async function removeAnt(a: Antenna) {
-    if (!window.confirm(`Delete ${a.name}? Its NanoVNA scans go with it, and rigs using it as a preset lose the preset.`)) return;
+    if (!(await confirm({ title: `Delete ${a.name}?`, body: 'Its NanoVNA scans go with it, and rigs using it as a preset lose the preset. This cannot be undone.', action: 'Delete', danger: true }))) return;
+    setAntForm(null);
     await act(async () => { await rigsApi.removeAntenna(a.id); setSel(null); ants.reload(); }, `${a.name} deleted.`);
   }
 
@@ -52,8 +59,6 @@ export default function AntennaLab() {
         <Link to="/performance" className="btn">Compare on the air</Link>
       </PageHeader>
 
-      {note && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{note}</div>}
-
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <style>{`@media (max-width: 820px) { .al-ants { flex: 1 1 100% !important; } }`}</style>
         <section className="card al-ants" aria-label="Antennas" style={{ flex: '0 1 260px', minWidth: 'min(230px, 100%)', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -61,7 +66,7 @@ export default function AntennaLab() {
           {list.length === 0 && <div style={{ fontSize: 13, color: 'var(--muted)', padding: '4px 0 8px' }}>No antennas yet.</div>}
           {list.map((a) => (
             <a key={a.id} href={`#ant-${a.id}`} aria-current={a.id === sel?.id ? 'true' : undefined} onClick={(e) => { e.preventDefault(); setSel(a.id); setAntForm(null); }}
-              style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '9px 10px', borderRadius: 8, textDecoration: 'none', color: 'var(--ink)', background: a.id === sel?.id ? '#E3E3E8' : 'transparent' }}>
+              style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '9px 10px', margin: 0, borderRadius: 8, textDecoration: 'none', color: 'var(--ink)', background: a.id === sel?.id ? '#E3E3E8' : 'transparent' }}>
               <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>{a.name}</span><span className={STATE_CLS[a.status]}>{STATE_LABEL[a.status]}</span></span>
               <span style={{ fontSize: 12, color: 'var(--muted)' }}>{sub(a)}</span>
             </a>
@@ -94,9 +99,49 @@ export default function AntennaLab() {
             </form>
           )}
 
-          {!sel ? <div className="card empty">Add an antenna to measure it.</div> : <VnaPanel key={sel.id} antenna={sel} onNote={setNote} />}
+          {!sel ? <div className="card empty">Add an antenna to measure it.</div> : <><VnaPanel key={sel.id} antenna={sel} onNote={(t) => say(t)} onScan={setScan} /><OnAir key={`o${sel.id}`} antenna={sel} scan={scan?.scan.antennaId === sel.id ? scan : null} /></>}
         </div>
       </div>
     </>
+  );
+}
+
+const fmtSwr = (s: number) => (s < 10 ? s.toFixed(1) : s < 100 ? s.toFixed(0) : '>99');
+
+/** The same antenna elsewhere: what the radio measured on its bands (Tune & SWR), and how it does on the air (Performance). */
+function OnAir({ antenna, scan }: { antenna: Antenna; scan: Analysis | null }) {
+  const tune = useLoad(loadTune);
+  const vars = useLoad(() => perfApi.variants());
+  const bands = [...new Set([...antenna.bands.map((b) => b.toLowerCase()), ...(scan?.bands.map((b) => b.band.toLowerCase()) ?? [])])];
+  const mine = (vars.data?.variants ?? []).filter((v) => v.antennaId === antenna.id);
+  return (
+    <section className="card" aria-label="This antenna on the radio and on the air" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <h2>On the radio and on the air</h2>
+      {bands.length === 0 ? <div className="dim" style={{ fontSize: 13 }}>List this antenna's bands (Edit) to see its SWR checks here.</div> : (
+        <div style={{ overflowX: 'auto' }}>
+          <table>
+            <thead><tr><th>Band</th><th title="Lowest SWR in the band, and at its middle, in the scan shown">NanoVNA best / mid</th><th>Radio check</th></tr></thead>
+            <tbody>{bands.map((b) => {
+              const t = Object.values(tune.data ?? {}).find((r) => sameBand(r.band, b)), w = t ? tuneWords(t) : null, v = scan?.bands.find((x) => sameBand(x.band, b));
+              return (
+                <tr key={b}>
+                  <td style={{ fontWeight: 600 }}>{b}</td>
+                  <td className="m">{v ? `${fmtSwr(v.swrBest)} / ${fmtSwr(v.swrMid)}` : <span className="dim">no scan</span>}</td>
+                  <td>{t ? <><span className={w!.cls}>{w!.text}</span> <Link to={`/tune?band=${encodeURIComponent(t.band)}`}>{t.at.slice(0, 10)}</Link></> : <span className="dim">{tune.error ? 'not known right now' : 'none yet'}</span>}</td>
+                </tr>
+              );
+            })}</tbody>
+          </table>
+        </div>
+      )}
+      <div className="dim" style={{ fontSize: 12 }}>The NanoVNA sees the antenna and its coax. The radio sees them through the tuner, so its SWR should be lower. Its checks are per band: with two antennas on a band, it is the one connected that day.</div>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
+        {vars.error ? <span className="dim">Performance: not known right now</span> : mine.length ? <>
+          <span>On the air:</span>
+          {mine.map((v) => <Link key={v.id} className="btn" to={`/performance?period=v:${v.id}`}>{v.name}{v.current ? ' (in use)' : ''}</Link>)}
+        </> : vars.data ? <><span className="dim">Not followed on the air yet.</span><Link className="btn" to={`/performance?add=${antenna.id}`}>Add it as a variant</Link></> : null}
+        <Link className="btn" to={`/tune${antenna.bands[0] ? `?band=${encodeURIComponent(antenna.bands[0].toUpperCase())}` : ''}`}>Tune &amp; SWR</Link>
+      </div>
+    </section>
   );
 }

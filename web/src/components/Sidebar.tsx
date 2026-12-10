@@ -1,13 +1,12 @@
-// Left navigation from the canvas's Sidebar component, with live log counts and sync state.
-import { useApp } from '../app';
+// Left navigation from the canvas's Sidebar component, with live log counts, search and the status card.
 import { useEffect, useState } from 'react';
-import { useNotifyPermission } from '../api/reminders';
 import { rigsApi } from '../api/rigs';
 import { Link, useRouter } from '../router';
 import { Icon, type IconName } from './Icon';
+import { StatusCard } from './StatusCard';
 import { UtcClock } from './UtcClock';
 import { TxMeter } from './TxMeter';
-import { ago, n } from '../format';
+import { n } from '../format';
 import type { Status } from '../api';
 
 export interface NavItem { key: IconName; label: string; to: string }
@@ -52,22 +51,19 @@ export function activeKey(path: string): IconName | null {
   return null;
 }
 
-export function Sidebar({ status, open, onNavigate }: { status?: Status; open: boolean; onNavigate: () => void }) {
+export function Sidebar({ status, open, onNavigate, onSearch }: { status?: Status; open: boolean; onNavigate: () => void; onSearch: () => void }) {
   const { path } = useRouter();
   const active = activeKey(path);
   const hidden = useHidden(path);
   const total = status?.stations.reduce((a, s) => a + s.total, 0);
-  const certs = status && Array.isArray(status.certificates) ? status.certificates : [];
-  const cert = certs.find((c) => c.status === 'active') ?? certs[0];
-  const sync = status?.lastSync;
-  const { down } = useApp();
   return (
     <nav aria-label="Main" className={open ? 'side open' : 'side'}>
       <div className="side-brand" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '0 8px' }}>
         <div style={{ width: 32, height: 32, borderRadius: 9, background: 'var(--ink)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12, letterSpacing: '-0.02em' }}>W1</div>
         <div><div style={{ fontWeight: 700, fontSize: 15, letterSpacing: '-0.01em' }}>W1GIV</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>Station console</div></div>
       </div>
-      <div className="side-clock" style={{ padding: '2px 10px 4px', display: 'flex', flexDirection: 'column', gap: 6 }}><UtcClock size={34} /><TxMeter /></div>
+      <div className="side-clock" style={{ padding: '2px 10px 4px', display: 'flex', flexDirection: 'column', gap: 6 }}><UtcClock size={30} /><TxMeter /></div>
+      <button type="button" className="side-search" onClick={onSearch} aria-keyshortcuts="Control+K /"><Icon name="search" color="var(--muted)" /><span style={{ flex: 1, textAlign: 'left' }}>Search</span><kbd>Ctrl K</kbd></button>
       {NAV.map((g) => (
         <div key={g.label} style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
           <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)', padding: '0 10px 4px', letterSpacing: '0.02em' }}>{g.label}</div>
@@ -93,25 +89,7 @@ export function Sidebar({ status, open, onNavigate }: { status?: Status; open: b
         </div>
       ))}
       <div style={{ flex: 1 }} />
-      <div style={{ background: '#fff', border: '1px solid var(--line)', borderRadius: 10, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-          <span style={{ width: 7, height: 7, borderRadius: '50%', background: down ? '#C8102E' : status ? 'var(--green)' : '#C7C7CC' }} />
-          <span style={{ fontWeight: 600 }}>w1giv server</span>
-          <span style={{ color: 'var(--muted)', marginLeft: 'auto' }}>{down ? 'not answering' : status ? 'online' : 'connecting'}</span>
-        </div>
-        <div style={{ color: 'var(--muted)' }}>LoTW {sync ? `${sync.ok ? 'synced' : 'sync failed'} ${ago(sync.finished)}` : 'not synced yet'}</div>
-        <div style={{ color: 'var(--muted)' }}>{cert ? `Certificate ${cert.call}: ${cert.status.replace('-', ' ')}` : 'No LoTW certificate'}</div>
-        <Notify />
-      </div>
+      <StatusCard status={status} onNavigate={onNavigate} />
     </nav>
   );
-}
-
-/** Reminder notifications for this browser: on, off (ask), blocked, or not available. */
-function Notify() {
-  const [st, ask] = useNotifyPermission();
-  if (st === 'unsupported') return <div style={{ color: 'var(--muted)' }}>Reminders: this browser has no notifications</div>;
-  if (st === 'granted') return <div style={{ color: 'var(--muted)' }}>Reminders: notifications on</div>;
-  if (st === 'denied') return <div style={{ color: 'var(--muted)' }}>Reminders: notifications blocked in browser settings</div>;
-  return <div style={{ color: 'var(--muted)' }}>Reminders: <button type="button" onClick={ask} style={{ border: 0, background: 'none', padding: 0, font: 'inherit', color: 'var(--link)', cursor: 'pointer' }}>turn on notifications</button></div>;
 }

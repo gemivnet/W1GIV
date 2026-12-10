@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { api } from '../api';
 import { useApp } from '../app';
+import { syncLine, type SyncResult as Sync } from '../status';
+import { useNotes } from './ui';
 import { ago, n } from '../format';
 
 interface SyncResult { uploads?: { ok: boolean; count?: number; meaning?: string }[]; pull?: unknown; error?: string }
@@ -10,7 +12,7 @@ interface SyncResult { uploads?: { ok: boolean; count?: number; meaning?: string
 export function SyncBanner() {
   const { status, refresh } = useApp();
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState('');
+  const say = useNotes();
   const sync = status?.lastSync as (NonNullable<NonNullable<typeof status>['lastSync']> & { result?: SyncResult }) | null | undefined;
   if (!status || !sync || sync.ok) return null;
   const failedUpload = sync.result?.uploads?.find((u) => !u.ok);
@@ -19,12 +21,12 @@ export function SyncBanner() {
   const what = failedUpload ? 'LoTW upload' : 'LoTW sync';
 
   async function retry() {
-    setBusy(true); setNote('');
+    setBusy(true);
     try {
-      const r = await api.sync(true);
-      if (!r.ok) setNote('Still failing.');
+      const r = await api.sync(true) as Sync;
+      say(syncLine(r), { tone: r.ok ? 'ok' : 'warn' });
     } catch (e) {
-      setNote(`Retry did not run: ${(e as Error).message}`);
+      say(`The retry did not work: ${(e as Error).message}`, { tone: 'bad' });
     } finally {
       setBusy(false);
       refresh();
@@ -34,7 +36,7 @@ export function SyncBanner() {
   return (
     <div role="alert" className="warn" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '8px 12px', borderRadius: 10, fontSize: 13, border: '1px solid #F3C79A' }}>
       <span style={{ flex: '1 1 260px' }}>
-        {what} failed {ago(sync.finished)}: {reason}.{waiting > 0 && ` ${n(waiting)} QSO${waiting === 1 ? '' : 's'} waiting.`}{note && ` ${note}`}
+        {what} failed {ago(sync.finished)}: {reason}.{waiting > 0 && ` ${n(waiting)} QSO${waiting === 1 ? '' : 's'} waiting.`}
       </span>
       <button type="button" className="btn" disabled={busy} onClick={() => void retry()}>{busy ? 'Retrying' : 'Retry'}</button>
     </div>

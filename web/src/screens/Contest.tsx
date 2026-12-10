@@ -4,11 +4,12 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, useLoad, type Contest as ContestItem } from '../api';
 import { Icon } from '../components/Icon';
 import { CallLink } from '../components/CallLink';
-import { Failed, Loading, Seg, useNarrow } from '../components/ui';
+import { confirmAsk, Failed, Loading, Seg, useNarrow } from '../components/ui';
 import { n } from '../format';
 import { contestApi, sendCw, stopCw, type Check, type ContestDef, type ContestQso, type Session, type SessionView } from '../api/contest';
 import { setActiveRig, useActiveRigState, fmtFreq as rigFreq } from '../api/rigs';
 import { BANDS } from '../bandplan';
+import { useRouter, useQueryState } from '../router';
 
 const localFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const localTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -36,6 +37,15 @@ function until(start: string, now: number) {
   return `in ${Math.round(m / 1440)} days`;
 }
 
+/** Open this contest's log, or the form for a new one filled in from its title. */
+function StartLog({ title }: { title: string }) {
+  const { go } = useRouter();
+  return <button type="button" className="btn" style={{ height: 28, fontSize: 12, padding: '0 9px' }} aria-label={`Log ${title}`} onClick={() => {
+    go(`/contest?start=${encodeURIComponent(title)}`);
+    setTimeout(() => document.getElementById('contest-log')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+  }}>Log it</button>;
+}
+
 function ContestRow({ c, now, live }: { c: ContestItem; now: number; live?: boolean }) {
   const t = span(c);
   return (
@@ -49,6 +59,7 @@ function ContestRow({ c, now, live }: { c: ContestItem; now: number; live?: bool
         </div>
       </div>
       {live ? <span className="chip ok">{left(c.end, now) || 'On now'}</span> : c.start ? <span className="chip">{until(c.start, now)}</span> : null}
+      <StartLog title={c.title} />
     </li>
   );
 }
@@ -103,21 +114,27 @@ const exch = (d: ContestDef, x: Record<string, string>, side: 'sent' | 'rcvd') =
 const KEYS: [string, string, string][] = [['F1', 'CQ', 'CQ TEST {MY} {MY}'], ['F2', 'Exchange', '{CALL} {EXCH}'], ['F3', 'TU', 'TU {MY}'], ['F4', 'My call', '{MY}'],
   ['F5', 'His call', '{CALL}'], ['F6', 'Repeat', '{EXCH} {EXCH}'], ['F7', 'AGN?', 'AGN?'], ['F8', 'QRZ?', 'QRZ?']];
 
-function NewSession({ onMade }: { onMade: (s: Session) => void }) {
+function NewSession({ onMade, startTitle }: { onMade: (s: Session) => void; startTitle?: string }) {
   const defs = useLoad(() => contestApi.defs(), []);
   const sug = useLoad(() => contestApi.suggest(), []);
   const [def, setDef] = useState('');
   const [title, setTitle] = useState('');
   const [sent, setSent] = useState<Record<string, string>>({});
-  // Not assisted unless the operator says so: single-op with no spotting help is the default category in every contest
-  const [cat, setCat] = useState<Record<string, string>>({ operator: 'SINGLE-OP', power: 'LOW', mode: 'MIXED', assisted: 'NON-ASSISTED' });
+  // Spots are on across the app, so a new log starts Assisted: hiding them is the operator's choice, never a surprise
+  const [cat, setCat] = useState<Record<string, string>>({ operator: 'SINGLE-OP', power: 'LOW', mode: 'MIXED', assisted: 'ASSISTED' });
   const [cabName, setCabName] = useState('');
   const [err, setErr] = useState('');
   // The contest on now picks the rules and, when its title names one (", SSB", "RTTY"), the mode
   useEffect(() => {
     const first = sug.data?.[0];
-    if (!def && first) { setDef(first.def); setTitle(first.title); if (first.mode) setCat((c) => ({ ...c, mode: first.mode! })); }
+    if (!startTitle && !def && first) { setDef(first.def); setTitle(first.title); if (first.mode) setCat((c) => ({ ...c, mode: first.mode! })); }
   }, [sug.data, def]);
+  // A contest picked in the calendar
+  useEffect(() => {
+    if (!startTitle) return;
+    setTitle(startTitle); setSent({}); setErr('');
+    contestApi.match(startTitle).then((m) => { setDef(m.def); setCat((c) => ({ ...c, mode: m.mode ?? 'MIXED' })); }, () => setDef('GENERIC'));
+  }, [startTitle]);
   const nameOk = !cabName || /^[A-Z0-9-]{1,32}$/.test(cabName);
   const d = defs.data?.find((x) => x.id === (def || 'GENERIC'));
   const fields = d?.sent.filter((f) => f.kind !== 'rst' && f.kind !== 'serial') ?? [];
@@ -134,8 +151,8 @@ function NewSession({ onMade }: { onMade: (s: Session) => void }) {
   }
   return (
     <form className="card" aria-label="Start a contest" onSubmit={start} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><h2>Log a contest</h2>
-        {sug.data?.length ? <span style={{ fontSize: 12, color: 'var(--muted)' }}>On now or soon: {sug.data.map((x) => (x.sessions > 1 ? `${x.title}, ${x.sessions} sessions` : x.title)).join('; ')}</span> : null}</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><h2>{startTitle ? `Log ${startTitle}` : 'Log a contest'}</h2>
+        {!startTitle && sug.data?.length ? <span style={{ fontSize: 12, color: 'var(--muted)' }}>On now or soon: {sug.data.map((x) => (x.sessions > 1 ? `${x.title}, ${x.sessions} sessions` : x.title)).join('; ')}</span> : null}</div>
       {defs.error ? <Failed error={defs.error} retry={defs.reload} /> : !defs.data ? <Loading /> : (
         <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 12 }}>
@@ -212,7 +229,9 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
     return () => clearTimeout(t);
   }, [C, band, mode, id, editing]);
 
-  const bm = useLoad(() => contestApi.bandMap(id, band), [id, band]);
+  // Not assisted means no spotting help: no band map (the Spots page and the alerts follow the same setting)
+  const assisted = view?.session.category.assisted === 'ASSISTED';
+  const bm = useLoad(() => (assisted ? contestApi.bandMap(id, band) : Promise.resolve([])), [id, band, assisted]);
   useEffect(() => { const t = setInterval(bm.reload, 30_000); return () => clearInterval(t); }, [bm.reload]);
 
   if (err && !view) return <Failed error={err} retry={reload} />;
@@ -256,8 +275,12 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
     if (m) { e.preventDefault(); if (e.repeat) return; /* a held key sends once */ const k = KEYS[Number(m[1]) - 1]!; fkey(k[0], k[2]); }
     if (e.key === 'Escape') { if (online && mode === 'CW') void stopCw().catch(() => {}); clear(); }
   }
+  async function setHelp(v: 'Hidden' | 'Shown') {
+    if (v === 'Shown' && !assisted && !(await confirmAsk({ title: 'Show spots?', body: 'Using them puts your entry in the Assisted category.', action: 'Show spots' }))) return;
+    try { await contestApi.update(id, { category: { ...s.category, assisted: v === 'Shown' ? 'ASSISTED' : 'NON-ASSISTED' } }); await reload(); } catch (x) { setMsg(`Not saved: ${(x as Error).message}`); }
+  }
   async function end() {
-    if (!confirm(`End ${s.title}? The log stays and can still be exported.`)) return;
+    if (!(await confirmAsk({ title: `End ${s.title}?`, body: 'The log stays and can still be exported.', action: 'End contest' }))) return;
     await contestApi.update(id, { end: true }); onEnded();
   }
   const inp: React.CSSProperties = { height: 52, fontSize: 22, fontWeight: 600, borderRadius: 10, padding: '0 12px' };
@@ -339,7 +362,7 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
                       <td>{q.dupe ? <span className="chip">Dupe</span> : q.newMults.map((m) => <span key={m} className="chip info" style={{ marginRight: 3 }}>{m.replace(/^[^:]*:/, '')}</span>)}</td><td className="m">{q.points}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>
                         <button className="btn" type="button" style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => { setEditing(q); setCall(q.call); setRcvd(q.rcvd); callRef.current?.focus(); }}>Fix</button>{' '}
-                        <button className="btn" type="button" style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => { if (confirm(`Delete ${q.call} (QSO ${q.n})?`)) void contestApi.remove(id, q.id).then((r) => { setMsg(r.mainLog.startsWith('kept') ? `QSO ${q.n} deleted from the contest log. The main logbook ${r.mainLog.replace('kept: ', 'keeps it: ')}.` : `QSO ${q.n} deleted.`); return reload(); }); }}>Delete</button>
+                        <button className="btn" type="button" style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => void (async () => { if (await confirmAsk({ title: `Delete ${q.call} (QSO ${q.n})?`, action: 'Delete', danger: true })) await contestApi.remove(id, q.id).then((r) => { setMsg(r.mainLog.startsWith('kept') ? `QSO ${q.n} deleted from the contest log. The main logbook ${r.mainLog.replace('kept: ', 'keeps it: ')}.` : `QSO ${q.n} deleted.`); return reload(); }); })()}>Delete</button>
                       </td>
                     </tr>
                   ))}
@@ -359,13 +382,15 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
           </section>
 
           <section className="card" aria-label="Band map" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}><h2>Band map · {band.toLowerCase()}</h2><div style={{ flex: 1 }} /><span className="chip">{mode}</span></div>
-            {bm.error ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>Spots unavailable.</div> : !bm.data ? <Loading /> : bm.data.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>No spots on {band.toLowerCase()} right now.</div> : bm.data.map((b) => (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}><h2>{assisted ? `Band map · ${band.toLowerCase()}` : 'Spotting help'}</h2><div style={{ flex: 1 }} />
+              {s.endedAt ? <span className="chip">{assisted ? 'Assisted' : 'Not assisted'}</span> : <Seg label="Spotting help" value={assisted ? 'Shown' : 'Hidden'} options={['Hidden', 'Shown'] as const} onChange={(v) => void setHelp(v)} />}</div>
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: assisted ? 4 : 0 }}>{assisted ? 'Your entry is in the Assisted category.' : 'Your entry is not assisted, so the band map, the Spots page and spot alerts stay hidden. Show them and the entry becomes Assisted.'}</div>
+            {!assisted ? null : bm.error ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>Spots unavailable.</div> : !bm.data ? <Loading /> : bm.data.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>No spots on {band.toLowerCase()} right now.</div> : bm.data.map((b) => (
               // A row, not a button: the call inside is its own QRZ link. The row puts the call in the entry and tunes.
               <div key={b.call} role="button" tabIndex={0} onClick={() => pickSpot(b)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickSpot(b); } }}
                 style={{ display: 'flex', alignItems: 'center', gap: 10, height: 30, borderTop: '1px solid var(--line2)', fontSize: 13, color: 'var(--ink)', opacity: b.tag === 'Dupe' ? 0.6 : 1, cursor: 'pointer' }}>
                 <span className="m" style={{ fontSize: 12, color: 'var(--muted)', width: 62 }}>{(b.freq / 1000).toFixed(3)}</span>
-                <span style={{ flex: 1, minWidth: 0 }}><CallLink call={b.call} /></span>
+                <span style={{ flex: 1, minWidth: 0 }}><CallLink call={b.call} freq={b.freq / 1000} mode={b.mode} /></span>
                 <span className={b.tag === 'Mult' ? 'chip info' : b.tag === 'New' ? 'chip ok' : 'chip'}>{b.tag}</span>
               </div>
             ))}
@@ -388,22 +413,29 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
 
 function Logging() {
   const list = useLoad(() => contestApi.sessions(), []);
+  const [start, setStart] = useQueryState('start', '');
   const [pick, setPick] = useState<number | null>(null);
   const [fresh, setFresh] = useState(false);
   const active = useMemo(() => list.data?.find((s) => !s.endedAt), [list.data]);
+  useEffect(() => { if (start) setPick(null); }, [start]);
   if (list.error) return <Failed error={list.error} retry={list.reload} />;
   if (!list.data) return <Loading />;
-  const id = pick ?? (fresh ? null : active?.id ?? null);
+  // Picked in the calendar: its own running log if there is one, else a new log
+  const same = start ? list.data.find((s) => !s.endedAt && s.title === start) : undefined;
+  const id = pick ?? (start ? same?.id ?? null : fresh ? null : active?.id ?? null);
   const past = list.data.filter((s) => s.endedAt);
   return (
     <>
-      {id ? <Logger key={id} id={id} onEnded={() => { setPick(null); setFresh(true); list.reload(); }} />
-        : <NewSession onMade={(s) => { setFresh(false); setPick(s.id); list.reload(); }} />}
+      <div id="contest-log" style={{ display: 'flex', flexDirection: 'column', gap: 16, scrollMarginTop: 70 }}>
+      {start && !id && active && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}><span style={{ flex: '1 1 220px' }}>Your {active.title} log is still running.</span><button type="button" className="btn" onClick={() => setStart('')}>Back to it</button></div>}
+      {id ? <Logger key={id} id={id} onEnded={() => { setPick(null); setFresh(true); setStart(''); list.reload(); }} />
+        : <NewSession key={start} startTitle={start || undefined} onMade={(s) => { setFresh(false); setPick(s.id); setStart(''); list.reload(); }} />}
+      </div>
       {past.length > 0 && (
         <section className="card" aria-label="Earlier contests" style={{ padding: '12px 16px', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <span className="lbl">EARLIER</span>
-          {past.slice(0, 8).map((s) => <button key={s.id} type="button" className="btn" onClick={() => setPick(s.id)} style={{ height: 28, fontSize: 12 }}>{s.title} · {s.startedAt.slice(0, 10)} · {s.qsos ?? 0} QSOs</button>)}
-          {id && <button type="button" className="btn" onClick={() => { setPick(null); setFresh(true); }} style={{ height: 28, fontSize: 12 }}>New contest</button>}
+          {past.slice(0, 8).map((s) => <button key={s.id} type="button" className="btn" onClick={() => { setStart(''); setPick(s.id); }} style={{ height: 28, fontSize: 12 }}>{s.title} · {s.startedAt.slice(0, 10)} · {s.qsos ?? 0} QSOs</button>)}
+          {id && <button type="button" className="btn" onClick={() => { setStart(''); setPick(null); setFresh(true); }} style={{ height: 28, fontSize: 12 }}>New contest</button>}
         </section>
       )}
     </>

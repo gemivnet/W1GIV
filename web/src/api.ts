@@ -50,7 +50,39 @@ export interface Awards {
 export interface QsoEdit {
   call?: string; band?: string; mode?: string; submode?: string; freq?: string; time?: string;
   rstSent?: string; rstRcvd?: string; grid?: string; name?: string; qth?: string; comment?: string; notes?: string;
+  state?: string; power?: string; rig?: string; antenna?: string;
 }
+/** A QSO typed by hand (src/features/logentry.ts). */
+export interface Entry {
+  call: string;
+  /** 'now' (the server's clock) or the UTC start, 2026-12-09T14:32. */
+  when: string;
+  mode: string;
+  /** MHz; or just the band. */
+  freq?: string; band?: string;
+  rstSent?: string; rstRcvd?: string; name?: string; grid?: string; qth?: string; state?: string; comment?: string;
+  power?: string; rig?: string; antenna?: string;
+  /** A station profile picked by hand, and where a mobile one was. */
+  profile?: string; myGrid?: string; myState?: string;
+}
+/** What saving an Entry would do. */
+export interface EntryCheck {
+  problems: string[]; warnings: string[]; rec: Record<string, string>;
+  station: { id: string; name: string; callsign: string; grid: string; kind: StationKind; archive: boolean; upload: boolean } | null;
+  fate: string;
+  choices: { id: string; name: string; grid: string; kind: StationKind }[];
+  defaults: { rig: string; antenna: string };
+  duplicates: Qso[];
+}
+export type KeptReason = 'lotw' | 'source' | 'changed' | 'card' | 'contest';
+export interface ImportRecord {
+  id: number; at: string; file: string; records: number; added: number; merged: number; skipped: number; filled: number;
+  byStation: Record<string, number>; undoneAt?: string;
+  /** Before undo: what it would take out. After: what it did. */
+  undo: { remove: number; kept: { id: number; call: string; reason: KeptReason }[]; gone: number };
+}
+export interface SyncResult { ok: boolean; uploads?: { station: string; count: number; ok: boolean; sent: boolean; meaning: string }[] }
+export type QueryParams = Record<string, string | number | boolean | undefined>;
 export interface Contest { title: string; link: string; when: string; start?: string; end?: string; /** hundreds to thousands of entrants */ major: boolean }
 
 export class ApiError extends Error {
@@ -82,6 +114,13 @@ async function call<T>(path: string, init?: RequestInit): Promise<{ data: T; tot
   return { data: body as T, total: total === null ? undefined : Number(total) };
 }
 
+const query = (params: QueryParams): string => {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') q.set(k, String(v));
+  return q.size ? `?${q}` : '';
+};
+const json = (method: string, body: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
 export const api = {
   status: () => call<Status>('/api/status').then((r) => r.data),
   stations: () => call<Station[]>('/api/stations').then((r) => r.data),
@@ -98,10 +137,10 @@ export const api = {
     call<{ added: number; merged: number; skipped: number }>('/api/qsos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rec) }).then((r) => r.data),
   /** An ADIF file as bytes (lengths are byte counts), history included: POST /api/import. */
   importAdif: async (file: File) =>
-    call<{ added: number; merged: number; skipped: number; records: number }>(`/api/import?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: await file.arrayBuffer() }).then((r) => r.data),
+    call<{ added: number; merged: number; skipped: number; records: number; importId?: number; byStation: Record<string, number> }>(`/api/import?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: await file.arrayBuffer() }).then((r) => r.data),
   /** An unsent QSO changes in place; a sent one whose call, band, mode or time changes comes back as a new id (the old one busted). */
   editQso: (id: number, e: QsoEdit) =>
-    call<{ id: number; busted?: number; qso: Qso }>(`/api/qsos/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(e) }).then((r) => r.data),
+    call<{ id: number; busted?: number; qso: Qso }>(`/api/logentry/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(e) }).then((r) => r.data),
   deleteQso: (id: number) => call<{ deleted: boolean; busted: boolean; undo?: number }>(`/api/qsos/${id}`, { method: 'DELETE' }).then((r) => r.data),
   /** Put a deleted QSO back (`undo` from deleteQso). */
   restoreQso: (undo: number) => call<{ id: number }>(`/api/qsos/restore/${undo}`, { method: 'POST' }).then((r) => r.data),
@@ -112,7 +151,18 @@ export const api = {
     return `/api/qsos.adi${q.size ? `?${q}` : ''}`;
   },
   heldCount: () => netFetch('/api/wsjtx/pending').then((r) => (r.ok ? r.json() : { pending: [] })).then((j: { pending?: unknown[] }) => j.pending?.length ?? 0, () => 0),
-  sync: (upload: boolean) => call<{ ok: boolean }>(`/api/sync?upload=${upload}`, { method: 'POST' }).then((r) => r.data),
+  /** Log one QSO by hand: what it would do, then doing it (ApiError 409 with a check body: a likely duplicate). */
+  checkEntry: (e: Entry) => call<EntryCheck>('/api/logentry/check', json('POST', e)).then((r) => r.data),
+  addEntry: (e: Entry & { station?: string; duplicateOk?: boolean }) =>
+    call<{ id: number; qso: Qso; station: EntryCheck['station']; fate: string }>('/api/logentry', json('POST', e)).then((r) => r.data),
+  /** Every id the Logbook's filters match, and a QSO's neighbours in that list. */
+  qsoIds: (params: QueryParams) => call<{ ids: number[] }>(`/api/logentry/ids${query(params)}`).then((r) => r.data.ids),
+  neighbors: (id: number, params: QueryParams) =>
+    call<{ newer: number | null; older: number | null; index: number; total: number }>(`/api/logentry/neighbors/${id}${query(params)}`).then((r) => r.data),
+  exportIds: (ids: number[]) => call<string>('/api/logentry/export', json('POST', { ids })).then((r) => r.data),
+  imports: () => call<{ imports: ImportRecord[] }>('/api/logentry/imports').then((r) => r.data.imports),
+  undoImport: (id: number) => call<ImportRecord>(`/api/logentry/imports/${id}/undo`, { method: 'POST' }).then((r) => r.data),
+  sync: (upload: boolean) => call<SyncResult>(`/api/sync?upload=${upload}`, { method: 'POST' }).then((r) => r.data),
 };
 
 /** ARRL DXCC endorsements: every 50 to 250, every 25 to 300, then every 5. */
