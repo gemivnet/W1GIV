@@ -39,6 +39,8 @@ export const SUBMODES: Record<string, string[]> = { Q65: ['A', 'B', 'C', 'D', 'E
 /** T/R periods (s) a mode can be switched to; the others have a fixed period. */
 export const TR_PERIODS: Record<string, number[]> = { Q65: [15, 30, 60, 120, 300], FST4: [15, 30, 60, 120, 300, 900, 1800], FST4W: [120, 300, 900, 1800], MSK144: [5, 10, 15, 30] };
 
+/** Their call to us with a grid (RR73 looks like one). */
+const opensWithGrid = (m: string) => { const w = m.trim().toUpperCase().split(/\s+/).at(-1)!; return w !== 'RR73' && /^[A-R]{2}\d{2}$/.test(w); };
 /** A checked Configure request from the page; anything left out stays as WSJT-X has it. */
 export function configureFrom(b: Record<string, unknown>, st: WStatus | null): WConfigure {
   const out: WConfigure = { fastMode: st?.fastMode ?? false };
@@ -693,6 +695,9 @@ export class Hub {
     const cq = [...inst.decodes].reverse().find((x) => x.cq && !x.offAir && x.call && bare(x.call) === call && x.band === d.band && slot(x) === slot(d)
       && /^(CQ|QRZ) /.test(x.message.trim().toUpperCase()) && d.timeMs - x.timeMs >= 0 && d.timeMs - x.timeMs < 900_000);
     if (cq) await this.send(inst, encode.reply(inst.id, cq, 0));
+    // WSJT-X takes a report, R-report or RR73 as part of our contact only from the station in its DX Call box; from any
+    // other it starts over with a plain report (processMessage in its source; N6YYZ got one for an R-report, 2026-12-10)
+    else if (st && d.toMe && bare(st.dxCall) !== call && !opensWithGrid(d.message)) await this.send(inst, encode.configure(inst.id, { fastMode: st.fastMode, dxCall: d.call!, generate: true }));
     await this.send(inst, encode.reply(inst.id, d, 0));
     if (/\s(RR)?73$/.test(d.message.trim())) await this.send(inst, encode.reply(inst.id, { ...d, message: `${d.message.trim()} ` }, 0));
     const asked = clock().getTime();

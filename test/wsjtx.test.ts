@@ -772,6 +772,22 @@ test('a 73 sent again does not log the contact twice', (t) => {
   assert.equal(hub.json().instances[0]!.logged.length, 1);
 });
 
+test('answer: an R-report from a station that is not in the DX Call box puts it there first', async (t) => {
+  clean(t);
+  const { hub, st, dec, inst } = rig({ dxCall: 'N0ZZD', txEnabled: true, txMessage: `N0ZZD ${me} -17` });
+  const out: string[] = [];
+  (hub as unknown as { send: (i: unknown, b: Buffer) => Promise<void> }).send = async (_i, b) => { const k = b.readUInt32BE(8); out.push(k === T.Configure ? `box ${b.toString('latin1').includes('K6ZZY')}` : k === T.Reply ? 'reply' : String(k)); };
+  const go = async (m: string) => { out.length = 0; dec(m); await hub.answer(inst(), inst().decodes.at(-1)!); return [...out]; };
+  at('00:45.600');
+  assert.deepEqual(await go(`${me} K6ZZY R-03`), ['box true', 'reply']);
+  assert.deepEqual(await go(`${me} K6ZZY RR73`), ['box true', 'reply', 'reply']);
+  assert.deepEqual(await go(`${me} K6ZZY -10`), ['box true', 'reply']);
+  assert.deepEqual(await go(`${me} K6ZZY CM99`), ['reply'], 'a first call needs no help');
+  st({ dxCall: 'K6ZZY', txEnabled: false });
+  assert.deepEqual(await go(`${me} K6ZZY R-03`), ['reply'], 'already in the box');
+  await hub.haltAll(false);
+});
+
 test('answer: a message that is not a CQ turns transmit on through the station\'s own CQ first; else the helper presses the button', async (t) => {
   clean(t);
   const { hub, st, dec, inst } = rig({ dxCall: 'D2XYZ', txEnabled: false });
