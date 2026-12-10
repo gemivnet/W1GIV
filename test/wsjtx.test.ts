@@ -565,3 +565,14 @@ test('wsjtx: Restart radio from the site reaches the helper once, and only withi
   at('01:10.000');
   assert.equal(hub.audioReport(0.5).restartRig, undefined, 'a request over a minute old is dropped');
 });
+
+test('wsjtx: a server restarted mid-QSO still logs it when the station was decoded calling us since', (t) => {
+  clean(t);
+  const { st, dec, inst } = rig();
+  at('03:50.000'); st({}); // the server comes up after the QSO began at 12:03:45
+  at('04:00.000'); dec(`${me} K1ABC -01`);
+  const i = inst() as unknown as { watchSince: number };
+  i.watchSince = Date.parse(process.env.W1GIV_FAKE_NOW!) - 10_000;
+  assert.equal(unheard(inst(), { CALL: 'K1ABC', QSO_DATE: '20261208', TIME_ON: '120345', BAND: '20m' }), null);
+  assert.match(unheard(inst(), { CALL: 'N0NE', QSO_DATE: '20261208', TIME_ON: '120345', BAND: '20m' }) ?? '', /not receiving/);
+});

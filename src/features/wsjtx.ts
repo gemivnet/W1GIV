@@ -1053,10 +1053,13 @@ export function unheard(inst: Pick<Instance, 'addressed' | 'watchSince'>, rec: R
   if (!call) return null;
   const on = rec.QSO_DATE && rec.TIME_ON ? Date.parse(`${rec.QSO_DATE.slice(0, 4)}-${rec.QSO_DATE.slice(4, 6)}-${rec.QSO_DATE.slice(6, 8)}T${rec.TIME_ON.slice(0, 2)}:${rec.TIME_ON.slice(2, 4)}:${(rec.TIME_ON.slice(4, 6) || '00')}Z`) : NaN;
   if (!Number.isFinite(on)) return `WSJT-X sent no QSO time for ${call}, so the server cannot check that the station called you. Log it anyway or discard.`;
-  if (!inst.watchSince || inst.watchSince > on - 60_000) return `The server was not receiving WSJT-X's decodes before this QSO began (${hhmm(on)} UTC), so it cannot confirm ${call} called you. Log it anyway or discard.`;
+  // a decode of them calling us is proof enough, even when the server started listening mid-QSO (a deploy at 00:03
+  // held N4RAF, whose "-01" and RR73 to us had both been decoded since)
   const band = (rec.BAND ?? '').toUpperCase();
   const heard = [...inst.addressed.values()].some((c) => c.call === call && (!band || c.band === band) && c.at >= on - CALLED_MS);
-  return heard ? null : `Never decoded ${call} calling you${band ? ` on ${band.toLowerCase()}` : ''}: WSJT-X may have logged a leftover DX call. Log it anyway or discard.`;
+  if (heard) return null;
+  if (!inst.watchSince || inst.watchSince > on - 60_000) return `The server was not receiving WSJT-X's decodes before this QSO began (${hhmm(on)} UTC), so it cannot confirm ${call} called you. Log it anyway or discard.`;
+  return `Never decoded ${call} calling you${band ? ` on ${band.toLowerCase()}` : ''}: WSJT-X may have logged a leftover DX call. Log it anyway or discard.`;
 }
 
 export const pendingList = (log: Log) => {
