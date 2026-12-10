@@ -287,7 +287,8 @@ export default function Digital() {
           {inst.callers && inst.callers.length > 0 && <Callers inst={inst} answer={answer} answerable={answerable} />}
 
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-            <section className="card" aria-label="Band activity" style={{ flex: '1 1 560px', minWidth: 0, overflow: 'hidden' }}>
+            <div style={{ flex: '1 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <section className="card" aria-label="Band activity" style={{ minWidth: 0, overflow: 'hidden' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 14px 6px', flexWrap: 'wrap' }}>
                 <h2>Band activity</h2>{inst.band && <span className="chip">{inst.band.toLowerCase()}</span>}<div style={{ flex: 1 }} />
                 <span style={{ display: 'flex', gap: 10, fontSize: 11, color: 'var(--muted)', alignItems: 'center' }} aria-label="Colors">
@@ -360,6 +361,9 @@ export default function Digital() {
                 )}
               </div>
             </section>
+            {/* recent contacts sit under band activity, in the left column's free space */}
+            {RecentFt8()}
+            </div>
 
             <div style={{ flex: '0 1 380px', minWidth: 300, display: 'flex', flexDirection: 'column', gap: 16 }}>
               <section className="card" aria-label="Current QSO" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -442,19 +446,18 @@ export default function Digital() {
                     : <div key={i} style={{ fontSize: 12, color: '#9A3D00' }}><CallLink call={l.call} /> held, not logged yet: {l.error}</div>)}
               </section>
 
-              {advanced && RecentFt8()}
             </div>
           </div>
         </>
       )}
 
-      {RecentFt8()}
+      {!inst && RecentFt8()}
     </>
   );
 
   function RecentFt8() {
     return (
-      <section className="card" aria-label="Logbook" style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 2, maxWidth: 720 }}>
+      <section className="card" aria-label="Logbook" style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 2, maxWidth: inst ? undefined : 720 }}>
         <div style={{ display: 'flex', alignItems: 'center' }}><h2 style={{ fontSize: 13, margin: 0 }}>Recent contacts</h2><div style={{ flex: 1 }} /><a href="/logbook" style={{ fontSize: 12 }}>{ft8.data ? `All ${ft8.data.total.toLocaleString('en-US')} QSOs` : 'Logbook'}</a></div>
         {ft8.error ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>Could not load: {ft8.error}</div>
           : !ft8.data ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>Loading…</div>
