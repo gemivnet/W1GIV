@@ -27,7 +27,7 @@ applySchemas(log);
 log.setState('psk.upload', 'off'); // invented decodes must never reach PSK Reporter
 const home = liveStation(cfg.stations)!, ME = home.callsign, GRID = home.grid.slice(0, 4);
 wsjtx.start!(cfg, log);
-boost.start!(cfg, log);
+(await import('../src/features/boost.ts')).boost.start!(cfg, log);
 createApp(cfg, log).listen(port, '127.0.0.1');
 const J = { 'content-type': 'application/json', 'x-w1giv': '1' };
 const base = `http://127.0.0.1:${port}`;
