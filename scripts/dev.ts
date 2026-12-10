@@ -24,6 +24,7 @@ const { encode, parse, Reader, T, wsjtx } = await import('../src/features/wsjtx.
 const { liveStation } = await import('../src/stations.ts');
 const cfg = loadConfig(), log = new Log(cfg.dbPath, cfg.stations);
 applySchemas(log);
+log.setState('psk.upload', 'off'); // invented decodes must never reach PSK Reporter
 const home = liveStation(cfg.stations)!, ME = home.callsign, GRID = home.grid.slice(0, 4);
 wsjtx.start!(cfg, log);
 createApp(cfg, log).listen(port, '127.0.0.1');
@@ -123,6 +124,7 @@ function logIt(call: string, grid: string): void {
   send(encode.adif(ID, f('CALL', call) + f('GRIDSQUARE', grid) + f('MODE', 'FT8') + f('RST_SENT', '-10') + f('RST_RCVD', '-12') + f('QSO_DATE', d.slice(0, 10).replace(/-/g, '')) + f('TIME_ON', d.slice(11, 19).replace(/:/g, '')) + f('BAND', '20M') + f('FREQ', (freq / 1e6).toFixed(6)) + f('STATION_CALLSIGN', ME) + f('MY_GRIDSQUARE', home.grid) + '<EOR>'));
   note(`WSJT-X logged ${call}`);
 }
+let decoded = 0;
 let period = Math.floor(Date.now() / 15000);
 setInterval(() => {
   const now = Date.now(), p = Math.floor(now / 15000), into = now % 15000;
@@ -137,7 +139,8 @@ setInterval(() => {
     if (/ RR73$/.test(w.msg) || / 73$/.test(w.msg)) { logIt(w.dxCall, w.dxGrid); w.txEnabled = false; }
     status(); return;
   }
-  if (into > 13_300 && into < 13_600 && !(w.txEnabled && w.msg && w.parity === p % 2)) {
+  if (into > 13_300 && decoded !== p && !(w.txEnabled && w.msg && w.parity === p % 2)) {
+    decoded = p;
     const t = p * 15000 % 86400_000;
     for (const s of stns) {
       if (s.quiet) { s.quiet--; continue; }
