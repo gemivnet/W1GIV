@@ -658,3 +658,48 @@ test('wsjtx: the 0 W warning waits for 4 s of transmitting and the median, not t
   at('00:35.000'); I().txAcc.fwd.push(0, 0, 0, 0); meter(0); hub.audioReport(0.5);
   assert.ok(hub.json().instances[0]!.notices.some((n) => /0 W out/.test(n.text)));
 });
+const twoDeadCqs = (r: ReturnType<typeof rig>) => {
+  at('00:00.000'); r.st();
+  const I = r.inst() as unknown as { txAcc: { fwd: number[] } };
+  for (const [a, b] of [['00:00.000', '00:13.000'], ['00:30.000', '00:43.000']]) {
+    at(a!); r.st({ txEnabled: true, transmitting: true, txMessage: `CQ ${me} EM58` }); I.txAcc.fwd.push(0, 0, 0, 0, 0, 0);
+    at(b!); r.st({ transmitting: false });
+  }
+};
+
+test('halt: a CQ waiting for WSJT-X to restart is dropped, and so is one that has waited 3 minutes', async (t) => {
+  clean(t);
+  const r = rig(); twoDeadCqs(r);
+  r.hub.resumeCq ??= `CQ ${me} EM58`; r.hub.restartWsjtxAt ??= Date.parse(process.env.W1GIV_FAKE_NOW!); r.hub.restartWsjtxSent = true;
+  await r.hub.haltAll(false);
+  at('01:30.000'); r.st({ txEnabled: false, transmitting: false, txMessage: '' });
+  assert.equal(r.hub.audioReport(0.5).enableTx, undefined); assert.ok(!r.sent.includes(String(T.FreeText)), r.sent.join());
+  r.hub.resumeCq = `CQ ${me} EM58`; r.hub.restartWsjtxAt = Date.parse('2026-12-08T09:00:00Z'); r.hub.restartWsjtxSent = true;
+  assert.equal(r.hub.audioReport(0.5).enableTx, undefined, 'hours old');
+  assert.equal(r.hub.resumeCq, null);
+});
+
+test('a radio switched on (dial 0, then a band) is not a band change: nothing keys', (t) => {
+  clean(t);
+  const { hub, st } = rig(); const seen: string[] = [];
+  hub.bandListeners.push((_, b) => seen.push(b));
+  at('00:00.000'); st({ dialHz: 14_074_000 }); seen.length = 0;
+  st({ dialHz: 0 }); st({ dialHz: 14_074_000 }); st({ dialHz: 0 }); st({ dialHz: 7_074_000 });
+  assert.deepEqual(seen, []);
+  st({ dialHz: 14_074_000 });
+  assert.deepEqual(seen, ['20M']);
+});
+
+test('one click is answered by itself at most four times, however often they repeat', (t) => {
+  clean(t);
+  const { hub, st, dec, sent, inst } = rig();
+  at('00:00.000'); st();
+  const i = inst() as unknown as { wait: object };
+  for (let n = 0; n < 9; n++) {
+    at(`0${n}:00.000`); st({ txEnabled: false, dxCall: 'K9ABC', txMessage: `K9ABC ${me} R-14` });
+    i.wait = { dx: 'K9ABC', since: 0, until: Date.parse(process.env.W1GIV_FAKE_NOW!) + 60_000, last: `K9ABC ${me} R-14`, replied: false };
+    dec(`${me} K9ABC -15`);
+  }
+  assert.equal(sent.filter((x) => x === 'REPLY').length, 4, sent.join());
+  assert.ok(hub.json().instances[0]!.notices.some((n) => /keeps sending/.test(n.text)));
+});

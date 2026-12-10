@@ -258,7 +258,9 @@ export const tuneFeature: Feature = {
       }, 3000);
     };
     hub.bandListeners.push(listener);
-    return () => { if (timer) clearTimeout(timer); hub.bandListeners = hub.bandListeners.filter((f) => f !== listener); };
+    const cancel = () => { if (timer) clearTimeout(timer); timer = undefined; };
+    hub.haltListeners.push(cancel);
+    return () => { cancel(); hub.haltListeners = hub.haltListeners.filter((f) => f !== cancel); hub.bandListeners = hub.bandListeners.filter((f) => f !== listener); };
   },
   routes: [
     {
