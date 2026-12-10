@@ -266,7 +266,7 @@ test('why: from the live station only, best first', (t) => {
     put('K7ZZE', 'MT'); put('W1AW', 'CT');
     assert.ok(!whyFor(log, 'K7ZZE/4', '20M', null).some((w) => w.kind === 'state'), 'a portable call is not in its home state');
     assert.equal(whyFor(log, 'KH6/K7ZZE', '20M', null).find((w) => w.kind === 'state')!.text, 'New state: Hawaii');
-    assert.ok(whyFor(log, 'W9ZZD', '2M', 'EN40').some((w) => w.text === 'New grid on 2m: EN40'));
+    assert.ok(whyFor(log, 'W9ZZD', '2M', 'EN40').some((w) => w.text === 'New grid 2m: EN40'));
     assert.ok(!whyFor(log, 'W9ZZD', '20M', 'EN40').some((w) => w.kind === 'grid'));
 });
 

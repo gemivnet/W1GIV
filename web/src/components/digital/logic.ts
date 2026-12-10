@@ -275,7 +275,7 @@ export function rowChips(d: WDecode, o: { action: RowAction | null; working: str
     : [...(d.needed && !d.toMe && (big(d) || d.cq) && !worked && !(d.needed === 'entity' && awards.some((x) => x.text === 'New DXCC')) ? [{ text: NEEDED_LABEL[d.needed], cls: big(d) ? 'chip info' : 'chip' }] : []), ...awards];
   if (o.grid && !worked) {
     for (let i = tagged.length; i--;) if (tagged[i]!.text.startsWith('New grid')) tagged.splice(i, 1);
-    tagged.unshift({ text: `New grid: ${o.grid}`, cls: 'chip info', title: a?.grid?.have === 'other-band' ? `Grid ${o.grid}: contacted on other bands, not on this one` : `Grid ${o.grid}: never contacted` });
+    tagged.unshift({ text: `New grid${a?.grid?.have === 'other-band' && d.band ? ` ${d.band.toLowerCase()}` : ''}: ${o.grid}`, cls: 'chip info', title: a?.grid?.have === 'other-band' ? `Grid ${o.grid}: contacted on other bands, not on this one` : `Grid ${o.grid}: never contacted` });
   }
   if (tagged[0]) all.push(tagged[0]);
   // a contact they never upload confirms nothing, so it is said beside the award

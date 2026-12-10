@@ -105,7 +105,7 @@ export function whyFor(log: Log, call: string, band: string, grid: string | null
   const zone = r ? (us ? (state ? usCqZone(state) : undefined) : r.cqz) : undefined;
   if (zone && !n.zones.has(zone)) add('zone', `New CQ zone: ${zone}`, `New CQ zone: ${zone}`, true);
   const g = grid?.slice(0, 4).toUpperCase();
-  if (g && VUCC_GOAL[B] && !n.grids.get(B)?.has(g)) add('grid', `New grid on ${B.toLowerCase()}: ${g}`, `New grid: ${g}`, true);
+  if (g && VUCC_GOAL[B] && !n.grids.get(B)?.has(g)) add('grid', `New grid ${B.toLowerCase()}: ${g}`, `New grid ${B.toLowerCase()}: ${g}`, true);
   if (r && e && arrl && !e.confirmed && canConfirm) add('entity-confirm', `Unconfirmed DXCC: ${r.entity}${unsure}`, 'Unconfirmed DXCC', false, weak);
   if (state && arrl && n.states.get(state) === false && canConfirm) add('state-confirm', `Unconfirmed state: ${NAMES[state]}${unsure}`, `Unconfirmed state: ${state}`, false, weak);
   if (r && e && B && arrl && !e.bands.has(B)) add('entity-band', `New DXCC on ${B.toLowerCase()}: ${r.entity}`, `New DXCC on ${B.toLowerCase()}`);
