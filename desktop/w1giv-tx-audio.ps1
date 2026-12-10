@@ -128,6 +128,19 @@ function Enable-WsjtxTx {
     }
   } catch { }
 }
+# Call CQ from the site on a clear spot: set WSJT-X's Tx frequency box (audio Hz). Its UDP interface cannot.
+function Set-WsjtxTxDf([int]$hz) {
+  try {
+    if ($hz -lt 200 -or $hz -gt 3000) { return }
+    $p = Get-Process wsjtx -ErrorAction Stop | Select-Object -First 1
+    $pc = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ProcessIdProperty, $p.Id)
+    $ac = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, 'MainWindow.centralWidget.lower_panel_widget.controls_stack_widget.page.QSO_controls_widget.TxFreqSpinBox')
+    foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $pc)) {
+      $b = $w.FindFirst([Windows.Automation.TreeScope]::Descendants, $ac)
+      if ($b) { $b.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern).SetValue($hz); return }
+    }
+  } catch { }
+}
 $nextRig = [DateTime]::Now.AddSeconds(30)
 $nextClock = [DateTime]::MinValue
 
@@ -168,6 +181,7 @@ while ($true) {
       $r = Invoke-RestMethod -Method Post -Uri "$Server/api/wsjtx/audio" -Headers $headers -ContentType 'application/json' -Body (@{ volume = [math]::Round($vol, 3) } | ConvertTo-Json) -TimeoutSec 5
       if ($null -ne $r.volume) { [void][W1Vol]::Set($Device, [float]$r.volume) }
       if ($r.pollMs) { $wait = [int]$r.pollMs }
+      if ($r.txDf) { Set-WsjtxTxDf ([int]$r.txDf) }
       if ($r.enableTx) { Enable-WsjtxTx }
       if ($r.restartRig -and $RestartTask) { Restart-RadioLink }
       if ($r.restartWsjtx) { Restart-Wsjtx 'keyed with 0 W out: no audio reaching the radio' }

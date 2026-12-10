@@ -100,11 +100,11 @@ export const wsjtxApi = {
   location: (id: string, grid: string) => send('/api/wsjtx/location', { id, grid }),
   configuration: (id: string, name: string) => send('/api/wsjtx/configuration', { id, name }),
   /** enableTx: 'helper' when the PC helper ticks WSJT-X's Enable Tx, 'click' when it was off and nobody can but you. */
-  freeText: async (id: string, text: string, sendNow: boolean): Promise<{ enableTx?: 'helper' | 'click' }> => {
+  freeText: async (id: string, text: string, sendNow: boolean): Promise<{ enableTx?: 'helper' | 'click'; /** The clear spot our signal was moved to first. */ txDf?: number }> => {
     const res = await fetch('/api/wsjtx/freetext', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, text, send: sendNow }) });
-    const j = await res.json().catch(() => undefined) as { error?: string; enableTx?: 'helper' | 'click' } | undefined;
+    const j = await res.json().catch(() => undefined) as { error?: string; enableTx?: 'helper' | 'click'; txDf?: number } | undefined;
     if (!res.ok) throw new ApiError(res.status, j?.error ?? `HTTP ${res.status}`, j);
-    return { enableTx: j?.enableTx };
+    return { enableTx: j?.enableTx, txDf: j?.txDf };
   },
 };
 

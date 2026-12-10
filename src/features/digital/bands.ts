@@ -41,15 +41,28 @@ const SPAN_LO = 400, SPAN_HI = 2600, ENOUGH_HZ = 200;
  * transmit in (odd or even) are the ones we would cover, so when there are enough of those only they count.
  */
 export function quietSpots(inst: Instance, now = Date.now()): { df: number; text: string }[] {
+  return spots(inst, now).out;
+}
+/** Near enough clear to stay where we are. */
+const STAY_HZ = 50;
+/** Where to move our signal before a CQ: the clearest spot, or null to stay (clear enough already, or too little heard to say). */
+export function cqSpot(inst: Instance, now = Date.now()): number | null {
   const st = inst.status;
-  if (!st) return [];
+  if (!st || (st.mode !== 'FT8' && st.mode !== 'FT4') || st.specialOp) return null;
+  const { out, clear } = spots(inst, now);
+  if (!out.length || !clear) return null;
+  return st.txDf >= 200 && st.txDf <= SPAN_HI && clear(st.txDf) >= STAY_HZ ? null : out[0]!.df;
+}
+function spots(inst: Instance, now: number): { out: { df: number; text: string }[]; clear?: (f: number) => number } {
+  const st = inst.status;
+  if (!st) return { out: [] };
   const P = periodS(st) * 1000, w = Math.ceil(signalHz(st.mode, st.subMode, st.trPeriod)), band = inst.decodes.at(-1)?.band;
   const recent = inst.decodes.filter((d) => d.isNew && !d.offAir && d.band === band && now - decodeAt(d.utc, now) < 20 * P && (!inst.bandSince || d.at >= inst.bandSince));
   const parity = (ms: number) => Math.round((ms % 86400_000) / P) % 2;
   const mine = inst.sent?.at(-1);
   const own = mine ? recent.filter((d) => parity(decodeAt(d.utc, now)) === parity(decodeAt(mine.utc, now))) : [];
   const ds = own.length >= 8 ? own : recent;
-  if (ds.length < 8) return [];
+  if (ds.length < 8) return { out: [] };
   const used = [...new Set(ds.map((d) => d.df))];
   // clear Hz on the nearer side of a signal `w` wide that starts at f (negative: it would sit on somebody)
   const clear = (f: number) => used.reduce((m, u) => Math.min(m, u >= f ? u - (f + w) : f - (u + w)), ENOUGH_HZ);
@@ -58,7 +71,7 @@ export function quietSpots(inst: Instance, now = Date.now()): { df: number; text
   all.sort((a, b) => b.gap - a.gap || Math.abs(a.df - 1500) - Math.abs(b.df - 1500));
   const out: typeof all = [];
   for (const c of all) { if (out.every((o) => Math.abs(o.df - c.df) >= 150)) out.push(c); if (out.length === 3) break; }
-  return out.map((c) => ({ df: c.df, text: (c.gap >= ENOUGH_HZ ? 'nobody heard within 200 Hz' : `${c.gap} Hz clear on each side`) + (ds === own ? '' : ', going by the other slot') }));
+  return { clear, out: out.map((c) => ({ df: c.df, text: (c.gap >= ENOUGH_HZ ? 'nobody heard within 200 Hz' : `${c.gap} Hz clear on each side`) + (ds === own ? '' : ', going by the other slot') })) };
 }
 
 const IDLE_MS = 2 * HOUR;

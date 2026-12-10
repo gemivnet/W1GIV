@@ -96,9 +96,9 @@ export default function Digital() {
   const callCq = () => {
     const cq = cqText(st?.deCall, st?.deGrid);
     if (!inst?.online || !cq || rig?.status === 'offline' || !guarded('CQ')) return;
-    let how: string | undefined;
-    void act(wsjtxApi.freeText(inst.id, cq, true).then((r) => { how = r.enableTx; }), () => how === 'click' ? `${cq} is set, but Enable Tx is off in WSJT-X and the PC helper is not running: click Enable Tx there.`
-      : `Calling ${cq}${how === 'helper' ? ' (Enable Tx turned on in WSJT-X)' : ''}. The first station to answer gets a report; Halt TX stops it.`);
+    let how: string | undefined, df: number | undefined;
+    void act(wsjtxApi.freeText(inst.id, cq, true).then((r) => { how = r.enableTx; df = r.txDf; }), () => how === 'click' ? `${cq} is set, but Enable Tx is off in WSJT-X and the PC helper is not running: click Enable Tx there.`
+      : `Calling ${cq}${df ? ` on a clear spot (${df.toLocaleString('en-US')} Hz)` : ''}${how === 'helper' ? ' (Enable Tx turned on in WSJT-X)' : ''}. The first station to answer gets a report; Halt TX stops it.`);
   };
   const logIt = (call: string) => void act(digitalApi.logNow(call), `${call} logged.`);
 

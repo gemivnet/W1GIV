@@ -1,5 +1,5 @@
 // Where the decodes sit in the audio passband, the last four periods top to bottom, with RX and TX markers and the
-// quiet spots the server suggests for our own signal (a suggestion: WSJT-X does not take the Tx offset from here).
+// quiet spots the server suggests for our own signal (Call CQ moves to the first when our own is taken).
 import type { DigitalAdvice } from '../../api/digital';
 import type { WDecode } from '../../api/wsjtx';
 import { fmtUtc, recentPeriods } from './BandActivity';
@@ -15,7 +15,7 @@ export function Passband({ inst, quiet, onPick, onSetRx, answerable }: { inst: W
     <section className="card" aria-label="Passband" style={{ padding: '12px 14px 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <span className="lbl">PASSBAND · LAST {periods.length || 4} PERIODS, NEWEST ON TOP</span>
-        {spots.length > 0 && <span style={{ fontSize: 12, color: 'var(--ink2)' }} title={spots.map((q) => `${q.df} Hz: ${q.text}`).join('\n')}>Quiet now: <span className="m" style={{ fontWeight: 600 }}>{spots.map((q) => q.df.toLocaleString('en-US')).join(', ')} Hz</span> <span className="dim">(a suggestion, set Tx there in WSJT-X)</span></span>}
+        {spots.length > 0 && <span style={{ fontSize: 12, color: 'var(--ink2)' }} title={spots.map((q) => `${q.df} Hz: ${q.text}`).join('\n')}>Quiet now: <span className="m" style={{ fontWeight: 600 }}>{spots.map((q) => q.df.toLocaleString('en-US')).join(', ')} Hz</span> <span className="dim">(Call CQ moves to a clear spot by itself)</span></span>}
         <div style={{ flex: 1 }} />
         {rxDf !== undefined && <span style={{ fontSize: 12, color: 'var(--muted)' }}>RX <span className="m" style={{ color: '#1E6B34', fontWeight: 600 }}>{rxDf.toLocaleString('en-US')} Hz</span> · TX <span className="m" style={{ color: '#B0001A', fontWeight: 600 }}>{(txDf ?? 0).toLocaleString('en-US')} Hz</span></span>}
       </div>

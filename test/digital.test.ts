@@ -15,7 +15,7 @@ import { evidence, hearsFor } from '../src/features/digital/hears.ts';
 import { groupTries, latest, missedOn, odds, settle, type TryCtx } from '../src/features/digital/tries.ts';
 import { pickBest, score, type Candidate } from '../src/features/digital/rank.ts';
 import { whyFor, workedOf } from '../src/features/digital/awards.ts';
-import { bandsNow, quietSpots, review, sessionNow, usualHours } from '../src/features/digital/bands.ts';
+import { bandsNow, cqSpot, quietSpots, review, sessionNow, usualHours } from '../src/features/digital/bands.ts';
 import { lotwOf, parseUsers, refreshUsers } from '../src/features/digital/lotw.ts';
 import { logByHand } from '../src/features/digital/strip.ts';
 import { connectPacket, packet, Parser, publish, subscribe, subscribePacket } from '../src/features/digital/mqtt.ts';
@@ -507,6 +507,11 @@ test('quiet offsets: the widest gaps, and from our own periods when there are en
   const q = quietSpots(s.inst);
   assert.equal(q.length >= 1, true);
   assert.ok(q[0]!.df >= 1450 && q[0]!.df <= 1650, `in the hole (${q[0]!.df})`);
+  // a CQ moves off somebody else's frequency, and stays where it is clear
+  s.inst.status!.txDf = 600; assert.equal(cqSpot(s.inst), q[0]!.df);
+  s.inst.status!.txDf = q[0]!.df; assert.equal(cqSpot(s.inst), null);
+  s.inst.status!.specialOp = 6; s.inst.status!.txDf = 600; assert.equal(cqSpot(s.inst), null, 'a special mode has its own rules');
+  s.inst.status!.specialOp = 0;
   // the other period is full there: it does not matter, we never transmit in it
   for (let f = 1400; f <= 1700; f += 30) s.decode(`CQ W${f % 10}ZZ${String.fromCharCode(65 + (f / 30) % 26)} EN51`, { at: t + P, df: f });
   s.inst.sent = [{ utc: new Date(t).toISOString().slice(11, 19).replace(/:/g, ''), message: 'CQ', df: 1300, at: '' }];

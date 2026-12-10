@@ -574,6 +574,22 @@ test('wsjtx: the helper\'s idle poll is held open, so Enable Tx is pressed at on
   t0 = Date.now(); assert.equal((await hub.audioPoll(0.5, 3000)).pollMs, 1000); assert.ok(Date.now() - t0 < 500, 'transmit on: answered at once');
 });
 
+test('wsjtx: a CQ first has the helper move our signal, never mid-transmission, and a Halt drops it', async (t) => {
+  clean(t);
+  const { st, hub, inst } = rig({ txEnabled: false, txDf: 900 });
+  at('00:00.000'); st();
+  const move = hub.moveTxTo(inst(), 1730, 1000);
+  assert.equal((await hub.audioPoll(0.5, 1000)).txDf, 1730);
+  assert.equal(hub.audioReport(0.5).txDf, undefined, 'asked once');
+  st({ txDf: 1730 }); assert.equal(await move, true);
+  // an old helper does nothing: the CQ goes out all the same
+  assert.equal(await hub.moveTxTo(inst(), 1000, 100), true);
+  st({ transmitting: true });
+  const tx = hub.moveTxTo(inst(), 1000, 150); assert.equal(hub.audioReport(0.5).txDf, undefined); await tx;
+  st(); const halt = hub.moveTxTo(inst(), 1000, 1000); at('00:01.000'); await hub.haltAll(false);
+  assert.equal(await halt, false); assert.equal(hub.audioReport(0.5).txDf, undefined);
+});
+
 test('wsjtx: Restart radio from the site reaches the helper once, and only within a minute', (t) => {
   clean(t);
   const { st, hub } = rig({ txEnabled: false });

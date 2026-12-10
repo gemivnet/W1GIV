@@ -4,6 +4,7 @@
 // the main log, and sends Reply (answer a CQ, as a double-click would), Halt Tx and Free Text back to the instance.
 // Messages are Qt QDataStream, big-endian: magic 0xadbccbda, schema, type, id, then the type's fields
 // (NetworkMessage.hpp in the WSJT-X source).
+import { cqSpot } from './digital/bands.js';
 import { createSocket, type Socket } from 'node:dgram';
 import type { Config } from '../config.js';
 import type { Log } from '../db.js';
@@ -477,10 +478,13 @@ export class Hub {
   resumeCq: string | null = null;
   private resumeBand = '';
 
-  audioReport(volume: number): { volume: number | null; pollMs: number; enableTx?: true; restartRig?: true; restartWsjtx?: true } {
+  audioReport(volume: number): { volume: number | null; pollMs: number; enableTx?: true; restartRig?: true; restartWsjtx?: true; txDf?: number } {
     const r0 = this.audioReportInner(volume);
     const now = clock().getTime();
-    let r: typeof r0 & { restartWsjtx?: true } = r0;
+    let r: typeof r0 & { restartWsjtx?: true; txDf?: number } = r0;
+    const move = this.moveTx;
+    if (move && now - move.at > 5_000) this.moveTx = null;
+    else if (move && move.inst.status && !move.inst.status.transmitting) { this.moveTx = null; r = { ...r, txDf: move.df }; }
     if (this.restartWsjtxAt !== undefined && !this.restartWsjtxSent && now - this.restartWsjtxAt < 60_000) {
       this.restartWsjtxSent = true;
       r = { ...r, restartWsjtx: true };
@@ -514,12 +518,12 @@ export class Hub {
   async audioPoll(volume: number, holdMs = 3500): Promise<ReturnType<Hub['audioReport']>> {
     const now = () => Date.now(), end = now() + holdMs;
     let r = this.audioReport(volume);
-    const idle = () => r.pollMs >= 5000 && !r.restartRig && !r.restartWsjtx && !r.enableTx;
+    const idle = () => r.pollMs >= 5000 && !r.restartRig && !r.restartWsjtx && !r.enableTx && r.txDf === undefined;
     if (!idle() || ![...this.instances.values()].some((i) => i.status && clock().getTime() - Date.parse(i.lastSeen) < STALE_MS)) return r;
     while (idle() && now() < end) {
       await new Promise((f) => { setTimeout(f, 100); });
       const busy = [...this.instances.values()].some((i) => i.status?.txEnabled || i.status?.transmitting);
-      if (busy || this.enableTxAt !== undefined || this.restartRigAt !== undefined) r = this.audioReport(volume);
+      if (busy || this.moveTx || this.enableTxAt !== undefined || this.restartRigAt !== undefined) r = this.audioReport(volume);
     }
     return idle() ? { ...r, pollMs: 100 } : r;
   }
@@ -564,6 +568,20 @@ export class Hub {
   private enableTxAt: number | undefined;
   /** The answer that needs it, when it is not for a CQ. */
   private enableFor: { inst: Instance; call: string } | undefined;
+  private moveTx: { inst: Instance; df: number; at: number } | null = null;
+  /**
+   * Move WSJT-X's Tx frequency (its UDP has no message for that, so the PC helper sets the box) and wait a moment for
+   * it: a CQ goes out either way. False when something else happened meanwhile (a Halt, another click).
+   */
+  async moveTxTo(inst: Instance, df: number, waitMs = 1500): Promise<boolean> {
+    const clicked = this.repliedAt, halted = this.haltedAt, band = bandOf(inst.status?.dialHz ?? 0);
+    const same = () => this.repliedAt === clicked && this.haltedAt === halted && bandOf(inst.status?.dialHz ?? 0) === band;
+    const ask = { inst, df, at: clock().getTime() };
+    this.moveTx = ask;
+    for (const end = Date.now() + waitMs; Date.now() < end && same() && inst.status?.txDf !== df;) await new Promise((f) => { setTimeout(f, 50); });
+    if (this.moveTx === ask) this.moveTx = null;
+    return same();
+  }
   requestEnableTx(): void { this.enableFor = undefined; this.enableTxAt = clock().getTime(); }
 
   /** Told of every Halt: whatever was about to key by itself (auto-tune) drops it. */
@@ -577,7 +595,7 @@ export class Hub {
    */
   async haltAll(autoOnly: boolean): Promise<void> {
     this.haltedAt = clock().getTime();
-    this.resumeCq = null; this.enableTxAt = undefined; this.enableFor = undefined;
+    this.resumeCq = null; this.enableTxAt = undefined; this.enableFor = undefined; this.moveTx = null;
     this.boost?.halted();
     for (const f of this.haltListeners) try { f(); } catch { /* a listener never stops the halt */ }
     const all = [...this.instances.values()];
@@ -1594,16 +1612,20 @@ export const wsjtx: Feature = {
         const held = hub.heldReason();
         if (b.send === true && held) throw new Bad(`transmitting is held: ${held}`);
         if (b.send === true) hub.clicked(inst);
+        // the PC helper does what UDP cannot: set the Tx frequency, and tick Enable Tx
+        const helper = !!hub.audio.at && clock().getTime() - Date.parse(hub.audio.at) < 15_000;
+        const spot = b.send === true && helper && text.startsWith('CQ ') ? cqSpot(inst, clock().getTime()) : null;
+        if (spot !== null && !await hub.moveTxTo(inst, spot)) throw new Bad('The CQ was not sent: something else was clicked first.');
+        const txDf = spot !== null && inst.status?.txDf === spot ? { txDf: spot } : {};
         await hub.send(inst, encode.freeText(inst.id, text, b.send === true));
         // a CQ sent from the site: its first caller is answered by the server (WSJT-X does not sequence free text)
         if (b.send === true) hub.markSiteCq(inst, text.trim().startsWith('CQ ') ? text : null);
         // Enable Tx off: the PC helper ticks it (no UDP message can); without a helper the page says to click it
-        const helper = !!hub.audio.at && clock().getTime() - Date.parse(hub.audio.at) < 15_000;
         if (b.send === true && text.trim().startsWith('CQ ') && !inst.status?.txEnabled) {
           if (helper) hub.requestEnableTx();
-          return { ok: true, enableTx: helper ? 'helper' : 'click' };
+          return { ok: true, enableTx: helper ? 'helper' : 'click', ...txDf };
         }
-        return { ok: true };
+        return { ok: true, ...txDf };
       }),
     },
   ],
