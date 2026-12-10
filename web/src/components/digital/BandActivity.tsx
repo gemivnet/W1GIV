@@ -34,7 +34,7 @@ interface RowProps {
 const answerText = (p: RowProps): [string, string, string] => p.action === 'tail' ? ['call next', '#5B6470', `${p.d.call} just finished with someone: a click calls them in the next slot`]
   : p.action === 'rescue' ? ['pick up', '#9A3D00', `Your contact with ${p.d.call} stalled: a click answers this message`]
   : p.left > 0 ? [`answer · ${p.left} s`, '#B0001A', 'Time left before your slot starts: click to answer now']
-  : ['answer late', '#4A525C', 'Past the start of your slot: a click sends at once, with the start cut off, or in your next slot once this one is nearly over'];
+  : ['answer', '#4A525C', 'Sends your answer in your slot. If that slot has already started, it goes out at once with the start cut off.'];
 
 function Chips({ json }: { json: string }) {
   const { chips, title } = JSON.parse(json) as { chips: RowChip[]; title: string };
