@@ -148,6 +148,7 @@ while ($true) {
       if ($r.pollMs) { $wait = [int]$r.pollMs }
       if ($r.enableTx) { Enable-WsjtxTx }
       if ($r.restartRig -and $RestartTask) { Restart-RadioLink }
+      if ($r.restartWsjtx) { Restart-Wsjtx 'keyed with 0 W out: no audio reaching the radio' }
     } else { $wait = 30000 }
   } catch { $wait = 10000 }
   Start-Sleep -Milliseconds $wait

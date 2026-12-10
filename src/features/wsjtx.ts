@@ -242,6 +242,8 @@ export interface Instance {
   wait?: { dx: string; since: number; until: number; last: string; replied: boolean };
   /** The station we were calling went to work someone else ("dx|other"): noted once, Tx stopped (busyDx). */
   busyDx?: string;
+  /** Transmissions in a row with the radio keyed but 0 W out. */
+  deadTx?: number;
   /** The last thing the server did on its own (stopped calling, high SWR), and the ones before it. */
   notice?: Notice;
   notices: Notice[];
@@ -459,8 +461,29 @@ export class Hub {
   restartRig = { requestedAt: null as string | null, takenAt: null as string | null };
   requestRestartRig(): void { this.restartRigAt = clock().getTime(); this.restartRig = { requestedAt: new Date(this.restartRigAt).toISOString(), takenAt: null }; }
 
-  audioReport(volume: number): { volume: number | null; pollMs: number; enableTx?: true; restartRig?: true } {
-    const r = this.audioReportInner(volume);
+  /** A WSJT-X restart for lost TX audio: when asked, whether the helper took it, and the CQ to resume after. */
+  restartWsjtxAt: number | undefined;
+  restartWsjtxSent = false;
+  resumeCq: string | null = null;
+
+  audioReport(volume: number): { volume: number | null; pollMs: number; enableTx?: true; restartRig?: true; restartWsjtx?: true } {
+    const r0 = this.audioReportInner(volume);
+    const now = clock().getTime();
+    let r: typeof r0 & { restartWsjtx?: true } = r0;
+    if (this.restartWsjtxAt !== undefined && !this.restartWsjtxSent && now - this.restartWsjtxAt < 60_000) {
+      this.restartWsjtxSent = true;
+      r = { ...r, restartWsjtx: true };
+    } else if (this.restartWsjtxSent && this.resumeCq && this.restartWsjtxAt !== undefined && now - this.restartWsjtxAt > 25_000) {
+      // WSJT-X is back (a fresh status in the last 5 s): send the CQ again and have the helper press Enable Tx
+      const live = [...this.instances.values()].find((i) => now - Date.parse(i.lastSeen) < 5_000 && i.status && i.status.dialHz > 0);
+      if (live) {
+        const text = this.resumeCq; this.resumeCq = null;
+        this.send(live, encode.freeText(live.id, text, true)).catch(() => {});
+        this.markSiteCq(live, text);
+        this.note(live, 'WSJT-X restarted: calling CQ again.');
+        if (!live.status!.txEnabled) r = { ...r, enableTx: true };
+      } else if (now - this.restartWsjtxAt > 180_000) this.resumeCq = null;
+    }
     if (this.restartRigAt !== undefined) {
       const fresh = clock().getTime() - this.restartRigAt < 60_000;
       this.restartRigAt = undefined;
@@ -488,7 +511,7 @@ export class Hub {
       const band = bandOf(live.status.dialHz);
       if (this.noPowerBand !== band) {
         this.noPowerBand = band;
-        this.note(live, `0 W out on ${band.toLowerCase()} while transmitting: the tuner is probably set for another band. Press Tune, then call again.`, 'bad');
+        this.note(live, `0 W out on ${band.toLowerCase()} while transmitting. If the next one is 0 W too, WSJT-X is restarted (its audio to the radio stops now and then).`, 'warn');
       }
     } else if (m.fwd && m.fwd >= 1) this.noPowerBand = undefined;
     const next = audioStep(volume, m.alc, m.fwd, m.setW ?? null);
@@ -852,6 +875,19 @@ export class Hub {
       const a = inst.txAcc; inst.txAcc = undefined;
       const med = (xs: number[]) => { if (!xs.length) return null; const s = [...xs].sort((x, y) => x - y); return s[s.length >> 1]!; };
       try { recordTx(this.log, { start: a.start, end: Date.now(), band: a.band, freq: a.freq, mode: a.mode, msg: a.msg, watts: a.watts, fwd: med(a.fwd), swr: med(a.swr), swrPeak: a.swr.length ? Math.max(...a.swr) : null, alc: med(a.alc) }); } catch { /* never break the link */ }
+      // Keyed but 0 W, twice running: WSJT-X has lost its audio stream to the radio (2026-12-10: the radio keyed with
+      // a flat ALC and nothing out on 80 m and 2 m until WSJT-X was restarted). Stop calling, have the PC helper
+      // restart WSJT-X, and resume a CQ that was running once it is back.
+      const fwd = med(a.fwd);
+      if (a.fwd.length >= 3 && fwd !== null && fwd < 1) inst.deadTx = (inst.deadTx ?? 0) + 1;
+      else if (fwd !== null && fwd >= 1) inst.deadTx = 0;
+      if ((inst.deadTx ?? 0) >= 2 && !(this.restartWsjtxAt && clock().getTime() - this.restartWsjtxAt < 300_000)) {
+        inst.deadTx = 0;
+        this.restartWsjtxAt = clock().getTime(); this.restartWsjtxSent = false;
+        this.resumeCq = a.msg.toUpperCase().startsWith('CQ ') ? a.msg : null;
+        this.send(inst, encode.haltTx(inst.id, true)).catch(() => {});
+        this.note(inst, `0 W out on two transmissions in a row: WSJT-X's audio to the radio has stopped. Restarting WSJT-X${this.resumeCq ? ', then calling CQ again' : ''}.`, 'bad');
+      }
     }
   }
 

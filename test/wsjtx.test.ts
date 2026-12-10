@@ -622,3 +622,24 @@ test('tune: auto-tune only on HF and 6 m, never 60 m, VHF or WSPR, and only when
   assert.equal(autoTuneWanted('20M', 'WSPR', true), false);
   assert.equal(autoTuneWanted('80M', 'FT8', false), false);
 });
+
+test('wsjtx: keyed with 0 W twice running: Tx off, the helper restarts WSJT-X once, then the CQ is called again', (t) => {
+  clean(t);
+  const { sent, st, hub, inst } = rig();
+  const dead = (s: string) => {
+    at(s); st({ txEnabled: true, transmitting: true, txMessage: `CQ ${me} EM58` });
+    (inst() as unknown as { txAcc: { fwd: number[] } }).txAcc.fwd.push(0, 0, 0);
+    st({ txEnabled: true, transmitting: false, txMessage: `CQ ${me} EM58` });
+  };
+  dead('00:00.000');
+  assert.equal(hub.audioReport(0.5).restartWsjtx, undefined, 'one dead transmission is not enough');
+  dead('00:30.000');
+  assert.ok(sent.includes('halt(auto-only)'));
+  assert.match(hub.json().instances[0]!.notices.map((n) => n.text).join('\n'), /audio to the radio has stopped/);
+  assert.equal(hub.audioReport(0.5).restartWsjtx, true);
+  assert.equal(hub.audioReport(0.5).restartWsjtx, undefined, 'asked once');
+  at('01:00.000'); st({ txEnabled: false, transmitting: false, txMessage: '' });
+  const r = hub.audioReport(0.5);
+  assert.equal(r.enableTx, true, 'CQ resumed with Enable Tx pressed');
+  assert.match(hub.json().instances[0]!.notices.at(-1)!.text, /calling CQ again/);
+});
