@@ -23,8 +23,12 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
     { panel: 'Up next: next followed net', real: '/api/nets/next' },
   ] },
   digital: { file: 'Digital.tsx', route: '/digital', panels: [
-    { panel: 'Recent FT8 in the log', real: '/api/qsos?mode=FT8' },
-    { panel: 'Passband, band activity, QSO, logged', real: '/api/wsjtx (WSJT-X UDP link: decodes, status, Reply, Halt Tx, logged ADIF)' },
+    { panel: 'Recent contacts', real: '/api/qsos?limit=5' },
+    { panel: 'Contact strip, band activity, passband, In QSO, halt, held QSOs', real: '/api/wsjtx (WSJT-X UDP link: decodes, status, Reply, Halt Tx, logged ADIF)' },
+    { panel: 'Who can hear you, best next call, why a try failed, bands, quiet spots, session, missed today, decode history', real: '/api/digital (advice only, from saved decodes, PSK Reporter and the log; the page works without it)' },
+    { panel: 'Band and power', real: '/api/rigs/active/stream, POST /api/rigs/active/set' },
+    { panel: 'Heard by', real: '/api/psk (PSK Reporter)' },
+    { panel: 'Sounds', real: 'made in the browser from the state above' },
   ] },
   tune: { file: 'Tune.tsx', route: '/tune', panels: [
     { panel: 'Carrier, result, last check per band', real: '/api/tune, /api/rigs/antennas (keys the active rig through rigctld, reads SWR, forward power, ALC)' },

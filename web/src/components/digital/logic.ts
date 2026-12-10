@@ -1,0 +1,240 @@
+// What the Digital page decides from WSJT-X's data, kept free of React so it can be tested: which rows can be answered
+// and how, who we are in a contact with, where that contact stands, and which chips a row shows.
+import { opensQso, periodStart, NEEDED_LABEL, type WDecode, type WInstance, type WsjtxReply } from '../../api/wsjtx';
+import type { CallAdvice, Hears, QsoStrip } from '../../api/digital';
+
+/** A call without the brackets WSJT-X puts round a hashed one. */
+export const bare = (s: string | null | undefined) => (s ?? '').replace(/[<>]/g, '').trim().toUpperCase();
+const wordsOf = (msg: string) => msg.trim().toUpperCase().replace(/[<>]/g, '').split(/\s+/);
+
+/** The CQ to send as free text: 13 characters is all it holds, so a longer call goes without its grid rather than with half of it. */
+export function cqText(call: string | undefined, grid = ''): string {
+  if (!call) return '';
+  const full = `CQ ${call} ${grid.slice(0, 4)}`.trim();
+  return full.length <= 13 ? full : `CQ ${call}`;
+}
+
+/** Worked this call on this band already (in any mode). An unknown band ('') says nothing. */
+export const workedHere = (d: WDecode) => !!d.call && d.band !== '' && (d.needed === null || d.needed === 'mode');
+/** Needed enough to color the row: a new DXCC entity or grid. */
+export const big = (d: WDecode) => d.needed === 'entity' || d.needed === 'grid';
+
+/**
+ * Row colors, softened (the owner's choices): a call to you light red, worked on this band gray, a needed DXCC or grid
+ * blue, a DX CQ (outside your DXCC entity) mid green, any other CQ light green; otherwise the periods alternate white
+ * and grey so each reads as one block.
+ */
+export function rowColor(d: WDecode, hi: boolean, period: number): string | undefined {
+  if (d.toMe) return '#FAD4D4';
+  if (workedHere(d)) return '#E6E7EA';
+  if (hi) return '#E4EEFD';
+  if (d.cq) return d.dx ? '#C9E9D2' : '#E8F5EB';
+  return period % 2 ? '#F7F7F8' : undefined;
+}
+
+/**
+ * Who each station is working now: its latest report, R-report or grid to another call ("K1XYZ K9ABC -05"), unless it
+ * called CQ again after that.
+ */
+export function workingMap(decodes: WDecode[], now: number): Map<string, { other: string; t: number }> {
+  const out = new Map<string, { other: string; t: number }>();
+  for (const { d, t } of decodes.map((d) => ({ d, t: periodStart(d.utc, now) })).sort((a, b) => a.t - b.t)) {
+    const w = wordsOf(d.message);
+    if (w[0] === 'CQ') { const from = d.call?.toUpperCase(); if (from) out.delete(from); continue; }
+    if (w.length < 3) continue;
+    const last = w[w.length - 1]!;
+    if (last === 'RR73' || !(/^R?[+-]\d{2}$/.test(last) || /^[A-R]{2}\d{2}$/.test(last))) continue;
+    out.set(w[1]!, { other: w[0]!, t });
+  }
+  return out;
+}
+
+export interface RowCtx {
+  now: number; me: string; online: boolean;
+  working: Map<string, { other: string; t: number }>;
+  /** The newest decode number of each call. */
+  latest: Map<string, number>;
+  /** The station of a contact that has stalled: its R-report or RR73 can pick the contact back up. */
+  stalled: string | null;
+  /** When each call was last logged here (ms): a message from before that is finished business. */
+  logged: Map<string, number>;
+}
+export function rowCtx(inst: WInstance, now: number, stalled: string | null): RowCtx {
+  const latest = new Map<string, number>();
+  for (const d of inst.decodes) if (d.call && d.isNew !== false) latest.set(bare(d.call), Math.max(d.seq, latest.get(bare(d.call)) ?? 0));
+  return { now, me: bare(inst.status?.deCall), online: inst.online, working: workingMap(inst.decodes, now), latest, stalled, logged: new Map([...inst.logged].reverse().filter((l) => l.id).map((l) => [bare(l.call), Date.parse(l.at)])) };
+}
+
+/** The station a CQ caller has started working since ("→ working K1XYZ"), or null. */
+export function workingNow(d: WDecode, c: RowCtx): string | null {
+  if (!d.cq || !d.call) return null;
+  const x = c.working.get(bare(d.call));
+  return x && x.t > periodStart(d.utc, c.now) && x.other !== c.me ? x.other : null;
+}
+
+/** answer: a CQ, or a call to us. tail: they just finished with someone else. rescue: their late message, when ours stalled. */
+export type RowAction = 'answer' | 'tail' | 'rescue';
+/** How old a message may be and still be answered: one WSJT-X sent again after a restart goes stale sooner. */
+const MAX_AGE = 600_000, MAX_AGE_REPLAYED = 120_000;
+
+/**
+ * What a click on a row does, or null for nothing. A late R-report, RR73 or 73 to us answers nothing (it would key the
+ * radio for nothing) unless our contact with that station has stalled.
+ */
+export function rowAction(d: WDecode, c: RowCtx): RowAction | null {
+  if (!d.call || d.notForMe || d.wspr || !c.online) return null;
+  if (c.now - periodStart(d.utc, c.now) > (d.isNew === false ? MAX_AGE_REPLAYED : MAX_AGE)) return null;
+  if (d.cq) return workingNow(d, c) ? null : 'answer';
+  const w = wordsOf(d.message), last = w[w.length - 1]!, call = bare(d.call);
+  if (d.toMe) {
+    if ((c.logged.get(call) ?? -Infinity) >= Date.parse(d.at)) return null;
+    if (opensQso(d.message)) return 'answer';
+    return c.stalled === call && d.isNew !== false && /^(R[+-]\d{2}|RR73|RRR)$/.test(last) ? 'rescue' : null;
+  }
+  // someone else's contact ending: the station that sent RR73 or 73 is free next, if that is the last we heard of it
+  if (d.isNew !== false && w.length === 3 && /^(RR73|73)$/.test(last) && !workedHere(d) && c.latest.get(call) === d.seq
+    && c.now - periodStart(d.utc, c.now) < 75_000) {
+    const x = c.working.get(call);
+    return x && x.t > periodStart(d.utc, c.now) ? null : 'tail';
+  }
+  return null;
+}
+
+/** The station we are in a contact with right now (calling it counts), so a click on another one would drop it. */
+export function busyWith(inst: WInstance | undefined, qso: QsoStrip | null): string | null {
+  const st = inst?.status;
+  if (st && (st.txEnabled || st.transmitting) && st.dxCall && !/^CQ\b/.test(st.txMessage.trim().toUpperCase())) return bare(st.dxCall);
+  // TX paused between our last call and their answer: the contact is still on
+  if (qso && (qso.stage === 'answered' || qso.stage === 'reports' || qso.stage === 'rogers')) return bare(qso.call);
+  return null;
+}
+
+type Kind = 'call' | 'report' | 'rreport' | 'rr73' | '73';
+function kindOf(msg: string): Kind {
+  const last = wordsOf(msg).at(-1) ?? '';
+  return /^R[+-]\d{2}$/.test(last) ? 'rreport' : /^[+-]\d{2}$/.test(last) ? 'report' : last === 'RR73' || last === 'RRR' ? 'rr73' : last === '73' ? '73' : 'call';
+}
+/** Steps done once our message of this kind has gone out. */
+const DONE: Record<Kind, number> = { call: 1, report: 2, rreport: 3, rr73: 4, '73': 5 };
+const SENDING: Record<Kind, string> = { call: 'Calling', report: 'Sending your report', rreport: 'Sending your report back', rr73: 'Sending RR73', '73': 'Sending 73' };
+const WAITING: Record<Kind, string> = { call: 'Waiting for their answer', report: 'Waiting for their R-report', rreport: 'Waiting for their RR73', rr73: 'Waiting for their 73', '73': 'All done' };
+const THEN: Record<Kind, string> = { call: 'Then your report goes back', report: 'Then RR73', rreport: 'Then 73, and it is logged', rr73: 'WSJT-X logs it', '73': 'WSJT-X logs it' };
+
+/** Where the contact stands from WSJT-X's own status, for when the server's advice has not said (or is not there). */
+export function localQso(inst: WInstance, triesLimit: number, now: number): QsoStrip | null {
+  const st = inst.status;
+  if (!st || !inst.online) return null;
+  const on = st.txEnabled || st.transmitting;
+  const msg = st.txMessage.trim().toUpperCase();
+  const base = { instance: inst.id, tries: 0, triesLimit, sinceMs: now, hears: null, rescue: null, canLog: false };
+  if (on && /^CQ\b/.test(msg)) return { ...base, call: '', stage: 'cq', step: 0, now: st.transmitting ? 'Calling CQ' : 'Listening for answers to your CQ', next: 'The first station to answer gets a report by itself' };
+  const call = bare(st.dxCall);
+  if (!call) return null;
+  const sentTo = (inst.sent ?? []).filter((x) => wordsOf(x.message)[0] === call);
+  const lastSent = sentTo.at(-1);
+  const theirs = [...inst.decodes].reverse().find((d) => d.toMe && d.isNew !== false && bare(d.call) === call && (!inst.band || d.band === inst.band));
+  const at = (s?: string) => (s ? Date.parse(s) : NaN);
+  const age = (s?: string) => { const a = now - at(s); return Number.isFinite(a) ? a : Infinity; };
+  const heard = !!theirs && age(theirs.at) < 600_000;
+  const tries = inst.tries && bare(inst.tries.call) === call ? inst.tries.n : 0;
+  const pMs = (inst.periodS ?? 15) * 1000;
+  if (on) {
+    if (wordsOf(msg)[0] !== call) return null;
+    const k = kindOf(msg), sent = lastSent?.message.trim().toUpperCase() === msg;
+    const stage = k === 'call' ? 'calling' : k === 'report' ? 'answered' : k === 'rreport' ? 'reports' : 'rogers';
+    return { ...base, call, tries, stage, step: sent && !st.transmitting ? DONE[k] : DONE[k] - 1,
+      now: st.transmitting ? SENDING[k] : sent ? WAITING[k] : `${SENDING[k]} in the next period`, next: THEN[k] };
+  }
+  if (!lastSent || age(lastSent.at) > 600_000) return null;
+  if (inst.logged.some((l) => bare(l.call) === call && age(l.at) < 600_000)) return null;
+  const k = kindOf(lastSent.message);
+  const quiet = Math.min(age(lastSent.at), theirs ? age(theirs.at) : Infinity);
+  if (k === '73' || (theirs && kindOf(theirs.message) === '73')) return null;
+  // they came back after our last transmission and nothing is set to answer them: that is the moment to pick it up
+  // (a moment first, in case WSJT-X or the server answers by itself)
+  const back = heard && at(theirs!.at) > at(lastSent.at) + 1000 && age(theirs!.at) > 5000 && k !== 'call';
+  if (!back && quiet < 2.4 * pMs) return { ...base, call, tries, stage: k === 'call' ? 'calling' : 'reports', step: DONE[k], now: WAITING[k], next: inst.tries?.stopped ? 'TX is off. It comes back on by itself if they answer' : 'TX is off' };
+  if (!heard) return null; // a call nobody answered: that is a failed try, not a stalled contact
+  return { ...base, call, tries, stage: 'stalled', step: Math.max(DONE[k], DONE[kindOf(theirs!.message)]), now: back && age(theirs!.at) < 90_000 ? `${call} came back` : `${call} went quiet`, next: `Their last message: ${theirs!.message}`,
+    rescue: { seq: theirs!.seq, message: theirs!.message } };
+}
+
+/** The strip to show: the server's when it is about the same contact, else what WSJT-X's status says now. */
+export function pickQso(local: QsoStrip | null, advice: QsoStrip | null | undefined): QsoStrip | null {
+  if (!local) return advice ?? null;
+  if (!advice || bare(advice.call) !== bare(local.call) || (advice.stage === 'cq') !== (local.stage === 'cq')) return local;
+  return advice;
+}
+
+/** Stations calling us that are still waiting: not the one we are working, not one logged since it called. */
+export function waitingCallers(inst: WInstance, busy: string | null, maxMs = 600_000, now = Date.now()) {
+  return (inst.callers ?? []).filter((c) => bare(c.call) !== busy && now - Date.parse(c.at) < maxMs
+    && !inst.logged.some((l) => bare(l.call) === bare(c.call) && l.at >= c.at));
+}
+/** The caller's newest message a click can answer: on this band only (a decode kept from another band is not it). */
+export const callerDecode = (inst: WInstance, call: string, c: RowCtx): WDecode | undefined =>
+  inst.band ? [...inst.decodes].reverse().find((x) => x.call === call && x.toMe && x.isNew !== false && x.band === inst.band && (!inst.bandSince || x.at >= inst.bandSince) && rowAction(x, c)) : undefined;
+
+// ── chips ──
+export interface RowChip { text: string; cls: string; title?: string; color?: string; bg?: string }
+
+/** A short form of "heard you 6 min ago at -12" for a chip; null for a mere guess. */
+export function hearsChip(h: Hears | null | undefined): RowChip | null {
+  if (!h || h.kind === 'weak') return null;
+  const ago = h.agoMin === null ? '' : h.agoMin < 1 ? ', now' : h.agoMin < 90 ? `, ${Math.round(h.agoMin)} min` : `, ${Math.round(h.agoMin / 60)} hr`;
+  const snr = h.snr === null ? '' : ` ${h.snr > 0 ? '+' : ''}${h.snr}`;
+  const text = h.kind === 'them' ? `heard you${snr}${ago}` : h.kind === 'neighbor' ? `hears your area${ago}` : `heard nearby${ago}`;
+  return { text, cls: h.kind === 'them' ? 'chip ok' : 'chip', title: h.text };
+}
+const WHY_SHORT: Record<CallAdvice['why'][number]['kind'], string> = { entity: 'New DXCC', 'entity-band': 'New on band', 'entity-confirm': 'Unconfirmed', state: 'New state', 'state-confirm': 'Unconfirmed', grid: 'New grid', zone: 'New zone', call: 'New call' };
+
+/**
+ * Award flags from the page's own data: the DXCC entity or US state never worked ("New DXCC", "New state OH", blue), or
+ * worked but not yet confirmed on LoTW ("DXCC unconfirmed", "OH unconfirmed"). Confirmed ones show nothing.
+ */
+export function awardChips(d: WDecode, state: string | undefined, a: WsjtxReply['awards']): RowChip[] {
+  if (!a || !d.call) return [];
+  const out: RowChip[] = [];
+  if (d.dxcc) {
+    const k = String(d.dxcc);
+    if (!a.dxcc.worked.includes(k)) out.push({ text: 'New DXCC', cls: 'chip info', title: 'A DXCC entity you have never worked' });
+    else if (!a.dxcc.confirmed.includes(k)) out.push({ text: 'DXCC unconfirmed', cls: 'chip', title: 'Worked, but no LoTW confirmation for this entity yet' });
+  }
+  if (state) {
+    if (!a.states.worked.includes(state)) out.push({ text: `New state ${state}`, cls: 'chip info', title: `Worked All States: ${state} never worked` });
+    else if (!a.states.confirmed.includes(state)) out.push({ text: `${state} unconfirmed`, cls: 'chip', title: `Worked All States: ${state} worked, not confirmed on LoTW` });
+  }
+  return out;
+}
+
+/**
+ * The chips of a row, at most two, the most useful first, and everything there is to say as a tooltip. Rows nobody can
+ * answer stay quiet: only an award or who they are working.
+ */
+export function rowChips(d: WDecode, o: { action: RowAction | null; working: string | null; state?: string; awards: WsjtxReply['awards']; advice?: CallAdvice }): { chips: RowChip[]; title: string } {
+  const all: RowChip[] = [], more: string[] = [];
+  const a = o.advice, live = !!o.action || d.toMe, worked = workedHere(d) && !d.toMe;
+  if (d.toMe) all.push({ text: 'You', cls: 'chip ok', title: 'A message to you' });
+  if (o.working) all.push({ text: `→ working ${o.working}`, cls: 'chip', color: '#0058B0', bg: '#E6F0FB', title: `${d.call} is now in a QSO with ${o.working}` });
+  if (d.notForMe) all.push({ text: 'not for you', cls: 'chip', color: '#6B7280', title: d.notForMe });
+  const awards = awardChips(d, o.state, o.awards);
+  const tagged = a?.why.length
+    ? a.why.filter((w) => w.kind !== 'call' || d.cq).map((w): RowChip => ({ text: w.text.length <= 14 ? w.text : WHY_SHORT[w.kind], cls: w.big ? 'chip info' : 'chip', title: w.text }))
+    : [...(d.needed && !d.toMe && (big(d) || d.cq) && !worked && !(d.needed === 'entity' && awards.some((x) => x.text === 'New DXCC')) ? [{ text: NEEDED_LABEL[d.needed], cls: big(d) ? 'chip info' : 'chip' }] : []), ...awards];
+  if (tagged[0]) all.push(tagged[0]);
+  const hears = hearsChip(a?.hears);
+  if (hears && live) all.push(hears); else if (a?.hears) more.push(a.hears.text);
+  if (a?.missed && live) all.push({ text: `missed ${a.missed === 1 ? 'once' : a.missed === 2 ? 'twice' : `${a.missed} times`}`, cls: 'chip', color: '#9A3D00', title: `Your calls to ${d.call} on this band in the last day that got no contact: ${a.missed}` });
+  if (worked && !o.working) all.push({ text: 'Worked', cls: 'chip', color: '#6B7280', title: `You have worked ${d.call} on this band` });
+  all.push(...tagged.slice(1));
+  if (a?.lotw && live) all.push({ text: 'LoTW', cls: 'chip', title: `Uses LoTW, last upload ${a.lotw.last}` });
+  if (a?.lotw === null) more.push('Not seen on LoTW');
+  if (a?.worked) more.push(`Worked ${a.worked.n} time${a.worked.n === 1 ? '' : 's'}, last ${a.worked.last.slice(0, 10)}${a.worked.bands.length ? ` (${a.worked.bands.join(', ').toLowerCase()})` : ''}`);
+  return { chips: all.slice(0, 2), title: [...all.map((c) => c.title ?? c.text), ...more].join('\n') };
+}
+
+/** How a try went, with the station named: "DL1ZZB: answered someone else." */
+export const tryText = (t: { call: string; text: string }) => (t.text.toUpperCase().includes(t.call.toUpperCase()) ? t.text : `${t.call}: ${t.text}`);
+
+/** "for 2 min", "for over an hour": never a raw count of seconds. */
+export const forAbout = (s: number) => (s < 90 ? 'for a minute' : s < 3600 ? `for ${Math.round(s / 60)} min` : s < 7200 ? 'for over an hour' : 'for hours');

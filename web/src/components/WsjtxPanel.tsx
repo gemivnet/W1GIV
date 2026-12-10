@@ -5,7 +5,9 @@ import { useState } from 'react';
 import { MODE_INFO } from '../api/modeinfo';
 import { dial, SPECIAL_OP, SUBMODES, TOLERANCES, TR_PERIODS, wsjtxApi, type WInstance } from '../api/wsjtx';
 
-type Act = (p: Promise<void>, ok: string) => Promise<void>;
+type Act = (p: Promise<unknown>, ok: string | (() => string)) => Promise<void>;
+/** What really happens to a free text: WSJT-X sends it only while Enable Tx is on, which no message from here can change. */
+export const freeTextSaid = (text: string, txOn: boolean) => (txOn ? `"${text}" goes out from the next period.` : `"${text}" is set in WSJT-X, but Enable Tx is off there, so it will not go out until you turn that on.`);
 const row: React.CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' };
 const lbl: React.CSSProperties = { width: 78, flex: '0 0 auto' };
 
@@ -29,7 +31,7 @@ export function WsjtxStatus({ inst }: { inst: WInstance }) {
     ['Offsets', `RX ${st.rxDf} Hz · TX ${st.txDf} Hz`],
     ['DX', st.dxCall ? `${st.dxCall}${st.dxGrid ? ` ${st.dxGrid}` : ''}${st.report ? ` · sent ${st.report}` : ''}` : 'none'],
     ['TX', st.transmitting ? 'transmitting' : st.txEnabled ? 'enabled' : 'off'],
-    ['Next TX', st.txMessage || '–'],
+    [st.txEnabled || st.transmitting ? 'Next TX' : 'TX message', st.txMessage || '–'],
     ['Decoding', st.decoding ? 'yes, now' : 'between decodes'],
     ['Watchdog', st.txWatchdog ? 'stopped TX' : 'ok'],
     ['Special op', SPECIAL_OP[st.specialOp ?? 0] ?? String(st.specialOp)],
@@ -82,16 +84,16 @@ export function WsjtxSettings({ inst, act }: { inst: WInstance; act: Act }) {
         <button className="btn" type="submit" disabled={off || !rx}>Set</button>
         <span style={{ fontSize: 11, color: 'var(--muted)' }}>or click the passband</span>
       </form>
-      <form style={row} onSubmit={(e) => { e.preventDefault(); void conf({ dxCall: dx, dxGrid, generate: true }, `Messages set up for ${dx.toUpperCase()}. Click their decode or use Call CQ to start.`).then(() => { setDx(''); setDxGrid(''); }); }}>
+      <form style={row} onSubmit={(e) => { e.preventDefault(); void conf({ dxCall: dx, dxGrid, generate: true }, `WSJT-X has its messages ready for ${dx.toUpperCase()}. ${st.txEnabled ? 'Enable Tx is on, so it calls them in the next period.' : 'Nothing is sent until you turn Enable Tx on in WSJT-X, or click one of their rows here.'}`).then(() => { setDx(''); setDxGrid(''); }); }}>
         <span className="lbl" style={lbl}>WORK A CALL</span>
         <input className="inp m" aria-label="DX call" placeholder="K1ABC" value={dx} disabled={off} onChange={(e) => setDx(e.target.value.toUpperCase())} style={{ width: 96 }} />
         <input className="inp m" aria-label="DX grid" placeholder="FN42" value={dxGrid} disabled={off} onChange={(e) => setDxGrid(e.target.value)} style={{ width: 70 }} />
-        <button className="btn" type="submit" disabled={off || dx.length < 3} title="Puts the call and grid in WSJT-X and generates its standard messages">Set up</button>
+        <button className="btn" type="submit" disabled={off || dx.length < 3} title="Puts the call and grid in WSJT-X and makes its standard messages. To transmit, turn Enable Tx on in WSJT-X">Set up</button>
       </form>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <span className="lbl">STANDARD MESSAGES (SENT FROM THE NEXT PERIOD)</span>
+        <span className="lbl">STANDARD MESSAGES ({st.txEnabled ? 'SENT FROM THE NEXT PERIOD' : 'SET ONLY: ENABLE TX IS OFF'})</span>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {QUICK_TEXTS.map((t) => <button key={t} className="btn m" style={{ height: 28, fontSize: 12, padding: '0 8px' }} disabled={off} onClick={() => void act(wsjtxApi.freeText(id, t, true).then(() => {}), `"${t}" queued in WSJT-X.`)}>{t}</button>)}
+          {QUICK_TEXTS.map((t) => <button key={t} className="btn m" style={{ height: 28, fontSize: 12, padding: '0 8px' }} disabled={off} onClick={() => void act(wsjtxApi.freeText(id, t, true), () => freeTextSaid(t, st.txEnabled))}>{t}</button>)}
         </div>
       </div>
       <details>

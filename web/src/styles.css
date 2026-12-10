@@ -103,7 +103,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .28); }
 /* The callsign panel takes the menu's place at the left, so it covers nothing on the page (Halt TX above all) and the
    page hardly moves: on Digital a moved row is a wrong station called. On a phone it is a sheet from the bottom, the page still scrolls behind it.
    A page with a bar fixed to the bottom sets --bottom-bar to that bar's height and the sheet sits above it. */
-.callpanel { width: 320px; flex: 0 0 320px; position: sticky; top: 0; height: 100vh; overflow-y: auto; border-right: 1px solid var(--line); background: #fff; padding: 20px 18px; display: flex; flex-direction: column; gap: 14px; }
+.callpanel { width: 232px; flex: 0 0 232px; position: sticky; top: 0; height: 100vh; overflow-y: auto; border-right: 1px solid var(--line); background: #fff; padding: 14px 12px; display: flex; flex-direction: column; gap: 14px; }
 .cp-table th, .cp-table td { padding: 6px 5px; font-size: 12px; }
 .cp-table th:first-child, .cp-table td:first-child { padding-left: 0; }
 @media (min-width: 821px) { .app.with-call > .side { display: none; } }

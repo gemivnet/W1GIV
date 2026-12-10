@@ -3,11 +3,15 @@
 // antenna comparisons in perf.ts read them), and
 // serves them with distance and bearing from the live station's grid: a map, per-band reach and SNR, and an SNR trend
 // that shows whether a power or antenna change helped. W1GIV_PSK=off turns it off.
+// Beside the polling, PSK Reporter's live feed (MQTT, http://www.mqtt.pskreporter.info/) brings the same reports within
+// seconds. When it cannot connect nothing else changes. W1GIV_PSK_MQTT=off turns it off; host:port points it elsewhere.
 import type { Config } from '../config.js';
 import type { Log } from '../db.js';
 import { gridToLatLon, pathTo } from '../geo.js';
 import { bandEdges, bandFromFreq } from '../qso.js';
 import { liveStation } from '../stations.js';
+import { resolveCall } from './dxcc.js';
+import { subscribe, type SubState } from './digital/mqtt.js';
 import type { Feature } from './types.js';
 
 export const PSK_URL = process.env.W1GIV_PSK_URL || 'https://retrieve.pskreporter.info/query';
@@ -30,7 +34,7 @@ export function parsePskXml(xml: string): PskReport[] {
 }
 
 /** Poll status; exported so the screenshot script can mark a demo poll as done. */
-export const pskState = { okAt: null as string | null, error: null as string | null, nextAt: 0, call: '', neighbours: null as null | { at: string; kind: string; band: string; stored: number; error: string | null; via?: string } };
+export const pskState = { okAt: null as string | null, error: null as string | null, nextAt: 0, call: '', neighbours: null as null | { at: string; kind: string; band: string; stored: number; error: string | null; via?: string }, live: null as SubState | null };
 const state = pskState;
 export const pskHealth = () => ({ okAt: state.okAt, error: state.error });
 
@@ -171,12 +175,87 @@ export function pskView(cfg: Config, log: Log, o: { minutes?: number; band?: str
   }
   return {
     enabled: process.env.W1GIV_PSK !== 'off', call, from: st ? { grid: st.grid, lat: me?.lat ?? null, lon: me?.lon ?? null } : null,
-    minutes, okAt: state.okAt, error: state.error, neighbours: state.neighbours, nextAt: state.nextAt ? new Date(state.nextAt).toISOString() : null,
+    minutes, okAt: state.okAt, error: state.error, neighbours: state.neighbours, live: state.live, nextAt: state.nextAt ? new Date(state.nextAt).toISOString() : null,
     receivers, bands, trend: trend.slice(-72),
     summary: { receivers: receivers.length, reports: rows.length, median: median(rows.filter((r) => r.snr !== null).map((r) => r.snr!)),
       best: receivers.reduce((m, r) => (r.best !== null && (m === null || r.best > m) ? r.best : m), null as number | null),
       farthestKm: Math.max(0, ...receivers.map((r) => r.km ?? 0)) || null },
   };
+}
+
+// ── The live feed ────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * What to subscribe to: everyone hearing our call, and senders in our grid square on FT8 and FT4. Topic parts:
+ * band/mode/sender/receiver/sender grid/receiver grid/sender country/receiver country; "/" in a call is ".".
+ */
+export function liveTopics(call: string, grid: string): string[] {
+  const g = grid.slice(0, 4).toUpperCase(), out: string[] = [];
+  if (/^[A-Z0-9/]{3,15}$/i.test(call)) out.push(`pskr/filter/v2/+/+/${call.toUpperCase().replace(/\//g, '.')}/#`);
+  if (out.length && process.env.W1GIV_PSK_NEIGHBOURS !== 'off' && /^[A-R]{2}\d{2}$/.test(g)) for (const m of ['FT8', 'FT4']) out.push(`pskr/filter/v2/+/${m}/+/+/${g}/#`);
+  return out;
+}
+
+const onBand = new WeakMap<Log, Map<string, { at: number; yes: boolean }>>();
+/** Whether we heard or sent anything on a band in the last 25 minutes: neighbours elsewhere are never compared. */
+function activeOn(log: Log, band: string, now: number): boolean {
+  let m = onBand.get(log);
+  if (!m) onBand.set(log, (m = new Map()));
+  const c = m.get(band);
+  if (c && now - c.at < 30_000) return c.yes;
+  const from = now - 25 * 60_000;
+  const yes = !!log.db.prepare('SELECT 1 FROM perf_rx WHERE band = ? AND at >= ? LIMIT 1').get(band, from) || !!log.db.prepare('SELECT 1 FROM perf_tx WHERE band = ? AND start >= ? LIMIT 1').get(band, from);
+  m.set(band, { at: now, yes });
+  return yes;
+}
+
+/** Store one spot from the feed: a report of us, or of a sender in our grid square on a band we are on. */
+export function storeSpot(log: Log, me: string, grid: string, payload: string | Buffer, now = Date.now()): 'own' | 'neighbour' | null {
+  let s: Record<string, unknown>;
+  try { s = JSON.parse(payload.toString()) as Record<string, unknown>; } catch { return null; }
+  if (!s || typeof s !== 'object') return null;
+  const call = (x: unknown) => (typeof x === 'string' && /^[A-Z0-9/-]{3,20}$/i.test(x) ? x.toUpperCase() : '');
+  const loc = (x: unknown) => (typeof x === 'string' && /^[A-R]{2}\d{2}/i.test(x) ? x.slice(0, 10) : '');
+  const snd = call(s.sc), rx = call(s.rc), at = Number(s.t), freq = Math.round(Number(s.f));
+  const snr = typeof s.rp === 'number' && Number.isFinite(s.rp) ? Math.round(s.rp) : null;
+  if (!snd || !rx || !(freq > 0) || !(Math.abs(at - now / 1000) < 86400)) return null;
+  const band = bandFromFreq(String(freq / 1e6)) ?? '', mode = (typeof s.md === 'string' ? s.md : '').toUpperCase().slice(0, 12);
+  if (!band) return null;
+  if (snd === me.toUpperCase()) {
+    log.db.prepare('INSERT OR IGNORE INTO psk_reports (call, rx_call, rx_grid, freq, band, mode, snr, at, dxcc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(me, rx, loc(s.rl), freq, band, mode, snr, Math.floor(at), resolveCall(log, rx)?.entity ?? '');
+    return 'own';
+  }
+  if (snr === null || !loc(s.sl).toUpperCase().startsWith(grid.slice(0, 4).toUpperCase()) || !activeOn(log, band, now)) return null;
+  log.db.prepare('INSERT OR IGNORE INTO psk_ref_tx (at, band, rx_call, rx_grid, ref_call, ref_grid, snr, mode, freq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(Math.floor(at), band, rx, loc(s.rl), snd, loc(s.sl), snr, mode || null, freq);
+  return 'neighbour';
+}
+
+/** Follow the live feed for the live station until stopped. */
+function followLive(cfg: Config, log: Log): () => void {
+  const where = process.env.W1GIV_PSK_MQTT || 'mqtt.pskreporter.info:1883';
+  if (where === 'off' || process.env.W1GIV_PSK === 'off') return () => {};
+  const [host, port] = where.split(':');
+  const st = () => liveStation(cfg.stations);
+  const sub = subscribe({
+    host: host!, port: Number(port) || 1883, clientId: () => `w1giv-console-${Math.random().toString(16).slice(2, 10)}`,
+    topics: () => { const s = st(); return s ? liveTopics(s.callsign, s.grid) : []; },
+    onMessage: (_, payload) => { if (queue.length < 2000) queue.push(payload.toString()); },
+  });
+  // a few seconds' spots go in as one transaction
+  const queue: string[] = [];
+  const t = setInterval(() => {
+    const s = st(), batch = queue.splice(0);
+    if (!s || !batch.length) return;
+    try {
+      log.db.exec('BEGIN');
+      try { for (const b of batch) storeSpot(log, s.callsign, s.grid, b); log.db.exec('COMMIT'); } catch (e) { log.db.exec('ROLLBACK'); throw e; }
+    } catch (e) { console.error('psk live:', (e as Error).message); }
+  }, 2000);
+  t.unref();
+  state.live = sub.state;
+  return () => { sub.stop(); clearInterval(t); state.live = null; };
 }
 
 export const psk: Feature = {
@@ -204,6 +283,7 @@ export const psk: Feature = {
   start: (cfg, log) => {
     if (process.env.W1GIV_PSK === 'off') return;
     ensureRefColumns(log);
+    const stopLive = followLive(cfg, log);
     let lastOk: number | null = null, timer: NodeJS.Timeout | undefined, stopped = false, k = 0;
     const rr = { tx: 0, rx: 0 };
     const asked = new Map<string, number>(); // receivers asked for the senders they heard (band|call -> when)
@@ -251,6 +331,6 @@ export const psk: Feature = {
       if (!stopped) { state.nextAt = Date.now() + EVERY_MS; timer = setTimeout(() => void tick(), EVERY_MS); timer.unref(); }
     };
     timer = setTimeout(() => void tick(), 5_000); timer.unref();
-    return () => { stopped = true; clearTimeout(timer); };
+    return () => { stopped = true; clearTimeout(timer); stopLive(); };
   },
 };

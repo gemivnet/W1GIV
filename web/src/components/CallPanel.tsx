@@ -69,12 +69,12 @@ function Worked({ rows }: { rows: Qso[] }) {
       <div style={{ fontSize: 13 }}>Worked {good.length === 1 ? 'once' : `${good.length} times`}, last {date(good[0]!.time)}.{good.some((q) => q.lotw.confirmed) ? '' : ' Not confirmed on LoTW.'}</div>
       <div style={{ overflowX: 'auto' }}>
         <table className="cp-table">
-          <thead><tr><th>Band</th><th>Mode</th><th style={{ textAlign: 'right' }}>QSOs</th><th>Last</th><th>Confirmed</th></tr></thead>
+          <thead><tr><th>Band</th><th style={{ textAlign: "right" }}>QSOs</th><th>Last</th><th>QSL</th></tr></thead>
           <tbody>{lines.map((l) => {
             const q = l[0]!, lotw = l.some((x) => x.lotw.confirmed), qrz = l.some((x) => x.qrz?.status === 'confirmed');
             return (
               <tr key={`${q.band}${modeName(q)}`}>
-                <td>{bandName(q.band)}</td><td>{modeName(q)}</td><td className="m" style={{ textAlign: 'right' }}>{l.length}</td>
+                <td>{bandName(q.band)} {modeName(q)}</td><td className="m" style={{ textAlign: 'right' }}>{l.length}</td>
                 <td className="m"><Link to={`/qso/${q.id}`} title="Open this contact">{date(q.time)}</Link></td>
                 <td>{lotw ? <span className="chip ok">LoTW</span> : null} {qrz ? <span className="chip ok">QRZ</span> : null}{!lotw && !qrz ? <span className="dim">no</span> : null}</td>
               </tr>
@@ -145,7 +145,7 @@ function Panel({ info, path }: { info: CallInfo; path: string }) {
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <Link className="btn bp" to={workUrl(info)} style={{ justifyContent: 'center' }} title="Fills in the log form. It does not transmit.">Work this station{mhz ? ` on ${mhz.toFixed(3)} MHz` : ''}</Link>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <Link className="btn" to={logbookUrl(baseCall(info.call))} style={{ flex: 1, justifyContent: 'center' }}>See in logbook</Link>
           <a className="btn" href={qrzUrl(info.call)} target="_blank" rel="noreferrer" style={{ flex: 1, justifyContent: 'center' }}>Open on QRZ</a>
         </div>

@@ -1,12 +1,17 @@
-// When the active radio drops (rigctld up but no radio, or rigctld gone), the radio pages show a card that
-// says so, and the parts that need the radio (RadioPart) go grey and inert. Everything else keeps working: Halt TX
-// reaches WSJT-X without the radio link, and a half-typed contact must never be lost. The card offers "Restart radio": the PC helper restarts rigctld, tries a CAT power-on and restarts
+// When the active radio drops (rigctld up but no radio, or rigctld gone), the radio pages say so once, in
+// one calm line (he often just turned it off), and the parts that need the radio (RadioPart) go grey and inert. Everything else keeps working: Halt TX
+// reaches WSJT-X without the radio link, and a half-typed contact must never be lost. The line offers "Restart radio": the PC helper restarts rigctld, tries a CAT power-on and restarts
 // WSJT-X (POST /api/wsjtx/restart-rig). A blip shorter than 4 s does not trigger it; a manual rig never does.
 import { createContext, useContext, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
-import { useRigState } from '../api/rigs';
+import { useRigState, type RigState } from '../api/rigs';
 
 const DOWN_AFTER_MS = 4000;
 const Down = createContext(false);
+const Rig = createContext<RigState | undefined>(undefined);
+/** Is the active radio not answering (for 4 s or more)? */
+export const useRadioDown = () => useContext(Down);
+/** The active radio's live state, shared: one stream for the whole page, not one per panel. */
+export const useGateRig = () => useContext(Rig);
 
 /** The part of a page that is no use without the radio: grey and inert while it is down, otherwise as it was. */
 export function RadioPart({ children, style }: { children: ReactNode; style?: CSSProperties }) {
@@ -41,28 +46,22 @@ export function RadioGate({ children }: { children: ReactNode }) {
     } catch (e) { setErr((e as Error).message); }
   };
   const waited = asked ? Math.round((now - asked) / 1000) : 0;
-  const downFor = Math.round((now - since!) / 1000);
+  const mins = Math.round((now - since!) / 60_000);
+  const downFor = mins < 1 ? '' : mins < 90 ? ` for ${mins} min` : ` for ${Math.round(mins / 60)} h`;
 
   // the children keep the same place in the tree, down or not: a remount would clear what was being typed
   return (
     <>
       {down && (
-        <div className="card" role="alert" aria-labelledby="radio-down-title" style={{ padding: '14px 18px', borderColor: '#E8A0A8', display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div id="radio-down-title" style={{ fontSize: 17, fontWeight: 700 }}>The radio is not answering</div>
-          <div style={{ fontSize: 13, color: 'var(--muted)' }}>
-            Down for {downFor < 90 ? `${downFor} s` : `${Math.round(downFor / 60)} min`}. {s?.error ?? ''}
-          </div>
-          <div style={{ fontSize: 13 }}>
-            Restart radio restarts the radio link on the PC, tries to switch the radio on over its USB cable, and restarts WSJT-X.
-          </div>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-            <button className="btn bp" onClick={() => void restart()} disabled={!!asked && waited < 45}>{asked && waited < 45 ? 'Restarting…' : 'Restart radio'}</button>
-            {asked && <span style={{ fontSize: 12, color: 'var(--muted)' }}>{waited < 45 ? `${waited} s, usually about 30` : 'Still no answer: is the radio on and its USB cable in?'}</span>}
-          </div>
-          {err && <div style={{ fontSize: 12, color: '#B0001A' }}>{err}</div>}
+        <div className="card" role="status" aria-label="Radio" style={{ padding: '10px 14px', background: '#F7F7F9', display: 'flex', gap: '6px 12px', alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
+          <span title={s?.error}><b>The radio is off or not answering</b>{downFor}.</span>
+          <span style={{ color: err ? '#B0001A' : 'var(--muted)', fontSize: 12, flex: '1 1 260px' }}>
+            {err || (asked ? (waited < 45 ? `Restarting the radio link on the PC, the radio and WSJT-X: ${waited} s, usually about 30.` : 'Still no answer: is the radio on and its USB cable in?') : 'Turn it on and this page picks it up. Restart radio restarts its link, tries to switch it on over USB, and restarts WSJT-X.')}
+          </span>
+          <button className="btn" onClick={() => void restart()} disabled={!!asked && waited < 45}>{asked && waited < 45 ? 'Restarting…' : 'Restart radio'}</button>
         </div>
       )}
-      <Down.Provider value={down}>{children}</Down.Provider>
+      <Rig.Provider value={s}><Down.Provider value={down}>{children}</Down.Provider></Rig.Provider>
     </>
   );
 }

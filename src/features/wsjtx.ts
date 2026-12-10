@@ -17,6 +17,7 @@ import { activeRigId, getRig, setRig, watcher } from './rigs/index.js';
 import { check60, is60m, where60 } from '../rules60.js';
 import { recordRx, recordTx } from './perf.js';
 import { reportDecode, setReceiverSource } from './pskupload.js';
+import { recordMessage } from './digital/messages.js';
 import { audioStep, type AudioState } from './txaudio.js';
 import { median, wattsText } from './rigs/power.js';
 import { entityOf, neededFor } from './spots.js';
@@ -692,11 +693,12 @@ export class Hub {
     const fresh = d.isNew && !d.offAir;
     const nowMs = Date.parse(now);
     if (fresh && !d.lowConfidence) inst.watchSince ??= nowMs;
+    // the period start: today's date with WSJT-X's time of day (yesterday's when that is ahead of the clock)
+    const day = Math.floor(Date.now() / 86400_000) * 86400_000;
+    const at = day + d.timeMs > Date.now() + 60_000 ? day - 86400_000 + d.timeMs : day + d.timeMs;
+    const md = d.mode === '~' ? 'FT8' : d.mode === '+' ? 'FT4' : d.mode === '`' ? 'FST4' : inst.status?.mode ?? d.mode;
+    if (fresh && !d.lowConfidence && band) try { recordMessage(this.log, { at, band, dial: inst.status!.dialHz, df: d.df, mode: md, snr: d.snr, message: d.message, call: p.call }); } catch { /* keeping it never breaks decoding */ }
     if (fresh && !d.lowConfidence && p.call && band) {
-      // the period start: today's date with WSJT-X's time of day (yesterday's when that is ahead of the clock)
-      const day = Math.floor(Date.now() / 86400_000) * 86400_000;
-      const at = day + d.timeMs > Date.now() + 60_000 ? day - 86400_000 + d.timeMs : day + d.timeMs;
-      const md = d.mode === '~' ? 'FT8' : d.mode === '+' ? 'FT4' : d.mode === '`' ? 'FST4' : inst.status?.mode ?? d.mode;
       try { recordRx(this.log, { at, band, freq: (inst.status?.dialHz ?? 0) + d.df, mode: md, call: p.call, grid: p.grid ?? null, snr: d.snr, dt: d.dt }); } catch { /* collecting never breaks decoding */ }
       if (inst.status?.dialHz) try { reportDecode(this.log, { call: p.call, grid: p.grid ?? null, hz: inst.status.dialHz + d.df, snr: d.snr, mode: md, at, band }); } catch { /* nor does reporting */ }
       inst.seen.set(`${p.call}|${band}`, nowMs);
@@ -1005,9 +1007,13 @@ export class Hub {
     for (const [id, i] of this.instances) if (now - Date.parse(i.lastSeen) > 600_000) this.instances.delete(id);
   }
 
-  /** Put a QSO WSJT-X logged into the main log, with the active rig when WSJT-X did not say. */
-  logAdif(inst: Instance, adif: string): void {
+  /**
+   * Put a QSO WSJT-X logged into the main log, with the active rig when WSJT-X did not say. `byHand`: the operator
+   * logs it from the messages the server saved, so it is not held for a station the server never heard.
+   */
+  logAdif(inst: Instance, adif: string, byHand = false): { id: number | null; error?: string }[] {
     const at = clock().toISOString();
+    const out: { id: number | null; error?: string }[] = [];
     for (const rec of parseAdif(adif).records) {
       const call = rec.CALL ?? '?';
       const rid = activeRigId(this.log);
@@ -1026,11 +1032,13 @@ export class Hub {
         if (st.status === 'online' && st.power !== undefined && Date.now() - Date.parse(st.at) < 120_000) rec.TX_PWR = wattsText(st.power);
       }
       stampMobile(this.cfg, this.log, rec);
-      const r = logOrHold(this.cfg, this.log, rec, inst.id, unheard(inst, rec));
+      const r = logOrHold(this.cfg, this.log, rec, inst.id, byHand ? null : unheard(inst, rec));
+      out.push(r);
       inst.logged.unshift({ at, call, band: rec.BAND ?? '', mode: rec.MODE ?? '', id: r.id, ...(r.error ? { error: r.error, pending: r.pending } : {}) });
       if (r.id) this.logChanged = true;
     }
     inst.logged.splice(20);
+    return out;
   }
 
   /** The instance to talk to: the one asked for, else the one heard from most recently. */
@@ -1382,7 +1390,9 @@ export const wsjtx: Feature = {
       method: 'POST', path: '/api/wsjtx/freetext', handle: wrap(async (c) => {
         const b = await obj(c);
         const inst = target(c, b);
-        const text = String(b.text ?? '').toUpperCase().slice(0, 13);
+        const text = String(b.text ?? '').toUpperCase().trim();
+        // cut short, "CQ N0CALL EN52" goes out with a wrong grid
+        if (text.length > 13) throw new Bad(`Free text is 13 characters at most, and that is ${text.length}.`);
         if (!text.trim()) throw new Bad('free text is empty');
         const hub = hubFor(c.log, c.cfg);
         const held = hub.heldReason();

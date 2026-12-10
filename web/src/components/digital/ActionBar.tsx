@@ -1,0 +1,109 @@
+// The things he reaches for all the time, always on screen: mode, band, period clock, power, Call CQ and Halt TX. At
+// the top on a computer, at the bottom on a phone. Halt TX is never disabled: it goes to WSJT-X, not the radio.
+import { useEffect, useRef, useState } from 'react';
+import { rigsApi, type RigState } from '../../api/rigs';
+import type { DigitalAdvice } from '../../api/digital';
+import { cqText } from './logic';
+import { bandOf, dial, DIAL, WSJTX_MODES, wsjtxApi, type WInstance } from '../../api/wsjtx';
+
+export type Act = (p: Promise<unknown>, ok: string | (() => string)) => Promise<void>;
+/** Seconds per T/R period: WSJT-X's own figure when it sends one, else the mode's. */
+const PERIOD_S: Record<string, number> = { FT8: 15, FT4: 7.5, JT65: 60, JT9: 60, Q65: 60, FST4: 60, WSPR: 120, MSK144: 15 };
+
+/** Where we are in the current T/R period. Periods start on the UTC minute, so it is the computer's clock modulo the period. */
+export function PeriodClock({ mode, periodS, transmitting }: { mode: string; periodS: number | null | undefined; transmitting: boolean }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 100); return () => clearInterval(t); }, []);
+  const len = (periodS && periodS > 0 ? periodS : PERIOD_S[mode] ?? 15) * 1000;
+  const into = now % len, left = Math.ceil((len - into) / 1000), even = Math.floor(now / len) % 2 === 0;
+  const color = transmitting ? '#D6001C' : '#0070E0';
+  return (
+    <div title={`${mode} period: ${len / 1000} s. This one is ${even ? 'even (1st)' : 'odd (2nd)'}.`} style={{ display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 130px', minWidth: 120, maxWidth: 260 }}>
+      <span className="m" style={{ fontSize: 13, fontWeight: 600, color, width: 30, textAlign: 'right' }}>{left}s</span>
+      <div style={{ flex: 1, height: 8, background: 'var(--soft)', borderRadius: 4, overflow: 'hidden', minWidth: 30 }}>
+        <div style={{ width: `${(into / len) * 100}%`, height: '100%', background: color, transition: 'width 100ms linear' }} />
+      </div>
+      <span className="m" style={{ fontSize: 11, color: 'var(--muted)', width: 24 }}>{transmitting ? 'TX' : even ? '1st' : '2nd'}</span>
+    </div>
+  );
+}
+
+function ModeBand({ inst, rigOk, act, bands }: { inst: WInstance; rigOk: boolean; act: Act; bands: DigitalAdvice['bands'] }) {
+  const st = inst.status;
+  const mode = st?.mode || 'FT8';
+  // Hold the picked band until WSJT-X reports the new dial (it polls the rig about once a second)
+  const [want, setWant] = useState<{ band: string; at: number } | null>(null);
+  const reported = st ? bandOf(st.dialHz) : null;
+  const band = want && want.band !== reported && Date.now() - want.at < 8000 ? want.band : reported;
+  const dials = DIAL[mode] ?? DIAL.FT8!;
+  const tune = (b: string) => {
+    const hz = dials[b];
+    if (!hz) return;
+    setWant({ band: b, at: Date.now() });
+    let extra = '';
+    void act(rigsApi.set('active', { freq: hz, mode: 'PKTUSB' }).then((s) => { extra = s.notice ? ` ${s.notice}` : ''; }, (e: Error) => { setWant(null); throw e; }), () => `Radio tuned to ${dial(hz)} (${b} ${mode}).${extra}`);
+  };
+  // "Which band now": what the last hour says about each band, beside its name
+  const hint = (b: string) => { const x = bands.find((y) => y.band.toLowerCase() === b.toLowerCase()); return x ? ` · ${x.text || `${x.hearYou} hear you, ${x.youHear} heard`}` : ''; };
+  return (
+    <>
+      <select className="inp" aria-label="WSJT-X mode" value={mode} disabled={!inst.online} style={{ fontWeight: 600, width: 86, padding: '0 6px' }}
+        onChange={(e) => void act(wsjtxApi.configure(inst.id, e.target.value), `WSJT-X switched to ${e.target.value}.`)}>
+        {[...new Set([mode, ...WSJTX_MODES])].map((m) => <option key={m}>{m}</option>)}
+      </select>
+      <select className="inp" aria-label="Band" value={band ?? ''} disabled={!rigOk} title={rigOk ? (bands.length ? `The last hour: ${bands.map((b) => `${b.band.toLowerCase()} ${b.text || `${b.hearYou} hear you, ${b.youHear} heard`}`).join('; ')}` : 'Band') : 'The radio is not connected, so the band cannot be changed from here'} style={{ fontWeight: 600, width: 86, padding: '0 6px' }} onChange={(e) => tune(e.target.value)}>
+        {!band && <option value="">{st?.dialHz ? dial(st.dialHz) : 'Band?'}</option>}
+        {Object.keys(dials).map((b) => <option key={b} value={b}>{b}{b === band ? '' : hint(b)}</option>)}
+      </select>
+    </>
+  );
+}
+
+export function ActionBar({ inst, rig, bands, act, narrow, onHalt, onCq, cqArmed }: {
+  inst: WInstance | undefined; rig: RigState | undefined; bands: DigitalAdvice['bands']; act: Act; narrow: boolean;
+  onHalt: () => void; onCq: () => void; /** The station Call CQ would drop: one more click does it. */ cqArmed: string | null;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const root = document.documentElement.style, name = narrow ? '--bottom-bar' : '--dg-bar';
+    const o = new ResizeObserver(() => root.setProperty(name, `${el.offsetHeight}px`));
+    o.observe(el);
+    return () => { o.disconnect(); root.removeProperty(name); };
+  }, [narrow]);
+  const [watts, setWatts] = useState('');
+  const st = inst?.status;
+  const rigOk = rig?.status === 'online' && !rig.unreachable;
+  const cq = cqText(st?.deCall, st?.deGrid);
+  const clock = st ? <PeriodClock mode={st.mode} periodS={inst!.periodS ?? (st.mode === 'FT4' ? 7.5 : st.trPeriod)} transmitting={st.transmitting} /> : <div style={{ flex: 1 }} />;
+  const power = inst && (
+    <form className="dg-row" style={{ gap: 6 }} onSubmit={(e) => { e.preventDefault(); const w = Number(watts); if (!w) return; let extra = ''; void act(rigsApi.set('active', { power: w }).then((s) => { setWatts(''); extra = s.notice ? ` ${s.notice}` : ''; }), () => `Power set to ${w} W.${extra}`); }}>
+      <input className="inp m" aria-label="Power in watts" inputMode="numeric" placeholder={rigOk && rig?.power !== undefined ? `${rig.power} W` : 'W'} title="Power in watts: type a number and press Enter" value={watts} disabled={!rigOk}
+        onChange={(e) => setWatts(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))} style={{ width: 66, padding: '0 8px' }} />
+      <button className="btn" type="submit" disabled={!rigOk || !watts} style={{ padding: '0 9px' }}>Set</button>
+    </form>
+  );
+  const cqBtn = (
+    <button className="btn bp" disabled={!inst?.online || !cq} onClick={onCq} style={cqArmed ? { background: '#9A3D00', borderColor: '#9A3D00' } : undefined}
+      title={cqArmed ? `Click again to drop ${cqArmed} and call CQ` : cq ? `Sends "${cq}" from the next period, until a station answers or you halt` : 'WSJT-X has not said its callsign yet'}>{cqArmed ? `Drop ${cqArmed}?` : 'Call CQ'}</button>
+  );
+  const halt = <button className="btn dg-halt" onClick={onHalt} title="Stop transmitting now (Esc)" style={{ padding: '0 16px' }}>Halt TX</button>;
+  return (
+    <div ref={ref} className="dg-bar" role="toolbar" aria-label="Operating controls">
+      {narrow ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div className="dg-row">{clock}{power}</div>
+          <div className="dg-row">{inst && <ModeBand inst={inst} rigOk={rigOk} act={act} bands={bands} />}<div style={{ flex: 1 }} />{cqBtn}{halt}</div>
+        </div>
+      ) : (
+        <div className="dg-row">
+          {inst && <ModeBand inst={inst} rigOk={rigOk} act={act} bands={bands} />}
+          {st && st.dialHz > 0 && <span className="chip m" title="Dial frequency">{dial(st.dialHz)}</span>}
+          {clock}{power}<div style={{ flex: 1 }} />
+          {cqBtn}{halt}
+        </div>
+      )}
+    </div>
+  );
+}

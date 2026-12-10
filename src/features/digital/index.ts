@@ -1,0 +1,160 @@
+// Advice for the Digital page: who can hear us, who to call, how the last try went, the contact under way, which
+// band. Read-only, but for logging a contact by hand: nothing here transmits. The page polls /api/digital/advice
+// every 2 s, so what is slow is kept for a few seconds. The types match web/src/api/digital.ts.
+import type { Config } from '../../config.js';
+import type { Log } from '../../db.js';
+import { liveStation } from '../../stations.js';
+import { Reply, type Feature } from '../types.js';
+import { bandOf, bare, hubFor, periodS, swrLimits, triesLimit, type DecodeOut, type Instance } from '../wsjtx.js';
+import { lookedUp, whyFor, workedOf, workedOnBand, type Why, type Worked } from './awards.js';
+import { bandsNow, quietSpots, review, sessionNow } from './bands.js';
+import { evidence, hearsFor, type Hears } from './hears.js';
+import { lotwOf, refreshUsers, SCHEMA as LOTW_SCHEMA } from './lotw.js';
+import { flush, prune, read, SCHEMA as MESSAGES_SCHEMA, search } from './messages.js';
+import { pickBest, score, type Candidate } from './rank.js';
+import { decodeAt, logByHand, qsoStrip, Refused } from './strip.js';
+import { latest, missedOn, odds, SCHEMA as TRIES_SCHEMA, settle } from './tries.js';
+
+interface CallAdvice { hears: Hears | null; why: Why[]; lotw?: { last: string } | null; worked: Worked | null; missed: number; score: number }
+
+/** Keep a slow answer for a while. */
+const kept = new WeakMap<Log, Map<string, { at: number; v: unknown }>>();
+function keep<T>(log: Log, key: string, ms: number, make: () => T): T {
+  let m = kept.get(log);
+  if (!m) kept.set(log, (m = new Map()));
+  const c = m.get(key);
+  if (c && Date.now() - c.at < ms && Date.now() >= c.at) return c.v as T;
+  const v = make();
+  if (m.size > 50) m.clear();
+  m.set(key, { at: Date.now(), v });
+  return v;
+}
+/** Forget what was kept (tests, and after a contact is logged). */
+export const forget = (log: Log) => kept.delete(log);
+
+const GAVE_UP_MS = 20 * 60_000;
+const callOf = (cfg: Config, inst?: Instance) => (inst?.status?.deCall || liveStation(cfg.stations)?.callsign || '').toUpperCase();
+
+/** Judge the tries that have ended. */
+function settleNow(cfg: Config, log: Log): void {
+  const inst = hubFor(log, cfg).pick();
+  const st = inst?.status;
+  const cur = st && (st.txEnabled || st.transmitting) ? read(st.txMessage).to : null;
+  const active = cur ?? (inst?.wait && !inst.wait.replied && Date.now() <= inst.wait.until ? inst.wait.dx : null);
+  settle(log, { me: callOf(cfg, inst), swrStop: swrLimits(log).stop, notices: inst?.notices ?? [], active });
+}
+
+/** A decode that can still be answered: from the last cycle and a bit (a click later than that waits a slot). */
+const answerable = (d: DecodeOut, inst: Instance, now: number) => now - decodeAt(d.utc, now) < 3.2 * periodS(inst.status!) * 1000;
+
+export function advice(cfg: Config, log: Log, id?: string) {
+  const now = Date.now();
+  const hub = hubFor(log, cfg);
+  const inst = hub.pick(id);
+  const me = callOf(cfg, inst);
+  const st = inst?.status ?? null;
+  const band = st ? bandOf(st.dialHz) : '';
+  keep(log, 'settle', 5000, () => settleNow(cfg, log));
+
+  const ev = me && band ? evidence(log, me, band, now) : null;
+  const here = inst && band ? inst.decodes.filter((d) => d.band === band && (!inst.bandSince || d.at >= inst.bandSince)) : [];
+  // the newest decode of each call, and the grid it last gave
+  const newest = new Map<string, DecodeOut>(), grids = new Map<string, string>(), copied = new Map<string, number>();
+  for (const d of here) {
+    if (!d.call) continue;
+    const c = d.call.toUpperCase();
+    if (d.grid) grids.set(c, d.grid);
+    if (!d.lowConfidence) newest.set(c, d);
+    copied.set(c, d.snr);
+  }
+  const gridOf = (c: string) => grids.get(c) ?? lookedUp(log, c).grid;
+  const hears = (c: string) => (ev ? hearsFor(ev, c, gridOf(c), copied.get(c) ?? null, now) : null);
+  const missed = band ? keep(log, `missed|${band}`, 5000, () => missedOn(log, band, now)) : new Map<string, { n: number; until: number }>();
+
+  const qso = inst ? qsoStrip({ log, inst, me, limit: triesLimit(log), now, hears }) : null;
+
+  const calls: Record<string, CallAdvice> = {};
+  const list = new Set(here.flatMap((d) => (d.call ? [d.call.toUpperCase()] : [])));
+  if (qso?.call) list.add(qso.call);
+  list.delete(me);
+  const callsUs = (c: string) => { const d = newest.get(c); return !!d && d.toMe && ['call', 'grid', 'report'].includes(read(d.message).what); };
+  for (const c of list) {
+    const h = hears(c), why = whyFor(log, c, band, gridOf(c)), lotw = lotwOf(log, c), n = missed.get(c)?.n ?? 0;
+    const us = !!inst && callsUs(c) && answerable(newest.get(c)!, inst, now);
+    // a station already worked on this band is only worth a call when it calls us
+    const pts = !us && workedOnBand(log, c, band) ? 0 : score({ hears: h, why, missed: n, callsUs: us });
+    calls[c] = { hears: h, why, ...(lotw !== undefined ? { lotw } : {}), worked: workedOf(log, c), missed: n, score: pts };
+  }
+
+  return {
+    at: new Date(now).toISOString(), instance: inst?.id ?? null, band, calls,
+    best: inst && st && band ? bestNow() : null,
+    qso,
+    tries: latest(log),
+    bands: keep(log, `bands|${me}`, 20_000, () => bandsNow(cfg, log, me)),
+    quiet: inst && band ? quietSpots(inst, now) : [],
+    session: keep(log, 'session', 45_000, () => sessionNow(log)),
+    odds: keep(log, 'odds', 30_000, () => odds(log)),
+  };
+
+  function bestNow() {
+    // never while a contact is on: only a running CQ, or nothing, may be interrupted
+    const cq = read(st!.txMessage).what === 'cq';
+    if (((st!.txEnabled || st!.transmitting) && !cq) || hub.heldReason()) return null;
+    if (qso && ['calling', 'answered', 'reports', 'rogers'].includes(qso.stage)) return null;
+    if (Date.now() - Date.parse(inst!.lastSeen) > 60_000) return null;
+    const cs: Candidate[] = [];
+    for (const [c, d] of newest) {
+      if (!calls[c] || !d.isNew || d.offAir || !answerable(d, inst!, now)) continue;
+      const us = callsUs(c);
+      if (!us && (!d.cq || (d as DecodeOut & { notForMe?: string }).notForMe)) continue; // working someone, or a CQ for others
+      if (inst!.logged.some((l) => bare(l.call) === c && l.band.toUpperCase() === band)) continue;
+      if (!us && workedOnBand(log, c, band)) continue;
+      const gone = missed.get(c);
+      if (gone && now - gone.until < GAVE_UP_MS && !(us && decodeAt(d.utc, now) > gone.until)) continue;
+      const a = calls[c];
+      cs.push({ call: c, seq: d.seq, hears: a.hears, why: a.why, missed: a.missed, callsUs: us });
+    }
+    return pickBest(cs);
+  }
+}
+
+export const digital: Feature = {
+  name: 'digital',
+  schema: MESSAGES_SCHEMA + TRIES_SCHEMA + LOTW_SCHEMA,
+  routes: [
+    { method: 'GET', path: '/api/digital/advice', handle: ({ cfg, log, url }) => advice(cfg, log, url.searchParams.get('id') || undefined) },
+    {
+      method: 'GET', path: '/api/digital/review', handle: ({ cfg, log, url }) => {
+        const days = Math.min(30, Math.max(1, Number(url.searchParams.get('days')) || 1));
+        return keep(log, `review|${days}`, 60_000, () => review(log, callOf(cfg, hubFor(log, cfg).pick()), days));
+      },
+    },
+    {
+      method: 'GET', path: '/api/digital/messages', handle: ({ log, url }) => {
+        const limit = Math.min(1000, Math.max(1, Math.floor(Number(url.searchParams.get('limit')) || 100)));
+        return { rows: search(log, url.searchParams.get('q') ?? '', limit).map((r) => ({ ...r, at: new Date(r.at).toISOString() })) };
+      },
+    },
+    {
+      method: 'POST', path: '/api/digital/log', handle: async ({ cfg, log, body }) => {
+        const b = await body().catch(() => null) as { call?: unknown } | null;
+        try {
+          const r = logByHand(cfg, log, hubFor(log, cfg), String(b?.call ?? ''));
+          forget(log);
+          return r;
+        } catch (e) { if (e instanceof Refused) return new Reply(e.status, { error: e.message }); throw e; }
+      },
+    },
+  ],
+  start: (cfg, log) => {
+    const quietly = (f: () => unknown) => { try { f(); } catch (e) { console.error('digital:', (e as Error).message); } };
+    // tries are judged without a page open too, and messages older than 90 days go
+    const t = setInterval(() => quietly(() => settleNow(cfg, log)), 60_000); t.unref();
+    const p = setInterval(() => quietly(() => prune(log)), 6 * 3600_000); p.unref();
+    const users = () => { refreshUsers(log).catch(() => {}); };
+    const u0 = setTimeout(() => { quietly(() => prune(log)); users(); }, 90_000); u0.unref();
+    const u = setInterval(users, 24 * 3600_000); u.unref();
+    return () => { for (const x of [t, p, u, u0]) clearInterval(x); flush(log); };
+  },
+};

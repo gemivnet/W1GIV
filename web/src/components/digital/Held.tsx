@@ -1,0 +1,82 @@
+// QSOs WSJT-X logged that the server kept back, and what to show before WSJT-X is linked.
+import { CallLink } from '../CallLink';
+import { wsjtxApi, type WPending } from '../../api/wsjtx';
+
+/**
+ * Ones no live station profile took (retried after a profile is fixed), and ones the server never heard the station
+ * call for (Log anyway or Discard, one at a time).
+ */
+export function Held({ list, reload, setNote }: { list: WPending[]; reload: () => void; setNote: (s: string) => void }) {
+  const profile = list.filter((p) => p.kind !== 'unheard'), unheard = list.filter((p) => p.kind === 'unheard');
+  const retry = (id?: number) => wsjtxApi.retry(id).then((r) => { setNote(r.logged ? `${r.logged} held QSO${r.logged === 1 ? '' : 's'} logged.` : 'Still no station profile takes them.'); reload(); }, (e: Error) => setNote(e.message));
+  const logAnyway = (p: WPending) => wsjtxApi.logAnyway(p.id).then(() => { setNote(`${p.call} logged.`); reload(); }, (e: Error) => setNote(e.message));
+  const discard = (p: WPending) => { if (confirm(`Discard the QSO with ${p.call}? It will not be logged.`)) void wsjtxApi.dropPending(p.id).then(() => { setNote(`${p.call} discarded.`); reload(); }, (e: Error) => setNote(e.message)); };
+  const when = (p: WPending) => `${p.date.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3')} ${p.time.replace(/^(\d{2})(\d{2}).*/, '$1:$2')} UTC · ${p.band.toLowerCase()} ${p.mode}${p.myGrid ? ` · from ${p.myGrid}` : ''}${p.stationCall ? ` as ${p.stationCall}` : ''}`;
+  const small: React.CSSProperties = { height: 24, fontSize: 12, padding: '0 8px' };
+  return (
+    <section className="card" role="alert" aria-label="Held QSOs" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10, borderColor: '#F3C98B' }}>
+      <h2>{list.length} QSO{list.length === 1 ? '' : 's'} from WSJT-X held</h2>
+      {unheard.length > 0 && <>
+        <div style={{ fontSize: 12, color: 'var(--ink2)' }}>The server never decoded these stations calling you, or was not receiving WSJT-X at the time. WSJT-X may have logged a leftover DX call. Log the real ones and discard the rest.</div>
+        {unheard.slice(0, 10).map((p) => (
+          <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12, flexWrap: 'wrap' }}>
+            <CallLink call={p.call} />
+            <span className="m" style={{ color: 'var(--muted)' }}>{when(p)}</span>
+            <span style={{ color: '#9A3D00', flex: 1, minWidth: 200 }}>{p.reason}</span>
+            <button className="btn" style={small} onClick={() => void logAnyway(p)}>Log anyway</button>
+            <button className="btn" style={small} onClick={() => discard(p)}>Discard</button>
+          </div>
+        ))}
+        {unheard.length > 10 && <div style={{ fontSize: 12, color: 'var(--muted)' }}>and {unheard.length - 10} more</div>}
+      </>}
+      {profile.length > 0 && <>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ fontSize: 12, color: 'var(--ink2)', flex: 1 }}>No live station profile matched these, so they are not in the log yet. Fix the profile (or the grid and call in WSJT-X), then try again.</div>
+          <button className="btn" onClick={() => void retry()}>Try again</button>
+        </div>
+        {profile.slice(0, 10).map((p) => (
+          <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12, flexWrap: 'wrap' }}>
+            <CallLink call={p.call} />
+            <span className="m" style={{ color: 'var(--muted)' }}>{when(p)}</span>
+            <span style={{ color: '#9A3D00', flex: 1, minWidth: 200 }}>{p.reason}</span>
+            <button className="btn" style={small} onClick={() => void retry(p.id)}>Retry</button>
+            <button className="btn" style={small} onClick={() => discard(p)}>Remove</button>
+          </div>
+        ))}
+        {profile.length > 10 && <div style={{ fontSize: 12, color: 'var(--muted)' }}>and {profile.length - 10} more</div>}
+      </>}
+    </section>
+  );
+}
+
+export function Setup({ port, error, host, lastHeard }: { port: number; error: string | null; host: string | null; lastHeard: string | null }) {
+  if (!error && lastHeard) {
+    const today = lastHeard.slice(0, 10) === new Date().toISOString().slice(0, 10);
+    return (
+      <section className="card" aria-label="WSJT-X not sending" style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 720 }}>
+        <h2>WSJT-X is not sending right now</h2>
+        <div style={{ fontSize: 13, color: 'var(--ink2)', lineHeight: 1.6 }}>
+          Last heard {today ? '' : `${lastHeard.slice(0, 10)} `}{lastHeard.slice(11, 16)} UTC. Start WSJT-X on the computer next to the radio; it links again by itself (UDP Server {host ?? "this server's address"}, port {port}).
+        </div>
+      </section>
+    );
+  }
+  return (
+    <section className="card" aria-label="Link WSJT-X" style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 720 }}>
+      <h2>Link WSJT-X</h2>
+      {error ? <div style={{ fontSize: 13, color: '#9A3D00' }}>The server could not listen for WSJT-X on UDP port {port}: {error}</div> : (
+        <>
+          <div style={{ fontSize: 13, color: 'var(--ink2)', lineHeight: 1.6 }}>
+            Nothing has been heard from WSJT-X yet. In WSJT-X (or JTDX) on the computer next to the radio, open File, Settings, Reporting, and set:
+          </div>
+          <div className="m" style={{ background: 'var(--soft)', borderRadius: 10, padding: '10px 12px', fontSize: 13, lineHeight: 1.8 }}>
+            <div>UDP Server: {host ?? "this server's address on the home network"}</div>
+            <div>UDP Server port number: {port}</div>
+            <div>Accept UDP requests: on</div>
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--muted)' }}>Decodes show here within one period. Logging a QSO in WSJT-X puts it in the logbook, and clicking a CQ here answers it.</div>
+        </>
+      )}
+    </section>
+  );
+}
