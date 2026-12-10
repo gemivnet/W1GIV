@@ -136,12 +136,21 @@ function needs(d: WDecode, o: { inst: WInstance; awards: WsjtxReply['awards']; a
   if (a) return a.why.some((w) => w.kind !== 'call' && w.kind !== 'entity-band' && !w.weak);
   return d.needed === 'entity' || awardChips(d, o.inst.who?.[d.call ?? '']?.state, o.awards).length > 0;
 }
-export interface Filters { highlight: boolean; cqOnly: boolean; needOnly: boolean; hearMe: boolean }
+export interface Filters { highlight: boolean; cqOnly: boolean; needOnly: boolean; hearMe: boolean; gridOnly: boolean; gridBand: boolean }
+/** Any of the filters that pick out something new. */
+export const seeking = (f: Filters) => f.needOnly || f.gridOnly || f.gridBand;
+/** The same, as the server's advice takes it. */
+export const suggestOnly = (f: Filters) => [f.needOnly && 'award', f.gridOnly && 'grid', f.gridBand && 'gridband'].filter(Boolean).join();
+/** The grid a station would add, by the grid filter that is on. */
+export function newGrid(a: CallAdvice | undefined, f: Pick<Filters, 'gridOnly' | 'gridBand'>): string | null {
+  const g = a?.grid;
+  return g && ((f.gridOnly || f.gridBand) && g.have === 'no' || f.gridBand && g.have === 'other-band') ? g.g : null;
+}
 /** Whether the band activity filters let a row through. */
 export function passes(d: WDecode, f: Filters, o: { inst: WInstance; awards: WsjtxReply['awards']; advice: { calls: Record<string, CallAdvice> } | null }): boolean {
   return !!d.toMe || (
     (!f.cqOnly || (d.cq && !workedHere(d) && !d.notForMe))
-    && (!f.needOnly || needs(d, o))
+    && (!seeking(f) || (f.needOnly && needs(d, o)) || !!newGrid(o.advice?.calls[d.call ?? ''], f))
     && (!f.hearMe || !o.advice || canHear(d.call ? o.advice.calls[d.call]?.hears : null)));
 }
 
@@ -252,7 +261,7 @@ export function awardChips(d: WDecode, state: string | undefined, a: WsjtxReply[
  * The chips of a row: the chance of an answer, then at most two, the most useful first, and everything there is to say as a tooltip. Rows nobody can
  * answer stay quiet: only an award or who they are working.
  */
-export function rowChips(d: WDecode, o: { action: RowAction | null; working: string | null; state?: string; awards: WsjtxReply['awards']; advice?: CallAdvice }): { chips: RowChip[]; title: string } {
+export function rowChips(d: WDecode, o: { action: RowAction | null; working: string | null; state?: string; awards: WsjtxReply['awards']; advice?: CallAdvice; /** A grid being looked for. */ grid?: string | null }): { chips: RowChip[]; title: string } {
   const all: RowChip[] = [], later: RowChip[] = [], more: string[] = [];
   const a = o.advice, live = !!o.action || d.toMe, worked = workedHere(d) && !d.toMe;
   const ch = a?.chance && !d.toMe && o.action ? a.chance : null;
@@ -264,6 +273,10 @@ export function rowChips(d: WDecode, o: { action: RowAction | null; working: str
   const tagged = a
     ? a.why.filter((w) => w.kind !== 'call').map((w): RowChip => ({ text: w.short ?? WHY_SHORT[w.kind], cls: w.big ? 'chip info' : w.weak ? 'chip' : w.kind === 'call' || w.kind === 'entity-band' ? 'chip' : 'chip warn', title: w.text, ...(w.weak ? { color: '#6B7280' } : {}) }))
     : [...(d.needed && !d.toMe && (big(d) || d.cq) && !worked && !(d.needed === 'entity' && awards.some((x) => x.text === 'New DXCC')) ? [{ text: NEEDED_LABEL[d.needed], cls: big(d) ? 'chip info' : 'chip' }] : []), ...awards];
+  if (o.grid && !worked) {
+    for (let i = tagged.length; i--;) if (tagged[i]!.text.startsWith('New grid')) tagged.splice(i, 1);
+    tagged.unshift({ text: `New grid: ${o.grid}`, cls: 'chip info', title: a?.grid?.have === 'other-band' ? `Grid ${o.grid}: contacted on other bands, not on this one` : `Grid ${o.grid}: never contacted` });
+  }
   if (tagged[0]) all.push(tagged[0]);
   // a contact they never upload confirms nothing, so it is said beside the award
   const old = a?.lotw && Date.now() - Date.parse(a.lotw.last) > 365 * 86400_000;

@@ -23,9 +23,10 @@ import { tuneFeature } from './tune.js';
 import { vna } from './vna/index.js';
 import { logEntry } from './logentry.js';
 import { boost } from './boost.js';
+import { grids } from './grids.js';
 import { digital } from './digital/index.js';
 
-export const FEATURES: Feature[] = [lookup, solar, spots, sats, nets, rigs, dxcc, reminders, contest, qsl, profiles, scanner, dopplerTrack, radioMemories, wsjtx, pskUpload, health, psk, tuneFeature, perf, vna, logEntry, digital, boost];
+export const FEATURES: Feature[] = [lookup, solar, spots, sats, nets, rigs, dxcc, reminders, contest, qsl, profiles, scanner, dopplerTrack, radioMemories, wsjtx, pskUpload, health, psk, tuneFeature, perf, vna, logEntry, digital, boost, grids];
 
 /** Create every feature's tables (idempotent). Called wherever a Log is opened for real use. */
 export function applySchemas(log: import('../db.js').Log): void {

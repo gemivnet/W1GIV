@@ -6,6 +6,7 @@ export const ICONS = {
   logbook: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z M5 17a3 3 0 0 1 3-3h11',
   qsl: 'M3 6h18v12H3z M3 7l9 6 9-6',
   awards: 'M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4l-5.3 3 1.2-6-4.5-4.1 6-.7z',
+  grids: 'M3 4h18v16H3z M9 4v16 M15 4v16 M3 9.3h18 M3 14.6h18',
   rigs: 'M3 4h18v6H3z M3 14h18v6H3z M7 7h5 M7 17h5 M17 7h.01 M17 17h.01',
   memories: 'M9 6h12 M9 12h12 M9 18h12 M4 6h.01 M4 12h.01 M4 18h.01',
   scanner: 'M12 12l6-6 M4 12a8 8 0 1 0 16 0a8 8 0 1 0 -16 0 M8 12a4 4 0 0 1 4-4',

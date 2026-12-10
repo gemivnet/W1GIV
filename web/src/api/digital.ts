@@ -22,6 +22,8 @@ export interface CallAdvice {
   /** Your calls to them on this band in the last 24 h that led nowhere. */
   missed: number;
   score: number;
+  /** Their grid, and whether you have contacted it. */
+  grid?: { g: string; have: 'no' | 'other-band' | 'yes' };
   /** The chance they answer a call now; absent for a station calling us. */
   chance?: { pct: number; why: string };
 }
@@ -74,7 +76,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return j;
 }
 export const digitalApi = {
-  advice: (instance?: string, need = false) => get<DigitalAdvice>(`/api/digital/advice?${new URLSearchParams({ ...(instance ? { id: instance } : {}), ...(need ? { need: '1' } : {}) }).toString()}`),
+  advice: (instance?: string, need = '') => get<DigitalAdvice>(`/api/digital/advice?${new URLSearchParams({ ...(instance ? { id: instance } : {}), ...(need ? { need } : {}) }).toString()}`),
   /** Needed stations decoded and not worked since `days` ago. */
   review: (days = 1) => get<{ from: string; items: ReviewItem[] }>(`/api/digital/review?days=${days}`),
   /** Saved decodes, newest first: a call or text, 90 days kept. */

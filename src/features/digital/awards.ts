@@ -4,6 +4,7 @@ import type { Log } from '../../db.js';
 import { awards, awardScope, cachedPlaces, lookupKey, noArrlCredit, stateOf, US_STATES, VUCC_GOAL } from '../../extras.js';
 import { resolveCall, usCqZone } from '../dxcc.js';
 import { splitCall } from '../spots.js';
+import { gridContacts } from '../grids.js';
 import { lotwOf, listLoaded } from './lotw.js';
 
 export interface Why { kind: 'entity' | 'entity-band' | 'entity-confirm' | 'state' | 'state-confirm' | 'grid' | 'zone' | 'call'; text: string; big: boolean;
@@ -24,6 +25,7 @@ interface Need {
   sig: string; checked: number;
   entities: Map<string, { confirmed: boolean; bands: Set<string> }>; states: Map<string, boolean>; zones: Set<number>; grids: Map<string, Set<string>>;
   worked: Map<string, { n: number; last: string; bands: Set<string> }>;
+  /** Every grid contacted, with the bands. */ squares: Map<string, Set<string>>;
   memo: Map<string, Why[]>;
 }
 const needs = new WeakMap<Log, Need>();
@@ -45,8 +47,10 @@ function need(log: Log): Need {
     w.n++; w.last = r.ts; w.bands.add(r.band.toUpperCase());
     worked.set(k, w);
   }
+  const squares: Need['squares'] = new Map();
+  for (const c of gridContacts(log)) if (c.grid) squares.set(c.grid, (squares.get(c.grid) ?? new Set()).add(c.band.toUpperCase()));
   const n: Need = {
-    sig, checked: t, worked, memo: new Map(),
+    squares, sig, checked: t, worked, memo: new Map(),
     entities: new Map(a.dxcc.entities.map((e) => [String(e.dxcc), { confirmed: e.confirmed, bands: new Set(e.bands.map((b) => b.toUpperCase())) }])),
     states: new Map(a.was.states.map((x) => [x.state, x.confirmed])),
     zones: new Set(a.waz.zones.map((z) => z.zone)),
@@ -61,6 +65,15 @@ export function workedOf(log: Log, call: string): Worked | null {
   return w ? { n: w.n, last: w.last, bands: [...w.bands] } : null;
 }
 export const workedOnBand = (log: Log, call: string, band: string) => !!need(log).worked.get(workedKey(call))?.bands.has(band.toUpperCase());
+
+export interface GridHave { g: string; have: 'no' | 'other-band' | 'yes' }
+/** Whether a grid has been contacted: never, only on other bands, or on this one. */
+export function gridHave(log: Log, grid: string | null, band: string): GridHave | null {
+  const g = grid?.slice(0, 4).toUpperCase();
+  if (!g || !/^[A-R]{2}\d{2}$/.test(g)) return null;
+  const s = need(log).squares.get(g);
+  return { g, have: !s ? 'no' : s.has(band.toUpperCase()) ? 'yes' : 'other-band' };
+}
 
 /** State and grid of a call from the lookup cache; nothing is asked over the net. A call with a slash is not at home. */
 export function lookedUp(log: Log, call: string): { state: string | null; grid: string | null } {

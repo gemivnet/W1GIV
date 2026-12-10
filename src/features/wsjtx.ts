@@ -246,6 +246,8 @@ export interface Instance {
   tries?: { key: string; n: number; stopped: boolean; off?: boolean; manual?: boolean; txEnd?: number };
   /** After the last allowed call: waiting for their answer, which the server then answers as a double-click would. */
   wait?: { dx: string; since: number; until: number; last: string; replied: boolean };
+  /** When our last transmission to each station began, by "call|band": one that answers late is switched to. */
+  tried?: Map<string, number>;
   /** The station we were calling went to work someone else ("dx|other"): noted once, Tx stopped (busyDx). */
   busyDx?: string;
   /** Transmissions in a row with the radio keyed but 0 W out. */
@@ -787,6 +789,9 @@ export class Hub {
           const utc = [Math.floor(start / 3600_000), Math.floor(start / 60_000) % 60, Math.floor(start / 1000) % 60].map((x) => String(x).padStart(2, '0')).join('');
           (inst.sent ??= []).push({ utc, message: m.status.txMessage.trim(), df: m.status.txDf, at: now });
           if (inst.sent.length > 8) inst.sent.shift();
+          const to = bare(m.status.txMessage.trim().split(/\s+/)[0]), tried = (inst.tried ??= new Map());
+          if (tried.size > 300) tried.clear();
+          tried.set(`${to}|${bandOf(m.status.dialHz)}`, Date.parse(now));
         }
         if (inst.status && bandOf(inst.status.dialHz) !== bandOf(m.status.dialHz)) {
           inst.bandSince = now;
@@ -878,6 +883,7 @@ export class Hub {
       if (up) void Promise.race([up, new Promise((r) => setTimeout(r, 700))]).then(go); else go();
       return;
     }
+    if (this.lateAnswer(inst, d.message, p.call, band, nowMs)) return;
     // Calling CQ (WSJT-X's own or the site's free text): the first station that opens a QSO with us in a period gets
     // a report, as WSJT-X's "Call 1st" would, so it goes CQ, report, RR73. Not a late R-report, RR73 or 73, nor a call
     // logged on this band in the last 10 minutes. The server waits a moment first: when "Call 1st" is on, WSJT-X has
@@ -924,6 +930,35 @@ export class Hub {
     if (inst.busyDx === key) return;
     inst.busyDx = key;
     this.note(inst, `${dx} is working ${other}: stopped calling. Answer ${dx} again when they are free.`, 'warn');
+  }
+
+  /**
+   * A station called in the last few minutes answers after we gave up on it or went on to call another (VE3FLK,
+   * 2026-12-10): switch to it, unless we are in the middle of a contact, or the operator has pressed Halt since
+   * calling it. A station calling CQ for us is handled by the CQ answer.
+   */
+  private lateAnswer(inst: Instance, message: string, from: string, band: string, now: number): boolean {
+    const st = inst.status!, call = bare(from), last = message.trim().toUpperCase().split(/\s+/).at(-1)!;
+    const tried = inst.tried?.get(`${call}|${band}`);
+    if (tried === undefined || now - tried > LATE_MS || !(/^R?[+-]\d{2}$/.test(last) || last === 'RR73' || last === 'RRR' || opensWithGrid(message))) return false;
+    if (this.haltedAt >= tried || now - this.repliedAt > 2 * LATE_MS || this.heldReason()) return false;
+    if (inst.logged.some((l) => bare(l.call) === call && l.band.toUpperCase() === band && now - Date.parse(l.at) < CALLED_MS)) return false;
+    const opening = (m: string) => { const w = m.trim().split(/\s+/); return !m.trim() || w[0] === 'CQ' || w.length === 2 || opensWithGrid(m); };
+    const on = st.txEnabled || st.transmitting, cur = st.txMessage.trim().toUpperCase(), dx = bare(st.dxCall);
+    if (on && (dx === call || cur.startsWith('CQ '))) return false; // WSJT-X goes on by itself; a CQ has its own answer
+    // mid-contact: past our first call to somebody, or they have just answered it
+    const before = inst.sent?.at(-1);
+    if (on && !opening(cur)) return false;
+    if (before && now - Date.parse(before.at) < 3 * periodMs(st) && bare(before.message.split(/\s+/)[0]) !== call && !opening(before.message) && !/\s73$/.test(before.message)) return false;
+    const theirs = dx && dx !== call ? inst.addressed.get(`${dx}|${band}`) : undefined;
+    if (theirs && now - theirs.at < 2 * periodMs(st)) return false;
+    const auto = inst.autoReplies?.dx === call ? inst.autoReplies.n : 0;
+    if (auto >= MAX_AUTO_REPLIES) return false;
+    inst.autoReplies = { dx: call, n: auto + 1 };
+    inst.wait = undefined;
+    this.answer(inst, inst.decodes.at(-1)!).catch(() => {});
+    this.note(inst, `${from} answered your earlier call (${last}): ${on && dx ? `switched from ${dx}` : 'replying'}.`);
+    return true;
   }
 
   private prune(inst: Instance, now: number): void {
@@ -1434,6 +1469,8 @@ rigHooks.quiet = async (log, rigId) => {
 
 /** How often the server answers one station by itself after one click: enough for a whole contact with repeats. */
 const MAX_AUTO_REPLIES = 4;
+/** How long after our last transmission to a station its answer is still switched to. */
+const LATE_MS = 5 * 60_000;
 
 class Bad extends Error {}
 const obj = async (c: Ctx) => { const b = await c.body(); return (b && typeof b === 'object' ? b : {}) as Record<string, unknown>; };

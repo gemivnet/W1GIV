@@ -772,6 +772,33 @@ test('a 73 sent again does not log the contact twice', (t) => {
   assert.equal(hub.json().instances[0]!.logged.length, 1);
 });
 
+test('a station called earlier that answers late is switched to, but never out of a contact', async (t) => {
+  clean(t);
+  const run = async (then: Partial<WStatus>, o: { halt?: boolean; y?: string; msg?: string; key?: boolean } = {}) => {
+    const { hub, st, dec, sent, inst } = rig();
+    at('00:00.100'); st(); hub.clicked(inst()); st({ dxCall: 'VE3ZZK', txEnabled: true, transmitting: true, txMessage: `VE3ZZK ${me} EM58` });
+    at('00:13.000'); st({ dxCall: 'VE3ZZK', txEnabled: true, txMessage: `VE3ZZK ${me} EM58` });
+    if (o.halt) void hub.haltAll(false);
+    at('00:30.100'); if (o.key !== false) st({ dxCall: 'W8ZZM', txEnabled: true, transmitting: true, ...then });
+    at('00:43.000'); st({ dxCall: 'W8ZZM', txEnabled: true, ...then });
+    sent.length = 0;
+    at('00:59.000'); if (o.y) dec(o.y); dec(o.msg ?? `${me} VE3ZZK -12`);
+    await tick(); await tick();
+    return { sent: sent.filter((x) => x === 'REPLY').length, note: hub.json().instances[0]!.notice?.text ?? '' };
+  };
+  const call = { txMessage: `W8ZZM ${me} EM58` };
+  const a = await run(call);
+  assert.equal(a.sent, 1);
+  assert.match(a.note, /VE3ZZK answered your earlier call \(-12\): switched from W8ZZM/);
+  assert.equal((await run({ ...call, txEnabled: false }, {})).sent, 1, 'transmit off again: it is answered');
+  assert.equal((await run({ txMessage: `W8ZZM ${me} R-09` })).sent, 0, 'in a contact');
+  assert.equal((await run({ txMessage: `W8ZZM ${me} RR73` })).sent, 0, 'W8ZZM may not have our RR73');
+  assert.doesNotMatch((await run(call, { y: `${me} W8ZZM -03` })).note, /earlier call/, 'the one being called has just answered');
+  assert.equal((await run(call, { halt: true })).sent, 0, 'Halt was pressed');
+  assert.equal((await run(call, { msg: `${me} VE3ZZK 73` })).sent, 0);
+  assert.equal((await run(call, { msg: `${me} K4ZZQ -12` })).sent, 0, 'never called');
+});
+
 test('answer: an R-report from a station that is not in the DX Call box puts it there first', async (t) => {
   clean(t);
   const { hub, st, dec, inst } = rig({ dxCall: 'N0ZZD', txEnabled: true, txMessage: `N0ZZD ${me} -17` });

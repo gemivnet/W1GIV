@@ -14,7 +14,7 @@ import { ActionBar, type Act } from '../components/digital/ActionBar';
 import { BandActivity, useFilters } from '../components/digital/BandActivity';
 import { DIGITAL_CSS } from '../components/digital/css';
 import { Held, Setup } from '../components/digital/Held';
-import { bare, busyWith, cqText, forAbout, localQso, pickQso, rowAction, rowCtx, tryText, unfinished } from '../components/digital/logic';
+import { bare, busyWith, cqText, forAbout, localQso, pickQso, rowAction, rowCtx, suggestOnly, tryText, unfinished } from '../components/digital/logic';
 import { Passband } from '../components/digital/Passband';
 import { HelpButton, SoundsButton } from '../components/digital/Popovers';
 import { QsoCard } from '../components/digital/QsoCard';
@@ -44,7 +44,8 @@ export default function Digital() {
   shownId.current = inst?.id ?? null;
   const st = inst?.status ?? null;
   const filters = useFilters();
-  const advice = useAdvice(inst?.id, `${filters[0].needOnly}|${st?.txEnabled}|${st?.transmitting}|${st?.dxCall}|${inst?.lastSeq}`, filters[0].needOnly);
+  const only = suggestOnly(filters[0]);
+  const advice = useAdvice(inst?.id, `${only}|${st?.txEnabled}|${st?.transmitting}|${st?.dxCall}|${inst?.lastSeq}`, only);
 
   const act: Act = (p, ok) => p.then(() => toasts.push(typeof ok === 'function' ? ok() : ok), (e: Error & { status?: number }) => toasts.push(
     e.status === 403 || /\b403\b|forbidden/i.test(e.message)

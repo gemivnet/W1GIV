@@ -33,6 +33,10 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
   tune: { file: 'Tune.tsx', route: '/tune', panels: [
     { panel: 'Carrier, result, last check per band', real: '/api/tune, /api/rigs/antennas (keys the active rig through rigctld, reads SWR, forward power, ALC)' },
   ] },
+  grids: { file: 'Grids.tsx', route: '/grids', panels: [
+    { panel: 'Grids contacted, per band', real: '/api/grids (the log)' },
+    { panel: 'New grids heard now', real: '/api/digital/advice (WSJT-X decodes)' },
+  ] },
   contest: { file: 'Contest.tsx', route: '/contest', panels: [
     { panel: 'Contest calendar', real: '/api/contests (WA7BNM RSS)' },
     { panel: 'Log it (rules and mode for a calendar row)', real: '/api/contest/match' },

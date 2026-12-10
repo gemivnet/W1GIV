@@ -6,7 +6,7 @@ import { CallLink, qrzUrl } from '../CallLink';
 import { gridPath } from '../../geo';
 import { answerDeadline, periodStart, type WDecode, type WInstance, type WsjtxReply } from '../../api/wsjtx';
 import type { DigitalAdvice } from '../../api/digital';
-import { bare, big, callerDecode, passes, rowAction, rowChips, rowColor, rowCtx, waitingCallers, workedHere, workingNow, type Filters, type RowAction, type RowChip } from './logic';
+import { bare, big, callerDecode, newGrid, passes, seeking, rowAction, rowChips, rowColor, rowCtx, waitingCallers, workedHere, workingNow, type Filters, type RowAction, type RowChip } from './logic';
 import { useNow, useWidth } from './useWsjtx';
 
 /** "050915" -> "05:09:15" */
@@ -90,10 +90,15 @@ const Card = memo(function Card(p: RowProps) {
   );
 });
 
-const FILTER_KEYS: Record<keyof Filters, string> = { highlight: 'digital.highlight', cqOnly: 'digital.cqOnly', needOnly: 'digital.needOnly', hearMe: 'digital.hearMe' };
+const FILTER_KEYS: Record<keyof Filters, string> = { highlight: 'digital.highlight', cqOnly: 'digital.cqOnly', needOnly: 'digital.needOnly', hearMe: 'digital.hearMe', gridOnly: 'digital.gridOnly', gridBand: 'digital.gridBand' };
+/** Set the filters to look for new grids; the Digital page takes them when it opens. */
+export function lookForGrids(thisBand: boolean): void {
+  localStorage.setItem(FILTER_KEYS.gridOnly, thisBand ? '0' : '1'); localStorage.setItem(FILTER_KEYS.gridBand, thisBand ? '1' : '0');
+  localStorage.setItem(FILTER_KEYS.needOnly, '0'); localStorage.setItem(FILTER_KEYS.hearMe, '0');
+}
 /** Remembered in this browser, so leaving the page and coming back keeps them. */
 export function useFilters(): [Filters, (k: keyof Filters, v: boolean) => void] {
-  const [f, setF] = useState<Filters>(() => ({ highlight: localStorage.getItem(FILTER_KEYS.highlight) !== '0', cqOnly: localStorage.getItem(FILTER_KEYS.cqOnly) === '1', needOnly: localStorage.getItem(FILTER_KEYS.needOnly) === '1', hearMe: localStorage.getItem(FILTER_KEYS.hearMe) === '1' }));
+  const [f, setF] = useState<Filters>(() => ({ highlight: localStorage.getItem(FILTER_KEYS.highlight) !== '0', cqOnly: localStorage.getItem(FILTER_KEYS.cqOnly) === '1', needOnly: localStorage.getItem(FILTER_KEYS.needOnly) === '1', hearMe: localStorage.getItem(FILTER_KEYS.hearMe) === '1', gridOnly: localStorage.getItem(FILTER_KEYS.gridOnly) === '1', gridBand: localStorage.getItem(FILTER_KEYS.gridBand) === '1' }));
   return [f, (k, v) => { localStorage.setItem(FILTER_KEYS[k], v ? '1' : '0'); setF((x) => ({ ...x, [k]: v })); }];
 }
 
@@ -178,7 +183,7 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
     return {
       d, period: p, action, hi: d.toMe || (f.highlight && big(d)), left: action === 'answer' ? Math.max(0, Math.ceil((answerDeadline(d.utc, pS, now) - now) / 1000)) : 0,
       chip: !busy || busy === bare(d.call), armed: arm,
-      chips: JSON.stringify(rowChips(d, { action, working: workingNow(d, ctx), state: w?.state, awards, advice: d.call ? advice?.calls[d.call] : undefined })),
+      chips: JSON.stringify(rowChips(d, { action, working: workingNow(d, ctx), state: w?.state, awards, advice: d.call ? advice?.calls[d.call] : undefined, grid: newGrid(d.call ? advice?.calls[d.call] : undefined, f) })),
       name: w?.name ?? '', place: w?.place ?? '', dist: gridPath(st?.deGrid, grid || null), grid, freq: st?.dialHz ? st.dialHz / 1e6 : undefined, mode: st?.mode, advanced, showPlace, showDist, onPick: onRow,
     };
   };
@@ -191,10 +196,12 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
   const checks = <>
     {check('cqOnly', 'CQ not worked, and calls to me')}
     {check('needOnly', 'New or unconfirmed only', 'Only a new or LoTW-unconfirmed DXCC entity or state, plus calls to you. It dings when one you can call shows up (Sounds turns that off).')}
+    {check('gridOnly', 'New grid', 'Only stations in a grid square you have never contacted, plus calls to you. With "New or unconfirmed only" on too, either one counts. It dings as well.')}
+    {check('gridBand', 'New grid on this band', 'Only stations in a grid square you have not contacted on this band, plus calls to you. It dings as well.')}
     {check('hearMe', 'Can hear me', advice ? 'Only stations with evidence that they hear you, plus calls to you. Most stations never report who they hear.' : 'No reports of who hears you yet', !advice)}
   </>;
-  const active = Number(f.cqOnly) + Number(f.needOnly) + Number(f.hearMe && !!advice);
-  const empty = hidden ? (f.hearMe && advice && !f.cqOnly && !f.needOnly ? `No station in the last four periods is known to hear you. That is not a no: most never report it.` : `${hidden} decode${hidden === 1 ? '' : 's'} hidden by the filters above.`)
+  const active = Number(f.cqOnly) + Number(f.needOnly) + Number(f.gridOnly) + Number(f.gridBand) + Number(f.hearMe && !!advice);
+  const empty = hidden ? (f.hearMe && advice && !f.cqOnly && !seeking(f) ? `No station in the last four periods is known to hear you. That is not a no: most never report it.` : `${hidden} decode${hidden === 1 ? '' : 's'} hidden by the filters above.`)
     : !inst.online ? 'WSJT-X has not been heard for a minute. Its decodes show here when it is back.'
     : radioDown ? 'Nothing to show while the radio is off.'
     : `No decodes yet. They show here at the end of each period (every ${pS} s for ${st?.mode ?? 'FT8'}). Clearing band activity in WSJT-X empties this list too.`;

@@ -193,7 +193,7 @@ test('digital: alerts are rate limited', () => {
 test('digital: what the filters let through, which is also what dings', () => {
   const i = inst([], { who: { K9ZZA: { name: '', place: '', state: 'IL' } } } as Partial<WInstance>);
   const awards = { dxcc: { worked: ['291', '230'], confirmed: ['291'] }, states: { worked: ['IL', 'OH'], confirmed: ['OH'] } };
-  const f = { highlight: true, cqOnly: true, needOnly: true, hearMe: false }, ok = (d: WDecode, o = f) => passes(d, o, { inst: i, awards, advice: null });
+  const f = { highlight: true, cqOnly: true, needOnly: true, hearMe: false, gridOnly: false, gridBand: false }, ok = (d: WDecode, o = f) => passes(d, o, { inst: i, awards, advice: null });
   assert.equal(ok(dec('CQ K9ZZA EN51', 20, { dxcc: 291 })), true, 'a state not confirmed');
   assert.equal(ok(dec('CQ W8ZZD EN82', 20, { dxcc: 291 })), false, 'nothing new');
   assert.equal(ok(dec('CQ DL1ZZB JO31', 20, { dxcc: 230 })), true, 'a country not confirmed');

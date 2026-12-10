@@ -6,7 +6,7 @@ import type { Log } from '../../db.js';
 import { liveStation } from '../../stations.js';
 import { Reply, type Feature } from '../types.js';
 import { bandOf, bare, hubFor, periodS, swrLimits, triesLimit, type DecodeOut, type Instance } from '../wsjtx.js';
-import { lookedUp, whyFor, workedOf, workedOnBand, type Why, type Worked } from './awards.js';
+import { gridHave, lookedUp, type GridHave, whyFor, workedOf, workedOnBand, type Why, type Worked } from './awards.js';
 import { bandsNow, quietSpots, review, sessionNow } from './bands.js';
 import { callers, chanceOf, history, learn, record, SCHEMA as CHANCE_SCHEMA, type Chance } from './chance.js';
 import { evidence, hearsFor, type Hears } from './hears.js';
@@ -18,7 +18,7 @@ import { pickBest, score, type Candidate } from './rank.js';
 import { decodeAt, logByHand, qsoStrip, Refused } from './strip.js';
 import { latest, missedOn, odds, SCHEMA as TRIES_SCHEMA, settle } from './tries.js';
 
-interface CallAdvice { hears: Hears | null; why: Why[]; lotw?: { last: string } | null; worked: Worked | null; missed: number; score: number; /** Of an answer, if called now; not for a station calling us. */ chance?: Chance }
+interface CallAdvice { grid?: GridHave; hears: Hears | null; why: Why[]; lotw?: { last: string } | null; worked: Worked | null; missed: number; score: number; /** Of an answer, if called now; not for a station calling us. */ chance?: Chance }
 
 /** Keep a slow answer for a while. */
 const kept = new WeakMap<Log, Map<string, { at: number; v: unknown }>>();
@@ -37,6 +37,8 @@ export const forget = (log: Log) => kept.delete(log);
 
 /** New or unconfirmed for an award: what the page's filter of that name lets through. */
 const forAward = (w: Why) => w.kind !== 'call' && w.kind !== 'entity-band' && !w.weak;
+/** What a suggestion must be, any of them: new or unconfirmed for an award, a grid never contacted, or one not contacted on this band. */
+export type Only = 'award' | 'grid' | 'gridband';
 const GAVE_UP_MS = 20 * 60_000;
 const callOf = (cfg: Config, inst?: Instance) => (inst?.status?.deCall || liveStation(cfg.stations)?.callsign || '').toUpperCase();
 
@@ -53,7 +55,7 @@ function settleNow(cfg: Config, log: Log): void {
 /** A decode that can still be answered: from the last cycle and a bit (a click later than that waits a slot). */
 const answerable = (d: DecodeOut, inst: Instance, now: number) => now - decodeAt(d.utc, now) < 3.2 * periodS(inst.status!) * 1000;
 
-export function advice(cfg: Config, log: Log, id?: string, awardsOnly = false) {
+export function advice(cfg: Config, log: Log, id?: string, only: Only[] = []) {
   const now = Date.now();
   const hub = hubFor(log, cfg);
   const inst = hub.pick(id);
@@ -92,7 +94,8 @@ export function advice(cfg: Config, log: Log, id?: string, awardsOnly = false) {
     const ch = us || !past || !copied.has(c) ? undefined : chanceOf(log, { snr: copied.get(c)!, heard: !!rep, heardSnr: rep?.snr ?? null, recent: past.recent(c), missed: past.missed(c), others: pile!.get(c)?.size ?? 0 });
     // a station already worked on this band is only worth a call when it calls us
     const pts = !us && workedOnBand(log, c, band) ? 0 : score({ hears: h, why, missed: n, callsUs: us, chance: ch && ch.pct / 100 });
-    calls[c] = { hears: h, why, ...(lotw !== undefined ? { lotw } : {}), worked: workedOf(log, c), missed: n, score: pts, ...(ch ? { chance: ch } : {}) };
+    const grid = gridHave(log, gridOf(c), band);
+    calls[c] = { hears: h, why, ...(grid ? { grid } : {}), ...(lotw !== undefined ? { lotw } : {}), worked: workedOf(log, c), missed: n, score: pts, ...(ch ? { chance: ch } : {}) };
   }
 
   return {
@@ -123,8 +126,10 @@ export function advice(cfg: Config, log: Log, id?: string, awardsOnly = false) {
       if (gone && now - gone.until < GAVE_UP_MS && !(us && decodeAt(d.utc, now) > gone.until)) continue;
       const a = calls[c];
       // "New or unconfirmed only" is ticked: nobody else is suggested either
-      if (awardsOnly && !us && !a.why.some(forAward)) continue;
-      cs.push({ call: c, seq: d.seq, hears: a.hears, why: a.why, missed: a.missed, callsUs: us, chance: a.chance && a.chance.pct / 100 });
+      const newGrid = a.grid && ((only.includes('grid') || only.includes('gridband')) && a.grid.have === 'no' || only.includes('gridband') && a.grid.have === 'other-band');
+      if (only.length && !us && !newGrid && !(only.includes('award') && a.why.some(forAward))) continue;
+      const why: Why[] = newGrid && !a.why.some((w) => w.kind === 'grid') ? [{ kind: 'grid', text: `New grid${a.grid!.have === 'no' ? '' : ` on ${band.toLowerCase()}`}: ${a.grid!.g}`, big: true }, ...a.why] : a.why;
+      cs.push({ call: c, seq: d.seq, hears: a.hears, why, missed: a.missed, callsUs: us, chance: a.chance && a.chance.pct / 100 });
     }
     const b = pickBest(cs), ch = b && calls[b.call]?.chance;
     return b && ch ? { ...b, reason: `${b.reason} (about ${ch.pct}% chance)` } : b;
@@ -142,7 +147,7 @@ export const digital: Feature = {
   name: 'digital',
   schema: MESSAGES_SCHEMA + TRIES_SCHEMA + CHANCE_SCHEMA + LOTW_SCHEMA,
   routes: [
-    { method: 'GET', path: '/api/digital/advice', handle: ({ cfg, log, url }) => advice(cfg, log, url.searchParams.get('id') || undefined, url.searchParams.get('need') === '1') },
+    { method: 'GET', path: '/api/digital/advice', handle: ({ cfg, log, url }) => advice(cfg, log, url.searchParams.get('id') || undefined, (url.searchParams.get('need') ?? '').split(',').filter((x): x is Only => x === 'award' || x === 'grid' || x === 'gridband')) },
     {
       method: 'GET', path: '/api/digital/review', handle: ({ cfg, log, url }) => {
         const days = Math.min(30, Math.max(1, Number(url.searchParams.get('days')) || 1));

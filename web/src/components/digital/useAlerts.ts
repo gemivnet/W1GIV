@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertGate, audioState, loadAlerts, notifyHidden, onAudioState, playTone, saveAlerts, unlockAudio, type AlertKind, type AlertSettings, type AudioReady } from '../../alerts';
 import { opensQso, periodStart, type WInstance, type WsjtxReply } from '../../api/wsjtx';
 import type { DigitalAdvice } from '../../api/digital';
-import { bare, canHear, passes, rowAction, waitingCallers, type Filters, type RowCtx } from './logic';
+import { bare, canHear, passes, seeking, rowAction, waitingCallers, type Filters, type RowCtx } from './logic';
 
 export function useAudio(): AudioReady {
   const [s, setS] = useState(audioState);
@@ -65,7 +65,7 @@ export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advic
     // that come in together make one ding; the same one is quiet for half an hour. A hidden tab wakes up rarely, so
     // there they count for longer.
     const fresh = (utc: string) => Date.now() - periodStart(utc) <= (document.hidden ? 90_000 : 2.5 * (i.periodS ?? 15) * 1000);
-    if (o.filters.needOnly && settings.on.match && (audioState() !== 'locked' || document.hidden)) {
+    if (seeking(o.filters) && settings.on.match && (audioState() !== 'locked' || document.hidden)) {
       const hit = i.decodes.filter((d) => d.call && !d.toMe && d.isNew !== false && Date.parse(d.at) >= opened && fresh(d.utc)
         && passes(d, o.filters, { inst: i, awards: o.awards, advice: a }) && rowAction(d, c) && gate.current.ask('match', `${d.call}|${d.band}`));
       if (hit.length) {

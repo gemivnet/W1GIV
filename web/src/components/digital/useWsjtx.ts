@@ -73,7 +73,7 @@ export function useWsjtx(wake: unknown): { data: WsjtxReply | null; err: string;
 }
 
 /** The server's advice; null while there is none (an older server, or it stopped answering). `kick` changing asks again now. */
-export function useAdvice(instance: string | undefined, kick: unknown, /** Suggest only stations new or unconfirmed for an award. */ need = false): DigitalAdvice | null {
+export function useAdvice(instance: string | undefined, kick: unknown, /** Suggest only these: award, grid, gridband. */ need = ''): DigitalAdvice | null {
   const [a, setA] = useState<DigitalAdvice | null>(null);
   const at = useRef(0), next = useRef(0), inst = useRef(instance), only = useRef(need);
   only.current = need;
