@@ -11,7 +11,7 @@ import { useChange, useToasts, type Tone } from '../components/Toasts';
 import { answerDeadline, wsjtxApi, type WDecode, type WInstance, type WPending } from '../api/wsjtx';
 import { digitalApi, type QsoStrip } from '../api/digital';
 import { ActionBar, type Act } from '../components/digital/ActionBar';
-import { BandActivity } from '../components/digital/BandActivity';
+import { BandActivity, useFilters } from '../components/digital/BandActivity';
 import { DIGITAL_CSS } from '../components/digital/css';
 import { Held, Setup } from '../components/digital/Held';
 import { bare, busyWith, cqText, forAbout, localQso, pickQso, rowAction, rowCtx, tryText } from '../components/digital/logic';
@@ -139,7 +139,8 @@ export default function Digital() {
 
   // ── sounds ──
   const audio = useAudio();
-  const alerts = useAlerts({ inst, boot: data?.boot, advice, busy, ctx, down: radioDown });
+  const filters = useFilters();
+  const alerts = useAlerts({ inst, boot: data?.boot, advice, busy, ctx, down: radioDown, filters: filters[0], awards: data?.awards });
 
   const [pending, setPending] = useState<WPending[]>([]);
   const loadPending = useCallback(() => { wsjtxApi.pending().then(setPending, () => {}); }, []);
@@ -197,7 +198,7 @@ export default function Digital() {
             <Strip qso={qso} best={best} idle={idle} note={line} narrow={narrow} transmitting={!!st?.transmitting} txOn={!!st?.txEnabled} armed={armedNow && armedNow.target !== 'CQ' ? armedNow : null}
               onReply={(q) => { if (guarded(bare(q.call))) reply({ seq: q.rescue!.seq, call: q.call, utc: '', message: q.rescue!.message }, `Picking the contact with ${q.call} back up.`); }}
               onLog={logIt} onDismiss={(q) => setDismissed(qsoKey(q))} onCall={(b) => answer(b.seq)} />
-            <BandActivity inst={inst} advice={advice} awards={awards} busy={busy} stalled={stalled} armed={armedNow} advanced={advanced} narrow={narrow} radioDown={radioDown} onPick={onPick} onMoved={onMoved} />
+            <BandActivity filters={filters} inst={inst} advice={advice} awards={awards} busy={busy} stalled={stalled} armed={armedNow} advanced={advanced} narrow={narrow} radioDown={radioDown} onPick={onPick} onMoved={onMoved} />
           </div>
           <div className="dg-side">
             {pending.length > 0 && <Held list={pending} reload={loadPending} setNote={setNote} />}

@@ -1,13 +1,13 @@
 // Sounds and browser notifications for the Digital page: short WebAudio tones, no audio files. Each kind has its own
 // switch; repeats are rate limited; the browser needs one click on the page before it will make any sound.
-export type AlertKind = 'caller' | 'needed' | 'logged' | 'problem';
-export const ALERT_LABEL: Record<AlertKind, string> = { caller: 'Someone calls you', needed: 'A needed station that can hear you', logged: 'QSO logged', problem: 'TX stopped on a problem' };
+export type AlertKind = 'caller' | 'match' | 'needed' | 'logged' | 'problem';
+export const ALERT_LABEL: Record<AlertKind, string> = { caller: 'Someone calls you', match: 'New or unconfirmed station (with that filter on)', needed: 'A needed station that can hear you', logged: 'QSO logged', problem: 'TX stopped on a problem' };
 export const ALERT_KINDS = Object.keys(ALERT_LABEL) as AlertKind[];
 export interface AlertSettings { on: Record<AlertKind, boolean>; /** 0 to 1 */ volume: number }
 
 const KEY = 'digital.alerts';
 export function loadAlerts(): AlertSettings {
-  const d: AlertSettings = { on: { caller: true, needed: true, logged: true, problem: true }, volume: 0.5 };
+  const d: AlertSettings = { on: { caller: true, match: true, needed: true, logged: true, problem: true }, volume: 0.5 };
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<AlertSettings>;
     for (const k of ALERT_KINDS) if (typeof s.on?.[k] === 'boolean') d.on[k] = s.on[k];
@@ -18,8 +18,8 @@ export function loadAlerts(): AlertSettings {
 export const saveAlerts = (s: AlertSettings) => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private window */ } };
 
 /** ms between two alerts of one kind, and before the same station (or message) may alert again. */
-const GAP: Record<AlertKind, number> = { caller: 5_000, needed: 30_000, logged: 1_000, problem: 5_000 };
-const AGAIN: Record<AlertKind, number> = { caller: 300_000, needed: 1_800_000, logged: 60_000, problem: 60_000 };
+const GAP: Record<AlertKind, number> = { caller: 5_000, match: 0, needed: 30_000, logged: 1_000, problem: 5_000 };
+const AGAIN: Record<AlertKind, number> = { caller: 300_000, match: 1_800_000, needed: 1_800_000, logged: 60_000, problem: 60_000 };
 /** Rate limiting. `ask` answers whether to alert now, and remembers it when it does. */
 export class AlertGate {
   private kind = new Map<AlertKind, number>();
@@ -53,6 +53,7 @@ export function unlockAudio(): void { const c = context(); if (c && c.state !== 
 /** [frequency Hz, start s, length s] */
 const TONES: Record<AlertKind, { wave: OscillatorType; notes: [number, number, number][] }> = {
   caller: { wave: 'sine', notes: [[880, 0, 0.12], [1175, 0.15, 0.12], [880, 0.36, 0.12], [1175, 0.51, 0.18]] },
+  match: { wave: 'sine', notes: [[1319, 0, 0.14], [1760, 0.16, 0.5]] },
   needed: { wave: 'triangle', notes: [[523, 0, 0.12], [659, 0.14, 0.12], [784, 0.28, 0.24]] },
   logged: { wave: 'sine', notes: [[784, 0, 0.1], [1047, 0.11, 0.3]] },
   problem: { wave: 'square', notes: [[233, 0, 0.22], [196, 0.3, 0.4]] },

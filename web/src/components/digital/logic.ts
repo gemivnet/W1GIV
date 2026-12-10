@@ -112,6 +112,15 @@ export function busyWith(inst: WInstance | undefined, qso: QsoStrip | null): str
   return null;
 }
 
+export interface Filters { highlight: boolean; cqOnly: boolean; needOnly: boolean; hearMe: boolean }
+/** Whether the band activity filters let a row through. */
+export function passes(d: WDecode, f: Filters, o: { inst: WInstance; awards: WsjtxReply['awards']; advice: { calls: Record<string, CallAdvice> } | null }): boolean {
+  return !!d.toMe || (
+    (!f.cqOnly || (d.cq && !workedHere(d) && !d.notForMe))
+    && (!f.needOnly || d.needed === 'entity' || awardChips(d, o.inst.who?.[d.call ?? '']?.state, o.awards).length > 0)
+    && (!f.hearMe || !o.advice || canHear(d.call ? o.advice.calls[d.call]?.hears : null)));
+}
+
 type Kind = 'call' | 'report' | 'rreport' | 'rr73' | '73';
 function kindOf(msg: string): Kind {
   const last = wordsOf(msg).at(-1) ?? '';

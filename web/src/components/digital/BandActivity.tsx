@@ -6,7 +6,7 @@ import { CallLink, qrzUrl } from '../CallLink';
 import { gridPath } from '../../geo';
 import { answerDeadline, periodStart, type WDecode, type WInstance, type WsjtxReply } from '../../api/wsjtx';
 import type { DigitalAdvice } from '../../api/digital';
-import { awardChips, bare, big, callerDecode, canHear, rowAction, rowChips, rowColor, rowCtx, waitingCallers, workedHere, workingNow, type RowAction, type RowChip } from './logic';
+import { bare, big, callerDecode, passes, rowAction, rowChips, rowColor, rowCtx, waitingCallers, workedHere, workingNow, type Filters, type RowAction, type RowChip } from './logic';
 import { useNow, useWidth } from './useWsjtx';
 
 /** "050915" -> "05:09:15" */
@@ -90,7 +90,6 @@ const Card = memo(function Card(p: RowProps) {
   );
 });
 
-export interface Filters { highlight: boolean; cqOnly: boolean; needOnly: boolean; hearMe: boolean }
 const FILTER_KEYS: Record<keyof Filters, string> = { highlight: 'digital.highlight', cqOnly: 'digital.cqOnly', needOnly: 'digital.needOnly', hearMe: 'digital.hearMe' };
 /** Remembered in this browser, so leaving the page and coming back keeps them. */
 export function useFilters(): [Filters, (k: keyof Filters, v: boolean) => void] {
@@ -107,12 +106,12 @@ export function recentPeriods(inst: WInstance): { periods: string[]; recent: WDe
   return { periods, recent: on.filter((d) => periods.includes(d.utc)), sent: sent.filter((x) => periods.includes(x.utc)) };
 }
 
-export function BandActivity({ inst, advice, awards, busy, stalled, armed, advanced, narrow, radioDown, onPick, onMoved }: {
+export function BandActivity({ inst, advice, awards, busy, stalled, armed, advanced, narrow, radioDown, filters, onPick, onMoved }: {
   inst: WInstance; advice: DigitalAdvice | null; awards: WsjtxReply['awards']; busy: string | null; stalled: string | null;
-  armed: { target: string; drop: string } | null; advanced: boolean; narrow: boolean; radioDown: boolean;
+  armed: { target: string; drop: string } | null; advanced: boolean; narrow: boolean; radioDown: boolean; filters: ReturnType<typeof useFilters>;
   onPick: (seq: number) => void; /** A click came right after the rows moved, and was ignored. */ onMoved: () => void;
 }) {
-  const [f, setF] = useFilters();
+  const [f, setF] = filters;
   const now = useNow(500);
   const [filtersOn, setFiltersOn] = useState(false);
   const [box, width] = useWidth<HTMLDivElement>();
@@ -122,12 +121,7 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
   const ctx = useMemo(() => rowCtx(inst, now, stalled), [inst.decodes, inst.logged, inst.online, st?.deCall, now, stalled]); // eslint-disable-line react-hooks/exhaustive-deps
   // the last grid each station sent: reports, RR73 and 73 carry none, so the distance would go blank mid-QSO
   const gridOf = useMemo(() => { const m = new Map<string, string>(); for (const d of inst.decodes) if (d.call && d.grid) m.set(d.call, d.grid); return m; }, [inst.decodes]);
-  const hears = (d: WDecode) => { const h = d.call ? advice?.calls[d.call]?.hears : null; return canHear(h); };
-  const state = (d: WDecode) => inst.who?.[d.call ?? '']?.state;
-  const wanted = (d: WDecode) => d.toMe || (
-    (!f.cqOnly || (d.cq && !workedHere(d) && !d.notForMe))
-    && (!f.needOnly || d.needed === 'entity' || awardChips(d, state(d), awards).length > 0)
-    && (!f.hearMe || !advice || hears(d)));
+  const wanted = (d: WDecode) => passes(d, f, { inst, awards, advice });
   const newest = [...view.periods].reverse();
   const hidden = view.recent.filter((d) => !wanted(d)).length;
 
@@ -196,7 +190,7 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
   );
   const checks = <>
     {check('cqOnly', 'CQ not worked, and calls to me')}
-    {check('needOnly', 'New or unconfirmed only', 'Only a new or LoTW-unconfirmed DXCC entity or state, plus calls to you')}
+    {check('needOnly', 'New or unconfirmed only', 'Only a new or LoTW-unconfirmed DXCC entity or state, plus calls to you. It dings when one you can call shows up (Sounds turns that off).')}
     {check('hearMe', 'Can hear me', advice ? 'Only stations with evidence that they hear you, plus calls to you. Most stations never report who they hear.' : 'No reports of who hears you yet', !advice)}
   </>;
   const active = Number(f.cqOnly) + Number(f.needOnly) + Number(f.hearMe && !!advice);

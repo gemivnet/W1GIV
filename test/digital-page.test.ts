@@ -1,7 +1,7 @@
 // What the Digital page decides: which rows can be answered, who a click would drop, what a row says, when it sounds.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { awardChips, busyWith, callerDecode, cqText, forAbout, hearsChip, localQso, pickQso, rowAction, rowChips, rowColor, rowCtx, waitingCallers, workedHere, workingNow } from '../web/src/components/digital/logic.ts';
+import { awardChips, busyWith, callerDecode, cqText, forAbout, hearsChip, localQso, passes, pickQso, rowAction, rowChips, rowColor, rowCtx, waitingCallers, workedHere, workingNow } from '../web/src/components/digital/logic.ts';
 import { AlertGate } from '../web/src/alerts.ts';
 import { freeTextSaid } from '../web/src/components/WsjtxPanel.tsx';
 import type { WDecode, WInstance, WStatus } from '../web/src/api/wsjtx.ts';
@@ -174,4 +174,19 @@ test('digital: alerts are rate limited', () => {
   assert.equal(g.ask('needed', 'DL1ZZB|20M', 410_000), false);
   assert.equal(g.ask('needed', 'DL1ZZB|20M', 431_000), true, 'held back, not forgotten');
   assert.equal(g.ask('needed', 'JA1ZZC|20M', 900_000), false);
+});
+
+test('digital: what the filters let through, which is also what dings', () => {
+  const i = inst([], { who: { K9ZZA: { name: '', place: '', state: 'IL' } } } as Partial<WInstance>);
+  const awards = { dxcc: { worked: ['291', '230'], confirmed: ['291'] }, states: { worked: ['IL', 'OH'], confirmed: ['OH'] } };
+  const f = { highlight: true, cqOnly: true, needOnly: true, hearMe: false }, ok = (d: WDecode, o = f) => passes(d, o, { inst: i, awards, advice: null });
+  assert.equal(ok(dec('CQ K9ZZA EN51', 20, { dxcc: 291 })), true, 'a state not confirmed');
+  assert.equal(ok(dec('CQ W8ZZD EN82', 20, { dxcc: 291 })), false, 'nothing new');
+  assert.equal(ok(dec('CQ DL1ZZB JO31', 20, { dxcc: 230 })), true, 'a country not confirmed');
+  assert.equal(ok(dec('CQ JA1ZZC PM95', 20, { dxcc: 339 })), true, 'a new country');
+  assert.equal(ok(dec('CQ JA1ZZC PM95', 20, { dxcc: 339, needed: null })), false, 'worked on this band');
+  assert.equal(ok(dec('K5ZZQ JA1ZZC -09', 20, { dxcc: 339 })), false, 'not a CQ');
+  assert.equal(ok(dec('K5ZZQ JA1ZZC -09', 20, { dxcc: 339 }), { ...f, cqOnly: false }), true);
+  const g = new AlertGate();
+  assert.deepEqual([g.ask('match', 'a', 0), g.ask('match', 'b', 0), g.ask('match', 'a', 60_000), g.ask('match', 'a', 1_900_000)], [true, true, false, true]);
 });

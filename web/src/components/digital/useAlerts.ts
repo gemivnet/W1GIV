@@ -1,10 +1,10 @@
-// Watches WSJT-X's state and the advice for the four things worth a sound, and puts waiting callers in the tab's title.
+// Watches WSJT-X's state and the advice for the things worth a sound, and puts waiting callers in the tab's title.
 // Never for what was already there when the page opened, nor for decodes WSJT-X sent again.
 import { useEffect, useRef, useState } from 'react';
 import { AlertGate, audioState, loadAlerts, notifyHidden, onAudioState, playTone, saveAlerts, unlockAudio, type AlertKind, type AlertSettings, type AudioReady } from '../../alerts';
-import { opensQso, periodStart, type WInstance } from '../../api/wsjtx';
+import { opensQso, periodStart, type WInstance, type WsjtxReply } from '../../api/wsjtx';
 import type { DigitalAdvice } from '../../api/digital';
-import { bare, canHear, rowAction, waitingCallers, type RowCtx } from './logic';
+import { bare, canHear, passes, rowAction, waitingCallers, type Filters, type RowCtx } from './logic';
 
 export function useAudio(): AudioReady {
   const [s, setS] = useState(audioState);
@@ -21,7 +21,7 @@ export function useAudio(): AudioReady {
 
 interface Seen { key: string; callers: Map<string, string>; logged: string; notice: string; watchdog: boolean; down: boolean }
 
-export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advice: DigitalAdvice | null; busy: string | null; ctx: RowCtx | null; down: boolean }): { settings: AlertSettings; set: (s: AlertSettings) => void } {
+export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advice: DigitalAdvice | null; busy: string | null; ctx: RowCtx | null; down: boolean; filters: Filters; awards?: WsjtxReply['awards'] }): { settings: AlertSettings; set: (s: AlertSettings) => void } {
   const [settings, setSettings] = useState(loadAlerts);
   const gate = useRef(new AlertGate());
   const seen = useRef<Seen | null>(null);
@@ -61,6 +61,19 @@ export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advic
   useEffect(() => {
     const i = o.inst, a = o.advice, c = o.ctx;
     if (!i || !a || !c || o.busy || o.down) return;
+    // "New or unconfirmed only" is on: anything new that the filters let through and a click would answer. Stations
+    // that come in together make one ding; the same one is quiet for half an hour. A hidden tab wakes up rarely, so
+    // there they count for longer.
+    const fresh = (utc: string) => Date.now() - periodStart(utc) <= (document.hidden ? 90_000 : 2.5 * (i.periodS ?? 15) * 1000);
+    if (o.filters.needOnly && settings.on.match && (audioState() !== 'locked' || document.hidden)) {
+      const hit = i.decodes.filter((d) => d.call && !d.toMe && d.isNew !== false && Date.parse(d.at) >= opened && fresh(d.utc)
+        && passes(d, o.filters, { inst: i, awards: o.awards, advice: a }) && rowAction(d, c) && gate.current.ask('match', `${d.call}|${d.band}`));
+      if (hit.length) {
+        playTone('match', settings.volume);
+        notifyHidden(`${hit[0]!.call} is on${hit.length > 1 ? ` and ${hit.length - 1} more` : ''}`, hit.map((d) => d.message.trim()).join(', '), 'w1giv-match');
+        return; // one sound at a time
+      }
+    }
     for (const d of i.decodes) {
       if (!d.call || d.isNew === false || Date.parse(d.at) < opened || Date.now() - periodStart(d.utc) > 2.5 * (i.periodS ?? 15) * 1000) continue;
       const x = a.calls[d.call];
