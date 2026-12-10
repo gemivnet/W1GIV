@@ -12,3 +12,6 @@ dist/
 /stations.yaml
 /web/dist/
 /qrz-bio.html
+
+# the desktop NanoVNA tool folder and its scans (owner data)
+/VNA/

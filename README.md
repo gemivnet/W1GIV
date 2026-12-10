@@ -40,10 +40,18 @@ More: [digital](docs/screenshots/web/digital.png), [tune](docs/screenshots/web/t
 - **Spots & Propagation**: DX cluster, POTA, optional RBN, N0NBH solar, and **Heard by**, a map of the PSK Reporter
   stations that decoded you (azimuthal, centred on your grid, coloured by SNR) with reach per band.
 - **Satellites** (CelesTrak passes, sky plot, Doppler), **Nets & Skeds** (a net directory sheet, hamfests, your own
-  nets and skeds, check-ins), **Rigs**, **Memories** (CHIRP import and export) and **Antenna Lab** (antennas,
-  NanoVNA sweeps, WSPR A/B).
+  nets and skeds, check-ins), **Rigs**, **Memories** (CHIRP import and export) and **Antennas** (the antenna
+  inventory and the NanoVNA, driven from the page: calibrate, measure, live SWR, each scan compared with earlier
+  ones from the same place).
 - **QRZ Logbook**: one book per station, new QSOs uploaded within a minute, confirmations pulled back.
 - Radios are controlled through hamlib's `rigctld` on a small computer next to them: see [`pi/`](pi/README.md).
+- **NanoVNA from the site.** A NanoVNA-H4 (DiSlord firmware) on the shack PC is driven through
+  [`desktop/w1giv-vna.ps1`](desktop/w1giv-vna.ps1), which long-polls the server for jobs and opens the serial port
+  only while one runs. The server does the rest: open/short/load calibration per sweep grid, chunked scans with the
+  median of several reads (a broadcast spike is thrown out), SWR, return loss, impedance and Smith chart per band,
+  distance to fault, the SWR at the antenna end of the coax and how much power reaches it, and what changed against
+  the baseline and the previous scan from the same place (verdict OK, Watch or Changed). Transmitting is held
+  while the analyser works. Scans from the older desktop NanoVNA tool come in with `scripts/vna-import.py`.
 
 ### Digital modes (WSJT-X)
 
@@ -244,7 +252,13 @@ radio or write the log. Requests from a foreign `Origin` are refused too, and `W
 | `GET`/`POST /api/rigs/memories`, `PUT`/`DELETE /api/rigs/memories/:id` | memory channel library: `name`, `freq` Hz, `mode`, `offset` Hz, `toneMode`, `tone`, `group`, `notes`, `radios: [{ rig, channel }]` |
 | `POST /api/rigs/memories/:id/radios`, `DELETE /api/rigs/memories/:id/radios/:rig` | put an entry in a radio's channel plan (`{ rig, channel? }`, next free channel by default) or take it out |
 | `POST /api/rigs/memories/import`, `GET /api/rigs/memories.csv` | CHIRP CSV in (body; `?group= &rig=`; duplicates by name and frequency skipped) and out (`?rig=` for one radio's channel plan) |
-| `GET /api/rigs/sweeps`, `POST /api/rigs/antennas/:id/sweeps`, `GET /api/rigs/sweeps/:id.s1p`, `DELETE /api/rigs/sweeps/:id` | NanoVNA sweeps: a Touchstone `.s1p` body (`?name=`), stored with SWR points |
+| `GET /api/rigs/sweeps`, `POST /api/rigs/antennas/:id/sweeps`, `GET /api/rigs/sweeps/:id.s1p`, `DELETE /api/rigs/sweeps/:id` | older plain `.s1p` sweeps (`?name=`), stored with SWR points; the NanoVNA routes below replace them |
+| `GET /api/vna/status`, `POST /api/vna/agent`, `POST /api/vna/agent/result` | the NanoVNA helper on the shack PC (online, analyser present, port), the device, the running job, calibrations and their age, whether transmitting is held. The helper long-polls `agent` for a job (a list of shell commands) and posts the output to `agent/result` |
+| `GET /api/vna/profiles`, `PUT`/`DELETE /api/vna/profiles/:id` | how each antenna is measured: `{ template }` or `{ profile: { kind (resonant, multiband, broadband), bands, sweeps [{ name, start, stop MHz, points, analyze }], bandPoints, bandMargin, average, dtfSweep, markers, z0, coax { type, lengthFt, vf }, location, connect, thresholds } }` |
+| `POST /api/vna/calibrate`, `POST /api/vna/calibrate/cancel` | `{ standard: open\|short\|load, antennas? }`: one standard at a time over every sweep grid of the profiled antennas; after the load the terms are checked, solved and saved, and the load is measured again as a check |
+| `POST /api/vna/measure`, `GET /api/vna/job`, `POST /api/vna/live` | measure an antenna (`antenna`, `location`, `note`) as a job; `live` is one quick calibrated sweep (`antenna`, `sweep` or `start`, `stop`, `points` up to 401) for trimming or wiggling connectors |
+| `GET /api/vna/scans?antenna=`, `GET`/`DELETE /api/vna/scans/:id`, `GET /api/vna/scans/:id.s1p`, `POST /api/vna/scans/:id/baseline` | scans and their analysis: band table, dips, markers, curves, Smith chart, distance to fault, comparisons with the baseline and previous scan from the same place, verdict |
+| `POST /api/vna/import` | a `.s1p` file, a raw field capture (calibrated here, needs a calibration), or a saved scan (`importKey` makes it import once); `?antenna= &location= &note= &taken= &name=` |
 | `GET`/`POST /api/rigs/abtests`, `DELETE /api/rigs/abtests/:id`, `GET /api/rigs/abtests/:id/result` | WSPR A/B tests (`a`, `b` antenna ids, `band`, `method` sequential or alternating, `days`, `start`): spots, reporters, power-normalised median SNR difference over common reporters, per UTC hour, from the station's own spots on wspr.live (cached 10 min while running, kept once finished) |
 
 ## CLI

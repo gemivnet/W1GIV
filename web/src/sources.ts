@@ -60,7 +60,7 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
   scanner: { file: 'Scanner.tsx', route: '/scanner', panels: [{ panel: 'Scan setup, now hearing, activity log', real: '/api/scanner (steps a rig over rigctld)' }] },
   lab: { file: 'AntennaLab.tsx', route: '/antenna-lab', panels: [
     { panel: 'Antennas (add / edit / delete)', real: '/api/rigs/antennas' },
-    { panel: 'NanoVNA sweeps', real: '/api/rigs/sweeps (imported .s1p files)' },
+    { panel: 'NanoVNA: calibrate, measure, live SWR, scans and comparisons', real: '/api/vna/* (the NanoVNA on the shack PC, through desktop/w1giv-vna.ps1)' },
   ] },
   perf: { file: 'Performance.tsx', route: '/performance', panels: [
     { panel: 'Compare, trend (against the neighbours)', real: '/api/perf/compare, /api/perf/daily (PSK Reporter, wspr.live, WSJT-X decodes, transmissions)' },

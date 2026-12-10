@@ -1,0 +1,212 @@
+// NanoVNA from the site: the RF maths, the one-port calibration, the helper's job queue, chunked scans, and a whole
+// calibrate + measure run against a simulated analyser (imperfect raw front end, invented antenna) through the same
+// long-poll path the shack PC helper uses.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { Log } from '../src/db.ts';
+import { parseStations, type Config } from '../src/config.ts';
+import { applySchemas } from '../src/features/index.ts';
+import { saveAntenna } from '../src/features/rigs/index.ts';
+import { hubFor } from '../src/features/wsjtx.ts';
+import * as rf from '../src/features/vna/rf.ts';
+import { Agent, NanoVNA, VnaError, checkStandards, combine, correct, solveCal, type Scan } from '../src/features/vna/device.ts';
+import { normalize, sweepsOf, TEMPLATES } from '../src/features/vna/profiles.ts';
+import { atAntenna } from '../src/features/vna/analysis.ts';
+import { analyse, calibrate, importScan, inferLocation, listScans, measure, readTouchstone, saveProfile, stateOf, status } from '../src/features/vna/index.ts';
+
+const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
+const cfg = { stations } as Config;
+const fresh = () => { const log = new Log(':memory:', stations); applySchemas(log); return log; };
+
+test('rf: impedance and reflection round trip, SWR', () => {
+  const g = rf.gammaFromZ(25, 10);
+  const z = rf.impedance(g.re, g.im);
+  assert.ok(Math.abs(z.re - 25) < 1e-9 && Math.abs(z.im - 10) < 1e-9);
+  assert.equal(rf.swrFromMag(0), 1);
+  assert.ok(Math.abs(rf.swrFromMag(1 / 3) - 2) < 1e-12);
+  assert.ok(Math.abs(rf.returnLoss(0.1) - 20) < 1e-9);
+  const r = rf.renormalize({ re: [0], im: [0] }, 75); // 50 ohm against 75: |g| = 0.2
+  assert.ok(Math.abs(Math.hypot(r.re[0]!, r.im[0]!) - 0.2) < 1e-9);
+});
+
+test('rf: distance to fault finds a single reflection where it is', () => {
+  const vf = 0.8, d = 10, f: number[] = [], re: number[] = [], im: number[] = [];
+  for (let i = 0; i < 851; i++) {
+    const x = 50e6 + ((900e6 - 50e6) * i) / 850, ph = (-4 * Math.PI * x * d) / (rf.C * vf);
+    f.push(x); re.push(0.5 * Math.cos(ph)); im.push(0.5 * Math.sin(ph));
+  }
+  const t = rf.distanceToFault(f, { re, im }, vf);
+  const pk = rf.dtfPeaks(t.d, t.db);
+  const top = pk.reduce((a, b) => (b.db > a.db ? b : a));
+  assert.ok(Math.abs(top.d - d) < 0.2, `peak at ${top.d} m`);
+  assert.ok(Math.abs(top.db - 20 * Math.log10(0.5)) < 0.5, `${top.db} dB`);
+});
+
+test('rf: coax loss with a mismatch, and the far end worked back from the shack', () => {
+  assert.ok(Math.abs(rf.lineLossDb(1, 0) - 1) < 1e-9); // matched: just the coax
+  assert.ok(rf.lineLossDb(0.3, 0.9) > 1.5); // SWR 19 on 0.3 dB of coax costs much more
+  assert.ok(Math.abs(rf.coaxLossDb('RG-8X', 10, 100)! - 1.0) < 1e-9);
+  assert.equal(rf.coaxLossDb('nope', 10, 100), null);
+  const p = normalize({ ...TEMPLATES.hfWire!.profile, coax: { type: 'RG-8X', lengthFt: 30, vf: 0.8 } });
+  const j = atAntenna(p, 'junction', 7.15e6, rf.magFromSwr(18), null)!;
+  assert.ok(Math.abs(j.swrAntenna - 18) < 1e-6 && j.swrShack < 18 && j.reachPct > 50 && j.reachPct < 75 && !j.uncertain);
+  const s = atAntenna(p, 'shack', 7.15e6, rf.magFromSwr(2), null)!;
+  assert.ok(s.swrAntenna > 2 && !s.uncertain);
+  assert.equal(atAntenna(p, 'arrestor', 7.15e6, 0.5, null), null); // partway along: not worked out
+});
+
+// An imperfect raw front end, as the simulator in the desktop tool had it
+const E00 = { re: 0.05, im: 0.03 }, E11 = { re: 0, im: 0.08 }, T = { re: 0.9, im: -0.05 };
+function rawOf(g: rf.Cx): rf.Cx {
+  const den = { re: 1 - (E11.re * g.re - E11.im * g.im), im: -(E11.re * g.im + E11.im * g.re) };
+  const num = { re: T.re * g.re - T.im * g.im, im: T.re * g.im + T.im * g.re };
+  const d = den.re ** 2 + den.im ** 2;
+  return { re: E00.re + (num.re * den.re + num.im * den.im) / d, im: E00.im + (num.im * den.re - num.re * den.im) / d };
+}
+/** An invented antenna: series RLC resonant at 14.1 MHz, 50 ohm at resonance. */
+const antenna = (f: number): rf.Cx => { const q = 8, f0 = 14.1e6; return rf.gammaFromZ(50, q * 50 * (f / f0 - f0 / f)); };
+const STD: Record<string, (f: number) => rf.Cx> = { open: () => ({ re: 1, im: 0 }), short: () => ({ re: -1, im: 0 }), load: () => ({ re: 0, im: 0 }), antenna };
+
+test('calibration: open/short/load recovers the true reflection through an imperfect front end', () => {
+  const f = [7e6, 14e6, 21e6];
+  const scanOf = (fn: (f: number) => rf.Cx): Scan => { const s: Scan = { f, re: [], im: [] }; for (const x of f) { const r = rawOf(fn(x)); s.re.push(r.re); s.im.push(r.im); } return s; };
+  const t = solveCal(scanOf(STD.open!), scanOf(STD.short!), scanOf(STD.load!));
+  const c = correct(scanOf(antenna), t);
+  f.forEach((x, i) => { const g = antenna(x); assert.ok(Math.hypot(c.re[i]! - g.re, c.im[i]! - g.im) < 1e-9); });
+  assert.deepEqual(checkStandards({ open: scanOf(STD.open!), short: scanOf(STD.short!), load: scanOf(STD.load!) }), []);
+  assert.equal(checkStandards({ open: scanOf(STD.open!), short: scanOf(STD.open!), load: scanOf(STD.load!) }).length, 1);
+});
+
+test('reads: three are combined by median (a broadcast spike is thrown out), two by mean', () => {
+  const a: Scan = { f: [1], re: [0.1], im: [0] }, b: Scan = { f: [1], re: [0.12], im: [0] }, spike: Scan = { f: [1], re: [0.9], im: [0] };
+  assert.equal(combine([a, spike, b]).re[0], 0.12);
+  assert.ok(Math.abs(combine([a, b]).re[0]! - 0.11) < 1e-12);
+});
+
+/** The shack PC helper, simulated: polls the agent and answers each command from the DUT now "connected". */
+function fakeHelper(agent: Agent, o: { maxPoints?: number; dut: () => string; spikeEvery?: number }) {
+  let stop = false, scans = 0;
+  const sent: string[] = [];
+  void (async () => {
+    while (!stop) {
+      const job = await agent.poll({ present: true, port: 'COM9', host: 'SHACK' }, 20);
+      if (!job) continue;
+      const outs = job.commands.map(({ cmd }) => {
+        sent.push(cmd);
+        if (cmd === 'version') return 'version\r\n1.2.44\r\nch>';
+        if (cmd === 'info') return `info\r\nBoard: NanoVNA-H 4\r\nVersion: 1.2.44 [p:${o.maxPoints ?? 101}, IF:12k]\r\nch>`;
+        const m = /^scan (\d+) (\d+) (\d+) (\d+)$/.exec(cmd);
+        if (!m) return `${cmd}\r\nch>`;
+        const [f0, f1, n] = [Number(m[1]), Number(m[2]), Number(m[3])];
+        if (n > (o.maxPoints ?? 101)) return `${cmd}\r\nerror: points exceeds range ${o.maxPoints ?? 101}\r\nch>`;
+        scans++;
+        const rows = Array.from({ length: n }, (_, i) => {
+          const f = Math.round(f0 + ((f1 - f0) * i) / Math.max(1, n - 1));
+          const r = rawOf(STD[o.dut()]!(f));
+          const spike = o.spikeEvery && scans % o.spikeEvery === 0 && i === 3 ? 0.3 : 0;
+          return `${f} ${(r.re + spike).toFixed(9)} ${r.im.toFixed(9)}`;
+        });
+        return [cmd, ...rows, 'ch>'].join('\r\n');
+      });
+      agent.result(job.id, outs, null);
+    }
+  })();
+  return { sent, stop: () => { stop = true; } };
+}
+
+test('agent: offline or without the analyser it refuses; a job goes out on the poll and its output comes back without the echo', async () => {
+  const agent = new Agent();
+  await assert.rejects(agent.run([{ cmd: 'version', timeoutMs: 1000 }]), /helper on the shack PC is not running/);
+  void agent.poll({ present: false, error: '' }, 10);
+  await assert.rejects(agent.run([{ cmd: 'version', timeoutMs: 1000 }]), /no NanoVNA on the shack PC/);
+  const h = fakeHelper(agent, { dut: () => 'load' });
+  try {
+    const out = await agent.run([{ cmd: 'version', timeoutMs: 1000 }]);
+    assert.deepEqual(out, ['1.2.44']);
+    const vna = new NanoVNA(agent);
+    const s = await vna.scan(1e6, 30e6, 251, { reads: 3 }); // 101 points a scan: three chunks, three reads
+    assert.equal(s.f.length, 251);
+    assert.equal(h.sent.filter((c) => c.startsWith('scan')).length, 9);
+    assert.equal(s.f[0], 1e6); assert.equal(s.f[250], 30e6);
+    assert.ok(new Set(s.f).size === 251, 'no frequency twice at the chunk edges');
+  } finally { h.stop(); }
+});
+
+async function finished(log: Log) {
+  for (let i = 0; i < 400; i++) { const j = stateOf(log).job; if (j?.finished) return j; await new Promise((r) => setTimeout(r, 10)); }
+  throw new Error('job never finished');
+}
+
+test('from the site: calibrate, measure, analyse and compare, with transmitting held while it works', async () => {
+  const log = fresh();
+  const ant = saveAntenna(log, { name: 'Test dipole', type: 'Dipole', bands: ['20m'] }) as { id: number };
+  const prof = saveProfile(log, ant.id, { profile: { ...TEMPLATES.hfResonant!.profile, bands: ['20m'], sweeps: [{ name: 'wide', start: 10, stop: 30, points: 201 }], average: 3, bandPoints: 51, dtfSweep: 'wide' } });
+  assert.deepEqual(sweepsOf(prof).map((s) => [s.name, s.points]), [['wide', 201], ['20m', 51]]);
+  let dut = 'open';
+  const h = fakeHelper(stateOf(log).agent, { dut: () => dut, spikeEvery: 3 });
+  try {
+    await assert.rejects(async () => measure(cfg, log, ant.id, '', ''), /calibrate first/);
+    assert.throws(() => calibrate(cfg, log, 'short', []), /start with the OPEN/);
+    // a standard not swapped: caught, nothing saved
+    calibrate(cfg, log, 'open', []); await finished(log);
+    calibrate(cfg, log, 'short', []); await finished(log); // still the open on the port
+    dut = 'load'; calibrate(cfg, log, 'load', []);
+    const bad = await finished(log);
+    assert.equal((bad.result as { ok: boolean }).ok, false);
+    assert.equal(status(cfg, log).calibration.length, 0);
+    // properly
+    dut = 'open'; calibrate(cfg, log, 'open', []);
+    assert.ok(hubFor(log, cfg).heldReason(), 'transmitting is held while the analyser works');
+    await finished(log);
+    dut = 'short'; calibrate(cfg, log, 'short', []); await finished(log);
+    dut = 'load'; calibrate(cfg, log, 'load', []);
+    const ok = (await finished(log)).result as { ok: boolean; loadRlDb: number; grids: number };
+    assert.equal(ok.ok, true); assert.equal(ok.grids, 2); assert.ok(ok.loadRlDb > 40, `load ${ok.loadRlDb} dB`);
+    assert.equal(hubFor(log, cfg).heldReason(), null, 'released afterwards');
+    dut = 'antenna';
+    measure(cfg, log, ant.id, '', 'first'); const m1 = (await finished(log)).result as { scanId: number };
+    measure(cfg, log, ant.id, '', 'second'); const m2 = (await finished(log)).result as { scanId: number };
+    const a = analyse(log, m2.scanId);
+    const b20 = a.bands.find((b) => b.band === '20m')!;
+    assert.ok(b20.swrBest < 1.05 && Math.abs(b20.fBest - 14.1) < 0.02, `20m best ${b20.swrBest} at ${b20.fBest}`);
+    assert.ok(b20.bw2 && b20.bw2[0] < 14.1 && b20.bw2[1] > 14.1);
+    assert.equal(a.comparisons.length, 1); // the first scan is the baseline and the previous one
+    assert.equal(a.verdict, 'ok');
+    assert.deepEqual(listScans(log, ant.id).map((s) => s.baseline), [true, false]);
+    assert.ok(analyse(log, m1.scanId).comparisons.length === 0);
+  } finally { h.stop(); }
+});
+
+test('imports: a .s1p file, a field capture needs a calibration, a saved scan only once', () => {
+  const log = fresh();
+  const ant = saveAntenna(log, { name: 'Test vertical' }) as { id: number };
+  const s1p = '! test\n# MHz S RI R 50\n14.0 0.1 0.0\n14.1 0.0 0.0\n14.2 0.1 0.0\n';
+  const q = (o: Record<string, string>) => new URLSearchParams({ antenna: String(ant.id), ...o });
+  const r = importScan(log, s1p, q({ name: 'old.s1p' }));
+  assert.equal(listScans(log, ant.id)[0]!.id, r.id);
+  assert.equal(readTouchstone(s1p).f[1], 14.1e6);
+  assert.throws(() => importScan(log, { kind: 'scan', label: 'at the junction', time: '2026-01-01T10:00:00', raw: true, sweeps: [{ name: 'wide', start_hz: 1e6, stop_hz: 2e6, points: 2, freq_hz: [1e6, 2e6], re: [0, 0], im: [0, 0] }] }, q({})), /calibrate first/);
+  const saved = { taken: '2026-01-02T10:00:00', location: 'junction', source: 'tool', note: 'x', importKey: 'vnatool:t:1', sweeps: [{ name: 'wide', f: [1e6, 2e6], re: [0.5, 0.4], im: [0, 0] }] };
+  const a = importScan(log, saved, q({}));
+  const b = importScan(log, saved, q({}));
+  assert.equal(b.duplicate, true); assert.equal(b.id, a.id);
+  assert.equal(inferLocation('g5rv ladder-line junction direct'), 'junction');
+});
+
+test('profiles: checked, and a bad one refused', () => {
+  assert.throws(() => normalize({ bands: ['99m'] }), /unknown band/);
+  assert.throws(() => normalize({ sweeps: [{ name: 'w', start: 30, stop: 10, points: 101 }] }), /start < stop/);
+  assert.throws(() => normalize({ sweeps: [{ name: 'w', start: 1, stop: 10, points: 101 }], dtfSweep: 'coax' }), /not one of the sweeps/);
+  const p = normalize({ kind: 'multiband', bands: ['80m'] });
+  assert.equal(p.kind, 'multiband');
+  assert.ok(sweepsOf(p).find((s) => s.name === '80m')!.start < 3.5e6);
+});
+
+test('a dead helper rejects a job instead of hanging', async () => {
+  let t = 0;
+  const agent = new Agent(() => t);
+  void agent.poll({ present: true, port: 'COM9' }, 5);
+  t = 60_000; // 60 s later: no poll since
+  await assert.rejects(agent.run([{ cmd: 'version', timeoutMs: 10 }]), (e: Error) => e instanceof VnaError);
+});

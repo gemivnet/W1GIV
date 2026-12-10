@@ -162,6 +162,8 @@ async function tune(cfg: Config, log: Log, b: Record<string, unknown>): Promise<
   }
   // US 60 m rules and band edges are checked inside runTune, against the frequency the radio is really on
   if (BUSY.has(log)) throw new TuneError('a tune is already running');
+  const held = hubFor(log, cfg).heldReason();
+  if (held) throw new TuneError(`transmitting is held: ${held}`);
   BUSY.add(log);
   const release = acquireRig(log, id, 'the tune carrier');
   // stop WSJT-X auto TX so it does not key up in the middle (it keeps its decodes; enable TX again afterwards)
@@ -183,6 +185,8 @@ async function tuner(cfg: Config, log: Log) {
   const rig = id ? getRig(log, id) : undefined;
   if (!id || !rig) throw new TuneError('no active rig');
   if (BUSY.has(log)) throw new TuneError('a tune is already running');
+  const held = hubFor(log, cfg).heldReason();
+  if (held) throw new TuneError(`transmitting is held: ${held}`);
   BUSY.add(log);
   const release = acquireRig(log, id, 'the tuner');
   const hub = hubFor(log, cfg);

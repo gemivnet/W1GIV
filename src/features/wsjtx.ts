@@ -500,7 +500,7 @@ export class Hub {
     // Call CQ from the site with Enable Tx off: WSJT-X's UDP messages cannot turn it on, so the PC helper ticks the
     // box (once, within 10 s of the click, and only while the CQ is still WSJT-X's free text and Tx is still off)
     const want = this.enableTxAt !== undefined && now - this.enableTxAt < 10_000;
-    const enableTx = want && !!live?.status && !live.status.txEnabled && !!live.siteCq ? true as const : undefined;
+    const enableTx = want && !!live?.status && !live.status.txEnabled && !!live.siteCq && !this.heldReason() ? true as const : undefined;
     if (enableTx || (want && live?.status?.txEnabled)) this.enableTxAt = undefined;
     const pollMs = tx || live?.status?.txEnabled || want ? 1000 : 5000;
     const out = (v: number | null) => enableTx ? { volume: v, pollMs, enableTx } : { volume: v, pollMs };
@@ -578,6 +578,20 @@ export class Hub {
   /** Called when WSJT-X reports a new band (src/features/tune.ts presses the tuner). */
   bandListeners: ((inst: Instance, band: string, mode: string) => void)[] = [];
 
+  /**
+   * Transmit lock (the NanoVNA is on the coax, src/features/vna): while it holds, Enable Tx is turned off whenever
+   * WSJT-X shows it on, the helper is never told to tick it, and the page cannot answer or call CQ. It lapses by
+   * itself after `ms`, so a crash in the middle cannot leave the station unable to transmit.
+   */
+  private hold: { reason: string; until: number } | null = null;
+  holdTx(reason: string, ms: number): void {
+    this.hold = { reason, until: clock().getTime() + ms };
+    for (const i of this.instances.values()) if (i.status?.txEnabled || i.status?.transmitting) this.send(i, encode.haltTx(i.id, false)).catch(() => {});
+  }
+  releaseTx(): void { this.hold = null; }
+  /** Why transmitting is held now, or null. */
+  heldReason(): string | null { return this.hold && clock().getTime() < this.hold.until ? this.hold.reason : null; }
+
   private note(inst: Instance, text: string, level?: 'warn' | 'bad'): void {
     const n: Notice = { at: clock().toISOString(), text, ...(level ? { level } : {}) };
     inst.notice = n;
@@ -636,6 +650,7 @@ export class Hub {
           const band = bandOf(m.status.dialHz), mode = m.status.mode;
           if (band) for (const f of this.bandListeners) try { f(inst, band, mode); } catch { /* a listener never breaks the link */ }
         }
+        if ((m.status.txEnabled || m.status.transmitting) && this.heldReason()) this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
         this.watch60(inst, m.status); this.watchStale(inst, m.status); this.watchTx(inst, m.status); this.watchTries(inst, m.status); this.watchSwr(inst, m.status);
         inst.status = m.status;
         break;
@@ -1219,6 +1234,8 @@ export const wsjtx: Feature = {
         const inst = target(c, b);
         const d = inst.decodes.find((x) => x.seq === Number(b.seq));
         if (!d) throw new Bad('that decode is gone (WSJT-X cleared its band activity)');
+        const held = hubFor(c.log, c.cfg).heldReason();
+        if (held) throw new Bad(`transmitting is held: ${held}`);
         // past the cutoff WSJT-X holds the answer for the next slot opposite theirs, which is what a late click wants
         const now = clock().getTime();
         const ps = inst.status ? periodS(inst.status) : 15;
@@ -1368,6 +1385,8 @@ export const wsjtx: Feature = {
         const text = String(b.text ?? '').toUpperCase().slice(0, 13);
         if (!text.trim()) throw new Bad('free text is empty');
         const hub = hubFor(c.log, c.cfg);
+        const held = hub.heldReason();
+        if (b.send === true && held) throw new Bad(`transmitting is held: ${held}`);
         await hub.send(inst, encode.freeText(inst.id, text, b.send === true));
         // a CQ sent from the site: its first caller is answered by the server (WSJT-X does not sequence free text)
         if (b.send === true) hub.markSiteCq(inst, text.trim().startsWith('CQ ') ? text : null);
