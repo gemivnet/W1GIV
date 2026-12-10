@@ -188,7 +188,8 @@ test('contest: when the check fails, spotting help stays hidden', async () => {
 
 test('pages: labels and panels', () => {
   assert.match(needLabel({ award: 'DXCC', key: '', name: '', status: 'new', band: '20M' }), /^Country new on 20m$/);
-  assert.doesNotMatch(src('screens/Spots.tsx'), /HeardCard|bands and modes/);
+  assert.match(src('screens/Spots.tsx'), /<HeardCard/); // asked for on Spots as well as Digital
+  assert.doesNotMatch(src('screens/Spots.tsx'), /bands and modes/);
   assert.doesNotMatch(src('screens/Awards.tsx'), /By rig|Needed: /);
   assert.match(src('screens/Awards.tsx'), /Live station\{live/);
   assert.match(src('components/CallPanel.tsx'), /archive: false[\s\S]*not counted/);
