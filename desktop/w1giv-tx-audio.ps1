@@ -62,6 +62,26 @@ function Test-Rigctld {
     if ($line -match '^\d+$') { return 'ok' } else { return 'radio' }
   } catch { return 'radio' } finally { $c.Close() }
 }
+# The radio's clock (the IC-7100 loses it when its backup battery runs down; it read 2000-02-18 on 2026-12-09): once
+# an hour, and when the radio answers again, read it through rigctld and set it to this PC's local time and UTC
+# offset when it is more than 2 minutes off. The radio keeps whole minutes only.
+function Sync-RadioClock {
+  $c = New-Object Net.Sockets.TcpClient
+  try {
+    $t = $c.ConnectAsync('127.0.0.1', $RigPort); if (-not $t.Wait(3000) -or -not $c.Connected) { return }
+    $s = $c.GetStream(); $s.ReadTimeout = 8000; $w = New-Object IO.StreamWriter($s); $w.AutoFlush = $true; $r = New-Object IO.StreamReader($s)
+    $w.Write("+\get_clock`n")
+    $txt = ''; for ($i = 0; $i -lt 4; $i++) { $l = $r.ReadLine(); if ($null -eq $l) { break }; $txt += "$l`n"; if ($l -like 'RPRT*') { break } }
+    if ($txt -notmatch '(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})') { return }
+    $radio = [DateTime]::ParseExact($Matches[1], 'yyyy-MM-ddTHH:mm:ss', $null)
+    if ([math]::Abs(([DateTime]::Now - $radio).TotalSeconds) -lt 120) { return }
+    $off = [TimeZoneInfo]::Local.GetUtcOffset([DateTime]::Now)
+    $z = '{0}{1:00}' -f ($(if ($off.TotalMinutes -lt 0) { '-' } else { '+' })), [math]::Abs($off.Hours)
+    $now = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss') + $z
+    $w.Write("+\set_clock $now`n"); for ($i = 0; $i -lt 3; $i++) { $l = $r.ReadLine(); if ($null -eq $l -or $l -like 'RPRT*') { break } }
+    Write-RigLog "radio clock was $($Matches[1]): set to $now"
+  } catch { } finally { $c.Close() }
+}
 function Write-RigLog([string]$m) { "$(Get-Date -Format s) $m" | Add-Content (Join-Path $PSScriptRoot 'w1giv-rigctld-exits.log') }
 function Restart-Wsjtx([string]$why) {
   if (-not $RestartTask -or ([DateTime]::Now - $script:lastWsjtx).TotalSeconds -lt 120) { return }
@@ -109,6 +129,7 @@ function Enable-WsjtxTx {
   } catch { }
 }
 $nextRig = [DateTime]::Now.AddSeconds(30)
+$nextClock = [DateTime]::MinValue
 
 $headers = @{ 'X-W1GIV' = '1' }
 $wait = 5000
@@ -122,6 +143,7 @@ while ($true) {
       $rigBad = 0; $rigBackoff = 30
       if ($radioDown) { Write-RigLog 'radio answering again' }
       if ($radioDown -or $needWsjtx) { Restart-Wsjtx 'rig back' }
+      if ($radioDown -or [DateTime]::Now -ge $nextClock) { $nextClock = [DateTime]::Now.AddHours(1); Sync-RadioClock }
       $radioDown = $false; $needWsjtx = $false
     } elseif ($state -eq 'radio') {
       $rigBad = 0
