@@ -87,7 +87,7 @@ export default function Digital() {
     const a = d && inst ? rowAction(d, rowCtx(inst, Date.now(), stalled)) : null;
     if (!d || !a || !guarded(bare(d.call))) return;
     const t = Date.now(), soon = answerDeadline(d.utc, inst!.periodS ?? 15, t) > t;
-    reply(d, a === 'rescue' ? `Picking the contact with ${d.call} back up.` : a === 'tail' ? `Calling ${d.call} in the next slot.` : soon ? `Answering ${d.call} now.` : `Answering ${d.call} at the next slot.`);
+    reply(d, a === 'rescue' ? `Picking the contact with ${d.call} back up.` : a === 'tail' ? `Calling ${d.call} in the next slot.` : soon ? `Answering ${d.call} now.` : `Answering ${d.call}, late in the slot.`);
   };
   const halt = () => {
     setArmed(null);

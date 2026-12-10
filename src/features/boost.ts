@@ -65,6 +65,8 @@ export class Boost {
       const w = st.txMessage.trim().toUpperCase().split(/\s+/), dx = bare(st.dxCall), m = /^(R?)[+-]\d{2}$/.exec(w.at(-1) ?? '');
       if (!dx || w.length !== 3 || bare(w[0]) !== dx || !m) return;
       const pm = periodS(st) * 1000, now = clock().getTime();
+      // started late: not hearing half a report says nothing about our power
+      if (now % pm > pm / 6) return;
       const s: Sent = { dx, band: bandOf(st.dialHz), r: m[1] === 'R', at: now };
       // the last moment before our next slot: their period is decoded, and the radio needs a moment to take the power
       s.timer = setTimeout(() => { void this.raise(inst); }, Math.floor(now / pm) * pm + 2 * pm - 900 - now);

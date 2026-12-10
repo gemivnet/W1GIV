@@ -127,3 +127,12 @@ test('boost: the feature starts with the server, and the page can switch it off'
   assert.deepEqual(await h({ log, body: async () => ({ on: false }) }), { on: false });
   assert.equal(hubFor(log, cfg).json().boost!.on, false);
 });
+
+test('boost: a report that started late, so only part of it went out, is no reason for more power', async (t) => {
+  const { b, st, radio, inst } = setup();
+  clean(t, b);
+  const msg = `K1ABC ${me.callsign} -11`;
+  at('00:08.300'); st(); st({ transmitting: true, txMessage: msg }); at('00:13.700'); st({ txMessage: msg });
+  at('00:29.100'); assert.equal(await b.raise(inst()), false);
+  assert.deepEqual(radio.sets, []);
+});

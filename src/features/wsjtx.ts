@@ -331,7 +331,7 @@ export function answerDeadline(utc: string, periodSec: number, now: number): num
   const p = periodSec * 1000;
   // WSJT-X starts a late transmission until 75% of the slot (mainwindow.cpp, fTR < 0.75), skipping what was missed;
   // the other side still decodes it with a second or so lost. The operator's call: up to 1.5 s late on FT8
-  // (FT4 0.75 s), after that the page offers "answer next" and WSJT-X sends it a slot later.
+  // (FT4 0.75 s) is on time; after that the page says the answer goes out late.
   const late = p * 0.1;
   return t + p + late;
 }
@@ -507,6 +507,23 @@ export class Hub {
     return r;
   }
 
+  /**
+   * The helper's poll, held open while idle: pressing Enable Tx is wanted within a moment of the click, and a helper
+   * asleep for 5 s cost N2FBV's answer most of its slot (2026-12-10). Shorter than the helper's own 5 s timeout.
+   */
+  async audioPoll(volume: number, holdMs = 3500): Promise<ReturnType<Hub['audioReport']>> {
+    const now = () => Date.now(), end = now() + holdMs;
+    let r = this.audioReport(volume);
+    const idle = () => r.pollMs >= 5000 && !r.restartRig && !r.restartWsjtx && !r.enableTx;
+    if (!idle() || ![...this.instances.values()].some((i) => i.status && clock().getTime() - Date.parse(i.lastSeen) < STALE_MS)) return r;
+    while (idle() && now() < end) {
+      await new Promise((f) => { setTimeout(f, 100); });
+      const busy = [...this.instances.values()].some((i) => i.status?.txEnabled || i.status?.transmitting);
+      if (busy || this.enableTxAt !== undefined || this.restartRigAt !== undefined) r = this.audioReport(volume);
+    }
+    return idle() ? { ...r, pollMs: 100 } : r;
+  }
+
   private audioReportInner(volume: number): { volume: number | null; pollMs: number; enableTx?: true } {
     const now = clock().getTime();
     this.audio.volume = volume; this.audio.at = new Date(now).toISOString();
@@ -666,7 +683,7 @@ export class Hub {
       if (this.haltedAt >= asked || !now || now.txEnabled || now.transmitting || bare(now.dxCall) !== call) return;
       this.enableFor = { inst, call };
       this.enableTxAt = clock().getTime();
-    }, 500);
+    }, 300);
     t.unref?.();
   }
 
@@ -1423,10 +1440,10 @@ export const wsjtx: Feature = {
         if (d.band && inst.status?.dialHz && d.band !== bandOf(inst.status.dialHz)) throw new Bad(`that was heard on ${d.band.toLowerCase()}, and the radio has moved`);
         const held = hubFor(c.log, c.cfg).heldReason();
         if (held) throw new Bad(`transmitting is held: ${held}`);
-        // past the cutoff WSJT-X holds the answer for the next slot opposite theirs, which is what a late click wants
+        // past the cutoff it still starts right away, until 75% of the slot; after that it goes in their next turn
         const now = clock().getTime();
         const ps = inst.status ? periodS(inst.status) : 15;
-        const next = !!inst.status && now > answerDeadline(d.utc, ps, now);
+        const next = !!inst.status && now > answerDeadline(d.utc, ps, now) + ps * 650;
         const hub = hubFor(c.log, c.cfg);
         hub.clicked(inst);
         await hub.answer(inst, d);
@@ -1441,7 +1458,7 @@ export const wsjtx: Feature = {
       method: 'POST', path: '/api/wsjtx/audio', handle: wrap(async (c) => {
         const v = Number((await obj(c)).volume);
         if (!(v >= 0 && v <= 1)) throw new Bad('volume: 0 to 1');
-        return hubFor(c.log, c.cfg).audioReport(v);
+        return hubFor(c.log, c.cfg).audioPoll(v);
       }),
     },
     {

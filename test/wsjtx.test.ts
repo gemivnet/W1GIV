@@ -555,6 +555,25 @@ test('wsjtx: Call CQ with Enable Tx off asks the helper once to tick it, and onl
   assert.equal(hub.audioReport(0.5).enableTx, undefined, 'a request over 10 s old is dropped');
 });
 
+test('wsjtx: the helper\'s idle poll is held open, so Enable Tx is pressed at once after a click (N2FBV)', async (t) => {
+  clean(t);
+  const { st, hub, inst } = rig({ txEnabled: false });
+  at('00:00.000'); st({ txEnabled: false });
+  let t0 = Date.now();
+  const idle = await hub.audioPoll(0.5, 300);
+  assert.ok(Date.now() - t0 >= 300); assert.equal(idle.enableTx, undefined); assert.ok(idle.pollMs < 500, 'and asks again at once');
+  t0 = Date.now();
+  const p = hub.audioPoll(0.5, 3000);
+  hub.markSiteCq(inst(), 'CQ K1ABC FN42'); hub.requestEnableTx();
+  assert.equal((await p).enableTx, true); assert.ok(Date.now() - t0 < 1000);
+  // a Halt drops the press while the poll is held
+  const q = hub.audioPoll(0.5, 300);
+  hub.markSiteCq(inst(), 'CQ K1ABC FN42'); hub.requestEnableTx(); await hub.haltAll(false);
+  assert.equal((await q).enableTx, undefined);
+  st({ txEnabled: true });
+  t0 = Date.now(); assert.equal((await hub.audioPoll(0.5, 3000)).pollMs, 1000); assert.ok(Date.now() - t0 < 500, 'transmit on: answered at once');
+});
+
 test('wsjtx: Restart radio from the site reaches the helper once, and only within a minute', (t) => {
   clean(t);
   const { st, hub } = rig({ txEnabled: false });

@@ -152,14 +152,13 @@ export function periodStart(utc: string, now = Date.now()): number {
 }
 /**
  * The last moment an answer to a decode still goes out in the next period: a reply that starts later than this into
- * our slot is too short to decode (FT8 about 4 s, FT4 about 2 s), and WSJT-X would hold it a whole cycle, by when the
- * station has moved on. Same rule as the server's (src/features/wsjtx.ts answerDeadline).
+ * our slot may be too short to decode. Same rule as the server's (src/features/wsjtx.ts answerDeadline).
  */
 export function answerDeadline(utc: string, periodS: number, now = Date.now()): number {
   const p = periodS * 1000;
   // WSJT-X starts a late transmission until 75% of the slot (mainwindow.cpp, fTR < 0.75), skipping what was missed;
   // the other side still decodes it with a second or so lost. The operator's call: up to 1.5 s late on FT8
-  // (FT4 0.75 s), after that the page offers "answer next" and WSJT-X sends it a slot later.
+  // (FT4 0.75 s) is on time; after that the page says the answer goes out late.
   const late = p * 0.1;
   return periodStart(utc, now) + p + late;
 }
