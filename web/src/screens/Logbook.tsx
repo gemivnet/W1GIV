@@ -24,7 +24,8 @@ const VIEWS: { value: View; label: string }[] = [
 
 export default function Logbook() {
   const { stations, status, refresh } = useApp();
-  const { go } = useRouter();
+  const { go, path: here } = useRouter();
+  const undo = Number(new URLSearchParams(here.split('?')[1] ?? '').get('undo')) || 0;
   const [view, setView] = useState<View>('all');
   const [station, setStation] = useState('');
   const [bandF, setBand] = useState('');
@@ -124,6 +125,11 @@ export default function Logbook() {
         <button className="btn" disabled={!!busy} onClick={pull}>{busy === 'pull' ? 'Pulling…' : 'Pull from LoTW'}</button>
       </PageHeader>
 
+      {undo > 0 && (
+        <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13, display: 'flex', gap: 10, alignItems: 'center' }}>QSO deleted.
+          <button className="btn" type="button" onClick={() => void api.restoreQso(undo).then((r) => { refresh(); go(`/qso/${r.id}`); }, (e: Error) => { setNote(e.message); go('/logbook'); })}>Undo</button>
+        </div>
+      )}
       {note && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{note}</div>}
       {!!held.data && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>
         {held.data} QSO{held.data === 1 ? '' : 's'} from WSJT-X {held.data === 1 ? 'is' : 'are'} held for review and not in the log yet. <Link to="/digital">Review on the Digital page</Link>.</div>}

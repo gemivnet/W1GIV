@@ -10,6 +10,7 @@ import { Seg } from '../components/ui';
 import { rst } from '../format';
 import { rigsApi, useRigState } from '../api/rigs';
 import { ModeCard, WsjtxSettings, WsjtxStatus } from '../components/WsjtxPanel';
+import { RadioPart } from '../components/RadioGate';
 import { HeardCard } from '../components/HeardCard';
 import { usePoll } from '../api/spots';
 import { gridPath } from '../geo';
@@ -23,7 +24,7 @@ const fmtUtc = (u: string) => (/^\d{6}$/.test(u) ? `${u.slice(0, 2)}:${u.slice(2
  * periods alternate white and grey so each period reads as one block (older ones are also dimmed).
  */
 /** Worked this call on this band already (in any mode): the log needs nothing from them here. */
-const workedHere = (d: WDecode) => !!d.call && (d.needed === null || d.needed === 'mode');
+const workedHere = (d: WDecode) => !!d.call && d.band !== '' && (d.needed === null || d.needed === 'mode');
 function rowColor(d: WDecode, hi: boolean, period: number): string | undefined {
   if (d.toMe) return '#FAD4D4'; // light red (the owner's call, 2026-12-09: CQs are the greens)
   if (workedHere(d)) return '#E6E7EA';
@@ -313,7 +314,7 @@ export default function Digital() {
 
           {inst.callers && inst.callers.length > 0 && <Callers inst={inst} answer={answer} answerable={answerable} />}
 
-          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+          <RadioPart style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
             <section className="card" aria-label="Band activity" style={{ flex: '1 1 560px', minWidth: 0, overflow: 'hidden' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 14px 6px', flexWrap: 'wrap' }}>
                 <h2>Band activity</h2>{inst.band && <span className="chip">{inst.band.toLowerCase()}</span>}<div style={{ flex: 1 }} />
@@ -469,7 +470,7 @@ export default function Digital() {
               {RecentFt8()}
 
             </div>
-          </div>
+          </RadioPart>
         </>
       )}
 

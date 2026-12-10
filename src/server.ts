@@ -355,6 +355,10 @@ export function createApp(cfg: Config, log: Log) {
         const r = log.qso(Number(one[1]));
         return r ? send(res, 200, qsoJson(r, cfg.qrzLogbooks)) : send(res, 404, { error: 'not found' });
       }
+      const undo = /^\/api\/qsos\/restore\/(\d+)$/.exec(p);
+      if (req.method === 'POST' && undo) {
+        try { const id = log.restoreQso(Number(undo[1])); kickQrz(cfg, log); return send(res, 200, { id }); } catch (e) { return send(res, 422, { error: (e as Error).message }); }
+      }
       if ((req.method === 'PUT' || req.method === 'DELETE') && one) {
         const id = Number(one[1]);
         if (!log.qso(id)) return send(res, 404, { error: 'not found' });

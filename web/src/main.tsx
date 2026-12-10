@@ -38,7 +38,7 @@ import Satellites from './screens/Satellites';
 import { UtcClock } from './components/UtcClock';
 import { TxMeter } from './components/TxMeter';
 import { SyncBanner } from './components/SyncBanner';
-import { RadioGate } from './components/RadioGate';
+import { RadioGate, RadioPart } from './components/RadioGate';
 import Nets from './screens/Nets';
 
 /** Pages that show the LoTW failure banner: where new QSOs are made and where their upload state is read. */
@@ -79,7 +79,7 @@ function Shell() {
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}><TxMeter compact /><UtcClock size={18} label={false} /></div>
       </div>
       <Sidebar status={status} open={open} onNavigate={() => setOpen(false)} />
-      <main className="page" id="main" tabIndex={-1}>{SYNC_BANNER.has(route) && <SyncBanner />}{RADIO_PAGES.has(route) ? <RadioGate><Page /></RadioGate> : <Page />}</main>
+      <main className="page" id="main" tabIndex={-1}>{SYNC_BANNER.has(route) && <SyncBanner />}{RADIO_PAGES.has(route) ? <RadioGate>{route === '/scanner' || route === '/tune' ? <RadioPart><Page /></RadioPart> : <Page />}</RadioGate> : <Page />}</main>
     </div>
   );
 }

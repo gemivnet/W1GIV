@@ -95,11 +95,11 @@ function Detail({ q, crumb, onChanged }: { q: Qso; crumb: React.ReactNode; onCha
   async function remove() {
     const ask = sent
       ? `LoTW already has this QSO with ${q.call} and keeps it. Mark it busted, so it no longer counts and comes off QRZ?`
-      : `Delete the QSO with ${q.call}? It comes off QRZ too.`;
+      : `Delete the QSO with ${q.call}? It comes off QRZ too. You can undo it from the Logbook.`;
     if (!confirm(ask)) return;
     try {
       const r = await api.deleteQso(q.id);
-      if (r.deleted) go('/logbook'); else { setMsg('Marked busted.'); onChanged(); }
+      if (r.deleted) go(`/logbook${r.undo ? `?undo=${r.undo}` : ''}`); else { setMsg('Marked busted.'); onChanged(); }
     } catch (e) { setMsg((e as Error).message); }
   }
   const others = useLoad(() => api.qsos({ call: q.call, limit: 20 }), [q.call]);

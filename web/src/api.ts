@@ -1,5 +1,5 @@
 // Typed client for the w1giv backend (same origin). Shapes mirror src/server.ts and src/extras.ts.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 
 export type StationKind = 'fixed' | 'portable' | 'mobile';
 export interface Position { grid: string; state?: string; county?: string; at?: string; source?: string }
@@ -102,7 +102,9 @@ export const api = {
   /** An unsent QSO changes in place; a sent one whose call, band, mode or time changes comes back as a new id (the old one busted). */
   editQso: (id: number, e: QsoEdit) =>
     call<{ id: number; busted?: number; qso: Qso }>(`/api/qsos/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(e) }).then((r) => r.data),
-  deleteQso: (id: number) => call<{ deleted: boolean; busted: boolean }>(`/api/qsos/${id}`, { method: 'DELETE' }).then((r) => r.data),
+  deleteQso: (id: number) => call<{ deleted: boolean; busted: boolean; undo?: number }>(`/api/qsos/${id}`, { method: 'DELETE' }).then((r) => r.data),
+  /** Put a deleted QSO back (`undo` from deleteQso). */
+  restoreQso: (undo: number) => call<{ id: number }>(`/api/qsos/restore/${undo}`, { method: 'POST' }).then((r) => r.data),
   /** ADIF download URL for these filters (or ids). */
   adifUrl: (params: Record<string, string | number | boolean | undefined>) => {
     const q = new URLSearchParams();
@@ -120,14 +122,22 @@ export function nextEndorsement(confirmed: number): number {
   return Math.floor(confirmed / 5) * 5 + 5;
 }
 
-/** Load once (and again when deps change); `reload` refetches. */
+/**
+ * Load once (and again when deps change); `reload` refetches. A refetch that fails keeps the last good data and says so
+ * in `stale`; `error` means there is nothing to show (the first load, or new deps, failed).
+ */
 export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
-  const [state, setState] = useState<{ data?: T; error?: string; loading: boolean }>({ loading: true });
+  const [state, setState] = useState<{ data?: T; error?: string; stale?: string; loading: boolean }>({ loading: true });
   const [tick, setTick] = useState(0);
+  const key = useRef<unknown[] | null>(null); // the deps the data on screen belongs to
   useEffect(() => {
     let live = true;
     setState((s) => ({ ...s, loading: true }));
-    fn().then((data) => live && setState({ data, loading: false }), (e: Error) => live && setState({ error: e.message, loading: false }));
+    fn().then((data) => { if (live) { key.current = deps; setState({ data, loading: false }); } }, (e: Error) => {
+      if (!live) return;
+      const same = key.current !== null && key.current.length === deps.length && key.current.every((x, i) => Object.is(x, deps[i]));
+      setState((s) => (same ? { data: s.data, stale: e.message, loading: false } : { error: e.message, loading: false }));
+    });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tick]);

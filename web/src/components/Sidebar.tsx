@@ -1,4 +1,5 @@
 // Left navigation from the canvas's Sidebar component, with live log counts and sync state.
+import { useApp } from '../app';
 import { useEffect, useState } from 'react';
 import { useNotifyPermission } from '../api/reminders';
 import { rigsApi } from '../api/rigs';
@@ -59,6 +60,7 @@ export function Sidebar({ status, open, onNavigate }: { status?: Status; open: b
   const certs = status && Array.isArray(status.certificates) ? status.certificates : [];
   const cert = certs.find((c) => c.status === 'active') ?? certs[0];
   const sync = status?.lastSync;
+  const { down } = useApp();
   return (
     <nav aria-label="Main" className={open ? 'side open' : 'side'}>
       <div className="side-brand" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '0 8px' }}>
@@ -93,9 +95,9 @@ export function Sidebar({ status, open, onNavigate }: { status?: Status; open: b
       <div style={{ flex: 1 }} />
       <div style={{ background: '#fff', border: '1px solid var(--line)', borderRadius: 10, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-          <span style={{ width: 7, height: 7, borderRadius: '50%', background: status ? 'var(--green)' : '#C7C7CC' }} />
+          <span style={{ width: 7, height: 7, borderRadius: '50%', background: down ? '#C8102E' : status ? 'var(--green)' : '#C7C7CC' }} />
           <span style={{ fontWeight: 600 }}>w1giv server</span>
-          <span style={{ color: 'var(--muted)', marginLeft: 'auto' }}>{status ? 'online' : 'connecting'}</span>
+          <span style={{ color: 'var(--muted)', marginLeft: 'auto' }}>{down ? 'not answering' : status ? 'online' : 'connecting'}</span>
         </div>
         <div style={{ color: 'var(--muted)' }}>LoTW {sync ? `${sync.ok ? 'synced' : 'sync failed'} ${ago(sync.finished)}` : 'not synced yet'}</div>
         <div style={{ color: 'var(--muted)' }}>{cert ? `Certificate ${cert.call}: ${cert.status.replace('-', ' ')}` : 'No LoTW certificate'}</div>

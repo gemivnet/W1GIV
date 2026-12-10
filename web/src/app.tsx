@@ -2,19 +2,20 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { api, type Station, type Status } from './api';
 
-interface AppState { status?: Status; stations: Station[]; refresh: () => void }
-const Ctx = createContext<AppState>({ stations: [], refresh: () => {} });
+interface AppState { status?: Status; /** The server did not answer the last status poll. */ down: boolean; stations: Station[]; refresh: () => void }
+const Ctx = createContext<AppState>({ down: false, stations: [], refresh: () => {} });
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<Status>();
   const [stations, setStations] = useState<Station[]>([]);
-  const refresh = () => { api.status().then(setStatus, () => {}); api.stations().then(setStations, () => {}); };
+  const [down, setDown] = useState(false);
+  const refresh = () => { api.status().then((s) => { setStatus(s); setDown(false); }, () => setDown(true)); api.stations().then(setStations, () => {}); };
   useEffect(() => {
     refresh();
-    const t = setInterval(refresh, 60_000);
+    const t = setInterval(refresh, down ? 5_000 : 60_000);
     return () => clearInterval(t);
-  }, []);
-  return <Ctx.Provider value={{ status, stations, refresh }}>{children}</Ctx.Provider>;
+  }, [down]);
+  return <Ctx.Provider value={{ status, down, stations, refresh }}>{children}</Ctx.Provider>;
 }
 
 export const useApp = () => useContext(Ctx);

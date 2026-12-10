@@ -19,7 +19,7 @@ export interface WDecode {
   /** A directed CQ not meant for us ("CQ AS ..." from here), with why. */
   notForMe?: string;
   seq: number; utc: string; at: string; snr: number; dt: number; df: number; mode: string; message: string; lowConfidence: boolean;
-  cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: Needed; dx?: boolean; dxcc?: number;
+  cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: Needed; /** '' when the radio's frequency was unknown, so `needed` says nothing */ band?: string; dx?: boolean; dxcc?: number;
   wspr?: { freqHz: number; drift: number; dbm: number };
 }
 export interface WLogged { at: string; call: string; band: string; mode: string; id: number | null; error?: string; pending?: number }

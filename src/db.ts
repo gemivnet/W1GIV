@@ -361,10 +361,10 @@ export class Log {
     this.db.prepare('INSERT INTO state (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(k, v);
   }
 
-  event(kind: string, ok: boolean, summary: string, detail?: unknown): void {
-    this.db
+  event(kind: string, ok: boolean, summary: string, detail?: unknown): number {
+    return Number(this.db
       .prepare('INSERT INTO events (at, kind, ok, summary, detail) VALUES (?, ?, ?, ?, ?)')
-      .run(new Date().toISOString(), kind, ok ? 1 : 0, summary, detail === undefined ? null : JSON.stringify(detail));
+      .run(new Date().toISOString(), kind, ok ? 1 : 0, summary, detail === undefined ? null : JSON.stringify(detail)).lastInsertRowid);
   }
 
   events(limit = 50): { id: number; at: string; kind: string; ok: number; summary: string; detail: string | null }[] {
@@ -491,6 +491,13 @@ export class Log {
       next.QSO_DATE = iso.slice(0, 10).replace(/-/g, '');
       next.TIME_ON = iso.slice(11, 19).replace(/:/g, '');
     }
+    // a new band without a new frequency: the old frequency is on the wrong band
+    if (e.freq === undefined && next.FREQ && next.BAND !== r.band) {
+      const edges = bandEdges(next.BAND ?? '');
+      if (edges && (Number(next.FREQ) < edges[0] || Number(next.FREQ) > edges[1])) delete next.FREQ;
+    }
+    // a new call: the old call's entity and places are someone else's
+    if (next.CALL !== r.call) for (const k of CALL_FIELDS) delete next[k];
     const c = core(next);
     if (!c) throw new Error('call, band, date and time are needed');
     if (!bandEdges(c.band)) throw new Error(`band: ${c.band} is not an amateur band`);
@@ -502,7 +509,6 @@ export class Log {
       const fresh: AdifRecord = {};
       for (const [k, v] of Object.entries(next)) {
         if (/^APP_(LOTW|W1GIV)_/.test(k) || ['QSL_RCVD', 'QSLRDATE'].includes(k)) continue;
-        if (c.call !== r.call && ['DXCC', 'COUNTRY', 'STATE', 'CQZ', 'ITUZ', 'CNTY', 'PFX', 'CONT', 'IOTA'].includes(k)) continue;
         fresh[k] = v;
       }
       const a = this.addQso(fresh, 'edit', { noMerge: true });
@@ -522,11 +528,12 @@ export class Log {
    * the book through the delete trigger). One already sent to LoTW cannot be taken back there, so it is marked
    * busted instead: it stops counting and leaves QRZ.
    */
-  deleteQso(id: number): { deleted: boolean; busted: boolean } {
+  deleteQso(id: number): { deleted: boolean; busted: boolean; undo?: number } {
     const r = this.qso(id);
     if (!r) throw new Error('no such QSO');
     const sent = !!r.lotw_uploaded_at || r.lotw_status === 'uploaded' || r.lotw_status === 'in_lotw';
     if (sent) { this.markBusted(id); return { deleted: false, busted: true }; }
+    let undo = 0;
     this.db.exec('BEGIN');
     try {
       const has = (t: string) => !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
@@ -537,13 +544,26 @@ export class Log {
       if (has('contest_qsos')) this.db.prepare('UPDATE contest_qsos SET qso_id = NULL, created_main = 0 WHERE qso_id = ?').run(id);
       this.db.prepare('DELETE FROM lotw_records WHERE qso_id = ?').run(id);
       this.db.prepare('DELETE FROM qsos WHERE id = ?').run(id);
-      this.event('delete', true, `QSO ${id} (${r.call} ${r.band} ${r.mode} ${r.ts}) deleted`, { id, call: r.call });
+      undo = this.event('delete', true, `QSO ${id} (${r.call} ${r.band} ${r.mode} ${r.ts}) deleted`, { id, call: r.call, fields: JSON.parse(r.fields) as AdifRecord });
       this.db.exec('COMMIT');
     } catch (err) {
       this.db.exec('ROLLBACK');
       throw err;
     }
-    return { deleted: true, busted: false };
+    return { deleted: true, busted: false, undo };
+  }
+
+  /** Put back a QSO deleted from the QSO page, from the record its delete event kept. Once only. */
+  restoreQso(eventId: number): number {
+    const ev = this.db.prepare("SELECT detail FROM events WHERE id = ? AND kind = 'delete'").get(eventId) as { detail: string | null } | undefined;
+    const d = ev?.detail ? JSON.parse(ev.detail) as { id: number; call: string; fields?: AdifRecord; restored?: number } : undefined;
+    if (!d?.fields) throw new Error('that deleted QSO was not kept');
+    if (d.restored) throw new Error('that QSO was already put back');
+    const a = this.addQso(d.fields, 'restore', { noMerge: true });
+    if (!a) throw new Error('the deleted record is not usable');
+    this.db.prepare('UPDATE events SET detail = ? WHERE id = ?').run(JSON.stringify({ ...d, restored: a.id }), eventId);
+    this.event('restore', true, `QSO ${a.id} (${d.call}) put back after a delete`, { id: a.id });
+    return a.id;
   }
 
   /**
@@ -624,6 +644,9 @@ export class Log {
     this.db.prepare('DELETE FROM state WHERE k = ?').run(`lock.${name}`);
   }
 }
+
+/** Fields that describe the other station by its call. */
+const CALL_FIELDS = ['DXCC', 'COUNTRY', 'STATE', 'CQZ', 'ITUZ', 'CNTY', 'PFX', 'CONT', 'IOTA'];
 
 function statusFor(wanted: LotwStatus, st: Station | undefined): LotwStatus {
   if (wanted !== 'new') return wanted;

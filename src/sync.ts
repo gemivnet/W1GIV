@@ -137,7 +137,16 @@ export async function upload(cfg: Config, log: Log, opts: { dryRun?: boolean; fe
       // does not say which records it skipped in a form worth trusting, so the whole batch is marked uploaded; the
       // confirm pull moves only the QSOs LoTW reports to in_lotw, and sync() puts any uploaded QSO LoTW still does
       // not show after 72 hours back in the queue (requeueStuck), with an event.
-      if (res.ok) for (const r of g.rows) log.setLotw(r.id, { status: 'uploaded', uploadedAt: now });
+      // A contact edited while it was being signed: LoTW got the old version, so the new one stays queued.
+      if (res.ok) for (const r of g.rows) {
+        const cur = log.qso(r.id);
+        if (!cur) continue;
+        if (cur.call !== r.call || cur.band !== r.band || cur.mode !== r.mode || cur.submode !== r.submode || cur.ts !== r.ts) {
+          log.event('upload', false, `QSO ${r.id} (${r.call}) was edited while it was uploading; the corrected version goes up next time`, { id: r.id });
+          continue;
+        }
+        log.setLotw(r.id, { status: 'uploaded', uploadedAt: now });
+      }
       const label = g.loc === st ? st.id : `${st.id} ${g.loc.grid}`;
       log.event('upload', res.ok, `${label}: ${g.rows.length} QSOs, TQSL ${res.meaning}${cert.call !== st.callsign ? ` (signed as ${cert.call})` : ''}`, { code: res.code, output: res.output.slice(-4000) });
       out.push({ station: st.id, count: g.rows.length, ok: res.ok, sent: res.code === 0 || res.code === 9, meaning: g.loc === st ? res.meaning : `${g.loc.grid}: ${res.meaning}`, code: res.code });

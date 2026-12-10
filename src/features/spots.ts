@@ -14,7 +14,7 @@ import type { Log } from '../db.js';
 import { bandFromFreq, modeGroup } from '../qso.js';
 import { resolveCall } from './dxcc.js';
 import { gridToLatLon, pathTo } from '../geo.js';
-import { clock } from '../extras.js';
+import { awardScope, clock } from '../extras.js';
 
 export type SpotSource = 'cluster' | 'rbn' | 'pota';
 export type Needed = 'entity' | 'grid' | 'call' | 'band' | 'mode' | null;
@@ -503,13 +503,17 @@ export class Worked {
     if (!force && Date.now() - this.checked < 30_000) return;
     this.checked = Date.now();
     const s = log.db.prepare('SELECT COUNT(*) AS n, MAX(updated_at) AS u FROM qsos').get() as { n: number; u: string | null };
-    const sig = `${s.n}|${s.u}`;
+    // Only what counts for the live station's own awards: never an archived profile's contacts, never a busted call
+    const { home, scope } = awardScope(log.stationList);
+    const ids = home === null ? null : [...new Set([...scope.dxcc.stations, ...scope.vucc.stations])];
+    const sig = `${s.n}|${s.u}|${ids?.join(',')}`;
     if (sig === this.sig) return;
     this.sig = sig;
     this.calls.clear(); this.callBand.clear(); this.callBandMode.clear(); this.entities.clear(); this.grids.clear();
     this.entityBand.clear(); this.entityBandMode.clear();
     const rows = log.db.prepare(`SELECT DISTINCT call, band, mode_group AS mg, json_extract(fields, '$.DXCC') AS dx,
-      upper(substr(coalesce(json_extract(fields, '$.GRIDSQUARE'), ''), 1, 4)) AS g FROM qsos`).all() as
+      upper(substr(coalesce(json_extract(fields, '$.GRIDSQUARE'), ''), 1, 4)) AS g FROM qsos
+      WHERE coalesce(json_extract(fields, '$.APP_W1GIV_BUSTED'), '') != 'Y'${ids ? ` AND station IN (${ids.map(() => '?').join(',')})` : ''}`).all(...(ids ?? [])) as
       { call: string; band: string; mg: string; dx: string | number | null; g: string }[];
     for (const r of rows) {
       const base = splitCall(r.call).base;

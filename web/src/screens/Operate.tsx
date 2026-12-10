@@ -14,6 +14,7 @@ import { solarApi, conditionCls, bandRange } from '../api/solar';
 import { useNextPass } from '../api/sats';
 import { localTime, lookupApi, lookupSources, qslLine } from '../api/lookup';
 import { CallLink, qrzUrl } from '../components/CallLink';
+import { RadioPart } from '../components/RadioGate';
 import { nextFollowedNet } from '../api/nets';
 
 const pad = (x: number) => String(x).padStart(2, '0');
@@ -55,6 +56,8 @@ function useNow() {
   return now;
 }
 
+/** Data modes as ADIF writes them: mode, and submode where there is one. */
+const DATA_ADIF: Record<string, [string, string?]> = { FT8: ['FT8'], FT4: ['MFSK', 'FT4'], RTTY: ['RTTY'], PSK31: ['PSK', 'PSK31'], JS8: ['MFSK', 'JS8'], OLIVIA: ['OLIVIA'], JT65: ['JT65'], MSK144: ['MSK144'], Q65: ['MFSK', 'Q65'] };
 const EMPTY = { call: '', name: '', grid: '', qth: '', notes: '' };
 const muted = { color: 'var(--muted)' };
 
@@ -97,12 +100,21 @@ export default function Operate() {
 
   // Log form
   const [f, setF] = useState(EMPTY);
+  const auto = useRef<Partial<Record<'name' | 'grid' | 'qth', string>>>({});
+  const [dataMode, setDataMode] = useState(() => localStorage.getItem('operate.dataMode') ?? 'FT8');
   const [sent, setSent] = useState(defRst('USB'));
   const [rcvd, setRcvd] = useState(defRst('USB'));
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string }>();
   const set = (k: keyof typeof EMPTY) => (e: { target: { value: string } }) =>
-    setF({ ...f, [k]: k === 'call' ? e.target.value.toUpperCase().replace(/\s/g, '') : e.target.value });
+    setF((cur) => {
+      if (k !== 'call') return { ...cur, [k]: e.target.value };
+      const call = e.target.value.toUpperCase().replace(/\s/g, '');
+      const next = { ...cur, call };
+      // what the lookup filled in for the old call goes; what was typed by hand stays
+      if (call !== cur.call) for (const x of ['name', 'grid', 'qth'] as const) if (auto.current[x] !== undefined && cur[x] === auto.current[x]) next[x] = '';
+      return next;
+    });
 
   function pickMode(m: ModeKey) {
     // in a 60 m channel the dial moves with the mode: CW on the channel centre, voice and data 1.5 kHz below it
@@ -139,22 +151,28 @@ export default function Operate() {
   // Worked before: the typed call, across every station
   const [lookCall, setLookCall] = useState('');
   useEffect(() => { const t = setTimeout(() => setLookCall(f.call.trim()), 300); return () => clearTimeout(t); }, [f.call]);
-  const worked = useLoad(() => (lookCall.length >= 3 ? api.qsos({ call: lookCall, limit: 5 }) : Promise.resolve(undefined)), [lookCall]);
+  const worked = useLoad(() => (lookCall.length >= 3 ? api.qsos({ call: lookCall, limit: 5 }).then((r) => ({ ...r, for: lookCall })) : Promise.resolve(undefined)), [lookCall]);
   const prev = worked.data?.rows[0];
   // Callsign lookup: local FCC license data, then callook, QRZ when configured, cty for the entity
-  const look = useLoad(() => (lookCall.length >= 3 ? lookupApi.lookup(lookCall) : Promise.resolve(undefined)), [lookCall]);
+  const look = useLoad(() => (lookCall.length >= 3 ? lookupApi.lookup(lookCall).then((r) => ({ ...r, for: lookCall })) : Promise.resolve(undefined)), [lookCall]);
   // Fill name, grid and QTH from the lookup (or the last QSO with them) into empty fields; they stay editable
   useEffect(() => {
-    const L = look.data?.found ? look.data : undefined;
-    const p = worked.data?.rows[0];
+    // answers for an earlier spelling of the call (typed slowly) are someone else's
+    const L = look.data?.found && look.data.for === lookCall ? look.data : undefined;
+    const p = worked.data?.for === lookCall ? worked.data.rows[0] : undefined;
     if (!L && !p) return;
     const qth = L ? [L.city, L.state, L.state ? '' : L.country].filter(Boolean).join(', ') : '';
-    setF((cur) => (cur.call.trim() !== lookCall ? cur : {
-      ...cur,
-      name: cur.name || L?.name || p?.fields.NAME || '',
-      grid: cur.grid || L?.grid || p?.fields.GRIDSQUARE || '',
-      qth: cur.qth || qth || p?.fields.QTH || '',
-    }));
+    setF((cur) => {
+      if (cur.call.trim() !== lookCall) return cur;
+      const next = {
+        ...cur,
+        name: cur.name || L?.name || p?.fields.NAME || '',
+        grid: cur.grid || L?.grid || p?.fields.GRIDSQUARE || '',
+        qth: cur.qth || qth || p?.fields.QTH || '',
+      };
+      for (const k of ['name', 'grid', 'qth'] as const) if (!cur[k] && next[k]) auto.current[k] = next[k];
+      return next;
+    });
   }, [look.data, worked.data, lookCall]);
   const net = usePoll(() => nextFollowedNet(), [], 300_000);
 
@@ -196,9 +214,13 @@ export default function Operate() {
     if (live.kind === 'mobile' && live.here?.state) rec.MY_STATE = live.here.state;
     if (live.kind === 'mobile' && live.here?.county) rec.MY_CNTY = live.here.state ? `${live.here.state},${live.here.county}` : live.here.county;
     if (bnd) rec.BAND = bnd.adif;
-    if (md === 'LSB' || md === 'USB') { rec.MODE = 'SSB'; rec.SUBMODE = md; } else rec.MODE = md === 'DATA' ? 'FT8' : md;
+    if (md === 'LSB' || md === 'USB') { rec.MODE = 'SSB'; rec.SUBMODE = md; } else {
+      const [m, sm] = md === 'DATA' ? DATA_ADIF[dataMode] ?? [dataMode] : [md];
+      rec.MODE = m!; if (sm) rec.SUBMODE = sm;
+    }
     const opt: Record<string, string | undefined> = {
-      RST_SENT: sent, RST_RCVD: rcvd, NAME: f.name, GRIDSQUARE: f.grid, QTH: f.qth, COMMENT: f.notes, MY_RIG: live.rig, MY_ANTENNA: live.antenna,
+      RST_SENT: sent, RST_RCVD: rcvd, NAME: f.name, GRIDSQUARE: f.grid, QTH: f.qth, COMMENT: f.notes, // the antenna is left to the server, which knows the one for this band
+      MY_RIG: rig.data?.model || rig.data?.name || live.rig,
     };
     for (const [k, v] of Object.entries(opt)) if (v?.trim()) rec[k] = v.trim();
     setBusy(true); setNote(undefined);
@@ -262,7 +284,7 @@ export default function Operate() {
       <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <div style={{ flex: '1 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 18 }}>
 
-          <section className="card" aria-label="Radio" style={{ padding: '18px 22px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <section className="card" aria-label="Radio" style={{ padding: '18px 22px' }}><RadioPart style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div style={{ display: 'flex', alignItems: 'flex-end', gap: 14, flexWrap: 'wrap' }}>
               <div style={{ minWidth: 0 }}>
                 <div className="lbl" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -321,7 +343,7 @@ export default function Operate() {
                 </div>
               )}
             </div>
-          </section>
+          </RadioPart></section>
 
           <section className="card" aria-label="Log a contact" style={{ padding: '18px 22px', display: 'flex', gap: 20, flexWrap: 'wrap' }}>
             <form onSubmit={submit} style={{ flex: '1 1 380px', minWidth: 0, display: 'grid', gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 12, alignItems: 'start' }}>
@@ -338,9 +360,12 @@ export default function Operate() {
               <div style={{ gridColumn: 'span 4', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <span className="chip m">{freqLabel}</span>
                 <span className="chip">{bnd ? band(bnd.adif) : 'Out of band'}</span>
-                <span className="chip">{md === 'DATA' ? 'FT8' : md}</span>
-                {live?.rig && <span className="chip">{live.rig}</span>}
-                {live?.antenna && <span className="chip">{live.antenna}</span>}
+                {md === 'DATA'
+                  ? <select className="inp" aria-label="Data mode" value={dataMode} onChange={(e) => { setDataMode(e.target.value); localStorage.setItem('operate.dataMode', e.target.value); }} style={{ height: 26, width: 'auto', fontSize: 12, padding: '0 6px' }}>
+                      {Object.keys(DATA_ADIF).map((m) => <option key={m}>{m}</option>)}
+                    </select>
+                  : <span className="chip">{md}</span>}
+                <span className="chip">{rigName}</span>
                 <span className="chip">{stationLabel}</span>
                 <div style={{ flex: 1 }} />
                 <button className="btn" type="button" onClick={() => { clear(); setNote(undefined); }}>Clear</button>

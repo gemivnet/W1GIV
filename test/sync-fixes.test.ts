@@ -152,3 +152,14 @@ test('upload: LoTW rejecting the file, or an unreadable answer, is not ok and le
     assert.equal(t.log.qso(a.id)!.lotw_status, 'new');
   } finally { t.done(); }
 });
+
+test('a contact edited while its upload is running stays queued: LoTW got the old version', async () => {
+  const t = setup();
+  try {
+    const a = t.log.addQso(rec({}), 'test')!, b = t.log.addQso(rec({ CALL: 'K2ZZZ', TIME_ON: '1600' }), 'test')!;
+    const slow = (async (u: string | URL) => { t.log.editQso(a.id, { call: 'K9ZZZ' }); return t.lotw(u); }) as unknown as typeof fetch;
+    await upload(t.cfg, t.log, { fetchImpl: slow });
+    assert.equal(t.log.qso(a.id)!.lotw_status, 'new');
+    assert.equal(t.log.qso(b.id)!.lotw_status, 'uploaded');
+  } finally { t.done(); }
+});

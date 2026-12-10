@@ -253,7 +253,7 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
   }
   function onKey(e: React.KeyboardEvent) {
     const m = /^F([1-8])$/.exec(e.key);
-    if (m) { e.preventDefault(); const k = KEYS[Number(m[1]) - 1]!; fkey(k[0], k[2]); }
+    if (m) { e.preventDefault(); if (e.repeat) return; /* a held key sends once */ const k = KEYS[Number(m[1]) - 1]!; fkey(k[0], k[2]); }
     if (e.key === 'Escape') { if (online && mode === 'CW') void stopCw().catch(() => {}); clear(); }
   }
   async function end() {

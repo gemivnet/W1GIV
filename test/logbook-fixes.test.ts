@@ -147,7 +147,7 @@ test('QSO page: delete removes an unsent QSO (card and QRZ copy with it); a sent
   const a = log.addQso(q({ CALL: 'K1DEL' }), 't')!;
   log.setQrz(a.id, { status: 'uploaded', logid: '55', hash: 'x' });
   queueCard(log, { qsoId: a.id });
-  assert.deepEqual(log.deleteQso(a.id), { deleted: true, busted: false });
+  { const { undo, ...d } = log.deleteQso(a.id); assert.deepEqual(d, { deleted: true, busted: false }); assert.ok(undo); }
   assert.equal(log.qso(a.id), undefined);
   assert.equal((log.db.prepare('SELECT COUNT(*) n FROM qrz_deletes').get() as { n: number }).n, 1);
   const b = log.addQso(q({ CALL: 'K1KEEP', TIME_ON: '1400' }), 't')!;
@@ -250,7 +250,7 @@ test('HTTP: security headers, history import, edit and delete, ADIF export of a 
     assert.match(adi.headers.get('content-disposition')!, /attachment/);
     assert.equal(parseAdif(Buffer.from(await adi.arrayBuffer())).records[0]!.CALL, 'K1OLE');
     const del = await fetch(`${base}/api/qsos/${row.id}`, { method: 'DELETE', headers: w });
-    assert.deepEqual(await del.json(), { deleted: true, busted: false });
+    { const { undo, ...d } = await del.json() as { undo: number }; assert.deepEqual(d, { deleted: true, busted: false }); assert.ok(undo); }
     assert.equal((await fetch(`${base}/api/qsos/${row.id}`, { method: 'DELETE', headers: w })).status, 404);
   } finally {
     server.close();
