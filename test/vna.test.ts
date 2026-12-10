@@ -210,3 +210,15 @@ test('a dead helper rejects a job instead of hanging', async () => {
   t = 60_000; // 60 s later: no poll since
   await assert.rejects(agent.run([{ cmd: 'version', timeoutMs: 10 }]), (e: Error) => e instanceof VnaError);
 });
+
+test('a band read from the wide sweep ignores dips far outside it', () => {
+  const p = normalize({ kind: 'resonant', bands: ['80m'], sweeps: [{ name: 'wide', start: 1.8, stop: 30, points: 600 }], dtfSweep: null });
+  const f = Array.from({ length: 600 }, (_, i) => 1.8e6 + (28.2e6 * i) / 599);
+  const g = f.map((x) => rf.gammaFromZ(50, 8 * 50 * (x / 12e6 - 12e6 / x))); // resonant at 12 MHz only
+  const log = fresh();
+  const ant = saveAntenna(log, { name: 'Wide only' }) as { id: number };
+  saveProfile(log, ant.id, { profile: p });
+  const r = importScan(log, { taken: '2026-01-03T10:00:00', location: 'shack', source: 'tool', note: '', importKey: 't:1', sweeps: [{ name: 'wide', f, re: g.map((x) => x.re), im: g.map((x) => x.im) }] }, new URLSearchParams({ antenna: String(ant.id) }));
+  const b = analyse(log, r.id).bands.find((x) => x.band === '80m')!;
+  assert.equal(b.dip, null);
+});

@@ -134,7 +134,9 @@ export function summarize(run: Run, profile: Profile): Summary {
     let i = 0;
     for (let k = 1; k < s.f.length; k++) if (Math.abs(s.f[k]! - st.fBest) < Math.abs(s.f[i]! - st.fBest)) i = k;
     const centre = (b.lo + b.hi) / 2;
-    const dips = out.dips[s.name] ?? [];
+    // a wide sweep's dips far from the band say nothing about it: only those within 15 % (or a band width) count
+    const reach = Math.max(b.hi - b.lo, 0.15 * centre);
+    const dips = (out.dips[s.name] ?? []).filter((d) => (own && run.sweeps[own.name] === s) || Math.abs(d.f - centre) <= reach);
     const dip = dips.length ? dips.reduce((a, c) => (Math.abs(c.f - centre) < Math.abs(a.f - centre) ? c : a)) : null;
     const deepest = dips.length ? dips.reduce((a, c) => (c.swr < a.swr ? c : a)) : null;
     out.bands.push({
