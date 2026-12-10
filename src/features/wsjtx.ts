@@ -507,13 +507,18 @@ export class Hub {
     const m = live?.meter;
     if (!tx || !m || now - Date.parse(m.at) > 2500) return out(null);
     if (this.audio.changedAt && now - Date.parse(this.audio.changedAt) < 1500) return out(null);
-    if (m.fwd !== null && m.fwd !== undefined && m.fwd < 1 && live && live.status) {
+    // the meter reads 0 for the first second or two while power ramps up: judge only after 4 s of transmitting, on
+    // the median of this transmission's readings
+    const acc = live?.txAcc;
+    const fwds = acc && now - acc.start >= 4000 ? [...acc.fwd].sort((x, y) => x - y) : [];
+    const medFwd = fwds.length >= 3 ? fwds[fwds.length >> 1]! : null;
+    if (medFwd !== null && medFwd < 1 && live && live.status) {
       const band = bandOf(live.status.dialHz);
       if (this.noPowerBand !== band) {
         this.noPowerBand = band;
         this.note(live, `0 W out on ${band.toLowerCase()} while transmitting. If the next one is 0 W too, WSJT-X is restarted (its audio to the radio stops now and then).`, 'warn');
       }
-    } else if (m.fwd && m.fwd >= 1) this.noPowerBand = undefined;
+    } else if (medFwd !== null && medFwd >= 1) this.noPowerBand = undefined;
     const next = audioStep(volume, m.alc, m.fwd, m.setW ?? null);
     if (next === null) return out(null);
     this.audio = { ...this.audio, changedAt: new Date(now).toISOString(), from: volume,
@@ -869,7 +874,7 @@ export class Hub {
     if (next.transmitting && !was) {
       const rid = activeRigId(this.log);
       const st = rid ? watcher(this.log, rid).state : null;
-      inst.txAcc = { start: Date.now(), band: bandOf(next.dialHz), freq: next.dialHz + next.txDf, mode: next.mode, msg: next.txMessage.trim(),
+      inst.txAcc = { start: clock().getTime(), band: bandOf(next.dialHz), freq: next.dialHz + next.txDf, mode: next.mode, msg: next.txMessage.trim(),
         watts: st && st.status === 'online' && st.power !== undefined ? st.power : null, swr: [], fwd: [], alc: [] };
     } else if (!next.transmitting && was && inst.txAcc) {
       const a = inst.txAcc; inst.txAcc = undefined;

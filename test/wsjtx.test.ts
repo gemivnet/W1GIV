@@ -643,3 +643,18 @@ test('wsjtx: keyed with 0 W twice running: Tx off, the helper restarts WSJT-X on
   assert.equal(r.enableTx, true, 'CQ resumed with Enable Tx pressed');
   assert.match(hub.json().instances[0]!.notices.at(-1)!.text, /calling CQ again/);
 });
+
+test('wsjtx: the 0 W warning waits for 4 s of transmitting and the median, not the ramp-up readings', (t) => {
+  clean(t);
+  const { st, hub, inst } = rig();
+  const I = () => inst() as unknown as { meter: object; txAcc: { fwd: number[] } };
+  const meter = (fwd: number) => { I().meter = { at: new Date(Date.parse(process.env.W1GIV_FAKE_NOW!)).toISOString(), alc: 0.12, fwd, setW: 50, swr: null, peakSwr: null, band: '2M' }; };
+  at('00:00.000'); st({ txEnabled: true, transmitting: true, dialHz: 144_174_000 });
+  at('00:01.000'); I().txAcc.fwd.push(0); meter(0); hub.audioReport(0.5);
+  at('00:02.000'); I().txAcc.fwd.push(0, 35, 44, 44); meter(44); hub.audioReport(0.5);
+  at('00:05.000'); I().txAcc.fwd.push(45); meter(45); hub.audioReport(0.5);
+  assert.ok(!hub.json().instances[0]!.notices.some((n) => /0 W out/.test(n.text)), 'a ramp-up 0 is no warning');
+  at('00:30.000'); st({ transmitting: false }); st({ txEnabled: true, transmitting: true, dialHz: 144_174_000 });
+  at('00:35.000'); I().txAcc.fwd.push(0, 0, 0, 0); meter(0); hub.audioReport(0.5);
+  assert.ok(hub.json().instances[0]!.notices.some((n) => /0 W out/.test(n.text)));
+});
