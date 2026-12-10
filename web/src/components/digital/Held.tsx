@@ -7,7 +7,7 @@ import { wsjtxApi, type WPending } from '../../api/wsjtx';
  * call for (Log anyway or Discard, one at a time).
  */
 export function Held({ list, reload, setNote }: { list: WPending[]; reload: () => void; setNote: (s: string) => void }) {
-  const profile = list.filter((p) => p.kind !== 'unheard'), unheard = list.filter((p) => p.kind === 'unheard');
+  const profile = list.filter((p) => p.kind === 'profile'), unheard = list.filter((p) => p.kind === 'unheard'), waiting = list.filter((p) => p.kind === 'await73');
   const retry = (id?: number) => wsjtxApi.retry(id).then((r) => { setNote(r.logged ? `${r.logged} held QSO${r.logged === 1 ? '' : 's'} logged.` : 'Still no station profile takes them.'); reload(); }, (e: Error) => setNote(e.message));
   const logAnyway = (p: WPending) => wsjtxApi.logAnyway(p.id).then(() => { setNote(`${p.call} logged.`); reload(); }, (e: Error) => setNote(e.message));
   const discard = (p: WPending) => { if (confirm(`Discard the QSO with ${p.call}? It will not be logged.`)) void wsjtxApi.dropPending(p.id).then(() => { setNote(`${p.call} discarded.`); reload(); }, (e: Error) => setNote(e.message)); };
@@ -15,7 +15,19 @@ export function Held({ list, reload, setNote }: { list: WPending[]; reload: () =
   const small: React.CSSProperties = { height: 24, fontSize: 12, padding: '0 8px' };
   return (
     <section className="card" role="alert" aria-label="Held QSOs" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10, borderColor: '#F3C98B' }}>
-      <h2>{list.length} QSO{list.length === 1 ? '' : 's'} from WSJT-X held</h2>
+      <h2>{list.length} QSO{list.length === 1 ? '' : 's'} from WSJT-X not logged</h2>
+      {waiting.length > 0 && <>
+        <div style={{ fontSize: 12, color: 'var(--ink2)' }}>You sent RR73 and have not heard their 73. It logs by itself if their 73 comes within 10 minutes.</div>
+        {waiting.slice(0, 10).map((p) => (
+          <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12, flexWrap: 'wrap' }}>
+            <CallLink call={p.call} />
+            <span className="m" style={{ color: 'var(--muted)', flex: 1, minWidth: 150 }}>{when(p)}</span>
+            <button className="btn" style={small} onClick={() => void logAnyway(p)}>Log anyway</button>
+            <button className="btn" style={small} onClick={() => discard(p)}>Discard</button>
+          </div>
+        ))}
+        {waiting.length > 10 && <div style={{ fontSize: 12, color: 'var(--muted)' }}>and {waiting.length - 10} more</div>}
+      </>}
       {unheard.length > 0 && <>
         <div style={{ fontSize: 12, color: 'var(--ink2)' }}>The server never decoded these stations calling you, or was not receiving WSJT-X at the time. WSJT-X may have logged a leftover DX call. Log the real ones and discard the rest.</div>
         {unheard.slice(0, 10).map((p) => (

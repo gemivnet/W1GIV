@@ -59,7 +59,7 @@ const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z/, 'Z');
 export function logged(log: Log, inst: Instance | undefined, x: Exchange): boolean {
   return !!inst?.logged.some((l) => l.call.toUpperCase() === x.call && l.band.toUpperCase() === x.band && Date.parse(l.at) >= x.start - 60_000)
     || !!log.db.prepare(`SELECT 1 FROM qsos WHERE call = ? AND upper(band) = ? AND ts >= ? AND ${NOT_BUSTED}`).get(x.call, x.band, iso(x.start - KEEP_MS))
-    || !!log.db.prepare('SELECT 1 FROM wsjtx_pending WHERE call = ? AND at >= ?').get(x.call, iso(x.start - 60_000));
+    || !!log.db.prepare('SELECT 1 FROM wsjtx_pending WHERE call = ? AND at >= ? AND kind != \'await73\'').get(x.call, iso(x.start - 60_000));
 }
 
 /** When a decode's period started, from its HHMMSS. */
@@ -122,7 +122,7 @@ export function qsoStrip(o: { log: Log; inst: Instance; me: string; limit: numbe
   // a moment for WSJT-X to take the server's own reply, or to come back on after its own transmission
   // (when the newest is theirs and nothing answers it, the time to click is now: there are only seconds left)
   const theirsNewest = !!lastTheirs && (!lastMine || lastTheirs.at > lastMine.at), taken = inst.wait?.dx === call && inst.wait.replied;
-  const off = !live && !waiting && (theirsNewest ? !taken || now > lastTheirs!.at + P : now > (lastMine ? lastMine.at + P + 3000 : 0));
+  const off = !live && !waiting && (theirsNewest ? !taken || now > lastTheirs!.at + P : now > (lastMine ? lastMine.at + (lastMine.what === 'roger' ? 2 : 1) * P + 3000 : 0));
   const stalled = inQso && !done && (off || quiet);
   const both = x ? bothReports(x) : null;
   const stage: QsoStrip['stage'] = done ? 'done' : stalled ? 'stalled' : !inQso ? 'calling'

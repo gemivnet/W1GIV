@@ -853,6 +853,7 @@ export class Hub {
       try { recordRx(this.log, { at, band, freq: (inst.status?.dialHz ?? 0) + d.df, mode: md, call: p.call, grid: p.grid ?? null, snr: d.snr, dt: d.dt }); } catch { /* collecting never breaks decoding */ }
       if (inst.status?.dialHz) try { reportDecode(this.log, { call: p.call, grid: p.grid ?? null, hz: inst.status.dialHz + d.df, snr: d.snr, mode: md, at, band }); } catch { /* nor does reporting */ }
       inst.seen.set(`${p.call}|${band}`, nowMs);
+      if (p.toMe && FINAL.test(d.message.trim().toUpperCase().split(/\s+/).at(-1)!)) this.got73(inst, p.call, band, nowMs);
       if (p.toMe) inst.addressed.set(`${p.call}|${band}`, { call: p.call, band, at: nowMs, utc, snr: d.snr, message: d.message.trim() });
       if (inst.seen.size > 3000) this.prune(inst, nowMs);
     }
@@ -883,7 +884,7 @@ export class Hub {
       if (up) void Promise.race([up, new Promise((r) => setTimeout(r, 700))]).then(go); else go();
       return;
     }
-    if (this.lateAnswer(inst, d.message, p.call, band, nowMs)) return;
+    if (this.lateAnswer(inst, d.message, p.call, band, nowMs, utc)) return;
     // Calling CQ (WSJT-X's own or the site's free text): the first station that opens a QSO with us in a period gets
     // a report, as WSJT-X's "Call 1st" would, so it goes CQ, report, RR73. Not a late R-report, RR73 or 73, nor a call
     // logged on this band in the last 10 minutes. The server waits a moment first: when "Call 1st" is on, WSJT-X has
@@ -935,13 +936,15 @@ export class Hub {
   /**
    * A station called in the last few minutes answers after we gave up on it or went on to call another (VE3FLK,
    * 2026-12-10): switch to it, unless we are in the middle of a contact, or the operator has pressed Halt since
-   * calling it. A station calling CQ for us is handled by the CQ answer.
+   * calling it. One that calls us out of the blue (K3RH, the same day) is answered too when nothing is being sent and the
+   * operator has called somebody in the last few minutes, so a site left alone goes quiet. A CQ has its own answer.
    */
-  private lateAnswer(inst: Instance, message: string, from: string, band: string, now: number): boolean {
+  private lateAnswer(inst: Instance, message: string, from: string, band: string, now: number, utc: string): boolean {
     const st = inst.status!, call = bare(from), last = message.trim().toUpperCase().split(/\s+/).at(-1)!;
-    const tried = inst.tried?.get(`${call}|${band}`);
-    if (tried === undefined || now - tried > LATE_MS || !(/^R?[+-]\d{2}$/.test(last) || last === 'RR73' || last === 'RRR' || opensWithGrid(message))) return false;
-    if (this.haltedAt >= tried || now - this.repliedAt > 2 * LATE_MS || this.heldReason()) return false;
+    const at = inst.tried?.get(`${call}|${band}`), tried = at !== undefined && now - at <= LATE_MS && this.haltedAt < at;
+    const cold = opensQso(message) && !st.txEnabled && !st.transmitting && now - this.repliedAt <= LATE_MS && this.haltedAt < this.repliedAt;
+    if (!(tried && (/^R?[+-]\d{2}$/.test(last) || last === 'RR73' || last === 'RRR' || opensWithGrid(message))) && !cold) return false;
+    if (now - this.repliedAt > 2 * LATE_MS || this.heldReason() || inst.answeredUtc === utc) return false;
     if (inst.logged.some((l) => bare(l.call) === call && l.band.toUpperCase() === band && now - Date.parse(l.at) < CALLED_MS)) return false;
     const opening = (m: string) => { const w = m.trim().split(/\s+/); return !m.trim() || w[0] === 'CQ' || w.length === 2 || opensWithGrid(m); };
     const on = st.txEnabled || st.transmitting, cur = st.txMessage.trim().toUpperCase(), dx = bare(st.dxCall);
@@ -955,9 +958,9 @@ export class Hub {
     const auto = inst.autoReplies?.dx === call ? inst.autoReplies.n : 0;
     if (auto >= MAX_AUTO_REPLIES) return false;
     inst.autoReplies = { dx: call, n: auto + 1 };
-    inst.wait = undefined;
+    inst.wait = undefined; inst.answeredUtc = utc;
     this.answer(inst, inst.decodes.at(-1)!).catch(() => {});
-    this.note(inst, `${from} answered your earlier call (${last}): ${on && dx ? `switched from ${dx}` : 'replying'}.`);
+    this.note(inst, `${from} ${tried ? 'answered your earlier call' : 'is calling you'} (${last}): ${on && dx ? `switched from ${dx}` : 'replying'}.`);
     return true;
   }
 
@@ -1225,6 +1228,8 @@ export class Hub {
       const again = byHand ? undefined : inst.logged.find((l) => l.id && l.call.toUpperCase() === call.toUpperCase() && l.band.toUpperCase() === (rec.BAND ?? '').toUpperCase() && l.mode.toUpperCase() === (rec.MODE ?? '').toUpperCase() && Date.parse(at) - Date.parse(l.at) < CALLED_MS);
       if (again) { this.note(inst, `${call} is already in the log from a few minutes ago, so it was not logged twice.`); out.push({ id: again.id }); continue; }
       const hold = byHand ? null : unheard(inst, rec);
+      if (byHand) this.dropAwait(call, rec.BAND ?? '', clock().getTime(), 30 * 60_000);
+      const want73 = !byHand && !hold && this.wants73(inst, call, rec.BAND ?? '');
       let r: ReturnType<typeof logOrHold>;
       try {
         const rid = activeRigId(this.log);
@@ -1243,6 +1248,13 @@ export class Hub {
           if (st.status === 'online' && st.power !== undefined && Date.now() - Date.parse(st.at) < 120_000) rec.TX_PWR = wattsText(st.power);
         }
         stampMobile(this.cfg, this.log, rec);
+        if (want73 && !newQsoProblems(this.cfg, [rec]).length) {
+          this.dropAwait(call, rec.BAND ?? '', clock().getTime(), CALLED_MS);
+          r = logOrHold(this.cfg, this.log, rec, inst.id, `${call} has not sent 73 yet.`, 'await73');
+          this.note(inst, `${call} is not logged yet: waiting for their 73.`);
+          out.push(r);
+          continue; // not among the logged ones: the contact is still open
+        }
         r = logOrHold(this.cfg, this.log, rec, inst.id, hold);
       } catch (e) { r = { id: null, error: this.keepQso(inst, { rec, instance: inst.id, hold }, e) }; }
       out.push(r);
@@ -1251,6 +1263,35 @@ export class Hub {
     }
     inst.logged.splice(20);
     return out;
+  }
+
+  /** The owner's rule (2026-12-10, N6YYZ): after our RR73 a contact is logged only once they have sent 73 back. */
+  private wants73(inst: Instance, call: string, band: string): boolean {
+    const c = bare(call), st = inst.status, to = (m: string) => bare(m.trim().split(/\s+/)[0]) === c;
+    const mine = st && to(st.txMessage) ? st.txMessage : inst.sent?.filter((x) => to(x.message)).at(-1)?.message ?? '';
+    if (!/\s(RR73|RRR)$/i.test(mine.trim())) return false;
+    const theirs = [...inst.addressed.values()].find((x) => bare(x.call) === c && x.band === band.toUpperCase());
+    return !theirs || !FINAL.test(theirs.message.trim().toUpperCase().split(/\s+/).at(-1)!);
+  }
+  private awaiting(call: string, band: string, now: number, maxMs: number): { id: number; mode: string }[] {
+    pendingTable(this.log);
+    return (this.log.db.prepare("SELECT id, adif FROM wsjtx_pending WHERE kind = 'await73' AND call = ? AND at >= ?").all(call, new Date(now - maxMs).toISOString()) as { id: number; adif: string }[])
+      .map((r) => ({ id: r.id, q: JSON.parse(r.adif) as Record<string, string> })).filter((r) => (r.q.BAND ?? '').toUpperCase() === band.toUpperCase()).map((r) => ({ id: r.id, mode: r.q.MODE ?? '' }));
+  }
+  private dropAwait(call: string, band: string, now: number, maxMs: number): void {
+    for (const r of this.awaiting(call, band, now, maxMs)) this.log.db.prepare('DELETE FROM wsjtx_pending WHERE id = ?').run(r.id);
+  }
+  /** Their 73 is in: a contact that waited for it is logged. If the log is busy it stays on the page's list. */
+  private got73(inst: Instance, call: string, band: string, now: number): void {
+    try {
+      for (const r of this.awaiting(call, band, now, CALLED_MS)) {
+        if (!retryPending(this.cfg, this.log, r.id, true).logged) continue;
+        const q = this.log.db.prepare('SELECT id FROM qsos WHERE call = ? ORDER BY id DESC LIMIT 1').get(call) as { id: number } | undefined;
+        inst.logged.unshift({ at: new Date(now).toISOString(), call, band: band.toLowerCase(), mode: r.mode, id: q?.id ?? null });
+        inst.logged.splice(20);
+        this.logChanged = true;
+      }
+    } catch (e) { console.error('wsjtx:', (e as Error).message); }
   }
 
   /** The log cannot take a QSO now, and WSJT-X sends it only once: keep it, say so, and try again until it is in. */
@@ -1361,7 +1402,7 @@ export function stampMobile(cfg: Config, log: Log, rec: Record<string, string>):
 }
 
 /** Why a QSO is held: no live profile takes it, or the server never heard the station call. */
-export type HoldKind = 'profile' | 'unheard';
+export type HoldKind = 'profile' | 'unheard' | 'await73';
 const pendingReady = new WeakSet<Log>();
 /** The `kind` column, added to tables made before it existed (holds from then: by their reason). */
 function pendingTable(log: Log): void {
@@ -1378,12 +1419,12 @@ function pendingTable(log: Log): void {
  * Log a WSJT-X QSO, or keep it in wsjtx_pending with the reason when no live profile takes it or the server could
  * not confirm the station called, so nothing WSJT-X logged is lost: the Digital page lists those for review.
  */
-export function logOrHold(cfg: Config, log: Log, rec: Record<string, string>, instance: string, hold?: string | null): { id: number | null; error?: string; pending?: number } {
+export function logOrHold(cfg: Config, log: Log, rec: Record<string, string>, instance: string, hold?: string | null, why: HoldKind = 'unheard'): { id: number | null; error?: string; pending?: number } {
   pendingTable(log);
   const problems = newQsoProblems(cfg, [rec]);
   if (problems.length || hold) {
     const reason = hold || problems[0]!.reason;
-    const kind: HoldKind = hold ? 'unheard' : 'profile';
+    const kind: HoldKind = hold ? why : 'profile';
     const r = log.db.prepare('INSERT INTO wsjtx_pending (at, instance, call, adif, reason, kind) VALUES (?, ?, ?, ?, ?, ?)')
       .run(clock().toISOString(), instance, rec.CALL ?? '', JSON.stringify(rec), reason, kind);
     return { id: null, error: reason, pending: Number(r.lastInsertRowid) };
@@ -1429,7 +1470,7 @@ export function retryPending(cfg: Config, log: Log, id?: number, force = false):
   const rows = (id !== undefined ? log.db.prepare('SELECT id, adif, kind FROM wsjtx_pending WHERE id = ?').all(id) : log.db.prepare("SELECT id, adif, kind FROM wsjtx_pending WHERE kind = 'profile'").all()) as { id: number; adif: string; kind: HoldKind }[];
   let logged = 0;
   for (const r of rows) {
-    if (r.kind === 'unheard' && !force) continue;
+    if (r.kind !== 'profile' && !force) continue;
     const rec = JSON.parse(r.adif) as Record<string, string>;
     if (newQsoProblems(cfg, [rec]).length) continue;
     const added = log.addQso(rec, 'wsjtx');

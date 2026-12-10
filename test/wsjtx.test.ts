@@ -772,6 +772,26 @@ test('a 73 sent again does not log the contact twice', (t) => {
   assert.equal(hub.json().instances[0]!.logged.length, 1);
 });
 
+test('after our RR73 a contact is logged only when they send 73 back', (t) => {
+  clean(t);
+  const run = (o: { mine?: string; theirs: string[] }) => {
+    const { hub, st, dec, log, inst } = rig({ dxCall: 'K1ABC', txMessage: `K1ABC ${me} ${o.mine ?? 'RR73'}` });
+    at('00:15.000'); st({ txMessage: `CQ ${me} EM58` }); dec(`${me} K1ABC FN42`);
+    at('00:45.000'); dec(o.mine ? `${me} K1ABC RR73` : `${me} K1ABC R-05`);
+    at('00:45.200'); st({ txEnabled: true, transmitting: true });
+    const adif = `<CALL:5>K1ABC <QSO_DATE:8>20261208 <TIME_ON:6>120030 <BAND:3>20m <MODE:3>FT8 <FREQ:9>14.075200 <RST_SENT:3>-05 <RST_RCVD:3>-12 <STATION_CALLSIGN:${me.length}>${me} <MY_GRIDSQUARE:${live.grid.length}>${live.grid} <EOR>`;
+    hub.handle(encode.adif('WSJT-X', adif), { address: '127.0.0.1', port: 50000 });
+    at('01:15.000'); st(); for (const m of o.theirs) dec(m);
+    const n = (q: string) => (log.db.prepare(q).get() as { n: number }).n;
+    return [n('SELECT COUNT(*) n FROM qsos'), n("SELECT COUNT(*) n FROM wsjtx_pending WHERE kind = 'await73'"), inst().logged.filter((l) => l.id).length];
+  };
+  assert.deepEqual(run({ theirs: [] }), [0, 1, 0], 'nothing back: kept for review');
+  assert.deepEqual(run({ theirs: [`${me} K1ABC R-05`] }), [0, 1, 0], 'they still ask');
+  assert.deepEqual(run({ theirs: [`${me} K1ABC 73`] }), [1, 0, 1]);
+  assert.deepEqual(run({ theirs: ['W9XYZ K1ABC 73'] }), [0, 1, 0], 'a 73 to somebody else');
+  assert.deepEqual(run({ mine: '73', theirs: [] }), [1, 0, 1], 'they sent RR73 first: logged at once');
+});
+
 test('a station called earlier that answers late is switched to, but never out of a contact', async (t) => {
   clean(t);
   const run = async (then: Partial<WStatus>, o: { halt?: boolean; y?: string; msg?: string; key?: boolean } = {}) => {
@@ -796,7 +816,19 @@ test('a station called earlier that answers late is switched to, but never out o
   assert.doesNotMatch((await run(call, { y: `${me} W8ZZM -03` })).note, /earlier call/, 'the one being called has just answered');
   assert.equal((await run(call, { halt: true })).sent, 0, 'Halt was pressed');
   assert.equal((await run(call, { msg: `${me} VE3ZZK 73` })).sent, 0);
-  assert.equal((await run(call, { msg: `${me} K4ZZQ -12` })).sent, 0, 'never called');
+  assert.equal((await run(call, { msg: `${me} K4ZZQ -12` })).sent, 0, 'never called, and W8ZZM is being called');
+  const cold = async (o: { click?: boolean; halt?: boolean; late?: boolean; second?: boolean } = {}) => {
+    const { hub, st, dec, sent, inst } = rig({ dxCall: 'W8ZZM', txMessage: `W8ZZM ${me} 73` });
+    at('00:00.100'); st(); if (o.click !== false) hub.clicked(inst());
+    if (o.halt) { at('00:02.000'); await hub.haltAll(false); }
+    sent.length = 0;
+    at(o.late ? '06:00.000' : '00:59.000'); st(); dec(`${me} K4ZZQ FN20`); if (o.second) dec(`${me} K5ZZR EM12`);
+    await tick(); await tick();
+    return sent.filter((x) => x === 'REPLY').length;
+  };
+  assert.equal(await cold(), 1, 'free: a station that calls is answered');
+  assert.equal(await cold({ second: true }), 1, 'the first of two');
+  assert.deepEqual([await cold({ click: false }), await cold({ halt: true }), await cold({ late: true })], [0, 0, 0], 'nobody is operating');
 });
 
 test('answer: an R-report from a station that is not in the DX Call box puts it there first', async (t) => {

@@ -25,7 +25,7 @@ export interface WDecode {
 export interface WLogged { at: string; call: string; band: string; mode: string; id: number | null; error?: string; pending?: number }
 /** A QSO WSJT-X logged that no live profile took: kept on the server until a retry logs it or it is removed. */
 /** profile: no live station profile took it; unheard: the server never decoded the station calling (or was not watching). */
-export interface WPending { kind: 'profile' | 'unheard'; id: number; at: string; instance: string; call: string; reason: string; band: string; mode: string; date: string; time: string; myGrid: string; stationCall: string }
+export interface WPending { kind: 'profile' | 'unheard' | 'await73'; id: number; at: string; instance: string; call: string; reason: string; band: string; mode: string; date: string; time: string; myGrid: string; stationCall: string }
 export interface WInstance {
   id: string; address: string; version: string; lastSeen: string; online: boolean; status: WStatus | null; band: string | null;
   decodes: WDecode[]; lastSeq: number; logged: WLogged[];
