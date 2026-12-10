@@ -112,12 +112,18 @@ export function busyWith(inst: WInstance | undefined, qso: QsoStrip | null): str
   return null;
 }
 
+/** New or unconfirmed for an award: by the server's reasons, the same the row's labels say, when it has them. */
+function needs(d: WDecode, o: { inst: WInstance; awards: WsjtxReply['awards']; advice: { calls: Record<string, CallAdvice> } | null }): boolean {
+  const a = d.call ? o.advice?.calls[d.call] : undefined;
+  if (a) return a.why.some((w) => w.kind !== 'call' && w.kind !== 'entity-band' && !w.weak);
+  return d.needed === 'entity' || awardChips(d, o.inst.who?.[d.call ?? '']?.state, o.awards).length > 0;
+}
 export interface Filters { highlight: boolean; cqOnly: boolean; needOnly: boolean; hearMe: boolean }
 /** Whether the band activity filters let a row through. */
 export function passes(d: WDecode, f: Filters, o: { inst: WInstance; awards: WsjtxReply['awards']; advice: { calls: Record<string, CallAdvice> } | null }): boolean {
   return !!d.toMe || (
     (!f.cqOnly || (d.cq && !workedHere(d) && !d.notForMe))
-    && (!f.needOnly || d.needed === 'entity' || awardChips(d, o.inst.who?.[d.call ?? '']?.state, o.awards).length > 0)
+    && (!f.needOnly || needs(d, o))
     && (!f.hearMe || !o.advice || canHear(d.call ? o.advice.calls[d.call]?.hears : null)));
 }
 
@@ -203,11 +209,11 @@ export function hearsChip(h: Hears | null | undefined): RowChip | null {
   const text = h.kind === 'them' ? `heard you${snr}${ago}` : h.kind === 'neighbor' ? `hears your area${ago}` : `heard nearby${ago}`;
   return { text, cls: h.kind === 'them' ? 'chip ok' : 'chip', title: h.text };
 }
-const WHY_SHORT: Record<CallAdvice['why'][number]['kind'], string> = { entity: 'New DXCC', 'entity-band': 'New on band', 'entity-confirm': 'Unconfirmed', state: 'New state', 'state-confirm': 'Unconfirmed', grid: 'New grid', zone: 'New zone', call: 'New call' };
+const WHY_SHORT: Record<CallAdvice['why'][number]['kind'], string> = { entity: 'New DXCC', 'entity-band': 'New DXCC on this band', 'entity-confirm': 'Unconfirmed DXCC', state: 'New state', 'state-confirm': 'Unconfirmed state', grid: 'New grid', zone: 'New CQ zone', call: 'Never contacted' };
 
 /**
- * Award flags from the page's own data: the DXCC entity or US state never worked ("New DXCC", "New state OH", blue), or
- * worked but not yet confirmed on LoTW ("DXCC unconfirmed", "OH unconfirmed"). Confirmed ones show nothing.
+ * Award flags from the page's own data: the DXCC entity or US state never worked ("New DXCC", "New state: OH", blue), or
+ * worked but not yet confirmed on LoTW ("Unconfirmed DXCC", "Unconfirmed state: OH"). Confirmed ones show nothing.
  */
 export function awardChips(d: WDecode, state: string | undefined, a: WsjtxReply['awards']): RowChip[] {
   if (!a || !d.call) return [];
@@ -215,11 +221,11 @@ export function awardChips(d: WDecode, state: string | undefined, a: WsjtxReply[
   if (d.dxcc) {
     const k = String(d.dxcc);
     if (!a.dxcc.worked.includes(k)) out.push({ text: 'New DXCC', cls: 'chip info', title: 'A DXCC entity you have never worked' });
-    else if (!a.dxcc.confirmed.includes(k)) out.push({ text: 'DXCC unconfirmed', cls: 'chip', title: 'Worked, but no LoTW confirmation for this entity yet' });
+    else if (!a.dxcc.confirmed.includes(k)) out.push({ text: 'Unconfirmed DXCC', cls: 'chip', title: 'Worked, but no LoTW confirmation for this entity yet' });
   }
   if (state) {
-    if (!a.states.worked.includes(state)) out.push({ text: `New state ${state}`, cls: 'chip info', title: `Worked All States: ${state} never worked` });
-    else if (!a.states.confirmed.includes(state)) out.push({ text: `${state} unconfirmed`, cls: 'chip', title: `Worked All States: ${state} worked, not confirmed on LoTW` });
+    if (!a.states.worked.includes(state)) out.push({ text: `New state: ${state}`, cls: 'chip info', title: `Worked All States: ${state} never worked` });
+    else if (!a.states.confirmed.includes(state)) out.push({ text: `Unconfirmed state: ${state}`, cls: 'chip', title: `Worked All States: ${state} worked, not confirmed on LoTW` });
   }
   return out;
 }
@@ -229,7 +235,7 @@ export function awardChips(d: WDecode, state: string | undefined, a: WsjtxReply[
  * answer stay quiet: only an award or who they are working.
  */
 export function rowChips(d: WDecode, o: { action: RowAction | null; working: string | null; state?: string; awards: WsjtxReply['awards']; advice?: CallAdvice }): { chips: RowChip[]; title: string } {
-  const all: RowChip[] = [], more: string[] = [];
+  const all: RowChip[] = [], later: RowChip[] = [], more: string[] = [];
   const a = o.advice, live = !!o.action || d.toMe, worked = workedHere(d) && !d.toMe;
   const ch = a?.chance && !d.toMe && o.action ? a.chance : null;
   if (d.toMe) all.push({ text: 'You', cls: 'chip ok', title: 'A message to you' });
@@ -238,22 +244,31 @@ export function rowChips(d: WDecode, o: { action: RowAction | null; working: str
   const awards = awardChips(d, o.state, o.awards);
   // the server's word when there is one, even when it is "nothing"
   const tagged = a
-    ? a.why.filter((w) => w.kind !== 'call' || d.cq).map((w): RowChip => ({ text: w.text.length <= 14 ? w.text : WHY_SHORT[w.kind], cls: w.big ? 'chip info' : 'chip', title: w.text }))
+    ? a.why.filter((w) => w.kind !== 'call').map((w): RowChip => ({ text: w.short ?? WHY_SHORT[w.kind], cls: w.big ? 'chip info' : w.weak ? 'chip' : w.kind === 'call' || w.kind === 'entity-band' ? 'chip' : 'chip warn', title: w.text, ...(w.weak ? { color: '#6B7280' } : {}) }))
     : [...(d.needed && !d.toMe && (big(d) || d.cq) && !worked && !(d.needed === 'entity' && awards.some((x) => x.text === 'New DXCC')) ? [{ text: NEEDED_LABEL[d.needed], cls: big(d) ? 'chip info' : 'chip' }] : []), ...awards];
   if (tagged[0]) all.push(tagged[0]);
+  // a contact they never upload confirms nothing, so it is said beside the award
+  const old = a?.lotw && Date.now() - Date.parse(a.lotw.last) > 365 * 86400_000;
+  const lotw: RowChip[] = !a || a.lotw === undefined || !live || worked ? [] : a.lotw === null ? [{ text: 'No LoTW', cls: 'chip', color: '#6B7280', title: 'Not on the list of LoTW users: a contact with them is unlikely to be confirmed there' }]
+    : old ? [{ text: 'LoTW inactive', cls: 'chip', color: '#6B7280', title: `Last sent anything to LoTW on ${a.lotw.last}` }] : [{ text: 'Uses LoTW', cls: 'chip', color: '#1E6B34', title: `Uses LoTW, last upload ${a.lotw.last}` }];
+  if (tagged[0]) all.push(...lotw);
   const hears = hearsChip(a?.hears);
   // with a chance shown, what they have heard is part of it
   if (hears && live && !ch) all.push(hears); else if (a?.hears) more.push(a.hears.text);
-  if (a?.missed && live) all.push({ text: `missed ${a.missed === 1 ? 'once' : a.missed === 2 ? 'twice' : `${a.missed} times`}`, cls: 'chip', color: '#9A3D00', title: `Your calls to ${d.call} on this band in the last day that got no contact: ${a.missed}` });
-  if (worked && !o.working) all.push({ text: 'Worked', cls: 'chip', color: '#6B7280', title: `You have worked ${d.call} on this band` });
+  if (a?.missed && live) (ch ? later : all).push({ text: `missed ${a.missed === 1 ? 'once' : a.missed === 2 ? 'twice' : `${a.missed} times`}`, cls: 'chip', color: '#9A3D00', title: `Your calls to ${d.call} on this band in the last day that got no contact: ${a.missed}` });
+  if (worked && !o.working) all.push({ text: 'Already contacted', cls: 'chip', color: '#6B7280', title: `You have contacted ${d.call} on this band` });
+  else if (live && d.cq && a && !tagged.length) {
+    if (a.worked) all.push({ text: `Contacted on ${a.worked.bands.length ? a.worked.bands.slice(0, 2).join(', ').toLowerCase() : 'another band'}`, cls: 'chip', color: '#6B7280', title: `You have contacted ${d.call} before, not on this band` });
+    else all.push({ text: 'Never contacted', cls: 'chip', title: `You have never contacted ${d.call}. Nothing new for your awards.` });
+  }
   all.push(...tagged.slice(1));
-  if (a?.lotw && live) all.push({ text: 'LoTW', cls: 'chip', title: `Uses LoTW, last upload ${a.lotw.last}` });
-  if (a?.lotw === null) more.push('Not seen on LoTW');
-  if (a?.worked) more.push(`Worked ${a.worked.n} time${a.worked.n === 1 ? '' : 's'}, last ${a.worked.last.slice(0, 10)}${a.worked.bands.length ? ` (${a.worked.bands.join(', ').toLowerCase()})` : ''}`);
+  if (!tagged[0]) all.push(...lotw);
+  all.push(...later);
+  if (a?.worked) more.push(`Contacted ${a.worked.n} time${a.worked.n === 1 ? '' : 's'}, last ${a.worked.last.slice(0, 10)}${a.worked.bands.length ? ` (${a.worked.bands.join(', ').toLowerCase()})` : ''}`);
   // the chance of an answer comes first, and is short unless they hear us
   const heard = !!ch && a?.hears?.kind === 'them';
   const odds: RowChip[] = ch ? [{ text: `${ch.pct}%${heard ? ', heard you' : ''}`, cls: 'chip dg-odds', color: ch.pct >= 50 ? '#1E6B34' : ch.pct >= 25 ? '#4A525C' : '#9A3D00', title: ch.why }] : [];
-  return { chips: [...odds, ...all.slice(0, heard ? 1 : 2)], title: [...odds, ...all].map((c) => c.title ?? c.text).concat(more).join('\n') };
+  return { chips: [...odds, ...all.slice(0, 2)], title: [...odds, ...all].map((c) => c.title ?? c.text).concat(more).join('\n') };
 }
 
 /** How a try went, with the station named: "DL1ZZB: answered someone else." */

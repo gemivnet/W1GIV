@@ -470,7 +470,7 @@ export default function Operate() {
                 <span className="lbl">LOOKUP</span>
                 {lookCall.length >= 3 && worked.data && (worked.data.total > 0
                   ? <span className="chip ok">Worked {worked.data.total}×</span>
-                  : <span className="chip info">New call</span>)}
+                  : <span className="chip info">Never contacted</span>)}
               </div>
               {lookCall.length < 3 ? (
                 <div style={{ fontSize: 13, color: 'var(--muted)' }}>Type a callsign to see what the log knows about it.</div>

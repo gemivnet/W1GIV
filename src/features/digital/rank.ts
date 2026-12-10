@@ -17,7 +17,7 @@ const FLOOR = 0.2;
 /** Calls in a day that led nowhere, after which a station is no longer suggested (two runs of two). */
 const GIVE_UP = 4;
 
-export const awardWeight = (why: Why[]) => Math.max(0, ...why.map((w) => WEIGHT[w.kind]));
+export const awardWeight = (why: Why[]) => Math.max(0, ...why.map((w) => (w.weak ? 0 : WEIGHT[w.kind])));
 export function likelihood(c: Pick<Candidate, 'hears' | 'missed' | 'callsUs' | 'chance'>): number {
   return c.callsUs ? 0.97 : c.chance ?? (c.hears?.strength ?? 0.05) * 0.6 ** Math.min(c.missed / 2, 5);
 }
@@ -35,8 +35,8 @@ export function pickBest(cs: Candidate[]): { call: string; seq: number; reason: 
   return top ? { call: top.call, seq: top.seq, reason: reason(top) } : null;
 }
 export function reason(c: Candidate): string {
-  const w = c.why.find((x) => WEIGHT[x.kind] > 0);
+  const w = c.why.find((x) => WEIGHT[x.kind] > 0 && !x.weak);
   const how = c.callsUs ? 'calling you' : c.hears?.text ?? '';
-  const s = [w?.text, how].filter(Boolean).join(', ');
+  const s = [w?.text ?? (c.callsUs ? '' : `${c.why.some((x) => x.kind === 'call') ? 'never contacted, ' : ''}nothing new for awards`), how].filter(Boolean).join(', ');
   return s ? s[0]!.toUpperCase() + s.slice(1) : 'calling CQ';
 }

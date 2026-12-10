@@ -35,6 +35,8 @@ function keep<T>(log: Log, key: string, ms: number, make: () => T): T {
 /** Forget what was kept (tests, and after a contact is logged). */
 export const forget = (log: Log) => kept.delete(log);
 
+/** New or unconfirmed for an award: what the page's filter of that name lets through. */
+const forAward = (w: Why) => w.kind !== 'call' && w.kind !== 'entity-band' && !w.weak;
 const GAVE_UP_MS = 20 * 60_000;
 const callOf = (cfg: Config, inst?: Instance) => (inst?.status?.deCall || liveStation(cfg.stations)?.callsign || '').toUpperCase();
 
@@ -51,7 +53,7 @@ function settleNow(cfg: Config, log: Log): void {
 /** A decode that can still be answered: from the last cycle and a bit (a click later than that waits a slot). */
 const answerable = (d: DecodeOut, inst: Instance, now: number) => now - decodeAt(d.utc, now) < 3.2 * periodS(inst.status!) * 1000;
 
-export function advice(cfg: Config, log: Log, id?: string) {
+export function advice(cfg: Config, log: Log, id?: string, awardsOnly = false) {
   const now = Date.now();
   const hub = hubFor(log, cfg);
   const inst = hub.pick(id);
@@ -120,6 +122,8 @@ export function advice(cfg: Config, log: Log, id?: string) {
       const gone = missed.get(c);
       if (gone && now - gone.until < GAVE_UP_MS && !(us && decodeAt(d.utc, now) > gone.until)) continue;
       const a = calls[c];
+      // "New or unconfirmed only" is ticked: nobody else is suggested either
+      if (awardsOnly && !us && !a.why.some(forAward)) continue;
       cs.push({ call: c, seq: d.seq, hears: a.hears, why: a.why, missed: a.missed, callsUs: us, chance: a.chance && a.chance.pct / 100 });
     }
     const b = pickBest(cs), ch = b && calls[b.call]?.chance;
@@ -138,7 +142,7 @@ export const digital: Feature = {
   name: 'digital',
   schema: MESSAGES_SCHEMA + TRIES_SCHEMA + CHANCE_SCHEMA + LOTW_SCHEMA,
   routes: [
-    { method: 'GET', path: '/api/digital/advice', handle: ({ cfg, log, url }) => advice(cfg, log, url.searchParams.get('id') || undefined) },
+    { method: 'GET', path: '/api/digital/advice', handle: ({ cfg, log, url }) => advice(cfg, log, url.searchParams.get('id') || undefined, url.searchParams.get('need') === '1') },
     {
       method: 'GET', path: '/api/digital/review', handle: ({ cfg, log, url }) => {
         const days = Math.min(30, Math.max(1, Number(url.searchParams.get('days')) || 1));

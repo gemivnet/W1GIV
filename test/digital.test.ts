@@ -250,7 +250,7 @@ test('why: from the live station only, best first', (t) => {
   log.addQso({ CALL: 'JA1ZZQ', QSO_DATE: '20200601', TIME_ON: '120000', BAND: '20M', MODE: 'FT8', MY_GRIDSQUARE: old.grid, STATION_CALLSIGN: old.callsign, DXCC: '339' }, 'test');
   const kinds = (c: string, b = '20M', g: string | null = null) => whyFor(log, c, b, g).map((w) => w.kind);
   assert.deepEqual(kinds('JA1ZZC'), ['entity', 'zone', 'call'], 'the archived station\'s Japan does not count');
-  assert.equal(whyFor(log, 'JA1ZZC', '20M', null)[0]!.text, 'New country: Japan');
+  assert.equal(whyFor(log, 'JA1ZZC', '20M', null)[0]!.text, 'New DXCC: Japan');
   assert.deepEqual(kinds('F6ZZB'), ['entity-confirm', 'call']);
   assert.deepEqual(kinds('F6ZZB', '15M'), ['entity-confirm', 'entity-band', 'call']);
   assert.deepEqual(kinds('F5ZZX'), [], 'another contact on the same band confirms nothing');
@@ -262,12 +262,26 @@ test('why: from the live station only, best first', (t) => {
   put('W8ZZD', 'OH'); put('W7ZZD', 'MT');
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 40_000 }); // past the few seconds the log's signature is kept
     assert.deepEqual(whyFor(log, 'W7ZZD', '20M', null).filter((w) => w.big).map((w) => w.text), ['New state: Montana']);
-    assert.ok(whyFor(log, 'W8ZZD', '20M', null).some((w) => w.text === 'Could confirm Ohio'));
+    assert.ok(whyFor(log, 'W8ZZD', '20M', null).some((w) => w.text === 'Unconfirmed state: Ohio'));
     put('K7ZZE', 'MT'); put('W1AW', 'CT');
     assert.ok(!whyFor(log, 'K7ZZE/4', '20M', null).some((w) => w.kind === 'state'), 'a portable call is not in its home state');
     assert.equal(whyFor(log, 'KH6/K7ZZE', '20M', null).find((w) => w.kind === 'state')!.text, 'New state: Hawaii');
     assert.ok(whyFor(log, 'W9ZZD', '2M', 'EN40').some((w) => w.text === 'New grid on 2m: EN40'));
     assert.ok(!whyFor(log, 'W9ZZD', '20M', 'EN40').some((w) => w.kind === 'grid'));
+});
+
+test('why: an unconfirmed state with a station that does not use LoTW is said, but is no reason to call', () => {
+  const log = setup();
+  qso(log, 'W8ZZQ', { DXCC: '291', STATE: 'OH' });
+  const day = new Date().toISOString().slice(0, 10);
+  for (const [c, last] of [['K8ZZI', '2020-01-01'], ['K8ZZU', day]]) log.db.prepare('INSERT INTO digital_lotw VALUES (?, ?)').run(c!, last!);
+  log.setState('digital.lotw.at', new Date().toISOString());
+  for (const c of ['K8ZZI', 'K8ZZU', 'K8ZZN']) log.db.prepare("INSERT INTO lookup_cache (call, source, at, found, data) VALUES (?, 'qrz', ?, 1, ?)").run(c, new Date().toISOString(), JSON.stringify({ fields: { state: 'OH', dxcc: 291 } }));
+  const ohio = (c: string) => whyFor(log, c, '40M', null).find((w) => w.kind === 'state-confirm')!;
+  assert.deepEqual([ohio('K8ZZI').weak, ohio('K8ZZU').weak, ohio('K8ZZN').weak], ['idle', undefined, 'none']);
+  assert.equal(ohio('K8ZZU').short, 'Unconfirmed state: OH');
+  assert.equal(ohio('K8ZZI').text, 'Unconfirmed state: Ohio, but they have sent LoTW nothing since 2020-01');
+  assert.equal(pickBest([cand('K8ZZI', { hears: h('them', 0.95), why: [ohio('K8ZZI'), { kind: 'call', text: 'Never contacted', big: false }] })])!.reason, 'Never contacted, nothing new for awards, heard you 6 min ago at -12');
 });
 
 const cand = (call: string, o: Partial<Candidate> = {}): Candidate => ({ call, seq: 1, hears: null, why: [], missed: 0, callsUs: false, ...o });
@@ -541,7 +555,7 @@ test('review: needed, decoded twice, not worked; the hours only when three days 
   msg(log, now - 60_000, 'CQ ZL1ZZ RF70');
   heardBy(log, 'JA1ZZC', 'PM95', 3, -20);
   let r = review(log, ME, 1, now);
-  assert.deepEqual(r.items.map((i) => [i.call, i.why, i.times, i.hears, i.usually]), [['JA1ZZC', 'New country: Japan', 2, 'heard you at -20', null]]);
+  assert.deepEqual(r.items.map((i) => [i.call, i.why, i.times, i.hears, i.usually]), [['JA1ZZC', 'New DXCC: Japan', 2, 'heard you at -20', null]]);
   for (const d of [1, 2]) msg(log, now - d * 86400_000, 'CQ JA1ZZC PM95');
   r = review(log, ME, 1, now);
   const hr = new Date(now - 60_000).getUTCHours(), p = (x: number) => String(x % 24).padStart(2, '0');

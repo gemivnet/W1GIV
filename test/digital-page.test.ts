@@ -139,15 +139,15 @@ test('digital: at most two chips, the useful ones first, the rest in the tooltip
   const d = dec('CQ JA1ZZC PM95', 20, { needed: 'entity', dxcc: 339 });
   const advice = { hears: { kind: 'them' as const, snr: -12, agoMin: 6, text: 'heard you 6 min ago at -12', strength: 0.9 }, why: [{ kind: 'entity' as const, text: 'New country: Japan', big: true }], lotw: { last: '2026-11-30' }, worked: { n: 2, last: '2025-01-02T00:00:00Z', bands: ['40M'] }, missed: 3, score: 9 };
   const r = rowChips(d, { action: 'answer', working: null, awards: undefined, advice });
-  assert.deepEqual(r.chips.map((c) => c.text), ['New DXCC', 'heard you -12, 6 min']);
-  for (const t of ['New country: Japan', 'heard you 6 min ago at -12', 'got no contact: 3', 'LoTW', 'Worked 2 times']) assert.ok(r.title.includes(t), t);
+  assert.deepEqual(r.chips.map((c) => c.text), ['New DXCC', 'Uses LoTW']);
+  for (const t of ['New country: Japan', 'heard you 6 min ago at -12', 'got no contact: 3', 'LoTW', 'Contacted 2 times']) assert.ok(r.title.includes(t), t);
   const quiet = rowChips(dec('K5ZZQ JA1ZZC -09', 20, { needed: 'call' }), { action: null, working: null, awards: undefined, advice });
   assert.deepEqual(quiet.chips.map((c) => c.text), ['New DXCC'], 'a row nobody can answer shows only the award');
-  assert.equal(rowChips(dec('K5ZZQ K9ZZA -09', 20, { needed: 'mode' }), { action: null, working: null, awards: undefined }).chips[0]!.text, 'Worked');
+  assert.equal(rowChips(dec('K5ZZQ K9ZZA -09', 20, { needed: 'mode' }), { action: null, working: null, awards: undefined }).chips[0]!.text, 'Already contacted');
   assert.equal(hearsChip({ kind: 'weak', snr: null, agoMin: null, text: 'you copy them well', strength: 0.1 }), null, 'a guess is not a chip');
   const aw = { dxcc: { worked: ['291'], confirmed: ['291'] }, states: { worked: ['OH'], confirmed: [] } };
-  assert.deepEqual(awardChips(dec('CQ W8ZZD EN82', 20, { dxcc: 291 }), 'OH', aw).map((c) => c.text), ['OH unconfirmed']);
-  assert.deepEqual(awardChips(dec('CQ W8ZZD EN82', 20, { dxcc: 339 }), 'WI', aw).map((c) => c.text), ['New DXCC', 'New state WI']);
+  assert.deepEqual(awardChips(dec('CQ W8ZZD EN82', 20, { dxcc: 291 }), 'OH', aw).map((c) => c.text), ['Unconfirmed state: OH']);
+  assert.deepEqual(awardChips(dec('CQ W8ZZD EN82', 20, { dxcc: 339 }), 'WI', aw).map((c) => c.text), ['New DXCC', 'New state: WI']);
 });
 
 test('digital: a CQ that does not fit 13 characters goes without the grid, not with half of it', () => {

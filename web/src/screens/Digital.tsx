@@ -43,7 +43,8 @@ export default function Digital() {
   const inst: WInstance | undefined = data?.instances.find((i) => i.id === pick) ?? data?.instances.find((i) => i.id === shownId.current && i.online) ?? data?.instances[0];
   shownId.current = inst?.id ?? null;
   const st = inst?.status ?? null;
-  const advice = useAdvice(inst?.id, `${st?.txEnabled}|${st?.transmitting}|${st?.dxCall}|${inst?.lastSeq}`);
+  const filters = useFilters();
+  const advice = useAdvice(inst?.id, `${filters[0].needOnly}|${st?.txEnabled}|${st?.transmitting}|${st?.dxCall}|${inst?.lastSeq}`, filters[0].needOnly);
 
   const act: Act = (p, ok) => p.then(() => toasts.push(typeof ok === 'function' ? ok() : ok), (e: Error & { status?: number }) => toasts.push(
     e.status === 403 || /\b403\b|forbidden/i.test(e.message)
@@ -139,7 +140,6 @@ export default function Digital() {
 
   // ── sounds ──
   const audio = useAudio();
-  const filters = useFilters();
   const alerts = useAlerts({ inst, boot: data?.boot, advice, busy, ctx, down: radioDown, filters: filters[0], awards: data?.awards });
 
   const [pending, setPending] = useState<WPending[]>([]);

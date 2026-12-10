@@ -133,7 +133,7 @@ export default function Spots() {
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}><input type="checkbox" checked={onlyMine} onChange={(e) => setMine(e.target.checked ? '1' : '')} />My rigs can work</label>
         {f === 'needed' && !award && (
           <label title="Also list calls you have never worked, in countries and bands you already have" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
-            <input type="checkbox" checked={newCalls} onChange={(e) => setCalls(e.target.checked ? '1' : '')} />New calls too
+            <input type="checkbox" checked={newCalls} onChange={(e) => setCalls(e.target.checked ? '1' : '')} />Never contacted too
           </label>
         )}
         <div style={{ flex: 1 }} />

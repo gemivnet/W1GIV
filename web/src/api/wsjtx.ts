@@ -117,7 +117,7 @@ export function opensQso(msg: string): boolean {
   return w.length === 3 && ((/^[A-R]{2}\d{2}$/.test(last) && last !== 'RR73') || /^[+-]\d{2}$/.test(last));
 }
 
-export const NEEDED_LABEL: Record<Exclude<Needed, null>, string> = { entity: 'New DXCC', grid: 'New grid', call: 'New call', band: 'Not on this band', mode: 'New mode' };
+export const NEEDED_LABEL: Record<Exclude<Needed, null>, string> = { entity: 'New DXCC', grid: 'New grid', call: 'Never contacted', band: 'Not contacted on this band', mode: 'Not contacted in this mode' };
 
 /** "14.074.000" */
 export const dial = (hz: number) => {

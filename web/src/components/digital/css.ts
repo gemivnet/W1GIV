@@ -22,7 +22,7 @@ export const DIGITAL_CSS = `
 .dg-list tr, .dg-card { scroll-margin: 150px 0 60px; }
 .dg-list tr:focus-visible { outline-offset: -2px; }
 .dg-list td:last-child { position: relative; overflow: visible; }
-.dg-chips { display: flex; gap: 4px; min-width: 0; }
+.dg-chips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .dg-chips .chip { min-width: 0; flex: 0 1 auto; display: block; line-height: 22px; overflow: hidden; text-overflow: ellipsis; padding: 0 7px; font-size: 11.5px; }
 .dg-armed { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); z-index: 2; height: 24px; background: #9A3D00; color: #fff; font-weight: 600; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
 .dg-pop { position: absolute; right: 0; top: 98px; z-index: 30; width: 320px; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.16); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }

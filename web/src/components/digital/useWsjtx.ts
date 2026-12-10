@@ -73,14 +73,15 @@ export function useWsjtx(wake: unknown): { data: WsjtxReply | null; err: string;
 }
 
 /** The server's advice; null while there is none (an older server, or it stopped answering). `kick` changing asks again now. */
-export function useAdvice(instance: string | undefined, kick: unknown): DigitalAdvice | null {
+export function useAdvice(instance: string | undefined, kick: unknown, /** Suggest only stations new or unconfirmed for an award. */ need = false): DigitalAdvice | null {
   const [a, setA] = useState<DigitalAdvice | null>(null);
-  const at = useRef(0), next = useRef(0), inst = useRef(instance);
+  const at = useRef(0), next = useRef(0), inst = useRef(instance), only = useRef(need);
+  only.current = need;
   const load = useCallback(() => {
     if (!inst.current || Date.now() < next.current) return;
     next.current = Date.now() + 8000; // until this one answers
     const asked = inst.current;
-    digitalApi.advice(asked).then((x) => {
+    digitalApi.advice(asked, only.current).then((x) => {
       next.current = Date.now() + (document.hidden ? 5000 : 1900);
       if (asked !== inst.current) return;
       at.current = Date.now(); setA(x && typeof x.calls === 'object' ? x : null);

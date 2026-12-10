@@ -6,7 +6,9 @@ import { resolveCall, usCqZone } from '../dxcc.js';
 import { splitCall } from '../spots.js';
 import { lotwOf, listLoaded } from './lotw.js';
 
-export interface Why { kind: 'entity' | 'entity-band' | 'entity-confirm' | 'state' | 'state-confirm' | 'grid' | 'zone' | 'call'; text: string; big: boolean }
+export interface Why { kind: 'entity' | 'entity-band' | 'entity-confirm' | 'state' | 'state-confirm' | 'grid' | 'zone' | 'call'; text: string; big: boolean;
+  /** The same in a few words, for a chip. */ short?: string;
+  /** A confirmation that is not coming: they do not use LoTW, or have sent it nothing for a year. */ weak?: 'none' | 'idle' }
 export interface Worked { n: number; last: string; bands: string[] }
 
 const NAMES: Record<string, string> = Object.fromEntries(('AL Alabama,AK Alaska,AZ Arizona,AR Arkansas,CA California,CO Colorado,CT Connecticut,DE Delaware,FL Florida,GA Georgia,HI Hawaii,ID Idaho,IL Illinois,IN Indiana,IA Iowa,'
@@ -73,26 +75,29 @@ export function whyFor(log: Log, call: string, band: string, grid: string | null
   const hit = n.memo.get(key);
   if (hit) return hit;
   const out: Why[] = [];
-  const add = (kind: Why['kind'], text: string, big = false) => out.push({ kind, text, big });
+  const add = (kind: Why['kind'], text: string, short: string, big = false, weak?: Why['weak']) => out.push({ kind, text, short, big, ...(weak ? { weak } : {}) });
   const r = resolveCall(log, call);
   const us = !!r && [291, 6, 110].includes(r.dxcc);
   const state = stateOf(log, call, { grid }).state;
   const arrl = !noArrlCredit(B); // 60 m counts for no DXCC or WAS
   const e = r ? n.entities.get(String(r.dxcc)) : undefined;
-  // a confirmation only comes from a new contact on LoTW: not with a station known not to use it, nor one already
-  // worked on this band
+  // a confirmation only comes from a new contact on LoTW: not with one already worked on this band, and hardly with a
+  // station that does not use it (said, but not counted as a reason to call)
   const l = lotwOf(log, call);
-  const canConfirm = l !== null && !(l && Date.parse(l.last) < Date.now() - 365 * 86400_000) && !n.worked.get(workedKey(call))?.bands.has(B);
-  if (r && !e && arrl) add('entity', `New country: ${r.entity}`, true);
-  if (state && arrl && !n.states.has(state)) add('state', `New state: ${NAMES[state]}`, true);
+  const weak = l === null ? 'none' as const : l && Date.parse(l.last) < Date.now() - 365 * 86400_000 ? 'idle' as const : undefined;
+  const canConfirm = !n.worked.get(workedKey(call))?.bands.has(B);
+  const unsure = weak === 'none' ? ', but they do not use LoTW' : weak ? `, but they have sent LoTW nothing since ${l!.last.slice(0, 7)}` : '';
+  if (r && !e && arrl) add('entity', `New DXCC: ${r.entity}`, `New DXCC: ${r.entity}`, true);
+  if (state && arrl && !n.states.has(state)) add('state', `New state: ${NAMES[state]}`, `New state: ${state}`, true);
   const zone = r ? (us ? (state ? usCqZone(state) : undefined) : r.cqz) : undefined;
-  if (zone && !n.zones.has(zone)) add('zone', `New CQ zone: ${zone}`, true);
+  if (zone && !n.zones.has(zone)) add('zone', `New CQ zone: ${zone}`, `New CQ zone: ${zone}`, true);
   const g = grid?.slice(0, 4).toUpperCase();
-  if (g && VUCC_GOAL[B] && !n.grids.get(B)?.has(g)) add('grid', `New grid on ${B.toLowerCase()}: ${g}`, true);
-  if (r && e && arrl && !e.confirmed && canConfirm) add('entity-confirm', `Could confirm ${r.entity}`);
-  if (state && arrl && n.states.get(state) === false && canConfirm) add('state-confirm', `Could confirm ${NAMES[state]}`);
-  if (r && e && B && arrl && !e.bands.has(B)) add('entity-band', `${r.entity}: new on ${B.toLowerCase()}`);
-  if (!n.worked.has(workedKey(call))) add('call', 'New call');
+  if (g && VUCC_GOAL[B] && !n.grids.get(B)?.has(g)) add('grid', `New grid on ${B.toLowerCase()}: ${g}`, `New grid: ${g}`, true);
+  if (r && e && arrl && !e.confirmed && canConfirm) add('entity-confirm', `Unconfirmed DXCC: ${r.entity}${unsure}`, 'Unconfirmed DXCC', false, weak);
+  if (state && arrl && n.states.get(state) === false && canConfirm) add('state-confirm', `Unconfirmed state: ${NAMES[state]}${unsure}`, `Unconfirmed state: ${state}`, false, weak);
+  if (r && e && B && arrl && !e.bands.has(B)) add('entity-band', `New DXCC on ${B.toLowerCase()}: ${r.entity}`, `New DXCC on ${B.toLowerCase()}`);
+  if (!n.worked.has(workedKey(call))) add('call', 'Never contacted', 'Never contacted');
+  out.sort((a, b) => Number(!!a.weak) - Number(!!b.weak) || 0);
   if (n.memo.size > 4000) n.memo.clear();
   n.memo.set(key, out);
   return out;

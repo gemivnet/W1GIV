@@ -14,8 +14,8 @@ export interface Hears {
 }
 export interface CallAdvice {
   hears: Hears | null;
-  /** Awards this contact would move, best first: "New country: Japan", "New on 20m", "Confirms Ohio". */
-  why: { kind: 'entity' | 'entity-band' | 'entity-confirm' | 'state' | 'state-confirm' | 'grid' | 'zone' | 'call'; text: string; big: boolean }[];
+  /** Awards this contact would move, best first: "New DXCC: Japan", "Unconfirmed state: Ohio". */
+  why: { kind: 'entity' | 'entity-band' | 'entity-confirm' | 'state' | 'state-confirm' | 'grid' | 'zone' | 'call'; text: string; big: boolean; /** For a chip. */ short?: string; /** They hardly use LoTW. */ weak?: 'none' | 'idle' }[];
   /** LoTW: last upload date when they use it, null when they do not, absent while the list has not loaded. */
   lotw?: { last: string } | null;
   worked: { n: number; last: string; bands: string[] } | null;
@@ -74,7 +74,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return j;
 }
 export const digitalApi = {
-  advice: (instance?: string) => get<DigitalAdvice>(`/api/digital/advice${instance ? `?id=${encodeURIComponent(instance)}` : ''}`),
+  advice: (instance?: string, need = false) => get<DigitalAdvice>(`/api/digital/advice?${new URLSearchParams({ ...(instance ? { id: instance } : {}), ...(need ? { need: '1' } : {}) }).toString()}`),
   /** Needed stations decoded and not worked since `days` ago. */
   review: (days = 1) => get<{ from: string; items: ReviewItem[] }>(`/api/digital/review?days=${days}`),
   /** Saved decodes, newest first: a call or text, 90 days kept. */

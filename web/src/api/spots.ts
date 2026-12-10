@@ -91,12 +91,12 @@ export function why(s: Pick<Spot, 'needed' | 'source'> & { newCall?: boolean; aw
   if (s.needed === 'entity') return t({ label: 'New one', cls: 'chip info' });
   const un = s.awards?.find((n) => n.status === 'unconfirmed' && !n.band);
   if (un) return t({ label: needLabel(un), cls: 'chip warn' });
-  if (s.needed === 'call') return t({ label: 'New call', cls: pota ? 'chip ok' : 'chip' });
+  if (s.needed === 'call') return t({ label: 'Never contacted', cls: pota ? 'chip ok' : 'chip' });
   if (s.needed === 'band') return t({ label: 'Country new on band', cls: pota && !s.awards ? 'chip ok' : 'chip' });
   if (s.needed === 'grid') return t({ label: 'New grid', cls: 'chip info' });
   if (s.needed === 'mode') return t({ label: 'New mode', cls: pota && !s.awards ? 'chip ok' : 'chip' });
   if (s.awards?.length) return t({ label: needLabel(s.awards[0]!), cls: 'chip warn' });
-  if (s.newCall) return { label: 'New call', cls: pota ? 'chip ok' : 'chip' };
+  if (s.newCall) return { label: 'Never contacted', cls: pota ? 'chip ok' : 'chip' };
   if (s.entityKnown) return { label: 'Confirmed', cls: 'chip ok', title: 'Entity, state, zone and grid are all confirmed in LoTW' };
   return pota ? { label: 'POTA', cls: 'chip ok' } : { label: 'Worked', cls: 'chip' };
 }
