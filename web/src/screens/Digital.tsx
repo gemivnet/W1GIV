@@ -158,6 +158,9 @@ export default function Digital() {
   const [cqOnly, setCqOnlyRaw] = useState(() => localStorage.getItem('digital.cqOnly') === '1');
   const setHighlight = (v: boolean) => { setHighlightRaw(v); localStorage.setItem('digital.highlight', v ? '1' : '0'); };
   const setCqOnly = (v: boolean) => { setCqOnlyRaw(v); localStorage.setItem('digital.cqOnly', v ? '1' : '0'); };
+  // only stations that would add something: a new or unconfirmed DXCC entity or state (calls to us always show)
+  const [needOnly, setNeedOnlyRaw] = useState(() => localStorage.getItem('digital.needOnly') === '1');
+  const setNeedOnly = (v: boolean) => { setNeedOnlyRaw(v); localStorage.setItem('digital.needOnly', v ? '1' : '0'); };
   const [note, setNoteRaw] = useState('');
   const toasts = useToasts();
   const setNote = (t: string) => { setNoteRaw(t); if (t) toasts.push(t, /refused|could not|failed|error|not /i.test(t) ? 'warn' : 'info'); };
@@ -274,7 +277,8 @@ export default function Digital() {
   for (const d of inst?.decodes ?? []) if (d.call && d.grid) gridOf.set(d.call, d.grid);
   const periodsNewest = [...periods].reverse();
   // newest period first, each period in WSJT-X's own order (by audio frequency)
-  const rows = periodsNewest.flatMap((u) => recent.filter((d) => d.utc === u && (!cqOnly || d.toMe || (d.cq && !workedHere(d) && !d.notForMe))).sort((a, b) => a.df - b.df));
+  const rows = periodsNewest.flatMap((u) => recent.filter((d) => d.utc === u && (!cqOnly || d.toMe || (d.cq && !workedHere(d) && !d.notForMe))
+    && (!needOnly || d.toMe || d.needed === 'entity' || awardChips(d, inst?.who?.[d.call ?? ''], awards).length > 0)).sort((a, b) => a.df - b.df));
 
   return (
     <>
@@ -319,6 +323,7 @@ export default function Digital() {
                 </span>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}><input type="checkbox" checked={highlight} onChange={(e) => setHighlight(e.target.checked)} />Highlight needed</label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}><input type="checkbox" checked={cqOnly} onChange={(e) => setCqOnly(e.target.checked)} />CQ not worked, and calls to me</label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }} title="Only a new or LoTW-unconfirmed DXCC entity or state, plus calls to you"><input type="checkbox" checked={needOnly} onChange={(e) => setNeedOnly(e.target.checked)} />New or unconfirmed only</label>
               </div>
               <div style={{ overflowX: 'auto' }}>
                 {rows.length === 0 ? <div className="empty">{'No decodes yet. They show here at the end of each period (every 15 s for FT8). Clearing band activity in WSJT-X empties this list too.'}</div> : (
