@@ -600,3 +600,25 @@ test('wsjtx: mid-QSO with us, their message to another call stops nothing', (t) 
   at('00:45.000'); dec(`K1XYZ K9ABC FM19`);
   assert.equal(sent.filter((x) => x === 'halt(auto-only)').length, sent.slice(0, before).filter((x) => x === 'halt(auto-only)').length);
 });
+
+test('wsjtx: a band change tells the band listeners (auto-tune), once per change', (t) => {
+  clean(t);
+  const { st, hub } = rig();
+  const got: string[] = [];
+  hub.bandListeners.push((_i, band, mode) => got.push(`${band} ${mode}`));
+  at('00:00.000'); st({ dialHz: 7_074_000 });
+  st({ dialHz: 7_074_000 });
+  st({ dialHz: 3_573_000 });
+  st({ dialHz: 3_573_000 });
+  assert.deepEqual(got, ['80M FT8']);
+});
+
+test('tune: auto-tune only on HF and 6 m, never 60 m, VHF or WSPR, and only when on', async () => {
+  const { autoTuneWanted } = await import('../src/features/tune.ts');
+  assert.equal(autoTuneWanted('80M', 'FT8', true), true);
+  assert.equal(autoTuneWanted('6M', 'FT4', true), true);
+  assert.equal(autoTuneWanted('60M', 'FT8', true), false);
+  assert.equal(autoTuneWanted('2M', 'FT8', true), false);
+  assert.equal(autoTuneWanted('20M', 'WSPR', true), false);
+  assert.equal(autoTuneWanted('80M', 'FT8', false), false);
+});

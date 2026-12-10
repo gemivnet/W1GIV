@@ -546,7 +546,9 @@ export class Hub {
   }
 
   /** Say what the server did on its own: the latest for the page's banner, the last 20 for its history. */
-  noteAnswer(inst: Instance, text: string): void { this.note(inst, text); }
+  noteAnswer(inst: Instance, text: string, level?: 'warn' | 'bad'): void { this.note(inst, text, level); }
+  /** Called when WSJT-X reports a new band (src/features/tune.ts presses the tuner). */
+  bandListeners: ((inst: Instance, band: string, mode: string) => void)[] = [];
 
   private note(inst: Instance, text: string, level?: 'warn' | 'bad'): void {
     const n: Notice = { at: clock().toISOString(), text, ...(level ? { level } : {}) };
@@ -601,7 +603,11 @@ export class Hub {
           (inst.sent ??= []).push({ utc, message: m.status.txMessage.trim(), df: m.status.txDf, at: now });
           if (inst.sent.length > 8) inst.sent.shift();
         }
-        if (inst.status && bandOf(inst.status.dialHz) !== bandOf(m.status.dialHz)) inst.bandSince = now;
+        if (inst.status && bandOf(inst.status.dialHz) !== bandOf(m.status.dialHz)) {
+          inst.bandSince = now;
+          const band = bandOf(m.status.dialHz), mode = m.status.mode;
+          if (band) for (const f of this.bandListeners) try { f(inst, band, mode); } catch { /* a listener never breaks the link */ }
+        }
         this.watch60(inst, m.status); this.watchStale(inst, m.status); this.watchTx(inst, m.status); this.watchTries(inst, m.status); this.watchSwr(inst, m.status);
         inst.status = m.status;
         break;

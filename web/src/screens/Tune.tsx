@@ -1,7 +1,7 @@
 // Tune & SWR: key a short low-power carrier on the active radio and read its SWR, forward power and ALC, at the
 // current frequency or across the band (a sweep). The server (src/features/tune.ts) puts frequency, mode and power
 // back afterwards and always unkeys. A tuner (manual or an AH-4) is adjusted while the carrier is on.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLoad } from '../api';
 import { tuneSwr, useRigState } from '../api/rigs';
 import { BANDS } from '../bandplan';
@@ -60,6 +60,13 @@ export default function Tune() {
   const [watts, setWatts] = useState(10);
   const [seconds, setSeconds] = useState(3);
   const [busy, setBusy] = useState('');
+  // auto-tune on a band change (server: src/features/tune.ts)
+  const [auto, setAuto] = useState<boolean | null>(null);
+  useEffect(() => { fetch('/api/tune/auto').then((r) => r.json()).then((j: { on: boolean }) => setAuto(j.on)).catch(() => {}); }, []);
+  const setAutoOn = (on: boolean) => {
+    setAuto(on);
+    fetch('/api/tune/auto', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-W1GIV': '1' }, body: JSON.stringify({ on }) }).catch(() => setAuto(!on));
+  };
   const [result, setResult] = useState<Result | null>(null);
   const band = rig?.freq ? BANDS.find((b) => rig.freq! / 1e6 >= b.lo && rig.freq! / 1e6 <= b.hi) : undefined;
   const online = rig?.status === 'online' && !rig.unreachable;
@@ -111,6 +118,7 @@ export default function Tune() {
               : tuned ? (tuned.keyed ? <>Tuned on {band?.adif.toLowerCase()}{tuned.swr !== null ? <>: SWR <b className="m">{tuned.swr.toFixed(1)}</b></> : ''}{tuned.fwd !== null ? ` at ${tuned.fwd} W` : ''}.</> : 'The radio did not transmit: check that the tuner is connected and on.')
               : 'Presses the radio\'s TUNE button: the tuner matches the antenna on this frequency. WSJT-X auto TX is turned off first.'}
           </div>
+          {auto !== null && <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, marginLeft: 'auto' }} title="When WSJT-X changes to another HF or 6 m band, press Tune by itself (not 60 m, not WSPR)"><input type="checkbox" checked={auto} onChange={(e) => setAutoOn(e.target.checked)} />Tune on band change</label>}
         </section>
         <section className="card" style={{ flex: '1 1 420px', padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
           <h2>SWR check</h2>

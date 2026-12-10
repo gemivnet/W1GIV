@@ -11,7 +11,7 @@ import { Reply } from './types.js';
 import { check60, is60m, RULE_60, spanOf } from '../rules60.js';
 import { acquireRig, activeRigId, getRig, jobLink, readLive, readPtt, restoreVfo, snapshotVfo, type CommandLink } from './rigs/index.js';
 import { bandEdges, bandFromFreq } from '../qso.js';
-import { encode, hubFor } from './wsjtx.js';
+import { bandOf, encode, hubFor } from './wsjtx.js';
 
 export const TUNE_MODES = ['RTTY', 'FM', 'AM'] as const;
 export interface TunePoint { freq: number; swr: number | null; fwd: number | null; alc: number | null }
@@ -191,9 +191,47 @@ async function tuner(cfg: Config, log: Log) {
   try { return { at: new Date().toISOString(), ...(await pressTuner(await j.link())) }; } finally { j.close(); release(); BUSY.delete(log); }
 }
 
+/**
+ * Auto-tune: when WSJT-X moves to another band the tuner is still matched for the old one (80 m on a 40 m match put
+ * out 0 W), so the radio's TUNE is pressed once the band has held for 3 s and nothing is transmitting. HF and 6 m
+ * only (VHF/UHF go to their own antenna), never on 60 m (the tuner's carrier would sit off a channel centre) and
+ * never in WSPR or FST4W, whose band hopping runs unattended. State tune.auto: '0' turns it off.
+ */
+export const AUTO_TUNE_BANDS = new Set(['160M', '80M', '40M', '30M', '20M', '17M', '15M', '12M', '10M', '6M']);
+export const autoTuneWanted = (band: string, mode: string, on: boolean) => on && AUTO_TUNE_BANDS.has(band.toUpperCase()) && !/^(WSPR|FST4W)/i.test(mode);
+
 export const tuneFeature: Feature = {
   name: 'tune',
+  start: (cfg, log) => {
+    const hub = hubFor(log, cfg);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const listener = (inst: Parameters<typeof hub.bandListeners[number]>[0], band: string, mode: string) => {
+      if (!autoTuneWanted(band, mode, log.getState('tune.auto') !== '0')) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = undefined;
+        const st = inst.status;
+        if (!st || bandOf(st.dialHz) !== band || st.transmitting) return;
+        tuner(cfg, log).then((r) => {
+          if (!r.keyed) hub.noteAnswer(inst, `Auto-tune on ${band.toLowerCase()}: the radio did not transmit. Press Tune.`, 'warn');
+          else hub.noteAnswer(inst, `Auto-tuned on ${band.toLowerCase()}${r.swr !== null ? `: SWR ${r.swr.toFixed(1)}` : ''}.`, r.swr !== null && r.swr >= 2 ? 'warn' : undefined);
+        }).catch((e) => hub.noteAnswer(inst, `Auto-tune on ${band.toLowerCase()} failed: ${(e as Error).message}`, 'warn'));
+      }, 3000);
+    };
+    hub.bandListeners.push(listener);
+    return () => { if (timer) clearTimeout(timer); hub.bandListeners = hub.bandListeners.filter((f) => f !== listener); };
+  },
   routes: [
+    {
+      method: 'GET', path: '/api/tune/auto', handle: async (c) => ({ on: c.log.getState('tune.auto') !== '0' }),
+    },
+    {
+      method: 'POST', path: '/api/tune/auto', handle: async (c) => {
+        const b = (await c.body().catch(() => ({}))) as { on?: unknown };
+        c.log.setState('tune.auto', b?.on === false ? '0' : '1');
+        return { on: b?.on !== false };
+      },
+    },
     {
       // press the radio's TUNE button
       method: 'POST', path: '/api/tune/tuner', handle: async (c) => {
