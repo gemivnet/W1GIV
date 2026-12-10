@@ -202,7 +202,7 @@ radio or write the log. Requests from a foreign `Origin` are refused too, and `W
 | `GET /api/stations` | station profiles |
 | `GET /api/qsos` | QSOs as JSON, newest first: `?station= &since= &until= &call= &lotw= &qrz= &q= &band= &mode= &confirmed= &archive=false &sort=qsl &limit= &offset=`; total in `X-Total-Count`. Each QSO has `lotw` and `qrz` (`status`, `linked`, `logid`, `uploadedAt`, `confirmedOn`, `error`); `?qrz=` only lists stations with a QRZ logbook |
 | `GET /api/facets` | bands and modes in the log |
-| `GET /api/awards` | DXCC, WAS, WAZ, VUCC (6 m and up) and contacts per rig (`?station=`); the entity is the QSO's DXCC field, else the call through the cty resolver; confirmed = LoTW |
+| `GET /api/awards` | DXCC, WAS, WAZ, VUCC (6 m and up) and contacts per rig (`?station= &via=lotw\|qrz\|both`); the entity is the QSO's DXCC field, else the call through the cty resolver; confirmed = LoTW unless `via` says otherwise |
 | `GET /api/awards/detail`, `GET /api/awards/missing` | the contacts and live spots behind one state, entity, zone or grid; the entities and states not worked yet |
 | `GET /api/dxcc/:call` | DXCC entity, CQ/ITU zones, continent for a call (cty.csv: exact calls, prefixes, /P /M /MM, VP2E/W1AW, call areas, zone overrides); `GET /api/dxcc` says which file is in use |
 | `GET /api/lookup/:call` | who holds a call: QRZ, local FCC license data, callook.info, cty, merged with each field's source in `from`; cached 30 days (not found 3 days), `?refresh=1` skips the cache |

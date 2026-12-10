@@ -53,7 +53,7 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
   awards: { file: 'Awards.tsx', route: '/awards', panels: [
     { panel: 'Behind a state, entity, zone or grid', real: '/api/awards/detail (contacts that count, live spots that would fill it)' },
     { panel: 'Missing entities', real: '/api/awards/missing (cty country list less what is worked)' },
-    { panel: 'DXCC, WAS, by band, entities', real: '/api/awards (DXCC field, else the cty resolver; confirmed = LoTW)' },
+    { panel: 'DXCC, WAS, by band, entities', real: '/api/awards (DXCC field, else the cty resolver; confirmed = LoTW, QRZ or either, as picked)' },
     { panel: 'VUCC, WAZ', real: '/api/awards (GRIDSQUARE 6m and up, CQZ else resolver)' },
   ] },
   rigs: { file: 'Rigs.tsx', route: '/rigs', panels: [

@@ -22,7 +22,7 @@ export function SessionCard({ advice, onLog }: { advice: DigitalAdvice; onLog: (
           <b>{plural(s.qsos, 'QSO')}</b>{s.perHour > 0 ? `, ${Math.round(s.perHour)} an hour` : ''}{s.newOnes ? <>, <b style={{ color: '#0058B0' }}>{s.newOnes} new</b></> : ''}. {s.called > 0 && <span className="dim">Called {s.called}, {s.unanswered ? `${s.unanswered} did not answer` : 'everyone answered'}.</span>}
         </div>
       ) : <div className="dim" style={{ fontSize: 13 }}>Nothing yet.</div>}
-      {o && o.tries > 0 && <div className="dim" style={{ fontSize: 12 }} title={o.calibration ?? undefined}>{o.percentReady ? `${Math.round((o.answered / o.tries) * 100)}% of your calls get an answer (${o.answered} of ${o.tries}).${o.calibration ? ` ${o.calibration}` : ''}` : `${o.answered} of ${plural(o.tries, 'call')} answered so far.`}</div>}
+      {o && o.tries > 0 && <div className="dim" style={{ fontSize: 12 }} title={o.calibration ?? undefined}>{o.percentReady ? `${Math.round((o.answered / o.tries) * 100)}% of your calls get an answer (${o.answered} of ${o.tries}).${o.calibration ? ` ${o.calibration}` : ''}` : `${o.answered} of ${plural(o.tries, 'call')} answered so far.`}{o.record ? ` ${o.record}` : ''}</div>}
       {tries.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12 }}>
           <span className="lbl">LAST CALLS</span>

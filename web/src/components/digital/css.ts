@@ -32,6 +32,7 @@ export const DIGITAL_CSS = `
 .dg-caller { background: #FAD4D4; border: 0; font: inherit; font-size: 12px; }
 button.dg-caller { cursor: pointer; }
 .dg-card { border-bottom: 1px solid var(--line2); padding: 7px 10px; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: center; position: relative; }
+.dg-chips .dg-odds { flex: none; font-weight: 600; }
 .dg-card .dg-chips { margin-top: 3px; }
 @media (max-width: 820px) {
   .app > .page { padding-bottom: 136px; }

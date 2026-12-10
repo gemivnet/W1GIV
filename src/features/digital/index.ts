@@ -8,6 +8,7 @@ import { Reply, type Feature } from '../types.js';
 import { bandOf, bare, hubFor, periodS, swrLimits, triesLimit, type DecodeOut, type Instance } from '../wsjtx.js';
 import { lookedUp, whyFor, workedOf, workedOnBand, type Why, type Worked } from './awards.js';
 import { bandsNow, quietSpots, review, sessionNow } from './bands.js';
+import { callers, chanceOf, history, learn, record, SCHEMA as CHANCE_SCHEMA, type Chance } from './chance.js';
 import { evidence, hearsFor, type Hears } from './hears.js';
 import { lotwOf, refreshUsers, SCHEMA as LOTW_SCHEMA } from './lotw.js';
 import { flush, overCap, prune, read, SCHEMA as MESSAGES_SCHEMA, search } from './messages.js';
@@ -17,7 +18,7 @@ import { pickBest, score, type Candidate } from './rank.js';
 import { decodeAt, logByHand, qsoStrip, Refused } from './strip.js';
 import { latest, missedOn, odds, SCHEMA as TRIES_SCHEMA, settle } from './tries.js';
 
-interface CallAdvice { hears: Hears | null; why: Why[]; lotw?: { last: string } | null; worked: Worked | null; missed: number; score: number }
+interface CallAdvice { hears: Hears | null; why: Why[]; lotw?: { last: string } | null; worked: Worked | null; missed: number; score: number; /** Of an answer, if called now; not for a station calling us. */ chance?: Chance }
 
 /** Keep a slow answer for a while. */
 const kept = new WeakMap<Log, Map<string, { at: number; v: unknown }>>();
@@ -44,6 +45,7 @@ function settleNow(cfg: Config, log: Log): void {
   const cur = st && (st.txEnabled || st.transmitting) ? read(st.txMessage).to : null;
   const active = cur ?? (inst?.wait && !inst.wait.replied && Date.now() <= inst.wait.until ? inst.wait.dx : null);
   settle(log, { me: callOf(cfg, inst), swrStop: swrLimits(log).stop, notices: inst?.notices ?? [], active });
+  learn(log, callOf(cfg, inst));
 }
 
 /** A decode that can still be answered: from the last cycle and a bit (a click later than that waits a slot). */
@@ -80,12 +82,15 @@ export function advice(cfg: Config, log: Log, id?: string) {
   if (qso?.call) list.add(qso.call);
   list.delete(me);
   const callsUs = (c: string) => { const d = newest.get(c); return !!d && d.toMe && ['call', 'grid', 'report'].includes(read(d.message).what); };
+  const past = band ? keep(log, `past|${band}`, 5000, () => history(log, band, now)) : null, pile = band ? callers(log, band, me, now) : null;
   for (const c of list) {
     const h = hears(c), why = whyFor(log, c, band, gridOf(c)), lotw = lotwOf(log, c), n = missed.get(c)?.n ?? 0;
     const us = !!inst && callsUs(c) && answerable(newest.get(c)!, inst, now);
+    const rep = ev?.them.get(c) ?? ev?.answered.get(c);
+    const ch = us || !past || !copied.has(c) ? undefined : chanceOf(log, { snr: copied.get(c)!, heard: !!rep, heardSnr: rep?.snr ?? null, recent: past.recent(c), missed: past.missed(c), others: pile!.get(c)?.size ?? 0 });
     // a station already worked on this band is only worth a call when it calls us
-    const pts = !us && workedOnBand(log, c, band) ? 0 : score({ hears: h, why, missed: n, callsUs: us });
-    calls[c] = { hears: h, why, ...(lotw !== undefined ? { lotw } : {}), worked: workedOf(log, c), missed: n, score: pts };
+    const pts = !us && workedOnBand(log, c, band) ? 0 : score({ hears: h, why, missed: n, callsUs: us, chance: ch && ch.pct / 100 });
+    calls[c] = { hears: h, why, ...(lotw !== undefined ? { lotw } : {}), worked: workedOf(log, c), missed: n, score: pts, ...(ch ? { chance: ch } : {}) };
   }
 
   return {
@@ -96,7 +101,7 @@ export function advice(cfg: Config, log: Log, id?: string) {
     bands: keep(log, `bands|${me}`, 20_000, () => bandsNow(cfg, log, me)),
     quiet: inst && band ? quietSpots(inst, now) : [],
     session: keep(log, 'session', 45_000, () => sessionNow(log)),
-    odds: keep(log, 'odds', 30_000, () => odds(log)),
+    odds: keep(log, 'odds', 30_000, () => ({ ...odds(log), record: record(log) })),
   };
 
   function bestNow() {
@@ -115,9 +120,10 @@ export function advice(cfg: Config, log: Log, id?: string) {
       const gone = missed.get(c);
       if (gone && now - gone.until < GAVE_UP_MS && !(us && decodeAt(d.utc, now) > gone.until)) continue;
       const a = calls[c];
-      cs.push({ call: c, seq: d.seq, hears: a.hears, why: a.why, missed: a.missed, callsUs: us });
+      cs.push({ call: c, seq: d.seq, hears: a.hears, why: a.why, missed: a.missed, callsUs: us, chance: a.chance && a.chance.pct / 100 });
     }
-    return pickBest(cs);
+    const b = pickBest(cs), ch = b && calls[b.call]?.chance;
+    return b && ch ? { ...b, reason: `${b.reason} (about ${ch.pct}% chance)` } : b;
   }
 }
 
@@ -130,7 +136,7 @@ export const DIGITAL_JOBS = {
 
 export const digital: Feature = {
   name: 'digital',
-  schema: MESSAGES_SCHEMA + TRIES_SCHEMA + LOTW_SCHEMA,
+  schema: MESSAGES_SCHEMA + TRIES_SCHEMA + CHANCE_SCHEMA + LOTW_SCHEMA,
   routes: [
     { method: 'GET', path: '/api/digital/advice', handle: ({ cfg, log, url }) => advice(cfg, log, url.searchParams.get('id') || undefined) },
     {

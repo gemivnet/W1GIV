@@ -26,5 +26,5 @@ async function get<T>(path: string): Promise<T> {
 export const dxccApi = {
   /** Rejects with ApiError 404 when no entity matches (or the call is /MM). */
   resolve: (call: string) => get<Dxcc>(`/api/dxcc/${encodeURIComponent(call.trim().toUpperCase())}`),
-  awards: (station?: string) => get<AwardsFull>(`/api/awards${station ? `?station=${encodeURIComponent(station)}` : ''}`),
+  awards: (station?: string, via: 'lotw' | 'qrz' | 'both' = 'lotw') => get<AwardsFull>(`/api/awards?${new URLSearchParams({ ...(station ? { station } : {}), via }).toString()}`),
 };

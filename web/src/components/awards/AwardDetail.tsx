@@ -1,6 +1,6 @@
 // One state, entity, zone or grid: who is on the air now that would fill it, and the contacts behind it.
 import { useEffect, useRef } from 'react';
-import { awardsApi, type AwardKind } from '../../api/awards';
+import { awardsApi, type AwardKind, type Via } from '../../api/awards';
 import { spotFreq, usePoll } from '../../api/spots';
 import { band as bandName, date, n } from '../../format';
 import { Link } from '../../router';
@@ -11,8 +11,8 @@ import { useTuneWork } from '../spots/TuneWork';
 
 const KIND: Record<AwardKind, string> = { dxcc: 'DXCC entity', state: 'Worked All States', zone: 'CQ zone', grid: 'VUCC grid' };
 
-export function AwardDetail({ kind, k, name, band, station, stationName, close }: { kind: AwardKind; k: string; name: string; band?: string; station?: string; stationName: string; close: () => void }) {
-  const q = usePoll(() => awardsApi.detail(kind, k, { band, station }), [kind, k, band, station], 60_000);
+export function AwardDetail({ kind, k, name, band, station, via, stationName, close }: { kind: AwardKind; k: string; name: string; band?: string; station?: string; via: Via; stationName: string; close: () => void }) {
+  const q = usePoll(() => awardsApi.detail(kind, k, { band, station, via }), [kind, k, band, station, via], 60_000);
   const contest = usePoll(noSpottingHelp, [], 60_000);
   const { buttons } = useTuneWork();
   const ref = useRef<HTMLElement>(null);
@@ -51,7 +51,7 @@ export function AwardDetail({ kind, k, name, band, station, stationName, close }
                 {d.contacts.map((c) => (
                   <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderTop: '1px solid var(--line2)', fontSize: 13 }}>
                     <div style={{ flex: 1, minWidth: 0 }}><CallLink call={c.call} /> <span style={{ color: 'var(--ink2)' }}>{bandName(c.band)} {c.mode}</span><div style={{ fontSize: 12 }}><Link to={`/qso/${c.id}`}>{date(c.time)}</Link></div></div>
-                    <span className={c.confirmed ? 'chip ok' : 'chip warn'} title={c.derived ? 'The state comes from the callsign lookup, so it counts as worked only' : undefined}>{c.confirmed ? 'Confirmed' : c.derived ? 'State from lookup' : 'Not confirmed'}</span>
+                    <span className={c.confirmed ? 'chip ok' : 'chip warn'} title={c.derived ? 'The state comes from the callsign lookup, so it counts as worked only' : undefined}>{c.confirmed ? `Confirmed · ${[c.lotw && 'LoTW', c.qrz && 'QRZ'].filter(Boolean).join(' + ')}` : c.derived ? 'State from lookup' : 'Not confirmed'}</span>
                   </div>
                 ))}
                 {d.total > d.contacts.length && <div style={{ fontSize: 12, color: 'var(--muted)', paddingTop: 6 }}>The newest {d.contacts.length} are shown.</div>}

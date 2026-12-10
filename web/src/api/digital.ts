@@ -22,6 +22,8 @@ export interface CallAdvice {
   /** Your calls to them on this band in the last 24 h that led nowhere. */
   missed: number;
   score: number;
+  /** The chance they answer a call now; absent for a station calling us. */
+  chance?: { pct: number; why: string };
 }
 export interface QsoStrip {
   call: string; instance: string;
@@ -54,7 +56,7 @@ export interface DigitalAdvice {
   quiet: { df: number; text: string }[];
   session: { since: string; qsos: number; perHour: number; called: number; unanswered: number; newOnes: number } | null;
   /** How often calls like these got an answer: plain counts; percent only past 200 tries, with how right it has been. */
-  odds: { tries: number; answered: number; percentReady: boolean; calibration: string | null };
+  odds: { tries: number; answered: number; percentReady: boolean; calibration: string | null; /** How right the chance of an answer has been. */ record?: string | null };
 }
 export interface ReviewItem { call: string; entity: string; why: string; band: string; times: number; hears: string | null; usually: string | null; last: string }
 export interface DecodeRow { at: string; band: string; mode: string; snr: number; df: number; message: string; call: string | null }

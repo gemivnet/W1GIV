@@ -9,6 +9,7 @@ export interface Candidate {
   call: string; seq: number; hears: Hears | null; why: Why[]; missed: number;
   /** Their newest message opens a contact with us. */
   callsUs: boolean;
+  /** The learned chance of an answer (chance.ts), 0 to 1, when there is one. */ chance?: number;
 }
 const WEIGHT: Record<Why['kind'], number> = { entity: 20, state: 16, zone: 15, grid: 14, 'entity-confirm': 11, 'state-confirm': 10, 'entity-band': 7, call: 0 };
 /** Below this nobody stands out. */
@@ -17,8 +18,8 @@ const FLOOR = 0.2;
 const GIVE_UP = 4;
 
 export const awardWeight = (why: Why[]) => Math.max(0, ...why.map((w) => WEIGHT[w.kind]));
-export function likelihood(c: Pick<Candidate, 'hears' | 'missed' | 'callsUs'>): number {
-  return c.callsUs ? 0.97 : (c.hears?.strength ?? 0.05) * 0.6 ** Math.min(c.missed / 2, 5);
+export function likelihood(c: Pick<Candidate, 'hears' | 'missed' | 'callsUs' | 'chance'>): number {
+  return c.callsUs ? 0.97 : c.chance ?? (c.hears?.strength ?? 0.05) * 0.6 ** Math.min(c.missed / 2, 5);
 }
 const real = (c: Pick<Candidate, 'hears' | 'callsUs'>) => c.callsUs || c.hears?.kind === 'them' || c.hears?.kind === 'neighbor';
 /** 0 to 100, in the order `best` picks: an award with real evidence above anything without. */

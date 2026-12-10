@@ -58,6 +58,16 @@ test('awards: what the sponsors exclude counts for nothing', () => {
   assert.equal(awardContacts(log, 'home').contacts.length, 9, 'they are still contacts');
 });
 
+test('awards: confirmed by LoTW, by QRZ, or by either', () => {
+  const log = open({ CALL: 'G3ZZA', DXCC: '223' }, { CALL: 'DL1ZZA', DXCC: '230' }, { CALL: 'W8ZZD', DXCC: '291', STATE: 'MI' });
+  log.db.exec("UPDATE qsos SET lotw_qsl = 1 WHERE call = 'G3ZZA'; UPDATE qsos SET qrz_status = 'confirmed', qrz_confirmed_at = '2026-01-01' WHERE call IN ('DL1ZZA', 'W8ZZD')");
+  const got = (via?: 'lotw' | 'qrz' | 'both') => { const a = awards(log, 'home', via); return [a.dxcc.entities.filter((e) => e.confirmed).map((e) => e.dxcc).sort(), a.was.confirmed, a.totals.confirmed]; };
+  assert.deepEqual(got(), [['223'], 0, 1], 'LoTW unless asked');
+  assert.deepEqual(got('lotw'), got());
+  assert.deepEqual(got('qrz'), [['230', '291'], 1, 2]);
+  assert.deepEqual(got('both'), [['223', '230', '291'], 1, 3]);
+});
+
 test('awards: VUCC goals: 10 on 2.3 GHz, 5 above', () => {
   const log = open({ CALL: 'K9ZZA', BAND: '3CM', GRIDSQUARE: 'EN51' }, { CALL: 'K9ZZA', BAND: '9CM', GRIDSQUARE: 'EN51' }, { CALL: 'K9ZZA', BAND: '6CM', GRIDSQUARE: 'EN51' }, { CALL: 'K9ZZA', BAND: '13CM', GRIDSQUARE: 'EN51' });
   const v = awards(log, 'home').vucc;

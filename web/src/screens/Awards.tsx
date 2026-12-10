@@ -1,10 +1,10 @@
 // Awards: DXCC, WAS, WAZ, VUCC, counted live by /api/awards for one station (the live one until
 // another is picked). Each award counts what its rules allow: DXCC and WAZ every profile in the same entity, WAS the
-// profiles within 50 miles, VUCC within 124 miles; each tile says which. Confirmed means confirmed in LoTW. Every state,
+// profiles within 50 miles, VUCC within 124 miles; each tile says which. Confirmed means confirmed in LoTW, QRZ or either, as picked. Every state,
 // entity, zone and grid opens what is behind it: the contacts, and who is on the air now that would fill it.
 import { useQueryState } from '../router';
 import { useState } from 'react';
-import { awardsApi, type AwardKind } from '../api/awards';
+import { awardsApi, type AwardKind, type Via } from '../api/awards';
 import { AwardDetail } from '../components/awards/AwardDetail';
 import { nextEndorsement, useLoad } from '../api';
 import { dxccApi } from '../api/dxcc';
@@ -17,6 +17,8 @@ const STATES = 'AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA M
 const BANDS = ['2190M', '630M', '160M', '80M', '60M', '40M', '30M', '20M', '17M', '15M', '12M', '10M', '6M', '4M', '2M', '1.25M', '70CM', '33CM', '23CM', '13CM'];
 const bandIdx = (b: string) => { const i = BANDS.indexOf(b.toUpperCase()); return i < 0 ? 99 : i; };
 const DX_SHOW = [{ value: 'worked', label: 'Worked' }, { value: 'waiting', label: 'Not confirmed' }, { value: 'confirmed', label: 'Confirmed' }, { value: 'missing', label: 'Missing' }];
+const VIA: { value: Via; label: string }[] = [{ value: 'lotw', label: 'LoTW' }, { value: 'qrz', label: 'QRZ' }, { value: 'both', label: 'Both' }];
+const VIA_KEY = 'awards.via';
 const plural = (x: number, one: string) => `${n(x)} ${one}${x === 1 ? '' : 's'}`;
 
 function Tile({ name, conf, worked, goal, tag, next, scope }: { name: string; conf: number; worked: number; goal: number; tag: React.ReactNode; next: string; scope?: string }) {
@@ -56,7 +58,11 @@ export default function Awards() {
   const [find, setFind] = useState('');
   const miss = useLoad(() => awardsApi.missing(station || undefined), [station]);
   const narrow = useNarrow();
-  const aw = useLoad(() => dxccApi.awards(station || undefined), [station]);
+  // whose confirmations count; the last choice is remembered in this browser
+  const [via, setVia] = useState<Via>(() => VIA.find((x) => x.value === localStorage.getItem(VIA_KEY))?.value ?? 'lotw');
+  const pickVia = (v: string) => { setVia(v as Via); localStorage.setItem(VIA_KEY, v); };
+  const enough = via === 'lotw' ? 'Enough LoTW confirmations to apply' : 'The ARRL awards and WAZ take LoTW confirmations, not QRZ ones: switch to LoTW to see what you can apply with';
+  const aw = useLoad(() => dxccApi.awards(station || undefined, via), [station, via]);
   const d = aw.data;
 
   const dx = d?.dxcc;
@@ -134,6 +140,7 @@ export default function Awards() {
             {stations.map((s) => <option key={s.id} value={s.id}>{s.name} · {s.grid}</option>)}
           </select>
         </label>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--muted)' }} title="Whose confirmations count. Both: either one is enough.">Confirmed by <Seg label="Confirmed by" value={via} options={VIA} onChange={pickVia} /></span>
         <div style={{ flex: 1 }} />
         {d && <span style={{ fontSize: 13, color: 'var(--muted)' }}>{n(d.totals.qsos)} contacts · {n(d.totals.confirmed)} confirmed · {plural(d.totals.bands, 'band')} · {plural(d.totals.modes, 'mode')}</span>}
       </header>
@@ -142,19 +149,20 @@ export default function Awards() {
         <>
           <div className="aw-tiles">
             <Tile name="DXCC MIXED" conf={dx.confirmed} worked={dx.worked} goal={DXCC_CURRENT}
-              tag={dx.confirmed >= 100 ? <span className="chip ok" title="Enough LoTW confirmations to apply">Qualifies</span> : <span className="chip info">In progress</span>} next={`${nextDx}${dxWaiting ? `. ${n(dxWaiting)} worked and waiting for a confirmation` : ''}`} scope={scopeLine('dxcc')} />
+              tag={dx.confirmed >= 100 ? <span className="chip ok" title={enough}>{via === 'lotw' ? 'Qualifies' : 'Goal reached'}</span> : <span className="chip info">In progress</span>} next={`${nextDx}${dxWaiting ? `. ${n(dxWaiting)} worked and waiting for a confirmation` : ''}`} scope={scopeLine('dxcc')} />
             <Tile name="WORKED ALL STATES" conf={wasConf} worked={wasWorked} goal={50}
-              tag={wasConf >= 50 ? <span className="chip ok" title="Enough LoTW confirmations to apply">Qualifies</span> : <span className="chip warn">{50 - wasConf} to go</span>}
+              tag={wasConf >= 50 ? <span className="chip ok" title={enough}>{via === 'lotw' ? 'Qualifies' : 'Goal reached'}</span> : <span className="chip warn">{50 - wasConf} to go</span>}
               next={needed.length ? `${needed.slice(0, 6).join(', ')}${needed.length > 6 ? ` and ${needed.length - 6} more` : ''} still needed${waiting.length ? `. ${waiting.length} waiting for a confirmation` : ''}` : waiting.length ? `${waiting.join(', ')} worked, waiting for a confirmation` : 'All 50 states confirmed'} scope={scopeLine('was')} />
             <Tile name={`VUCC · ${band(vucc.band).toUpperCase()}`} conf={vucc.confirmed} worked={vucc.worked} goal={vucc.goal}
-              tag={vucc.confirmed >= vucc.goal ? <span className="chip ok" title="Enough LoTW confirmations to apply">Qualifies</span> : <span className="chip info">{vucc.goal - vucc.confirmed} to go</span>}
+              tag={vucc.confirmed >= vucc.goal ? <span className="chip ok" title={enough}>{via === 'lotw' ? 'Qualifies' : 'Goal reached'}</span> : <span className="chip info">{vucc.goal - vucc.confirmed} to go</span>}
               next={vucc.worked === 0 ? `No grids logged on ${band(vucc.band)} yet` : vuccWaiting ? `${vuccWaiting} ${vuccWaiting === 1 ? 'grid' : 'grids'} waiting for a confirmation` : 'Every worked grid confirmed'} scope={scopeLine('vucc')} />
             <Tile name="WAZ" conf={zConf.size} worked={zWorked.size} goal={40}
-              tag={zConf.size >= 40 ? <span className="chip ok" title="Enough LoTW confirmations to apply">Qualifies</span> : <span className="chip warn">{40 - zConf.size} to go</span>}
+              tag={zConf.size >= 40 ? <span className="chip ok" title={enough}>{via === 'lotw' ? 'Qualifies' : 'Goal reached'}</span> : <span className="chip warn">{40 - zConf.size} to go</span>}
               next={zNeeded.length ? `${zNeeded.length === 40 ? 'No zones worked yet' : `Zones ${list(zNeeded)} never worked${zWaiting.length ? `. ${n(zWaiting.length)} waiting for a confirmation` : ''}`}` : zWaiting.length ? `Zones ${list(zWaiting)} waiting for a confirmation` : 'All 40 zones confirmed'} scope={scopeLine('waz')} />
           </div>
 
-          {open ? <AwardDetail kind={open.kind} k={open.k} name={openName} band={openBand} station={station || undefined} stationName={nameOf(d.station ?? station)} close={() => setPick('')} />
+          {via !== 'lotw' && <div style={{ fontSize: 13, color: 'var(--muted)' }}>{via === 'both' ? 'Counting a contact confirmed by LoTW or QRZ.' : 'Counting only contacts confirmed on QRZ.'} DXCC, WAS, VUCC and WAZ applications take LoTW confirmations, not QRZ ones. QRZ confirmations count for QRZ's own awards.</div>}
+          {open ? <AwardDetail kind={open.kind} k={open.k} name={openName} band={openBand} station={station || undefined} via={via} stationName={nameOf(d.station ?? station)} close={() => setPick('')} />
             : <div style={{ fontSize: 13, color: 'var(--muted)' }}>Tap a state, entity, zone or grid to see who is on the air for it now and the contacts behind it.</div>}
 
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>

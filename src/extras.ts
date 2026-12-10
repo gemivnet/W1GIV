@@ -171,8 +171,10 @@ export function stateOf(log: Log, call: string, hint: { dxcc?: string | number |
 /** One contact as the awards see it: which awards it may count for, and what it counts as in each. */
 export interface AwardContact {
   id: number; station: string; call: string; band: string; mode: string; modeGroup: string; ts: string;
-  /** Confirmed in LoTW. */
+  /** Confirmed where it was asked: LoTW unless told otherwise. */
   qsl: boolean;
+  /** Who confirmed it. */
+  lotw: boolean; qrz: boolean;
   /** Made from the station itself (not only from a profile its awards may also count). */
   own: boolean;
   use: { dxcc: boolean; was: boolean; waz: boolean; vucc: boolean };
@@ -214,19 +216,22 @@ function eligible(c: { call: string; band: string; bandRx?: string; prop: string
  * country file (src/features/dxcc.ts). On a confirmed QSO the confirming LoTW record's DXCC, STATE, CQZ and grid
  * win over what a logger wrote first. The CQ zone is the record's CQZ, else the US state's zone, else the resolver's
  * (never the resolver's for the USA, where cty has one zone for all states). A US QSO with no STATE takes the state
- * from the callsign lookup cache, worked only. Confirmed always means confirmed in LoTW. Busted calls never count.
+ * from the callsign lookup cache, worked only. Confirmed means confirmed in LoTW, unless `via` says QRZ's
+ * logbook or either of them (the Awards page's choice; nothing else in the app uses it). Busted calls never count.
  */
-export function awardContacts(log: Log, station?: string): { home: string | null; scope: AwardProgress['scope']; contacts: AwardContact[]; busted: number } {
+export type Via = 'lotw' | 'qrz' | 'both';
+export const viaOf = (v: string | null | undefined): Via => (v === 'qrz' || v === 'both' ? v : 'lotw');
+export function awardContacts(log: Log, station?: string, via: Via = 'lotw'): { home: string | null; scope: AwardProgress['scope']; contacts: AwardContact[]; busted: number } {
   const { home, scope } = awardScope(log.stationList, station);
   const inScope = {
     dxcc: new Set(scope.dxcc.stations), was: new Set(scope.was.stations), waz: new Set(scope.waz.stations), vucc: new Set(scope.vucc.stations),
   };
   const everything = home === null;
   const rows = log.db.prepare(
-    `SELECT q.id, q.station, q.call, q.band, q.mode, q.mode_group, q.ts, q.lotw_qsl, q.fields, q.defaults,
+    `SELECT q.id, q.station, q.call, q.band, q.mode, q.mode_group, q.ts, q.lotw_qsl, (q.qrz_confirmed_at IS NOT NULL OR q.qrz_status = 'confirmed') qrz_qsl, q.fields, q.defaults,
        CASE WHEN q.lotw_qsl = 1 THEN (SELECT l.fields FROM lotw_records l WHERE l.qso_id = q.id AND l.qsl_rcvd = 'Y' ORDER BY l.seen_at DESC LIMIT 1) END qslf
      FROM qsos q`,
-  ).all() as { id: number; station: string; call: string; band: string; mode: string; mode_group: string; ts: string; lotw_qsl: number; fields: string; defaults: string; qslf: string | null }[];
+  ).all() as { id: number; station: string; call: string; band: string; mode: string; mode_group: string; ts: string; lotw_qsl: number; qrz_qsl: number; fields: string; defaults: string; qslf: string | null }[];
   const cty = ctyFor(log);
   const contacts: AwardContact[] = [];
   let busted = 0;
@@ -238,7 +243,8 @@ export function awardContacts(log: Log, station?: string): { home: string | null
       waz: everything || inScope.waz.has(row.station), vucc: everything || inScope.vucc.has(row.station) };
     if (!own && !near.dxcc && !near.was && !near.waz && !near.vucc) continue;
     const q = row.qslf ? JSON.parse(row.qslf) as Record<string, string> : {};
-    const qsl = row.lotw_qsl === 1;
+    const lotw = row.lotw_qsl === 1, qrz = row.qrz_qsl === 1;
+    const qsl = via === 'qrz' ? qrz : via === 'both' ? lotw || qrz : lotw;
     const pick = (k: string) => (q[k] && String(q[k]).trim()) || f[k] || null;
     const ok = eligible({ call: row.call, band: row.band, bandRx: f.BAND_RX, prop: pick('PROP_MODE'), sat: pick('SAT_NAME'), ts: row.ts });
     const use = { dxcc: near.dxcc && ok.dxcc, was: near.was && ok.was, waz: near.waz && ok.waz, vucc: near.vucc && ok.vucc };
@@ -263,7 +269,7 @@ export function awardContacts(log: Log, station?: string): { home: string | null
     const lg = f.GRIDSQUARE?.trim(), qg = q.GRIDSQUARE?.trim();
     const grid = qg && (!lg || qg.slice(0, 4).toUpperCase() !== lg.slice(0, 4).toUpperCase()) ? qg : lg;
     contacts.push({
-      id: row.id, station: row.station, call: row.call, band: row.band, mode: row.mode, modeGroup: row.mode_group, ts: row.ts, qsl, own, use,
+      id: row.id, station: row.station, call: row.call, band: row.band, mode: row.mode, modeGroup: row.mode_group, ts: row.ts, qsl, lotw, qrz, own, use,
       dxcc: d, fromCall: !adifD, country: pick('COUNTRY'), ctyName: res && d === String(res.dxcc) ? res.entity : null,
       state, derived,
       zone: zone >= 1 && zone <= 40 ? zone : null, zoneQsl,
@@ -275,8 +281,8 @@ export function awardContacts(log: Log, station?: string): { home: string | null
 }
 
 /** DXCC, WAS, WAZ, VUCC and rig counts for one station (the live one when none is given), from awardContacts. */
-export function awards(log: Log, station?: string): AwardProgress {
-  const { home, scope, contacts, busted: bustedN } = awardContacts(log, station);
+export function awards(log: Log, station?: string, via: Via = 'lotw'): AwardProgress {
+  const { home, scope, contacts, busted: bustedN } = awardContacts(log, station, via);
   const cty = ctyFor(log);
   const ent = new Map<string, { country: string; fromAdif: boolean; confirmed: boolean; bands: Map<string, boolean>; fromCall: boolean }>();
   const byBand: Record<string, { w: Set<string>; c: Set<string> }> = {};
@@ -364,12 +370,12 @@ export function awards(log: Log, station?: string): AwardProgress {
 export type AwardKind = 'dxcc' | 'state' | 'zone' | 'grid';
 
 /** The contacts behind one entity (ADIF number), state, CQ zone or grid on a band, newest first, by the award's own rules. */
-export function awardBehind(log: Log, kind: AwardKind, key: string, opts: { band?: string; station?: string } = {}) {
-  const { home, contacts } = awardContacts(log, opts.station);
+export function awardBehind(log: Log, kind: AwardKind, key: string, opts: { band?: string; station?: string; via?: Via } = {}) {
+  const { home, contacts } = awardContacts(log, opts.station, opts.via);
   const K = kind === 'state' ? usState(key) ?? key.trim().toUpperCase() : key.trim().toUpperCase(), B = opts.band?.toUpperCase();
   const list = contacts.filter((c) => (!B || c.band.toUpperCase() === B) && (kind === 'dxcc' ? c.use.dxcc && c.dxcc === K
     : kind === 'state' ? c.use.was && c.state === K : kind === 'zone' ? c.use.waz && String(c.zone) === K : c.use.vucc && c.grid === K && !!VUCC_GOAL[c.band.toUpperCase()]))
-    .map((c) => ({ id: c.id, call: c.call, band: c.band, mode: c.mode, time: c.ts, station: c.station,
+    .map((c) => ({ id: c.id, call: c.call, band: c.band, mode: c.mode, time: c.ts, station: c.station, lotw: c.lotw, qrz: c.qrz,
       confirmed: kind === 'state' ? c.qsl && !c.derived : kind === 'zone' ? c.zoneQsl : c.qsl, derived: kind === 'state' && c.derived }))
     .sort((a, b) => b.time.localeCompare(a.time));
   return { station: home, worked: list.length > 0, confirmed: list.some((c) => c.confirmed), total: list.length, contacts: list.slice(0, 40) };

@@ -20,7 +20,7 @@
 
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { awards, contests } from './extras.js';
+import { awards, contests, viaOf } from './extras.js';
 import { isBusy, patientFetch, writable, writeProblem } from './dbsafe.js';
 import { sendBody, serveStatic } from './http.js';
 import { stationsJson } from './features/profiles.js';
@@ -359,7 +359,7 @@ export function createApp(cfg: Config, log: Log) {
       if (method === 'GET' && p === '/api/status') return send(res, 200, await statusReport(cfg, log));
       if (method === 'GET' && p === '/api/stations') return send(res, 200, stationsJson(cfg, log));
       if (method === 'GET' && p === '/api/facets') return send(res, 200, log.facets());
-      if (method === 'GET' && p === '/api/awards') return send(res, 200, awards(log, url.searchParams.get('station') || undefined));
+      if (method === 'GET' && p === '/api/awards') return send(res, 200, awards(log, url.searchParams.get('station') || undefined, viaOf(url.searchParams.get('via'))));
       if (method === 'GET' && p === '/api/contests') return send(res, 200, await contests());
       if (method === 'GET' && (p === '/api/qsos' || p === '/api/qsos.adi')) {
         const q = url.searchParams;

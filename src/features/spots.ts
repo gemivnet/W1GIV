@@ -14,7 +14,7 @@ import type { Log } from '../db.js';
 import { bandFromFreq, modeGroup } from '../qso.js';
 import { ctyFor, resolveCall, usCqZone } from './dxcc.js';
 import { gridToLatLon, pathTo } from '../geo.js';
-import { awardBehind, awardContacts, awardMissing, awards, awardScope, clock, lookupKey, noArrlCredit, stateOf, US_ENTITIES, VUCC_GOAL, type AwardKind } from '../extras.js';
+import { awardBehind, awardContacts, awardMissing, awards, awardScope, clock, lookupKey, noArrlCredit, stateOf, US_ENTITIES, viaOf, VUCC_GOAL, type AwardKind } from '../extras.js';
 import { AwardNeeds, isNeeded, parkState, type SpotNeed } from './spots/needs.js';
 
 export type SpotSource = 'cluster' | 'rbn' | 'pota';
@@ -864,7 +864,7 @@ export const spots: Feature = {
       },
     },
     {
-      // Behind one square of an award: ?kind=dxcc|state|zone|grid &key= &band= &station=. The contacts that count (by the
+      // Behind one square of an award: ?kind=dxcc|state|zone|grid &key= &band= &station= &via=. The contacts that count (by the
       // station's own award rules) and, for the live station, who is on the air now that would fill it.
       method: 'GET', path: '/api/awards/detail',
       handle: ({ log, url }) => {
@@ -872,7 +872,7 @@ export const spots: Feature = {
         if (!['dxcc', 'state', 'zone', 'grid'].includes(kind) || !key) return new Reply(400, { error: 'send kind (dxcc, state, zone or grid) and key' });
         const band = q.get('band') || undefined;
         const live = awardScope(log.stationList).home;
-        const b = awardBehind(log, kind, key, { band, station: q.get('station') || undefined });
+        const b = awardBehind(log, kind, key, { band, station: q.get('station') || undefined, via: viaOf(q.get('via')) });
         const isLive = b.station === live;
         return { kind, key, ...b, live: isLive, spots: isLive ? spotsFilling(log, kind, key, band).slice(0, 40) : [] };
       },
