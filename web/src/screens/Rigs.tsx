@@ -110,7 +110,8 @@ function Tune({ rig, state }: { rig: Rig; state: RigState }) {
     if (w.trim() && watts === null) { setMsg(`"${w}" is not a power: type watts, like 9.1`); return; }
     if (mhz === null && !m && watts === null) { setMsg('Type a frequency, pick a mode or type a power.'); return; }
     try {
-      const st = await rigsApi.set(rig.id, { ...(mhz !== null ? { freq: Math.round(mhz * 1e6) } : {}), ...(m ? { mode: m } : {}), ...(watts !== null ? { power: watts } : {}) });
+      if (mhz === null && !m && watts !== null && state.ptt) setNote(`${watts} W goes in when the transmission ends.`);
+      const st = mhz === null && !m && watts !== null ? await rigsApi.setPower(rig.id, watts) : await rigsApi.set(rig.id, { ...(mhz !== null ? { freq: Math.round(mhz * 1e6) } : {}), ...(m ? { mode: m } : {}), ...(watts !== null ? { power: watts } : {}) });
       setMsg(''); setNote(st.notice ?? ''); setF(''); setW(''); setM('');
     } catch (x) { setMsg((x as Error).message); setNote(''); }
   }

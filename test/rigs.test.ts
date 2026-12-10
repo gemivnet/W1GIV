@@ -14,7 +14,7 @@ import { parseChirp, writeChirp, csvSplit } from '../src/features/rigs/chirp.ts'
 import { parseS1p } from '../src/features/rigs/lab.ts';
 import {
   saveRig, saveAntenna, listRigs, activate, importInventory, importChirp, exportChirp, saveMemory, assignSlot, listMemories,
-  addSweep, stopWatchers, watcher, setRig, sendMorse, rigAddressError, acquireRig, RigBusy, offsetHz,
+  addSweep, stopWatchers, watcher, setRig, setRigWhenClear, sendMorse, rigAddressError, acquireRig, RigBusy, offsetHz,
 } from '../src/features/rigs/index.ts';
 import type { Ctx } from '../src/features/types.ts';
 import { Reply } from '../src/features/types.ts';
@@ -575,6 +575,33 @@ test('60 m: judged on what the radio really has, never on a stale or partial cac
     await assert.rejects(setRig(log, r.id, { freq: 5_331_000, mode: 'CW' }), /centred on the channel centre \(5332.0 kHz\)/);
     await setRig(log, r.id, { freq: 5_332_000, mode: 'CW' });
     assert.equal(f.mode, 'CW'); watcher(log, r.id).stop(); }
+});
+
+test('set: power asked for during a transmission waits for it to end', async () => {
+  const f = await fakeRigctld(); fakes.push(f);
+  const log = freshLog();
+  const r = saveRig(log, { name: 'Example HF-100', maxPower: 100, control: 'rigctld', rigctld: `127.0.0.1:${f.port}` });
+  const o = { stepMs: 20, waitMs: 3000 }, sent = () => f.seen.filter((c) => c.startsWith('+L RFPOWER'));
+  f.ptt = '1';
+  const first = assert.rejects(setRigWhenClear(log, r.id, { power: 20 }, o), /newer power setting/);
+  await new Promise((r) => setTimeout(r, 60));
+  const second = setRigWhenClear(log, r.id, { power: 30 }, o);
+  await first;
+  assert.deepEqual(sent(), [], 'nothing is sent under the carrier');
+  f.ptt = '0';
+  await second;
+  assert.deepEqual(sent(), ['+L RFPOWER 0.300']);
+  // another band by the time it ends: not applied there
+  f.ptt = '1';
+  const third = assert.rejects(setRigWhenClear(log, r.id, { power: 90 }, o), /band changed/);
+  await new Promise((r) => setTimeout(r, 60));
+  f.freq = 7_074_000; f.ptt = '0';
+  await third;
+  // never ends: gives up, says why
+  f.ptt = '1';
+  await assert.rejects(setRigWhenClear(log, r.id, { power: 90 }, { stepMs: 20, waitMs: 100 }), /transmitting/);
+  assert.equal(sent().length, 1);
+  watcher(log, r.id).stop();
 });
 
 test('set: a tune or scan cannot start while a manual set is sending its commands', async () => {

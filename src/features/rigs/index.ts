@@ -133,6 +133,8 @@ export interface RigJson {
 }
 
 class Bad extends Error {}
+/** Refused only because the radio is on the air: worth trying again in a moment. */
+class OnAir extends Bad {}
 const now = () => new Date().toISOString();
 const str = (v: unknown, max = 500) => (v === undefined || v === null ? '' : String(v).trim().slice(0, max));
 const num = (v: unknown): number | null => {
@@ -897,7 +899,7 @@ function plan60(f: number, m: string | undefined, maxPower: number | null, asked
   return {};
 }
 
-export async function setRig(log: Log, id: number, b: Record<string, unknown>): Promise<RigState> {
+export async function setRig(log: Log, id: number, b: Record<string, unknown>, onlyOn?: string): Promise<RigState> {
   const t = target(log, id);
   if (!t) throw new NotFound();
   if (t.control !== 'rigctld') throw new Bad('this rig is not computer controlled');
@@ -936,7 +938,9 @@ export async function setRig(log: Log, id: number, b: Record<string, unknown>): 
       const live = await readLive(c);
       const ptt = live.ptt ?? await readPtt(c);
       if (ptt === null) throw new Bad('could not tell whether the radio is transmitting, so nothing was changed: try again');
-      if (ptt !== '0') throw new Bad('the radio is transmitting: wait until it stops, then change it');
+      if (ptt !== '0') throw new OnAir('the radio is transmitting: wait until it stops, then change it');
+      // a power queued during a transmission was meant for the band it was typed on
+      if (onlyOn && bandFromFreq(String(live.freq / 1e6)) !== onlyOn) throw new Bad('the band changed while the power waited for the transmission to end, so it was not set');
       const f = freq ?? live.freq, m = mode ?? live.mode;
       const in60 = is60m(f), was60 = is60m(live.freq);
       let level = asked, notice: string | undefined;
@@ -965,6 +969,34 @@ export async function setRig(log: Log, id: number, b: Record<string, unknown>): 
   await w.refresh();
   const out = await w.touch();
   return result ? { ...out, notice: result } : out;
+}
+
+// The newest power asked for, per rig: an older one still waiting for a transmission to end gives way to it.
+const powerAsk = new WeakMap<Log, Map<number, object>>();
+
+/** setRig, but a change of power alone asked for during a transmission waits for it to end instead of being refused. */
+export async function setRigWhenClear(log: Log, id: number, b: Record<string, unknown>, o: { waitMs?: number; stepMs?: number } = {}): Promise<RigState> {
+  if (b.power === undefined) return setRig(log, id, b);
+  const asks = powerAsk.get(log) ?? new Map<number, object>();
+  powerAsk.set(log, asks);
+  const me = {};
+  asks.set(id, me);
+  if (b.freq !== undefined || b.mode !== undefined) return setRig(log, id, b);
+  // under the web proxy's 60 s limit; the page asks again for the modes that transmit longer
+  const until = Date.now() + (o.waitMs ?? 45_000);
+  let band: string | undefined;
+  for (;;) {
+    try { return await setRig(log, id, b, band); } catch (e) {
+      if (!(e instanceof OnAir) || Date.now() >= until) throw e;
+    }
+    const w = watcher(log, id);
+    if (!band) { await w.refresh(); band = bandFromFreq(String((w.state.freq ?? 0) / 1e6)) || undefined; }
+    do {
+      await new Promise((r) => setTimeout(r, o.stepMs ?? 400));
+      if (asks.get(id) !== me) throw new Bad('a newer power setting replaced this one');
+      await w.refresh();
+    } while (w.state.status === 'online' && w.state.ptt && Date.now() < until);
+  }
 }
 
 /**
@@ -1043,6 +1075,7 @@ const R = (s: string) => new RegExp(`^/api/rigs${s}$`);
 function wrap(fn: (ctx: Ctx) => unknown): (ctx: Ctx) => Promise<unknown> {
   return async (ctx) => {
     try { return await fn(ctx); } catch (e) {
+      if (e instanceof OnAir) return new Reply(409, { error: e.message });
       if (e instanceof Bad) return new Reply(400, { error: e.message });
       if (e instanceof RigBusy) return new Reply(422, { error: e.message, busy: e.owner });
       if (e instanceof NotFound) return new Reply(404, { error: 'not found' });
@@ -1124,7 +1157,7 @@ const routes: Route[] = ([
     streamOne(c, c.log, c.params.id!);
   } },
   { method: 'POST', path: R('/(?<id>\\d+|active)/morse'), handle: async (c) => sendMorse(c.log, resolveId(c.log, c.params.id!), obj(await parseJsonBody(c))) },
-  { method: 'POST', path: R('/(?<id>\\d+|active)/set'), handle: async (c) => setRig(c.log, resolveId(c.log, c.params.id!), obj(await parseJsonBody(c))) },
+  { method: 'POST', path: R('/(?<id>\\d+|active)/set'), handle: async (c) => setRigWhenClear(c.log, resolveId(c.log, c.params.id!), obj(await parseJsonBody(c))) },
 ] as Route[]).map((r) => ({ ...r, handle: wrap(r.handle) }));
 
 export const rigs: Feature = {

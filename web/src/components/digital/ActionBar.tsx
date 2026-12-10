@@ -73,15 +73,23 @@ export function ActionBar({ inst, rig, bands, act, narrow, onHalt, onCq, cqArmed
     return () => { o.disconnect(); root.removeProperty(name); };
   }, [narrow]);
   const [watts, setWatts] = useState('');
+  const [asking, setAsking] = useState<number | null>(null), ask = useRef(0);
+  const setPower = (w: number) => {
+    const n = ++ask.current;
+    let extra = '';
+    setAsking(w); setWatts('');
+    void act(rigsApi.setPower('active', w).then((s) => { extra = s.notice ? ` ${s.notice}` : ''; }).finally(() => { if (n === ask.current) setAsking(null); }), () => `Power set to ${w} W.${extra}`);
+  };
   const st = inst?.status;
   const rigOk = rig?.status === 'online' && !rig.unreachable;
   const cq = cqText(st?.deCall, st?.deGrid);
   const clock = st ? <PeriodClock mode={st.mode} periodS={inst!.periodS ?? (st.mode === 'FT4' ? 7.5 : st.trPeriod)} transmitting={st.transmitting} /> : <div style={{ flex: 1 }} />;
   const power = inst && (
-    <form className="dg-row" style={{ gap: 6 }} onSubmit={(e) => { e.preventDefault(); const w = Number(watts); if (!w) return; let extra = ''; void act(rigsApi.set('active', { power: w }).then((s) => { setWatts(''); extra = s.notice ? ` ${s.notice}` : ''; }), () => `Power set to ${w} W.${extra}`); }}>
+    <form className="dg-row" style={{ gap: 6 }} onSubmit={(e) => { e.preventDefault(); const w = Number(watts); if (w) setPower(w); }}>
       <input className="inp m" aria-label="Power in watts" inputMode="numeric" placeholder={rigOk && rig?.power !== undefined ? `${rig.power} W` : 'W'} title="Power in watts: type a number and press Enter" value={watts} disabled={!rigOk}
         onChange={(e) => setWatts(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))} style={{ width: 66, padding: '0 8px' }} />
       <button className="btn" type="submit" disabled={!rigOk || !watts} style={{ padding: '0 9px' }}>Set</button>
+      {asking !== null && st?.transmitting && <span role="status" style={{ fontSize: 12, color: 'var(--muted)', whiteSpace: 'nowrap' }}>{asking} W after TX</span>}
     </form>
   );
   const cqBtn = (

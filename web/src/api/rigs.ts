@@ -74,6 +74,12 @@ export const rigsApi = {
   /** One reading (also keeps the server polling the rig for ~5 s). id may be 'active'. */
   state: (id: number | 'active') => req<RigState>(`/api/rigs/${id}/state`),
   /** Tune through rigctld. freq in Hz, mode a hamlib mode (USB, LSB, CW, AM, FM, PKTUSB...). Returns the new state. */
+  /** Power alone: the server holds it until a transmission ends; ask again when one outlasts the request (WSPR). */
+  setPower: async (id: number | 'active', power: number): Promise<RigState> => {
+    for (let n = 1; ; n++) {
+      try { return await rigsApi.set(id, { power }); } catch (e) { if ((e as { status?: number }).status !== 409 || n >= 4) throw e; }
+    }
+  },
   set: (id: number | 'active', v: { freq?: number; mode?: string; passband?: number; power?: number }) => req<RigState>(`/api/rigs/${id}/set`, { method: 'POST', json: v }),
 
   antennas: () => req<Antenna[]>('/api/rigs/antennas'),
