@@ -43,7 +43,7 @@ export const rigControllable = (r: Pick<Rig, 'control' | 'rigctld'>) => r.contro
 export function rigControlWhy(r?: Pick<Rig, 'control' | 'rigctld'> | null): string {
   if (!r) return 'No active rig. Pick one on the Rigs page.';
   if (r.control !== 'rigctld') return 'This radio is not computer controlled. Set Control on the Rigs page.';
-  if (!r.rigctld.trim()) return 'Set the Pi address on the Rigs page.';
+  if (!r.rigctld.trim()) return 'Set its address on the Rigs page.';
   return '';
 }
 

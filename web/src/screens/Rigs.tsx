@@ -225,7 +225,7 @@ export default function Rigs() {
 
   return (
     <>
-      <PageHeader title="Rigs" sub={[`${controllable} controllable`, noAddress ? `${noAddress} waiting for a Pi address` : '', `${manual} manual`, `${accCount} ${accCount === 1 ? 'accessory' : 'accessories'}`].filter(Boolean).join(' · ')}>
+      <PageHeader title="Rigs" sub={[`${controllable} controllable`, noAddress ? `${noAddress} waiting for an address` : '', `${manual} manual`, `${accCount} ${accCount === 1 ? 'accessory' : 'accessories'}`].filter(Boolean).join(' · ')}>
         <button className="btn bp" onClick={() => { setAdding(true); setEditing(false); }}>Add rig</button>
       </PageHeader>
 

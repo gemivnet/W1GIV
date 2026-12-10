@@ -1,3 +1,39 @@
+# Adversarial audit, 2026-12-10
+
+Eight independent auditors (Opus), one area each: on-air safety, the Digital page as its operator, the calling advice
+checked against real history, the log with LoTW and QRZ, awards and spots, radios and contests, every page by eye,
+and security with speed. Four fixers worked from their reports. Then two skeptics attacked the fixes themselves, which
+found 17 more problems, most of them made by the fixes. All were fixed before the second deploy. The suite went
+from 394 tests to 514.
+
+## Where the earlier work was wrong
+
+| Said or shipped before | What was true | Now |
+|---|---|---|
+| "Halt TX stops everything" | A CQ waiting for WSJT-X to restart was sent afterwards, hours later if need be, and Enable Tx pressed | Halt cancels every planned transmission, goes to every WSJT-X and is sent again until transmit is off |
+| Auto-tune presses TUNE "on a band change" | A radio switched on (dial 0, then a band) counted as one, so it keyed by itself | Only a change from one real band to another; never on a voice frequency |
+| The `c` key called CQ | One stray key press transmitted | Removed; nothing on the keyboard transmits but Enter on a chosen row |
+| Receivers near a station are evidence it hears you | Backtest of 119 calls: no better than chance (25%, against 57% for a station that reported hearing us) | Only the station's own report, or a close neighbor's, counts |
+| The Performance page was slow | It stopped the whole server, Halt included (0.4 s then, 43 s at a million rows) | Heavy questions run in a worker thread |
+| "Wait for a busy log" made writes safe | Halt waited too, up to 30 s, and could be refused | What drives the radio never waits for the log |
+| A kept log form is convenient | It logged one station's grid on another | The form remembers which fields the lookup filled in |
+
+## What was fixed, by area
+
+| Area | Main findings |
+|---|---|
+| On-air safety | Halt and auto-tune as above; retuning takes WSJT-X off transmit first (spots, scanner, Doppler, memories); tune carrier comes off when the server stops, when the link is lost and at the next start; at most four automatic replies per click; click guards on buttons that swap places; CW respects the NanoVNA hold; the radio is unkeyed when WSJT-X dies in a transmission |
+| Digital operator | "Pick it back up" appears at once; the reason a try failed shows on the strip; a contact not logged keeps its button; calls to you first in each period; a lost 73 can be sent again without logging twice; sounds only for what just happened; Halt on screen at every size |
+| Advice | Callers rank first; a station is dropped after four missed calls; the session odds count only judged tries |
+| Log, LoTW, QRZ | QSOs edited or refused during an upload; ids never reused; a busted QSO never sent again, even from a re-imported file; a QSO the disk could not take is kept and retried; a sync lock survives neither a restart nor a busy moment |
+| Awards, spots | What the sponsors exclude (60 m, repeaters, satellites) counts for nothing; states from the grid, not a license address far from it |
+| Radios, contests | Contest exchanges, modes, dates and multipliers against the sponsors' rules; tuning inside the license's segments; Doppler follows the transponder picked |
+| Pages | Error boundary with a Halt button; dead servers shown as dead; labels for screen readers |
+| Security, speed | Cross-site requests, junk UDP, oversized bodies; one event stream per rig; Digital's award lookup no longer scans a table per station |
+
+Not provable off the air: whether WSJT-X takes the rescue and tail-end clicks. Left as they are: the callsign in a row
+opens its panel instead of answering, and the transmit meters move the sidebar menu down while transmitting.
+
 # Adversarial audit, 2026-12-08
 
 Six independent auditors (Opus), one area each, read the code and the running app and tried to break it: operations

@@ -63,11 +63,19 @@ WSJT-X keeps decoding and transmitting; the page does everything else.
 - **Band activity** grouped by period, newest first, with each caller's **name, location and distance**. Calls to
   you are green, DX CQs a darker green than other CQs, needed entities and grids blue, stations already worked on
   this band greyed out. **Award flags**: New DXCC, DXCC unconfirmed, New state, state unconfirmed (from LoTW).
+- **Who to call next**: one line above the list names the station most worth calling, why, and whether it can hear
+  you. "Hears you" comes from its own PSK Reporter reports (live over MQTT) or a close neighbor's; no evidence is
+  shown as none. The page only advises: nothing is sent until you click.
+- **The contact under way** on the same line: the step, tries left and what comes next. One that stalls can be picked
+  back up from their latest message, or logged by hand; a try that failed says why when it is known.
+- **Guards**: a click during a contact needs a second one to drop it, clicks right after rows move are ignored, and
+  Halt TX cancels everything planned, on every page size.
+- **Sounds and notifications** for a caller, a needed station that can hear you, a QSO logged and a problem.
 - **Mode, band and power** from the header: the band dropdown tunes the radio to the mode's dial frequency.
   A 15-second period clock shows where the cycle is.
 - **Call CQ**, and the server answers the first station that replies (WSJT-X's "Call 1st"); the exchange runs on
   WSJT-X's auto-sequencing.
-- **One call, then stop**: a station that does not answer gets one call (settable), not a repeat every period
+- **A few calls, then stop**: a station that does not answer gets two calls (settable), not a repeat every period
   until the watchdog.
 - **SWR guard**: during every transmission the server reads the radio's SWR; it warns at 2 and halts TX at 3.
 - **Confirmations** at the bottom of the screen: TX on and off, each transmission, a QSO logged.
@@ -86,9 +94,8 @@ WSJT-X keeps decoding and transmitting; the page does everything else.
 
 The whole page in Advanced view: [digital-advanced](docs/screenshots/web/digital-advanced.png).
 
-Still invented, and marked **Mock data** on screen: the scanner, contest logging, paper QSLs, planned station
-profiles, writing memories to a radio, and a few actions (Doppler tracking, reminders).
-`web/src/sources.ts` lists every panel as real or mock, and a test keeps it honest.
+Anywhere in the app: click a callsign for its panel (history, what it would add to your awards, QRZ), or press Ctrl-K
+to search pages and calls. `web/src/sources.ts` lists every panel as real or mock, and a test keeps it honest.
 
 Web code: `web/src` (React, bundled by esbuild with `yarn build:web`; `yarn dev:web` rebuilds on change).
 

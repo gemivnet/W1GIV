@@ -1,5 +1,6 @@
 // Spots & propagation: live spots from the DX cluster, POTA and (optionally) RBN, marked against the log; solar data
 // and band conditions from N0NBH; "who hears me" from RBN skimmers.
+import { HeardCard } from '../components/HeardCard';
 import { useEffect, useState } from 'react';
 import { liveStation, useApp } from '../app';
 import { Failed, Loading, Seg, useNarrow } from '../components/ui';
@@ -231,6 +232,7 @@ export default function Spots() {
         </section>}
 
         <div style={{ flex: '0 1 380px', minWidth: 'min(300px, 100%)', display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <HeardCard minutes={60} size={360} bands />
           {heard.data?.enabled && heard.data.bands.length > 0 && <section className="card" aria-label="Who hears me" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center' }}><h2>Who hears {call}</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>Last 30 min</span></div>
             {heard.error ? <Failed error={heard.error} retry={heard.reload} />

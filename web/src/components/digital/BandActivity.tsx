@@ -143,7 +143,9 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
   }).filter((g) => g.ds.length || g.mine.length);
 
   const wide = width - 46 - 122 - 240 - (advanced ? 162 : 0);
-  const showDist = wide > 205 + 104, showPlace = wide > 205 + (showDist ? 104 : 0) + 110;
+  const showDist = wide > 190 + 104, showPlace = wide > 190 + (showDist ? 104 : 0) + 110;
+  // the message keeps at least 190 px, however narrow that leaves the name and place
+  const rest = wide - (showDist ? 104 : 0), placeW = Math.max(110, Math.min(rest - 190, rest / 2));
   const pick = useRef({ onPick, onMoved });
   pick.current = { onPick, onMoved };
 
@@ -231,7 +233,7 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
           </div>
         )) : (
           <table>
-            <colgroup>{advanced && <col style={{ width: 66 }} />}<col style={{ width: 46 }} />{advanced && <><col style={{ width: 44 }} /><col style={{ width: 52 }} /></>}<col />{showPlace && <col />}{showDist && <col style={{ width: 104 }} />}<col style={{ width: 240 }} /><col style={{ width: 122 }} /></colgroup>
+            <colgroup>{advanced && <col style={{ width: 66 }} />}<col style={{ width: 46 }} />{advanced && <><col style={{ width: 44 }} /><col style={{ width: 52 }} /></>}<col />{showPlace && <col style={{ width: placeW }} />}{showDist && <col style={{ width: 104 }} />}<col style={{ width: 240 }} /><col style={{ width: 122 }} /></colgroup>
             <thead><tr>{advanced && <th>UTC</th>}<th>dB</th>{advanced && <><th>DT</th><th>Hz</th></>}<th>Message</th>{showPlace && <th>Name and place</th>}{showDist && <th style={{ textAlign: 'right' }}>Distance</th>}<th /><th /></tr></thead>
             <tbody>
               {groups.flatMap((g) => [
