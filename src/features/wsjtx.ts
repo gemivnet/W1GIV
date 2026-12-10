@@ -240,6 +240,8 @@ export interface Instance {
   tries?: { key: string; n: number; stopped: boolean; off?: boolean; manual?: boolean; txEnd?: number };
   /** After the last allowed call: waiting for their answer, which the server then answers as a double-click would. */
   wait?: { dx: string; since: number; until: number; last: string; replied: boolean };
+  /** The station we were calling went to work someone else ("dx|other"): noted once, Tx stopped (busyDx). */
+  busyDx?: string;
   /** The last thing the server did on its own (stopped calling, high SWR), and the ones before it. */
   notice?: Notice;
   notices: Notice[];
@@ -320,7 +322,10 @@ export function answerDeadline(utc: string, periodSec: number, now: number): num
   let t = day + (Number(utc.slice(0, 2)) * 3600 + Number(utc.slice(2, 4)) * 60 + Number(utc.slice(4))) * 1000;
   if (t > now + 60_000) t -= 86400_000;
   const p = periodSec * 1000;
-  const late = periodSec >= 14 && periodSec <= 16 ? 4000 : periodSec < 10 ? 2000 : p * 0.25;
+  // WSJT-X starts a late transmission until 75% of the slot (mainwindow.cpp, fTR < 0.75), skipping what was missed;
+  // the other side still decodes it with a second or so lost. The operator's call: up to 1.5 s late on FT8
+  // (FT4 0.75 s), after that the page offers "answer next" and WSJT-X sends it a slot later.
+  const late = p * 0.1;
   return t + p + late;
 }
 /** How many times to call a station that does not answer before stopping auto TX; 0 = never stop (WSJT-X's watchdog only). */
@@ -532,6 +537,8 @@ export class Hub {
   }
 
   /** Say what the server did on its own: the latest for the page's banner, the last 20 for its history. */
+  noteAnswer(inst: Instance, text: string): void { this.note(inst, text); }
+
   private note(inst: Instance, text: string, level?: 'warn' | 'bad'): void {
     const n: Notice = { at: clock().toISOString(), text, ...(level ? { level } : {}) };
     inst.notice = n;
@@ -641,6 +648,7 @@ export class Hub {
     const notForMe = p.cq ? cqNotForMe(d.message, me, (c) => { const r = resolveCall(this.log, c); return r ? { dxcc: r.dxcc, cont: r.cont } : null; }) : null;
     inst.decodes.push({ ...d, seq: ++this.seq, utc, at: now, band, ...p, needed, dx, ...(ent?.dxcc ? { dxcc: ent.dxcc } : {}), ...(notForMe ? { notForMe } : {}) });
     if (inst.decodes.length > MAX_DECODES) inst.decodes.splice(0, inst.decodes.length - MAX_DECODES);
+    if (fresh && !d.lowConfidence && !p.toMe && inst.status) this.busyDx(inst, d.message, me, nowMs);
     if (!fresh || d.lowConfidence || !p.toMe || !p.call || !inst.status) return;
     const st = inst.status;
     // After our last allowed call: their answer turns Enable Tx back on through a Reply (a double-click on it), so
@@ -671,6 +679,34 @@ export class Hub {
       };
       if (!cqTiming.waitMs) go(); else setTimeout(go, cqTiming.waitMs).unref?.();
     }
+  }
+
+  /**
+   * The station we are calling, and that has not answered us, was decoded working someone else ("K1XYZ K9ABC -05": a
+   * report, R-report or grid to another call): Enable Tx goes off (auto only) so we stop calling into their QSO, and
+   * the page says who they are working. Their RR73, RRR or 73 to another call ends that QSO, so it stops nothing.
+   */
+  private busyDx(inst: Instance, message: string, me: string, nowMs: number): void {
+    const st = inst.status!;
+    const dx = bare(st.dxCall);
+    if (!dx || !st.txEnabled) return;
+    const w = message.trim().toUpperCase().split(/\s+/);
+    if (w.length < 3 || w[0] === 'CQ' || bare(w[1]) !== dx || bare(w[0]) === bare(me)) return;
+    const last = w.at(-1)!;
+    // RR73 looks like a grid (it is one, in the Arctic Ocean) but ends a QSO
+    if (last === 'RR73' || !(/^R?[+-]\d{2}$/.test(last) || /^[A-R]{2}\d{2}$/.test(last))) return;
+    // only while we are calling them, not mid-QSO with them: our message is addressed to them and they have not
+    // sent us anything on this band in the last 3 minutes
+    if (bare(st.txMessage.trim().split(/\s+/)[0]) !== dx) return;
+    const band = bandOf(st.dialHz);
+    const theirs = inst.addressed.get(`${dx}|${band}`);
+    if (theirs && nowMs - theirs.at < 180_000) return;
+    const other = bare(w[0]);
+    const key = `${dx}|${other}`;
+    this.send(inst, encode.haltTx(inst.id, true)).catch(() => {});
+    if (inst.busyDx === key) return;
+    inst.busyDx = key;
+    this.note(inst, `${dx} is working ${other}: stopped calling. Answer ${dx} again when they are free.`, 'warn');
   }
 
   private prune(inst: Instance, now: number): void {
@@ -1053,8 +1089,8 @@ export function unheard(inst: Pick<Instance, 'addressed' | 'watchSince'>, rec: R
   if (!call) return null;
   const on = rec.QSO_DATE && rec.TIME_ON ? Date.parse(`${rec.QSO_DATE.slice(0, 4)}-${rec.QSO_DATE.slice(4, 6)}-${rec.QSO_DATE.slice(6, 8)}T${rec.TIME_ON.slice(0, 2)}:${rec.TIME_ON.slice(2, 4)}:${(rec.TIME_ON.slice(4, 6) || '00')}Z`) : NaN;
   if (!Number.isFinite(on)) return `WSJT-X sent no QSO time for ${call}, so the server cannot check that the station called you. Log it anyway or discard.`;
-  // a decode of them calling us is proof enough, even when the server started listening mid-QSO (a deploy at 00:03
-  // held N4RAF, whose "-01" and RR73 to us had both been decoded since)
+  // a decode of them calling us is proof enough, even when the server started listening mid-QSO (a deploy mid-QSO
+  // once held a station whose report and RR73 to us had both been decoded since)
   const band = (rec.BAND ?? '').toUpperCase();
   const heard = [...inst.addressed.values()].some((c) => c.call === call && (!band || c.band === band) && c.at >= on - CALLED_MS);
   if (heard) return null;
@@ -1127,11 +1163,16 @@ export const wsjtx: Feature = {
         const inst = target(c, b);
         const d = inst.decodes.find((x) => x.seq === Number(b.seq));
         if (!d) throw new Bad('that decode is gone (WSJT-X cleared its band activity)');
-        if (inst.status && clock().getTime() > answerDeadline(d.utc, periodS(inst.status), clock().getTime())) {
-          throw new Bad(`too late to answer ${d.call ?? 'that'} in the next period; wait for their next message`);
-        }
-        await hubFor(c.log, c.cfg).send(inst, encode.reply(inst.id, d, 0));
-        return { ok: true };
+        // past the cutoff WSJT-X holds the answer for the next slot opposite theirs, which is what a late click wants
+        const now = clock().getTime();
+        const ps = inst.status ? periodS(inst.status) : 15;
+        const next = !!inst.status && now > answerDeadline(d.utc, ps, now);
+        const hub = hubFor(c.log, c.cfg);
+        await hub.send(inst, encode.reply(inst.id, d, 0));
+        // how late into our slot the answer went: the record for "it did not key" (an answer about 1 s late once waited a whole cycle)
+        const into = (now - (answerDeadline(d.utc, ps, now) - ps * 100)) / 1000;
+        hub.noteAnswer(inst, `Answered ${d.call ?? d.message.trim()} ${next ? 'for the next slot' : into > 0 ? `${into.toFixed(1)} s into the slot` : `${(-into).toFixed(1)} s before the slot`}.`);
+        return { ok: true, next };
       }),
     },
     {

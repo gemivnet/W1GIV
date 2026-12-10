@@ -102,7 +102,7 @@ test('wsjtx: a reply goes back over UDP to the instance, echoing the decode', as
     const h2 = hubFor(log, cfg);
     h2.sock = hub.sock; h2.instances = hub.instances;
     const res = await route('/api/wsjtx/reply').handle({ log, cfg, body: async () => ({ seq: d.seq }) } as never);
-    assert.deepEqual(res, { ok: true });
+    assert.deepEqual(res, { ok: true, next: false }, "1 s into our slot: still goes out now");
     await route('/api/wsjtx/halt').handle({ log, cfg, body: async () => ({}) } as never);
     for (let n = 0; n < 100 && got.length < 2; n++) await new Promise((r) => setTimeout(r, 10));
     assert.equal(got.length, 2);
@@ -483,15 +483,15 @@ test('wsjtx: no decode pass for three periods reads as stalled audio', () => {
 });
 
 
-test('wsjtx: a page answer must start within 4 s of our FT8 slot (2 s for FT4); the server refuses later ones', async () => {
+test('wsjtx: a page answer goes out now until 1.5 s into our FT8 slot (0.75 s for FT4), later ones wait a slot', async () => {
   const { answerDeadline } = await import('../src/features/wsjtx.ts');
   const day = Date.UTC(2026, 11, 9);
   const at = (hms: string) => day + (Number(hms.slice(0, 2)) * 3600 + Number(hms.slice(2, 4)) * 60 + Number(hms.slice(4))) * 1000;
-  // decoded in 21:19:15 (their slot), we answer in 21:19:30, still fine until 21:19:34
-  assert.equal(answerDeadline('211915', 15, at('211925')), at('211934'));
-  assert.equal(answerDeadline('211915', 7.5, at('211920')), at('211915') + 7_500 + 2000);
+  // decoded in 21:19:15 (their slot), we answer in 21:19:30, still now until 21:19:31.5
+  assert.equal(answerDeadline('211915', 15, at('211925')), at('211930') + 1500);
+  assert.equal(answerDeadline('211915', 7.5, at('211920')), at('211915') + 7_500 + 750);
   // just after midnight a decode from 23:59:45 is yesterday's
-  assert.equal(answerDeadline('235945', 15, day + 2000), day - 15_000 + 15_000 + 4000);
+  assert.equal(answerDeadline('235945', 15, day + 2000), day - 15_000 + 15_000 + 1500);
 });
 
 test('wsjtx: our transmissions are kept per period for the page, and a band change is noted', (t) => {
@@ -575,4 +575,28 @@ test('wsjtx: a server restarted mid-QSO still logs it when the station was decod
   i.watchSince = Date.parse(process.env.W1GIV_FAKE_NOW!) - 10_000;
   assert.equal(unheard(inst(), { CALL: 'K1ABC', QSO_DATE: '20261208', TIME_ON: '120345', BAND: '20m' }), null);
   assert.match(unheard(inst(), { CALL: 'N0NE', QSO_DATE: '20261208', TIME_ON: '120345', BAND: '20m' }) ?? '', /not receiving/);
+});
+
+test('wsjtx: the station we call starts working someone else: Tx off once, with a note; their RR73 to another, or our own QSO, stops nothing', (t) => {
+  clean(t);
+  const { sent, st, dec, hub } = rig();
+  at('00:00.000'); st({ txEnabled: true, dxCall: 'K9ABC', txMessage: `K9ABC ${me} EM58` });
+  at('00:15.000'); dec(`K1XYZ K9ABC RR73`);
+  assert.deepEqual(sent, [], 'finishing with someone else: they are about to be free');
+  at('00:45.000'); dec(`K1XYZ K9ABC -05`);
+  assert.deepEqual(sent, ['halt(auto-only)']);
+  const notes = hub.json().instances[0]!.notices.map((n) => n.text);
+  assert.ok(notes.some((x) => /K9ABC is working K1XYZ/.test(x)));
+  dec(`K1XYZ K9ABC -05`);
+  assert.equal(hub.json().instances[0]!.notices.filter((n) => /is working/.test(n.text)).length, 1, 'noted once');
+});
+
+test('wsjtx: mid-QSO with us, their message to another call stops nothing', (t) => {
+  clean(t);
+  const { sent, st, dec } = rig();
+  at('00:00.000'); st({ txEnabled: true, dxCall: 'K9ABC', txMessage: `K9ABC ${me} R-14` });
+  at('00:15.000'); dec(`${me} K9ABC -01`);
+  const before = sent.length;
+  at('00:45.000'); dec(`K1XYZ K9ABC FM19`);
+  assert.equal(sent.filter((x) => x === 'halt(auto-only)').length, sent.slice(0, before).filter((x) => x === 'halt(auto-only)').length);
 });

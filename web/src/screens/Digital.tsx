@@ -2,7 +2,7 @@
 // map, the QSO in progress and the QSOs WSJT-X logged are all live. Clicking a CQ or a call to you answers it, as a
 // double-click in WSJT-X would. "Recent FT8" is from the log.
 import { spotMe } from '../api/psk';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, useLoad } from '../api';
 import { useRouter } from '../router';
 import { CallLink } from '../components/CallLink';
@@ -232,10 +232,17 @@ export default function Digital() {
   useEffect(() => { const t = setInterval(() => setTick(Date.now()), 500); return () => clearInterval(t); }, []);
   /** Seconds left to answer a decode in the next period; 0 once it is too late. */
   const left = (d: WDecode) => Math.max(0, Math.ceil((answerDeadline(d.utc, pS, tick) - tick) / 1000));
-  const answerable = (d: WDecode) => canAnswer(d) && left(d) > 0;
+  const workingNow = (d: WDecode) => {
+    if (!d.cq || !d.call) return null;
+    const x = working.get(d.call.toUpperCase());
+    return x && x.t > periodStart(d.utc, tick) && x.other !== st?.deCall?.toUpperCase() ? x.other : null;
+  };
+  // any decode that opens a QSO can be answered: before our slot starts it goes out now, later WSJT-X sends it at the
+  // next slot opposite theirs (an older call to us queues for the next cycle)
+  const answerable = (d: WDecode) => canAnswer(d) && !workingNow(d);
   // in a QSO with someone (Enable Tx on, a message to them, not a CQ): the countdown for anyone else is noise
   const busyWith = st && (st.txEnabled || st.transmitting) && st.dxCall && !st.txMessage.trim().toUpperCase().startsWith('CQ') ? st.dxCall.replace(/[<>]/g, '').toUpperCase() : null;
-  const answer = (d: WDecode) => { if (inst && answerable(d)) void act(wsjtxApi.reply(inst.id, d.seq), `Answering ${d.call} in WSJT-X.`); };
+  const answer = (d: WDecode) => { if (inst && answerable(d)) void act(wsjtxApi.reply(inst.id, d.seq), left(d) > 0 ? `Answering ${d.call} now.` : `Answering ${d.call} at the next slot.`); };
 
   // The last four periods, newest first
   const sent = inst?.sent ?? [];
@@ -246,6 +253,22 @@ export default function Digital() {
   const periods = [...new Set([...onBand.map((d) => d.utc), ...sent.filter((x) => !bandSince || x.at === undefined || Date.parse(x.at) >= bandSince).map((x) => x.utc)])]
     .sort((a, b) => periodStart(a) - periodStart(b)).slice(-4);
   const recent = onBand.filter((d) => periods.includes(d.utc));
+  // Who each station is working now: its latest report, R-report or grid to another call ("K1XYZ K9ABC -05"), unless
+  // it called CQ again after that. A CQ row from before then gets "→ working K1XYZ" and no answer.
+  const working = useMemo(() => {
+    const out = new Map<string, { other: string; t: number }>();
+    const ord = [...recent].sort((a, b) => periodStart(a.utc, tick) - periodStart(b.utc, tick));
+    for (const d of ord) {
+      const w = d.message.trim().toUpperCase().replace(/[<>]/g, '').split(/\s+/);
+      const t = periodStart(d.utc, tick);
+      if (w[0] === 'CQ') { const from = d.call?.toUpperCase(); if (from) out.delete(from); continue; }
+      if (w.length < 3) continue;
+      const last = w.at(-1)!;
+      if (last === 'RR73' || !(/^R?[+-]\d{2}$/.test(last) || /^[A-R]{2}\d{2}$/.test(last))) continue;
+      out.set(w[1]!, { other: w[0]!, t });
+    }
+    return out;
+  }, [recent, Math.floor(tick / 15000)]);
   // the last grid each station sent: reports, RR73 and 73 carry none, so the distance would go blank mid-QSO
   const gridOf = new Map<string, string>();
   for (const d of inst?.decodes ?? []) if (d.call && d.grid) gridOf.set(d.call, d.grid);
@@ -346,9 +369,12 @@ export default function Digital() {
                               {tag && !(workedHere(d) && !d.toMe) && !(tag[0] === NEEDED_LABEL.entity && awardChips(d, inst.who?.[d.call ?? ''], awards).some(([t]) => t === 'New DXCC')) ? <span className={tag[1]}>{tag[0]}</span> : workedHere(d) && !d.toMe ? <span className="chip" style={{ color: '#A3A8B0' }} title={`You have worked ${d.call} on this band`}>Worked</span> : null}
                               {awardChips(d, inst.who?.[d.call ?? ''], awards).map(([t, c, title]) => <span key={t} className={c} title={title}>{t}</span>)}
                               {d.notForMe && <span className="chip" style={{ color: '#8E939B' }} title={d.notForMe}>not for you</span>}
+                              {workingNow(d) && <span className="chip" style={{ color: '#0058B0', background: '#E6F0FB' }} title={`${d.call} is now in a QSO with ${workingNow(d)}`}>→ working {workingNow(d)}</span>}
                             </span></td>
                             <td style={{ width: 92, minWidth: 92, textAlign: 'right', whiteSpace: 'nowrap' }}>
-                              {answerable(d) && (!busyWith || busyWith === d.call) && <span className="chip m" style={{ color: '#B0001A' }} title="Time left to answer in the next period">answer · {left(d)} s</span>}
+                              {answerable(d) && (!busyWith || busyWith === d.call) && (left(d) > 0
+                                ? <span className="chip m" style={{ color: '#B0001A' }} title="Time left before your slot starts: click to answer now">answer · {left(d)} s</span>
+                                : <span className="chip m" style={{ color: '#5B6470' }} title="Too late for this slot: a click queues the answer for the next one">answer next</span>)}
                             </td>
                           </tr>
                             );

@@ -155,6 +155,9 @@ export function periodStart(utc: string, now = Date.now()): number {
  */
 export function answerDeadline(utc: string, periodS: number, now = Date.now()): number {
   const p = periodS * 1000;
-  const late = periodS >= 14 && periodS <= 16 ? 4000 : periodS < 10 ? 2000 : p * 0.25;
+  // WSJT-X starts a late transmission until 75% of the slot (mainwindow.cpp, fTR < 0.75), skipping what was missed;
+  // the other side still decodes it with a second or so lost. The operator's call: up to 1.5 s late on FT8
+  // (FT4 0.75 s), after that the page offers "answer next" and WSJT-X sends it a slot later.
+  const late = p * 0.1;
   return periodStart(utc, now) + p + late;
 }
