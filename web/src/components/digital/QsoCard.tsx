@@ -48,6 +48,10 @@ export function QsoCard({ inst, data, advanced, act }: { inst: WInstance; data: 
               : r.result === 'refused' ? `The cluster refused the spot: ${r.reply.at(-1) ?? ''}`
               : `Sent "${r.sent}"; the cluster did not echo it back${r.reply.length ? ` (it said: ${r.reply.at(-1)})` : ''}.`; }), () => msg); }}>Spot me</button>
       </div>
+      {data.boost && <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }} title="When a station has not copied your report, the power doubles, up to 50 W, for the repeat, and goes back when the contact ends. 40 to 10 m.">
+        <input type="checkbox" checked={data.boost.on} onChange={(e) => { const on = e.target.checked; void act(wsjtxApi.setBoost(on), on ? 'Repeated reports go out at double power, up to 50 W.' : 'Repeated reports go out at the same power.'); }} />
+        More power for a repeated report
+      </label>}
       {advanced && <>
         <div style={row}>
           <span className="lbl" style={{ width: 52 }}>CALLS</span>

@@ -515,8 +515,8 @@ export class Hub {
     // Call CQ from the site with Enable Tx off: WSJT-X's UDP messages cannot turn it on, so the PC helper ticks the
     // box (once, within 10 s of the click, and only while the CQ is still WSJT-X's free text and Tx is still off)
     const want = this.enableTxAt !== undefined && now - this.enableTxAt < 10_000;
-    const enableTx = want && !!live?.status && !live.status.txEnabled && !!live.siteCq && !this.heldReason() ? true as const : undefined;
-    if (enableTx || (want && live?.status?.txEnabled)) this.enableTxAt = undefined;
+    const enableTx = want && !!live?.status && !live.status.txEnabled && (!!live.siteCq || (this.enableFor?.inst === live && this.enableFor.call === bare(live.status.dxCall))) && !this.heldReason() ? true as const : undefined;
+    if (enableTx || (want && live?.status?.txEnabled)) { this.enableTxAt = undefined; this.enableFor = undefined; }
     const pollMs = tx || live?.status?.txEnabled || want ? 1000 : 5000;
     const out = (v: number | null) => enableTx ? { volume: v, pollMs, enableTx } : { volume: v, pollMs };
     const m = live?.meter;
@@ -545,10 +545,14 @@ export class Hub {
   private noPowerBand: string | undefined;
   /** When the site last asked for Enable Tx (Call CQ while it was off); the helper picks it up on its next poll. */
   private enableTxAt: number | undefined;
-  requestEnableTx(): void { this.enableTxAt = clock().getTime(); }
+  /** The answer that needs it, when it is not for a CQ. */
+  private enableFor: { inst: Instance; call: string } | undefined;
+  requestEnableTx(): void { this.enableFor = undefined; this.enableTxAt = clock().getTime(); }
 
   /** Told of every Halt: whatever was about to key by itself (auto-tune) drops it. */
   haltListeners: (() => void)[] = [];
+  /** Raises the power for a report that has to be sent again (boost.ts). */
+  boost: import('./boost.js').Boost | null = null;
   private haltedAt = -Infinity;
   /**
    * Halt means halt: every WSJT-X stops, and nothing the server had planned (a reply, a resumed CQ, pressing Enable
@@ -556,7 +560,8 @@ export class Hub {
    */
   async haltAll(autoOnly: boolean): Promise<void> {
     this.haltedAt = clock().getTime();
-    this.resumeCq = null; this.enableTxAt = undefined;
+    this.resumeCq = null; this.enableTxAt = undefined; this.enableFor = undefined;
+    this.boost?.halted();
     for (const f of this.haltListeners) try { f(); } catch { /* a listener never stops the halt */ }
     const all = [...this.instances.values()];
     for (const i of all) { i.wait = undefined; i.siteCq = undefined; i.autoReplies = { dx: '', n: 0 }; }
@@ -635,6 +640,34 @@ export class Hub {
       }, () => { this.who.set(call, null); gap = 1000; }).finally(() => { const t = setTimeout(() => { this.whoBusy--; this.pumpWho(); }, gap); t.unref?.(); });
     }
     if (this.who.size > 5000) this.who.clear();
+  }
+
+  /**
+   * Answer a decode. WSJT-X selects the station for any Reply, but turns Enable Tx on only when the message starts
+   * with CQ or QRZ or holds "73 " (replyToCQ in its source): a report sent to us only fills in the boxes, and nothing
+   * keys (CO8LY, 2026-12-10). So with Tx off, or on for someone else, their last CQ is answered first, which turns it
+   * on, and then their message itself, which picks the right reply; both land long before anything is sent. A 73
+   * matches with the space WSJT-X pads its line with. If Tx is still off after that, the PC helper presses the button.
+   */
+  async answer(inst: Instance, d: DecodeOut): Promise<void> {
+    const st = inst.status, call = d.call ? bare(d.call) : '', cqLike = /^(CQ|CQDX|QRZ) /.test(d.message.trim().toUpperCase());
+    const ready = !!st?.txEnabled && bare(st.dxCall) === call;
+    const theirs73 = d.toMe && /\s73$/.test(d.message.trim()); // it ends our own contact: nothing to send
+    if (cqLike || ready || !call || theirs73) return this.send(inst, encode.reply(inst.id, d, 0));
+    const pm = st ? periodMs(st) : 15_000, slot = (x: DecodeOut) => Math.floor(x.timeMs / pm) % 2;
+    const cq = [...inst.decodes].reverse().find((x) => x.cq && !x.offAir && x.call && bare(x.call) === call && x.band === d.band && slot(x) === slot(d)
+      && /^(CQ|QRZ) /.test(x.message.trim().toUpperCase()) && d.timeMs - x.timeMs >= 0 && d.timeMs - x.timeMs < 900_000);
+    if (cq) await this.send(inst, encode.reply(inst.id, cq, 0));
+    await this.send(inst, encode.reply(inst.id, d, 0));
+    if (/\s(RR)?73$/.test(d.message.trim())) await this.send(inst, encode.reply(inst.id, { ...d, message: `${d.message.trim()} ` }, 0));
+    const asked = clock().getTime();
+    const t = setTimeout(() => {
+      const now = inst.status;
+      if (this.haltedAt >= asked || !now || now.txEnabled || now.transmitting || bare(now.dxCall) !== call) return;
+      this.enableFor = { inst, call };
+      this.enableTxAt = clock().getTime();
+    }, 500);
+    t.unref?.();
   }
 
   /** Say what the server did on its own: the latest for the page's banner, the last 20 for its history. */
@@ -723,7 +756,9 @@ export class Hub {
         }
         if ((m.status.txEnabled || m.status.transmitting) && this.heldReason()) this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
         this.watch60(inst, m.status); this.watchStale(inst, m.status); this.watchTx(inst, m.status); this.watchTries(inst, m.status); this.watchSwr(inst, m.status);
+        const before = inst.status;
         inst.status = m.status;
+        try { this.boost?.onStatus(inst, before, m.status); } catch { /* it never breaks the link */ }
         break;
       }
       case 'clear': inst.decodes = []; break;
@@ -792,8 +827,15 @@ export class Hub {
       const auto = inst.autoReplies?.dx === p.call ? inst.autoReplies.n : 0;
       if (auto >= MAX_AUTO_REPLIES) { this.note(inst, `${p.call} keeps sending "${d.message.trim()}" and is not getting your answer: stopped. Click to try again.`, 'warn'); return; }
       inst.autoReplies = { dx: p.call, n: auto + 1 };
-      this.send(inst, encode.reply(inst.id, d, 0)).catch(() => {});
-      this.note(inst, `${p.call} answered (${d.message.trim()}): replying.`);
+      const who = p.call, asked = clock().getTime(), mine = inst.decodes.at(-1)!;
+      const go = () => {
+        if (this.haltedAt >= asked) return;
+        this.answer(inst, mine).catch(() => {});
+        this.note(inst, `${who} answered (${d.message.trim()}): replying.`);
+      };
+      // a Reply keys at once, so the power has to be up before it; a slow radio does not hold it up for long
+      const up = this.boost?.raise(inst, true);
+      if (up) void Promise.race([up, new Promise((r) => setTimeout(r, 700))]).then(go); else go();
       return;
     }
     // Calling CQ (WSJT-X's own or the site's free text): the first station that opens a QSO with us in a period gets
@@ -1209,6 +1251,7 @@ export class Hub {
       triesLimit: triesLimit(this.log), swr: swrLimits(this.log),
       audio: { ...this.audio, helper: !!this.audio.at && clock().getTime() - Date.parse(this.audio.at) < 15_000 },
       restartRig: this.restartRig,
+      boost: this.boost?.view() ?? null,
       // only on a full fetch (since=0) and once a minute after, to keep the 0.5 s polls small
       ...(since === 0 || Date.now() - this.awardsSent > 60_000 ? (this.awardsSent = Date.now(), { awards: this.awardsNow() }) : {}),
     };
@@ -1386,7 +1429,7 @@ export const wsjtx: Feature = {
         const next = !!inst.status && now > answerDeadline(d.utc, ps, now);
         const hub = hubFor(c.log, c.cfg);
         hub.clicked(inst);
-        await hub.send(inst, encode.reply(inst.id, d, 0));
+        await hub.answer(inst, d);
         // how late into our slot the answer went: the record for "it did not key" (an answer about 1 s late once waited a whole cycle)
         const into = (now - (answerDeadline(d.utc, ps, now) - ps * 100)) / 1000;
         hub.noteAnswer(inst, `Answered ${d.call ?? d.message.trim()} ${next ? 'for the next slot' : into > 0 ? `${into.toFixed(1)} s into the slot` : `${(-into).toFixed(1)} s before the slot`}.`);

@@ -77,6 +77,8 @@ WSJT-X keeps decoding and transmitting; the page does everything else.
   WSJT-X's auto-sequencing.
 - **A few calls, then stop**: a station that does not answer gets two calls (settable), not a repeat every period
   until the watchdog.
+- **More power for a repeated report**: when a station has not copied your report, the power doubles, up to 50 W, for
+  the repeat and goes back when the contact ends (40 to 10 m; a checkbox turns it off).
 - **SWR guard**: during every transmission the server reads the radio's SWR; it warns at 2 and halts TX at 3.
 - **Confirmations** at the bottom of the screen: TX on and off, each transmission, a QSO logged.
 - **Logging**: QSOs WSJT-X logs land in the right station's log with the rig and the power the radio was set to,

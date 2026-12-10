@@ -54,7 +54,7 @@ export interface WsjtxReply {
   boot?: string;
   /** When no instance is linked: when WSJT-X was last heard, or last logged a QSO here. */
   lastHeard?: string | null;
-  listening: { port: number; error: string | null; advertise: string | null }; instances: WInstance[]; triesLimit: number; swr: { warn: number; stop: number };
+  listening: { port: number; error: string | null; advertise: string | null }; instances: WInstance[]; triesLimit: number; boost?: { on: boolean; active: { call: string; from: number; to: number } | null } | null; swr: { warn: number; stop: number };
   /** Automatic FT8 drive: the PC helper's playback level for the radio's USB audio and the last change. */
   audio?: { volume: number | null; at: string | null; changedAt: string | null; from: number | null; reason: string | null; helper: boolean };
   /** DXCC entities (numbers as strings) and US states worked and confirmed, over all stations. */
@@ -93,6 +93,7 @@ export const wsjtxApi = {
   halt: (id: string, autoOnly = false) => send('/api/wsjtx/halt', { id, autoOnly }),
   configure: (id: string, c: string | WConfigure) => send('/api/wsjtx/configure', { id, ...(typeof c === 'string' ? { mode: c } : c) }),
   clear: (id: string, window: 0 | 1 | 2) => send('/api/wsjtx/clear', { id, window }),
+  setBoost: (on: boolean) => send('/api/wsjtx/boost', { on }),
   setTries: (tries: number) => send('/api/wsjtx/tries', { tries }),
   setSwr: (warn: number, stop: number) => send('/api/wsjtx/swr', { warn, stop }),
   replay: (id: string) => send('/api/wsjtx/replay', { id }),

@@ -736,3 +736,32 @@ test('a 73 sent again does not log the contact twice', (t) => {
   assert.equal(count(), 1);
   assert.equal(hub.json().instances[0]!.logged.length, 1);
 });
+
+test('answer: a message that is not a CQ turns transmit on through the station\'s own CQ first; else the helper presses the button', async (t) => {
+  clean(t);
+  const { hub, st, dec, inst } = rig({ dxCall: 'D2XYZ', txEnabled: false });
+  const out: string[] = [];
+  (hub as unknown as { send: (i: unknown, b: Buffer) => Promise<void> }).send = async (_i, b) => { if (b.readUInt32BE(8) === T.Reply) out.push(/(CQ|[A-Z0-9]+) [A-Z0-9]+ [A-Z0-9+-]+ ?(?=\0)/.exec(b.toString('latin1'))?.[0] ?? '?'); };
+  const last = () => inst().decodes.at(-1)!;
+  at('00:30.000'); dec('CQ CO8ZZ FL20');
+  at('01:00.500'); dec('CQ K9ZZB EN52');
+  at('01:00.600'); dec(`${me} CO8ZZ -20`);
+  await hub.answer(inst(), last());
+  assert.deepEqual(out, ['CQ CO8ZZ FL20', `${me} CO8ZZ -20`], 'its own CQ, never another station\'s');
+  // already calling them: one Reply, as before
+  out.length = 0; st({ txEnabled: true, dxCall: 'CO8ZZ' });
+  await hub.answer(inst(), last());
+  assert.deepEqual(out, [`${me} CO8ZZ -20`]);
+  // no CQ of theirs: still off half a second later, so the helper is asked, once, and only for that station
+  out.length = 0; st({ txEnabled: false, dxCall: 'D2XYZ' });
+  dec('N0ZZD W5ZZC 73');
+  await hub.answer(inst(), last());
+  assert.deepEqual(out, ['N0ZZD W5ZZC 73', 'N0ZZD W5ZZC 73 ']);
+  st({ txEnabled: false, dxCall: 'W5ZZC' });
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(hub.audioReport(0.3).enableTx, true);
+  assert.equal(hub.audioReport(0.3).enableTx, undefined);
+  // a Halt in between drops it
+  await hub.answer(inst(), last()); await new Promise((r) => setTimeout(r, 600)); await hub.haltAll(false);
+  assert.equal(hub.audioReport(0.3).enableTx, undefined);
+});

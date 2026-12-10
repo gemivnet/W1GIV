@@ -608,6 +608,8 @@ export function acquireRig(log: Log, rigId: number, owner: string): () => void {
 export const rigHooks = {
   held: (_log: Log): string | null => null,
   quiet: async (_log: Log, _rigId: number): Promise<void> => {},
+  /** The operator asked for a power himself. */
+  powerSet: (_log: Log, _rigId: number): void => {},
 };
 
 /** The commands a job needs; tests pass a fake. */
@@ -981,12 +983,12 @@ export async function setRigWhenClear(log: Log, id: number, b: Record<string, un
   powerAsk.set(log, asks);
   const me = {};
   asks.set(id, me);
-  if (b.freq !== undefined || b.mode !== undefined) return setRig(log, id, b);
+  if (b.freq !== undefined || b.mode !== undefined) { const r = await setRig(log, id, b); rigHooks.powerSet(log, id); return r; }
   // under the web proxy's 60 s limit; the page asks again for the modes that transmit longer
   const until = Date.now() + (o.waitMs ?? 45_000);
   let band: string | undefined;
   for (;;) {
-    try { return await setRig(log, id, b, band); } catch (e) {
+    try { const r = await setRig(log, id, b, band); rigHooks.powerSet(log, id); return r; } catch (e) {
       if (!(e instanceof OnAir) || Date.now() >= until) throw e;
     }
     const w = watcher(log, id);
