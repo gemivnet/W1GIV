@@ -484,6 +484,13 @@ export class Hub {
     const m = live?.meter;
     if (!tx || !m || now - Date.parse(m.at) > 2500) return out(null);
     if (this.audio.changedAt && now - Date.parse(this.audio.changedAt) < 1500) return out(null);
+    if (m.fwd !== null && m.fwd !== undefined && m.fwd < 1 && live && live.status) {
+      const band = bandOf(live.status.dialHz);
+      if (this.noPowerBand !== band) {
+        this.noPowerBand = band;
+        this.note(live, `0 W out on ${band.toLowerCase()} while transmitting: the tuner is probably set for another band. Press Tune, then call again.`, 'bad');
+      }
+    } else if (m.fwd && m.fwd >= 1) this.noPowerBand = undefined;
     const next = audioStep(volume, m.alc, m.fwd, m.setW ?? null);
     if (next === null) return out(null);
     this.audio = { ...this.audio, changedAt: new Date(now).toISOString(), from: volume,
@@ -491,6 +498,8 @@ export class Hub {
     return out(next);
   }
 
+  /** The band on which 0 W out was last noted (once until power comes back). */
+  private noPowerBand: string | undefined;
   /** When the site last asked for Enable Tx (Call CQ while it was off); the helper picks it up on its next poll. */
   private enableTxAt: number | undefined;
   requestEnableTx(): void { this.enableTxAt = clock().getTime(); }

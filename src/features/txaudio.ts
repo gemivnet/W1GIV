@@ -21,6 +21,9 @@ export function audioStep(volume: number, alc: number | null, fwd: number | null
     const next = clamp(volume * (alc > 0.6 ? 0.7 : 0.85));
     return next < volume ? next : null;
   }
+  // nothing at all out (0 W) is not a quiet drive but no load: a tuner set for another band, or no antenna. More audio
+  // would not help, so leave it
+  if (fwd !== null && fwd < 1) return null;
   if (alc < ALC_NONE && fwd !== null && setW !== null && setW > 0 && fwd < setW * 0.8 && volume < 1) {
     const next = clamp(Math.max(volume * 1.08, volume + 0.02));
     return next > volume ? next : null;

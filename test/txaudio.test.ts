@@ -21,3 +21,8 @@ test('tx audio: up only with no ALC and the output well short of the power set',
   assert.equal(audioStep(1, 0, 10, 25), null);
   assert.equal(audioStep(0.3, 0, 10, null), null, 'power set unknown');
 });
+
+test('txaudio: 0 W out (no load, tuner on another band) never drives the audio up', () => {
+  assert.equal(audioStep(0.44, 0.0, 0, 29.8), null);
+  assert.equal(audioStep(0.44, 0.13, 0, 29.8), null);
+});
