@@ -45,7 +45,7 @@ export function SoundsButton({ settings, set, audio, open, setOpen }: { settings
   );
 }
 
-const KEYS: [string, string][] = [['Up, Down', 'Move through the stations you can answer'], ['Enter', 'Call the marked station'], ['C', 'Call CQ'], ['Esc', 'Halt TX'], ['?', 'Show or hide this']];
+const KEYS: [string, string][] = [['Up, Down', 'Move through the stations you can answer'], ['Enter', 'Call the marked station'], ['Esc', 'Halt TX'], ['?', 'Show or hide this']];
 export function HelpButton({ open, setOpen }: { open: boolean; setOpen: (v: boolean) => void }) {
   return (
     <Pop label="Keyboard shortcuts" open={open} setOpen={setOpen} text="?" title="Keyboard shortcuts (?)">

@@ -7,7 +7,10 @@ import { freeTextSaid, WsjtxSettings } from '../WsjtxPanel';
 import type { Act } from './ActionBar';
 
 export function QsoCard({ inst, data, advanced, act }: { inst: WInstance; data: WsjtxReply; advanced: boolean; act: Act }) {
-  const st = inst.status;
+  const raw = inst.status;
+  // WSJT-X keeps the last call in its box for hours: only one on the air now, or heard lately, is a contact
+  const current = !!raw && (raw.txEnabled || raw.transmitting || inst.decodes.slice(-150).some((d) => d.isNew !== false && d.call === raw.dxCall));
+  const st = raw && !current ? { ...raw, dxCall: '', dxGrid: '', txMessage: '' } : raw;
   const [free, setFree] = useState('');
   const row: React.CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' };
   const note = inst.notice && Date.now() - Date.parse(inst.notice.at) < (inst.notice.level === 'bad' ? 600_000 : 120_000) ? inst.notice : null;

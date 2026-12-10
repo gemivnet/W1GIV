@@ -161,7 +161,11 @@ const parseJsonBody = async (ctx: Ctx): Promise<unknown> => {
 const hz = (v: unknown, what: string): number => {
   const n = num(v);
   if (n === null || n <= 0) throw new Bad(`${what} is required`);
-  return Math.round(n < 1e5 ? n * 1e6 : n);
+  const f = Math.round(n < 1e5 ? n * 1e6 : n);
+  // 7074 (kHz) would read as 7 GHz and 144174 as 144 kHz: ask instead of tuning somewhere else
+  if (f > 1.4e9 && n < 1e5 && n > 1400) throw new Bad(`${what}: ${n} is outside 100 kHz to 10 GHz, or is in kHz: give MHz or Hz`);
+  if (n >= 1e5 && n < 1e6 && bandFromFreq(String(n / 1e3))) throw new Bad(`${what}: ${n} is outside 100 kHz to 10 GHz, or is in kHz: give MHz or Hz`);
+  return f;
 };
 
 interface RigRow {
@@ -593,6 +597,16 @@ export function acquireRig(log: Log, rigId: number, owner: string): () => void {
   return () => { if (m.get(rigId)?.token === token) m.delete(rigId); };
 }
 
+/**
+ * What the rig layer must ask before it keys or retunes, filled in by the WSJT-X feature (which knows): why
+ * transmitting is held (the antenna analyzer is connected), and stopping WSJT-X before the dial moves under it, so it
+ * never transmits its next period on a frequency picked for something else.
+ */
+export const rigHooks = {
+  held: (_log: Log): string | null => null,
+  quiet: async (_log: Log, _rigId: number): Promise<void> => {},
+};
+
 /** The commands a job needs; tests pass a fake. */
 export interface CommandLink { command: (cmd: string) => Promise<RigReply> }
 
@@ -907,6 +921,11 @@ export async function setRig(log: Log, id: number, b: Record<string, unknown>): 
   if (!(Number.isInteger(pb) && pb >= 0 && pb <= PASSBAND_MAX)) throw new Bad(`passband must be 0 to ${PASSBAND_MAX} Hz (0 = the rig's default)`);
   checkBusy(log, id);
   const w = watcher(log, id);
+  if (freq !== undefined || mode !== undefined) {
+    const s = w.state;
+    // a nudge inside the same sub-band is fine mid-contact; anything more takes WSJT-X off transmit first
+    if (s.freq === undefined || (freq !== undefined && Math.abs(freq - s.freq) > 3000) || (mode !== undefined && mode !== s.mode)) await rigHooks.quiet(log, id);
+  }
   const result = await withRigLock(log, id, async () => {
     // the lease for the length of the commands: a tune or a scan cannot start in the middle (and if one holds the
     // rig now, this throws busy)
@@ -914,7 +933,9 @@ export async function setRig(log: Log, id: number, b: Record<string, unknown>): 
     try {
       const c = await w.link();
       const live = await readLive(c);
-      if (live.ptt !== null && live.ptt !== '0') throw new Bad('the radio is transmitting: wait until it stops, then change it');
+      const ptt = live.ptt ?? await readPtt(c);
+      if (ptt === null) throw new Bad('could not tell whether the radio is transmitting, so nothing was changed: try again');
+      if (ptt !== '0') throw new Bad('the radio is transmitting: wait until it stops, then change it');
       const f = freq ?? live.freq, m = mode ?? live.mode;
       const in60 = is60m(f), was60 = is60m(live.freq);
       let level = asked, notice: string | undefined;
@@ -987,6 +1008,8 @@ export async function sendMorse(log: Log, id: number, b: Record<string, unknown>
   const text = str(b.text, 200).toUpperCase().replace(/\s+/g, ' ').trim();
   if (!text) throw new Bad('send text');
   if (!/^[A-Z0-9/?.,= ]+$/.test(text)) throw new Bad('CW text may only hold letters, digits, spaces and / ? . , =');
+  const held = rigHooks.held(log);
+  if (held) throw new Bad(`transmitting is held: ${held}`);
   checkBusy(log, id);
   let busy = morseBusy.get(log);
   if (!busy) { busy = new Set(); morseBusy.set(log, busy); }

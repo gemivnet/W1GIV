@@ -58,7 +58,7 @@ export function quietSpots(inst: Instance, now = Date.now()): { df: number; text
   all.sort((a, b) => b.gap - a.gap || Math.abs(a.df - 1500) - Math.abs(b.df - 1500));
   const out: typeof all = [];
   for (const c of all) { if (out.every((o) => Math.abs(o.df - c.df) >= 150)) out.push(c); if (out.length === 3) break; }
-  return out.map((c) => ({ df: c.df, text: c.gap >= ENOUGH_HZ ? 'nobody within 200 Hz' : `${c.gap} Hz clear on each side` }));
+  return out.map((c) => ({ df: c.df, text: (c.gap >= ENOUGH_HZ ? 'nobody heard within 200 Hz' : `${c.gap} Hz clear on each side`) + (ds === own ? '' : ', going by the other slot') }));
 }
 
 const IDLE_MS = 2 * HOUR;
@@ -122,6 +122,9 @@ export function review(log: Log, me: string, days: number, now = Date.now()): { 
     items.push({ call: r.call, entity: resolveCall(log, r.call)?.entity ?? '', why: why[0]!.text, band: r.band, times: r.n, hears: null, usually: null, last: new Date(r.last).toISOString(), w: awardWeight(why) });
   }
   items.sort((a, b) => b.w - a.w || b.times - a.times);
+  // one line per country or state on a band, not one per station
+  const seen = new Set<string>(), one = items.filter((i) => { const k = `${i.why}|${i.band}`; return !seen.has(k) && !!seen.add(k); });
+  items.length = 0; items.push(...one);
   return { from: new Date(from).toISOString(), items: items.slice(0, 100).map(({ w: _, ...i }) => {
     const h = heard.get(me, i.call, Math.floor(from / 1000), i.band) as { snr: number | null; at: number | null } | undefined;
     return { ...i, hears: h?.at ? `heard you${h.snr === null ? '' : ` at ${h.snr}`}` : null, usually: usualHours(log, i.call, i.band, now) };

@@ -7,7 +7,7 @@
 // with every retune (the operator may have changed it on the radio), and puts the frequency and mode back at the end.
 import type { Log } from '../db.js';
 import { clock } from '../extras.js';
-import { acquireRig, activeRigId, jobLink, readPtt, restoreVfo, RigBusy, snapshotVfo, target, type VfoSnapshot } from './rigs/index.js';
+import { acquireRig, activeRigId, jobLink, readPtt, restoreVfo, RigBusy, rigHooks, snapshotVfo, target, type VfoSnapshot } from './rigs/index.js';
 import { first, parseAddress, RigctldError, type RigctldClient } from './rigs/rigctld.js';
 import { Reply, type Ctx, type Feature } from './types.js';
 
@@ -208,7 +208,8 @@ export function startScan(log: Log, b: Record<string, unknown>, link?: () => Pro
   if (prev && ['scanning', 'holding', 'paused'].includes(prev.state.status)) throw new Bad('a scan is already running; stop it first');
   const release = acquireRig(log, rig, 'the scanner');
   const own = link ? null : jobLink(log, rig);
-  const sc = new Scanner(log, link ?? own!.link, () => { own?.close(); release(); }, {
+  // WSJT-X off transmit first: it must not send its next period on a scanned channel
+  const sc = new Scanner(log, link ?? (async () => { await rigHooks.quiet(log, rig); return own!.link(); }), () => { own?.close(); release(); }, {
     rig, source, label, channels,
     threshold: clamp(b.threshold, -60, 60, -30), dwellMs: clamp(b.dwellMs, MIN_DWELL_MS, 5000, 250), hangMs: clamp(b.hangS, 0, 30, 2) * 1000,
   });

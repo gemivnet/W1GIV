@@ -6,7 +6,7 @@ import { CallLink, qrzUrl } from '../CallLink';
 import { gridPath } from '../../geo';
 import { answerDeadline, periodStart, type WDecode, type WInstance, type WsjtxReply } from '../../api/wsjtx';
 import type { DigitalAdvice } from '../../api/digital';
-import { awardChips, bare, big, callerDecode, rowAction, rowChips, rowColor, rowCtx, waitingCallers, workedHere, workingNow, type RowAction, type RowChip } from './logic';
+import { awardChips, bare, big, callerDecode, canHear, rowAction, rowChips, rowColor, rowCtx, waitingCallers, workedHere, workingNow, type RowAction, type RowChip } from './logic';
 import { useNow, useWidth } from './useWsjtx';
 
 /** "050915" -> "05:09:15" */
@@ -122,7 +122,7 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
   const ctx = useMemo(() => rowCtx(inst, now, stalled), [inst.decodes, inst.logged, inst.online, st?.deCall, now, stalled]); // eslint-disable-line react-hooks/exhaustive-deps
   // the last grid each station sent: reports, RR73 and 73 carry none, so the distance would go blank mid-QSO
   const gridOf = useMemo(() => { const m = new Map<string, string>(); for (const d of inst.decodes) if (d.call && d.grid) m.set(d.call, d.grid); return m; }, [inst.decodes]);
-  const hears = (d: WDecode) => { const h = d.call ? advice?.calls[d.call]?.hears : null; return !!h && h.kind !== 'weak'; };
+  const hears = (d: WDecode) => { const h = d.call ? advice?.calls[d.call]?.hears : null; return canHear(h); };
   const state = (d: WDecode) => inst.who?.[d.call ?? '']?.state;
   const wanted = (d: WDecode) => d.toMe || (
     (!f.cqOnly || (d.cq && !workedHere(d) && !d.notForMe))

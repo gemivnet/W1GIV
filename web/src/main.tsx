@@ -22,6 +22,7 @@ import { Icon } from './components/Icon';
 import { CallPanel, useCallPanel } from './components/CallPanel';
 import { Palette, usePaletteKeys } from './components/Palette';
 import { Notes } from './components/ui';
+import { Boundary } from './components/Boundary';
 import Operate from './screens/Operate';
 import Digital from './screens/Digital';
 import Tune from './screens/Tune';
@@ -96,8 +97,8 @@ function Shell() {
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}><TxMeter compact /><UtcClock size={18} label={false} /><button className="btn" aria-label="Search" onClick={() => { setOpen(false); setSearch(true); }} style={{ padding: '0 8px' }}><Icon name="search" /></button></div>
       </div>
       <Sidebar status={status} open={open} onNavigate={() => setOpen(false)} onSearch={() => { setOpen(false); setSearch(true); }} />
-      <CallPanel />
-      <main className="page" id="main" tabIndex={-1}>{SYNC_BANNER.has(route) && <SyncBanner />}{RADIO_PAGES.has(route) ? <RadioGate>{route === '/scanner' || route === '/tune' ? <RadioPart style={{ display: 'flex', flexDirection: 'column', gap: 18 }}><Page /></RadioPart> : <Page />}</RadioGate> : <Page />}</main>
+      <Boundary name={route}><CallPanel /></Boundary>
+      <main className="page" id="main" tabIndex={-1}><Boundary name={route}>{SYNC_BANNER.has(route) && <SyncBanner />}{RADIO_PAGES.has(route) ? <RadioGate>{route === '/scanner' || route === '/tune' ? <RadioPart style={{ display: 'flex', flexDirection: 'column', gap: 18 }}><Page /></RadioPart> : <Page />}</RadioGate> : <Page />}</Boundary></main>
       <Palette open={search} onClose={() => setSearch(false)} />
       <Notes />
       {/* says the new page's name to a screen reader */}

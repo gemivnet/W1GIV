@@ -178,6 +178,9 @@ export const callerDecode = (inst: WInstance, call: string, c: RowCtx): WDecode 
 // ── chips ──
 export interface RowChip { text: string; cls: string; title?: string; color?: string; bg?: string }
 
+/** Evidence that a station itself can hear us. Receivers near it are no better than chance (measured), so they do not count. */
+export const canHear = (h: Hears | null | undefined): boolean => h?.kind === 'them' || h?.kind === 'neighbor';
+
 /** A short form of "heard you 6 min ago at -12" for a chip; null for a mere guess. */
 export function hearsChip(h: Hears | null | undefined): RowChip | null {
   if (!h || h.kind === 'weak') return null;
@@ -218,7 +221,8 @@ export function rowChips(d: WDecode, o: { action: RowAction | null; working: str
   if (o.working) all.push({ text: `→ working ${o.working}`, cls: 'chip', color: '#0058B0', bg: '#E6F0FB', title: `${d.call} is now in a QSO with ${o.working}` });
   if (d.notForMe) all.push({ text: 'not for you', cls: 'chip', color: '#6B7280', title: d.notForMe });
   const awards = awardChips(d, o.state, o.awards);
-  const tagged = a?.why.length
+  // the server's word when there is one, even when it is "nothing"
+  const tagged = a
     ? a.why.filter((w) => w.kind !== 'call' || d.cq).map((w): RowChip => ({ text: w.text.length <= 14 ? w.text : WHY_SHORT[w.kind], cls: w.big ? 'chip info' : 'chip', title: w.text }))
     : [...(d.needed && !d.toMe && (big(d) || d.cq) && !worked && !(d.needed === 'entity' && awards.some((x) => x.text === 'New DXCC')) ? [{ text: NEEDED_LABEL[d.needed], cls: big(d) ? 'chip info' : 'chip' }] : []), ...awards];
   if (tagged[0]) all.push(tagged[0]);

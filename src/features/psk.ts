@@ -218,7 +218,7 @@ export function storeSpot(log: Log, me: string, grid: string, payload: string | 
   const loc = (x: unknown) => (typeof x === 'string' && /^[A-R]{2}\d{2}/i.test(x) ? x.slice(0, 10) : '');
   const snd = call(s.sc), rx = call(s.rc), at = Number(s.t), freq = Math.round(Number(s.f));
   const snr = typeof s.rp === 'number' && Number.isFinite(s.rp) ? Math.round(s.rp) : null;
-  if (!snd || !rx || !(freq > 0) || !(Math.abs(at - now / 1000) < 86400)) return null;
+  if (!snd || !rx || !(freq > 0) || !(at > now / 1000 - 86400 && at < now / 1000 + 120) || (snr !== null && Math.abs(snr) > 60)) return null;
   const band = bandFromFreq(String(freq / 1e6)) ?? '', mode = (typeof s.md === 'string' ? s.md : '').toUpperCase().slice(0, 12);
   if (!band) return null;
   if (snd === me.toUpperCase()) {
@@ -250,7 +250,7 @@ function followLive(cfg: Config, log: Log): () => void {
     if (!s || !batch.length) return;
     try {
       log.db.exec('BEGIN');
-      try { for (const b of batch) storeSpot(log, s.callsign, s.grid, b); log.db.exec('COMMIT'); } catch (e) { log.db.exec('ROLLBACK'); throw e; }
+      try { for (const b of batch.slice(0, 300)) storeSpot(log, s.callsign, s.grid, b); log.db.exec('COMMIT'); } catch (e) { log.db.exec('ROLLBACK'); throw e; }
     } catch (e) { console.error('psk live:', (e as Error).message); }
   }, 2000);
   t.unref();

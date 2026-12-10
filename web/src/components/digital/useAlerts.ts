@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertGate, audioState, loadAlerts, notifyHidden, onAudioState, playTone, saveAlerts, unlockAudio, type AlertKind, type AlertSettings, type AudioReady } from '../../alerts';
 import { opensQso, periodStart, type WInstance } from '../../api/wsjtx';
 import type { DigitalAdvice } from '../../api/digital';
-import { bare, rowAction, waitingCallers, type RowCtx } from './logic';
+import { bare, canHear, rowAction, waitingCallers, type RowCtx } from './logic';
 
 export function useAudio(): AudioReady {
   const [s, setS] = useState(audioState);
@@ -62,7 +62,7 @@ export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advic
     for (const d of i.decodes) {
       if (!d.call || d.isNew === false || Date.now() - periodStart(d.utc) > 2.5 * (i.periodS ?? 15) * 1000) continue;
       const x = a.calls[d.call];
-      if (!x?.hears || x.hears.kind === 'weak' || !x.why.some((w) => w.big) || !rowAction(d, c)) continue;
+      if (!x?.hears || !canHear(x.hears) || !x.why.some((w) => w.big) || !rowAction(d, c)) continue;
       fire('needed', `${d.call}|${d.band}`, `${d.call} can hear you`, `${x.why.find((w) => w.big)!.text}. ${x.hears.text}.`);
     }
   }, [o.advice]); // eslint-disable-line react-hooks/exhaustive-deps

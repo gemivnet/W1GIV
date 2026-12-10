@@ -85,8 +85,8 @@ export function ActionBar({ inst, rig, bands, act, narrow, onHalt, onCq, cqArmed
     </form>
   );
   const cqBtn = (
-    <button className="btn bp" disabled={!inst?.online || !cq} onClick={onCq} style={cqArmed ? { background: '#9A3D00', borderColor: '#9A3D00' } : undefined}
-      title={cqArmed ? `Click again to drop ${cqArmed} and call CQ` : cq ? `Sends "${cq}" from the next period, until a station answers or you halt` : 'WSJT-X has not said its callsign yet'}>{cqArmed ? `Drop ${cqArmed}?` : 'Call CQ'}</button>
+    <button className="btn bp" disabled={!inst?.online || !cq || rig?.status === 'offline'} onClick={onCq} style={cqArmed ? { background: '#9A3D00', borderColor: '#9A3D00' } : undefined}
+      title={rig?.status === 'offline' ? 'The radio is off or not answering' : cqArmed ? `Click again to drop ${cqArmed} and call CQ` : cq ? `Sends "${cq}" from the next period, until a station answers or you halt` : 'WSJT-X has not said its callsign yet'}>{cqArmed ? `Drop ${cqArmed}?` : 'Call CQ'}</button>
   );
   const halt = <button className="btn dg-halt" onClick={onHalt} title="Stop transmitting now (Esc)" style={{ padding: '0 16px' }}>Halt TX</button>;
   return (

@@ -59,6 +59,8 @@ function areaOf(ev: Evidence, call: string, grid: string) {
   return a;
 }
 
+/** Copying them well is worth something: measured on his own calls, about half of those at -8 or better answered. */
+const copy = (snr: number | null) => (snr === null ? 0.1 : snr >= -8 ? 0.45 : snr >= -15 ? 0.28 : 0.12);
 /** `copied`: the strength we last copied them at on this band, when we did. */
 export function hearsFor(ev: Evidence, call: string, grid: string | null, copied: number | null, now = Date.now()): Hears | null {
   const min = (at: number) => Math.max(0, Math.round((now - at) / 60_000));
@@ -76,7 +78,7 @@ export function hearsFor(ev: Evidence, call: string, grid: string | null, copied
     return { kind: 'neighbor', snr: n.snr, agoMin: m, text: `heard a station in your grid square ${ago(m)}${db(n.snr)}`, strength: m <= 10 ? 0.6 : 0.5 };
   }
   const a = grid ? areaOf(ev, call, grid) : null;
-  if (a) return { kind: 'area', snr: a.snr, agoMin: min(a.at), text: `${a.n === 1 ? 'a station' : `${a.n} stations`} within 250 miles of them heard you, ${a.n === 1 ? '' : 'the latest '}${ago(min(a.at))}`, strength: Math.round(35 + 4 * Math.min(a.n, 4)) / 100 };
+  if (a) return { kind: 'area', snr: a.snr, agoMin: min(a.at), text: `${a.n === 1 ? 'a station' : `${a.n} stations`} within 250 miles of them heard you, ${a.n === 1 ? '' : 'the latest '}${ago(min(a.at))}`, strength: Math.round(100 * (copy(copied) + 0.05)) / 100 };
   if (copied === null) return null;
-  return { kind: 'weak', snr: null, agoMin: null, text: `only a guess: you copy them${db(copied)}`, strength: copied >= -8 ? 0.25 : copied >= -15 ? 0.18 : 0.1 };
+  return { kind: 'weak', snr: null, agoMin: null, text: `only a guess: you copy them${db(copied)}`, strength: copy(copied) };
 }

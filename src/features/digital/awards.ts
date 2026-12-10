@@ -4,6 +4,7 @@ import type { Log } from '../../db.js';
 import { awards, awardScope } from '../../extras.js';
 import { resolveCall, usCqZone } from '../dxcc.js';
 import { splitCall } from '../spots.js';
+import { gridToLatLon, pathTo } from '../../geo.js';
 import { lotwOf, listLoaded } from './lotw.js';
 
 export interface Why { kind: 'entity' | 'entity-band' | 'entity-confirm' | 'state' | 'state-confirm' | 'grid' | 'zone' | 'call'; text: string; big: boolean }
@@ -15,6 +16,9 @@ const NAMES: Record<string, string> = Object.fromEntries(('AL Alabama,AK Alaska,
   + 'NC North Carolina,ND North Dakota,OH Ohio,OK Oklahoma,OR Oregon,PA Pennsylvania,RI Rhode Island,SC South Carolina,SD South Dakota,TN Tennessee,TX Texas,UT Utah,VT Vermont,VA Virginia,WA Washington,WV West Virginia,WI Wisconsin,WY Wyoming')
   .split(',').map((x) => [x.slice(0, 2), x.slice(3)]));
 export const isState = (s: string) => !!NAMES[s];
+
+/** W1AW/4, W1AW/7 and the rest are different operations under one call: each is worked on its own. */
+const workedKey = (call: string) => { const b = splitCall(call).base; return b === 'W1AW' ? call.toUpperCase() : b; };
 
 interface Need {
   sig: string; checked: number;
@@ -36,7 +40,7 @@ function need(log: Log): Need {
   const a = awards(log);
   const worked: Need['worked'] = new Map();
   for (const r of log.db.prepare(`SELECT call, band, ts FROM qsos WHERE coalesce(json_extract(fields, '$.APP_W1GIV_BUSTED'), '') != 'Y'${ids ? ` AND station IN (${ids.map(() => '?').join()})` : ''} ORDER BY ts`).all(...(ids ?? [])) as { call: string; band: string; ts: string }[]) {
-    const k = splitCall(r.call).base;
+    const k = workedKey(r.call);
     const w = worked.get(k) ?? { n: 0, last: '', bands: new Set<string>() };
     w.n++; w.last = r.ts; w.bands.add(r.band.toUpperCase());
     worked.set(k, w);
@@ -53,10 +57,10 @@ function need(log: Log): Need {
 }
 
 export function workedOf(log: Log, call: string): Worked | null {
-  const w = need(log).worked.get(splitCall(call).base);
+  const w = need(log).worked.get(workedKey(call));
   return w ? { n: w.n, last: w.last, bands: [...w.bands] } : null;
 }
-export const workedOnBand = (log: Log, call: string, band: string) => !!need(log).worked.get(splitCall(call).base)?.bands.has(band.toUpperCase());
+export const workedOnBand = (log: Log, call: string, band: string) => !!need(log).worked.get(workedKey(call))?.bands.has(band.toUpperCase());
 
 interface Info { state: string | null; grid: string | null; at: number }
 const infos = new WeakMap<Log, Map<string, Info>>();
@@ -69,11 +73,11 @@ export function lookedUp(log: Log, call: string): Info {
   const out: Info = { state: null, grid: null, at: Date.now() };
   try {
     const base = splitCall(call).base;
-    const rows = log.db.prepare("SELECT data FROM lookup_cache WHERE call IN (?, ?) AND found = 1 AND data IS NOT NULL").all(call, base) as { data: string }[];
+    const rows = log.db.prepare("SELECT call, data FROM lookup_cache WHERE call IN (?, ?) AND found = 1 AND data IS NOT NULL").all(call, base) as { call: string; data: string }[];
     for (const r of rows) {
       const f = (JSON.parse(r.data) as { fields?: { state?: string; grid?: string } }).fields;
       const st = f?.state?.trim().toUpperCase();
-      if (!out.state && st && isState(st)) out.state = st;
+      if (!out.state && st && isState(st) && r.call.toUpperCase() === call.toUpperCase()) out.state = st; // nor in its home state
       // a portable call is not at its home grid
       if (!out.grid && f?.grid && call === base && /^[A-R]{2}\d{2}/i.test(f.grid)) out.grid = f.grid.slice(0, 4).toUpperCase();
     }
@@ -94,21 +98,26 @@ export function whyFor(log: Log, call: string, band: string, grid: string | null
   const add = (kind: Why['kind'], text: string, big = false) => out.push({ kind, text, big });
   const r = resolveCall(log, call);
   const us = !!r && [291, 6, 110].includes(r.dxcc);
-  const state = us ? looked.state : null;
+  // where it says it is beats where its licence says it lives
+  const a = grid ? gridToLatLon(grid.slice(0, 4)) : null, b = looked.grid ? gridToLatLon(looked.grid) : null;
+  const away = !!a && !!b && pathTo(a, b).km > 300;
+  // Alaska and Hawaii are the entity itself
+  const state = r?.dxcc === 6 ? 'AK' : r?.dxcc === 110 ? 'HI' : us && !away ? (looked.state === 'DC' ? 'MD' : looked.state) : null;
   const e = r ? n.entities.get(String(r.dxcc)) : undefined;
   // a confirmation only comes from a new contact on LoTW: not with a station known not to use it, nor one already
   // worked on this band
-  const canConfirm = lotwOf(log, call) !== null && !n.worked.get(splitCall(call).base)?.bands.has(B);
+  const l = lotwOf(log, call);
+  const canConfirm = l !== null && !(l && Date.parse(l.last) < Date.now() - 365 * 86400_000) && !n.worked.get(workedKey(call))?.bands.has(B);
   if (r && !e) add('entity', `New country: ${r.entity}`, true);
   if (state && !n.states.has(state)) add('state', `New state: ${NAMES[state]}`, true);
   const zone = r ? (us ? (state ? usCqZone(state) : undefined) : r.cqz) : undefined;
   if (zone && !n.zones.has(zone)) add('zone', `New CQ zone: ${zone}`, true);
   const g = grid?.slice(0, 4).toUpperCase();
   if (g && VUCC.has(B) && !n.grids.get(B)?.has(g)) add('grid', `New grid on ${B.toLowerCase()}: ${g}`, true);
-  if (r && e && !e.confirmed && canConfirm) add('entity-confirm', `Confirms ${r.entity}`);
-  if (state && n.states.get(state) === false && canConfirm) add('state-confirm', `Confirms ${NAMES[state]}`);
+  if (r && e && !e.confirmed && canConfirm) add('entity-confirm', `Could confirm ${r.entity}`);
+  if (state && n.states.get(state) === false && canConfirm) add('state-confirm', `Could confirm ${NAMES[state]}`);
   if (r && e && B && !e.bands.has(B)) add('entity-band', `${r.entity}: new on ${B.toLowerCase()}`);
-  if (!n.worked.has(splitCall(call).base)) add('call', 'New call');
+  if (!n.worked.has(workedKey(call))) add('call', 'New call');
   if (n.memo.size > 4000) n.memo.clear();
   n.memo.set(key, out);
   return out;

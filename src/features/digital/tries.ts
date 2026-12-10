@@ -108,7 +108,7 @@ export function judge(log: Log, g: Group, ctx: TryCtx): Verdict | null {
     const copied = log.db.prepare('SELECT 1 FROM psk_reports WHERE call = ? AND rx_call = ? AND at >= ? AND at <= ? AND upper(band) = ? LIMIT 1')
       .get(ctx.me, call, Math.floor(first.start / 1000), Math.ceil((last.start + 6 * P) / 1000), g.band);
     if (copied) return v('no-answer', 'unknown', 'They reported hearing you but kept calling CQ. Not known why.', 'unknown');
-    return v('no-answer', 'not-copied', 'They kept calling CQ, so they probably did not copy you.', c > 1 ? 'likely' : 'maybe');
+    return c > 1 ? v('no-answer', 'not-copied', 'They kept calling CQ, so they probably did not copy you.', 'likely') : v('no-answer', 'not-copied', 'They called CQ again, so they may not have copied you.', 'maybe');
   }
   return v('no-answer', 'unknown', after.length ? 'They did not answer you. Not known why.' : 'You did not hear them again. Not known why.', 'unknown');
 }
@@ -128,7 +128,7 @@ export function settle(log: Log, ctx: TryCtx, now = Date.now(), since = now - 45
     if (now - last.start < 4 * periodMsOf(g.mode) || (i === groups.length - 1 && g.call === ctx.active)) return;
     const v = judge(log, g, ctx);
     if (!v) return;
-    const heard = log.db.prepare('SELECT 1 FROM psk_reports WHERE call = ? AND rx_call = ? AND at >= ? AND at <= ? AND upper(band) = ? LIMIT 1').get(ctx.me, g.call, Math.floor((first.start - HOUR) / 1000), Math.floor(first.start / 1000), g.band);
+    const heard = log.db.prepare('SELECT 1 FROM psk_reports WHERE call = ? AND rx_call = ? AND at >= ? AND at <= ? AND upper(band) = ? LIMIT 1').get(ctx.me, g.call, Math.floor((first.start - HOUR) / 1000), Math.floor((first.start - 8000) / 1000), g.band);
     log.db.prepare(`INSERT INTO digital_tries (id, until, call, band, mode, tries, outcome, cause, text, confidence, cold, answered, heard) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET until = excluded.until, tries = excluded.tries, outcome = excluded.outcome, cause = excluded.cause, text = excluded.text, confidence = excluded.confidence, cold = excluded.cold, answered = excluded.answered`)
       .run(first.start, last.end, g.call, g.band, g.mode, v.tries, v.outcome, v.cause, v.text, v.confidence, v.cold ? 1 : 0, v.answered ? 1 : 0, heard ? 1 : 0);
@@ -142,7 +142,7 @@ export function latest(log: Log, n = 10): TryResult[] {
 
 /** Per call on a band: calls in the last 24 h that led nowhere, and when the last such try ended. */
 export function missedOn(log: Log, band: string, now = Date.now()): Map<string, { n: number; until: number }> {
-  const rows = log.db.prepare("SELECT call, SUM(tries) n, MAX(until) until FROM digital_tries WHERE band = ? AND id >= ? AND outcome != 'worked' GROUP BY call").all(band, now - 24 * HOUR) as { call: string; n: number; until: number }[];
+  const rows = log.db.prepare("SELECT call, SUM(tries) n, MAX(until) until FROM digital_tries WHERE band = ? AND id >= ? AND outcome != 'worked' AND cause != 'you' GROUP BY call").all(band, now - 24 * HOUR) as { call: string; n: number; until: number }[];
   return new Map(rows.map((r) => [r.call, r]));
 }
 

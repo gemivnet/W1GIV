@@ -92,7 +92,7 @@ export default function Digital() {
   };
   const callCq = () => {
     const cq = cqText(st?.deCall, st?.deGrid);
-    if (!inst?.online || !cq || !guarded('CQ')) return;
+    if (!inst?.online || !cq || rig?.status === 'offline' || !guarded('CQ')) return;
     let how: string | undefined;
     void act(wsjtxApi.freeText(inst.id, cq, true).then((r) => { how = r.enableTx; }), () => how === 'click' ? `${cq} is set, but Enable Tx is off in WSJT-X and the PC helper is not running: click Enable Tx there.`
       : `Calling ${cq}${how === 'helper' ? ' (Enable Tx turned on in WSJT-X)' : ''}. The first station to answer gets a report; Halt TX stops it.`);
@@ -117,8 +117,7 @@ export default function Digital() {
       if (pop && e.key !== '?') return;
       if (e.key === 'Escape') { if (!e.repeat) fns.current.halt(); return; }
       if (e.key === '?') { e.preventDefault(); setPop((p) => (p === 'help' ? null : 'help')); return; }
-      if (e.repeat && e.key.toLowerCase() === 'c') return;
-      if (e.key.toLowerCase() === 'c') { fns.current.callCq(); return; }
+      // nothing a stray keypress can hit transmits: calling CQ is a click
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
       const rows = [...document.querySelectorAll<HTMLElement>('.dg-list [data-ans]')];
       if (!rows.length) return;
@@ -143,16 +142,19 @@ export default function Digital() {
   const setNote = (t: string, tone?: Tone) => toasts.push(t, tone);
 
   // ── the line between contacts ──
+  // shown for a minute from when the server judged it (a minute after the last call), not from the call itself
   const fail = advice?.tries[0];
+  const judged = useRef<{ id: number; at: number } | null>(null);
+  if (advice && judged.current?.id !== (fail?.id ?? 0)) judged.current = { id: fail?.id ?? 0, at: judged.current ? now : 0 };
   const notice = inst?.notice;
   const noticeAge = notice ? now - Date.parse(notice.at) : Infinity;
   // a decode in the last three periods says the audio is fine, whatever the decoding flag did
   const lastDecode = inst?.decodes.findLast((d) => d.isNew !== false);
-  const quietS = inst?.stalledS && inst.online && !radioDown && !(lastDecode && now - Date.parse(lastDecode.at) < 3 * (inst.periodS ?? 15) * 1000) ? inst.stalledS : 0;
+  const quietS = inst?.stalledS && inst.online && !radioDown && rig?.status !== 'offline' && !(lastDecode && now - Date.parse(lastDecode.at) < 3 * (inst.periodS ?? 15) * 1000) ? inst.stalledS : 0;
   const line: { text: string; tone?: 'warn' | 'bad' } | null =
     notice?.level === 'bad' && noticeAge < 600_000 ? { text: notice.text, tone: 'bad' }
     : quietS ? { text: `WSJT-X has decoded nothing ${forAbout(quietS)}. Is Monitor on? If it is, its audio has stalled: restart WSJT-X.`, tone: 'warn' }
-    : fail && fail.outcome !== 'worked' && now - Date.parse(fail.at) < 60_000 ? { text: tryText(fail) }
+    : fail && fail.outcome !== 'worked' && now - (judged.current?.at ?? 0) < 60_000 ? { text: tryText(fail) }
     : notice?.level === 'warn' && noticeAge < 60_000 ? { text: notice.text, tone: 'warn' }
     // without the server's advice, its own note of the last try ("Called K1ABC twice: ...")
     : !advice && notice && noticeAge < 60_000 && /^Called /.test(notice.text) ? { text: notice.text } : null;

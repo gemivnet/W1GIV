@@ -13,7 +13,7 @@ import { bandFromFreq } from '../qso.js';
 import { liveStation, newQsoProblems } from '../stations.js';
 import { positionOf } from './profiles.js';
 import { kickQrz } from '../qrzlog/sync.js';
-import { activeRigId, getRig, setRig, watcher } from './rigs/index.js';
+import { activeRigId, getRig, RigBusy, rigHolder, rigHooks, setRig, watcher } from './rigs/index.js';
 import { check60, is60m, where60 } from '../rules60.js';
 import { recordRx, recordTx } from './perf.js';
 import { reportDecode, setReceiverSource } from './pskupload.js';
@@ -591,7 +591,12 @@ export class Hub {
   }
   releaseTx(): void { this.hold = null; }
   /** Why transmitting is held now, or null. */
-  heldReason(): string | null { return this.hold && clock().getTime() < this.hold.until ? this.hold.reason : null; }
+  heldReason(): string | null {
+    if (this.hold && clock().getTime() < this.hold.until) return this.hold.reason;
+    // a job that moves the dial or keys a carrier has the radio: WSJT-X must not send into the middle of it
+    const id = activeRigId(this.log), who = id ? rigHolder(this.log, id) : undefined;
+    return who === 'the scanner' || who === 'the tune carrier' || who === 'a memory write' || who === 'a memory read' ? `${who} is using the radio` : null;
+  }
 
   private note(inst: Instance, text: string, level?: 'warn' | 'bad'): void {
     const n: Notice = { at: clock().toISOString(), text, ...(level ? { level } : {}) };
@@ -1218,6 +1223,18 @@ setReceiverSource((log) => {
 });
 
 export const hubFor = (log: Log, cfg: Config) => { let h = hubs.get(log); if (!h) { h = new Hub(log, cfg); hubs.set(log, h); } return h; };
+
+/** Stop WSJT-X before the active radio's dial moves, and wait until it says Enable Tx is off. */
+rigHooks.held = (log) => hubs.get(log)?.heldReason() ?? null;
+rigHooks.quiet = async (log, rigId) => {
+  const hub = hubs.get(log);
+  if (!hub || activeRigId(log) !== rigId) return;
+  const on = () => [...hub.instances.values()].filter((i) => clock().getTime() - Date.parse(i.lastSeen) < 20_000 && i.status && (i.status.txEnabled || i.status.transmitting));
+  if (!on().length) return;
+  for (const i of on()) { await hub.send(i, encode.haltTx(i.id, false)).catch(() => {}); hub.noteAnswer(i, 'Transmit stopped: the radio was tuned somewhere else.'); }
+  for (let n = 0; n < 30 && on().length; n++) await new Promise((r) => setTimeout(r, 100));
+  if (on().length) throw new RigBusy('WSJT-X, which is still set to transmit,');
+};
 
 class Bad extends Error {}
 const obj = async (c: Ctx) => { const b = await c.body(); return (b && typeof b === 'object' ? b : {}) as Record<string, unknown>; };

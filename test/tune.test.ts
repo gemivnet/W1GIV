@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pressTuner, runTune, sweepFreqs } from '../src/features/tune.ts';
+import { keepUnkeying, pressTuner, runTune, stuckCarrier, sweepFreqs } from '../src/features/tune.ts';
 
 function fakeRig(o: { ptt?: string; fail?: string; freq?: number; swr?: string; fwd?: string; timeoutT1?: boolean; deadT0?: boolean } = {}) {
   const sent: string[] = [];
@@ -106,4 +106,27 @@ test('tuner: refused off the bands, on 60 m and while transmitting; a radio that
   const quiet = await pressTuner(fakeRig().link, fast);
   assert.equal(quiet.keyed, false);
   assert.match(quiet.warnings[0]!, /did not transmit/);
+});
+
+test('a carrier the link dropped on is switched off on a fresh connection, and the rig stays taken until it is', async () => {
+  const log = {} as never; let n = 0, done = false; const said: string[] = [], sent: string[] = [];
+  await keepUnkeying(log, 1, () => { done = true; }, (t) => said.push(t), { everyMs: 1, link: async () => {
+    assert.equal(stuckCarrier.has(log), true); assert.equal(done, false);
+    if (++n < 4) throw new Error('refused');
+    // the first answer still says transmitting: not done yet
+    return { command: async (c: string) => { sent.push(c); return { lines: [c === 't' ? (n < 6 ? '1' : '0') : ''], values: {} } as never; } };
+  } });
+  assert.equal(n, 6); assert.equal(sent.filter((c) => c === 'T 0').length, 3); assert.equal(done, true); assert.equal(stuckCarrier.has(log), false);
+  assert.match(said[0]!, /may still be transmitting/); assert.match(said.at(-1)!, /carrier is off/);
+});
+
+test('runTune reports a stuck carrier once its T 0 fails', async () => {
+  let stuck = 0;
+  await runTune(fakeRig({ deadT0: true }).link, { freqs: null, mode: 'RTTY', level: 0.1, seconds: 1, onStuck: () => { stuck++; } }, fast).catch(() => {});
+  assert.ok(stuck >= 1);
+});
+
+test('power folded back into a bad match says so instead of "try another mode"', async () => {
+  const out = await runTune(fakeRig({ swr: '6', fwd: '0.4' }).link, { freqs: null, mode: 'RTTY', level: 0.1, seconds: 1 }, fast);
+  assert.equal(out.points[0]!.swr, 6); assert.match(out.warnings.join(' '), /bad match/);
 });

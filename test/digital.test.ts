@@ -262,7 +262,10 @@ test('why: from the live station only, best first', (t) => {
   put('W8ZZD', 'OH'); put('W7ZZD', 'MT');
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 40_000 }); // past the few seconds the log's signature is kept
     assert.deepEqual(whyFor(log, 'W7ZZD', '20M', null).filter((w) => w.big).map((w) => w.text), ['New state: Montana']);
-    assert.ok(whyFor(log, 'W8ZZD', '20M', null).some((w) => w.text === 'Confirms Ohio'));
+    assert.ok(whyFor(log, 'W8ZZD', '20M', null).some((w) => w.text === 'Could confirm Ohio'));
+    put('K7ZZE', 'MT'); put('W1AW', 'CT');
+    assert.ok(!whyFor(log, 'K7ZZE/4', '20M', null).some((w) => w.kind === 'state'), 'a portable call is not in its home state');
+    assert.equal(whyFor(log, 'KH6/K7ZZE', '20M', null).find((w) => w.kind === 'state')!.text, 'New state: Hawaii');
     assert.ok(whyFor(log, 'W9ZZD', '2M', 'EN40').some((w) => w.text === 'New grid on 2m: EN40'));
     assert.ok(!whyFor(log, 'W9ZZD', '20M', 'EN40').some((w) => w.kind === 'grid'));
 });
@@ -281,6 +284,10 @@ test('best: needed with real evidence first, otherwise the likeliest answer', ()
   assert.equal(pickBest([cand('W8ZZD', { hears: h('weak', 0.1) })]), null, 'nobody stands out');
   assert.equal(pickBest([]), null);
   assert.equal(pickBest([cand('JA1ZZC', { hears: h('them', 0.95), why: japan })])!.reason, 'New country: Japan, heard you 6 min ago at -12');
+  // a caller comes before even a new country, receivers near them are no evidence, and a hopeless one is dropped
+  assert.equal(pickBest([cand('W8ZZD', { callsUs: true }), cand('JA1ZZC', { hears: h('them', 0.95), why: japan })])!.call, 'W8ZZD');
+  assert.equal(pickBest([easy, cand('JA1ZZC', { hears: h('area', 0.5), why: japan })])!.call, 'K9ZZA');
+  assert.equal(pickBest([cand('JA1ZZC', { hears: h('them', 0.95), why: japan, missed: 8 })]), null);
   assert.ok(score(cand('A', { hears: h('them', 0.95), missed: 3 })) < score(cand('A', { hears: h('them', 0.95) })));
 });
 
