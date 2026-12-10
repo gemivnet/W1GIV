@@ -182,7 +182,7 @@ test('spots: WSPR, beacons, and AM or FM only as a mode word', () => {
   assert.equal(isBeacon({ call: 'K1ZZ', comment: 'CQ', mode: 'CW' }), false);
 });
 
-test('spots: new mode and new grid, and entities through the DXCC resolver', async () => {
+test('spots: new grid, and entities through the DXCC resolver', async () => {
   const { dxcc } = await import('../src/features/dxcc.ts');
   const { useResolver, commentGrid } = await import('../src/features/spots.ts');
   const log = new Log(':memory:', parseStations(fx('stations.yaml')));
@@ -196,8 +196,7 @@ test('spots: new mode and new grid, and entities through the DXCC resolver', asy
   try {
     const w = new Worked();
     w.refresh(log, true);
-    assert.equal(w.needed({ ...spot('K2AA', '20M'), mode: 'SSB' }), 'mode');
-    assert.equal(w.needed({ ...spot('K2AA', '20M'), mode: '' }), null); // unknown mode: no claim
+    assert.equal(w.needed({ ...spot('K2AA', '20M'), mode: 'SSB' }), null, 'a new mode moves no award here');
     assert.equal(w.needed({ ...spot('K2AB', '6M'), mode: 'FT8', comment: 'EN52<ES>FN20' }), null);
     assert.equal(w.needed({ ...spot('K2AB', '6M'), mode: 'FT8', comment: 'EN52<ES>FN42 tnx' }), 'grid');
     // Sicily counts as Italy: an I call is not a new one after IT9

@@ -88,7 +88,8 @@ export const wsjtxApi = {
   /** Log one held QSO the server never heard the station call for. */
   logAnyway: async (id: number): Promise<void> => send('/api/wsjtx/pending/log', { id }),
   dropPending: async (id: number) => { const res = await fetch(`/api/wsjtx/pending/${id}`, { method: 'DELETE' }); if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`); },
-  reply: (id: string, seq: number) => send('/api/wsjtx/reply', { id, seq }),
+  /** The message goes along: the server refuses when its number has come to mean another station. */
+  reply: (id: string, seq: number, message: string) => send('/api/wsjtx/reply', { id, seq, message }),
   halt: (id: string, autoOnly = false) => send('/api/wsjtx/halt', { id, autoOnly }),
   configure: (id: string, c: string | WConfigure) => send('/api/wsjtx/configure', { id, ...(typeof c === 'string' ? { mode: c } : c) }),
   clear: (id: string, window: 0 | 1 | 2) => send('/api/wsjtx/clear', { id, window }),
@@ -115,7 +116,7 @@ export function opensQso(msg: string): boolean {
   return w.length === 3 && ((/^[A-R]{2}\d{2}$/.test(last) && last !== 'RR73') || /^[+-]\d{2}$/.test(last));
 }
 
-export const NEEDED_LABEL: Record<Exclude<Needed, null>, string> = { entity: 'New DXCC', grid: 'New grid', call: 'New call', band: 'New band', mode: 'New mode' };
+export const NEEDED_LABEL: Record<Exclude<Needed, null>, string> = { entity: 'New DXCC', grid: 'New grid', call: 'New call', band: 'Not on this band', mode: 'New mode' };
 
 /** "14.074.000" */
 export const dial = (hz: number) => {

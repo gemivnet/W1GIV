@@ -92,7 +92,7 @@ export function why(s: Pick<Spot, 'needed' | 'source'> & { newCall?: boolean; aw
   const un = s.awards?.find((n) => n.status === 'unconfirmed' && !n.band);
   if (un) return t({ label: needLabel(un), cls: 'chip warn' });
   if (s.needed === 'call') return t({ label: 'New call', cls: pota ? 'chip ok' : 'chip' });
-  if (s.needed === 'band') return t({ label: 'New band', cls: pota && !s.awards ? 'chip ok' : 'chip' });
+  if (s.needed === 'band') return t({ label: 'Country new on band', cls: pota && !s.awards ? 'chip ok' : 'chip' });
   if (s.needed === 'grid') return t({ label: 'New grid', cls: 'chip info' });
   if (s.needed === 'mode') return t({ label: 'New mode', cls: pota && !s.awards ? 'chip ok' : 'chip' });
   if (s.awards?.length) return t({ label: needLabel(s.awards[0]!), cls: 'chip warn' });

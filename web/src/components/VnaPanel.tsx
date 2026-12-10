@@ -138,6 +138,23 @@ function Dtf({ dtf }: { dtf: NonNullable<Analysis['dtf']> }) {
 
 type Mode = null | 'calibrate' | 'measure' | 'live' | 'settings';
 
+/** The scan to open on: the antenna at the shack end, not a check of an arrestor or the bench, whichever came last. */
+export const opening = (l: ScanItem[]): number | null => (l.filter((s) => s.location === 'shack').at(-1) ?? l.filter((s) => s.location === 'junction' || s.location === 'feedpoint').at(-1) ?? l.at(-1))?.id ?? null;
+const OLD_DAYS = 60;
+/** What every scan of this antenna has against it, in words; '' when at least one is good. */
+function trust(scans: ScanItem[]): string {
+  if (!scans.length) return '';
+  const last = scans.at(-1)!, days = (Date.now() - Date.parse(last.taken)) / 86400_000;
+  const out: string[] = [];
+  if (scans.every((s) => s.changedSince)) out.push(`Every scan is from before the antenna was changed on ${when(last.changedSince!).replace(/,[^,]*$/, '')}`);
+  if (scans.every((s) => s.cal === 'none')) out.push('no scan here is known to be calibrated, so the figures can be off');
+  else if (scans.every((s) => s.cal !== 'fresh')) out.push('no scan here was calibrated the day it was taken, so the figures can be off');
+  if (days > OLD_DAYS) out.push(`the newest is ${Math.round(days)} days old`);
+  if (!out.length) return '';
+  const t = out.join('; ');
+  return `${t[0]!.toUpperCase()}${t.slice(1)}. Calibrate and measure again for current figures.`;
+}
+
 export default function VnaPanel({ antenna, onNote, onScan }: { antenna: Antenna; onNote: (s: string) => void; /** The scan on screen, for the page around it. */ onScan?: (a: Analysis | null) => void }) {
   const [st, setSt] = useState<VnaStatus | null>(null);
   const [profs, setProfs] = useState<Profiles | null>(null);
@@ -151,7 +168,7 @@ export default function VnaPanel({ antenna, onNote, onScan }: { antenna: Antenna
   const busy = !!st?.job && !st.job.finished;
 
   const loadStatus = () => vnaApi.status().then(setSt, () => {});
-  const loadScans = (pick?: number) => vnaApi.scans(antenna.id).then((l) => { setScans(l); setSel(pick ?? l[l.length - 1]?.id ?? null); }, (e: Error) => setErr(e.message));
+  const loadScans = (pick?: number) => vnaApi.scans(antenna.id).then((l) => { setScans(l); setSel(pick ?? opening(l)); }, (e: Error) => setErr(e.message));
   useEffect(() => { void loadStatus(); vnaApi.profiles().then(setProfs, (e: Error) => setErr(e.message)); }, []);
   useEffect(() => { setMode(null); setAn(null); void loadScans(); }, [antenna.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (sel === null) { setAn(null); return; } vnaApi.scan(sel).then(setAn, (e: Error) => setErr(e.message)); }, [sel]);
@@ -210,6 +227,7 @@ export default function VnaPanel({ antenna, onNote, onScan }: { antenna: Antenna
       {profile && profs && mode === 'settings' && <Settings profile={profile} profs={profs} antenna={antenna} act={act} saved={(p) => { setProfs({ ...profs, profiles: profs.profiles.map((x) => (x.antennaId === antenna.id ? { ...x, profile: p } : x)) }); setMode(null); if (sel) vnaApi.scan(sel).then(setAn, () => {}); onNote('Settings saved.'); }} />}
 
       {busy && mode === null && st?.job && <Progress job={st.job} />}
+      {trust(scans) && <div className="soft" role="status" style={{ padding: '10px 14px', fontSize: 13 }}><b>Check these figures.</b> {trust(scans)}</div>}
       {an ? <ScanView an={an} /> : scans.length === 0 && profile ? <div className="empty">No scans of this antenna yet. Calibrate, then Measure; or import a .s1p file.</div> : null}
       {scans.length > 0 && <History scans={scans} sel={sel} pick={setSel} act={act} reload={() => loadScans(sel ?? undefined)} />}
     </section>
@@ -453,12 +471,15 @@ function ScanView({ an }: { an: Analysis }) {
       )}
       {an.markers.length > 0 && <div style={{ fontSize: 13, display: 'flex', gap: 16, flexWrap: 'wrap' }}>{an.markers.map((m) => <span key={m.f}><b>{fmtMhz(m.f)} MHz</b>: SWR {fmtSwr(m.swr)}, return loss {m.rl.toFixed(1)} dB{m.z ? `, ${zText(m.z)}` : ''}</span>)}</div>}
 
-      {wide.map((s) => <SwrPlot key={s.name} title={`${s.name} · ${fmtMhz(s.start)} to ${fmtMhz(s.stop)} MHz`} curves={[{ f: s.f, swr: s.swr, role: 'now' }, ...overlay(s.name)]} lo={s.start} hi={s.stop} bands={shownBands} height={200} />)}
+      {zooms.length === 0 && wide.map((s) => <SwrPlot key={s.name} title={`${s.name} · ${fmtMhz(s.start)} to ${fmtMhz(s.stop)} MHz`} curves={[{ f: s.f, swr: s.swr, role: 'now' }, ...overlay(s.name)]} lo={s.start} hi={s.stop} bands={shownBands} height={200} />)}
       {zooms.length > 0 && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 14 }}>
           {zooms.map((s) => { const b = bandMap[s.bands[0]!]; return <SwrPlot key={s.name} title={b ? `${b.band} · ${kind === 'multiband' ? `SWR ${fmtSwr(b.swrBest)}-${fmtSwr(b.swrWorst)}` : `best ${fmtSwr(b.swrBest)} @ ${fmtMhz(b.fBest)}`}` : s.name} curves={[{ f: s.f, swr: s.swr, role: 'now' }, ...overlay(s.name)]} lo={s.start} hi={s.stop} bands={b ? [{ name: '', lo: b.lo, hi: b.hi }] : []} height={150} />; })}
         </div>
       )}
+      <details>
+      <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 600 }}>{[zooms.length > 0 && wide.length > 0 ? 'Full sweep' : '', smithSweeps.some((s) => s.smith) ? 'Smith chart' : '', an.dtf ? 'distance to fault' : ''].filter(Boolean).join(', ') || 'More'}</summary>
+      <div style={{ marginTop: 10 }}>{zooms.length > 0 && wide.map((s) => <SwrPlot key={s.name} title={`${s.name} · ${fmtMhz(s.start)} to ${fmtMhz(s.stop)} MHz`} curves={[{ f: s.f, swr: s.swr, role: 'now' }, ...overlay(s.name)]} lo={s.start} hi={s.stop} bands={shownBands} height={200} />)}</div>
       <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         {smithSweeps.some((s) => s.smith) && (
           <div style={{ flex: '0 1 300px', minWidth: 220 }}>
@@ -474,6 +495,7 @@ function ScanView({ an }: { an: Analysis }) {
           </div>
         )}
       </div>
+      </details>
     </div>
   );
 }
@@ -483,19 +505,23 @@ function History({ scans, sel, pick, act, reload }: { scans: ScanItem[]; sel: nu
   const remove = async (s: ScanItem) => {
     if (await confirm({ title: 'Delete this scan?', body: `${when(s.taken)}, at the ${s.location}${s.baseline ? '. It is the baseline the others are compared with' : ''}. This cannot be undone.`, action: 'Delete', danger: true })) await act(async () => { await vnaApi.removeScan(s.id); reload(); });
   };
+  const [all, setAll] = useState(false);
+  const list = [...scans].reverse();
   return (
     <div style={{ display: 'flex', flexDirection: 'column' }}>
       <span className="lbl" style={{ padding: '4px 0 6px' }}>ALL SCANS</span>
-      {[...scans].reverse().map((s) => (
+      {(all ? list : list.slice(0, 5)).map((s) => (
         <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', minHeight: 34, borderTop: '1px solid var(--line2)', fontSize: 12, background: s.id === sel ? '#F4F7FD' : undefined, padding: '0 6px' }}>
           <button type="button" className="linkbtn" aria-current={s.id === sel ? 'true' : undefined} onClick={() => pick(s.id)} style={{ fontWeight: 600, width: 150, color: 'var(--ink)', textAlign: 'left', flex: 'none' }}>{when(s.taken)}</button>
           <span className="chip" style={{ height: 20 }}>{s.location}</span>
           {s.baseline && <span className="chip info" style={{ height: 20 }}>baseline</span>}
-          <span style={{ flex: 1, color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.note}</span>
+          {s.cal !== 'fresh' && <span className="chip warn" title={s.calTaken ? `Calibrated ${when(s.calTaken)}` : undefined} style={{ height: 20 }}>{s.cal === 'old' ? 'old calibration' : 'calibration unknown'}</span>}
+          <span style={{ flex: '1 1 180px', minWidth: 'min(180px, 100%)', color: 'var(--muted)' }}>{s.note}</span>
           {!s.baseline && <button className="btn" style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => act(async () => { await vnaApi.setBaseline(s.id); reload(); })}>Make baseline</button>}
           <button className="btn" style={{ height: 24, padding: '0 8px', fontSize: 12 }} aria-label={`Delete the scan of ${when(s.taken)}`} onClick={() => void remove(s)}>Delete</button>
         </div>
       ))}
+      {list.length > 5 && <button type="button" className="linkbtn" style={{ alignSelf: 'flex-start', padding: '8px 6px', fontSize: 12 }} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${list.length}`}</button>}
     </div>
   );
 }

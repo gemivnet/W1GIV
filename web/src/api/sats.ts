@@ -90,7 +90,7 @@ async function send<T>(path: string, method: string, body: unknown): Promise<T> 
 }
 export const trackApi = {
   get: () => get<{ track: TrackState | null }>('/api/sats/track'),
-  arm: (norad: number, aos?: string) => send<TrackState>('/api/sats/track', 'POST', { norad, aos }),
+  arm: (norad: number, aos?: string, link?: string) => send<TrackState>('/api/sats/track', 'POST', { norad, aos, link }),
   offset: (offsetHz: number) => send<TrackState>('/api/sats/track', 'PUT', { offsetHz }),
   stop: () => send<TrackState>('/api/sats/track/stop', 'POST', {}),
 };

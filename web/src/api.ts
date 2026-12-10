@@ -15,7 +15,10 @@ export type QrzStatus = 'new' | 'uploaded' | 'confirmed' | 'error' | 'skip';
 export interface Qso {
   id: number; station: string; call: string; band: string; mode: string; submode?: string; time: string; freq?: string;
   source: string;
-  lotw: { status: LotwStatus; uploadedAt?: string; confirmed: boolean; confirmedOn?: string };
+  /** When the row last changed: sent back with an edit or a delete, which the server refuses when it has changed since. */
+  updated?: string;
+  /** sent: LoTW has it, or may have it. problem: why this record stays off LoTW. */
+  lotw: { status: LotwStatus; uploadedAt?: string; confirmed: boolean; confirmedOn?: string; sent?: boolean; problem?: string };
   /** QRZ Logbook state (src/qrzlog). `linked`: the QSO's station has a QRZ logbook. Never counts for awards. */
   qrz?: { status: QrzStatus; linked?: boolean; logid?: string; uploadedAt?: string; confirmedOn?: string; error?: string };
   fields: Record<string, string>;
@@ -51,6 +54,8 @@ export interface QsoEdit {
   call?: string; band?: string; mode?: string; submode?: string; freq?: string; time?: string;
   rstSent?: string; rstRcvd?: string; grid?: string; name?: string; qth?: string; comment?: string; notes?: string;
   state?: string; power?: string; rig?: string; antenna?: string;
+  /** Yes, give up this QSO's LoTW confirmation. */
+  loseConfirmation?: boolean;
 }
 /** A QSO typed by hand (src/features/logentry.ts). */
 export interface Entry {
@@ -137,11 +142,14 @@ export const api = {
     call<{ added: number; merged: number; skipped: number }>('/api/qsos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rec) }).then((r) => r.data),
   /** An ADIF file as bytes (lengths are byte counts), history included: POST /api/import. */
   importAdif: async (file: File) =>
-    call<{ added: number; merged: number; skipped: number; records: number; importId?: number; byStation: Record<string, number> }>(`/api/import?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: await file.arrayBuffer() }).then((r) => r.data),
+    call<{ added: number; merged: number; skipped: number; records: number; importId?: number; byStation: Record<string, number>; held?: { id: number; call: string; why: string }[]; heldCount?: number }>(`/api/import?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: await file.arrayBuffer() }).then((r) => r.data),
   /** An unsent QSO changes in place; a sent one whose call, band, mode or time changes comes back as a new id (the old one busted). */
-  editQso: (id: number, e: QsoEdit) =>
-    call<{ id: number; busted?: number; qso: Qso }>(`/api/logentry/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(e) }).then((r) => r.data),
-  deleteQso: (id: number) => call<{ deleted: boolean; busted: boolean; undo?: number }>(`/api/qsos/${id}`, { method: 'DELETE' }).then((r) => r.data),
+  editQso: (q: Pick<Qso, 'id' | 'call' | 'updated'>, e: QsoEdit) =>
+    call<{ id: number; busted?: number; qso: Qso }>(`/api/logentry/${q.id}`, json('PUT', { ...e, expect: { call: q.call, updated: q.updated } })).then((r) => r.data),
+  deleteQso: (q: Pick<Qso, 'id' | 'call' | 'updated'>) =>
+    call<{ deleted: boolean; busted: boolean; undo?: number }>(`/api/qsos/${q.id}${query({ call: q.call, updated: q.updated })}`, { method: 'DELETE' }).then((r) => r.data),
+  /** A QSO marked busted by mistake counts again. */
+  unbustQso: (id: number) => call<{ id: number }>(`/api/qsos/${id}/unbust`, { method: 'POST' }).then((r) => r.data),
   /** Put a deleted QSO back (`undo` from deleteQso). */
   restoreQso: (undo: number) => call<{ id: number }>(`/api/qsos/restore/${undo}`, { method: 'POST' }).then((r) => r.data),
   /** ADIF download URL for these filters (or ids). */

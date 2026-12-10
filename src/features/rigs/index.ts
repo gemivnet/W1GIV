@@ -24,6 +24,7 @@
 //   GET    /api/rigs/memories.csv            CHIRP CSV export (?rig= for one radio's channel plan, ?group=)
 //   GET    /api/rigs/sweeps?antenna=         NanoVNA sweeps; POST /api/rigs/antennas/:id/sweeps (.s1p body, ?name=)
 //   GET    /api/rigs/sweeps/:id.s1p, DELETE /api/rigs/sweeps/:id
+import { rollback } from '../../dbsafe.js';
 import { bandMaxPower } from './power.js';
 import { check60, is60m, radioWatts, RULE_60, SEGMENT_60, spanOf, where60 } from '../../rules60.js';
 import type { Feature, Route, Ctx } from '../types.js';
@@ -310,7 +311,7 @@ export function activate(log: Log, id: number): void {
     log.db.prepare('UPDATE rigs_rigs SET active = 0 WHERE active = 1').run();
     log.db.prepare('UPDATE rigs_rigs SET active = 1 WHERE id = ?').run(id);
     log.db.exec('RELEASE rigs_activate');
-  } catch (e) { log.db.exec('ROLLBACK TO rigs_activate; RELEASE rigs_activate'); throw e; }
+  } catch (e) { try { log.db.exec('ROLLBACK TO rigs_activate; RELEASE rigs_activate'); } catch { /* already undone */ } throw e; }
 }
 
 class NotFound extends Error { constructor() { super('not found'); } }
@@ -518,7 +519,7 @@ export function importInventory(log: Log, body: unknown, opts: { checkAddress?: 
       out.memories.added++;
     }
     log.db.exec('COMMIT');
-  } catch (e) { log.db.exec('ROLLBACK'); throw e; }
+  } catch (e) { rollback(log.db); throw e; }
   return out;
 }
 

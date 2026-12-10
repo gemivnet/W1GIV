@@ -23,7 +23,8 @@ const KIND: Record<string, string> = { transceiver: 'Transceiver', receiver: 'Re
 function listState(r: Rig, s?: RigState): { text: string; dot: string } {
   if (r.kind === 'accessory') return { text: 'Accessory', dot: N };
   if (r.control !== 'rigctld') return { text: 'Manual', dot: N };
-  if (!r.rigctld || s?.status === 'unconfigured') return { text: 'No Pi address', dot: Y };
+  if (s?.unreachable) return { text: 'Server not answering', dot: Y };
+  if (!r.rigctld || s?.status === 'unconfigured') return { text: 'No address', dot: Y };
   if (s?.status === 'online' && s.freq) return { text: `${fmtFreq(s.freq)}${s.mode ? ` ${s.mode}` : ''}`, dot: G };
   if (s?.status === 'offline') return { text: 'Offline', dot: N };
   return { text: 'Connecting', dot: N };
@@ -170,7 +171,8 @@ export default function Rigs() {
   const status = !sel ? null
     : sel.kind === 'accessory' ? <span className="chip">Accessory</span>
     : sel.control !== 'rigctld' ? <span className="chip">Manual · not controlled</span>
-    : !sel.rigctld || st?.status === 'unconfigured' ? <button type="button" className="chip warn" title="Open the Edit form to enter the rigctld address" style={{ border: 0, cursor: 'pointer', font: 'inherit', fontSize: 12, fontWeight: 500 }} onClick={() => { setEditing('rigctld'); setAdding(false); requestAnimationFrame(() => detail.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); }}>Set the Pi address</button>
+    : !sel.rigctld || st?.status === 'unconfigured' ? <button type="button" className="chip warn" title="Open the Edit form to enter the rigctld address" style={{ border: 0, cursor: 'pointer', font: 'inherit', fontSize: 12, fontWeight: 500 }} onClick={() => { setEditing('rigctld'); setAdding(false); requestAnimationFrame(() => detail.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); }}>Set its address</button>
+    : st?.unreachable ? <span className="chip warn" role="alert">Server not answering, this is the last reading</span>
     : st?.status === 'online' ? <span className="chip ok">{st.ptt ? 'Transmitting' : 'Live · polled every second'}</span>
     : st?.status === 'offline' ? <span className="chip warn">Offline</span>
     : <span className="chip">Connecting</span>;
@@ -215,8 +217,8 @@ export default function Rigs() {
     <div style={{ background: '#F5F5F7', borderRadius: 12, padding: '14px 16px', fontSize: 13, color: 'var(--ink2)', lineHeight: 1.5 }}>
       {sel.kind === 'accessory' ? 'Logged as part of the chain.'
         : sel.control !== 'rigctld' ? 'Logged by name. Frequency and mode come from the QSO.'
-        : !sel.rigctld ? 'This rig is set up for rigctld but has no address yet. Edit it and enter the shack Pi\'s address and port, for example shack-pi.lan:4532.'
-        : st?.status === 'offline' ? `rigctld at ${sel.rigctld} did not answer${st.error ? `: ${st.error}` : ''}. Check that the radio is on and the rigctld service is running on the Pi.`
+        : !sel.rigctld ? 'This rig is set up for rigctld but has no address yet. Edit it and enter the address and port of the computer it is plugged into, for example shack-pc.lan:4532.'
+        : st?.status === 'offline' ? `rigctld at ${sel.rigctld} did not answer${st.error ? `: ${st.error}` : ''}. Check that the radio is on and the computer it is plugged into is running.`
         : `Connecting to rigctld at ${sel.rigctld}.`}
     </div>
   );

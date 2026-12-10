@@ -25,8 +25,10 @@ export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advic
   const [settings, setSettings] = useState(loadAlerts);
   const gate = useRef(new AlertGate());
   const seen = useRef<Seen | null>(null);
+  const [opened] = useState(Date.now);
   const fire = (kind: AlertKind, key: string, title: string, body: string) => {
-    if (!settings.on[kind] || !gate.current.ask(kind, key)) return;
+    // sound still locked and the tab in view: nothing could be noticed, so it does not count as said
+    if (!settings.on[kind] || (audioState() === 'locked' && !document.hidden) || !gate.current.ask(kind, key)) return;
     playTone(kind, settings.volume);
     notifyHidden(title, body, `w1giv-${kind}`);
   };
@@ -36,7 +38,7 @@ export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advic
     const st = i.status;
     const last = i.logged[0];
     const now: Seen = {
-      key: `${i.id}|${o.boot ?? ''}`,
+      key: `${i.id}|${o.boot ?? ''}|${i.band ?? ""}`,
       callers: new Map((i.callers ?? []).map((c) => [bare(c.call), c.at])),
       logged: last ? `${last.at}|${last.call}|${last.id}` : '', notice: i.notice ? i.notice.at : '', watchdog: !!st?.txWatchdog, down: o.down,
     };
@@ -46,7 +48,7 @@ export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advic
     for (const c of i.callers ?? []) {
       const call = bare(c.call);
       const before = was.callers.get(call);
-      if ((before === undefined || c.at > before) && call !== o.busy
+      if ((before === undefined || c.at > before) && Date.now() - Date.parse(c.at) < 60_000 && call !== o.busy
         && (opensQso(c.message) || (call === bare(st?.dxCall) && !/\b73$/.test(c.message.trim())))) fire('caller', call, `${c.call} is calling you`, c.message);
     }
     if (last?.id && now.logged !== was.logged) fire('logged', now.logged, `Logged ${last.call}`, `${last.band.toLowerCase()} ${last.mode}`);
@@ -60,7 +62,7 @@ export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advic
     const i = o.inst, a = o.advice, c = o.ctx;
     if (!i || !a || !c || o.busy || o.down) return;
     for (const d of i.decodes) {
-      if (!d.call || d.isNew === false || Date.now() - periodStart(d.utc) > 2.5 * (i.periodS ?? 15) * 1000) continue;
+      if (!d.call || d.isNew === false || Date.parse(d.at) < opened || Date.now() - periodStart(d.utc) > 2.5 * (i.periodS ?? 15) * 1000) continue;
       const x = a.calls[d.call];
       if (!x?.hears || !canHear(x.hears) || !x.why.some((w) => w.big) || !rowAction(d, c)) continue;
       fire('needed', `${d.call}|${d.band}`, `${d.call} can hear you`, `${x.why.find((w) => w.big)!.text}. ${x.hears.text}.`);

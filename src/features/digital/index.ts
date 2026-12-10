@@ -10,7 +10,9 @@ import { lookedUp, whyFor, workedOf, workedOnBand, type Why, type Worked } from 
 import { bandsNow, quietSpots, review, sessionNow } from './bands.js';
 import { evidence, hearsFor, type Hears } from './hears.js';
 import { lotwOf, refreshUsers, SCHEMA as LOTW_SCHEMA } from './lotw.js';
-import { flush, prune, read, SCHEMA as MESSAGES_SCHEMA, search } from './messages.js';
+import { flush, overCap, prune, read, SCHEMA as MESSAGES_SCHEMA, search } from './messages.js';
+import { isBusy } from '../../dbsafe.js';
+import { offload } from '../../offload.js';
 import { pickBest, score, type Candidate } from './rank.js';
 import { decodeAt, logByHand, qsoStrip, Refused } from './strip.js';
 import { latest, missedOn, odds, SCHEMA as TRIES_SCHEMA, settle } from './tries.js';
@@ -54,7 +56,7 @@ export function advice(cfg: Config, log: Log, id?: string) {
   const me = callOf(cfg, inst);
   const st = inst?.status ?? null;
   const band = st ? bandOf(st.dialHz) : '';
-  keep(log, 'settle', 5000, () => settleNow(cfg, log));
+  keep(log, 'settle', 5000, () => { try { settleNow(cfg, log); } catch (e) { if (!isBusy(e)) throw e; } }); // busy: judged next time
 
   const ev = me && band ? evidence(log, me, band, now) : null;
   const here = inst && band ? inst.decodes.filter((d) => d.band === band && (!inst.bandSince || d.at >= inst.bandSince)) : [];
@@ -119,6 +121,13 @@ export function advice(cfg: Config, log: Log, id?: string) {
   }
 }
 
+/** Reads of months of messages: answered off the server's own thread (src/worker.ts). */
+export const DIGITAL_JOBS = {
+  review: (_: Config, log: Log, a: { me: string; days: number }) => review(log, a.me, a.days),
+  search: (_: Config, log: Log, a: { q: string; limit: number; capMs: number }) => search(log, a.q, a.limit, Date.now(), a.capMs),
+  overCap: (_: Config, log: Log, a: { rows: number }) => overCap(log, a.rows),
+};
+
 export const digital: Feature = {
   name: 'digital',
   schema: MESSAGES_SCHEMA + TRIES_SCHEMA + LOTW_SCHEMA,
@@ -127,13 +136,20 @@ export const digital: Feature = {
     {
       method: 'GET', path: '/api/digital/review', handle: ({ cfg, log, url }) => {
         const days = Math.min(30, Math.max(1, Number(url.searchParams.get('days')) || 1));
-        return keep(log, `review|${days}`, 60_000, () => review(log, callOf(cfg, hubFor(log, cfg).pick()), days));
+        const a = { me: callOf(cfg, hubFor(log, cfg).pick()), days };
+        flush(log);
+        return offload(cfg, log, 'digital', 'digital.review', a, () => DIGITAL_JOBS.review(cfg, log, a), 60_000);
       },
     },
     {
-      method: 'GET', path: '/api/digital/messages', handle: ({ log, url }) => {
+      method: 'GET', path: '/api/digital/messages', handle: async ({ cfg, log, url }) => {
         const limit = Math.min(1000, Math.max(1, Math.floor(Number(url.searchParams.get('limit')) || 100)));
-        return { rows: search(log, url.searchParams.get('q') ?? '', limit).map((r) => ({ ...r, at: new Date(r.at).toISOString() })) };
+        // a text search reads day by day: in its own thread it may take a few seconds; `searchedTo` is set when it
+        // still did not get through all 90 days
+        const a = { q: url.searchParams.get('q') ?? '', limit, capMs: log.db.location() ? 8000 : 400 };
+        flush(log);
+        const r = await offload(cfg, log, 'digital', 'digital.search', a, () => DIGITAL_JOBS.search(cfg, log, a), 2000);
+        return { rows: r.rows.map((x) => ({ ...x, at: new Date(x.at).toISOString() })), complete: r.searchedTo === null, searchedTo: r.searchedTo === null ? null : new Date(r.searchedTo).toISOString() };
       },
     },
     {
@@ -151,9 +167,10 @@ export const digital: Feature = {
     const quietly = (f: () => unknown) => { try { f(); } catch (e) { console.error('digital:', (e as Error).message); } };
     // tries are judged without a page open too, and messages older than 90 days go
     const t = setInterval(() => quietly(() => settleNow(cfg, log)), 60_000); t.unref();
-    const p = setInterval(() => quietly(() => prune(log)), 6 * 3600_000); p.unref();
+    const tidy = () => { prune(cfg, log).catch((e: Error) => console.error('digital:', e.message)); };
+    const p = setInterval(tidy, 6 * 3600_000); p.unref();
     const users = () => { refreshUsers(log).catch(() => {}); };
-    const u0 = setTimeout(() => { quietly(() => prune(log)); users(); }, 90_000); u0.unref();
+    const u0 = setTimeout(() => { tidy(); users(); }, 90_000); u0.unref();
     const u = setInterval(users, 24 * 3600_000); u.unref();
     return () => { for (const x of [t, p, u, u0]) clearInterval(x); flush(log); };
   },

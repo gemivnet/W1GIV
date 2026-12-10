@@ -1,7 +1,7 @@
 // What a station on the air would add to the live station's awards: new (never worked), worked but not confirmed in
 // LoTW, or nothing. Reads the same counts as the Awards page (extras.ts awards()), so the two always agree: an archived
 // profile's contacts and busted calls never count.
-import { VUCC_GOAL, US_ENTITIES, US_STATES, type AwardProgress } from '../../extras.js';
+import { noArrlCredit, parkStates, VUCC_GOAL, US_ENTITIES, usState, type AwardProgress } from '../../extras.js';
 
 export interface SpotNeed {
   award: 'DXCC' | 'WAS' | 'WAZ' | 'VUCC';
@@ -40,7 +40,8 @@ export class AwardNeeds {
     const out: SpotNeed[] = [];
     const add = (n: Omit<SpotNeed, 'status'>, had: boolean | undefined) => { if (!had) out.push({ ...n, status: had === undefined ? 'new' : 'unconfirmed' }); };
     const band = x.band.toUpperCase();
-    if (x.dxcc) {
+    const arrl = !noArrlCredit(band);
+    if (x.dxcc && arrl) {
       const key = String(x.dxcc), name = x.entity ?? `DXCC ${key}`, e = this.ent.get(key);
       add({ award: 'DXCC', key, name }, e?.confirmed);
       if (e && band) {
@@ -48,7 +49,8 @@ export class AwardNeeds {
         else if (e.confirmed && !e.conf.has(band)) out.push({ award: 'DXCC', key, name, band, status: 'unconfirmed' });
       }
     }
-    if (x.state && US_STATES.has(x.state) && (!x.dxcc || US_ENTITIES.includes(String(x.dxcc)))) add({ award: 'WAS', key: x.state, name: x.state }, this.states.get(x.state));
+    const state = usState(x.state);
+    if (state && arrl && (!x.dxcc || US_ENTITIES.includes(String(x.dxcc)))) add({ award: 'WAS', key: state, name: state }, this.states.get(state));
     if (x.zone) add({ award: 'WAZ', key: String(x.zone), name: `zone ${x.zone}` }, this.zones.get(x.zone));
     if (x.grid && VUCC_GOAL[band]) add({ award: 'VUCC', key: x.grid, name: x.grid, band }, this.grids.get(`${band}|${x.grid}`));
     return out.sort((a, b) => rank(a) - rank(b));
@@ -57,6 +59,6 @@ export class AwardNeeds {
 
 /** The state a park is in, from POTA's location ("US-OH"); a park in two states says neither. */
 export function parkState(location: string | undefined): string | null {
-  const m = /^US-([A-Z]{2})$/.exec((location ?? '').trim().toUpperCase());
-  return m && US_STATES.has(m[1]!) ? m[1]! : null;
+  const all = parkStates(location);
+  return all.length === 1 ? all[0]! : null;
 }

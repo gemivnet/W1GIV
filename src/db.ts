@@ -12,13 +12,15 @@
 // last sent. An uploaded row whose record no longer hashes the same (an edit, a merge that filled a field) goes back
 // to 'new' with its log id kept, and is sent again with OPTION=REPLACE. Busted calls are 'skip'.
 
+import { rollback } from './dbsafe.js';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { dirname } from 'node:path';
 import type { AdifRecord } from './adif.js';
 import type { Station } from './config.js';
 import { adifMode, bandEdges, bandFromFreq, core, modeGroup, sameContact, MATCH_WINDOW_MS, type QsoCore } from './qso.js';
-import { assignStation, localDay, stationDefaults, UNASSIGNED } from './stations.js';
+import { assignStation, baseCall, localDay, stationDefaults, UNASSIGNED } from './stations.js';
 import { qrzAdif, qrzFields, qrzHash } from './qrzlog/record.js';
 
 export type LotwStatus = 'new' | 'uploaded' | 'in_lotw' | 'not_for_upload';
@@ -92,6 +94,8 @@ export interface QsoRow {
   sources: string;
   lotw_status: LotwStatus;
   lotw_uploaded_at: string | null;
+  /** When it was first handed to LoTW, whatever LoTW answered: from then on LoTW may hold it. Never cleared. */
+  lotw_attempted_at: string | null;
   lotw_qsl: number;
   lotw_qsl_date: string | null;
   qrz_status: QrzStatus;
@@ -178,6 +182,20 @@ export interface QsoEdit {
   rstSent?: string; rstRcvd?: string; grid?: string; name?: string; qth?: string; comment?: string; notes?: string;
   /** Their state; my power in watts, rig and antenna (empty: back to the station's own). */
   state?: string; power?: string; rig?: string; antenna?: string;
+  /** Yes, give up this QSO's LoTW confirmation (a correction LoTW's match would not survive). */
+  loseConfirmation?: boolean;
+}
+
+/** The log is not what the caller thinks it is (409): nothing was changed. */
+export class Conflict extends Error {}
+/** The edit would give up a LoTW confirmation, and the caller has not said that is fine (409). */
+export class LosesConfirmation extends Conflict {}
+
+/** What points at a QSO, as a delete takes it away and an undo puts it back. */
+interface Links {
+  cards: Record<string, unknown>[]; scans: { id: number; card_id: number }[];
+  contest: { id: number; call: string; ts: string; created_main: number }[];
+  lotw: Record<string, unknown>[]; imports: Record<string, unknown>[];
 }
 
 export interface AddResult {
@@ -206,6 +224,17 @@ export class Log {
         ALTER TABLE qsos ADD COLUMN qrz_hash TEXT;`);
       this.db.exec("UPDATE qsos SET qrz_status = 'skip' WHERE json_extract(fields, '$.APP_W1GIV_BUSTED') = 'Y'");
     }
+    if (!cols.includes('lotw_attempted_at')) {
+      this.db.exec('ALTER TABLE qsos ADD COLUMN lotw_attempted_at TEXT');
+      this.db.exec('UPDATE qsos SET lotw_attempted_at = lotw_uploaded_at');
+    }
+    // A QSO's number is never used again: a page left open on a deleted one must not reach another. SQLite alone hands
+    // the highest number out again, so the highest ever deleted is remembered (addQso starts past it).
+    this.db.exec(`INSERT OR IGNORE INTO state (k, v) SELECT 'qsos.id_high', CAST(COALESCE(MAX(json_extract(detail, '$.id')), 0) AS TEXT)
+        FROM events WHERE kind = 'delete' AND json_valid(detail);
+      CREATE TRIGGER IF NOT EXISTS qsos_id_high AFTER DELETE ON qsos BEGIN
+        UPDATE state SET v = CAST(MAX(CAST(v AS INTEGER), OLD.id) AS TEXT) WHERE k = 'qsos.id_high';
+      END;`);
     this.db.exec('CREATE INDEX IF NOT EXISTS qsos_station_qrz ON qsos(station, qrz_status)');
     this.db.exec('CREATE INDEX IF NOT EXISTS lotw_records_qso ON lotw_records(qso_id)');
     this.qrzRefresh();
@@ -300,11 +329,13 @@ export class Log {
     const st = this.station(stationId);
     const r = this.db
       .prepare(
-        `INSERT INTO qsos (station, call, band, mode, submode, mode_group, ts, freq, source, sources, lotw_status, fields,
-           defaults, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO qsos (id, station, call, band, mode, submode, mode_group, ts, freq, source, sources, lotw_status, fields,
+           defaults, created_at, updated_at) VALUES (
+           (SELECT MAX(COALESCE((SELECT MAX(id) FROM qsos), 0), CAST(v AS INTEGER)) + 1 FROM state WHERE k = 'qsos.id_high'),
+           ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(stationId, c.call, c.band, c.mode, c.submode, c.modeGroup, c.ts, rec.FREQ ?? null, source, source,
-        statusFor(opts.lotwStatus ?? 'new', st), JSON.stringify(sortKeys(rec)), JSON.stringify(defaultsFor(rec, st, this.db)), now, now);
+        statusFor(opts.lotwStatus ?? 'new', st, rec), JSON.stringify(sortKeys(rec)), JSON.stringify(defaultsFor(rec, st, this.db)), now, now);
     this.qrzRefresh([Number(r.lastInsertRowid)]);
     return { id: Number(r.lastInsertRowid), created: true, station: stationId };
   }
@@ -322,7 +353,14 @@ export class Log {
     const rows = this.db
       .prepare('SELECT * FROM qsos WHERE call = ? AND band = ? AND station = ? AND ts BETWEEN ? AND ? ORDER BY ts')
       .all(c.call, c.band, stationId, lo, hi) as unknown as QsoRow[];
-    return alike(c, rows, fromLotw)[0];
+    // A busted row holds nothing but its own mistake: the next contact is another QSO, and so is the corrected one.
+    const ok = rows.filter((r) => !isBusted(r)), live = alike(c, ok, fromLotw);
+    // ...except that the very record that was busted, read again from a file, is that mistake again, not a new contact
+    if (!fromLotw) return live[0] ?? rows.find((r) => isBusted(r) && sentAs(c, r) && modeKey(...adif(r.mode, r.submode)) === modeKey(...adif(c.mode, c.submode)));
+    // ...except that LoTW's copy of what was sent wrong belongs to the busted row, when no other row fits it as well.
+    const same = (r: QsoRow) => sentAs(c, r) && modeKey(...adif(r.mode, r.submode)) === modeKey(...adif(c.mode, c.submode));
+    const old = rows.filter((r) => isBusted(r) && sentAs(c, r));
+    return live.find(same) ?? old.find(same) ?? live[0] ?? old[0];
   }
 
   /**
@@ -390,15 +428,16 @@ export class Log {
       );
   }
 
+  /** Keep LoTW's record. Once it said confirmed, a later copy without that (a plain QSO report says N) changes nothing certified. */
   upsertLotwRecord(key: string, qsoId: number, rec: AdifRecord): void {
     this.db
       .prepare(
         `INSERT INTO lotw_records (key, qso_id, qsl_rcvd, qslrdate, rxqso, rxqsl, fields, seen_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(key) DO UPDATE SET qso_id = excluded.qso_id,
-           qsl_rcvd = COALESCE(excluded.qsl_rcvd, qsl_rcvd), qslrdate = COALESCE(excluded.qslrdate, qslrdate),
+           qsl_rcvd = CASE WHEN qsl_rcvd = 'Y' THEN 'Y' ELSE COALESCE(excluded.qsl_rcvd, qsl_rcvd) END, qslrdate = COALESCE(excluded.qslrdate, qslrdate),
            rxqso = COALESCE(excluded.rxqso, rxqso), rxqsl = COALESCE(excluded.rxqsl, rxqsl),
-           fields = excluded.fields, seen_at = excluded.seen_at`,
+           fields = CASE WHEN qsl_rcvd = 'Y' AND excluded.qsl_rcvd IS NOT 'Y' THEN fields ELSE excluded.fields END, seen_at = excluded.seen_at`,
       )
       .run(key, qsoId, rec.QSL_RCVD ?? null, rec.QSLRDATE ?? null, rec.APP_LOTW_RXQSO ?? null,
         rec.APP_LOTW_RXQSL ?? null, JSON.stringify(sortKeys(rec)), new Date().toISOString());
@@ -453,13 +492,13 @@ export class Log {
   reassign(): number {
     let changed = 0;
     const held: { id: number; station: string; now: string }[] = [];
-    const rows = this.db.prepare('SELECT id, station, ts, fields, defaults, lotw_status FROM qsos').all() as unknown as
-      Pick<QsoRow, 'id' | 'station' | 'ts' | 'fields' | 'defaults' | 'lotw_status'>[];
+    const rows = this.db.prepare('SELECT id, station, ts, fields, defaults, lotw_status, lotw_uploaded_at, lotw_attempted_at FROM qsos').all() as unknown as
+      Pick<QsoRow, 'id' | 'station' | 'ts' | 'fields' | 'defaults' | 'lotw_status' | 'lotw_uploaded_at' | 'lotw_attempted_at'>[];
     this.db.exec('BEGIN');
     try {
       for (const r of rows) {
         const rec = JSON.parse(r.fields) as AdifRecord;
-        const sent = r.lotw_status === 'uploaded' || r.lotw_status === 'in_lotw';
+        const sent = isSent(r);
         let station = assignStation(rec, this.stations);
         if (sent && station !== r.station && r.station !== UNASSIGNED) {
           held.push({ id: r.id, station: r.station, now: station });
@@ -467,9 +506,9 @@ export class Log {
         }
         const st = this.station(station);
         let status: LotwStatus = r.lotw_status;
-        if (!sent) {
+        if (status === 'new' || status === 'not_for_upload') {
           const keepQueue = r.lotw_status === 'new' && station === r.station && st?.archive && (!st.to || localDay(r.ts) <= st.to);
-          status = keepQueue ? 'new' : statusFor('new', st);
+          status = keepQueue && mayUpload(rec, st) ? 'new' : statusFor('new', st, rec);
         }
         // the rig and antenna stamped when the QSO was logged stay: a later profile change is not history
         const defaults = sent && station === r.station ? r.defaults
@@ -489,7 +528,7 @@ export class Log {
       }
       this.db.exec('COMMIT');
     } catch (e) {
-      this.db.exec('ROLLBACK');
+      rollback(this.db);
       throw e;
     }
     this.lastReassign = { changed, held: held.length };
@@ -506,7 +545,8 @@ export class Log {
     const f = JSON.parse(r.fields) as AdifRecord;
     f.APP_W1GIV_BUSTED = 'Y';
     if (correctedId) f.APP_W1GIV_CORRECTED_BY = String(correctedId);
-    this.db.prepare('UPDATE qsos SET fields = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(sortKeys(f)), new Date().toISOString(), id);
+    this.db.prepare("UPDATE qsos SET fields = ?, lotw_status = CASE lotw_status WHEN 'new' THEN 'not_for_upload' ELSE lotw_status END, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(sortKeys(f)), new Date().toISOString(), id);
     // QRZ already has the wrong call: take it off the book (the next QRZ run sends DELETE)
     if (r.qrz_logid) {
       this.db.prepare("INSERT INTO qrz_deletes (station, logid, at) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%SZ','now'))").run(r.station, r.qrz_logid);
@@ -516,10 +556,36 @@ export class Log {
     this.event('busted', true, `QSO ${id} (${r.call}, ${r.lotw_status}) was a busted call${correctedId ? `; corrected as QSO ${correctedId}` : ''}`, { id, correctedId, call: r.call });
   }
 
+  /** A QSO marked busted by mistake counts again, and goes to LoTW if it never got there. */
+  unbust(id: number): void {
+    const r = this.qso(id);
+    if (!r) throw new Error('no such QSO');
+    const f = JSON.parse(r.fields) as AdifRecord;
+    if (f.APP_W1GIV_BUSTED !== 'Y') throw new Error('this QSO is not marked busted');
+    const by = Number(f.APP_W1GIV_CORRECTED_BY), other = by ? this.qso(by) : undefined;
+    if (other && !isBusted(other)) throw new Conflict(`QSO ${by} (${other.call}) was logged as the corrected one. Delete that first, or both would count.`);
+    delete f.APP_W1GIV_BUSTED; delete f.APP_W1GIV_CORRECTED_BY;
+    const status = r.lotw_status === 'not_for_upload' ? statusFor('new', this.station(r.station), f) : r.lotw_status;
+    this.db.prepare('UPDATE qsos SET fields = ?, lotw_status = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(sortKeys(f)), status, new Date().toISOString(), id);
+    this.qrzRefresh([id]);
+    this.event('busted', true, `QSO ${id} (${r.call}) is no longer marked busted`, { id, call: r.call });
+  }
+
+  /** Stop when a QSO is not the one the page showed: another call, or changed since (`updated`: its updated_at then). */
+  expect(id: number, e: { call?: unknown; updated?: unknown } | null | undefined): void {
+    const r = this.qso(id);
+    if (!r || !e) return;
+    if ((e.call && e.call !== r.call) || (e.updated && e.updated !== r.updated_at)) {
+      throw new Conflict(`Nothing was changed: the QSO with ${r.call} is not as this page showed it. Reload the page and try again.`);
+    }
+  }
+
   /**
-   * Change a QSO from the QSO page. A QSO LoTW has not seen changes in place (QRZ gets the new version). One already
-   * sent to LoTW whose call, band, mode or time changes keeps what LoTW has: the corrected contact is added as a new
-   * QSO (so it uploads) and the old one is marked busted. Name, QTH, grid, reports and notes always change in place.
+   * Change a QSO from the QSO page. A QSO LoTW has not seen changes in place (QRZ gets the new version), and so does
+   * one whose change LoTW's match does not notice (same call, band and mode group, within 30 minutes of the time it
+   * was sent with). Any other change of call, band, mode or time of a sent QSO keeps what LoTW has: the corrected
+   * contact is added as a new QSO (so it uploads) and the old one is marked busted. Never on an archive, where the
+   * new one could not upload. Name, QTH, grid, reports and notes always change in place.
    */
   editQso(id: number, e: QsoEdit): { id: number; busted?: number } {
     const r = this.qso(id);
@@ -574,10 +640,17 @@ export class Log {
     if (!bandEdges(c.band)) throw new Error(`band: ${c.band} is not an amateur band`);
     const coreChanged = c.call !== r.call || c.band !== r.band || c.mode !== r.mode || c.submode !== (r.submode || '') || c.ts !== r.ts;
     const sent = isSent(r);
+    const sentTs = f.APP_W1GIV_SENT_TS ?? r.ts; // LoTW's time, when a small change moved ours
+    const inPlace = !sent || (c.call === r.call && c.band === r.band && modeGroup(c.mode, c.submode) === r.mode_group && Math.abs(Date.parse(c.ts) - Date.parse(sentTs)) <= MATCH_WINDOW_MS);
+    if (coreChanged && !inPlace) {
+      if (this.station(r.station)?.archive) throw new Error(`LoTW has this QSO from ${this.station(r.station)!.name}, an archived station, so a corrected one could not be sent. Its call, band, mode and time stay.`);
+      if (r.lotw_qsl === 1 && !e.loseConfirmation) throw new LosesConfirmation('LoTW has confirmed this QSO. Changing it this way gives that confirmation up.');
+    }
+    if (sent && c.ts !== r.ts) next.APP_W1GIV_SENT_TS = sentTs;
     const now = new Date().toISOString();
     // A new time may be another station's day: never onto an archive or nowhere, and never left where it was made up
     let station = r.station;
-    if (c.ts !== r.ts) {
+    if (c.ts !== r.ts && !(sent && inPlace)) {
       const to = assignStation(next, this.stations), st = this.station(to);
       if (to !== r.station) {
         if (!st) throw new Error('time: no station profile covers that date');
@@ -587,7 +660,7 @@ export class Log {
       const inDates = (x: Station | undefined, ts: string) => !x || ((!x.from || localDay(ts) >= x.from) && (!x.to || localDay(ts) <= x.to));
       if (st && !inDates(st, c.ts) && (to !== r.station || inDates(st, r.ts))) throw new Error(`time: ${st.name} is dated ${st.from ?? 'the start'} to ${st.to ?? 'now'}`);
     }
-    if (coreChanged && sent) {
+    if (coreChanged && !inPlace) {
       // the old call's entity, state and LoTW notes belong to the old record
       const fresh: AdifRecord = {};
       for (const [k, v] of Object.entries(next)) {
@@ -597,6 +670,8 @@ export class Log {
       const a = this.addQso(fresh, 'edit', { noMerge: true });
       if (!a) throw new Error('the corrected QSO is not usable');
       this.markBusted(id, a.id);
+      // a contest log holding the old one follows to the corrected one, or the contact would drop out of the score
+      try { this.db.prepare('UPDATE contest_qsos SET qso_id = ?, call = ?, band = CASE WHEN ? THEN ? ELSE band END, ts = CASE WHEN ? THEN ? ELSE ts END WHERE qso_id = ?').run(a.id, c.call, c.band !== r.band ? 1 : 0, c.band, c.ts !== r.ts ? 1 : 0, c.ts, id); } catch (e) { if (!/no such table/.test((e as Error).message)) throw e; }
       return { id: a.id, busted: id };
     }
     const st = this.station(station);
@@ -608,7 +683,7 @@ export class Log {
       if (a === null) delete defaults.MY_ANTENNA; else defaults.MY_ANTENNA = a;
     }
     this.db.prepare(`UPDATE qsos SET station = ?, lotw_status = ?, defaults = ?, call = ?, band = ?, mode = ?, submode = ?, mode_group = ?, ts = ?, freq = ?, fields = ?, updated_at = ? WHERE id = ?`)
-      .run(station, station === r.station ? r.lotw_status : statusFor('new', st), JSON.stringify(defaults),
+      .run(station, sent || (station === r.station && r.lotw_status === 'new' && mayUpload(next, st)) ? r.lotw_status : statusFor('new', st, next), JSON.stringify(defaults),
         c.call, c.band, c.mode, c.submode, modeGroup(c.mode, c.submode), c.ts, next.FREQ ?? null, JSON.stringify(sortKeys(next)), now, id);
     this.qrzRefresh([id]);
     this.event('edit', true, `QSO ${id} (${r.call}) changed${coreChanged ? `: now ${c.call} ${c.band} ${c.mode} ${c.ts}` : ''}`, { id });
@@ -627,11 +702,12 @@ export class Log {
     let undo = 0;
     this.db.exec('BEGIN');
     try {
+      const links = this.links(id);
       this.drop(id);
-      undo = this.event('delete', true, `QSO ${id} (${r.call} ${r.band} ${r.mode} ${r.ts}) deleted`, { id, call: r.call, fields: JSON.parse(r.fields) as AdifRecord });
+      undo = this.event('delete', true, `QSO ${id} (${r.call} ${r.band} ${r.mode} ${r.ts}) deleted`, { id, call: r.call, row: r, links });
       this.db.exec('COMMIT');
     } catch (err) {
-      this.db.exec('ROLLBACK');
+      rollback(this.db);
       throw err;
     }
     return { deleted: true, busted: false, undo };
@@ -645,27 +721,86 @@ export class Log {
     const r = this.qso(id);
     if (!r) return;
     if (isSent(r)) throw new Error(`QSO ${id} was sent to LoTW`);
-    const has = (t: string) => !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
-    if (has('qsl_cards')) {
-      if (has('qsl_scans')) this.db.prepare('UPDATE qsl_scans SET card_id = NULL WHERE card_id IN (SELECT id FROM qsl_cards WHERE qso_id = ?)').run(id);
+    if (this.table('qsl_cards')) {
+      if (this.table('qsl_scans')) this.db.prepare('UPDATE qsl_scans SET card_id = NULL WHERE card_id IN (SELECT id FROM qsl_cards WHERE qso_id = ?)').run(id);
       this.db.prepare('DELETE FROM qsl_cards WHERE qso_id = ?').run(id);
     }
-    if (has('contest_qsos')) this.db.prepare('UPDATE contest_qsos SET qso_id = NULL, created_main = 0 WHERE qso_id = ?').run(id);
+    if (this.table('contest_qsos')) this.db.prepare('UPDATE contest_qsos SET qso_id = NULL, created_main = 0 WHERE qso_id = ?').run(id);
     this.db.prepare('DELETE FROM lotw_records WHERE qso_id = ?').run(id);
     this.db.prepare('DELETE FROM qsos WHERE id = ?').run(id);
   }
 
-  /** Put back a QSO deleted from the QSO page, from the record its delete event kept. Once only. */
+  private table(t: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
+  }
+
+  /** Everything that points at a QSO: its paper card and scans, contest rows, LoTW records, imports. */
+  links(id: number): Links {
+    const all = (t: string, sql: string) => (this.table(t) ? this.db.prepare(sql).all(id) : []) as never[];
+    return {
+      cards: all('qsl_cards', 'SELECT * FROM qsl_cards WHERE qso_id = ?'),
+      scans: all('qsl_scans', 'SELECT id, card_id FROM qsl_scans WHERE card_id IN (SELECT id FROM qsl_cards WHERE qso_id = ?)'),
+      contest: all('contest_qsos', 'SELECT id, call, ts, created_main FROM contest_qsos WHERE qso_id = ?'),
+      lotw: all('lotw_records', 'SELECT * FROM lotw_records WHERE qso_id = ?'),
+      imports: all('log_import_rows', 'SELECT * FROM log_import_rows WHERE qso_id = ?'),
+    };
+  }
+
+  private insert(t: string, row: Record<string, unknown>, or = ''): number {
+    const cols = (this.db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((c) => c.name).filter((c) => row[c] !== undefined);
+    return Number(this.db.prepare(`INSERT ${or} INTO ${t} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((c) => row[c] as string | number | null)).lastInsertRowid);
+  }
+
+  /** Hang what pointed at a deleted QSO on another row (the same one put back, or the one that replaced it). */
+  relink(id: number, l: Links): void {
+    for (const c of l.cards) {
+      if (!this.table('qsl_cards') || this.db.prepare('SELECT 1 FROM qsl_cards WHERE qso_id = ?').get(id)) continue;
+      const taken = this.db.prepare('SELECT 1 FROM qsl_cards WHERE id = ?').get(Number(c.id));
+      const card = this.insert('qsl_cards', { ...c, id: taken ? undefined : c.id, qso_id: id });
+      for (const s of l.scans) if (s.card_id === c.id) this.db.prepare('UPDATE qsl_scans SET card_id = ? WHERE id = ? AND card_id IS NULL').run(card, s.id);
+    }
+    if (this.table('contest_qsos')) for (const q of l.contest) {
+      this.db.prepare('UPDATE contest_qsos SET qso_id = ?, created_main = ? WHERE id = ? AND qso_id IS NULL AND call = ? AND ts = ?').run(id, q.created_main, q.id, q.call, q.ts);
+    }
+    for (const x of l.lotw) this.insert('lotw_records', { ...x, qso_id: id }, 'OR IGNORE');
+    for (const x of l.imports) this.insert('log_import_rows', { ...x, qso_id: id }, 'OR IGNORE');
+  }
+
+  /**
+   * Put back a QSO deleted from the QSO page as it was, number and paper card included, from what its delete event
+   * kept. Once only, and not when the contact has been logged again since.
+   */
   restoreQso(eventId: number): number {
     const ev = this.db.prepare("SELECT detail FROM events WHERE id = ? AND kind = 'delete'").get(eventId) as { detail: string | null } | undefined;
-    const d = ev?.detail ? JSON.parse(ev.detail) as { id: number; call: string; fields?: AdifRecord; restored?: number } : undefined;
-    if (!d?.fields) throw new Error('that deleted QSO was not kept');
-    if (d.restored) throw new Error('that QSO was already put back');
-    const a = this.addQso(d.fields, 'restore', { noMerge: true });
-    if (!a) throw new Error('the deleted record is not usable');
-    this.db.prepare('UPDATE events SET detail = ? WHERE id = ?').run(JSON.stringify({ ...d, restored: a.id }), eventId);
-    this.event('restore', true, `QSO ${a.id} (${d.call}) put back after a delete`, { id: a.id });
-    return a.id;
+    const d = ev?.detail ? JSON.parse(ev.detail) as { id: number; call: string; fields?: AdifRecord; row?: QsoRow; links?: Links; restored?: number } : undefined;
+    const fields = d?.row ? JSON.parse(d.row.fields) as AdifRecord : d?.fields;
+    if (!d || !fields) throw new Error('that deleted QSO was not kept');
+    if (d.restored) throw new Conflict('that QSO was already put back');
+    const c = core(fields), dup = c && this.probableDuplicates(c).find((r) => !isBusted(r));
+    if (dup) throw new Conflict(`${dup.call} is in the log around that time again (QSO ${dup.id}), so the deleted one was not put back.`);
+    let id = 0;
+    this.db.exec('BEGIN');
+    try {
+      if (d.row && !this.qso(d.row.id)) {
+        // QRZ still has its copy while the delete waits its turn; once that has gone out it is new to QRZ again
+        const onQrz = !!d.row.qrz_logid && Number(this.db.prepare('DELETE FROM qrz_deletes WHERE station = ? AND logid = ?').run(d.row.station, d.row.qrz_logid).changes) > 0;
+        const qrz = onQrz || !d.row.qrz_logid ? {} : { qrz_status: 'new', qrz_logid: null, qrz_uploaded_at: null, qrz_confirmed_at: null, qrz_error: null, qrz_hash: null };
+        id = this.insert('qsos', { ...d.row, ...qrz, updated_at: new Date().toISOString() });
+        if (d.links) this.relink(id, d.links);
+      } else {
+        const a = this.addQso(fields, 'restore', { noMerge: true });
+        if (!a) throw new Error('the deleted record is not usable');
+        id = a.id;
+      }
+      this.db.prepare('UPDATE events SET detail = ? WHERE id = ?').run(JSON.stringify({ ...d, restored: id }), eventId);
+      this.event('restore', true, `QSO ${id} (${d.call}) put back after a delete`, { id });
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+    this.qrzRefresh([id]);
+    return id;
   }
 
   /**
@@ -688,9 +823,15 @@ export class Log {
     for (const r of rows) {
       const st = this.station(r.station);
       if (!st) continue;
-      if (qrzHash(qrzAdif(qrzFields(r, st.callsign))) !== r.qrz_hash) { reset.run(r.id); changed++; }
+      // the record as it was sent: with the book's own call, which a /P profile may not share
+      if (qrzHash(qrzAdif(qrzFields(r, this.qrzCall(st)))) !== r.qrz_hash) { reset.run(r.id); changed++; }
     }
     return changed;
+  }
+
+  /** The call a station's QRZ book is in (from its last STATUS), else the profile's. */
+  qrzCall(st: Pick<Station, 'id' | 'callsign'>): string {
+    try { return (JSON.parse(this.getState(`qrz.${st.id}.book`) ?? 'null') as { callsign?: string } | null)?.callsign || st.callsign; } catch { return st.callsign; }
   }
 
   setQrz(id: number, patch: { status: QrzStatus; logid?: string | null; uploadedAt?: string; confirmedAt?: string | null; error?: string | null; hash?: string }): void {
@@ -715,11 +856,17 @@ export class Log {
       FROM qsos GROUP BY station`).all() as never;
   }
 
+  /** These are about to go out to LoTW: from here on it may hold them, answer or no answer. */
+  markAttempted(ids: number[]): void {
+    const now = new Date().toISOString(), up = this.db.prepare('UPDATE qsos SET lotw_attempted_at = COALESCE(lotw_attempted_at, ?) WHERE id = ?');
+    for (const id of ids) up.run(now, id);
+  }
+
   /** Put QSOs TQSL called uploaded, that LoTW never showed, back in the upload queue. */
   requeueStuck(olderThanHours = 72): number {
     const cutoff = new Date(Date.now() - olderThanHours * 3600 * 1000).toISOString();
     const r = this.db
-      .prepare(`UPDATE qsos SET lotw_status = 'new', lotw_uploaded_at = NULL WHERE lotw_status = 'uploaded' AND lotw_uploaded_at < ?`)
+      .prepare(`UPDATE qsos SET lotw_status = 'new' WHERE lotw_status = 'uploaded' AND lotw_uploaded_at < ? AND ${NOT_BUSTED}`)
       .run(cutoff);
     return Number(r.changes);
   }
@@ -733,28 +880,59 @@ export class Log {
         const { at } = JSON.parse(cur) as { at: string };
         if (Date.now() - Date.parse(at) < staleMinutes * 60_000) { this.db.exec('COMMIT'); return false; }
       }
-      this.setState(`lock.${name}`, JSON.stringify({ at: new Date().toISOString(), pid: process.pid }));
+      this.setState(`lock.${name}`, JSON.stringify({ at: new Date().toISOString(), pid: process.pid, host: hostname() }));
       this.db.exec('COMMIT');
       return true;
     } catch (e) {
-      this.db.exec('ROLLBACK');
+      rollback(this.db);
       throw e;
     }
   }
 
   unlock(name: string): void {
-    this.db.prepare('DELETE FROM state WHERE k = ?').run(`lock.${name}`);
+    const k = `lock.${name}`, mine = this.getState(k);
+    const free = () => {
+      // the log can be busy at this very moment: a lock left behind would stop every sync for two hours
+      try { this.db.prepare('DELETE FROM state WHERE k = ? AND v = ?').run(k, mine ?? ''); } catch (e) {
+        if (!/locked|busy/i.test((e as Error).message)) throw e;
+        setTimeout(free, 500);
+      }
+    };
+    free();
   }
 }
 
-/** LoTW has it, or was sent it: what LoTW holds can never be taken back. */
-export const isSent = (r: Pick<QsoRow, 'lotw_status' | 'lotw_uploaded_at'>): boolean => !!r.lotw_uploaded_at || r.lotw_status === 'uploaded' || r.lotw_status === 'in_lotw';
+/** The SQL for a row that is not a busted call. */
+export const NOT_BUSTED = "COALESCE(json_extract(fields, '$.APP_W1GIV_BUSTED'), '') != 'Y'";
+export const isBusted = (r: Pick<QsoRow, 'fields'>): boolean => r.fields.includes('APP_W1GIV_BUSTED') && (JSON.parse(r.fields) as AdifRecord).APP_W1GIV_BUSTED === 'Y';
+
+/** LoTW has it, or was (or may have been) sent it: what LoTW holds can never be taken back. */
+export const isSent = (r: Pick<QsoRow, 'lotw_status' | 'lotw_uploaded_at' | 'lotw_attempted_at'>): boolean => !!r.lotw_attempted_at || !!r.lotw_uploaded_at || r.lotw_status === 'uploaded' || r.lotw_status === 'in_lotw';
 
 /** A QSO may be dated this far ahead of the server's clock (another clock running fast), no more. */
 export const FUTURE_MS = 10 * 60_000;
 
 /** A callsign as it may be logged: W1AW, W1AW/M, VP2E/W1AW. */
 export const isCall = (c: string): boolean => /^[A-Z0-9/]{3,20}$/.test(c) && /\d/.test(c) && /[A-Z]/.test(c) && !/^\/|\/\/|\/$/.test(c);
+
+/**
+ * Why a QSO must not go to LoTW, which keeps what it is sent for good: what the log form refuses, for the QSOs that
+ * came in some other way (an import, the API). Null when it is fine. The record includes the station's defaults.
+ */
+export function uploadProblem(rec: AdifRecord, now = Date.now()): string | null {
+  const c = core(rec);
+  if (!c) return 'Its call, band, date or time is missing.';
+  if (!isCall(c.call)) return `${c.call} is not a callsign.`;
+  if (rec.STATION_CALLSIGN && baseCall(rec.STATION_CALLSIGN) === baseCall(c.call)) return `${c.call} is your own call.`;
+  if (!bandEdges(c.band)) return `${c.band} is not an amateur band.`;
+  // some loggers write 0 for a frequency they do not know
+  const freq = (rec.FREQ ?? '').trim();
+  if (freq && Number(freq) !== 0 && bandFromFreq(freq) && bandFromFreq(freq) !== c.band) return `${freq} MHz is not on ${c.band.toLowerCase()}.`;
+  if (!/^[A-Z0-9-]{2,12}$/.test(c.mode)) return 'It has no mode.';
+  if (Date.parse(c.ts) > now + FUTURE_MS) return 'Its date is in the future.';
+  if (c.ts < '1945') return 'Its date is before 1945.';
+  return null;
+}
 
 /** Power as typed ("100", "100 W"): watts for TX_PWR, '' for none. Throws when it is not a power. */
 export function watts(text: string): string {
@@ -777,9 +955,12 @@ function alike(c: QsoCore, rows: QsoRow[], fromLotw: boolean): QsoRow[] {
 /** Fields that describe the other station by its call. */
 const CALL_FIELDS = ['DXCC', 'COUNTRY', 'STATE', 'CQZ', 'ITUZ', 'CNTY', 'PFX', 'CONT', 'IOTA'];
 
-function statusFor(wanted: LotwStatus, st: Station | undefined): LotwStatus {
+/** Nothing in the record itself keeps it off LoTW. */
+const mayUpload = (rec: AdifRecord, st: Station | undefined): boolean => rec.APP_W1GIV_BUSTED !== 'Y' && !uploadProblem({ ...(st ? { STATION_CALLSIGN: st.callsign } : {}), ...rec });
+
+function statusFor(wanted: LotwStatus, st: Station | undefined, rec: AdifRecord): LotwStatus {
   if (wanted !== 'new') return wanted;
-  return st && st.upload && !st.archive ? 'new' : 'not_for_upload';
+  return st && st.upload && !st.archive && mayUpload(rec, st) ? 'new' : 'not_for_upload';
 }
 
 function defaultsFor(rec: AdifRecord, st: Station | undefined, db?: DatabaseSync): AdifRecord {
@@ -808,6 +989,11 @@ export function antennaForBand(db: DatabaseSync, station: string, band: string):
   const other = rows.filter((r) => r.status === 'up' && bands(r).includes(b));
   return other.length === 1 ? other[0]!.name : null;
 }
+
+/** The start LoTW has, give or take the seconds it may round away. */
+const sentAs = (c: QsoCore, r: QsoRow): boolean => Math.abs(Date.parse(r.ts) - Date.parse(c.ts)) <= 60_000 && r.mode_group === c.modeGroup;
+/** FT4 as LoTW writes it (the mode) and as ADIF does (a submode of MFSK) are one. */
+const adif = (mode: string, submode: string): [string, string] => { const m = adifMode(mode, submode); return [m.MODE, m.SUBMODE ?? '']; };
 
 /** Mode as two loggers may write it: USB, LSB and SSB are one. */
 function modeKey(mode: string, submode: string): string {

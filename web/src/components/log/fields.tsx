@@ -2,7 +2,7 @@
 import { type CSSProperties, type ReactNode } from 'react';
 import { useLoad } from '../../api';
 import { parseMhz, rigsApi } from '../../api/rigs';
-import { band as bandLabel } from '../../format';
+import { bandName as bandLabel } from './list';
 
 /** The ADIF bands and their edges in MHz (the server's table is src/qso.ts). */
 export const BAND_EDGES: [string, number, number][] = [
@@ -13,7 +13,7 @@ export const BAND_EDGES: [string, number, number][] = [
 export const bandOfMhz = (mhz: number) => BAND_EDGES.find(([, lo, hi]) => mhz >= lo && mhz <= hi)?.[0] ?? '';
 /** Modes to pick from; the server files each one under its ADIF mode and submode. */
 export const MODE_LIST = ['USB', 'LSB', 'CW', 'AM', 'FM', 'FT8', 'FT4', 'RTTY', 'PSK31', 'JS8', 'JT65', 'Q65', 'MSK144', 'FST4', 'OLIVIA', 'SSTV', 'DMR', 'C4FM', 'DSTAR', 'FREEDV', 'SSB'];
-/** The usual report for a mode, as a hint only. */
+/** The usual report for a mode, filled in when a QSO is added. */
 export const usualRst = (m: string) => (m === 'CW' || m === 'RTTY' ? '599' : /^(USB|LSB|SSB|AM|FM|DMR|C4FM|DSTAR|FREEDV)$/.test(m) ? '59' : '');
 
 /** "1432", "932" and "14:32" as "14:32" (seconds kept); '' when it is not a time. */
@@ -85,8 +85,8 @@ export function QsoFields({ v, set, defaults, autoFocus }: { v: Values; set: (p:
       {label('MODE', <select className="inp" value={v.mode} onChange={(e) => set({ mode: e.target.value })}>
         <option value="">Pick</option>{pick(MODE_LIST, v.mode).map((m) => <option key={m}>{m}</option>)}
       </select>)}
-      {text('rstSent', 'RST SENT', { placeholder: usualRst(v.mode) }, undefined, 'inp m')}
-      {text('rstRcvd', 'RST RCVD', { placeholder: usualRst(v.mode) }, undefined, 'inp m')}
+      {text('rstSent', 'RST SENT', {}, undefined, 'inp m')}
+      {text('rstRcvd', 'RST RCVD', {}, undefined, 'inp m')}
       {text('name', 'NAME', {}, { gridColumn: 'span 2' })}
       {text('grid', 'GRID', { spellCheck: false }, undefined, 'inp m')}
       {text('qth', 'QTH')}

@@ -1,6 +1,6 @@
 // The line he reads, pinned right above the list: the contact under way (who, which step, what next, tries left), and
 // between contacts the best station to call next. Its height never changes, so the list below never jumps.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { QsoStrip } from '../../api/digital';
 
 const STEPS = ['Call', 'Report', 'R-report', 'RR73', '73'];
@@ -29,6 +29,11 @@ export function Strip({ qso, best, idle, note, narrow, transmitting, txOn, armed
   const changedAt = useRef(0);
   const shown = over.current && hold && best ? hold : best;
   useEffect(() => { if (shown?.seq !== hold?.seq || shown?.call !== hold?.call) { changedAt.current = Date.now(); setHold(shown); } }); // eslint-disable-line react-hooks/exhaustive-deps
+  // the buttons swap places when a contact starts or ends (a double-click on "Let it go" must not land on "Call")
+  const btns = qso ? `q|${qso.call}|${qso.rescue ? 1 : 0}|${qso.canLog ? 1 : 0}|${qso.stage === 'stalled' && !txOn ? 1 : 0}` : `b|${shown?.call ?? ''}`;
+  const swap = useRef({ btns, at: 0 });
+  useLayoutEffect(() => { if (swap.current.btns !== btns) swap.current = { btns, at: Date.now() }; }, [btns]);
+  const settled = () => Date.now() - swap.current.at > 600;
   const stalled = qso?.stage === 'stalled';
   const bg = !qso ? '#F7F7F9' : stalled ? '#FFF4E5' : transmitting ? '#FFF0F0' : qso.stage === 'done' ? '#EFF9F1' : '#F0F6FE';
   const left = qso && qso.triesLimit > 0 && qso.stage === 'calling' ? Math.max(0, qso.triesLimit - qso.tries) : null;
@@ -57,10 +62,10 @@ export function Strip({ qso, best, idle, note, narrow, transmitting, txOn, armed
         )}
         <div className="dg-strip-btns" onPointerEnter={() => { over.current = true; }} onPointerLeave={() => { over.current = false; }}>
           {qso && armed && <span className="chip warn" role="alert" style={{ fontWeight: 600 }}>Click again to drop {armed.drop}</span>}
-          {qso && qso.rescue && <button className="btn bp" title={`Answers "${qso.rescue.message}"`} onClick={() => onReply(qso)}>Pick it back up</button>}
+          {qso && qso.rescue && <button className="btn bp" title={`Answers "${qso.rescue.message}"`} onClick={() => { if (settled()) onReply(qso); }}>Pick it back up</button>}
           {qso?.canLog && <button className="btn" title="Both reports went across: put it in the log" onClick={() => onLog(qso.call)}>Log it</button>}
-          {stalled && !txOn && <button className="btn" title="Stop showing this contact" onClick={() => onDismiss(qso)}>Let it go</button>}
-          {!qso && shown && <button className="btn bp" onClick={() => { if (Date.now() - changedAt.current > 400) onCall(shown); }}>Call {shown.call}</button>}
+          {qso && (stalled || (qso.stage === 'done' && qso.canLog)) && !txOn && <button className="btn" title="Stop showing this contact" onClick={() => onDismiss(qso)}>Let it go</button>}
+          {!qso && shown && <button className="btn bp" onClick={() => { if (settled() && Date.now() - changedAt.current > 400) onCall(shown); }}>Call {shown.call}</button>}
         </div>
       </section>
     </div>

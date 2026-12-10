@@ -118,11 +118,11 @@ export default function Tune() {
         <section className="card" style={{ flex: '1 1 100%', padding: '16px 18px', display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
           <button className="btn bp" style={{ fontSize: 18, padding: '12px 28px' }} disabled={!online || !!busy || on60} onClick={() => void pressTune()}>{busy === 'Tuning' ? 'Tuning…' : 'Tune'}</button>
           <div style={{ fontSize: 13, color: 'var(--ink2)' }}>
-            {on60 ? 'Not on 60 m: the tuner\'s carrier would sit off the channel centre. Use the SWR check below.'
+            {on60 ? 'Not on 60m: the tuner\'s carrier would sit off the channel centre. Use the SWR check below.'
               : tuned ? (tuned.keyed ? <>Tuned on {band?.adif.toLowerCase()}{tuned.swr !== null ? <>: SWR <b className="m">{tuned.swr.toFixed(1)}</b></> : ''}{tuned.fwd !== null ? ` at ${tuned.fwd} W` : ''}.</> : 'The radio did not transmit: check that the tuner is connected and on.')
               : 'Presses the radio\'s TUNE button: the tuner matches the antenna on this frequency. WSJT-X auto TX is turned off first.'}
           </div>
-          {auto !== null && <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, marginLeft: 'auto' }} title="When WSJT-X changes to another HF or 6 m band, press Tune by itself (not 60 m, not WSPR)"><input type="checkbox" checked={auto} onChange={(e) => setAutoOn(e.target.checked)} />Tune on band change</label>}
+          {auto !== null && <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, marginLeft: 'auto' }} title="When WSJT-X changes to another HF or 6m band, press Tune by itself (not 60m, not WSPR)"><input type="checkbox" checked={auto} onChange={(e) => setAutoOn(e.target.checked)} />Tune on band change</label>}
         </section>
         <section className="card" style={{ flex: '1 1 420px', padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
           <h2>SWR check</h2>
@@ -136,8 +136,8 @@ export default function Tune() {
             {!on60 && <button className="btn" disabled={!online || !!busy || !band} onClick={() => band && void run({ mode, watts: w, seconds: Math.min(seconds, 2), lo: band.lo * 1e6, hi: band.hi * 1e6, points: 7 }, `Sweep of ${band.adif.toLowerCase()}`)}>{busy.startsWith('Sweep') ? 'Sweeping…' : `Sweep ${band ? band.adif.toLowerCase() : 'band'} (7 points)`}</button>}
           </div>
           <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5 }}>
-            Transmits an unmodulated carrier on the radio's frequency at the power chosen, then puts the radio's frequency, mode and power back. WSJT-X auto TX is turned off first.
-            For a manual tuner: start a 10 s carrier and adjust for the lowest SWR. RTTY gives a steady carrier on the IC-7100; if no power shows, try FM.
+            Transmits an unmodulated carrier, which is legal anywhere on the band for a short test, on the radio's frequency at the power chosen, then puts the radio's frequency, mode and power back. WSJT-X auto TX is turned off first.
+            For a manual tuner: start a 10 s carrier and adjust for the lowest SWR. RTTY gives a steady carrier on the IC-7100; if no power shows, try FM. FM and AM are used only in the phone segments; elsewhere the check keys RTTY.
           </div>
         </section>
         <section className="card" style={{ flex: '1 1 420px', padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 160 }}>

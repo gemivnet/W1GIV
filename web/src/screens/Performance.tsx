@@ -1,11 +1,11 @@
 // Station Performance: is the station getting better? Everything here is collected by the server around the clock
 // (src/features/perf.ts). The owner's rule: judge against similar stations at the same moment, never across days,
-// since propagation changes. So the headline numbers are "you minus your neighbours" (stations in the same grid
+// since propagation changes. So the headline numbers are "you minus your neighbors" (stations in the same grid
 // square, heard by the same receivers in the same minutes); raw figures are context only. The server decides every
 // word (ahead, behind, even, unclear) with one rule; this page only shows them, with the evidence next to each number.
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useLoad } from '../api';
-import { PageHeader, Loading, Failed, useNotes } from '../components/ui';
+import { PageHeader, Loading, Failed, useNarrow, useNotes } from '../components/ui';
 import { Link, useQueryState } from '../router';
 import { rigsApi } from '../api/rigs';
 import { perfApi, evidence, notEnough, sdb, standing, verdict, type Change, type Compare, type Day, type Judged, type Scorecard, type Source, type Variant, type VariantIn, type Word } from '../api/perf';
@@ -19,13 +19,13 @@ const dayStr = (d: Date) => d.toLocaleDateString('en-CA');
 /** A station day runs from noon to noon (the server's rule too), so an evening's operating stays in one day. */
 const stationDay = (ms: number) => { const d = new Date(ms); if (d.getHours() < 12) d.setDate(d.getDate() - 1); return dayStr(d); };
 const srcName = (s: Source) => (s === 'wspr' ? 'WSPR, both powers as declared' : 'PSK Reporter, your antenna at 100 W vs theirs as run');
-const wordColour = (w: Word | null) => (w === 'ahead' ? AHEAD : w === 'behind' ? BEHIND : w === 'even' ? INK : MUTED);
+const wordColor = (w: Word | null) => (w === 'ahead' ? AHEAD : w === 'behind' ? BEHIND : w === 'even' ? INK : MUTED);
 const Note = ({ children }: { children: ReactNode }) => <div style={{ fontSize: 12, color: 'var(--muted)' }}>{children}</div>;
 const How = ({ children }: { children: ReactNode }) => (
   <details><summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--muted)' }}>How this is worked out</summary><div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4, display: 'flex', flexDirection: 'column', gap: 4 }}>{children}</div></details>
 );
-/** A figure in a table cell: the percentage when there is enough, else how many comparisons so far. */
-const cellText = (j: Judged) => (j.ok && j.pct !== null ? `${j.pct}% (${sdb(j.db)})` : j.pairs ? `${j.pairs} so far` : '–');
+/** A figure in a table cell: the dB and the percentage when there is enough, else how many comparisons so far. */
+const cellText = (j: Judged) => (j.ok && j.pct !== null ? `${sdb(j.db)} (${j.pct}%)` : j.pairs ? `${j.pairs} so far` : '–');
 
 /** Period choices: every variant, then station days (noon to noon) and weeks. */
 function periodOptions(variants: Variant[]) {
@@ -71,11 +71,11 @@ function ScoreTile({ title, j, sub, extra }: { title: string; j: Judged; sub: st
       <div style={{ fontWeight: 600 }}>{title}</div>
       <Note>{sub}</Note>
       {!j.ok || j.pct === null ? <div style={{ fontSize: 13, color: 'var(--muted)', padding: '6px 0' }}>{notEnough(j)}</div> : <>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-          <span className="m" style={{ fontSize: 40, fontWeight: 700, lineHeight: 1.1, color: wordColour(j.word) }}>{j.pct}%</span>
-          <span className="m" style={{ fontSize: 15, color: 'var(--ink2)' }}>{sdb(j.db)}</span>
+        <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 10 }}>
+          <span className="m" style={{ whiteSpace: 'nowrap', fontSize: 40, fontWeight: 700, lineHeight: 1.1, color: wordColor(j.word) }}>{sdb(j.db)}</span>
+          <span className="m" style={{ fontSize: 15, color: 'var(--ink2)' }}>{j.pct}%</span>
         </div>
-        <div style={{ fontSize: 13 }}>{standing(j.word)} (95% range {j.pctLo} to {j.pctHi}%)</div>
+        <div style={{ fontSize: 13 }}>{standing(j.word)} (95% range {sdb(j.lo)} to {sdb(j.hi)})</div>
       </>}
       {extra}
       {j.pairs > 0 && <Note>{evidence(j)}</Note>}
@@ -83,22 +83,22 @@ function ScoreTile({ title, j, sub, extra }: { title: string; j: Judged; sub: st
   );
 }
 
-/** Eight compass wedges, each your standing against the neighbours toward that direction (same rule as the tiles). */
+/** Eight compass wedges, each your standing against the neighbors toward that direction (same rule as the tiles). */
 function Rose({ sc, side }: { sc: Scorecard; side: 'tx' | 'rx' }) {
   const R = 100, C = 110;
   const pt = (deg: number, r: number) => [C + r * Math.sin((deg * Math.PI) / 180), C - r * Math.cos((deg * Math.PI) / 180)] as const;
   const fill = (j: Judged) => (!j.ok ? '#EEF0F3' : j.word === 'ahead' ? 'rgba(23, 100, 196, 0.55)' : j.word === 'behind' ? 'rgba(194, 65, 12, 0.55)' : '#D9DCE1');
-  const label = sc.sectors.map((x) => `${x.sector} ${x[side].ok ? `${x[side].pct}%` : 'not enough'}`).join(', ');
+  const label = sc.sectors.map((x) => `${x.sector} ${x[side].ok ? sdb(x[side].db) : 'not enough'}`).join(', ');
   return (
     <svg viewBox="0 0 220 220" width="220" height="220" role="img" aria-label={`${side === 'tx' ? 'Transmit' : 'Receive'} by direction: ${label}`} style={{ flexShrink: 0, maxWidth: '100%' }}>
       {sc.sectors.map((x, i) => {
         const v = x[side], mid = i * 45;
-        const [x1, y1] = pt(mid - 22.5, R), [x2, y2] = pt(mid + 22.5, R), [tx, ty] = pt(mid, R * 0.64), [lx, ly] = pt(mid, R * 0.64 + 15);
+        const [x1, y1] = pt(mid - 22.5, R), [x2, y2] = pt(mid + 22.5, R), [tx, ty] = pt(mid, R * 0.64), [lx, ly] = [tx, ty + 15];
         return (
           <g key={x.sector}>
-            <title>{`${x.sector}: ${v.ok ? `${v.pct}% (${sdb(v.db)}), ${standing(v.word).toLowerCase()}, ${evidence(v)}` : notEnough(v)}`}</title>
+            <title>{`${x.sector}: ${v.ok ? `${sdb(v.db)} (${v.pct}%), ${standing(v.word).toLowerCase()}, ${evidence(v)}` : notEnough(v)}`}</title>
             <path d={`M${C},${C} L${x1},${y1} A${R},${R} 0 0 1 ${x2},${y2} Z`} fill={fill(v)} stroke="#fff" strokeWidth="2" />
-            <text x={tx} y={ty} textAnchor="middle" dominantBaseline="middle" fontSize="13" fontWeight="700" fill={INK}>{v.ok ? `${v.pct}%` : '–'}</text>
+            <text x={tx} y={ty} textAnchor="middle" dominantBaseline="middle" fontSize="13" fontWeight="700" fill={INK}>{v.ok ? sdb(v.db, '') : '–'}</text>
             <text x={lx} y={ly} textAnchor="middle" dominantBaseline="middle" fontSize="11" fill={INK}>{x.sector}</text>
           </g>
         );
@@ -127,14 +127,14 @@ function ScoreCard({ sc, p, setP, band, setBand, variants, loading }: { sc: Scor
         </label>
       </div>
       {!sc ? loading : !any ? (
-        <div style={{ fontSize: 13, color: 'var(--muted)' }}>No comparisons with your neighbours in this period yet. They build up while you are on the air.</div>
+        <div style={{ fontSize: 13, color: 'var(--muted)' }}>No comparisons with your neighbors in this period yet. They build up while you are on the air.</div>
       ) : <>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <ScoreTile title="Transmit" j={sc.tx} sub={srcName(sc.source)}
-            extra={other && other.pairs > 0 ? <Note>{sc.source === 'wspr' ? 'PSK Reporter' : 'WSPR'}: {other.ok ? `${other.pct}% (${sdb(other.db)}), ${standing(other.word).toLowerCase()}` : notEnough(other)}</Note> : undefined} />
-          <ScoreTile title="Receive" j={sc.rx} sub="WSJT-X decodes against a neighbour receiver, same sender and mode"
-            extra={sc.rx.decodes.windows > 0 ? <Note>{sc.rx.decodes.pct !== null ? `You decoded ${sc.rx.decodes.pct}% as many stations as the typical neighbour receiver` : 'Stations decoded: not enough listening windows yet'} ({sc.rx.decodes.windows} listening-only windows).</Note> : undefined} />
+            extra={other && other.pairs > 0 ? <Note>{sc.source === 'wspr' ? 'PSK Reporter' : 'WSPR'}: {other.ok ? `${sdb(other.db)} (${other.pct}%), ${standing(other.word).toLowerCase()}` : notEnough(other)}</Note> : undefined} />
+          <ScoreTile title="Receive" j={sc.rx} sub="WSJT-X decodes against a neighbor receiver, same sender and mode" />
         </div>
+        <Note>Only receivers that heard you are in the transmit figure: a receiver that heard a neighbor and not you is not counted against you.</Note>
         {sc.source === 'psk' && (sc.power.setOnly > 0 || sc.power.none > 0) && (
           <Note>{sc.power.setOnly ? `${sc.power.setOnly} reports used the power set on the radio, as there was no meter reading. ` : ''}{sc.power.none ? `${sc.power.none} reports had no power at all and are left out.` : ''}</Note>
         )}
@@ -147,7 +147,7 @@ function ScoreCard({ sc, p, setP, band, setBand, variants, loading }: { sc: Scor
               <span>Far</span><VerdictLine s={sc.previous.far} />
               <span>Receive</span><VerdictLine s={sc.previous.rx} />
             </div>
-            <Note>Each neighbour heard in both periods is compared with itself, per band; bands count equally. Transmit uses {sc.previous.source === 'wspr' ? 'WSPR' : 'PSK Reporter'}.</Note>
+            <Note>Each neighbor heard in both periods is compared with itself on each band, and counts once. Transmit uses {sc.previous.source === 'wspr' ? 'WSPR' : 'PSK Reporter'}.</Note>
           </div>
         )}
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -160,12 +160,12 @@ function ScoreCard({ sc, p, setP, band, setBand, variants, loading }: { sc: Scor
             <Rose sc={sc} side={side} />
           </div>
           <div style={{ flex: '1 1 260px', minWidth: 0 }}>
-            <Note>By direction from you ({side === 'tx' ? 'where the receivers are' : 'where the senders are'}). Blue is ahead, orange behind, gray even or not enough.{sc.unplaced[side] ? ` ${sc.unplaced[side]} comparisons have no known location.` : ''}</Note>
+            <Note>By direction from you, in dB ({side === 'tx' ? 'where the receivers are' : 'where the senders are'}). Blue is ahead, orange behind, gray even or not enough.{sc.unplaced[side] ? ` ${sc.unplaced[side]} comparisons have no known location.` : ''}</Note>
             <div style={scroll}>
               <table className="tbl" style={{ width: '100%', fontSize: 12, margin: '6px 0 10px' }}>
                 <thead><tr><th>Distance</th><th style={{ textAlign: 'right' }}>Transmit</th><th style={{ textAlign: 'right' }}>Receive</th></tr></thead>
                 <tbody>{sc.distance.map((d) => (
-                  <tr key={d.key}><td>{d.label}</td>{[d.tx, d.rx].map((v, i) => <td key={i} className="m" title={v.pairs ? evidence(v) : ''} style={{ textAlign: 'right', color: wordColour(v.ok ? v.word : null) }}>{cellText(v)}</td>)}</tr>
+                  <tr key={d.key}><td>{d.label}</td>{[d.tx, d.rx].map((v, i) => <td key={i} className="m" title={v.pairs ? evidence(v) : ''} style={{ textAlign: 'right', color: wordColor(v.ok ? v.word : null) }}>{cellText(v)}</td>)}</tr>
                 ))}</tbody>
               </table>
             </div>
@@ -176,7 +176,7 @@ function ScoreCard({ sc, p, setP, band, setBand, variants, loading }: { sc: Scor
                   <tbody>{sc.bands.map((b) => (
                     <tr key={b.band}>
                       <td><button type="button" className="linkbtn" onClick={() => setBand(b.band)} title={`Show ${b.band.toLowerCase()} only`}>{b.band.toLowerCase()}</button>{b.tx.pairs ? <span style={{ color: 'var(--muted)' }}> {b.source === 'wspr' ? 'WSPR' : 'PSK'}</span> : null}</td>
-                      {[b.tx, b.rx].map((s, i) => <td key={i} className="m" title={s.pairs ? evidence(s) : ''} style={{ textAlign: 'right', color: wordColour(s.ok ? s.word : null) }}>{cellText(s)}</td>)}
+                      {[b.tx, b.rx].map((s, i) => <td key={i} className="m" title={s.pairs ? evidence(s) : ''} style={{ textAlign: 'right', color: wordColor(s.ok ? s.word : null) }}>{cellText(s)}</td>)}
                     </tr>
                   ))}</tbody>
                 </table>
@@ -186,9 +186,9 @@ function ScoreCard({ sc, p, setP, band, setBand, variants, loading }: { sc: Scor
         </div>
       </>}
       <How>
-        <span>Your signal as a share of your neighbours' (stations in your grid square, same receiver or same sender, same minutes, same mode). 100% is even, 50% is half their signal power (3 dB behind), 200% is twice (3 dB ahead).</span>
-        <span>Transmit uses WSPR when it has enough: both powers are as each station declares them. Otherwise PSK Reporter, with your signal as if 100 W reached the feed line (from the measured forward power less what the SWR reflects) and the neighbours as they run, so it is your antenna and power assumption against their whole station.</span>
-        <span>A percentage needs at least 3 neighbours over 3 hours. The 95% range resamples neighbours, then hours, since one neighbour or one slot gives many values that move together. Ahead or behind only when that range is clear of zero and the difference is 1 dB or more.</span>
+        <span>Your signal next to your neighbors' (stations in your grid square, same receiver or same sender, same minutes, same mode). 0 dB (100%) is even, -3 dB is half their signal power (50%), +3 dB is twice (200%). Receivers that heard only them, or only you, cannot be compared and are left out.</span>
+        <span>Transmit uses WSPR when it has enough: both powers are as each station declares them. Otherwise PSK Reporter, with your signal as if 100 W reached the feed line (from the measured forward power less what the SWR reflects) and the neighbors as they run, so it is your antenna and power assumption against their whole station.</span>
+        <span>A figure needs at least 6 neighbors, 20 comparisons and 3 different hours. Each neighbor counts once, and the 95% range comes from how much the neighbors and the hours disagree, since one neighbor or one hour gives many values that move together. Ahead or behind only when that range is clear of zero and the difference is 1 dB or more.</span>
       </How>
     </section>
   );
@@ -201,14 +201,14 @@ function BenchTile({ title, how, a, b, change }: { title: string; how: string; a
     <>
       <span style={{ color: col, fontWeight: 600 }}>{lbl}</span>
       <span className="m">{j.ok ? `${sdb(j.db)} (${j.pct}%)` : `${j.pairs} so far`}</span>
-      <span style={{ fontSize: 11, color: 'var(--muted)' }}>{j.neighbours.length} nbrs · {j.hours} h</span>
+      <span style={{ fontSize: 11, color: 'var(--muted)' }}>{j.neighbors.length} nbrs · {j.hours} h</span>
     </>
   );
   return (
     <div style={{ ...tile, display: 'flex', flexDirection: 'column', gap: 6, flex: '1 1 240px', minWidth: 0 }}>
       <div style={{ fontWeight: 600 }}>{title}</div>
       <Note>{how}</Note>
-      {!a.pairs && !b.pairs ? <Note>No neighbour data in these periods yet.</Note> : <>
+      {!a.pairs && !b.pairs ? <Note>No neighbor data in these periods yet.</Note> : <>
         <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', gap: '2px 10px', fontSize: 13, alignItems: 'baseline' }}>{row('A', A_COL, a)}{row('B', B_COL, b)}</div>
         <VerdictLine s={change} />
       </>}
@@ -245,6 +245,8 @@ function ContextTable({ c, band }: { c: Compare; band: Compare['bands'][number] 
   );
 }
 
+const anyPairs = (bd: Compare['bands'][number]) => [bd.a, bd.b].some((x) => x.psk.pairs || x.rx.pairs || x.wspr.pairs);
+
 function CompareBody({ variants }: { variants: Variant[] }) {
   const cur = variants.find((v) => v.current), prev = cur ? variants.find((v) => v.until === cur.effective) : undefined;
   const opts = periodOptions(variants);
@@ -253,30 +255,34 @@ function CompareBody({ variants }: { variants: Variant[] }) {
   const res = useLoad(() => perfApi.compare(a, b), [a, b]);
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <Note>Each figure is you minus your neighbours at the same moment; the change compares each neighbour with itself, so the band's mood and a different mix of neighbours cancel out.</Note>
+      <Note>Each figure is you minus your neighbors at the same moment; the change compares each neighbor with itself, so the band's mood and a different mix of neighbors cancel out.</Note>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
         <PeriodPick label="A (before)" value={a} onChange={setA} variants={variants} />
         <PeriodPick label="B (after)" value={b} onChange={setB} variants={variants} />
       </div>
-      {res.error ? <Failed error={res.error} retry={res.reload} /> : !res.data ? <Loading /> : res.data.bands.length === 0 ? <Note>No activity recorded in these periods.</Note> : res.data.bands.map((bd) => {
-        const any = [bd.a, bd.b].some((x) => x.psk.pairs || x.rx.pairs || x.wspr.pairs);
+      {res.error ? <Failed error={res.error} retry={res.reload} /> : !res.data ? <Loading /> : res.data.bands.length === 0 ? <Note>No activity recorded in these periods.</Note> : res.data.bands.filter(anyPairs).map((bd) => {
         return (
           <div key={bd.band} style={{ borderTop: '1px solid var(--line2)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
               <span style={{ fontWeight: 700, fontSize: 15 }}>{bd.band.toLowerCase()}</span>
-              {!any && <Note>No neighbour comparisons in these periods yet.</Note>}
             </div>
-            {any && (
+            {(
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                 <BenchTile title="Transmit, WSPR" how="Same receiver, same 2-minute slot, both powers as declared" a={bd.a.wspr} b={bd.b.wspr} change={bd.change.wspr} />
                 <BenchTile title="Transmit, PSK Reporter" how="Same receiver within 5 minutes, yours as if 100 W, theirs as run" a={bd.a.psk} b={bd.b.psk} change={bd.change.psk} />
-                <BenchTile title="Receive, WSJT-X" how="Same sender and mode, a neighbour receiver, within 30 seconds" a={bd.a.rx} b={bd.b.rx} change={bd.change.rx} />
+                <BenchTile title="Receive, WSJT-X" how="Same sender and mode, a neighbor receiver, within 30 seconds" a={bd.a.rx} b={bd.b.rx} change={bd.change.rx} />
               </div>
             )}
             <ContextTable c={res.data!} band={bd} />
           </div>
         );
       })}
+      {res.data && res.data.bands.some((x) => !anyPairs(x)) && (
+        <details>
+          <summary style={{ cursor: 'pointer', fontSize: 13, color: 'var(--muted)' }}>No neighbor comparisons on {res.data.bands.filter((x) => !anyPairs(x)).map((x) => x.band.toLowerCase()).join(', ')}</summary>
+          {res.data.bands.filter((x) => !anyPairs(x)).map((bd) => <div key={bd.band} style={{ marginTop: 8 }}><div style={{ fontWeight: 600, fontSize: 13 }}>{bd.band.toLowerCase()}</div><ContextTable c={res.data!} band={bd} /></div>)}
+        </details>
+      )}
     </div>
   );
 }
@@ -289,33 +295,41 @@ function TrendBody({ variants }: { variants: Variant[] }) {
   const [hover, setHover] = useState<Day | null>(null);
   const days = res.data?.days ?? [];
   const pts = days.filter((d) => d.tx.ok || d.rx.ok);
-  const W = 640, H = 200, L = 36, R = 10, T = 10, B = 26;
+  const W = useNarrow() ? 340 : 1000, H = 200, L = 36, R = 24, T = 10, B = 26;
   const vals = pts.flatMap((d) => [d.tx.ok ? d.tx.db : null, d.rx.ok ? d.rx.db : null]).filter((x): x is number => x !== null);
   const span = Math.max(4, ...vals.map(Math.abs));
   const t0 = days.length ? Date.parse(days[0]!.day) : 0, t1 = days.length ? Date.parse(days[days.length - 1]!.day) : 1;
   const x = (day: string) => L + ((Date.parse(day) - t0) / Math.max(1, t1 - t0)) * (W - L - R);
   const y = (v: number) => T + (1 - (v + span) / (2 * span)) * (H - T - B);
   const marks = variants.filter((v) => days.length && Date.parse(v.effective) >= t0 && Date.parse(v.effective) <= t1 + 86400_000);
+  /** A setup's name beside its line, on the side with room, cut to fit there. */
+  const markText = (name: string, mx: number) => {
+    const right = W - R - mx, left = mx - L, end = left > right, n = Math.floor((Math.max(left, right) - 6) / 6);
+    return <text x={end ? mx - 4 : mx + 4} y={T + 9} fontSize={11} textAnchor={end ? 'end' : 'start'} fill={MUTED}>{name.length > n ? `${name.slice(0, Math.max(1, n - 1))}…` : name}</text>;
+  };
+  // day labels at least 44 px apart, always the last one
+  const dayLabels: Day[] = [];
+  for (const d of [...pts].reverse()) if (dayLabels.every((q) => Math.abs(x(q.day) - x(d.day)) >= 44)) dayLabels.push(d);
   const dot = (d: Day, k: 'tx' | 'rx', col: string) => (d[k].ok && d[k].db !== null ? <circle cx={x(d.day)} cy={y(d[k].db!)} r={4} fill={col} stroke="#fff" strokeWidth={2} /> : null);
-  const cellOf = (j: Judged) => (j.ok ? `${sdb(j.db)} = ${j.pct}%` : j.pairs ? `${j.pairs} so far` : '–');
+  const cellOf = (j: Judged) => (j.ok ? `${sdb(j.db)} (${j.pct}%)` : j.pairs ? `${j.pairs} so far` : '–');
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <Note>A day runs from noon to noon, judged like the scorecard. A day shows only with 3 neighbours over 3 hours.</Note><div style={{ flex: 1 }} />
+        <Note>A day runs from noon to noon, judged like the scorecard. A day shows only with 6 neighbors, 20 comparisons and 3 hours.</Note><div style={{ flex: 1 }} />
         <select className="inp" value={band} onChange={(e) => setBand(e.target.value)} aria-label="Band" style={{ width: 'auto' }}>{['160M', '80M', '60M', '40M', '30M', '20M', '17M', '15M', '12M', '10M', '6M'].map((b) => <option key={b} value={b}>{b.toLowerCase()}</option>)}</select>
       </div>
       {res.error ? <Failed error={res.error} retry={res.reload} /> : !res.data ? <Loading /> : <>
-        {pts.length === 0 ? <Note>No day on {band.toLowerCase()} has enough neighbour comparisons yet.</Note> : <>
-          <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%' }} role="img" aria-label={`Daily standing against the neighbours on ${band}`}>
+        {pts.length === 0 ? <Note>No day on {band.toLowerCase()} has enough neighbor comparisons yet.</Note> : <>
+          <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%' }} role="img" aria-label={`Daily standing against the neighbors on ${band}`}>
             {[-span, 0, span].map((v) => <g key={v}><line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke={v === 0 ? MID : '#EEF0F3'} /><text x={L - 4} y={y(v) + 3} fontSize={11} textAnchor="end" fill={MUTED}>{sdb(Math.round(v), '')}</text></g>)}
-            {marks.map((v) => { const mx = x(stationDay(Date.parse(v.effective))); return <g key={v.id}><line x1={mx} x2={mx} y1={T} y2={H - B} stroke={MUTED} strokeDasharray="3 3" /><text x={mx + 3} y={T + 9} fontSize={11} fill={MUTED}>{v.name.slice(0, 28)}</text></g>; })}
+            {marks.map((v) => { const mx = x(stationDay(Date.parse(v.effective))); return <g key={v.id}><line x1={mx} x2={mx} y1={T} y2={H - B} stroke={MUTED} strokeDasharray="3 3" /><title>{v.name}</title>{markText(v.name, mx)}</g>; })}
             {pts.map((d) => (
               <g key={d.day} onMouseEnter={() => setHover(d)} onMouseLeave={() => setHover(null)}>
                 <rect x={x(d.day) - 8} y={T} width={16} height={H - T - B} fill="transparent" />
                 {dot(d, 'tx', AHEAD)}{dot(d, 'rx', '#0F7A6B')}
               </g>
             ))}
-            {pts.map((d, i) => (i % Math.ceil(pts.length / 8) === 0 ? <text key={d.day} x={x(d.day)} y={H - 8} fontSize={11} textAnchor="middle" fill={MUTED}>{d.day.slice(5)}</text> : null))}
+            {dayLabels.map((d) => <text key={d.day} x={Math.min(W - 18, Math.max(18, x(d.day)))} y={H - 8} fontSize={11} textAnchor="middle" fill={MUTED}>{d.day.slice(5)}</text>)}
           </svg>
           <div style={{ display: 'flex', gap: 14, fontSize: 12, flexWrap: 'wrap', alignItems: 'center' }}>
             <span><span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 5, background: AHEAD, marginRight: 4 }} />Transmit</span>
@@ -329,7 +343,7 @@ function TrendBody({ variants }: { variants: Variant[] }) {
             <div style={scroll}>
               <table style={{ fontSize: 12, borderCollapse: 'collapse', width: '100%' }}>
                 <thead><tr>{['Day', 'TX vs nbrs', 'from', 'nbrs', 'h', 'RX vs nbrs', 'nbrs', 'h', 'TX min', 'W', 'SWR', 'heard by', 'QSOs', 'SFI', 'K'].map((h, i) => <th key={i} className="lbl" style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{h}</th>)}</tr></thead>
-                <tbody>{days.map((d) => <tr key={d.day} style={{ borderTop: '1px solid var(--line2)' }}>{[d.day, cellOf(d.tx), d.tx.pairs ? (d.source === 'wspr' ? 'WSPR' : 'PSK') : '–', d.tx.neighbours.length, d.tx.hours, cellOf(d.rx), d.rx.neighbours.length, d.rx.hours, d.txMinutes, d.watts ?? '–', d.swr ?? '–', d.heardBy, d.qsos, d.sfi ?? '–', d.kMax ?? '–'].map((v, i) => <td key={i} className="m" style={{ textAlign: 'right', padding: '3px 4px', whiteSpace: 'nowrap' }}>{v}</td>)}</tr>)}</tbody>
+                <tbody>{days.map((d) => <tr key={d.day} style={{ borderTop: '1px solid var(--line2)' }}>{[d.day, cellOf(d.tx), d.tx.pairs ? (d.source === 'wspr' ? 'WSPR' : 'PSK') : '–', d.tx.neighbors.length, d.tx.hours, cellOf(d.rx), d.rx.neighbors.length, d.rx.hours, d.txMinutes, d.watts ?? '–', d.swr ?? '–', d.heardBy, d.qsos, d.sfi ?? '–', d.kMax ?? '–'].map((v, i) => <td key={i} className="m" style={{ textAlign: 'right', padding: '3px 4px', whiteSpace: 'nowrap' }}>{v}</td>)}</tr>)}</tbody>
               </table>
             </div>
           </details>
@@ -418,7 +432,7 @@ function CollectingBody() {
           ))}</tbody>
         </table>
       </div>
-      <Note>Kept for good. Neighbours come from PSK Reporter while you are on the air (it only answers with the last few minutes) and from wspr.live when you run WSPR.</Note>
+      <Note>Kept for good. Neighbors come from PSK Reporter while you are on the air (it only answers with the last few minutes) and from wspr.live when you run WSPR.</Note>
     </div>
   );
 }
@@ -445,10 +459,11 @@ export default function Performance() {
   const period = (gone ? '' : p) || (cur ? `v:${cur.id}` : periodOptions(variants).find((o) => o.label === 'Last 7 days')!.value);
   const score = useLoad(() => (vs.data ? perfApi.score(period, band) : Promise.resolve(null)), [period, band, !!vs.data]);
   const sc = score.data ?? null;
-  const has = !!sc && (sc.psk.pairs + sc.wspr.pairs + sc.rx.pairs) > 0;
+  // the folds open once there is a figure to show in them
+  const has = !!sc && (sc.tx.ok || sc.rx.ok);
   return (
     <>
-      <PageHeader title="Station Performance" sub="Judged against your neighbours at the same moment, never across days." />
+      <PageHeader title="Station Performance" sub="Judged against your neighbors at the same moment, never across days." />
       {vs.error ? <Failed error={vs.error} retry={vs.reload} /> : !vs.data ? <Loading /> : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
           <ScoreCard sc={sc} p={period} setP={setP} band={band} setBand={setBand} variants={variants} loading={score.error ? <Failed error={score.error} retry={score.reload} /> : <Loading />} />

@@ -43,7 +43,7 @@ test('cty: prefixes, longest match, entity numbers, east-positive coordinates', 
   assert.equal(cty.resolve('K1ABC/T')!.dxcc, 291);
   assert.equal(cty.resolve('R1ABC')!.dxcc, 54);
   assert.equal(cty.resolve('KG4ZZZ')!.dxcc, 291, 'KG4 + three letters is the USA');
-  assert.equal(cty.resolve('VE3ZZZ')!.ituz, 9);
+  assert.equal(cty.resolve('VE3ZZZ')!.ituz, 4);
 });
 
 test('cty: exact calls and override zones', () => {
@@ -149,11 +149,11 @@ test('awards: entity from the DXCC field, else the resolver; confirmed only from
   assert.equal(a.dxcc.unknown, 1, 'the /MM contact has no entity');
   assert.ok(a.dxcc.resolved >= 6);
   assert.deepEqual(a.dxcc.byBand['20M'], { worked: 3, confirmed: 0 });
-  assert.deepEqual(a.was.states.map((s) => s.state), ['CT', 'IL'], 'Ontario is not a US state');
+  assert.deepEqual(a.was.states.map((s) => s.state), ['AK', 'CT', 'IL'], 'Ontario is not a US state; the Alaska entity is AK');
   // per band and mode group, FT8 also on its own
   const combos = Object.keys(a.was.combos).sort();
   assert.ok(combos.length > 0 && combos.every((k) => /^[0-9]+C?M\|[A-Z0-9]+$/.test(k)), combos.join(' '));
-  assert.deepEqual(new Set(Object.values(a.was.combos).flat().map((s) => s.state)), new Set(['CT', 'IL']));
+  assert.deepEqual(new Set(Object.values(a.was.combos).flat().map((s) => s.state)), new Set(['AK', 'CT', 'IL']));
   // Zones (this log has no download, so the built-in country file answers).
   const z = new Map(a.waz.zones.map((x) => [x.zone, x.confirmed]));
   assert.equal(z.get(1), false, 'CQZ field');

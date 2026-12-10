@@ -58,12 +58,13 @@ test('callsign panel: what a contact would add', () => {
   assert.deepEqual(t({ dxcc: 291, entity: 'United States', state: 'OH' }), ['Nothing new for DXCC or WAS']);
   assert.deepEqual(t({ dxcc: 291, entity: 'United States', state: 'TX' }), ['TX worked, not confirmed yet']);
   assert.deepEqual(t({ dxcc: 291, entity: 'United States', state: 'ME' }), ['New state: ME']);
-  assert.deepEqual(t({ dxcc: 291, entity: 'United States', state: 'OH', band: '40M' }), ['United States is new on 40 m']);
+  assert.deepEqual(t({ dxcc: 291, entity: 'United States', state: 'OH', band: '40M' }), ['United States is new on 40m']);
   assert.deepEqual(t({ dxcc: 339, entity: 'Japan' }), ['Japan worked, not confirmed yet']);
   assert.deepEqual(t({ dxcc: 63, entity: 'French Guiana' }), ['New country: French Guiana']);
   // a Japanese "OH" is not Ohio, DC is not a state, and an unknown country is not "nothing needed"
   assert.deepEqual(t({ dxcc: 339, entity: 'Japan', state: 'ME' }), ['Japan worked, not confirmed yet']);
   assert.deepEqual(t({ dxcc: 291, entity: 'United States', state: 'DC' }), ['Nothing new for DXCC or WAS']);
+  assert.deepEqual(t({ dxcc: 63, entity: 'French Guiana', band: '60M' }), ['A 60m contact counts for no DXCC or state award']);
   assert.equal(needsFor(a, {}), null);
 });
 

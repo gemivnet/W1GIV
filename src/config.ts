@@ -87,6 +87,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 }
 
 /**
+ * Why nothing may run that files QSOs by their station, or null. With no profiles at all (stations.yaml missing, empty
+ * or on a drive that is not mounted) every QSO would lose its station, and its copy at QRZ would be deleted.
+ */
+export function noStations(cfg: Pick<Config, 'stations' | 'stationsPath'>, log: { db: { prepare(sql: string): { get(): unknown } } }): string | null {
+  if (cfg.stations.length) return null;
+  const n = (log.db.prepare('SELECT COUNT(*) n FROM qsos').get() as { n: number }).n;
+  return n ? `no station profiles in ${cfg.stationsPath}, but the log has ${n} QSOs. They would all lose their station. Put the file back and start again.` : null;
+}
+
+/**
  * QRZ_LOGBOOKS: a comma list of `stationId=APIKEY`, one QRZ logbook per station profile. A key may hold dashes; only
  * the first `=` splits. A profile without an entry is not linked. Malformed entries are dropped (the key is never
  * echoed in an error).

@@ -1,7 +1,9 @@
 // The nightly job: pull from LoTW, fold it into the local log, upload what LoTW is missing, pull again.
 
+import { rollback } from './dbsafe.js';
 import type { Config, Station } from './config.js';
-import { Log, type QsoRow } from './db.js';
+import { gunzipSync } from 'node:zlib';
+import { isBusted, Log, NOT_BUSTED, uploadProblem, type QsoRow } from './db.js';
 import { usCqZone } from './features/dxcc.js';
 import { usItuZone } from './features/profiles.js';
 import { fetchReport, lotwKey, type ReportResult } from './lotw/report.js';
@@ -53,7 +55,7 @@ export async function pull(cfg: Config, log: Log, fetchImpl: typeof fetch = fetc
       if (r.watermark) log.setState(stateKey, r.watermark);
       log.db.exec('COMMIT');
     } catch (e) {
-      log.db.exec('ROLLBACK');
+      rollback(log.db);
       throw e;
     }
     sum[kind] = r.records.length;
@@ -89,7 +91,11 @@ export async function upload(cfg: Config, log: Log, opts: { dryRun?: boolean; fe
   // An archived profile has upload off, but QSOs it still had queued (dated up to its `to`) go out under its old
   // TQSL location; reassign() leaves only those as 'new'.
   for (const st of cfg.stations.filter((s) => s.upload || s.archive)) {
-    const queued = log.qsos({ station: st.id, lotwStatus: 'new' });
+    // the last check before LoTW, which keeps what it is sent: never a busted call, nor a record that does not add up
+    const all = log.qsos({ station: st.id, lotwStatus: 'new' }).filter((r) => !isBusted(r));
+    const wrong = all.flatMap((r) => { const why = uploadProblem(Log.fullFields(r)); return why ? [{ id: r.id, call: r.call, why }] : []; });
+    if (wrong.length && !opts.dryRun) log.event('upload', false, `${st.id}: ${wrong.length} QSOs do not add up and are not sent to LoTW, for example ${wrong[0]!.call}: ${wrong[0]!.why}`, { wrong: wrong.slice(0, 20) });
+    const queued = all.filter((r) => !wrong.some((w) => w.id === r.id));
     if (queued.length === 0) continue;
     if (!st.upload && !st.tqslLocation) {
       log.event('upload', false, `${st.id}: ${queued.length} QSOs queued on an archived profile with no tqsl_location stay queued`);
@@ -131,31 +137,51 @@ export async function upload(cfg: Config, log: Log, opts: { dryRun?: boolean; fe
       // Signed with the certificate found: W1GIV/M without a W1GIV/M certificate signs as W1GIV, and the
       // STATION_CALLSIGN LoTW sees is that call (see signAndUpload). upload: true lets an archive's location in.
       const loc: Station = { ...g.loc, callsign: cert.call, upload: true };
-      const res = await signAndUpload(cfg, loc, g.rows.map((r) => Log.fullFields(r)), opts.fetchImpl);
+      // Only this hand-off to LoTW cannot be taken back, so it is written down first: the answer may never come. A QSO
+      // that changed while it was being signed stops it; the next try sends what is right.
+      let changed = '', signed: number[] | null = null;
+      const post = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+        signed = await signedRows(init?.body, g.rows);
+        const other = g.rows.find((r) => {
+          const cur = log.qso(r.id);
+          return !cur || isBusted(cur) || cur.call !== r.call || cur.band !== r.band || cur.mode !== r.mode || cur.submode !== r.submode || cur.ts !== r.ts || cur.station !== r.station;
+        });
+        if (other) { changed = `stopped, nothing sent: QSO ${other.id} (${other.call}) changed while it was being signed`; throw new Error(changed); }
+        log.markAttempted(signed ?? g.rows.map((r) => r.id));
+        return (opts.fetchImpl ?? fetch)(url, init);
+      };
+      const res = await signAndUpload(cfg, loc, g.rows.map((r) => Log.fullFields(r)), post as typeof fetch);
+      if (changed) res.meaning = changed;
       const now = new Date().toISOString();
-      // 0 sent; 8 and 9 mean TQSL skipped some or all as duplicates (its own upload history) or out of range. TQSL
-      // does not say which records it skipped in a form worth trusting, so the whole batch is marked uploaded; the
-      // confirm pull moves only the QSOs LoTW reports to in_lotw, and sync() puts any uploaded QSO LoTW still does
-      // not show after 72 hours back in the queue (requeueStuck), with an event.
-      // A contact edited while it was being signed: LoTW got the old version, so the new one stays queued.
-      if (res.ok) for (const r of g.rows) {
-        const cur = log.qso(r.id);
-        if (!cur) {
-          log.event('upload', false, `QSO ${r.id} (${r.call} ${r.band} ${r.ts}) was deleted while it was uploading, so LoTW has it anyway`, { id: r.id });
-          continue;
-        }
-        if (cur.call !== r.call || cur.band !== r.band || cur.mode !== r.mode || cur.submode !== r.submode || cur.ts !== r.ts) {
-          log.event('upload', false, `QSO ${r.id} (${r.call}) was edited while it was uploading; the corrected version goes up next time`, { id: r.id });
-          continue;
-        }
-        log.setLotw(r.id, { status: 'uploaded', uploadedAt: now });
-      }
+      // 0: all sent. 9: some were skipped, and the signed file says which went. 8: nothing was signed. A skipped QSO
+      // stays queued; so do all of a 9 whose file could not be read (the confirm pull finds the ones LoTW has).
+      const went = new Set(res.code === 0 ? g.rows.map((r) => r.id) : res.code === 9 ? signed ?? [] : []);
+      // A correction made while it was going out left this row as it was sent (editQso: it counts as sent already).
+      if (res.ok) for (const id of went) log.setLotw(id, { status: 'uploaded', uploadedAt: now });
+      const left = res.code === 8 || res.code === 9 ? g.rows.length - went.size : 0;
+      const ok = res.ok && res.code !== 8;
       const label = g.loc === st ? st.id : `${st.id} ${g.loc.grid}`;
-      log.event('upload', res.ok, `${label}: ${g.rows.length} QSOs, TQSL ${res.meaning}${cert.call !== st.callsign ? ` (signed as ${cert.call})` : ''}`, { code: res.code, output: res.output.slice(-4000) });
-      out.push({ station: st.id, count: g.rows.length, ok: res.ok, sent: res.code === 0 || res.code === 9, meaning: g.loc === st ? res.meaning : `${g.loc.grid}: ${res.meaning}`, code: res.code });
+      log.event('upload', ok && !left, `${label}: ${g.rows.length} QSOs, TQSL ${res.meaning}${left ? `; ${left} stay queued` : ''}${cert.call !== st.callsign ? ` (signed as ${cert.call})` : ''}`, { code: res.code, output: res.output.slice(-4000) });
+      out.push({ station: st.id, count: g.rows.length, ok, sent: res.ok && (res.code === 0 || res.code === 9), meaning: g.loc === st ? res.meaning : `${g.loc.grid}: ${res.meaning}`, code: res.code });
     }
   }
   return out;
+}
+
+/** The ids of the rows in a signed log about to be posted; null when it does not read as exactly some of them. */
+async function signedRows(body: unknown, rows: QsoRow[]): Promise<number[] | null> {
+  try {
+    const file = (body as FormData).get('upfile') as Blob;
+    const contacts = gunzipSync(Buffer.from(await file.arrayBuffer())).toString('utf8').split(/<Rec_Type:8>tCONTACT/i).slice(1);
+    const ids: number[] = [];
+    for (const c of contacts) {
+      const get = (k: string) => { const m = new RegExp(`<${k}:(\\d+)(?::\\w)?>`, 'i').exec(c); return m ? c.slice(m.index + m[0].length, m.index + m[0].length + Number(m[1])).toUpperCase() : ''; };
+      const hits = rows.filter((r) => r.call === get('CALL') && r.band === get('BAND') && r.ts === `${get('QSO_DATE')}T${get('QSO_TIME')}`);
+      if (hits.length !== 1) return null;
+      ids.push(hits[0]!.id);
+    }
+    return ids.length ? ids : null;
+  } catch { return null; }
 }
 
 /**
@@ -183,7 +209,7 @@ function inRange(ts: string, from?: string, to?: string, utc = false): boolean {
 export function stuckUploads(log: Log, hours = STUCK_HOURS): number {
   const cutoff = new Date(Date.now() - hours * 3600 * 1000).toISOString();
   const r = log.db
-    .prepare(`SELECT COUNT(*) n FROM qsos WHERE lotw_status = 'uploaded' AND lotw_uploaded_at < ?`)
+    .prepare(`SELECT COUNT(*) n FROM qsos WHERE lotw_status = 'uploaded' AND lotw_uploaded_at < ? AND ${NOT_BUSTED}`)
     .get(cutoff) as { n: number };
   return r.n;
 }
@@ -230,7 +256,7 @@ async function lotwSync(cfg: Config, log: Log, opts: { upload?: boolean; fetchIm
         confirm = await pull(cfg, log, opts.fetchImpl);
       }
     }
-    // Uploaded QSOs LoTW has not reported within 72 hours (TQSL exit 8/9 skipped them, or LoTW lost them) go
+    // Uploaded QSOs LoTW has not reported within 72 hours (LoTW lost them) go
     // back in the queue for the next run; the check stays failed for this run so the monitor sees it.
     const stuck = stuckUploads(log);
     if (stuck > 0) {

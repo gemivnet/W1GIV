@@ -24,7 +24,7 @@ test('calendar: the titles WA7BNM really uses pick the right rules, and the big 
   const want: [string, string | undefined, boolean][] = [
     ['ARRL Inter. DX Contest, CW', 'ARRL-DX', true],
     ['ARRL Inter. DX Contest, SSB', 'ARRL-DX', true],
-    ['ARRL Inter. Digital Contest', undefined, true],
+    ['ARRL Inter. Digital Contest', 'ARRL-DIGI', true],
     ['ARRL Sweepstakes Contest, CW', 'ARRL-SS', true],
     ['ARRL Sweepstakes Contest, SSB', 'ARRL-SS', true],
     ['ARRL 10-Meter Contest', 'ARRL-10', true],
@@ -32,7 +32,7 @@ test('calendar: the titles WA7BNM really uses pick the right rules, and the big 
     ['ARRL June VHF Contest', 'ARRL-VHF', true],
     ['ARRL September VHF Contest', 'ARRL-VHF', true],
     ['ARRL Field Day', 'ARRL-FD', true],
-    ['ARRL RTTY Roundup', undefined, true],
+    ['ARRL RTTY Roundup', 'ARRL-RTTY', true],
     ['CQ Worldwide DX Contest, CW', 'CQ-WW', true],
     ['CQ Worldwide DX Contest, SSB', 'CQ-WW', true],
     ['CQ Worldwide DX Contest, RTTY', 'CQ-WW-RTTY', true],
@@ -41,7 +41,7 @@ test('calendar: the titles WA7BNM really uses pick the right rules, and the big 
     ['CQ WW WPX Contest, CW', 'CQ-WPX', true],
     ['CQ WW WPX Contest, SSB', 'CQ-WPX', true],
     ['CQ WW RTTY WPX Contest', 'CQ-WPX', true],
-    ['CQ 160-Meter Contest, CW', undefined, true],
+    ['CQ 160-Meter Contest, CW', 'CQ-160', true],
     ['IARU HF World Championship', 'IARU-HF', true],
     ['North American QSO Party, CW', 'NAQP', true],
     ['North American QSO Party, SSB', 'NAQP', true],
@@ -150,7 +150,7 @@ test('WPX: prefixes for two-part calls, and the RTTY point table', () => {
   const wpx = CONTESTS.find((c) => c.id === 'CQ-WPX')!;
   const me = { call: 'N0CALL', dxcc: 291, cont: 'NA' };
   const them = (dxcc: number, cont: string) => ({ call: 'X', dxcc, cont });
-  assert.equal(wpx.points({ call: 'X', band: '20M', fam: 'DG', rcvd: {}, them: them(1, 'NA') }, me), 1, 'no NA exception on RTTY');
+  assert.equal(wpx.points({ call: 'X', band: '20M', fam: 'DG', rcvd: {}, them: them(1, 'NA') }, me), 2, 'RTTY: same continent, other country, is 2 (cqwpxrtty.com V.B.2)');
   assert.equal(wpx.points({ call: 'X', band: '40M', fam: 'DG', rcvd: {}, them: them(291, 'NA') }, me), 2, 'same country doubles on 40 m');
   assert.equal(wpx.points({ call: 'X', band: '40M', fam: 'DG', rcvd: {}, them: them(230, 'EU') }, me), 6);
   assert.equal(wpx.points({ call: 'X', band: '20M', fam: 'CW', rcvd: {}, them: them(1, 'NA') }, me), 2, 'CW keeps the NA exception');

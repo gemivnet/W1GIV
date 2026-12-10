@@ -3,6 +3,8 @@
 // Rules are the public ones from each sponsor, simplified where a log checker would sort out the edge cases
 // (power multipliers, bonus points); the claimed score says so.
 
+import { gridToLatLon, pathTo } from '../../geo.js';
+
 export type Fam = 'CW' | 'PH' | 'DG';
 export type FieldKind = 'rst' | 'serial' | 'text' | 'section' | 'state' | 'loc' | 'cqzone' | 'ituzone' | 'grid' | 'class' | 'name' | 'power' | 'county' | 'check' | 'prec' | 'member';
 export interface Field {
@@ -12,8 +14,8 @@ export interface Field {
 }
 
 /** What the rules need to know about the two stations (from the DXCC resolver and the session). */
-export interface Station { call: string; dxcc?: number; cont?: string; cqz?: number; ituz?: number }
-export interface Q { call: string; band: string; fam: Fam; rcvd: Record<string, string>; them: Station; /** QSO time, ISO; now when absent. */ ts?: string }
+export interface Station { call: string; dxcc?: number; cont?: string; cqz?: number; ituz?: number; /** For contests scored by distance. */ grid?: string }
+export interface Q { call: string; band: string; fam: Fam; rcvd: Record<string, string>; them: Station; /** QSO time, ISO; now when absent. */ ts?: string; /** kHz */ freq?: number | null }
 
 export interface ContestDef {
   id: string;
@@ -31,6 +33,12 @@ export interface ContestDef {
   dupeExtra?: (sent: Record<string, string>, rcvd: Record<string, string>) => string[];
   /** Modes the rules exclude (Winter Field Day: no WSJT modes). */
   noModes?: string[];
+  /** The only digital modes that count, when not all of them do (CQ WPX: RTTY). */
+  digital?: string[];
+  /** What is wrong with the exchange under these rules, beyond its shape (a state that is not one). Warned about, never refused. */
+  check?: (q: Q) => string[];
+  /** An optional field this station should have sent after all (a US station its state), as its label. */
+  need?: (q: Q) => string | undefined;
   points: (q: Q, me: Station) => number;
   /** Multiplier keys this QSO counts for ("20M:Z5"); the score counts distinct keys. */
   mults?: (q: Q, me: Station) => string[];
@@ -70,11 +78,48 @@ const RTTY_VE = ['NB', 'NS', 'QC', 'ON', 'MB', 'SK', 'AB', 'BC', 'NT', 'NL', 'LB
 /** Older spellings of the same Canadian areas, as some loggers and operators still send them. */
 const VE_ALIAS: Record<string, string> = { NWT: 'NT', NF: 'NL', VO1: 'NL', VO2: 'LB', PEI: 'PE', NFL: 'NL', LAB: 'LB' };
 const veArea = (l: string) => VE_ALIAS[l] ?? l;
+/** State or province tables as sent: the 50 states and DC, and the Canadian areas with Labrador apart (ARRL's list). */
+const US_LOC = new Set([...US_STATES, 'DC']);
+/** The 32 Mexican multipliers of the ARRL 10-Meter Contest (https://contests.arrl.org/contestmultipliers.php?a=xe). */
+export const XE_STATES = ['AGS', 'BAC', 'BCS', 'CAM', 'CHI', 'CHH', 'CMX', 'COA', 'COL', 'DGO', 'EMX', 'GTO', 'GRO', 'HGO', 'JAL', 'MIC', 'MOR', 'NAY', 'NLE', 'OAX', 'PUE',
+  'QRO', 'QUI', 'SLP', 'SIN', 'SON', 'TAB', 'TAM', 'TLX', 'VER', 'YUC', 'ZAC'];
+const SECTION_SET = new Set(SECTIONS);
+/** Section names operators still send that the current list spells otherwise. */
+const SECTION_ALIAS: Record<string, string> = { NT: 'TER', PQ: 'QC', GTA: 'GH' };
+const section = (x: string | undefined) => { const v = up(x); return SECTION_ALIAS[v] || v; };
+const isMM = (call: string) => /\/MM$/.test(up(call));
+
+/** US state (DC too) or Canadian area of a W or VE station, spelled the sponsors' way; undefined when it is neither. */
+function wveLoc(them: Station, l: string): string | undefined {
+  if (them.dxcc === 1) return RTTY_VE.includes(veArea(l)) ? veArea(l) : undefined;
+  return (them.dxcc === 291 || them.dxcc === 6 || them.dxcc === 110) && US_LOC.has(l) ? l : undefined;
+}
+const wveWrong = (q: Q, l: string) => (l && (q.them.dxcc === 291 || q.them.dxcc === 1) && !wveLoc(q.them, l)
+  ? [`${l} is not a ${q.them.dxcc === 1 ? 'Canadian province' : 'US state'}`] : []);
+/** The ARRL 10-Meter multiplier of a QSO (rules 4 and 5.2): state, province, Mexican state, ITU region or DXCC entity. */
+function tenMult(q: Q): { key?: string; problem?: string } {
+  const l = up(q.rcvd.loc), d = q.them.dxcc;
+  if (isMM(q.call)) {
+    const r = /^(?:ITU|REGION|R)?([123])$/.exec(l.replace(/\s/g, ''))?.[1];
+    return r ? { key: `ITU${r}` } : { problem: l ? `a maritime mobile station sends its ITU region (1, 2 or 3), not ${l}` : undefined };
+  }
+  if (d === 6 || d === 110) { const st = d === 6 ? 'AK' : 'HI'; return { key: US_LOC.has(l) ? l : st, problem: l && l !== st ? `this call is in ${st}, but the exchange is ${l}` : undefined }; }
+  if (d === 291 || d === 1) return { key: wveLoc(q.them, l), problem: wveWrong(q, l)[0] };
+  if (d === 50) { const x = l === 'DF' ? 'CMX' : l; return XE_STATES.includes(x) ? { key: x } : { problem: l ? `${l} is not a Mexican state on the ARRL list (JAL, CMX, NLE ...)` : undefined }; }
+  return { key: d ? `DX${d}` : undefined, problem: !d ? 'the country of this call is not known, so it adds no multiplier' : l && !/^\d+$/.test(l) ? `a DX station sends a serial number, not ${l}` : undefined };
+}
+/** ARRL 160 m: every US possession is W/VE (rule 2.1.1), by DXCC entity. */
+const US_AREA_DXCC = new Set([291, 1, 6, 110, 202, 285, 43, 103, 9, 20, 123, 134, 138, 166, 174, 182, 197, 297, 515]);
+/** Kilometres between the centres of two 4-character squares; null without both. */
+function gridKm(a: string | undefined, b: string | undefined): number | null {
+  const x = gridToLatLon(grid4(a)), y = gridToLatLon(grid4(b));
+  return x && y ? pathTo(x, y).km : null;
+}
 const grid4 = (g: string | undefined) => up(g).slice(0, 4);
 
+const up = (s: string | undefined) => (s ?? '').trim().toUpperCase();
 const f = (key: string, label: string, kind: FieldKind): Field => ({ key, label, kind });
 const RST = f('rst', 'RST', 'rst');
-const up = (s: string | undefined) => (s ?? '').trim().toUpperCase();
 const byFam = (cw: number, ph: number, dg = cw) => (q: Q) => (q.fam === 'CW' ? cw : q.fam === 'PH' ? ph : dg);
 
 /** CQ WPX prefix: the call (portable prefix first) up to and including its last digit; no digit adds 0. */
@@ -98,6 +143,7 @@ export function wpxPrefix(call: string): string {
   return px;
 }
 
+const zoneOf = (z: string | number | undefined, max: number) => Number.isInteger(Number(z)) && Number(z) >= 1 && Number(z) <= max;
 const sameCont = (q: Q, me: Station) => !!q.them.cont && q.them.cont === me.cont;
 const sameCountry = (q: Q, me: Station) => q.them.dxcc !== undefined && q.them.dxcc === me.dxcc;
 
@@ -120,14 +166,18 @@ export const CONTESTS: ContestDef[] = [
     id: 'ARRL-SS', name: 'ARRL Sweepstakes', cabrillo: 'ARRL-SS-CW', match: /^ARRL (November )?Sweepstakes/i, bands: HF, fams: ['CW', 'PH'],
     sent: [f('nr', 'Nr', 'serial'), f('prec', 'Prec', 'prec'), f('check', 'Check', 'check'), f('section', 'Section', 'section')],
     rcvd: [f('nr', 'Nr', 'serial'), f('prec', 'Prec', 'prec'), f('check', 'Check', 'check'), f('section', 'Section', 'section')],
-    dupe: 'once', points: () => 2, mults: (q) => (q.rcvd.section ? [up(q.rcvd.section)] : []), multList: SECTIONS, multName: 'Sections',
+    dupe: 'once', points: () => 2, mults: (q) => (SECTION_SET.has(section(q.rcvd.section)) ? [section(q.rcvd.section)] : []), multList: SECTIONS, multName: 'Sections',
   },
   {
     id: 'ARRL-10', name: 'ARRL 10-Meter', cabrillo: 'ARRL-10', match: /^ARRL 10-Meter/i, bands: ['10M'], fams: ['CW', 'PH'],
     sent: [RST, f('loc', 'State', 'loc')], rcvd: [RST, f('loc', 'State / serial', 'loc')],
     dupe: 'mode', points: byFam(4, 2),
-    mults: (q) => { const l = up(q.rcvd.loc); return /^\d+$/.test(l) || !l ? (q.them.dxcc ? [`${q.fam}:DX${q.them.dxcc}`] : []) : [`${q.fam}:${l}`]; },
-    multName: 'States, provinces, DXCC per mode',
+    // https://contests.arrl.org/ContestRules/10M-Rules.pdf 5.2 (version 1.3b): per mode, the 50 states and DC, Canadian
+    // provinces and Labrador, Mexican states, DXCC entities, and ITU regions (maritime mobile). 6.2: CW below 28.3 MHz.
+    mults: (q) => { const k = tenMult(q).key; return k ? [`${q.fam}:${k}`] : []; },
+    check: (q) => [tenMult(q).problem, q.fam === 'CW' && (q.freq ?? 0) >= 28_300 ? 'CW counts only below 28.3 MHz (rule 6.2)' : undefined].filter((x): x is string => !!x),
+    multName: 'States, provinces, Mexican states, DXCC per mode',
+    note: 'Operate at most 36 of the 48 hours; breaks of 30 minutes or more count as off. The log is due 7 days after the contest.',
   },
   {
     id: 'ARRL-DX', name: 'ARRL International DX (W/VE side)', cabrillo: 'ARRL-DX-CW', match: /^ARRL Inter(national|\.)? DX\b/i, bands: HF, fams: ['CW', 'PH'],
@@ -151,8 +201,9 @@ export const CONTESTS: ContestDef[] = [
     mults: (q) => {
       const l = q.them.dxcc === 1 ? veArea(up(q.rcvd.loc)) : up(q.rcvd.loc);
       const qth = (q.them.dxcc === 291 && RTTY_STATES.includes(l)) || (q.them.dxcc === 1 && RTTY_VE.includes(l)) ? `${q.band}:S${l}` : '';
-      return [q.rcvd.zone || q.them.cqz ? `${q.band}:Z${Number(q.rcvd.zone || q.them.cqz)}` : '', q.them.dxcc !== undefined ? `${q.band}:C${q.them.dxcc}` : '', qth].filter(Boolean);
+      return [zoneOf(q.rcvd.zone || q.them.cqz, 40) ? `${q.band}:Z${Number(q.rcvd.zone || q.them.cqz)}` : '', q.them.dxcc !== undefined ? `${q.band}:C${q.them.dxcc}` : '', qth].filter(Boolean);
     },
+    digital: ['RTTY'], check: (q) => wveWrong(q, up(q.rcvd.loc)), need: (q) => ((q.them.dxcc === 291 || q.them.dxcc === 1) && !up(q.rcvd.loc) ? 'State / prov' : undefined),
     multName: 'Zones, countries, W/VE areas per band',
   },
   {
@@ -160,22 +211,23 @@ export const CONTESTS: ContestDef[] = [
     sent: [RST, f('zone', 'CQ zone', 'cqzone')], rcvd: [RST, f('zone', 'CQ zone', 'cqzone')],
     dupe: 'band',
     points: (q, me) => (sameCountry(q, me) ? 0 : !sameCont(q, me) ? 3 : me.cont === 'NA' ? 2 : 1),
-    mults: (q) => [q.rcvd.zone || q.them.cqz ? `${q.band}:Z${Number(q.rcvd.zone || q.them.cqz)}` : '', q.them.dxcc !== undefined ? `${q.band}:C${q.them.dxcc}` : ''].filter(Boolean),
+    mults: (q) => [zoneOf(q.rcvd.zone || q.them.cqz, 40) ? `${q.band}:Z${Number(q.rcvd.zone || q.them.cqz)}` : '', q.them.dxcc !== undefined ? `${q.band}:C${q.them.dxcc}` : ''].filter(Boolean),
     multName: 'Zones and countries per band',
   },
   {
     id: 'CQ-WPX', name: 'CQ WPX', cabrillo: 'CQ-WPX-CW', match: /^CQ (WW )?(RTTY )?WPX/i, bands: HF, fams: ['CW', 'PH', 'DG'],
     sent: [RST, f('nr', 'Nr', 'serial')], rcvd: [RST, f('nr', 'Nr', 'serial')],
     dupe: 'band',
-    // CQ WPX RTTY (cqwpxrtty.com) has no North American exception and doubles same-country QSOs on 80 and 40 m too.
+    // https://cqwpxrtty.com/rules.htm V.B: other continent 3 (6 on 7 and 3.5 MHz), same continent other country 2 (4),
+    // same country 1 (2); five bands, no 160 m. CW and SSB (https://cqwpx.com/rules.htm V.B): 3 / 1 (2 inside North America) / 1.
     points: (q, me) => {
       const low = ['160M', '80M', '40M'].includes(q.band) ? 2 : 1;
-      if (q.fam === 'DG') return (sameCont(q, me) ? 1 : 3) * low;
+      if (q.fam === 'DG') return q.band === '160M' ? 0 : (sameCountry(q, me) ? 1 : sameCont(q, me) ? 2 : 3) * low;
       if (!sameCont(q, me)) return 3 * low;
       if (!sameCountry(q, me)) return (me.cont === 'NA' ? 2 : 1) * low;
       return 1;
     },
-    mults: (q) => [`P:${wpxPrefix(q.call)}`], multName: 'Prefixes',
+    mults: (q) => [`P:${wpxPrefix(q.call)}`], multName: 'Prefixes', digital: ['RTTY'],
   },
   {
     id: 'NAQP', name: 'North American QSO Party', cabrillo: 'NAQP-CW', match: /^(North American QSO Party|NAQP)/i, bands: HF, fams: ['CW', 'PH', 'DG'],
@@ -184,16 +236,19 @@ export const CONTESTS: ContestDef[] = [
     // of Columbia (DC), the 13 Canadian provinces/territories ... and other North American entities" per band, and
     // "Non-North American countries ... do not count as multipliers but may be worked for QSO credit". Rule 3: North
     // America is the DXCC list "with the addition of Hawaii".
-    dupe: 'band', points: () => 1,
+    // rule 8: no 160 m in the RTTY party
+    dupe: 'band', points: (q) => (q.fam === 'DG' && q.band === '160M' ? 0 : 1),
     mults: (q) => {
+      if (q.fam === 'DG' && q.band === '160M') return [];
       const na = q.them.cont === 'NA' || q.them.dxcc === 110;
       if (!na) return [];
       const l = up(q.rcvd.loc);
-      if (l && l !== 'DX') return [`${q.band}:${l}`];
+      if (NAQP_HOME.has(q.them.dxcc ?? 0)) { const x = wveLoc(q.them, l); if (x) return [`${q.band}:${x === 'LB' ? 'NL' : x}`]; }
       if (q.them.dxcc === 6) return [`${q.band}:AK`];
       if (q.them.dxcc === 110) return [`${q.band}:HI`];
       return q.them.dxcc !== undefined && !NAQP_HOME.has(q.them.dxcc) ? [`${q.band}:DX${q.them.dxcc}`] : [];
     },
+    digital: ['RTTY'], check: (q) => wveWrong(q, up(q.rcvd.loc)),
     multName: 'States, provinces, NA countries per band',
   },
   {
@@ -238,7 +293,7 @@ export const CONTESTS: ContestDef[] = [
       const z = Number(raw || q.them.ituz);
       return z && z === me.ituz ? 1 : sameCont(q, me) ? 3 : 5;
     },
-    mults: (q) => { const z = up(q.rcvd.zone) || (q.them.ituz ? String(q.them.ituz) : ''); return z ? [`${q.band}:${/^\d+$/.test(z) ? Number(z) : z}`] : []; },
+    mults: (q) => { const z = up(q.rcvd.zone) || (q.them.ituz ? String(q.them.ituz) : ''); return !z ? [] : /^\d+$/.test(z) ? (zoneOf(z, 90) ? [`${q.band}:${Number(z)}`] : []) : [`${q.band}:${z}`]; },
     multName: 'ITU zones and HQ stations per band',
   },
   {
@@ -247,9 +302,54 @@ export const CONTESTS: ContestDef[] = [
     dupe: 'band', points: () => 1, mults: (q) => [`C:${up(q.call)}`], multName: 'Calls',
   },
   {
+    // https://contests.arrl.org/ContestRules/160M-Rules.pdf: CW only; W/VE (every US possession too, rule 2.1.1) 2
+    // points, DX 5; multipliers ARRL/RAC sections and DXCC entities. DX stations send a report only.
+    id: 'ARRL-160', name: 'ARRL 160-Meter (W/VE side)', cabrillo: 'ARRL-160', match: /^ARRL 160-Meter/i, bands: ['160M'], fams: ['CW'],
+    sent: [RST, f('section', 'Section', 'section')], rcvd: [RST, { ...f('section', 'Section (W/VE)', 'section'), optional: true, blank: 'DX' }],
+    dupe: 'once', points: (q) => (US_AREA_DXCC.has(q.them.dxcc ?? 0) ? 2 : 5),
+    mults: (q) => { const x = section(q.rcvd.section); return isMM(q.call) ? [] : US_AREA_DXCC.has(q.them.dxcc ?? 0) ? (SECTION_SET.has(x) ? [`S:${x}`] : []) : q.them.dxcc ? [`C:DX${q.them.dxcc}`] : []; },
+    need: (q) => (US_AREA_DXCC.has(q.them.dxcc ?? 0) && !up(q.rcvd.section) ? 'Section' : undefined), multName: 'Sections and DXCC',
+  },
+  {
+    // https://contests.arrl.org/ContestRules/RTTY-RU-Rules.pdf: RTTY only, 80 to 10 m, 1 point, once per band;
+    // multipliers once: states and DC, provinces and Labrador, DXCC except USA and Canada (KH6 and KL7 are DXCC).
+    id: 'ARRL-RTTY', name: 'ARRL RTTY Roundup', cabrillo: 'ARRL-RTTY', match: /^ARRL RTTY Roundup/i, bands: ['80M', '40M', '20M', '15M', '10M'], fams: ['DG'], digital: ['RTTY'],
+    sent: [RST, f('loc', 'State', 'loc')], rcvd: [RST, f('loc', 'State / serial', 'loc')],
+    dupe: 'band', points: () => 1,
+    mults: (q) => { const d = q.them.dxcc; if (d !== 291 && d !== 1) return d ? [`C:DX${d}`] : []; const x = wveLoc(q.them, up(q.rcvd.loc)); return x ? [x === 'AK' ? 'C:DX6' : x === 'HI' ? 'C:DX110' : `S:${x}`] : []; },
+    check: (q) => wveWrong(q, up(q.rcvd.loc)), multName: 'States, provinces, DXCC',
+  },
+  {
+    // https://contests.arrl.org/ContestRules/Digital-Rules.pdf: any digital mode but RTTY, 160 to 6 m, once per band;
+    // 1 point plus 1 for each 500 km between the 4-character squares, rounded up (at least 1). No multipliers.
+    id: 'ARRL-DIGI', name: 'ARRL International Digital', cabrillo: 'ARRL-DIGI', match: /^ARRL Inter(national|\.)? Digital/i, bands: [...HF, '6M'], fams: ['DG'], noModes: ['RTTY'],
+    sent: [f('grid', 'Grid', 'grid')], rcvd: [f('grid', 'Grid', 'grid')],
+    dupe: 'band', points: (q, me) => { const km = gridKm(me.grid, q.rcvd.grid); return km === null ? 0 : 1 + Math.max(1, Math.ceil(km / 500)); },
+    note: 'Points come from the distance between the 4-character squares.',
+  },
+  {
+    // https://www.cq160.com/rules.htm IV to VI: own country 2, same continent 5, other continent 10, maritime mobile 5
+    // with no multiplier; multipliers the 48 states and DC, 14 Canadian areas, DXCC and WAE countries.
+    id: 'CQ-160', name: 'CQ 160-Meter', cabrillo: 'CQ-160-CW', match: /^CQ 160-?Meter/i, bands: ['160M'], fams: ['CW', 'PH'],
+    sent: [RST, f('loc', 'State', 'loc')], rcvd: [RST, f('loc', 'State / CQ zone', 'loc')],
+    dupe: 'once', points: (q, me) => (isMM(q.call) ? 5 : sameCountry(q, me) ? 2 : sameCont(q, me) ? 5 : 10),
+    mults: (q) => { const d = q.them.dxcc; if (isMM(q.call)) return []; if (d !== 291 && d !== 1) return d ? [`C:DX${d}`] : []; const x = wveLoc(q.them, up(q.rcvd.loc)); return x && x !== 'AK' && x !== 'HI' ? [`S:${x}`] : []; },
+    check: (q) => { const l = up(q.rcvd.loc), d = q.them.dxcc; return d === 291 || d === 1 || isMM(q.call) ? wveWrong(q, l) : l && !zoneOf(l, 40) && d !== 6 && d !== 110 ? [`a DX station sends its CQ zone (1 to 40), not ${l}`] : []; },
+    multName: 'States, provinces, countries', note: 'The WAE countries that are not DXCC entities (Sicily, Shetland and so on) are not counted apart here; the sponsor does.',
+  },
+  {
+    // https://www.kkn.net/stew/stew_rules.html: 160 m CW, one point plus one per 500 km between the squares ("1750
+    // kilometers away will count for 4 QSO points"), no multipliers; the sponsor multiplies for low power and QRP.
+    id: 'STEW-PERRY', name: 'Stew Perry Topband', cabrillo: 'STEW-PERRY', match: /^Stew Perry/i, bands: ['160M'], fams: ['CW'],
+    sent: [f('grid', 'Grid', 'grid')], rcvd: [f('grid', 'Grid', 'grid')],
+    dupe: 'once', points: (q, me) => { const km = gridKm(me.grid, q.rcvd.grid); return km === null ? 0 : 1 + Math.floor(km / 500); },
+    note: 'Points come from the distance between the squares. The sponsor adds the low power and QRP bonuses (yours and theirs), which this score leaves out.',
+  },
+  {
     id: 'GENERIC', name: 'Any other contest', cabrillo: 'GENERIC', match: /$^/, bands: [...ALL_BANDS], fams: ['CW', 'PH', 'DG'],
     sent: [RST, f('exch', 'Exchange', 'text')], rcvd: [RST, f('exch', 'Exchange', 'text')],
     dupe: 'band-mode', points: () => 1,
+    note: 'These rules are generic: one point a contact, no multipliers, and no check of the exchange, so the score shown is not this contest\'s score. Dupes are by band and mode. The log and the Cabrillo file hold what you type; set the Cabrillo contest name to the sponsor\'s.',
   },
 ];
 
@@ -263,6 +363,7 @@ export function cabrilloName(d: ContestDef, fam: Fam | 'MIXED', custom?: string,
   if (d.id === 'ARRL-VHF') { const m = when.getUTCMonth(); return `ARRL-VHF-${m <= 2 ? 'JAN' : m <= 7 ? 'JUN' : 'SEP'}`; }
   const m = fam === 'PH' ? 'SSB' : fam === 'DG' ? 'RTTY' : 'CW';
   if (d.id === 'ARRL-SS') return `ARRL-SS-${fam === 'PH' ? 'SSB' : 'CW'}`;
+  if (d.id === 'CQ-160') return `CQ-160-${fam === 'PH' ? 'SSB' : 'CW'}`;
   if (d.id === 'ARRL-DX') return `ARRL-DX-${fam === 'PH' ? 'SSB' : 'CW'}`;
   if (d.id === 'CQ-WW' || d.id === 'CQ-WPX') return `${d.cabrillo.replace(/-CW$/, '')}-${m}`;
   if (d.id === 'NAQP') return `NAQP-${m}`;
@@ -313,4 +414,37 @@ export function zoneHint(call: string, dxcc: number | undefined): { cqz: number;
     const z = t[p]; return z && { cqz: z[0], ituz: z[1] };
   }
   return undefined;
+}
+
+// ── What an entry checks ───────────────────────────────────────────────────────────────────────────────────────
+
+const MODES: Record<Fam, string[]> = { CW: ['CW'], PH: ['USB', 'LSB', 'SSB', 'FM', 'AM'], DG: ['RTTY', 'FT8', 'FT4', 'PSK31', 'JS8', 'MFSK'] };
+/** The modes that count in a contest. */
+export const modesOf = (d: ContestDef): string[] => d.fams.flatMap((x) => MODES[x]).filter((m) => !d.noModes?.includes(m) && (!MODES.DG.includes(m) || !d.digital || d.digital.includes(m)));
+const famName = (x: Fam) => (x === 'CW' ? 'CW' : x === 'PH' ? 'phone' : 'digital');
+/** Why a mode does not count, or null when it does. */
+export function modeProblem(d: ContestDef, mode: string, fam: Fam): string | null {
+  if (!d.fams.includes(fam)) return `${mode} does not count in ${d.name}: ${d.fams.map(famName).join(' and ')} only`;
+  if (d.noModes?.includes(mode)) return `${mode} does not count in ${d.name}`;
+  if (fam === 'DG' && d.digital && !d.digital.includes(mode)) return `${mode} does not count in ${d.name}: ${d.digital.join(' and ')} only`;
+  return null;
+}
+
+/** What looks wrong in a received exchange (what is filled in so far). Empty when all of it can be right. */
+export function exchangeProblems(d: ContestDef, q: Q): string[] {
+  const out: string[] = [];
+  for (const fl of d.rcvd) {
+    const v = up(q.rcvd[fl.key]);
+    if (!v) continue;
+    const bad = (ok: boolean, what: string) => { if (!ok) out.push(`${v} is not ${what}`); };
+    if (fl.kind === 'serial') bad(/^\d+$/.test(v), 'a serial number');
+    if (fl.kind === 'section') bad(SECTION_SET.has(section(v)) || (/FD$/.test(d.id) && /^(DX|MX)$/.test(v)), 'an ARRL or RAC section');
+    if (fl.kind === 'cqzone') bad(zoneOf(v, 40), 'a CQ zone (1 to 40)');
+    if (fl.kind === 'ituzone') bad(/^\d+$/.test(v) ? zoneOf(v, 90) : /^[A-Z][A-Z0-9]+$/.test(v), 'an ITU zone (1 to 90) or a headquarters station');
+    if (fl.kind === 'grid') bad(/^[A-R]{2}\d{2}([A-X]{2})?$/.test(v), 'a grid square');
+    if (fl.kind === 'prec') bad(/^[QABUMS]$/.test(v), 'a precedence (Q, A, B, U, M or S)');
+    if (fl.kind === 'check') bad(/^\d{2}$/.test(v), 'a check (two digits, the year first licensed)');
+    if (fl.kind === 'class') bad(d.id === 'WFD' ? /^\d{1,2}[HIOM]$/.test(v) : /^\d{1,3}[A-F]$/.test(v), `a class (${d.id === 'WFD' ? '1H, 2O' : '1D, 3A'})`);
+  }
+  return [...out, ...(d.check?.(q) ?? [])];
 }

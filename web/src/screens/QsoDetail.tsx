@@ -7,12 +7,12 @@ import { useState } from 'react';
 import { useApp } from '../app';
 import { Link, useRouter } from '../router';
 import { confirmAsk, Failed, Loading, say } from '../components/ui';
-import { band, date, freq, lotw, mode, n, utc } from '../format';
+import { date, freq, lotw, mode, n, utc } from '../format';
 import { CallLink } from '../components/CallLink';
 import { qrzChip } from '../api/qrz';
 import { gridToLatLon, miles, pathTo } from '../geo';
 import { EditQso, sentToLotw } from '../components/log/EditQso';
-import { listParams, qsoUrl } from '../components/log/list';
+import { bandName as band, listParams, qsoUrl } from '../components/log/list';
 import { lotwOutlook, qrzOutlook } from '../components/log/outlook';
 
 /** ADIF date "20261204" or "2026-12-04 12:24:17" to "2026-12-04". */
@@ -40,8 +40,8 @@ function timeline(q: Qso): Ev[] {
   out.push({ title: 'Logged', sub: source(q.source), d: date(q.time), c: N });
   if (q.lotw.uploadedAt) out.push({ title: 'LoTW uploaded', sub: 'Signed and sent from this app', d: adifDate(q.lotw.uploadedAt), c: B });
   if (f.APP_LOTW_RXQSO) out.push({ title: 'In LoTW', sub: 'LoTW has the record', d: adifDate(f.APP_LOTW_RXQSO), c: B });
-  if (q.lotw.status === 'new') out.push({ title: 'Not uploaded yet', sub: 'Goes out with the next LoTW upload', d: '', c: N });
-  if (q.lotw.status === 'not_for_upload') out.push({ title: 'Held from LoTW', sub: 'This station does not upload', d: '', c: N });
+  if (q.lotw.status === 'new') out.push({ title: 'Not uploaded yet', sub: q.lotw.sent ? 'Sent before, but LoTW never showed it: it goes again' : 'Goes out with the next LoTW upload', d: '', c: N });
+  if (q.lotw.status === 'not_for_upload') out.push({ title: 'Held from LoTW', sub: f.APP_W1GIV_BUSTED === 'Y' ? 'A busted call is never sent' : q.lotw.problem ?? 'This station does not upload', d: '', c: N });
   if (q.lotw.confirmed) out.push({ title: 'Confirmed in LoTW', sub: `${q.call} uploaded a matching record`, d: adifDate(q.lotw.confirmedOn), c: G });
   else if (q.lotw.status === 'uploaded' || q.lotw.status === 'in_lotw') out.push({ title: 'Awaiting confirmation', sub: `No matching record from ${q.call} yet`, d: '', c: N });
   if (f.QSL_RCVD === 'Y' && !q.lotw.confirmed) out.push({ title: 'QSL received', sub: f.QSL_RCVD_VIA ? `Via ${f.QSL_RCVD_VIA}` : 'Marked received in the log', d: adifDate(f.QSLRDATE), c: G });
@@ -105,11 +105,11 @@ function Detail({ q, crumb, list, onChanged }: { q: Qso; crumb: React.ReactNode;
   const sent = sentToLotw(q);
   async function remove() {
     const ask = sent
-      ? { title: `Mark the QSO with ${q.call} busted?`, body: 'LoTW already has it and keeps it. Here it no longer counts, and it comes off QRZ.', action: 'Mark busted', danger: true }
+      ? { title: `Mark the QSO with ${q.call} busted?`, body: `${q.lotw.confirmed ? 'You lose this confirmation. ' : ''}LoTW already has it and keeps it. Here it no longer counts, and it comes off QRZ.`, action: 'Mark busted', danger: true }
       : { title: `Delete the QSO with ${q.call}?`, body: 'It comes off QRZ too.', action: 'Delete', danger: true };
     if (!(await confirmAsk(ask))) return;
     try {
-      const r = await api.deleteQso(q.id);
+      const r = await api.deleteQso(q);
       refresh();
       if (r.deleted) {
         const undo = r.undo;
@@ -117,6 +117,10 @@ function Detail({ q, crumb, list, onChanged }: { q: Qso; crumb: React.ReactNode;
         go(`/logbook${list ? `?${list}` : ''}`);
       } else { setMsg('Marked busted.'); onChanged(); }
     } catch (e) { setMsg((e as Error).message); }
+  }
+  async function unbust() {
+    if (!(await confirmAsk({ title: `Undo busted for ${q.call}?`, body: 'It counts again, goes back to QRZ, and is sent to LoTW if it never was.', action: 'Undo busted' }))) return;
+    try { await api.unbustQso(q.id); setMsg('Not busted any more.'); refresh(); onChanged(); } catch (e) { setMsg((e as Error).message); }
   }
   const others = useLoad(() => api.qsos({ call: q.call, limit: 20 }), [q.call]);
   const lk = useLoad(() => lookupApi.lookup(q.call), [q.call]);
@@ -184,15 +188,16 @@ function Detail({ q, crumb, list, onChanged }: { q: Qso; crumb: React.ReactNode;
           {f.CONTEST_ID && <span className="chip info">{f.CONTEST_ID}</span>}
         </div>
         <div style={{ flex: 1 }} />
+        {busted && <button className="btn" type="button" onClick={() => void unbust()}>Undo busted</button>}
         {!busted && <button className="btn" type="button" onClick={() => setEditing(!editing)}>{editing ? 'Close' : 'Edit'}</button>}
         {!busted && <button className="btn" type="button" onClick={() => void remove()}>{sent ? 'Mark busted' : 'Delete'}</button>}
         <Link className="btn" to={`/logbook${list ? `?${list}` : ''}`}>Back to logbook</Link>
       </header>
       {msg && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{msg}</div>}
       {busted && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13, color: '#9A3D00' }}>
-        This QSO is marked busted. It stays in LoTW as it was sent, but it no longer counts for awards and is off QRZ.
+        This QSO is marked busted. {sent ? 'It stays in LoTW as it was sent, but it' : 'It'} no longer counts for awards and is off QRZ.
         {f.APP_W1GIV_CORRECTED_BY && <> The corrected contact is <Link to={`/qso/${f.APP_W1GIV_CORRECTED_BY}`}>QSO {f.APP_W1GIV_CORRECTED_BY}</Link>.</>}</div>}
-      {editing && <EditQso q={q} onCancel={() => setEditing(false)} onDone={(r) => {
+      {editing && <EditQso q={q} archive={st?.archive} onCancel={() => setEditing(false)} onDone={(r) => {
         setEditing(false); refresh();
         if (r.busted) { setMsg('LoTW already has the old version, so the corrected contact was added as a new QSO and this one is marked busted.'); go(qsoUrl(r.id, list)); }
         else { setMsg('Saved.'); onChanged(); }

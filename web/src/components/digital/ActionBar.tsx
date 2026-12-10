@@ -13,7 +13,7 @@ const PERIOD_S: Record<string, number> = { FT8: 15, FT4: 7.5, JT65: 60, JT9: 60,
 /** Where we are in the current T/R period. Periods start on the UTC minute, so it is the computer's clock modulo the period. */
 export function PeriodClock({ mode, periodS, transmitting }: { mode: string; periodS: number | null | undefined; transmitting: boolean }) {
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 100); return () => clearInterval(t); }, []);
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(t); }, []);
   const len = (periodS && periodS > 0 ? periodS : PERIOD_S[mode] ?? 15) * 1000;
   const into = now % len, left = Math.ceil((len - into) / 1000), even = Math.floor(now / len) % 2 === 0;
   const color = transmitting ? '#D6001C' : '#0070E0';
@@ -21,7 +21,7 @@ export function PeriodClock({ mode, periodS, transmitting }: { mode: string; per
     <div title={`${mode} period: ${len / 1000} s. This one is ${even ? 'even (1st)' : 'odd (2nd)'}.`} style={{ display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 130px', minWidth: 120, maxWidth: 260 }}>
       <span className="m" style={{ fontSize: 13, fontWeight: 600, color, width: 30, textAlign: 'right' }}>{left}s</span>
       <div style={{ flex: 1, height: 8, background: 'var(--soft)', borderRadius: 4, overflow: 'hidden', minWidth: 30 }}>
-        <div style={{ width: `${(into / len) * 100}%`, height: '100%', background: color, transition: 'width 100ms linear' }} />
+        <div style={{ width: '100%', height: '100%', background: color, transformOrigin: 'left', transform: `scaleX(${into / len})` }} />
       </div>
       <span className="m" style={{ fontSize: 11, color: 'var(--muted)', width: 24 }}>{transmitting ? 'TX' : even ? '1st' : '2nd'}</span>
     </div>
@@ -97,7 +97,7 @@ export function ActionBar({ inst, rig, bands, act, narrow, onHalt, onCq, cqArmed
           <div className="dg-row">{inst && <ModeBand inst={inst} rigOk={rigOk} act={act} bands={bands} />}<div style={{ flex: 1 }} />{cqBtn}{halt}</div>
         </div>
       ) : (
-        <div className="dg-row">
+        <div className="dg-row" style={{ flexWrap: 'wrap' }}>
           {inst && <ModeBand inst={inst} rigOk={rigOk} act={act} bands={bands} />}
           {st && st.dialHz > 0 && <span className="chip m" title="Dial frequency">{dial(st.dialHz)}</span>}
           {clock}{power}<div style={{ flex: 1 }} />

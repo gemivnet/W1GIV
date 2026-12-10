@@ -2,9 +2,15 @@
 // w1giv command line. Every command reads the same data directory and environment as the server.
 
 import { Command } from 'commander';
-import { loadConfig } from './config.js';
+import { loadConfig, noStations } from './config.js';
 import { Log } from './db.js';
-import { importAdifFile } from './importer.js';
+import { importAdif } from './importer.js';
+import { readFileSync } from 'node:fs';
+import { basename } from 'node:path';
+import { flushDeferred, isBusy, shortWaits } from './dbsafe.js';
+import { clearDead, releaseOwn } from './locks.js';
+import { stopThreads } from './offload.js';
+import { stopTunes } from './features/tune.js';
 import { pull, upload } from './sync.js';
 import { applySchemas, startFeatures } from './features/index.js';
 import { createApp, schedule, runSync, statusReport, watchInbox, withLock } from './server.js';
@@ -16,14 +22,19 @@ import { kickQrz, qrzStatus, qrzSync } from './qrzlog/sync.js';
 
 const cfg = loadConfig();
 const open = () => { const l = new Log(cfg.dbPath, cfg.stations); applySchemas(l); return l; };
+/** The log, for a command that may file, delete or upload QSOs by their station. */
+const openToChange = () => { const l = open(), why = noStations(cfg, l); if (why) { l.close(); throw new Error(why); } return l; };
 const program = new Command('w1giv').description('Ham station manager backend: local log, LoTW sync, API');
 
 program.command('serve').description('run the API and the nightly LoTW sync').action(() => {
   process.env.W1GIV_SERVING = '1'; // live jobs (the QRZ upload after a new QSO) run only under serve
-  const log = open();
+  const log = openToChange();
   writeStationData(cfg);
   const changed = log.reassign();
   if (changed) console.log(`stations.yaml applied: ${changed} QSOs changed station or upload state`);
+  const dead = clearDead(log);
+  if (dead.length) console.log(`released what a stopped run held: ${dead.join(', ')}`);
+  shortWaits(log); // from here on this thread also runs the radio's safety rules
   const stop = startFeatures(cfg, log);
   kickQrz(cfg, log, 60_000); // a QSO logged just before a restart lost its timer: upload what is pending
   const server = createApp(cfg, log).listen(cfg.port, cfg.host, () => {
@@ -31,11 +42,18 @@ program.command('serve').description('run the API and the nightly LoTW sync').ac
   });
   // A stray rejection in a background job is logged, not fatal: one feed failing must not take the log down.
   process.on('unhandledRejection', (e) => console.error('unhandled:', e instanceof Error ? e.stack ?? e.message : e));
+  // a job that ran into another program's lock on the log runs again later; anything else is a fault
+  process.on('uncaughtException', (e) => { if (isBusy(e)) { console.error('log busy:', e.stack ?? e.message); return; } console.error(e); process.exit(1); });
   // docker stop: let the features stop (scanner, Doppler, WSJT-X socket) and close the database before exiting
   for (const sig of ['SIGTERM', 'SIGINT'] as const) {
-    process.once(sig, () => {
+    process.once(sig, async () => {
+      await stopTunes(); // a carrier must not outlive the server
+      log.db.exec('PRAGMA busy_timeout = 2000'); // what is still waiting to be written goes in now
       try { stop?.(); } catch (e) { console.error('stop:', (e as Error).message); }
       server.close();
+      stopThreads(log);
+      flushDeferred(log, true);
+      try { releaseOwn(log); } catch (e) { console.error('locks:', (e as Error).message); }
       try { log.close(); } catch { /* already closed */ }
       process.exit(0);
     });
@@ -45,20 +63,20 @@ program.command('serve').description('run the API and the nightly LoTW sync').ac
 });
 
 program.command('inbox').description('install any new certificate file from the inbox folder now').action(async () => {
-  console.log(JSON.stringify(await processInbox(cfg, open(), { p12Password: cfg.p12Password }), null, 2));
+  console.log(JSON.stringify(await processInbox(cfg, openToChange(), { p12Password: cfg.p12Password }), null, 2));
 });
 
 program.command('sync').description('pull from LoTW, upload what it is missing, pull again')
   .option('--no-upload', 'only pull')
   .action(async (o: { upload: boolean }) => {
-    const log = open();
+    const log = openToChange();
     const r = await runSync(cfg, log, { upload: o.upload });
     console.log(JSON.stringify(r, null, 2));
     process.exitCode = r.ok ? 0 : 1;
   });
 
 program.command('pull').description('download new QSOs and QSLs from LoTW').action(async () => {
-  const log = open();
+  const log = openToChange();
   console.log(JSON.stringify(await withLock(log, 'sync', () => pull(cfg, log)), null, 2));
 });
 
@@ -69,7 +87,7 @@ program.command('requeue').description('put QSOs TQSL called uploaded, but LoTW 
 program.command('upload').description('sign and upload QSOs LoTW does not have yet')
   .option('--dry-run', 'only count them')
   .action(async (o: { dryRun?: boolean }) => {
-    const log = open();
+    const log = openToChange();
     const r = await withLock(log, 'sync', () => upload(cfg, log, { dryRun: o.dryRun }));
     console.log(JSON.stringify(r, null, 2));
     process.exitCode = r.every((u) => u.ok) ? 0 : 1;
@@ -77,9 +95,9 @@ program.command('upload').description('sign and upload QSOs LoTW does not have y
 
 program.command('import').description('import ADIF files into the log (duplicates merge)')
   .argument('<files...>')
-  .action((files: string[]) => {
-    const log = open();
-    for (const f of files) console.log(JSON.stringify(importAdifFile(log, f)));
+  .action(async (files: string[]) => {
+    const log = openToChange();
+    for (const f of files) console.log(JSON.stringify(await importAdif(log, readFileSync(f), `import:${basename(f)}`)));
   });
 
 program.command('status').description('per-station summary').option('--json').action(async (o: { json?: boolean }) => {
@@ -107,7 +125,7 @@ program.command('stations').description('show station profiles and write TQSL st
 });
 
 program.command('reassign').description('re-run station assignment after editing stations.yaml').action(() => {
-  console.log(`${open().reassign()} QSOs changed station or upload state`);
+  console.log(`${openToChange().reassign()} QSOs changed station or upload state`);
 });
 
 const qrz = program.command('qrz').description('QRZ Logbook: one logbook per station profile (keys in QRZ_LOGBOOKS)');
@@ -116,7 +134,7 @@ qrz.command('sync').description('upload what each linked QRZ logbook is missing,
   .option('--retry-errors', 'send QSOs QRZ refused before again')
   .action(async (o: { station?: string; retryErrors?: boolean }) => {
     if (!Object.keys(cfg.qrzLogbooks).length) throw new Error('no QRZ logbook is linked: set QRZ_LOGBOOKS (stationId=APIKEY, comma separated)');
-    const r = await qrzSync(cfg, open(), { station: o.station, retryErrors: o.retryErrors });
+    const r = await qrzSync(cfg, openToChange(), { station: o.station, retryErrors: o.retryErrors });
     console.log(JSON.stringify(r, null, 2));
     process.exitCode = r.ok ? 0 : 1;
   });

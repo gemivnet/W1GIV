@@ -1,14 +1,14 @@
 // Contest: the calendar (/api/contests, WA7BNM feed) and contest logging (/api/contest: sessions, dupes, score, band
 // map, Cabrillo). F-keys key CW through the active rig over rigctld.
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { api, useLoad, type Contest as ContestItem } from '../api';
+import { api, ApiError, useLoad, type Contest as ContestItem } from '../api';
 import { Icon } from '../components/Icon';
 import { CallLink } from '../components/CallLink';
 import { confirmAsk, Failed, Loading, Seg, useNarrow } from '../components/ui';
 import { n } from '../format';
 import { contestApi, sendCw, stopCw, type Check, type ContestDef, type ContestQso, type Session, type SessionView } from '../api/contest';
-import { setActiveRig, useActiveRigState, fmtFreq as rigFreq } from '../api/rigs';
-import { BANDS } from '../bandplan';
+import { setActiveRig, useActiveRigState, fmtFreq as rigFreq, spotTune } from '../api/rigs';
+import { BANDS, bandTarget, sideband } from '../bandplan';
 import { useRouter, useQueryState } from '../router';
 
 const localFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -106,7 +106,12 @@ function Calendar() {
 }
 
 const bandOfKhz = (khz: number) => BANDS.find((b) => khz / 1000 >= b.lo && khz / 1000 <= b.hi)?.adif;
-const hamMode = (m?: string) => (!m ? 'CW' : m.startsWith('CW') ? 'CW' : m === 'USB' || m === 'LSB' || m === 'AM' || m === 'FM' ? m : m.startsWith('PKT') ? 'RTTY' : m);
+const DIGITAL = ['RTTY', 'FT8', 'FT4', 'PSK31', 'JS8', 'MFSK'];
+/** The radio's mode as a logged one; 'DATA' when it is on a data mode, which could be any of several. */
+const hamMode = (m?: string) => (!m ? 'CW' : m.startsWith('CW') ? 'CW' : m.startsWith('RTTY') ? 'RTTY' : m.startsWith('PKT') ? 'DATA' : m.startsWith('AM') ? 'AM' : m.includes('FM') ? 'FM' : m);
+const isPhone = (m: string) => ['USB', 'LSB', 'SSB', 'FM', 'AM'].includes(m);
+const rstOf = (m: string) => (isPhone(m) ? '59' : '599');
+const stampZ = (iso: string) => `${new Date(iso).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })} ${hhmmZ(iso)} UTC`;
 const hhmmZ = (iso: string) => iso.slice(11, 16);
 const exch = (d: ContestDef, x: Record<string, string>, side: 'sent' | 'rcvd') => d[side].map((f) => x[f.key]).filter(Boolean).join(' ');
 
@@ -135,6 +140,8 @@ function NewSession({ onMade, startTitle }: { onMade: (s: Session) => void; star
     setTitle(startTitle); setSent({}); setErr('');
     contestApi.match(startTitle).then((m) => { setDef(m.def); setCat((c) => ({ ...c, mode: m.mode ?? 'MIXED' })); }, () => setDef('GENERIC'));
   }, [startTitle]);
+  const cal = useLoad(() => api.contests(), []);
+  const begins = cal.data?.find((c) => c.title === title && c.start && (!c.end || Date.parse(c.end) > Date.now()))?.start;
   const nameOk = !cabName || /^[A-Z0-9-]{1,32}$/.test(cabName);
   const d = defs.data?.find((x) => x.id === (def || 'GENERIC'));
   const fields = d?.sent.filter((f) => f.kind !== 'rst' && f.kind !== 'serial') ?? [];
@@ -146,6 +153,8 @@ function NewSession({ onMade, startTitle }: { onMade: (s: Session) => void; star
   async function start(e: FormEvent) {
     e.preventDefault();
     if (!d) return;
+    const blank = fields.filter((f) => !f.optional && !sent[f.key]?.trim());
+    if (blank.length) { setErr(`Type what you send: ${blank.map((f) => f.label.toLowerCase()).join(', ')}.`); return; }
     if (!nameOk) { setErr('The Cabrillo contest name is letters, digits and hyphens, at most 32 characters.'); return; }
     try { onMade(await contestApi.create({ def: d.id, title: title || d.name, sent, category: cat, ...(cabName ? { cabrillo: cabName } : {}) })); } catch (x) { setErr((x as Error).message); }
   }
@@ -175,7 +184,8 @@ function NewSession({ onMade, startTitle }: { onMade: (s: Session) => void; star
             {sel('mode', [['MIXED', 'Follow the QSOs'], ['CW', 'CW'], ['PH', 'Phone'], ['DG', 'Digital']])}
             {sel('assisted', [['ASSISTED', 'Assisted'], ['NON-ASSISTED', 'Not assisted']])}
           </div>
-          {d?.note && <div style={{ fontSize: 12, color: 'var(--muted)' }}>{d.note}</div>}
+          {d?.note && <div className={d.generic ? 'soft' : undefined} style={d.generic ? { fontSize: 13, padding: '8px 12px' } : { fontSize: 12, color: 'var(--muted)' }}>{d.generic && <b>Generic scoring. </b>}{d.note}</div>}
+          {begins && Date.parse(begins) > Date.now() && <div className="soft" style={{ fontSize: 13, padding: '8px 12px' }}>It starts {stampZ(begins)}, {until(begins, Date.now())}. You can set the log up now; a QSO before then would not count.</div>}
           {err && <div role="status" className="chip bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{err}</div>}
           <div><button className="btn bp" type="submit">Start logging</button></div>
         </>
@@ -198,7 +208,12 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
   useEffect(() => { const bs = view?.def.bands; if (bs && !bs.includes(manBand)) setManBand(bs.includes('20M') ? '20M' : bs[0]!); }, [view?.def.bands, manBand]);
   const freq = online && rs!.freq ? rs!.freq / 1000 : manFreq ? Number(manFreq) : null;
   const band = (freq && bandOfKhz(freq)) || manBand;
-  const mode = online ? hamMode(rs!.mode) : manMode;
+  const [dataMode, setDataMode] = useState('');
+  const digital = (view?.def.modes ?? []).filter((m) => DIGITAL.includes(m));
+  const radioMode = online ? hamMode(rs!.mode) : manMode;
+  // the radio says only "data": the one digital mode the contest has, else the one picked here (never a guess)
+  const mode = radioMode !== 'DATA' ? radioMode : digital.length === 1 ? digital[0]! : digital.includes(dataMode) ? dataMode : 'DATA';
+  useEffect(() => { const ms = view?.def.modes; if (ms && !ms.includes(manMode)) setManMode(ms[0]!); }, [view?.def.modes, manMode]);
   const [call, setCall] = useState('');
   const [rcvd, setRcvd] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<ContestQso | null>(null);
@@ -218,7 +233,6 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
   useEffect(() => {
     if (C.length < 3) { setChk(undefined); if (!editing) setRcvd(dropPrefill); return; }
     const t = setTimeout(() => contestApi.check(id, C, band, mode).then((c) => {
-      setChk(c);
       if (!editing) setRcvd((r) => {
         const n = dropPrefill(r), took: Record<string, string> = {};
         for (const [k, v] of Object.entries(c.prefill)) if (!n[k]) { n[k] = v; took[k] = v; }
@@ -228,6 +242,16 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
     }, () => setChk(undefined)), 250);
     return () => clearTimeout(t);
   }, [C, band, mode, id, editing]);
+  // and again with what has been typed so far: dupe, new multipliers, and anything that cannot be right
+  const typed = JSON.stringify(rcvd);
+  useEffect(() => {
+    if (C.length < 3) { setChk(undefined); return; }
+    let live = true;
+    const t = setTimeout(() => contestApi.check(id, C, band, mode, rcvd, freq).then((c) => { if (live) setChk(c); }, () => { if (live) setChk(undefined); }), 250);
+    return () => { live = false; clearTimeout(t); };
+  }, [C, band, mode, id, typed, freq]); // eslint-disable-line react-hooks/exhaustive-deps
+  // refused once with a reason: Enter again on the same entry logs it as it is
+  const [asked, setAsked] = useState('');
 
   // Not assisted means no spotting help: no band map (the Spots page and the alerts follow the same setting)
   const assisted = view?.session.category.assisted === 'ASSISTED';
@@ -238,13 +262,18 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
   if (!view) return <Loading what="Loading the contest log" />;
   const { session: s, def: d, stats } = view;
   const rf = d.rcvd;
-  const sentNow = { ...s.sent, ...Object.fromEntries(d.sent.filter((f) => f.kind === 'serial').map((f) => [f.key, String(view.nextSerial)])), ...Object.fromEntries(d.sent.filter((f) => f.kind === 'rst').map((f) => [f.key, mode === 'CW' ? '5NN' : '59'])) };
+  const sentNow = { ...s.sent, ...Object.fromEntries(d.sent.filter((f) => f.kind === 'serial').map((f) => [f.key, String(view.nextSerial)])), ...Object.fromEntries(d.sent.filter((f) => f.kind === 'rst').map((f) => [f.key, mode === 'CW' ? '5NN' : rstOf(mode)])) };
   const sentText = exch(d, sentNow, 'sent');
 
   /** A band map spot: into the entry, and the radio tuned to it when it answers. */
-  function pickSpot(b: { call: string; freq: number }) {
+  function pickSpot(b: { call: string; freq: number; mode: string }) {
     setCall(b.call); setRcvd({}); prefilled.current = {};
-    if (online) void setActiveRig({ freq: Math.round(b.freq * 1000) }).catch((x: Error) => setMsg(`Not tuned: ${x.message}`));
+    if (online) {
+      const t = spotTune(b.freq, b.mode);
+      // on RTTY or a data mode already: which of the two this operator uses is set, so only the frequency moves
+      const keep = /^(PKT|RTTY)/.test(rs!.mode ?? '') && t.mode === 'PKTUSB';
+      void setActiveRig({ freq: t.freq, ...(t.mode && !keep && t.mode !== rs!.mode ? { mode: t.mode } : {}) }).catch((x: Error) => setMsg(`Not tuned: ${x.message}`));
+    }
     callRef.current?.focus();
   }
 
@@ -252,16 +281,19 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!C) return;
+    if (mode === 'DATA' && !editing) { setMsg(digital.length ? 'Not logged: the radio is on a data mode. Pick which one above.' : `Not logged: the radio is on a data mode, and this contest is ${d.modes.includes('CW') && d.modes.includes('USB') ? 'CW and phone' : d.modes.includes('CW') ? 'CW' : 'phone'} only.`); return; }
+    const entry = JSON.stringify([C, band, mode, rcvd]);
     try {
       if (editing) {
         const r = await contestApi.edit(id, editing.id, { call: C, rcvd });
-        setMsg(`QSO ${editing.n} fixed. Main logbook: ${r.mainLog}.`);
+        setMsg(`QSO ${editing.n} fixed. Main logbook: ${r.mainLog}.${r.qso.problems.length ? ` Check it: ${r.qso.problems.join('; ')}.` : ''}`);
       } else {
-        const q = await contestApi.log(id, { call: C, freq, band, mode, rcvd });
-        setMsg(`${q.call} logged${q.dupe ? ' as a dupe, 0 points' : `, ${q.points} pts`}${q.newMults.length ? `, new mult ${q.newMults.map((m) => m.replace(/^[^:]*:/, '')).join(', ')}` : ''}.`);
+        const q = await contestApi.log(id, { call: C, freq, band, mode, rcvd, ...(asked === entry ? { force: true } : {}) });
+        setMsg(`${q.call} logged${q.dupe ? ' as a dupe, 0 points' : `, ${q.points} pts`}${q.newMults.length ? `, new mult ${q.newMults.map((m) => m.replace(/^[^:]*:/, '')).join(', ')}` : ''}${q.out ? `. It does not count: ${q.out}` : ''}.`);
       }
-      clear(); void reload(); bm.reload();
-    } catch (x) { setMsg(`Not logged: ${(x as Error).message}`); }
+      setAsked(''); clear(); void reload(); bm.reload();
+    } catch (x) {
+      if (x instanceof ApiError && (x.body as { confirm?: boolean } | undefined)?.confirm) { setAsked(entry); setMsg(`Not logged yet: ${x.message}. Press Enter again to log it anyway.`); return; } setMsg(`Not logged: ${(x as Error).message}`); }
   }
   function fkey(k: string, text: string) {
     if (!online) { setMsg(`${k}: the active rig is not under rig control, so nothing was keyed.`); return; }
@@ -284,6 +316,16 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
     await contestApi.update(id, { end: true }); onEnded();
   }
   const inp: React.CSSProperties = { height: 52, fontSize: 22, fontWeight: 600, borderRadius: 10, padding: '0 12px' };
+  const wait = s.from ? Date.parse(s.from) - Date.now() : 0;
+  const blank = d.sent.filter((f) => f.kind !== 'rst' && f.kind !== 'serial' && !f.optional && !s.sent[f.key]);
+  const offBand = online && !!freq && !d.bands.includes(bandOfKhz(freq) ?? '');
+  /** The contest's first band, staying in the radio's kind of operating (the dial only moves; nothing is sent). */
+  function goBand() {
+    const b = BANDS.find((x) => x.adif === d.bands[0]);
+    if (!b) return;
+    const t = bandTarget(b, mode === 'CW' || !d.modes.includes('USB') ? (d.modes.includes('CW') ? 'CW' : 'DATA') : sideband(b.lo));
+    void setActiveRig({ freq: Math.round(t.mhz * 1e6), mode: t.mode === 'DATA' ? 'PKTUSB' : t.mode }).catch((x: Error) => setMsg(`Not tuned: ${x.message}`));
+  }
   const maxRate = Math.max(1, ...stats.hourly.map((h) => h.qsos));
   const dupe = chk?.dupe;
 
@@ -299,10 +341,21 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
         {!s.endedAt && <button className="btn" type="button" onClick={() => void end()}>End contest</button>}
       </div>
 
+      {wait > 0 && !s.endedAt && <div className="soft" role="status" style={{ fontSize: 13, padding: '10px 14px' }}><b>Not started.</b> {s.title} starts {stampZ(s.from!)}, {until(s.from!, Date.now())}. A QSO before then does not count.</div>}
+      {s.to && Date.parse(s.to) <= Date.now() && !s.endedAt && <div className="soft" role="status" style={{ fontSize: 13, padding: '10px 14px' }}><b>It is over.</b> {s.title} ended {stampZ(s.to)}. Export the Cabrillo file, then press End contest.</div>}
+      {blank.length > 0 && !s.endedAt && <SentForm id={id} session={s} fields={blank} done={reload} />}
+      {offBand && !s.endedAt && (
+        <div className="soft" role="status" style={{ fontSize: 13, padding: '10px 14px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <span style={{ flex: '1 1 220px' }}><b>The radio is on {band.toLowerCase()}.</b> This contest uses {d.bands.map((b) => b.toLowerCase()).join(', ')}.</span>
+          <button type="button" className="btn" onClick={goBand}>Go to {d.bands[0]!.toLowerCase()}</button>
+        </div>
+      )}
+      {d.generic && <div className="soft" style={{ fontSize: 13, padding: '10px 14px' }}><b>Generic scoring.</b> {d.note}</div>}
+
       <div className="ct-stats" style={{ display: 'grid', gridTemplateColumns: 'repeat(5,minmax(0,1fr))', gap: 12 }}>
         <div className="card" style={{ padding: '12px 14px' }}><div className="lbl">QSOS</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{n(stats.qsos)}</div></div>
         <div className="card" style={{ padding: '12px 14px' }}><div className="lbl">MULTS</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{d.multName ? stats.mults : '·'}</div></div>
-        <div className="card" style={{ padding: '12px 14px' }}><div className="lbl">CLAIMED SCORE</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{n(stats.score)}</div></div>
+        <div className="card" style={{ padding: '12px 14px' }}><div className="lbl">{d.generic ? 'POINTS (GENERIC)' : 'CLAIMED SCORE'}</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{n(stats.score)}</div></div>
         <div className="card" style={{ padding: '12px 14px' }}><div className="lbl">RATE · LAST 10</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{stats.rate10}<span style={{ fontSize: 13, color: 'var(--muted)', fontWeight: 500 }}> /hr</span></div></div>
         <div className="card" style={{ padding: '12px 14px' }}><div className="lbl">RATE · LAST 60</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{stats.rate60}<span style={{ fontSize: 13, color: 'var(--muted)', fontWeight: 500 }}> /hr</span></div></div>
       </div>
@@ -313,9 +366,13 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
             {!online && (
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 <select className="inp" aria-label="Band" value={manBand} onChange={(e) => setManBand(e.target.value)} style={{ width: 'auto' }}>{d.bands.map((b) => <option key={b} value={b}>{b.toLowerCase()}</option>)}</select>
-                <select className="inp" aria-label="Mode" value={manMode} onChange={(e) => setManMode(e.target.value)} style={{ width: 'auto' }}>{['CW', 'USB', 'LSB', 'FM', 'AM', 'RTTY', 'FT8', 'FT4'].map((m) => <option key={m}>{m}</option>)}</select>
+                <select className="inp" aria-label="Mode" value={manMode} onChange={(e) => setManMode(e.target.value)} style={{ width: 'auto' }}>{d.modes.filter((m) => m !== 'SSB').map((m) => <option key={m}>{m}</option>)}</select>
                 <input className="inp m" aria-label="Frequency in kHz" placeholder="kHz (optional)" value={manFreq} onChange={(e) => setManFreq(e.target.value.replace(/[^\d.]/g, ''))} style={{ width: 140 }} />
               </div>
+            )}
+            {radioMode === 'DATA' && digital.length > 1 && (
+              <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, flexWrap: 'wrap' }}>The radio is on a data mode. Which one?
+                <select className="inp" value={mode === 'DATA' ? '' : mode} onChange={(e) => setDataMode(e.target.value)} style={{ width: 'auto' }}><option value="">Pick one</option>{digital.map((m) => <option key={m}>{m}</option>)}</select></label>
             )}
             <div className="ct-entry" style={{ display: 'grid', gridTemplateColumns: `2fr ${rf.map(() => '1fr').join(' ')}`, gap: 12 }}>
               <label style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}><span className="lbl">CALL</span>
@@ -323,7 +380,7 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
                   style={{ ...inp, ...(dupe ? { borderColor: '#C93400', boxShadow: '0 0 0 3px #FBE3D3' } : {}) }} /></label>
               {rf.map((f) => (
                 <label key={f.key} style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}><span className="lbl">{f.label.toUpperCase()}</span>
-                  <input className="inp m" autoComplete="off" value={rcvd[f.key] ?? ''} placeholder={f.kind === 'rst' ? (mode === 'CW' ? '599' : '59') : chk?.hints?.[f.key] ? `${chk.hints[f.key]}?` : ''}
+                  <input className="inp m" autoComplete="off" value={rcvd[f.key] ?? ''} placeholder={f.kind === 'rst' ? rstOf(mode) : chk?.hints?.[f.key] ? `${chk.hints[f.key]}?` : ''}
                     title={chk?.hints?.[f.key] ? 'A guess from the call area. Type the zone they send.' : undefined}
                     onChange={(e) => setRcvd({ ...rcvd, [f.key]: e.target.value.toUpperCase() })} style={inp} /></label>
               ))}
@@ -338,6 +395,7 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
                 {[chk.entity, chk.points ? `${chk.points} pts` : '', chk.newMults.length ? `new mult ${chk.newMults.join(', ')}` : '', chk.worked.length ? `worked on ${chk.worked.map((w) => w.band.toLowerCase()).join(', ')}` : ''].filter(Boolean).join(' · ') || 'Not worked yet.'}
               </div>
             ) : null}
+            {chk && chk.problems.length > 0 && C.length >= 3 && <div role="alert" style={{ background: '#FFF0E0', borderRadius: 10, padding: '10px 12px', fontSize: 13, color: '#7A3100' }}><b>Check:</b> {chk.problems.join('; ')}.</div>}
             {msg && <div role="status" aria-live="polite" style={{ fontSize: 13, color: msg.startsWith('Not logged') ? '#9A3D00' : 'var(--ink2)' }}>{msg}</div>}
             {editing && <div style={{ fontSize: 12, color: 'var(--muted)' }}>Fixing QSO {editing.n}. Enter saves, Esc cancels.</div>}
             <button type="submit" hidden>Log</button>
@@ -356,12 +414,12 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
                 <thead><tr><th>#</th><th>UTC</th><th>Call</th><th>Freq</th><th>Mode</th><th>Sent</th><th>Rcvd</th><th>Mult</th><th>Pts</th><th></th></tr></thead>
                 <tbody>
                   {view.qsos.slice(0, 200).map((q) => (
-                    <tr key={q.id} style={{ opacity: q.dupe ? 0.55 : 1 }}>
+                    <tr key={q.id} style={{ opacity: q.dupe || q.out ? 0.55 : 1 }}>
                       <td className="m" style={{ color: 'var(--muted)' }}>{q.n}</td><td className="m">{hhmmZ(q.ts)}</td><td><CallLink call={q.call} /></td>
                       <td className="m">{q.freq ? rigFreq(q.freq * 1000) : q.band.toLowerCase()}</td><td>{q.mode}</td><td className="m">{exch(d, q.sent, 'sent')}</td><td className="m">{exch(d, q.rcvd, 'rcvd')}</td>
-                      <td>{q.dupe ? <span className="chip">Dupe</span> : q.newMults.map((m) => <span key={m} className="chip info" style={{ marginRight: 3 }}>{m.replace(/^[^:]*:/, '')}</span>)}</td><td className="m">{q.points}</td>
+                      <td>{q.out ? <span className="chip warn" title={`Does not count: ${q.out}`}>{q.out.startsWith('deleted') ? 'Deleted' : 'No credit'}</span> : q.problems.length ? <span className="chip warn" title={q.problems.join('; ')} style={{ marginRight: 3 }}>Check</span> : null}{q.dupe ? <span className="chip">Dupe</span> : q.newMults.map((m) => <span key={m} className="chip info" style={{ marginRight: 3 }}>{m.replace(/^[^:]*:/, '')}</span>)}</td><td className="m">{q.points}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>
-                        <button className="btn" type="button" style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => { setEditing(q); setCall(q.call); setRcvd(q.rcvd); callRef.current?.focus(); }}>Fix</button>{' '}
+                        <button className="btn" type="button" title={q.out?.startsWith('deleted') ? 'Deleted in the logbook. Fix, then Enter, puts it back.' : undefined} style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => { setEditing(q); setCall(q.call); setRcvd(q.rcvd); callRef.current?.focus(); }}>Fix</button>{' '}
                         <button className="btn" type="button" style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => void (async () => { if (await confirmAsk({ title: `Delete ${q.call} (QSO ${q.n})?`, action: 'Delete', danger: true })) await contestApi.remove(id, q.id).then((r) => { setMsg(r.mainLog.startsWith('kept') ? `QSO ${q.n} deleted from the contest log. The main logbook ${r.mainLog.replace('kept: ', 'keeps it: ')}.` : `QSO ${q.n} deleted.`); return reload(); }); })()}>Delete</button>
                       </td>
                     </tr>
@@ -411,18 +469,35 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
   );
 }
 
-function Logging() {
+/** What you send, when the log was started without it: the exchange is worth nothing with a hole in it. */
+function SentForm({ id, session, fields, done }: { id: number; session: Session; fields: ContestDef['sent']; done: () => void }) {
+  const [v, setV] = useState<Record<string, string>>({});
+  const [err, setErr] = useState('');
+  const full = fields.every((f) => v[f.key]?.trim());
+  return (
+    <form className="soft" aria-label="What you send" style={{ fontSize: 13, padding: '10px 14px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}
+      onSubmit={(e) => { e.preventDefault(); if (full) contestApi.update(id, { sent: { ...session.sent, ...v } }).then(done, (x: Error) => setErr(x.message)); }}>
+      <span><b>What do you send?</b> This log has no {fields.map((f) => f.label.toLowerCase()).join(', ')} yet.</span>
+      {fields.map((f) => <input key={f.key} className="inp m" aria-label={f.label} placeholder={f.label} value={v[f.key] ?? ''} onChange={(e) => setV({ ...v, [f.key]: e.target.value.toUpperCase() })} style={{ width: 110 }} />)}
+      <button className="btn" disabled={!full}>Save</button>
+      {err && <span role="alert">{err}</span>}
+    </form>
+  );
+}
+
+function Logging({ onLogging }: { onLogging: (on: boolean) => void }) {
   const list = useLoad(() => contestApi.sessions(), []);
   const [start, setStart] = useQueryState('start', '');
   const [pick, setPick] = useState<number | null>(null);
   const [fresh, setFresh] = useState(false);
   const active = useMemo(() => list.data?.find((s) => !s.endedAt), [list.data]);
   useEffect(() => { if (start) setPick(null); }, [start]);
+  // Picked in the calendar: its own running log if there is one, else a new log
+  const same = start ? list.data?.find((s) => !s.endedAt && s.title === start) : undefined;
+  const id = pick ?? (start ? same?.id ?? null : fresh ? null : active?.id ?? null);
+  useEffect(() => { onLogging(id !== null && !list.data?.find((s) => s.id === id)?.endedAt); }, [id, list.data]); // eslint-disable-line react-hooks/exhaustive-deps
   if (list.error) return <Failed error={list.error} retry={list.reload} />;
   if (!list.data) return <Loading />;
-  // Picked in the calendar: its own running log if there is one, else a new log
-  const same = start ? list.data.find((s) => !s.endedAt && s.title === start) : undefined;
-  const id = pick ?? (start ? same?.id ?? null : fresh ? null : active?.id ?? null);
   const past = list.data.filter((s) => s.endedAt);
   return (
     <>
@@ -443,13 +518,17 @@ function Logging() {
 }
 
 export default function Contest() {
+  // while a log is open the calendar is out of the way
+  const [logging, setLogging] = useState(false);
+  const [cal, setCal] = useState(false);
   return (
     <>
       <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <h1>Contest</h1>
+        <h1>Contest</h1><div style={{ flex: 1 }} />
+        {logging && <button type="button" className="btn" aria-expanded={cal} onClick={() => setCal(!cal)}>{cal ? 'Hide the calendar' : 'Contest calendar'}</button>}
       </header>
-      <Calendar />
-      <Logging />
+      {(!logging || cal) && <Calendar />}
+      <Logging onLogging={setLogging} />
       <style>{`
         .ct-t th { padding: 7px 12px; } .ct-t td { padding: 7px 12px; }
         @media (max-width: 1000px) { .ct-stats { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; } }

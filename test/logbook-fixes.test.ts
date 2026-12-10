@@ -185,7 +185,7 @@ test('ADIF export: LoTW in LOTW_ fields, paper cards in QSL_, no internal fields
   assert.equal(ra!.QSL_RCVD, undefined, "LoTW's QSL_RCVD is not a paper card");
   assert.equal(rb!.QSL_RCVD, 'Y');
   assert.equal(rb!.QSL_RCVD_VIA, 'B');
-  assert.equal(rb!.LOTW_QSL_SENT, 'R');
+  assert.equal(rb!.LOTW_QSL_SENT, 'N', 'a busted call is never sent');
   assert.equal(rb!.APP_W1GIV_BUSTED, undefined);
   assert.equal(exportRecords(log, [log.qso(b.id)!], { internal: true })[0]!.APP_W1GIV_BUSTED, 'Y');
 });

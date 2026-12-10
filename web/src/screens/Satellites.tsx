@@ -154,6 +154,7 @@ export default function Satellites() {
   const [modeQ, setModeF] = useQueryState('mode', 'use');
   const modeF = SHOWS[modeQ] ? modeQ : 'use';
   const [selId, setSel] = useState<string>();
+  const [linkSel, setLink] = useState<{ norad: number; i: number }>();
   const setNote = (t: string) => say(t);
   const [track, setTrack] = useState<TrackState | null>(null);
   const loadTrack = () => trackApi.get().then((r) => setTrack(r.track), () => {});
@@ -187,6 +188,9 @@ export default function Satellites() {
   };
   const setRems = (rem.data?.sats ?? []).filter((x) => Date.parse(x.los) > now).sort((x, y) => x.aos.localeCompare(y.aos));
   const loggable = (satsQ.data?.sats ?? []).filter((s) => s.primary?.uplink && (s.active || s.norad === sel?.norad) && s.kind !== 'Other').sort((x, y) => x.sat.localeCompare(y.sat));
+  // AO-7 and a few others carry more than one voice link: Doppler tracking follows the one picked
+  const voice = si?.primary ? [si.primary, ...((si as typeof si & { also?: NonNullable<SatInfo['primary']>[] }).also ?? [])] : [];
+  const lk = voice[linkSel?.norad === sel?.norad ? linkSel?.i ?? 0 : 0] ?? voice[0];
   const inPass = sel ? Date.parse(sel.aos) <= now : false;
   // The server arms only within 15 min of AOS, so the rig stays free for the operator until then
   const armFrom = sel ? Date.parse(sel.aos) - ARM_LEAD_MS : 0;
@@ -249,7 +253,8 @@ export default function Satellites() {
             <section className="card" aria-label={`${sel.sat} pass`} style={{ padding: '18px 20px', display: 'flex', gap: 24, flexWrap: 'wrap', alignItems: 'center' }}>
               {drawn ? <SkyPlot p={drawn} now={now} /> : <div style={{ width: 240, height: 240, maxWidth: '100%' }}>{trackQ.error ? <Failed error={trackQ.error} retry={trackQ.reload} /> : <Loading />}</div>}
               <div style={{ flex: 1, minWidth: 'min(260px, 100%)', display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><span style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.01em' }}>{sel.sat}</span>{si?.primary && <span className="chip" style={{ whiteSpace: 'normal', height: 'auto', minHeight: 22, padding: '3px 8px' }}>{si.primary.description}</span>}</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><span style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.01em' }}>{sel.sat}</span>{voice.length > 1 ? <select className="inp" aria-label="Transponder" style={{ width: 'auto', maxWidth: '100%' }} value={voice.indexOf(lk!)} onChange={(e) => setLink({ norad: sel.norad, i: Number(e.target.value) })}>{voice.map((v, i) => <option key={i} value={i}>{v.description}</option>)}</select>
+                  : lk && <span className="chip" style={{ whiteSpace: 'normal', height: 'auto', minHeight: 22, padding: '3px 8px' }}>{lk.description}</span>}</div>
                 <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
                   <div><div className="lbl">{inPass ? 'LOS' : 'AOS'}</div><div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}><span className="m" style={{ fontSize: 26, fontWeight: 600 }}>{countdown(secsTo)}</span><span className="m" style={{ fontSize: 15, color: 'var(--ink2)' }}>{hhmm(inPass ? sel.los : sel.aos)} UTC</span></div></div>
                   <div><div className="lbl">{inPass ? 'ROSE AT' : 'RISES'}</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{inPass ? `${hhmm(sel.aos)} · ` : ''}{sel.aosAz}° {dir(sel.aosAz)}</div></div>
@@ -259,7 +264,7 @@ export default function Satellites() {
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   {tracking(track) && track!.norad === sel.norad
                     ? <button className="btn" onClick={() => trackApi.stop().then(loadTrack, (e: Error) => setNote(e.message))}>Stop Doppler tracking</button>
-                    : <button className="btn bp" disabled={!!noCtl || tooEarly} title={noCtl || (tooEarly ? armNote : undefined)} onClick={() => trackApi.arm(sel.norad, sel.aos).then((t) => { setTrack(t); setNote(inPass ? `Doppler tracking armed for ${sel.sat}: the rig follows it from now to LOS at ${hhmm(sel.los)} UTC. ${LOCKED}` : `Doppler tracking armed for ${sel.sat}: the rig follows it from AOS at ${hhmm(sel.aos)} UTC to LOS. ${LOCKED}`); }, (e: Error) => setNote(e.message.startsWith('busy:') ? e.message : `Not armed: ${e.message}`))}>Arm Doppler tracking</button>}
+                    : <button className="btn bp" disabled={!!noCtl || tooEarly} title={noCtl || (tooEarly ? armNote : undefined)} onClick={() => trackApi.arm(sel.norad, sel.aos, lk?.description).then((t) => { setTrack(t); setNote(inPass ? `Doppler tracking armed for ${sel.sat}: the rig follows it from now to LOS at ${hhmm(sel.los)} UTC. ${LOCKED}` : `Doppler tracking armed for ${sel.sat}: the rig follows it from AOS at ${hhmm(sel.aos)} UTC to LOS. ${LOCKED}`); }, (e: Error) => setNote(e.message.startsWith('busy:') ? e.message : `Not armed: ${e.message}`))}>Arm Doppler tracking</button>}
                   {!inPass && <button className="btn" aria-pressed={!!reminderOf(sel)} onClick={() => remind(sel)}>{reminderOf(sel) ? 'Reminder set · remove' : 'Remind me 5 min before'}</button>}
                   {!noCtl && tooEarly && !(tracking(track) && track!.norad === sel.norad) && <span style={{ fontSize: 12, color: 'var(--muted)', flexBasis: '100%' }}>{armNote}</span>}
                   {noCtl && !(tracking(track) && track!.norad === sel.norad) && <span style={{ fontSize: 12, color: 'var(--muted)', flexBasis: '100%' }}>{noCtl}</span>}
@@ -268,11 +273,11 @@ export default function Satellites() {
             </section>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(260px, 100%),1fr))', gap: 16 }}>
-              <LinkCard label="Uplink" l={si?.primary?.uplink} p={drawn ?? sel} now={now} up />
-              <LinkCard label="Downlink" l={si?.primary?.downlink} p={drawn ?? sel} now={now} up={false} />
+              <LinkCard label="Uplink" l={lk?.uplink} p={drawn ?? sel} now={now} up />
+              <LinkCard label="Downlink" l={lk?.downlink} p={drawn ?? sel} now={now} up={false} />
             </div>
 
-            <div style={{ fontSize: 12, color: 'var(--muted)' }}>Frequencies from the SatNOGS DB, updated {ago(satsQ.data?.txUpdated ?? null, now)}.</div>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>{lk && lk !== voice[0] && `Log a pass uses ${voice[0]!.description}. `}Frequencies from the SatNOGS DB, updated {ago(satsQ.data?.txUpdated ?? null, now)}.</div>
           </div>
         )}
       </div>

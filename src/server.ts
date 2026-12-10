@@ -7,7 +7,9 @@
 //   GET  /api/qsos.adi               same filters, as ADIF
 //   GET  /api/qsos/:id               one QSO with every field
 //   PUT  /api/qsos/:id               change a QSO (call, band, mode, time, reports, name, notes); a sent one is corrected
-//   DELETE /api/qsos/:id             delete a QSO LoTW has not seen; a sent one is marked busted
+//   DELETE /api/qsos/:id             delete a QSO LoTW has not seen; a sent one is marked busted. ?call= &updated= (as the
+//                                   page showed it) refuse with 409 when it is not that any more
+//   POST /api/qsos/:id/unbust        a QSO marked busted by mistake counts again
 //   POST /api/qsos                   log QSOs: a JSON object or array of ADIF fields, or an ADIF body
 //   POST /api/import?name=           import an ADIF file (raw bytes): history too, archive stations included
 //   POST /api/sync                   run the LoTW sync now (?upload=false to only pull)
@@ -19,17 +21,18 @@
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { awards, contests } from './extras.js';
+import { isBusy, patientFetch, writable, writeProblem } from './dbsafe.js';
 import { sendBody, serveStatic } from './http.js';
 import { stationsJson } from './features/profiles.js';
 import { FEATURES } from './features/index.js';
 import { Reply, type Ctx } from './features/types.js';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Config } from './config.js';
-import { Log, type QsoEdit, type QsoFilter, type QsoRow } from './db.js';
+import { Conflict, isBusted, isSent, Log, LosesConfirmation, uploadProblem, type QsoEdit, type QsoFilter, type QsoRow } from './db.js';
 import { writeAdif, type AdifRecord } from './adif.js';
-import { importAdifText } from './importer.js';
+import { importAdif } from './importer.js';
 import { parseAdif } from './adif.js';
-import { newQsoProblems } from './stations.js';
+import { assignStation, newQsoProblems } from './stations.js';
 export { newQsoProblems };
 import { sync, transientFailure } from './sync.js';
 import { listCertificates, type CertInfo } from './lotw/tqsl.js';
@@ -38,15 +41,17 @@ import { kickQrz, qrzStatus, qrzSync, type QrzRunSummary } from './qrzlog/sync.j
 
 /** `linked`: station ids with a QRZ logbook (QRZ_LOGBOOKS); omitted, QRZ state is shown without it. */
 export function qsoJson(r: QsoRow, linked?: Record<string, string>) {
+  const fields = Log.fullFields(r);
   return {
     id: r.id, station: r.station, call: r.call, band: r.band, mode: r.mode, submode: r.submode || undefined,
-    time: r.ts, freq: r.freq ?? undefined, source: r.source,
-    lotw: { status: r.lotw_status, uploadedAt: r.lotw_uploaded_at ?? undefined, confirmed: r.lotw_qsl === 1, confirmedOn: r.lotw_qsl_date ?? undefined },
+    time: r.ts, freq: r.freq ?? undefined, source: r.source, updated: r.updated_at,
+    lotw: { status: r.lotw_status, uploadedAt: r.lotw_uploaded_at ?? undefined, confirmed: r.lotw_qsl === 1, confirmedOn: r.lotw_qsl_date ?? undefined,
+      sent: isSent(r), /** why it stays off LoTW */ problem: (r.lotw_status === 'not_for_upload' && !isBusted(r) && uploadProblem(fields)) || undefined },
     qrz: {
       status: r.qrz_status ?? 'new', linked: linked ? !!linked[r.station] : undefined, logid: r.qrz_logid ?? undefined,
       uploadedAt: r.qrz_uploaded_at ?? undefined, confirmedOn: r.qrz_confirmed_at ?? undefined, error: r.qrz_error ?? undefined,
     },
-    fields: Log.fullFields(r),
+    fields,
   };
 }
 
@@ -111,6 +116,7 @@ let running: Promise<unknown> | null = null;
 /** Run one sync at a time; record the result and ping the heartbeat monitor. */
 export async function runSync(cfg: Config, log: Log, opts: { upload?: boolean; qrz?: boolean } = {}) {
   if (running) throw new Error('a sync is already running');
+  await writable(log);
   return withLock(log, 'sync', () => runSyncLocked(cfg, log, opts));
 }
 
@@ -122,7 +128,7 @@ export async function withLock<T>(log: Log, name: string, fn: () => Promise<T>):
 
 async function runSyncLocked(cfg: Config, log: Log, opts: { upload?: boolean; qrz?: boolean }) {
   const started = new Date().toISOString();
-  const p = sync(cfg, log, opts);
+  const p = sync(cfg, log, { ...opts, fetchImpl: patientFetch(log) });
   running = p;
   try {
     const res = await p;
@@ -165,7 +171,7 @@ async function startQrz(cfg: Config, log: Log, opts: { station?: string; retryEr
   const linked = cfg.qrzLogbooks ?? {};
   if (!Object.keys(linked).length) return { status: 400, body: { error: 'no QRZ logbook is linked: set QRZ_LOGBOOKS (stationId=APIKEY, comma separated)' } };
   if (opts.station && !linked[opts.station]) return { status: 400, body: { error: `station ${opts.station} has no QRZ logbook linked` } };
-  const p = qrzSync(cfg, log, opts);
+  const p = qrzSync(cfg, log, { ...opts, fetchImpl: patientFetch(log) });
   qrzRunning = p;
   p.catch((e: Error) => log.event('qrz', false, `QRZ sync: ${e.message}`)).finally(() => { qrzRunning = null; });
   let timer: NodeJS.Timeout | undefined;
@@ -263,17 +269,33 @@ function send(res: ServerResponse, code: number, body: unknown, type = 'applicat
   void sendBody(res, code, `${type}; charset=utf-8`, type === 'application/json' ? JSON.stringify(body) : String(body));
 }
 
+/** An answer other than 500. */
+class HttpError extends Error { constructor(readonly status: number, message: string) { super(message); } }
+
+/** A count in a query: undefined when it is not there; anything but digits is refused. */
+function countOf(q: URLSearchParams, k: string): number | undefined {
+  const v = q.get(k);
+  if (!v) return undefined;
+  if (!/^\d{1,9}$/.test(v)) throw new HttpError(400, `${k} must be a whole number`);
+  return Number(v);
+}
+function jsonBody(text: string): unknown {
+  try { return JSON.parse(text); } catch { throw new HttpError(400, 'send JSON'); }
+}
+
 async function readBody(req: IncomingMessage, max = 20 * 1024 * 1024): Promise<string> {
   return (await readBytes(req, max)).toString('utf8');
 }
 
 /** The body as bytes (ADIF lengths are byte counts: a latin1 file must not be re-decoded). */
 async function readBytes(req: IncomingMessage, max = 20 * 1024 * 1024): Promise<Buffer> {
+  if (Number(req.headers['content-length']) > max) throw new HttpError(413, 'body too large');
   let size = 0;
   const chunks: Buffer[] = [];
-  for await (const c of req) {
+  // not destroyed on the way out: the answer still goes back on it
+  for await (const c of req.iterator({ destroyOnReturn: false })) {
     size += (c as Buffer).length;
-    if (size > max) throw new Error('body too large');
+    if (size > max) throw new HttpError(413, 'body too large');
     chunks.push(c as Buffer);
   }
   return Buffer.concat(chunks);
@@ -286,17 +308,19 @@ const WEB_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', 'web', 'dis
  * The app has no login, so a request that changes anything must prove it came from this app's own page or a local
  * tool: it carries the header `X-W1GIV: 1`. A browser sends a custom header cross-site only after a CORS preflight,
  * which this server never answers, so another web page cannot forge it (form posts and text/plain fetches included).
- * Cross-site Sec-Fetch-Site or a foreign Origin is refused as well, and W1GIV_HOSTS (comma list) pins the Host header
+ * Cross-site Sec-Fetch-Site (reads of /api/ too) or a foreign Origin is refused as well, and W1GIV_HOSTS (comma list) pins the Host header
  * against DNS rebinding. Returns the refusal, or null to go on.
  */
-export function guard(req: { method?: string; headers: Record<string, string | string[] | undefined> }): { status: number; error: string } | null {
+export function guard(req: { method?: string; url?: string; headers: Record<string, string | string[] | undefined> }): { status: number; error: string } | null {
   const h = (k: string) => { const v = req.headers[k]; return Array.isArray(v) ? v[0] : v; };
   const host = (h('host') ?? '').toLowerCase();
   const allowed = (process.env.W1GIV_HOSTS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
   const hostName = host.replace(/:\d+$/, '');
   if (allowed.length && !['localhost', '127.0.0.1', '172.17.0.1', ''].includes(hostName) && !allowed.includes(hostName)) return { status: 421, error: `unknown host ${hostName}` };
-  if (req.method === 'GET' || req.method === 'HEAD') return null;
-  if (h('sec-fetch-site') === 'cross-site') return { status: 403, error: 'cross-site request refused' };
+  const reads = req.method === 'GET' || req.method === 'HEAD';
+  // another site's page may link here, but not load the log (or start the radio's sound) from its own
+  if (h('sec-fetch-site') === 'cross-site' && (!reads || /^\/+api\//i.test(req.url ?? ''))) return { status: 403, error: 'cross-site request refused' };
+  if (reads) return null;
   const origin = h('origin');
   if (origin && origin !== 'null') {
     try { if (new URL(origin).host.toLowerCase() !== host) return { status: 403, error: 'cross-origin request refused' }; } catch { return { status: 403, error: 'bad Origin' }; }
@@ -308,21 +332,36 @@ export function guard(req: { method?: string; headers: Record<string, string | s
 /** "application/json; charset=utf-8" is JSON; "text/plain; x=json" is not. */
 export const isJson = (ct: string | undefined) => (ct ?? '').split(';')[0]!.trim().toLowerCase() === 'application/json';
 
+const BUSY = 'the log is in use by another program; try again in a moment';
+/** How long a change waits for another program to finish with the log. */
+const BUSY_WAIT_MS = 30_000;
+/**
+ * What drives the radio, above all what stops it, waits for nothing: a Halt behind a busy log is no Halt. Everything
+ * else that changes something waits its turn.
+ */
+export const NO_WAIT = /^\/api\/(wsjtx\/(halt|reply|freetext|audio|configure|clear|replay|location|configuration|restart-rig)|tune(\/tuner)?|scanner\/(start|stop|pause|resume|skip)|sats\/track(\/stop)?|rigs\/(\d+|active)\/(set|morse))$/;
+
 export function createApp(cfg: Config, log: Log) {
   return createServer(async (req, res) => {
-    const url = new URL(req.url ?? '/', 'http://local');
-    const p = url.pathname;
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
     try {
+      let url: URL;
+      try { url = new URL(`http://local${req.url ?? '/'}`); } catch { return send(res, 400, { error: 'bad address' }); }
+      const p = url.pathname, method = req.method === 'HEAD' ? 'GET' : req.method;
       const refused = guard(req);
       if (refused) return send(res, refused.status, { error: refused.error });
-      if (req.method === 'GET' && p === '/healthz') return send(res, 200, { ok: true });
-      if (req.method === 'GET' && p === '/api/status') return send(res, 200, await statusReport(cfg, log));
-      if (req.method === 'GET' && p === '/api/stations') return send(res, 200, stationsJson(cfg, log));
-      if (req.method === 'GET' && p === '/api/facets') return send(res, 200, log.facets());
-      if (req.method === 'GET' && p === '/api/awards') return send(res, 200, awards(log, url.searchParams.get('station') || undefined));
-      if (req.method === 'GET' && p === '/api/contests') return send(res, 200, await contests());
-      if (req.method === 'GET' && (p === '/api/qsos' || p === '/api/qsos.adi')) {
+      if (method === 'GET' && p === '/healthz') {
+        const problem = writeProblem(log);
+        return problem ? send(res, 503, { ok: false, error: `the log cannot be written: ${problem}` }) : send(res, 200, { ok: true });
+      }
+      // another program writing the log (an import on the command line): wait for it here, without holding up the server
+      if (method !== 'GET' && p.startsWith('/api/') && !NO_WAIT.test(p) && !await writable(log, BUSY_WAIT_MS)) return send(res, 503, { error: BUSY });
+      if (method === 'GET' && p === '/api/status') return send(res, 200, await statusReport(cfg, log));
+      if (method === 'GET' && p === '/api/stations') return send(res, 200, stationsJson(cfg, log));
+      if (method === 'GET' && p === '/api/facets') return send(res, 200, log.facets());
+      if (method === 'GET' && p === '/api/awards') return send(res, 200, awards(log, url.searchParams.get('station') || undefined));
+      if (method === 'GET' && p === '/api/contests') return send(res, 200, await contests());
+      if (method === 'GET' && (p === '/api/qsos' || p === '/api/qsos.adi')) {
         const q = url.searchParams;
         const get = (k: string) => q.get(k) || undefined;
         const filter: QsoFilter = {
@@ -340,8 +379,8 @@ export function createApp(cfg: Config, log: Log) {
         }
         const rows = log.qsos({
           ...filter,
-          limit: q.get('limit') ? Number(q.get('limit')) : p.endsWith('.adi') ? undefined : 500,
-          offset: q.get('offset') ? Number(q.get('offset')) : undefined,
+          limit: countOf(q, 'limit') ?? (p.endsWith('.adi') ? undefined : 500),
+          offset: countOf(q, 'offset'),
         });
         if (p.endsWith('.adi')) {
           res.setHeader('Content-Disposition', `attachment; filename="w1giv-${rows.length}-qsos.adi"`);
@@ -351,36 +390,42 @@ export function createApp(cfg: Config, log: Log) {
         return send(res, 200, rows.map((r) => qsoJson(r, cfg.qrzLogbooks)));
       }
       const one = p.match(/^\/api\/qsos\/(\d+)$/);
-      if (req.method === 'GET' && one) {
+      if (method === 'GET' && one) {
         const r = log.qso(Number(one[1]));
         return r ? send(res, 200, qsoJson(r, cfg.qrzLogbooks)) : send(res, 404, { error: 'not found' });
       }
       const undo = /^\/api\/qsos\/restore\/(\d+)$/.exec(p);
       if (req.method === 'POST' && undo) {
-        try { const id = log.restoreQso(Number(undo[1])); kickQrz(cfg, log); return send(res, 200, { id }); } catch (e) { return send(res, 422, { error: (e as Error).message }); }
+        try { const id = log.restoreQso(Number(undo[1])); kickQrz(cfg, log); return send(res, 200, { id }); } catch (e) { return send(res, e instanceof Conflict ? 409 : 422, { error: (e as Error).message }); }
+      }
+      const unbust = /^\/api\/qsos\/(\d+)\/unbust$/.exec(p);
+      if (req.method === 'POST' && unbust) {
+        try { log.unbust(Number(unbust[1])); kickQrz(cfg, log); return send(res, 200, { id: Number(unbust[1]) }); } catch (e) { return send(res, e instanceof Conflict ? 409 : 422, { error: (e as Error).message }); }
       }
       if ((req.method === 'PUT' || req.method === 'DELETE') && one) {
         const id = Number(one[1]);
         if (!log.qso(id)) return send(res, 404, { error: 'not found' });
         try {
-          if (req.method === 'DELETE') { const r = log.deleteQso(id); kickQrz(cfg, log); return send(res, 200, r); }
+          if (req.method === 'DELETE') { log.expect(id, { call: url.searchParams.get('call'), updated: url.searchParams.get('updated') }); const r = log.deleteQso(id); kickQrz(cfg, log); return send(res, 200, r); }
           const body = JSON.parse((await readBody(req)) || '{}') as Record<string, unknown>;
           const edit: QsoEdit = {};
           for (const k of ['call', 'band', 'mode', 'submode', 'freq', 'time', 'rstSent', 'rstRcvd', 'grid', 'name', 'qth', 'comment', 'notes'] as const) {
             if (body[k] !== undefined && body[k] !== null) edit[k] = String(body[k]);
           }
+          if (body.loseConfirmation === true) edit.loseConfirmation = true;
+          log.expect(id, body.expect as { call?: string; updated?: string } | undefined);
           const r = log.editQso(id, edit);
           kickQrz(cfg, log);
           return send(res, 200, { ...r, qso: qsoJson(log.qso(r.id)!, cfg.qrzLogbooks) });
         } catch (e) {
           if (e instanceof SyntaxError) return send(res, 400, { error: 'send JSON' });
-          return send(res, 422, { error: (e as Error).message });
+          return send(res, e instanceof Conflict ? 409 : 422, { error: (e as Error).message, ...(e instanceof LosesConfirmation ? { losesConfirmation: true } : {}) });
         }
       }
       if (req.method === 'POST' && p === '/api/import') {
         // A whole file, history included: archive stations may be filled, nothing is refused for its station
         const name = (url.searchParams.get('name') ?? 'upload.adi').replace(/[^\w.\- ]/g, '').slice(0, 80) || 'upload.adi';
-        const imported = importAdifText(log, await readBytes(req), `import:${name}`);
+        const imported = await importAdif(log, await readBytes(req), `import:${name}`);
         kickQrz(cfg, log);
         return send(res, 200, imported);
       }
@@ -388,14 +433,21 @@ export function createApp(cfg: Config, log: Log) {
         const body = await readBody(req);
         let adif = body;
         if (isJson(req.headers['content-type'])) {
-          const parsed = JSON.parse(body) as AdifRecord | AdifRecord[];
+          const parsed = jsonBody(body) as AdifRecord | AdifRecord[];
           const list = (Array.isArray(parsed) ? parsed : [parsed]).map((r) =>
             Object.fromEntries(Object.entries(r).map(([k, v]) => [k.toUpperCase(), String(v)])));
           adif = writeAdif(list);
         }
-        const refused = newQsoProblems(cfg, parseAdif(adif).records);
+        const records = parseAdif(adif).records;
+        // the station first; then what the log form would refuse (this goes to LoTW)
+        const refused = newQsoProblems(cfg, records);
+        if (!refused.length) records.forEach((r, index) => {
+          const st = cfg.stations.find((s) => s.id === assignStation(r, cfg.stations))!;
+          const reason = uploadProblem({ STATION_CALLSIGN: st.callsign, ...r });
+          if (reason) refused.push({ index, call: r.CALL, reason });
+        });
         if (refused.length) return send(res, 422, { error: 'nothing was logged', refused });
-        const imported = importAdifText(log, adif, 'api');
+        const imported = await importAdif(log, adif, 'api');
         kickQrz(cfg, log);
         return send(res, 200, imported);
       }
@@ -404,30 +456,38 @@ export function createApp(cfg: Config, log: Log) {
         const r = await runSync(cfg, log, { upload: url.searchParams.get('upload') !== 'false' });
         return send(res, 200, r);
       }
-      if (req.method === 'GET' && p === '/api/qrz') return send(res, 200, qrzStatus(cfg, log, qrzBusy(log)));
+      if (method === 'GET' && p === '/api/qrz') return send(res, 200, qrzStatus(cfg, log, qrzBusy(log)));
       if (req.method === 'POST' && p === '/api/qrz/sync') {
         const r = await startQrz(cfg, log, { station: url.searchParams.get('station') || undefined, retryErrors: url.searchParams.get('retry') === 'errors' });
         return send(res, r.status, r.body);
       }
       for (const f of FEATURES) for (const r of f.routes ?? []) {
-        if (r.method !== req.method) continue;
+        if (r.method !== method) continue;
         const m = typeof r.path === 'string' ? (r.path === p ? { groups: {} } : null) : p.match(r.path);
         if (!m) continue;
         const ctx: Ctx = {
           cfg, log, req, res, url, params: { ...(m.groups ?? {}) },
           body: async () => {
             const text = await readBody(req);
-            return isJson(req.headers['content-type']) ? JSON.parse(text || 'null') : text;
+            const b: unknown = isJson(req.headers['content-type']) ? jsonBody(text || 'null') : text;
+            if (!NO_WAIT.test(p) && !await writable(log, BUSY_WAIT_MS)) throw new HttpError(503, BUSY);
+            return b;
           },
         };
         const out = await r.handle(ctx);
+        if (req.method === 'HEAD' && res.headersSent && !res.writableEnded) res.end(); // a stream: only its headers
         if (res.headersSent || res.writableEnded) return;
         if (out instanceof Reply) return send(res, out.status, out.body, out.type);
         return send(res, 200, out ?? { ok: true });
       }
-      if (req.method === 'GET' && !p.startsWith('/api/') && serveStatic(WEB_ROOT, p, res, url.searchParams.get('v'))) return;
+      if (method === 'GET' && !p.startsWith('/api/') && serveStatic(WEB_ROOT, p, res, url.searchParams.get('v'))) return;
       return send(res, 404, { error: 'not found' });
     } catch (e) {
+      if (e instanceof HttpError) {
+        if (e.status === 413) res.setHeader('Connection', 'close'); // the rest of it is not read
+        return send(res, e.status, { error: e.message });
+      }
+      if (isBusy(e)) return send(res, 503, { error: BUSY });
       return send(res, 500, { error: (e as Error).message });
     }
   });

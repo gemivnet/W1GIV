@@ -13,6 +13,8 @@ import { satsStatus } from './sats.js';
 import { solarHealth } from './solar.js';
 import { spotSources } from './spots.js';
 import { hubFor } from './wsjtx.js';
+import { writeProblem } from '../dbsafe.js';
+import { unloggedCount } from './unlogged.js';
 import { Reply, type Feature } from './types.js';
 
 export interface FeedHealth {
@@ -36,6 +38,10 @@ export function feeds(cfg: Config, log: Log, now = clock().getTime()): FeedHealt
     out.push({ ...rest, stale });
   };
   const env = process.env;
+
+  // the log itself: a full disk, or QSOs from WSJT-X still waiting to get in
+  const problem = writeProblem(log), waiting = unloggedCount(log);
+  add({ id: 'log', label: 'Log can be written', enabled: true, okAt: problem ? null : clock().toISOString(), error: problem ?? (waiting ? `${waiting} QSO${waiting === 1 ? '' : 's'} waiting to be saved` : null), maxAgeH: null, alert: true, down: !!problem || waiting > 0 });
 
   const last = log.getState('sync.last');
   const sync = last ? JSON.parse(last) as { finished?: string; ok?: boolean; error?: string } : null;

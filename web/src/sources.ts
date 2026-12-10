@@ -36,7 +36,7 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
   contest: { file: 'Contest.tsx', route: '/contest', panels: [
     { panel: 'Contest calendar', real: '/api/contests (WA7BNM RSS)' },
     { panel: 'Log it (rules and mode for a calendar row)', real: '/api/contest/match' },
-    { panel: 'Contest logging, score, rate, mults needed, Cabrillo', real: '/api/contest/sessions (also writes the main log)' },
+    { panel: 'Contest logging, score, rate, mults needed, Cabrillo', real: '/api/contest/sessions (also writes the main log; start and end from /api/contests)' },
     { panel: 'Band map (assisted only)', real: '/api/contest/sessions/:id/bandmap (live spots)' },
     { panel: 'F-keys (CW)', real: 'POST /api/rigs/active/morse (rigctld send_morse)' },
   ] },
@@ -54,7 +54,7 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
     { panel: 'Behind a state, entity, zone or grid', real: '/api/awards/detail (contacts that count, live spots that would fill it)' },
     { panel: 'Missing entities', real: '/api/awards/missing (cty country list less what is worked)' },
     { panel: 'DXCC, WAS, by band, entities', real: '/api/awards (DXCC field, else the cty resolver; confirmed = LoTW)' },
-    { panel: 'VUCC, WAZ, contacts by rig', real: '/api/awards (GRIDSQUARE 6 m and up, CQZ else resolver, MY_RIG)' },
+    { panel: 'VUCC, WAZ', real: '/api/awards (GRIDSQUARE 6m and up, CQZ else resolver)' },
   ] },
   rigs: { file: 'Rigs.tsx', route: '/rigs', panels: [
     { panel: 'Rig list, detail, presets, add / edit / remove / make active', real: '/api/rigs, /api/rigs/antennas (rig inventory)' },
@@ -70,7 +70,7 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
     { panel: 'NanoVNA: calibrate, measure, live SWR, scans and comparisons', real: '/api/vna/* (the NanoVNA on the shack PC, through desktop/w1giv-vna.ps1)' },
   ] },
   perf: { file: 'Performance.tsx', route: '/performance', panels: [
-    { panel: 'Compare, trend (against the neighbours)', real: '/api/perf/compare, /api/perf/daily (PSK Reporter, wspr.live, WSJT-X decodes, transmissions)' },
+    { panel: 'Compare, trend (against the neighbors)', real: '/api/perf/compare, /api/perf/daily (PSK Reporter, wspr.live, WSJT-X decodes, transmissions)' },
     { panel: 'Antenna variants', real: '/api/perf/variants' },
     { panel: 'Always collecting', real: '/api/perf/status' },
   ] },
@@ -95,7 +95,7 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
     { panel: 'Arm Doppler tracking', real: '/api/sats/track (retunes the rig over rigctld, AOS to LOS)' },
   ] },
   nets: { file: 'Nets.tsx', route: '/nets', panels: [
-    { panel: 'Week and month calendar, detail card, check-in', real: '/api/nets/calendar, POST /api/nets/checkins (net directory sheet, your nets, hamfests, /api/contests, satellite passes you set a reminder for)' },
+    { panel: 'Week and month calendar, detail card, check-in', real: '/api/nets/calendar, POST /api/nets/checkins (net directory sheet, your nets, hamfests, satellite passes you set a reminder for)' },
     { panel: 'Tune, Log', real: 'POST /api/rigs/active (rigctld), then the log form' },
     { panel: 'New net, New sked, Skeds, Your nets', real: '/api/nets/mine (POST, PUT, DELETE)' },
     { panel: 'Browse directory', real: '/api/nets/directory, POST/DELETE /api/nets/directory/:key/follow' },

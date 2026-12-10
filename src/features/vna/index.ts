@@ -12,6 +12,7 @@
 //   GET  /api/vna/scans?antenna=, GET /api/vna/scans/:id (analysis), GET /api/vna/scans/:id.s1p,
 //   DELETE /api/vna/scans/:id, POST /api/vna/scans/:id/baseline, POST /api/vna/import
 // While the analyser works, transmitting is held (wsjtx.ts holdTx): it may be on the radio's own coax.
+import { rollback } from '../../dbsafe.js';
 import type { Log } from '../../db.js';
 import type { Config } from '../../config.js';
 import type { Ctx, Feature } from '../types.js';
@@ -146,7 +147,7 @@ export function saveScan(log: Log, s: { antennaId: number; taken: string; locati
     }
     log.db.exec('COMMIT');
     return id;
-  } catch (e) { log.db.exec('ROLLBACK'); throw e; }
+  } catch (e) { rollback(log.db); throw e; }
 }
 function scanRow(log: Log, id: number): ScanRow {
   const r = log.db.prepare('SELECT * FROM vna_scans WHERE id = ?').get(id) as ScanRow | undefined;
@@ -162,10 +163,23 @@ export function loadRun(log: Log, id: number): Run & { antennaId: number; meta: 
   }
   return { id: r.id, antennaId: r.antenna_id, taken: r.taken, location: r.location, source: r.source, note: r.note, sweeps, spots: JSON.parse(r.spots) as Spot[], z0: 50, meta: JSON.parse(r.meta) as Record<string, unknown> };
 }
+/** A calibration holds about a day: cables and temperature move. */
+const CAL_HOURS = 24;
+/** How far a scan can be trusted: calibrated shortly before it, with an older calibration, or not known to be calibrated. */
+function scanTrust(r: ScanRow): { cal: 'fresh' | 'old' | 'none'; calTaken: string | null } {
+  const c = (JSON.parse(r.meta) as { calibration?: unknown }).calibration;
+  const whens = c && typeof c === 'object' ? Object.values(c).map((x) => String((x as { when?: unknown } | null)?.when ?? '')).filter((w) => !Number.isNaN(Date.parse(w))).sort() : [];
+  if (!whens.length) return { cal: 'none', calTaken: null };
+  return { cal: Date.parse(r.taken) - Date.parse(whens[0]!) > CAL_HOURS * 3600_000 ? 'old' : 'fresh', calTaken: whens[0]! };
+}
 export function listScans(log: Log, antennaId?: number) {
   const rows = (antennaId ? log.db.prepare('SELECT * FROM vna_scans WHERE antenna_id = ? ORDER BY taken, id').all(antennaId) : log.db.prepare('SELECT * FROM vna_scans ORDER BY taken, id').all()) as unknown as ScanRow[];
   const base = new Set((log.db.prepare('SELECT scan_id FROM vna_baselines').all() as { scan_id: number }[]).map((b) => b.scan_id));
-  return rows.map((r) => ({ id: r.id, antennaId: r.antenna_id, taken: r.taken, location: r.location, source: r.source, note: r.note, baseline: baselineId(log, r.antenna_id, r.location) === r.id, pinned: base.has(r.id) }));
+  // a setup change of this antenna after a scan (Performance's timeline) means the scan shows the one before
+  const vars = (log.db.prepare("SELECT name FROM sqlite_master WHERE name = 'perf_variants'").get()
+    ? log.db.prepare('SELECT antenna_id, effective FROM perf_variants WHERE antenna_id IS NOT NULL').all() : []) as { antenna_id: number; effective: string }[];
+  const changed = (r: ScanRow) => vars.filter((v) => v.antenna_id === r.antenna_id && Date.parse(v.effective) > Date.parse(r.taken)).map((v) => v.effective).sort().at(-1) ?? null;
+  return rows.map((r) => ({ ...scanTrust(r), changedSince: changed(r), id: r.id, antennaId: r.antenna_id, taken: r.taken, location: r.location, source: r.source, note: r.note, baseline: baselineId(log, r.antenna_id, r.location) === r.id, pinned: base.has(r.id) }));
 }
 /** The baseline of one antenna at one place: the pinned scan, else the oldest from there. */
 export function baselineId(log: Log, antennaId: number, location: string): number | null {

@@ -13,7 +13,7 @@ import * as satellite from 'satellite.js';
 import type { Config } from '../config.js';
 import type { Log } from '../db.js';
 import { clock } from '../extras.js';
-import { acquireRig, activeRigId, jobLink, readPtt, restoreVfo, RigBusy, snapshotVfo, target, type VfoSnapshot } from './rigs/index.js';
+import { acquireRig, activeRigId, jobLink, readPtt, restoreVfo, RigBusy, rigHooks, snapshotVfo, target, type VfoSnapshot } from './rigs/index.js';
 import { first, parseAddress, RigctldError } from './rigs/rigctld.js';
 import * as sats from './sats.js';
 import { allPasses, doppler, loadTle, loadTransmitters, look, observerFor, primaryTransmitter, satInfo, type SatInfo, type Transmitter } from './sats.js';
@@ -27,6 +27,8 @@ class Stopped extends Error {}
 export interface Side { nominalHz: number; hz: number; mode: string | null; set: number | null }
 export interface TrackState {
   norad: number; sat: string; rig: number; aos: string; los: string; maxEl: number;
+  /** The transponder followed, by its description, when it is not the first one (AO-7 mode A or B). */
+  link?: string;
   status: 'waiting' | 'tracking' | 'done' | 'stopped' | 'error'; error?: string; note?: string;
   az: number | null; el: number | null; down: Side | null; up: Side | null; split: boolean | null;
   offsetHz: number; intervalS: number; updates: number; lastAt: string | null;
@@ -72,7 +74,7 @@ export class Tracker {
   private stopFlag = false;
   done: Promise<void> = Promise.resolve();
 
-  constructor(private log: Log, private cfg: Config, private link: Link, private release: () => void, init: Pick<TrackState, 'norad' | 'sat' | 'rig' | 'aos' | 'los' | 'maxEl' | 'offsetHz' | 'intervalS'>) {
+  constructor(private log: Log, private cfg: Config, private link: Link, private release: () => void, init: Pick<TrackState, 'norad' | 'sat' | 'rig' | 'aos' | 'los' | 'maxEl' | 'offsetHz' | 'intervalS' | 'link'>) {
     this.state = { ...init, status: 'waiting', az: null, el: null, down: null, up: null, split: null, updates: 0, lastAt: null };
   }
 
@@ -104,7 +106,7 @@ export class Tracker {
     const l = look(sat.rec, o.obs, at);
     if (!l) return null;
     const { txs, info } = sat;
-    const p = info.primary;
+    const p = this.state.link ? info.also?.find((x) => x.description === this.state.link) ?? info.primary : info.primary;
     // A linear transponder: the offset moves within the passband (inverting moves the uplink the other way)
     const off = this.state.offsetHz;
     const dn = p?.downlink, upl = p?.uplink;
@@ -112,7 +114,7 @@ export class Tracker {
     // An inverting linear transponder turns the sideband around: its uplink is LSB unless SatNOGS names an uplink
     // mode (satInfo fills a missing uplink mode with the downlink's, USB, which would be wrong here)
     const invUp = linear && p?.invert;
-    const rawUpMode = invUp ? primaryTransmitter(txs)?.uplinkMode ?? null : undefined;
+    const rawUpMode = invUp ? (p === info.primary ? primaryTransmitter(txs) : txs.find((x) => x.uplinkLow !== null && x.uplinkLow === p.uplink?.lowHz))?.uplinkMode ?? null : undefined;
     const side = (s: typeof dn, dir: 'down' | 'up', shift: number): Side | null => s ? {
       nominalHz: Math.round(s.hz + shift), hz: Math.round(doppler(s.hz + shift, l.rangeRate, dir)),
       mode: dir === 'up' && invUp ? rigMode(rawUpMode, 'LSB') : rigMode(s.mode, linear ? 'USB' : 'FM'), set: null,
@@ -256,6 +258,8 @@ export async function arm(cfg: Config, log: Log, b: Record<string, unknown>, lin
   }
   const info = satInfo(t, loadTransmitters(log).get(t.norad) ?? []);
   if (!info.primary?.downlink && !info.primary?.uplink) throw new Bad(`no frequencies known for ${info.sat}`);
+  const follow = typeof b.link === 'string' && b.link !== info.primary?.description ? b.link : undefined;
+  if (follow && !info.also?.some((x) => x.description === follow)) throw new Bad(`${info.sat} has no transponder called ${follow}`);
   // Re-arming: the previous tracker finishes (and puts its rig back) before the new one starts
   const prev = trackers.get(log);
   if (prev && ['waiting', 'tracking'].includes(prev.state.status)) await prev.stop();
@@ -263,8 +267,11 @@ export async function arm(cfg: Config, log: Log, b: Record<string, unknown>, lin
   const release = acquireRig(log, rig, 'the Doppler tracker');
   const own = link ? null : jobLink(log, rig);
   const intervalS = Math.min(10, Math.max(1, Number(b.intervalS ?? 2) || 2));
-  const tr = new Tracker(log, cfg, link ?? own!.link, () => { own?.close(); release(); }, {
-    norad, sat: info.sat, rig, aos: new Date(p.aos).toISOString(), los: new Date(p.los).toISOString(), maxEl: p.maxEl, offsetHz: 0, intervalS,
+  // the first retune of the pass takes WSJT-X off transmit; after that its dial only follows the shift
+  let quieted = false;
+  const ownLink = async () => { if (!quieted) { await rigHooks.quiet(log, rig); quieted = true; } return own!.link(); };
+  const tr = new Tracker(log, cfg, link ?? ownLink, () => { own?.close(); release(); }, {
+    norad, sat: info.sat, rig, aos: new Date(p.aos).toISOString(), los: new Date(p.los).toISOString(), maxEl: p.maxEl, offsetHz: 0, intervalS, ...(follow ? { link: follow } : {}),
   });
   trackers.set(log, tr);
   tr.start();

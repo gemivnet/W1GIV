@@ -74,7 +74,7 @@ export function parseChirp(text: string, rejected: string[] = []): MemoryInput[]
     if (dup === '+') offset = off;
     else if (dup === '-') offset = -off;
     else if (dup === 'split' && off > 0) offset = off - freq;
-    const name = col('name') || (freq / 1e6).toFixed(3);
+    const name = unq(col('name')) || (freq / 1e6).toFixed(3);
     if (dup === 'split' && off > 0 && !inBand(off)) {
       rejected.push(`${name}: its split TX frequency ${(off / 1e6).toFixed(4)} MHz is outside the amateur bands`);
       continue;
@@ -84,7 +84,7 @@ export function parseChirp(text: string, rejected: string[] = []): MemoryInput[]
     const toneHz = Number(toneMode === 'TSQL' ? col('ctonefreq') || col('rtonefreq') : col('rtonefreq'));
     const rawMode = col('mode') || 'FM';
     const mode = rawMode === 'NFM' ? 'FM' : rawMode;
-    let notes = col('comment');
+    let notes = unq(col('comment'));
     if (toneCol === 'DTCS' && !chirpToneNote(notes)) notes = join(`${TONE_NOTE} DTCS ${col('dtcscode') || '?'} ${col('dtcspolarity')}`.trim(), notes);
     if (toneCol === 'Cross' && !chirpToneNote(notes)) notes = join(`${TONE_NOTE} Cross ${col('crossmode') || '?'}`.trim(), notes);
     if (dup === 'off' && !isRxOnly(notes)) notes = join(RX_ONLY_NOTE, notes);
@@ -105,7 +105,9 @@ const join = (a: string, b: string) => (b ? `${a}; ${b}` : a);
 const HEAD = ['Location', 'Name', 'Frequency', 'Duplex', 'Offset', 'Tone', 'rToneFreq', 'cToneFreq', 'DtcsCode', 'DtcsPolarity',
   'RxDtcsCode', 'CrossMode', 'Mode', 'TStep', 'Skip', 'Power', 'Comment', 'URCALL', 'RPT1CALL', 'RPT2CALL', 'DVCODE'];
 
-const q = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+/** A CSV cell. One a spreadsheet would run as a formula ("=1+1") starts with an apostrophe, which reading takes off. */
+const q = (t: string) => { const s = /^['=+\-@\t\r]/.test(t) ? `'${t}` : t; return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+const unq = (s: string) => (/^'['=+\-@]/.test(s) ? s.slice(1) : s);
 
 /** Write CHIRP CSV; `location` is the channel number to use for each row. */
 export function writeChirp(rows: (MemoryInput & { location: number })[]): string {

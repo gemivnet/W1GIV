@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { receiveCard } from '../src/features/qsl.ts';
 import { Log } from '../src/db.ts';
 import { parseStations, type Config } from '../src/config.ts';
 import { applySchemas } from '../src/features/index.ts';
@@ -118,4 +119,18 @@ test('contest: an empty zone is the callsign\'s zone', () => {
   const s = createSession(cfg, log, { def: 'CQ-WW', sent: { zone: '4' } });
   const q = logQso(cfg, log, s, { call: 'JA1ZZZ', freq: 14025, mode: 'CW', rcvd: {} });
   assert.equal(q.rcvd.zone, '25');
+});
+
+test('contest: a QSO with a paper card can be corrected (the card stays with it) and deleted', () => {
+  const log = fresh();
+  const s = createSession(cfg, log, { def: 'ARRL-SS', sent: { prec: 'A', check: '15', section: 'IL' }, category: { mode: 'CW' } });
+  const q = logQso(cfg, log, s, { call: 'K1ZZZ', freq: 14035, mode: 'CW', rcvd: { nr: '12', prec: 'B', check: '99', section: 'CT' } });
+  receiveCard(log, q.qsoId!, { at: '2026-02-01', route: 'bureau', reply: false });
+  const fixed = editQso(cfg, log, s, q.id, { call: 'K1ZZY' });
+  assert.equal(fixed.mainLog, 'rewritten');
+  const cards = () => (log.db.prepare('SELECT qso_id FROM qsl_cards').all() as { qso_id: number }[]).map((x) => x.qso_id);
+  assert.deepEqual(cards(), [fixed.qso.qsoId]);
+  deleteQso(log, s, fixed.qso.id);
+  assert.equal(log.qsos().length, 0);
+  assert.deepEqual(cards(), []);
 });

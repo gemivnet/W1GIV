@@ -1,6 +1,6 @@
 // Live spots: DX cluster (telnet), POTA activators (api.pota.app) and, optionally, the Reverse Beacon Network.
 // Everything is kept in memory: a deduplicated ring of the last ~500 spots. Each spot is marked "needed" against the
-// log at read time: a new DXCC entity, a new band or mode for that entity, or a new grid on 6 m and up. A call never
+// log at read time: a new DXCC entity, a new band for that entity, or a new grid on 6 m and up. A call never
 // worked is reported separately (newCall), since on HF nearly every spot is one. Beacons and WSPR are never needed.
 //
 // Env: W1GIV_DXCLUSTER=host:port (default dxc.ve7cc.net:23, "off" to disable), W1GIV_RBN=1 (telnet.reversebeacon.net:7000),
@@ -12,9 +12,9 @@ import { Reply, type Feature } from './types.js';
 import type { Config, Station } from '../config.js';
 import type { Log } from '../db.js';
 import { bandFromFreq, modeGroup } from '../qso.js';
-import { resolveCall, usCqZone } from './dxcc.js';
+import { ctyFor, resolveCall, usCqZone } from './dxcc.js';
 import { gridToLatLon, pathTo } from '../geo.js';
-import { awardBehind, awardMissing, awards, awardScope, cachedStates, clock, VUCC_GOAL, type AwardKind } from '../extras.js';
+import { awardBehind, awardContacts, awardMissing, awards, awardScope, clock, lookupKey, noArrlCredit, stateOf, US_ENTITIES, VUCC_GOAL, type AwardKind } from '../extras.js';
 import { AwardNeeds, isNeeded, parkState, type SpotNeed } from './spots/needs.js';
 
 export type SpotSource = 'cluster' | 'rbn' | 'pota';
@@ -321,15 +321,15 @@ let resolver: ((call: string) => { entity: string; dxcc: number } | null) | null
 export function useResolver(log: Log | null): void { resolver = log ? (c) => resolveCall(log, c) : null; }
 /** Entity name for a call: the DXCC resolver when there is one, else the compact prefix table. */
 export function entityOf(call: string): { entity: string; dxcc?: number } | null {
-  const r = resolver?.(call);
-  if (r) return { entity: r.entity, dxcc: r.dxcc };
+  // the resolver's "none" (a ship, a plane) is an answer, not a reason to guess from the prefix
+  if (resolver) { const r = resolver(call); return r ? { entity: r.entity, dxcc: r.dxcc } : null; }
   const c = callRegion(call);
   return c ? { entity: c.entity } : null;
 }
 
 /** The DX station's 4-character grid from a spot comment ("EN52<ES>FN20": the last one is the DX end). */
 export function commentGrid(comment: string): string | undefined {
-  const all = [...comment.toUpperCase().matchAll(/(?<![A-Z0-9])([A-R]{2}\d{2})(?:[A-X]{2})?(?![0-9])/g)].map((m) => m[1]!);
+  const all = [...comment.toUpperCase().matchAll(/(?<![A-Z0-9])([A-R]{2}\d{2})(?:[A-X]{2})?(?![0-9])/g)].map((m) => m[1]!).filter((g) => g !== 'RR73');
   return all.at(-1);
 }
 const VHF = new Set(['6M', '4M', '2M', '1.25M', '70CM', '33CM', '23CM']);
@@ -374,6 +374,9 @@ const MODE_WORDS: [RegExp, string][] = [
 export function isBeacon(s: Pick<Spot, 'call' | 'comment' | 'mode'>): boolean {
   return /\/B$/i.test(s.call) || s.mode === 'WSPR' || /\b(NCDXF|BEACON|WSPR)\b/i.test(s.comment);
 }
+
+/** "QRT" in the comment: gone off the air ("QRT soon", "QRT at 1500", "not QRT" are still there). */
+export const isQrt = (s: Pick<Spot, 'comment'>) => /(?<!\b(?:NOT|NO|BEFORE|UNTIL|TILL) )\bQRT\b(?!\s*(?:\?|SOON|IN\b|AT\b|BY\b|SHORTLY))/i.test(s.comment);
 
 /** Mode from the spot comment, else from where it sits in the band. '' when unsure. */
 export function guessMode(khz: number, comment = ''): string {
@@ -454,6 +457,10 @@ export class SpotBuffer {
   constructor(private max = 500) {}
 
   add(s: Spot): void {
+    if (isQrt(s)) { // off the air: whatever said it was on goes too, unless it is newer
+      for (const [k, o] of this.map) if (o.call === s.call && o.band === s.band && o.time <= s.time) this.map.delete(k);
+      return;
+    }
     const key = `${s.source}|${s.call}|${s.band}`;
     const old = this.map.get(key);
     if (old) {
@@ -494,9 +501,8 @@ export class Worked {
   entities = new Set<string>();
   /** band|grid4 worked on 6 m and up. */
   grids = new Set<string>();
-  /** entity|band and entity|band|mode group (entity as "#291" and as its name). */
+  /** entity|band (entity as "#291" and as its name). */
   entityBand = new Set<string>();
-  entityBandMode = new Set<string>();
   private sig = '';
   private checked = 0;
   private log: Log | null = null;
@@ -508,46 +514,37 @@ export class Worked {
     const s = log.db.prepare('SELECT COUNT(*) AS n, MAX(updated_at) AS u FROM qsos').get() as { n: number; u: string | null };
     // Only what counts for the live station's own awards: never an archived profile's contacts, never a busted call
     const { home, scope } = awardScope(log.stationList);
-    const ids = home === null ? null : [...new Set([...scope.dxcc.stations, ...scope.vucc.stations])];
-    const sig = `${s.n}|${s.u}|${ids?.join(',')}`;
+    const sig = `${s.n}|${s.u}|${home}|${[...scope.dxcc.stations, '', ...scope.vucc.stations].join(',')}|${lookupKey(log)}`;
     if (sig === this.sig && this.log === log) return;
     this.sig = sig;
     this.log = log;
     this.needs = null;
     this.calls.clear(); this.callBand.clear(); this.callBandMode.clear(); this.entities.clear(); this.grids.clear();
-    this.entityBand.clear(); this.entityBandMode.clear();
-    const rows = log.db.prepare(`SELECT DISTINCT call, band, mode_group AS mg, json_extract(fields, '$.DXCC') AS dx,
-      upper(substr(coalesce(json_extract(fields, '$.GRIDSQUARE'), ''), 1, 4)) AS g FROM qsos
-      WHERE coalesce(json_extract(fields, '$.APP_W1GIV_BUSTED'), '') != 'Y'${ids ? ` AND station IN (${ids.map(() => '?').join(',')})` : ''}`).all(...(ids ?? [])) as
-      { call: string; band: string; mg: string; dx: string | number | null; g: string }[];
-    for (const r of rows) {
-      const base = splitCall(r.call).base;
-      const band = r.band.toUpperCase();
+    this.entityBand.clear();
+    for (const c of awardContacts(log).contacts) {
+      const base = splitCall(c.call).base, band = c.band.toUpperCase();
       this.calls.add(base);
       this.callBand.add(`${base}|${band}`);
-      this.callBandMode.add(`${base}|${band}|${r.mg}`);
-      const e = entityOf(r.call);
-      const keys: string[] = [];
-      if (r.dx !== null && r.dx !== '' && Number(r.dx) > 0) keys.push(`#${Number(r.dx)}`);
-      else if (e?.dxcc) keys.push(`#${e.dxcc}`);
-      if (e) keys.push(e.entity);
-      for (const k of keys) { this.entities.add(k); this.entityBand.add(`${k}|${band}`); this.entityBandMode.add(`${k}|${band}|${r.mg}`); }
-      if (r.g.length === 4 && VHF.has(band)) this.grids.add(`${band}|${r.g}`);
+      this.callBandMode.add(`${base}|${band}|${c.modeGroup}`);
+      // what the sponsors do not count (60 m, satellites, repeaters) leaves the entity and the grid still needed
+      const e = c.use.dxcc ? entityOf(c.call)?.entity : undefined;
+      for (const k of c.use.dxcc ? [c.dxcc && `#${c.dxcc}`, e] : []) if (k) { this.entities.add(k); this.entityBand.add(`${k}|${band}`); }
+      if (c.use.vucc && c.grid && VHF.has(band)) this.grids.add(`${band}|${c.grid}`);
     }
   }
 
-  /** Needed for an award: a new entity, a new band or mode for that entity, or a new grid on VHF. Null otherwise. */
+  /** Needed for an award: a new entity, a new band for that entity, or a new grid on VHF. Null otherwise. */
   needed(s: Spot): Needed {
     if (isBeacon(s)) return null;
-    const e = entityOf(s.call);
-    const k = e ? (e.dxcc ? `#${e.dxcc}` : e.entity) : null;
+    let e = entityOf(s.call);
+    // a KL7 call in a Tennessee park is in the USA
+    const at = s.location && e?.dxcc && this.log ? stateOf(this.log, s.call, { location: s.location }).dxcc : null;
+    if (e && at && at !== e.dxcc) e = { entity: '', dxcc: at };
+    const k = !e || noArrlCredit(s.band) ? null : e.dxcc ? `#${e.dxcc}` : e.entity;
     if (k && !this.entities.has(k)) return 'entity';
     const g = VHF.has(s.band) ? commentGrid(s.comment) : undefined;
     if (g && !this.grids.has(`${s.band}|${g}`)) return 'grid';
-    if (!k) return null;
-    if (!this.entityBand.has(`${k}|${s.band}`)) return 'band';
-    if (s.mode && !this.entityBandMode.has(`${k}|${s.band}|${modeGroup(s.mode)}`)) return 'mode';
-    return null;
+    return k && !this.entityBand.has(`${k}|${s.band}`) ? 'band' : null;
   }
 
   /** What the spot would add to each award, worked and confirmed kept apart (worked out on first use after the log changed). */
@@ -555,14 +552,13 @@ export class Worked {
     if (!this.log || isBeacon(s)) return { awards: [], entityKnown: false };
     this.needs ??= new AwardNeeds(awards(this.log));
     const r = resolveCall(this.log, s.call);
-    const us = r && [291, 6, 110].includes(r.dxcc);
-    const park = us ? parkState(s.location) : null;
-    // W1AW/4 is not in the state his license says
-    const looked = us && !park && !/\/(\d|P|M)$/.test(s.call.toUpperCase()) ? cachedStates(this.log).get(splitCall(s.call).base) : undefined;
-    const state = park ?? looked ?? (r?.dxcc === 6 ? 'AK' : r?.dxcc === 110 ? 'HI' : null);
-    const zone = !r ? null : r.dxcc === 291 ? (state ? usCqZone(state) ?? null : null) : r.cqz;
-    const needs = this.needs.of({ dxcc: r?.dxcc ?? null, entity: r?.entity ?? null, state, zone, grid: VHF.has(s.band) ? commentGrid(s.comment) ?? null : null, band: s.band });
-    return { ...(state ? { state } : {}), ...(park || looked ? { stateFrom: park ? 'park' as const : 'lookup' as const } : {}), awards: needs, entityKnown: !!r };
+    const grid = VHF.has(s.band) ? commentGrid(s.comment) ?? null : null;
+    const { state, from, dxcc } = stateOf(this.log, s.call, { location: s.location, grid });
+    const us = dxcc !== null && US_ENTITIES.includes(String(dxcc));
+    const entity = !r || r.dxcc === dxcc ? r?.entity ?? null : ctyFor(this.log)?.entities.find((e) => e.dxcc === dxcc && !e.wae)?.name ?? null;
+    const zone = us ? (state ? usCqZone(state) ?? null : null) : r?.cqz ?? null;
+    const needs = this.needs.of({ dxcc, entity, state, zone, grid, band: s.band });
+    return { state: state ?? undefined, stateFrom: from === 'entity' || !from ? undefined : from, awards: needs, entityKnown: !!r && !noArrlCredit(s.band) };
   }
 
   /** A call never worked (any band). Beacons and WSPR never count. */
@@ -574,7 +570,7 @@ export class Worked {
   neededCall(s: Spot): Needed {
     const base = splitCall(s.call).base;
     const e = entityOf(s.call);
-    if (e && !(e.dxcc ? this.entities.has(`#${e.dxcc}`) : this.entities.has(e.entity))) return 'entity';
+    if (e && !noArrlCredit(s.band) && !(e.dxcc ? this.entities.has(`#${e.dxcc}`) : this.entities.has(e.entity))) return 'entity';
     const g = VHF.has(s.band) ? commentGrid(s.comment) : undefined;
     if (g && !this.grids.has(`${s.band}|${g}`)) return 'grid';
     if (!this.calls.has(base)) return 'call';
@@ -789,7 +785,8 @@ function filtered(list: Spot[], w: Marks, q: URLSearchParams, useBand: boolean):
       if (!kept.sources.includes(s.source)) kept.sources.push(s.source);
       if (!kept.park && s.park) {
         Object.assign(kept, { park: s.park, parkName: s.parkName, location: s.location });
-        // the park also says the state
+        // the park also says the state, and with it the entity
+        kept.needed = w.needed(kept);
         if (w.awards) Object.assign(kept, w.awards(kept));
       }
       continue;
@@ -842,13 +839,15 @@ export function spotsFilling(log: Log, kind: AwardKind, key: string, band?: stri
   const K = key.toUpperCase(), B = band?.toUpperCase();
   return filtered(currentSpots(), worked, new URLSearchParams(), false).filter((s) => {
     if (B && s.band !== B) return false;
+    if (noArrlCredit(s.band) && kind !== 'zone') return false;
     if (isBeacon(s)) return false;
     if (kind === 'state') return s.state === K;
+    const at = kind === 'dxcc' ? stateOf(log, s.call, { location: s.location }).dxcc : null;
     if (kind === 'grid') return !!VUCC_GOAL[s.band] && commentGrid(s.comment) === K;
     const r = resolveCall(log, s.call);
     if (!r) return false;
-    if (kind === 'dxcc') return String(r.dxcc) === K;
-    return (r.dxcc === 291 ? (s.state ? String(usCqZone(s.state)) : '') : String(r.cqz)) === K;
+    if (kind === 'dxcc') return String(at ?? r.dxcc) === K;
+    return (US_ENTITIES.includes(String(r.dxcc)) ? (s.state ? String(usCqZone(s.state)) : '') : String(r.cqz)) === K;
   });
 }
 
@@ -876,6 +875,15 @@ export const spots: Feature = {
         const b = awardBehind(log, kind, key, { band, station: q.get('station') || undefined });
         const isLive = b.station === live;
         return { kind, key, ...b, live: isLive, spots: isLive ? spotsFilling(log, kind, key, band).slice(0, 40) : [] };
+      },
+    },
+    {
+      // Where a call is, for the awards: its US state by the rule Awards, Spots and Digital share. ?call= &grid=
+      method: 'GET', path: '/api/awards/place',
+      handle: ({ log, url }) => {
+        const call = url.searchParams.get('call')?.trim().toUpperCase() ?? '';
+        if (!call) return new Reply(400, { error: 'send call' });
+        return stateOf(log, call, { grid: url.searchParams.get('grid') });
       },
     },
     { method: 'GET', path: '/api/awards/missing', handle: ({ log, url }) => awardMissing(log, url.searchParams.get('station') || undefined) },

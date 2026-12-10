@@ -9,8 +9,9 @@
 // and a book stops at the first AUTH answer or network failure. API keys never reach an event, the state table or
 // an API reply: only "linked" and the last four characters.
 
+import { patientFetch, rollback, writable } from '../dbsafe.js';
 import type { Config, Station } from '../config.js';
-import type { Log, QsoRow } from '../db.js';
+import { isBusted, uploadProblem, Log, type QsoRow } from '../db.js';
 import { core, type QsoCore } from '../qso.js';
 import { isAuth, isDuplicate, qrzPost, redact, type QrzReply } from './client.js';
 import { qrzAdif, qrzFields, qrzHash } from './record.js';
@@ -83,7 +84,7 @@ export function kickQrz(cfg: Config, log: Log, delayMs = 30_000): void {
   if (kickTimer) clearTimeout(kickTimer);
   kickTimer = setTimeout(() => {
     kickTimer = null;
-    qrzSync(cfg, log).catch((e) => { if (!/already running|another QRZ sync/i.test(String(e))) log.event('qrz', false, `QRZ upload after a new QSO failed: ${(e as Error).message}`); });
+    writable(log).then(() => qrzSync(cfg, log, { fetchImpl: patientFetch(log) })).catch((e) => { if (!/already running|another QRZ sync/i.test(String(e))) log.event('qrz', false, `QRZ upload after a new QSO failed: ${(e as Error).message}`); });
   }, delayMs);
   kickTimer.unref();
 }
@@ -154,14 +155,17 @@ async function uploadBook(log: Log, st: Station, key: string, budget: number, ru
   const reasons = new Map<string, number>();
   // QRZ refuses a record whose STATION_CALLSIGN is not the book's call ("wrong station_callsign"): a W1GIV/M profile
   // with a book made for W1GIV sends W1GIV. The book's call comes from STATUS; until then, the profile's.
-  const call = bookCall(log, st) ?? st.callsign;
+  const call = log.qrzCall(st);
   await deleteGone(log, st, key, run, opts);
   for (const [i, row] of rows.entries()) {
     if (i > 0) await sleep(opts.delayMs ?? 300);
     const adif = qrzAdif(qrzFields(row, call));
     const hash = qrzHash(adif);
+    const bad = uploadProblem(Log.fullFields(row));
+    if (bad) { log.setQrz(row.id, { status: 'error', error: `Not sent: ${bad}`, hash }); reasons.set(bad, (reasons.get(bad) ?? 0) + 1); run.errors++; run.left--; continue; }
     const form: Record<string, string> = { ACTION: 'INSERT', ADIF: adif };
-    if (row.qrz_logid) form.OPTION = 'REPLACE';
+    // QRZ has a version of it already (with no log id, because QRZ only ever said "duplicate"): replace that one
+    if (row.qrz_logid || row.qrz_uploaded_at) form.OPTION = 'REPLACE';
     let r: QrzReply;
     try { r = await qrzPost(key, form, opts.fetchImpl); } catch (e) {
       throw new Error(`${(e as Error).message} after ${count.n} QSOs`);
@@ -172,10 +176,19 @@ async function uploadBook(log: Log, st: Station, key: string, budget: number, ru
     const now = new Date().toISOString();
     // a QSO confirmed before keeps its confirmation through a replace
     const done = row.qrz_confirmed_at ? 'confirmed' : 'uploaded';
+    const cur = log.qso(row.id);
+    if (!cur || cur.station !== st.id || isBusted(cur)) {
+      // deleted, moved or marked busted while it was on its way: what QRZ just took comes off again
+      const took = r.result === 'OK' || r.result === 'REPLACE' ? r.logid : undefined;
+      if (took && !log.db.prepare('SELECT 1 FROM qrz_deletes WHERE station = ? AND logid = ?').get(st.id, took)) {
+        log.db.prepare('INSERT INTO qrz_deletes (station, logid, at) VALUES (?, ?, ?)').run(st.id, took, now);
+      }
+      continue;
+    }
     if (r.result === 'OK' || r.result === 'REPLACE') {
       log.setQrz(row.id, { status: done, logid: r.logid ?? row.qrz_logid, uploadedAt: now, error: null, hash });
       run.uploaded++;
-    } else if (isDuplicate(r)) {
+    } else if (isDuplicate(r) && !form.OPTION) {
       log.setQrz(row.id, { status: done, uploadedAt: row.qrz_uploaded_at ?? now, error: null, hash });
       run.duplicates++;
     } else {
@@ -186,10 +199,6 @@ async function uploadBook(log: Log, st: Station, key: string, budget: number, ru
     }
   }
   if (reasons.size) log.event('qrz', false, `QRZ ${st.id}: ${run.errors} QSOs refused`, { reasons: Object.fromEntries(reasons) });
-}
-
-function bookCall(log: Log, st: Station): string | undefined {
-  try { return (JSON.parse(log.getState(`qrz.${st.id}.book`) ?? 'null') as BookInfo | null)?.callsign || undefined; } catch { return undefined; }
 }
 
 /** Take QSOs that left this station (deleted, or moved to another book) off its QRZ book. */
@@ -246,7 +255,7 @@ async function pullBook(log: Log, st: Station, key: string, fetchImpl: typeof fe
     }
     log.db.exec('COMMIT');
   } catch (e) {
-    log.db.exec('ROLLBACK');
+    rollback(log.db);
     throw e;
   }
   // QRZ says how many it has; fewer records than that means a cut-off reply: pull the same window again next time
@@ -269,7 +278,7 @@ export function matchQrz(log: Log, station: string, rec: Record<string, string>)
   const iso = (ms: number) => new Date(ms).toISOString().replace('.000Z', 'Z');
   const rows = log.db.prepare('SELECT * FROM qsos WHERE station = ? AND call = ? AND band = ? AND ts BETWEEN ? AND ?')
     .all(station, c.call, c.band, iso(t - QRZ_MATCH_MS), iso(t + QRZ_MATCH_MS)) as unknown as QsoRow[];
-  const hits = rows.filter((r) => r.mode_group === c.modeGroup);
+  const hits = rows.filter((r) => r.mode_group === c.modeGroup && !isBusted(r));
   hits.sort((a, b) => Math.abs(Date.parse(a.ts) - t) - Math.abs(Date.parse(b.ts) - t));
   return hits[0];
 }

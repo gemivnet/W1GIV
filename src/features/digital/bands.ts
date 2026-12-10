@@ -1,14 +1,14 @@
 // The last hour by band, quiet transmit offsets, the session so far, and needed stations that got away.
 import type { Config } from '../../config.js';
 import type { Log } from '../../db.js';
-import { awardScope } from '../../extras.js';
+import { awardScope, stateOf, usState } from '../../extras.js';
 import { gridToLatLon, pathTo } from '../../geo.js';
 import { liveStation } from '../../stations.js';
 import { resolveCall } from '../dxcc.js';
 import { BAND_ORDER, splitCall } from '../spots.js';
 import { periodS, signalHz, type Instance } from '../wsjtx.js';
 import { awardWeight } from './rank.js';
-import { lookedUp, whyFor, workedOnBand } from './awards.js';
+import { whyFor, workedOnBand } from './awards.js';
 import { flush } from './messages.js';
 import { decodeAt } from './strip.js';
 
@@ -27,7 +27,7 @@ export function bandsNow(cfg: Config, log: Log, me: string, now = Date.now()): B
     const mi = p ? Math.round(pathTo(home!, p).km * 0.621371) : 0;
     if (mi > (x.far?.mi ?? 0)) x.far = { mi, call: r.rx_call };
   }
-  for (const r of log.db.prepare('SELECT band, COUNT(DISTINCT call) n FROM perf_rx WHERE at >= ? GROUP BY band').all(now - HOUR) as { band: string; n: number }[]) at(r.band).heard = r.n;
+  for (const r of log.db.prepare('SELECT band, COUNT(DISTINCT call) n FROM perf_rx WHERE at >= ? GROUP BY +band').all(now - HOUR) as { band: string; n: number }[]) at(r.band).heard = r.n;
   return [...by].sort((a, b) => order(a[0]) - order(b[0])).map(([band, x]) => {
     const far = x.far ? `${x.far.mi.toLocaleString('en-US')} miles (${x.far.call})` : null;
     return { band, hearYou: x.hear.size, youHear: x.heard, far, text: `${x.hear.size} hear you, you hear ${x.heard}${far ? `, farthest ${far}` : ''}` };
@@ -92,7 +92,7 @@ function newIn(log: Log, qsos: { call: string; fields: string }[], iso: string, 
     const f = JSON.parse(r.fields) as Record<string, string>;
     const d = Number(f.DXCC) || resolveCall(log, r.call)?.dxcc || 0;
     const us = [291, 6, 110].includes(d);
-    const state = us ? f.STATE?.trim().toUpperCase() || lookedUp(log, r.call).state : null;
+    const state = us ? usState(f.STATE) ?? stateOf(log, r.call, { dxcc: d, grid: f.GRIDSQUARE }).state : null;
     return { d: d ? `d${d}` : null, s: state ? `s${state}` : null };
   };
   const had = new Set<string>();

@@ -1,6 +1,6 @@
 // The contact under way, in words: who, which step, what comes next, whether it has stalled and how to pick it up
 // again, and logging it by hand. Read from WSJT-X's status, our transmissions and the saved messages to us.
-import type { Log } from '../../db.js';
+import { NOT_BUSTED, type Log } from '../../db.js';
 import { core } from '../../qso.js';
 import { assignStation, liveStation, newQsoProblems } from '../../stations.js';
 import { adifTimestamp, writeAdif, type AdifRecord } from '../../adif.js';
@@ -58,7 +58,7 @@ const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z/, 'Z');
 /** Already logged, or waiting for review on the page. */
 export function logged(log: Log, inst: Instance | undefined, x: Exchange): boolean {
   return !!inst?.logged.some((l) => l.call.toUpperCase() === x.call && l.band.toUpperCase() === x.band && Date.parse(l.at) >= x.start - 60_000)
-    || !!log.db.prepare('SELECT 1 FROM qsos WHERE call = ? AND upper(band) = ? AND ts >= ?').get(x.call, x.band, iso(x.start - KEEP_MS))
+    || !!log.db.prepare(`SELECT 1 FROM qsos WHERE call = ? AND upper(band) = ? AND ts >= ? AND ${NOT_BUSTED}`).get(x.call, x.band, iso(x.start - KEEP_MS))
     || !!log.db.prepare('SELECT 1 FROM wsjtx_pending WHERE call = ? AND at >= ?').get(x.call, iso(x.start - 60_000));
 }
 
@@ -115,11 +115,14 @@ export function qsoStrip(o: { log: Log; inst: Instance; me: string; limit: numbe
   const lastMine = mine.at(-1), lastTheirs = theirs.at(-1);
   const lastAt = Math.max(lastMine ? lastMine.at + P : 0, lastTheirs ? lastTheirs.at + P : 0);
   const done = !onAir && (has(theirs, '73') || (has(mine, '73') && has(theirs, 'roger')) || (isLogged && (!live || has(mine, '73'))));
-  if (!live && !waiting && (!inQso || now - lastAt > (done ? 90_000 : KEEP_MS))) return null;
+  // finished and in the log it makes way at once for whoever is next; not in the log, it stays until it is
+  if (!live && !waiting && (!inQso || now - lastAt > (done && isLogged ? 12_000 : KEEP_MS))) return null;
   // quiet: two of their turns gone by with nothing from them
   const quiet = inQso && !!lastMine && lastMine.at > lastTheirs!.at && now > lastTheirs!.at + 5 * P + 3000;
   // a moment for WSJT-X to take the server's own reply, or to come back on after its own transmission
-  const off = !live && !waiting && now > Math.max(lastMine ? lastMine.at + P + 3000 : 0, lastTheirs ? lastTheirs.at + P : 0);
+  // (when the newest is theirs and nothing answers it, the time to click is now: there are only seconds left)
+  const theirsNewest = !!lastTheirs && (!lastMine || lastTheirs.at > lastMine.at), taken = inst.wait?.dx === call && inst.wait.replied;
+  const off = !live && !waiting && (theirsNewest ? !taken || now > lastTheirs!.at + P : now > (lastMine ? lastMine.at + P + 3000 : 0));
   const stalled = inQso && !done && (off || quiet);
   const both = x ? bothReports(x) : null;
   const stage: QsoStrip['stage'] = done ? 'done' : stalled ? 'stalled' : !inQso ? 'calling'
@@ -188,7 +191,8 @@ export function logByHand(cfg: Config, log: Log, hub: Hub, call: string, now = D
   if (!r) throw new Refused(`reports were not exchanged both ways with ${C}, so there is no contact to log`);
   const st = liveStation(cfg.stations);
   const ymdhms = (ms: number) => { const s = new Date(ms).toISOString(); return [s.slice(0, 10).replace(/-/g, ''), s.slice(11, 19).replace(/:/g, '')] as const; };
-  const [d1, t1] = ymdhms(x.start), [d2, t2] = ymdhms(Math.min(now, Math.max(x.mine.at(-1)!.at, x.theirs.at(-1)!.at)));
+  // from their first message to us: our own calls before that were to nobody yet
+  const [d1, t1] = ymdhms(x.theirs[0]!.at), [d2, t2] = ymdhms(Math.min(now, Math.max(x.mine.at(-1)!.at, x.theirs.at(-1)!.at)));
   const mode = x.mine.at(-1)!.mode.toUpperCase();
   const deGrid = inst.status?.deGrid ?? '';
   const sameSquare = !!st && st.callsign.toUpperCase() === me && (!deGrid || st.grid.slice(0, 4).toUpperCase() === deGrid.slice(0, 4).toUpperCase());

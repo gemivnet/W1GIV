@@ -10,7 +10,7 @@
 // it back at the end, checked by reading the frequency back. Runs as a job the page polls; one per rig at a time.
 import type { Log } from '../db.js';
 import { clock } from '../extras.js';
-import { acquireRig, assignSlot, jobLink, listMemories, memoryProblem, readPtt, restoreVfo, RigBusy, saveMemory, snapshotVfo, target } from './rigs/index.js';
+import { acquireRig, assignSlot, jobLink, listMemories, memoryProblem, readPtt, restoreVfo, RigBusy, rigHooks, saveMemory, snapshotVfo, target } from './rigs/index.js';
 import { chirpToneNote, isRxOnly } from './rigs/chirp.js';
 import { first, parseAddress, RigctldError } from './rigs/rigctld.js';
 import type { ScanLink } from './scanner.js';
@@ -198,7 +198,7 @@ function leaseFor(log: Log, rig: number, kind: Job['kind'], link?: Link): Lease 
   if (m.get(rig)?.status === 'running') throw new Bad('this radio is already being read or written');
   const release = acquireRig(log, rig, kind === 'write' ? 'a memory write' : 'a memory read');
   const own = link ? null : jobLink(log, rig);
-  return { link: link ?? own!.link, end: () => { own?.close(); release(); } };
+  return { link: link ?? (async () => { await rigHooks.quiet(log, rig); return own!.link(); }), end: () => { own?.close(); release(); } };
 }
 
 const newJob = (rig: number, kind: Job['kind'], total: number): Job => ({ rig, kind, status: 'running', total, done: 0, results: [], read: [], startedAt: clock().toISOString(), endedAt: null });

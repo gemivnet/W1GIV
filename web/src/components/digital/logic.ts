@@ -87,7 +87,10 @@ export function rowAction(d: WDecode, c: RowCtx): RowAction | null {
   if (d.cq) return workingNow(d, c) ? null : 'answer';
   const w = wordsOf(d.message), last = w[w.length - 1]!, call = bare(d.call);
   if (d.toMe) {
-    if ((c.logged.get(call) ?? -Infinity) >= Date.parse(d.at)) return null;
+    const loggedAt = c.logged.get(call) ?? -Infinity;
+    if (loggedAt >= Date.parse(d.at)) return null;
+    // in the log, and they still ask: our last message did not reach them
+    if (loggedAt > c.now - MAX_AGE && d.isNew !== false && c.latest.get(call) === d.seq && /^(R[+-]\d{2}|RR73|RRR)$/.test(last)) return 'rescue';
     if (opensQso(d.message)) return 'answer';
     return c.stalled === call && d.isNew !== false && /^(R[+-]\d{2}|RR73|RRR)$/.test(last) ? 'rescue' : null;
   }
@@ -152,7 +155,9 @@ export function localQso(inst: WInstance, triesLimit: number, now: number): QsoS
   if (k === '73' || (theirs && kindOf(theirs.message) === '73')) return null;
   // they came back after our last transmission and nothing is set to answer them: that is the moment to pick it up
   // (a moment first, in case WSJT-X or the server answers by itself)
-  const back = heard && at(theirs!.at) > at(lastSent.at) + 1000 && age(theirs!.at) > 5000 && k !== 'call';
+  const back = heard && at(theirs!.at) > at(lastSent.at) + 1000 && age(theirs!.at) > 1200 && k !== 'call';
+  // they went to someone else: the notice says so, and there is no contact left to show
+  if (k === 'call' && inst.notice && age(inst.notice.at) < 60_000 && inst.notice.text.startsWith(`${call} is working`)) return null;
   if (!back && quiet < 2.4 * pMs) return { ...base, call, tries, stage: k === 'call' ? 'calling' : 'reports', step: DONE[k], now: WAITING[k], next: inst.tries?.stopped ? 'TX is off. It comes back on by itself if they answer' : 'TX is off' };
   if (!heard) return null; // a call nobody answered: that is a failed try, not a stalled contact
   return { ...base, call, tries, stage: 'stalled', step: Math.max(DONE[k], DONE[kindOf(theirs!.message)]), now: back && age(theirs!.at) < 90_000 ? `${call} came back` : `${call} went quiet`, next: `Their last message: ${theirs!.message}`,
@@ -168,7 +173,7 @@ export function pickQso(local: QsoStrip | null, advice: QsoStrip | null | undefi
 
 /** Stations calling us that are still waiting: not the one we are working, not one logged since it called. */
 export function waitingCallers(inst: WInstance, busy: string | null, maxMs = 600_000, now = Date.now()) {
-  return (inst.callers ?? []).filter((c) => bare(c.call) !== busy && now - Date.parse(c.at) < maxMs
+  return (inst.callers ?? []).filter((c) => bare(c.call) !== busy && !/\s(R[+-]\d{2}|RR73|RRR|73)$/.test(c.message.trim()) && now - Date.parse(c.at) < maxMs
     && !inst.logged.some((l) => bare(l.call) === bare(c.call) && l.at >= c.at));
 }
 /** The caller's newest message a click can answer: on this band only (a decode kept from another band is not it). */

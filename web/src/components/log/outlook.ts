@@ -9,8 +9,10 @@ export function lotwOutlook(q: Qso, st: Station | undefined): string {
   if (q.lotw.confirmed) return 'Confirmed. Nothing more to do.';
   if (q.lotw.status === 'in_lotw') return `LoTW has it. It confirms by itself when ${q.call} uploads the same contact.`;
   if (q.lotw.status === 'uploaded') return 'Sent, and LoTW has not shown it back yet. If it still has not after 72 hours it is sent again.';
+  if (q.lotw.problem) return `It stays off LoTW. ${q.lotw.problem} Edit it to fix that.`;
   if (q.lotw.status === 'not_for_upload') return !st ? 'No station profile matches it, so it never uploads. Fix its date here or the profile on the Stations page.'
     : st.archive ? `${st.name} is an archived station: it never uploads.` : `${st.name} is set not to upload to LoTW.`;
+  if (q.lotw.sent) return 'Waiting to be sent again: it was sent before, but LoTW never showed it. LoTW may have it, so a correction here is a new QSO.';
   const day = localDay(q.time);
   if (st && ((st.from && day < st.from) || (st.to && day > st.to))) return `Waiting, but dated outside ${st.name}'s dates, so it stays here until one of them is fixed.`;
   return 'Waiting. It goes up with the nightly sync, or with Upload now in the Logbook. Until then you can still change or delete it freely.';

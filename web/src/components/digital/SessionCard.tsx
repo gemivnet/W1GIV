@@ -9,7 +9,7 @@ import { CallLink } from '../CallLink';
 const hm = (iso: string) => iso.slice(11, 16);
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-export function SessionCard({ advice }: { advice: DigitalAdvice }) {
+export function SessionCard({ advice, onLog }: { advice: DigitalAdvice; onLog: (call: string) => void }) {
   const s = advice.session, tries = advice.tries.slice(0, 6), o = advice.odds;
   const review = usePoll(() => digitalApi.review(1), [], 300_000);
   const missed = review.data?.items ?? [];
@@ -29,7 +29,7 @@ export function SessionCard({ advice }: { advice: DigitalAdvice }) {
           {tries.map((t) => (
             <div key={t.id} style={{ display: 'grid', gridTemplateColumns: '38px minmax(0,1fr)', gap: 8 }} title={t.confidence === 'maybe' ? 'A guess' : undefined}>
               <span className="m dim">{hm(t.at)}</span>
-              <span style={{ color: t.outcome === 'worked' ? '#1E6B34' : 'var(--ink2)' }}>{tryText(t)}</span>
+              <span style={{ color: t.outcome === 'worked' ? '#1E6B34' : 'var(--ink2)' }}>{tryText(t)}{/not in the log/.test(t.text) && Date.now() - Date.parse(t.at) < 1_500_000 && <> <button className="btn" style={{ minHeight: 26, padding: '0 8px', fontSize: 12 }} onClick={() => onLog(t.call)}>Log it</button></>}</span>
             </div>
           ))}
         </div>
@@ -54,10 +54,10 @@ export function SessionCard({ advice }: { advice: DigitalAdvice }) {
 
 export function HistoryCard() {
   const [q, setQ] = useState('');
-  const [res, setRes] = useState<{ q: string; rows: DecodeRow[] } | null>(null);
+  const [res, setRes] = useState<{ q: string; rows: DecodeRow[]; to: string | null } | null>(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const find = () => { setBusy(true); setErr(''); digitalApi.history(q.trim(), 100).then((r) => setRes({ q: q.trim(), rows: r.rows }), (e: Error) => { setRes(null); setErr(e.message); }).finally(() => setBusy(false)); };
+  const find = () => { setBusy(true); setErr(''); digitalApi.history(q.trim(), 100).then((r) => setRes({ q: q.trim(), rows: r.rows, to: r.complete === false ? r.searchedTo ?? null : null }), (e: Error) => { setRes(null); setErr(e.message); }).finally(() => setBusy(false)); };
   return (
     <section className="card" aria-label="Decode history" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}><h2>Decode history</h2><span className="dim" style={{ fontSize: 12 }}>90 days kept</span></div>
@@ -66,6 +66,7 @@ export function HistoryCard() {
         <button className="btn" type="submit" disabled={busy || !q.trim()}>{busy ? 'Searching' : 'Search'}</button>
       </form>
       {err && <div style={{ fontSize: 12, color: '#9A3D00' }}>Could not search: {err}</div>}
+      {res?.to && <div className="dim" style={{ fontSize: 12 }}>Searched back to {res.to.slice(0, 16).replace("T", " ")} UTC; there are older decodes.</div>}
       {res && (res.rows.length === 0 ? <div className="dim" style={{ fontSize: 12 }}>No saved decode has "{res.q}" in it.</div> : (
         <div className="m" style={{ fontSize: 11.5, maxHeight: 260, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
           {res.rows.map((r, i) => <div key={i} style={{ display: 'flex', gap: 8 }}><span className="dim" style={{ whiteSpace: 'nowrap' }}>{r.at.slice(5, 16).replace('T', ' ')}</span><span className="dg-ell" style={{ flex: 1 }} title={r.message}>{r.message}</span><span className="dim" style={{ whiteSpace: 'nowrap' }}>{r.band.toLowerCase()} {r.snr > 0 ? `+${r.snr}` : r.snr}</span></div>)}

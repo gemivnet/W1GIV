@@ -31,7 +31,7 @@ interface RowProps {
   advanced: boolean; showPlace: boolean; showDist: boolean;
   onPick: (seq: number, key?: boolean) => void;
 }
-const answerText = (p: RowProps): [string, string, string] => p.action === 'tail' ? ['next', '#5B6470', `${p.d.call} just finished with someone: a click calls them in the next slot`]
+const answerText = (p: RowProps): [string, string, string] => p.action === 'tail' ? ['call next', '#5B6470', `${p.d.call} just finished with someone: a click calls them in the next slot`]
   : p.action === 'rescue' ? ['pick up', '#9A3D00', `Your contact with ${p.d.call} stalled: a click answers this message`]
   : p.left > 0 ? [`answer · ${p.left} s`, '#B0001A', 'Time left before your slot starts: click to answer now']
   : ['answer next', '#4A525C', 'Too late for this slot: a click sends the answer in the next one'];
@@ -48,7 +48,7 @@ const Row = memo(function Row(p: RowProps) {
     <tr data-seq={d.seq} data-ans={p.action ?? undefined} className={p.action ? 'click' : undefined} title={p.action === 'answer' ? `Answer ${d.call}` : p.action ? why : undefined}
       onClick={p.action ? () => p.onPick(d.seq) : undefined} tabIndex={p.action ? 0 : undefined}
       onKeyDown={p.action ? (e) => { if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); p.onPick(d.seq, true); } } : undefined}
-      style={{ background: rowColor(d, p.hi, p.period), opacity: p.action || p.period === 0 || d.toMe ? 1 : 0.62, color: dim ? GRAY : undefined }}>
+      style={{ background: rowColor(d, p.hi, p.period), opacity: p.action || p.period === 0 || d.toMe ? 1 : 0.85, color: dim ? GRAY : undefined }}>
       {p.advanced && <td className="m" style={{ color: 'var(--muted)' }}>{d.utc}</td>}
       <td className="m">{signed(d.snr)}</td>
       {p.advanced && <><td className="m" style={{ color: 'var(--muted)' }}>{d.dt.toFixed(1)}</td><td className="m">{d.df}</td></>}
@@ -72,7 +72,7 @@ const Card = memo(function Card(p: RowProps) {
   return (
     <div className="dg-card" data-seq={d.seq} data-ans={p.action ?? undefined} role={p.action ? 'button' : undefined} tabIndex={p.action ? 0 : undefined} aria-label={p.action ? `${label}: ${d.message}` : undefined} title={p.action ? why : undefined}
       onClick={p.action ? () => p.onPick(d.seq) : undefined} onKeyDown={p.action ? (e) => { if (e.key === 'Enter' && !e.repeat && e.target === e.currentTarget) { e.preventDefault(); p.onPick(d.seq, true); } } : undefined}
-      style={{ background: rowColor(d, p.hi, p.period), opacity: p.action || p.period === 0 || d.toMe ? 1 : 0.62, color: dim ? GRAY : undefined, cursor: p.action ? 'pointer' : undefined, minHeight: quiet ? undefined : 58, paddingBlock: quiet ? 4 : undefined }}>
+      style={{ background: rowColor(d, p.hi, p.period), opacity: p.action || p.period === 0 || d.toMe ? 1 : 0.85, color: dim ? GRAY : undefined, cursor: p.action ? 'pointer' : undefined, minHeight: quiet ? undefined : 58, paddingBlock: quiet ? 4 : undefined }}>
       <div style={{ minWidth: 0 }}>
         <div className="dg-ell m" style={{ fontSize: 13.5 }}><span style={{ display: 'inline-block', width: 34, color: dim ? undefined : 'var(--muted)' }}>{signed(d.snr)}</span><span style={{ fontWeight: p.hi || p.action ? 600 : 400 }}>{d.message}</span></div>
         {!quiet && <div style={{ display: 'flex', gap: 6, alignItems: 'center', minWidth: 0, marginTop: 3 }}>
@@ -83,7 +83,7 @@ const Card = memo(function Card(p: RowProps) {
       {p.armed ? <span className="chip dg-armed" role="alert">Tap again to drop {p.armed}</span> : (
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           {p.action && p.chip && <span className="chip m" style={{ color, background: 'rgba(255,255,255,.75)', fontSize: 11.5 }}>{label}</span>}
-          {d.call && !quiet && <a className="btn" href={qrzUrl(d.call)} target="_blank" rel="noreferrer" aria-label={`Open ${d.call} on QRZ.com`} onClick={(e) => e.stopPropagation()} style={{ minHeight: 40, padding: '0 8px', fontSize: 11, color: 'var(--muted)' }}>QRZ</a>}
+          {d.call && !quiet && !(p.action && p.chip) && <a className="btn" href={qrzUrl(d.call)} target="_blank" rel="noreferrer" aria-label={`Open ${d.call} on QRZ.com`} onClick={(e) => e.stopPropagation()} style={{ minHeight: 40, padding: '0 8px', fontSize: 11, color: 'var(--muted)' }}>QRZ</a>}
         </div>
       )}
     </div>
@@ -133,7 +133,7 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
 
   const groups = newest.map((u, p) => {
     const all = view.recent.filter((d) => d.utc === u);
-    const ds = all.filter(wanted).sort((a, b) => a.df - b.df); // WSJT-X's own order
+    const ds = all.filter(wanted).sort((a, b) => Number(!!b.toMe) - Number(!!a.toMe) || a.df - b.df); // what is for him first, then WSJT-X's own order
     const mine = view.sent.filter((x) => x.utc === u);
     const age = now - periodStart(u, now);
     // "latest" only when it is: decodes WSJT-X sent again after a restart are old news
@@ -143,7 +143,7 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
   }).filter((g) => g.ds.length || g.mine.length);
 
   const wide = width - 46 - 122 - 240 - (advanced ? 162 : 0);
-  const showDist = wide > 146 + 104, showPlace = wide > 146 + (showDist ? 104 : 0) + 110;
+  const showDist = wide > 205 + 104, showPlace = wide > 205 + (showDist ? 104 : 0) + 110;
   const pick = useRef({ onPick, onMoved });
   pick.current = { onPick, onMoved };
 
@@ -158,6 +158,9 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
     if (lastSig.current === sig) return;
     lastSig.current = sig;
     shiftedAt.current = performance.now();
+    // a row that had the keyboard and was pushed out of view gives it up: Enter must not call a station nobody sees
+    const held = document.activeElement as HTMLElement | null;
+    if (held?.dataset?.seq) { const r = held.getBoundingClientRect(); if (r.top >= innerHeight - 10 || r.bottom <= 10) held.blur(); }
     const at = pointer.current;
     if (!at) return;
     const seq = seqAt(at.x, at.y);
@@ -171,7 +174,9 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
   const track = (e: React.PointerEvent) => { pointer.current = { x: e.clientX, y: e.clientY, seq: (e.target as HTMLElement).closest<HTMLElement>('[data-seq]')?.dataset.seq ?? null }; };
 
   const propsOf = (d: WDecode, p: number): RowProps => {
-    const action = rowAction(d, ctx), w = d.call ? inst.who?.[d.call] : undefined;
+    // WSJT-X is answering this station by itself: a click could only send the wrong message
+    const running = d.toMe && busy === bare(d.call) && !!(st?.txEnabled || st?.transmitting);
+    const action = running ? null : rowAction(d, ctx), w = d.call ? inst.who?.[d.call] : undefined;
     const grid = d.grid ?? gridOf.get(d.call ?? '') ?? '';
     const arm = armed && armed.target === bare(d.call) && action ? armed.drop : null;
     return {
@@ -216,7 +221,7 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
           <span key={t} style={{ display: 'flex', gap: 4, alignItems: 'center' }}><span style={{ width: 10, height: 10, borderRadius: 3, background: c, border: '1px solid var(--line)' }} />{t}</span>))}
         <div style={{ flex: 1 }} />{check('highlight', 'Highlight needed')}
       </div>}
-      <Callers inst={inst} busy={busy} armed={armed} now={now} find={(call) => callerDecode(inst, call, ctx)} onPick={onRow} />
+      <Callers inst={inst} busy={busy} armed={armed} now={now} find={(call) => callerDecode(inst, call, ctx)} onPick={onRow} onMoved={onMoved} />
       <div ref={box} className="dg-list" onPointerMove={track} onPointerDown={(e) => { touch.current = e.pointerType === 'touch'; if (!touch.current) track(e); }} onPointerLeave={() => { pointer.current = null; }}>
         {groups.length === 0 ? <div className="empty">{empty}</div> : narrow ? groups.map((g) => (
           <div key={g.u}>
@@ -252,8 +257,11 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
 const agoText = (ms: number) => (ms < 90_000 ? `${Math.round(ms / 1000)} s ago` : ms < 5_400_000 ? `${Math.round(ms / 60_000)} min ago` : `${Math.round(ms / 3_600_000)} h ago`);
 
 /** Stations that called you on this band in the last 10 minutes: they stay here after the list scrolls on. Always the same height. */
-function Callers({ inst, busy, armed, now, find, onPick }: { inst: WInstance; busy: string | null; armed: { target: string; drop: string } | null; now: number; find: (call: string) => WDecode | undefined; onPick: (seq: number) => void }) {
+function Callers({ inst, busy, armed, now, find, onPick, onMoved }: { inst: WInstance; busy: string | null; armed: { target: string; drop: string } | null; now: number; find: (call: string) => WDecode | undefined; onPick: (seq: number) => void; onMoved: () => void }) {
   const list = waitingCallers(inst, busy, 600_000, now);
+  // a new caller moves the others along: a click already on its way must not answer whoever slid under it
+  const sig = list.map((c) => c.call).join(','), moved = useRef({ sig, at: -Infinity });
+  useLayoutEffect(() => { if (moved.current.sig !== sig) moved.current = { sig, at: performance.now() }; }, [sig]);
   return (
     <div className={list.length ? 'dg-callers some' : 'dg-callers'} role="group" aria-label="Calling you">
       <span className="lbl">CALLING YOU</span>
@@ -262,8 +270,8 @@ function Callers({ inst, busy, armed, now, find, onPick }: { inst: WInstance; bu
         const d = find(c.call), mins = Math.max(0, Math.round((now - Date.parse(c.at)) / 60_000));
         const label = armed && armed.target === bare(c.call) ? <b>Click again to drop {armed.drop}</b> : <><b>{c.call}</b> <span className="m">{signed(c.snr)} dB</span> <span style={{ color: 'var(--muted)' }}>{mins ? `${mins} min ago` : 'now'}</span></>;
         return d
-          ? <button key={c.call} type="button" className="chip dg-caller" title={`${c.message}. Click to answer.`} onClick={() => onPick(d.seq)}>{label}</button>
-          : <span key={c.call} className="chip dg-caller" title={`${c.message}. Their contact is over or too old to answer.`}>{label}</span>;
+          ? <button key={c.call} type="button" className="chip dg-caller" title={`${c.message}. Click to answer.`} onClick={() => { if (performance.now() - moved.current.at < 500) onMoved(); else onPick(d.seq); }}>{label}</button>
+          : <span key={c.call} className="chip dg-caller" title={`${c.message}. It cannot be answered with a click.`}>{label}</span>;
       })}
     </div>
   );

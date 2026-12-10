@@ -2,9 +2,9 @@
 import { readFileSync } from 'node:fs';
 import type { Log } from './db.js';
 import type { Station } from './config.js';
-import { ctyFor, usCqZone } from './features/dxcc.js';
+import { ctyFor, resolveCall, usCqZone } from './features/dxcc.js';
 import { gridToLatLon, pathTo } from './geo.js';
-import { baseCall, liveStation } from './stations.js';
+import { liveStation } from './stations.js';
 
 /** Which station profiles an award counts from, and the rule that picked them. */
 export interface AwardScope { stations: string[]; rule: string }
@@ -13,7 +13,7 @@ export interface AwardProgress {
   station: string | null;
   /**
    * Each award counts the contacts its own rules allow: DXCC and WAZ from every profile in the same DXCC entity,
-   * WAS from profiles within 50 miles of the station, VUCC from profiles within 200 km.
+   * WAS from profiles within 50 miles of the station, VUCC from profiles within 200 km (124 miles).
    */
   scope: { dxcc: AwardScope; was: AwardScope; waz: AwardScope; vucc: AwardScope };
   dxcc: {
@@ -43,7 +43,7 @@ export interface AwardProgress {
 
 /** VUCC bands and the grids each award needs. */
 export const VUCC_GOAL: Record<string, number> = {
-  '6M': 100, '2M': 100, '1.25M': 50, '70CM': 50, '33CM': 25, '23CM': 25, '13CM': 10, '9CM': 10, '6CM': 10, '3CM': 10,
+  '6M': 100, '2M': 100, '1.25M': 50, '70CM': 50, '33CM': 25, '23CM': 25, '13CM': 10, '9CM': 5, '6CM': 5, '3CM': 5,
 };
 export const US_STATES = new Set('AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split(' '));
 export const US_ENTITIES = ['291', '6', '110'];
@@ -83,34 +83,89 @@ export function awardScope(stations: Station[], station?: string): { home: strin
       dxcc: { stations: entity, rule: 'Every profile in the same DXCC entity, archived ones left out' },
       waz: { stations: entity, rule: 'Every profile in the same DXCC entity, archived ones left out' },
       was: { stations: near(WAS_RADIUS_KM), rule: 'Profiles within 50 miles of this station' },
-      vucc: { stations: near(VUCC_RADIUS_KM), rule: 'Profiles within 200 km of this station' },
+      vucc: { stations: near(VUCC_RADIUS_KM), rule: 'Profiles within 124 miles of this station' },
     },
   };
 }
 
-const stateCache = new WeakMap<Log, { key: string; map: Map<string, string> }>();
-/** US state per call from the lookup cache (any provider that found the call), for QSOs logged without STATE and for spots. */
-export function cachedStates(log: Log): Map<string, string> {
-  let rows: { call: string; data: string }[] = [], key = '';
+/** A state as ARRL counts it: DC counts for Maryland (WAS rule 3). Null for anything that is not a US state. */
+export function usState(s: string | null | undefined): string | null {
+  const x = (s ?? '').trim().toUpperCase();
+  return x === 'DC' ? 'MD' : US_STATES.has(x) ? x : null;
+}
+
+/** Changes whenever the lookup cache does: part of the key of everything worked out from it. */
+export function lookupKey(log: Log): string {
+  // a scan of the whole cache, asked once for every call on the page: the answer may be a few seconds old
+  const had = lookupKeys.get(log), now = performance.now();
+  if (had && now - had.at < LOOKUP_KEY_MS) return had.key;
+  const key = lookupKeyNow(log);
+  lookupKeys.set(log, { at: now, key });
+  return key;
+}
+const LOOKUP_KEY_MS = 5000;
+const lookupKeys = new WeakMap<Log, { at: number; key: string }>();
+/** The next question looks again (a lookup was just saved by hand, or a test wrote one). */
+export const lookupChanged = (log: Log) => { lookupKeys.delete(log); };
+function lookupKeyNow(log: Log): string {
   try {
-    const k = log.db.prepare('SELECT COUNT(*) AS n, MAX(at) AS at FROM lookup_cache').get() as { n: number; at: string | null };
-    key = `${k.n}|${k.at}`;
-    const hit = stateCache.get(log);
-    if (hit?.key === key) return hit.map;
-    rows = log.db.prepare('SELECT call, data FROM lookup_cache WHERE found = 1 AND data IS NOT NULL').all() as typeof rows;
-  } catch { return new Map(); }
-  const out = new Map<string, string>();
-  for (const r of rows) {
+    const k = log.db.prepare('SELECT COUNT(*) AS n, MAX(at) AS at, SUM(found) AS f FROM lookup_cache').get() as { n: number; at: string | null; f: number | null };
+    return `${k.n}|${k.at}|${k.f}`;
+  } catch { return ''; }
+}
+
+interface Place { state?: string; grid?: string }
+const placeCache = new WeakMap<Log, { key: string; map: Map<string, Place> }>();
+/** US state and 4-character grid per call from the lookup cache (any provider that found the call). */
+export function cachedPlaces(log: Log): Map<string, Place> {
+  const key = lookupKey(log);
+  if (!key) return new Map();
+  const hit = placeCache.get(log);
+  if (hit?.key === key) return hit.map;
+  const map = new Map<string, Place>();
+  for (const r of log.db.prepare('SELECT call, data FROM lookup_cache WHERE found = 1 AND data IS NOT NULL').all() as { call: string; data: string }[]) {
     try {
-      const f = (JSON.parse(r.data) as { fields?: { state?: string; dxcc?: number | string } }).fields;
-      const st = f?.state?.trim().toUpperCase();
-      if (!st || !US_STATES.has(st)) continue;
-      if (f?.dxcc !== undefined && !US_ENTITIES.includes(String(Number(f.dxcc)))) continue;
-      out.set(r.call.toUpperCase(), st);
+      const f = (JSON.parse(r.data) as { fields?: { state?: string; grid?: string; dxcc?: number | string } }).fields;
+      const call = r.call.toUpperCase(), p = map.get(call) ?? {};
+      const st = f?.dxcc === undefined || US_ENTITIES.includes(String(Number(f.dxcc))) ? usState(f?.state) : null;
+      if (st) p.state = st;
+      if (f?.grid && /^[A-R]{2}\d{2}/i.test(f.grid)) p.grid ??= f.grid.slice(0, 4).toUpperCase();
+      map.set(call, p);
     } catch { /* a bad cache row */ }
   }
-  stateCache.set(log, { key, map: out });
-  return out;
+  placeCache.set(log, { key, map });
+  return map;
+}
+
+/** The US states a POTA location names ("US-OH", "US-NC,US-TN"), each once; DC is Maryland. */
+export function parkStates(location: string | undefined): string[] {
+  return [...new Set((location ?? '').toUpperCase().split(/[,;\s]+/).flatMap((x) => { const m = /^US-([A-Z]{2})$/.exec(x); const st = m && usState(m[1]); return st ? [st] : []; }))];
+}
+
+export interface WhereIs { state: string | null; from: 'park' | 'entity' | 'lookup' | null; /** DXCC number, or null. */ dxcc: number | null }
+/**
+ * The US state a station is in: the one answer Awards, Spots, Digital and the callsign panel share. The park it is in
+ * says most; Alaska and Hawaii are entities of their own; else the state on its license, only for a call with nothing
+ * after a slash (K3ABX/4 is not at home) and not when the grid it sends is far from the license's.
+ */
+export function stateOf(log: Log, call: string, hint: { dxcc?: string | number | null; location?: string; grid?: string | null } = {}): WhereIs {
+  const c = call.trim().toUpperCase();
+  const dxcc = Number(hint.dxcc) || resolveCall(log, c)?.dxcc || null;
+  if (!dxcc || !US_ENTITIES.includes(String(dxcc))) return { state: null, from: null, dxcc };
+  const entityOf = (st: string) => (st === 'AK' ? 6 : st === 'HI' ? 110 : 291);
+  const park = parkStates(hint.location);
+  if (park.length) {
+    const ents = new Set(park.map(entityOf));
+    return { state: park.length === 1 ? park[0]! : null, from: park.length === 1 ? 'park' : null, dxcc: ents.size === 1 ? [...ents][0]! : dxcc };
+  }
+  if (dxcc !== 291) return { state: dxcc === 6 ? 'AK' : 'HI', from: 'entity', dxcc };
+  const none: WhereIs = { state: null, from: null, dxcc };
+  const home = c.replace(/\/(QRPP?|AE|AG|KT)$/, '');
+  if (hint.location?.trim() || home.includes('/')) return none;
+  const p = cachedPlaces(log).get(home);
+  if (!p?.state) return none;
+  const a = hint.grid ? gridToLatLon(hint.grid.slice(0, 4)) : null, b = p.grid ? gridToLatLon(p.grid) : null;
+  return a && b && pathTo(a, b).km > 300 ? none : { state: p.state, from: 'lookup', dxcc };
 }
 
 /** One contact as the awards see it: which awards it may count for, and what it counts as in each. */
@@ -135,6 +190,24 @@ export interface AwardContact {
   rig: string | null;
 }
 
+/** Relayed by someone else's station or the internet (ADIF PROP_MODE): a contact no award here counts. */
+const RELAYED = new Set(['RPT', 'ECH', 'IRL', 'INTERNET']);
+/** No DXCC or WAS credit on 60 m (ARRL DXCC rule 6, WAS rule 3). CQ's WAZ rules do not leave it out. */
+export const noArrlCredit = (band: string) => band.toUpperCase() === '60M';
+/**
+ * Which awards a contact may count for by the sponsors' rules (arrl.org DXCC, WAS and VUCC rules, cq-amateur-radio.com
+ * WAZ rules, read 2026-12): satellites are awards of their own and stay out of all four; repeaters, EchoLink, IRLP and
+ * the internet never count; a ship or a plane is in no entity, state or zone, and VUCC leaves out planes; WAZ and VUCC
+ * leave out crossband, and VUCC starts in 1983.
+ */
+function eligible(c: { call: string; band: string; bandRx?: string; prop: string | null; sat: string | null; ts: string }): AwardContact['use'] {
+  const prop = (c.prop ?? '').trim().toUpperCase();
+  const direct = !(prop === 'SAT' || c.sat || RELAYED.has(prop));
+  const land = !/\/(MM|AM)$/i.test(c.call), cross = !!c.bandRx?.trim() && c.bandRx.trim().toUpperCase() !== c.band.toUpperCase();
+  const arrl = direct && land && !noArrlCredit(c.band);
+  return { dxcc: arrl, was: arrl, waz: direct && land && !cross, vucc: direct && !cross && !/\/AM$/i.test(c.call) && c.ts >= '1983' };
+}
+
 /**
  * Every contact with what it counts as, for one station (the live one when none is given). The entity is the
  * record's DXCC field when it has one (LoTW sends it with every QSL), else the callsign resolved with the cty
@@ -155,34 +228,34 @@ export function awardContacts(log: Log, station?: string): { home: string | null
      FROM qsos q`,
   ).all() as { id: number; station: string; call: string; band: string; mode: string; mode_group: string; ts: string; lotw_qsl: number; fields: string; defaults: string; qslf: string | null }[];
   const cty = ctyFor(log);
-  const looked = cachedStates(log);
   const contacts: AwardContact[] = [];
   let busted = 0;
   for (const row of rows) {
     const own = everything || row.station === home;
     const f = JSON.parse(row.fields) as Record<string, string>;
     if (f.APP_W1GIV_BUSTED === 'Y') { if (own) busted++; continue; }
-    const use = { dxcc: everything || inScope.dxcc.has(row.station), was: everything || inScope.was.has(row.station),
+    const near = { dxcc: everything || inScope.dxcc.has(row.station), was: everything || inScope.was.has(row.station),
       waz: everything || inScope.waz.has(row.station), vucc: everything || inScope.vucc.has(row.station) };
-    if (!own && !use.dxcc && !use.was && !use.waz && !use.vucc) continue;
+    if (!own && !near.dxcc && !near.was && !near.waz && !near.vucc) continue;
     const q = row.qslf ? JSON.parse(row.qslf) as Record<string, string> : {};
     const qsl = row.lotw_qsl === 1;
     const pick = (k: string) => (q[k] && String(q[k]).trim()) || f[k] || null;
+    const ok = eligible({ call: row.call, band: row.band, bandRx: f.BAND_RX, prop: pick('PROP_MODE'), sat: pick('SAT_NAME'), ts: row.ts });
+    const use = { dxcc: near.dxcc && ok.dxcc, was: near.was && ok.was, waz: near.waz && ok.waz, vucc: near.vucc && ok.vucc };
     const dxccRaw = pick('DXCC');
     const adif = dxccRaw ? String(Number(dxccRaw)) : null;
     const adifD = adif && adif !== '0' && adif !== 'NaN' ? adif : null;
     const cqz = pick('CQZ');
     const res = cty && (!adifD || !cqz) ? cty.resolve(row.call) : null;
     const d = adifD ?? (res ? String(res.dxcc) : null);
-    let state = (pick('STATE') ?? '').trim().toUpperCase();
-    let derived = false;
     const us = !d || US_ENTITIES.includes(d);
-    if (!state && d && US_ENTITIES.includes(d)) {
-      const s = looked.get(row.call.toUpperCase()) ?? looked.get(baseCall(row.call));
-      if (s) { state = s; derived = true; }
-    }
+    const entityState = d === '6' ? 'AK' : d === '110' ? 'HI' : null; // Alaska and Hawaii are the entity itself
+    let state = us ? usState(pick('STATE')) : null;
+    let derived = false;
+    if (entityState && (adifD || !state)) { state = entityState; derived = !adifD; }
+    else if (!state && d === '291') { state = stateOf(log, row.call, { dxcc: d, grid: f.GRIDSQUARE }).state; derived = !!state; }
     // A state from the lookup is worked, never confirmed; a zone taken from it neither
-    let zone = cqz ? Number(cqz) : NaN;
+    let zone = entityState && adifD ? usCqZone(entityState)! : cqz ? Number(cqz) : NaN;
     let zoneQsl = qsl;
     if (!(zone >= 1 && zone <= 40) && d === '291' && state) { zone = usCqZone(state) ?? NaN; zoneQsl = qsl && !derived; }
     if (!(zone >= 1 && zone <= 40) && res && d === String(res.dxcc) && d !== '291') zone = res.cqz;
@@ -192,8 +265,7 @@ export function awardContacts(log: Log, station?: string): { home: string | null
     contacts.push({
       id: row.id, station: row.station, call: row.call, band: row.band, mode: row.mode, modeGroup: row.mode_group, ts: row.ts, qsl, own, use,
       dxcc: d, fromCall: !adifD, country: pick('COUNTRY'), ctyName: res && d === String(res.dxcc) ? res.entity : null,
-      // WAS counts US states only (DXCC 291 USA, 6 Alaska, 110 Hawaii)
-      state: /^[A-Z]{2}$/.test(state) && us && (!derived || US_STATES.has(state)) ? state : null, derived,
+      state, derived,
       zone: zone >= 1 && zone <= 40 ? zone : null, zoneQsl,
       grid: grid && /^[A-R]{2}\d{2}/i.test(grid) ? grid.slice(0, 4).toUpperCase() : null,
       rig: (f.MY_RIG ?? (JSON.parse(row.defaults || '{}') as Record<string, string>).MY_RIG)?.trim() || null,
@@ -217,7 +289,8 @@ export function awards(log: Log, station?: string): AwardProgress {
   let resolvedN = 0, unknownN = 0;
   for (const c of contacts) {
     if (c.own) { own.push(c); rigs.set(c.rig, (rigs.get(c.rig) ?? 0) + 1); }
-    if (c.use.dxcc) { if (c.dxcc && c.fromCall) resolvedN++; if (!c.dxcc) unknownN++; }
+    if (c.use.dxcc && c.dxcc && c.fromCall) resolvedN++;
+    if (c.own && !c.dxcc) unknownN++;
     if (c.dxcc && c.use.dxcc) {
       const e = ent.get(c.dxcc) ?? { country: '', fromAdif: false, confirmed: false, bands: new Map<string, boolean>(), fromCall: true };
       if (c.country && !e.fromAdif) { e.country = c.country; e.fromAdif = true; }
@@ -293,7 +366,7 @@ export type AwardKind = 'dxcc' | 'state' | 'zone' | 'grid';
 /** The contacts behind one entity (ADIF number), state, CQ zone or grid on a band, newest first, by the award's own rules. */
 export function awardBehind(log: Log, kind: AwardKind, key: string, opts: { band?: string; station?: string } = {}) {
   const { home, contacts } = awardContacts(log, opts.station);
-  const K = key.trim().toUpperCase(), B = opts.band?.toUpperCase();
+  const K = kind === 'state' ? usState(key) ?? key.trim().toUpperCase() : key.trim().toUpperCase(), B = opts.band?.toUpperCase();
   const list = contacts.filter((c) => (!B || c.band.toUpperCase() === B) && (kind === 'dxcc' ? c.use.dxcc && c.dxcc === K
     : kind === 'state' ? c.use.was && c.state === K : kind === 'zone' ? c.use.waz && String(c.zone) === K : c.use.vucc && c.grid === K && !!VUCC_GOAL[c.band.toUpperCase()]))
     .map((c) => ({ id: c.id, call: c.call, band: c.band, mode: c.mode, time: c.ts, station: c.station,

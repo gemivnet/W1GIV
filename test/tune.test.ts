@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { keepUnkeying, pressTuner, runTune, stuckCarrier, sweepFreqs } from '../src/features/tune.ts';
+import { carrierMode, classAllows, keepUnkeying, pressTuner, runTune, stuckCarrier, stopTunes, sweepFreqs } from '../src/features/tune.ts';
 
 function fakeRig(o: { ptt?: string; fail?: string; freq?: number; swr?: string; fwd?: string; timeoutT1?: boolean; deadT0?: boolean } = {}) {
   const sent: string[] = [];
@@ -40,7 +40,7 @@ test('tune: carrier at the current frequency, meters read, everything put back a
 
 test('tune: a sweep visits each point; refuses while transmitting; unkeys when the link fails mid-way', async () => {
   const r = fakeRig();
-  const out = await runTune(r.link, { freqs: sweepFreqs(7000000, 7300000, 4), mode: 'FM', level: 0.1, seconds: 1 }, fast);
+  const out = await runTune(r.link, { freqs: sweepFreqs(7000000, 7300000, 4), mode: 'RTTY', level: 0.1, seconds: 1 }, fast);
   assert.deepEqual(out.points.map((p) => p.freq), [7000000, 7100000, 7200000, 7300000]);
   assert.equal(r.state().freq, 7074000);
   await assert.rejects(runTune(fakeRig({ ptt: '1' }).link, { freqs: null, mode: 'RTTY', level: 0.1, seconds: 1 }, fast), /transmitting/);
@@ -76,7 +76,7 @@ test('tune: 60 m and band edges judged on the frequency the radio is really on',
 });
 
 test('tune: no SWR without RF out; a bad match stops the tune', async () => {
-  const dead = await runTune(fakeRig({ swr: '1.0', fwd: '0' }).link, { freqs: null, mode: 'AM', level: 0.05, seconds: 1 }, fast);
+  const dead = await runTune(fakeRig({ freq: 7_200_000, swr: '1.0', fwd: '0' }).link, { freqs: null, mode: 'AM', level: 0.05, seconds: 1 }, fast);
   assert.equal(dead.points[0]!.swr, null, 'SWR 1.0 with 0 W out is no reading');
   assert.ok(dead.warnings.some((w) => /No RF out in AM/.test(w)));
   const bad = fakeRig({ swr: '4.2' });
@@ -129,4 +129,37 @@ test('runTune reports a stuck carrier once its T 0 fails', async () => {
 test('power folded back into a bad match says so instead of "try another mode"', async () => {
   const out = await runTune(fakeRig({ swr: '6', fwd: '0.4' }).link, { freqs: null, mode: 'RTTY', level: 0.1, seconds: 1 }, fast);
   assert.equal(out.points[0]!.swr, 6); assert.match(out.warnings.join(' '), /bad match/);
+});
+
+test('tune: FM and AM key only in the phone segments (97.305(c)); elsewhere a plain carrier', async () => {
+  assert.equal(carrierMode(7_030_000, 'FM'), 'RTTY'); assert.equal(carrierMode(7_200_000, 'FM'), 'FM');
+  assert.equal(carrierMode(7_130_000, 'AM'), 'RTTY', 'the sideband would reach below 7.125'); assert.equal(carrierMode(10_120_000, 'FM'), 'RTTY');
+  assert.equal(carrierMode(14_010_000, 'RTTY'), 'RTTY'); assert.equal(carrierMode(146_520_000, 'FM'), 'FM');
+  const r = fakeRig();
+  const out = await runTune(r.link, { freqs: sweepFreqs(7_003_000, 7_280_000, 3), mode: 'FM', level: 0.1, seconds: 1 }, fast);
+  assert.equal(out.points.length, 3); assert.equal(out.warnings.filter((w) => /phone segments/.test(w)).length, 1);
+  const modes: string[] = []; let mode = '';
+  for (const c of r.sent) { if (c.startsWith('M ')) mode = c.split(' ')[1]!; if (c === 'T 1') modes.push(mode); }
+  assert.deepEqual(modes, ['RTTY', 'FM', 'FM']);
+});
+
+test('tune: a General license keeps to its part of the band (97.301(d))', async () => {
+  assert.equal(classAllows('General', 14_010_000), false); assert.equal(classAllows('General', 14_030_000), true);
+  assert.equal(classAllows('Amateur Extra', 14_001_000), true); assert.equal(classAllows(undefined, 14_001_000), true);
+  assert.equal(classAllows('Technician', 14_100_000), false); assert.equal(classAllows('Technician', 50_100_000), true);
+  const r = fakeRig({ freq: 14_010_000 });
+  await assert.rejects(runTune(r.link, { freqs: null, mode: 'RTTY', level: 0.1, seconds: 1, licenseClass: 'General' }, fast), /General license/);
+  assert.ok(!r.sent.includes('T 1'), 'nothing keyed');
+  await assert.rejects(pressTuner(fakeRig({ freq: 14_010_000 }).link, fast, 'General'), /General license/);
+  const sw = await runTune(fakeRig().link, { freqs: sweepFreqs(7_003_000, 7_297_000, 4), mode: 'RTTY', level: 0.1, seconds: 1, licenseClass: 'General' }, fast);
+  assert.equal(sw.points.length, 3); assert.match(sw.warnings.join(' '), /Left out 1 of 4/);
+});
+
+test('tune: the server stopping takes the carrier off first, and nothing keys again', async () => {
+  const r = fakeRig();
+  let stop: Promise<void> | undefined;
+  const t = runTune(r.link, { freqs: sweepFreqs(7000000, 7300000, 4), mode: 'RTTY', level: 0.1, seconds: 4 }, async () => { stop ??= stopTunes(); await new Promise((x) => setTimeout(x, 2)); });
+  await t; await stop;
+  assert.equal(r.state().ptt, '0');
+  assert.equal(r.sent.filter((c) => c === 'T 1').length, 1, 'no second point');
 });

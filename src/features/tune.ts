@@ -4,6 +4,7 @@
 // a watchdog timer, whatever fails in between. Refuses while the radio is already transmitting, and stops WSJT-X
 // auto TX first so it does not start sending in the middle.
 import { recordTune } from './perf.js';
+import { LicenseStore } from './lookup.js';
 import type { Log } from '../db.js';
 import type { Config } from '../config.js';
 import type { Feature } from './types.js';
@@ -13,6 +14,28 @@ import { acquireRig, activeRigId, getRig, jobLink, readLive, readPtt, restoreVfo
 import { bandMaxPower } from './rigs/power.js';
 import { bandEdges, bandFromFreq } from '../qso.js';
 import { bandOf, encode, hubFor } from './wsjtx.js';
+
+/**
+ * Where FM or AM may key up on the US bands, in kHz (47 CFR 97.305(c), Region 2). A plain carrier (what RTTY sends with
+ * no data) is a test emission, legal on any authorized frequency for a short time (97.305(b), 97.3(c)(9)).
+ */
+const PHONE_KHZ: [number, number][] = [[1800, 2000], [3600, 4000], [7125, 7300], [14150, 14350], [18110, 18168], [21200, 21450], [24930, 24990], [28300, 29700], [50100, 54000], [144100, 148000], [222000, 225000], [420000, 450000], [902000, 928000], [1240000, 1300000]];
+/** The mode to key at `hz`: the one asked for, or RTTY (a plain carrier) where FM or AM (8 kHz each side) would leave the phone segments. */
+export function carrierMode(hz: number, mode: string): string {
+  return mode === 'RTTY' || PHONE_KHZ.some(([lo, hi]) => hz / 1000 - 8 >= lo && hz / 1000 + 8 <= hi) ? mode : 'RTTY';
+}
+/** What each license class may use of the HF bands it has only part of, in kHz (47 CFR 97.301). */
+const CLASS_KHZ: Record<string, Record<string, [number, number][]>> = {
+  General: { '80M': [[3525, 3600], [3800, 4000]], '40M': [[7025, 7125], [7175, 7300]], '20M': [[14025, 14150], [14225, 14350]], '15M': [[21025, 21200], [21275, 21450]] },
+  Advanced: { '80M': [[3525, 3600], [3700, 4000]], '40M': [[7025, 7300]], '20M': [[14025, 14150], [14175, 14350]], '15M': [[21025, 21200], [21225, 21450]] },
+  Technician: { '160M': [], '80M': [[3525, 3600]], '60M': [], '40M': [[7025, 7125]], '30M': [], '20M': [], '17M': [], '15M': [[21025, 21200]], '12M': [], '10M': [[28000, 28500]] },
+};
+CLASS_KHZ['Technician Plus'] = CLASS_KHZ.Novice = CLASS_KHZ.Technician!;
+/** May a license class transmit a carrier here? An unknown class is not judged. */
+export function classAllows(cls: string | undefined, hz: number): boolean {
+  const r = CLASS_KHZ[cls ?? '']?.[bandFromFreq(String(hz / 1e6)) ?? ''];
+  return !r || r.some(([lo, hi]) => hz / 1000 - 0.5 >= lo && hz / 1000 + 0.5 <= hi);
+}
 
 export const TUNE_MODES = ['RTTY', 'FM', 'AM'] as const;
 export interface TunePoint { freq: number; swr: number | null; fwd: number | null; alc: number | null }
@@ -27,40 +50,53 @@ const num = async (c: CommandLink, cmd: string): Promise<number | null> => {
  * Key at each frequency for `seconds` (the first 0.8 s is skipped while the power settles), reading the meters every
  * 300 ms; each point keeps its median SWR and forward power. `link` and `onWait` are for tests.
  */
-export async function runTune(c: CommandLink, o: { freqs: number[] | null; mode: string; level: number; seconds: number; watts?: number; onStuck?: () => void }, onWait: (ms: number) => Promise<void> = sleep): Promise<{ points: TunePoint[]; warnings: string[] }> {
+export async function runTune(c: CommandLink, o: { freqs: number[] | null; mode: string; level: number; seconds: number; watts?: number; licenseClass?: string; onStuck?: () => void }, onWait: (ms: number) => Promise<void> = sleep): Promise<{ points: TunePoint[]; warnings: string[] }> {
   const warnings: string[] = [];
   const ptt = await readPtt(c);
-  if (ptt !== null && ptt !== '0') throw new TuneError('the radio is transmitting now; stop it first');
+  if (ptt === null) throw new TuneError('could not tell whether the radio is transmitting, so nothing was keyed: try again');
+  if (ptt !== '0') throw new TuneError('the radio is transmitting now; stop it first');
   const snap = await snapshotVfo(c);
   const lvl = await num(c, 'l RFPOWER');
   const points: TunePoint[] = [];
   // `keyed` is set BEFORE the key command: a timed-out reply may still have keyed the radio
-  const targets = o.freqs ?? [snap.a.freq];
+  const all = o.freqs ?? [snap.a.freq];
+  const targets = all.filter((f) => classAllows(o.licenseClass, f));
+  if (!targets.length) throw new TuneError(`${(all[0]! / 1e6).toFixed(4)} MHz is outside a ${o.licenseClass} license's part of the band (47 CFR 97.301)`);
+  if (targets.length < all.length) warnings.push(`Left out ${all.length - targets.length} of ${all.length} points: outside a ${o.licenseClass} license's part of the band.`);
   // US 60 m: judged on the frequency the radio is really on (a single-point tune keys where it is). Checked before
   // anything changes or the watchdog starts.
   for (const f of targets) {
     if (!bandFromFreq(String(f / 1e6))) throw new TuneError(`${(f / 1e6).toFixed(4)} MHz is outside the amateur bands`);
     if (!is60m(f)) continue;
     const sp = spanOf(f, o.mode);
-    const why = sp ? check60(sp[0], sp[1], o.mode, o.watts ?? Infinity) : `${o.mode} is not allowed on 60 m (${RULE_60}).`;
+    const why = sp ? check60(sp[0], sp[1], o.mode, o.watts ?? Infinity) : `${o.mode} is not allowed on 60m (${RULE_60}).`;
     if (why) throw new TuneError(why);
   }
-  let keyed = false, everKeyed = false, stopped = false, stuck = false;
+  let keyed = false, everKeyed = false, stopped = false, stuck = false, over: () => void = () => {};
   const unkey = async (force = false) => {
     if (!keyed && !force) return;
     keyed = false;
     for (let i = 0; i < 3; i++) { try { await c.command('T 0'); stuck = false; return; } catch { /* retry */ } }
+    // a radio that refuses the command but says it is receiving needs no rescue
+    if (!everKeyed || (await readPtt(c).catch(() => null)) === '0') { stuck = false; return; }
     stuck = true;
     warnings.push('could not unkey: check the radio');
     o.onStuck?.();
   };
+  const ended = new Promise<void>((r) => { over = r; });
+  const abort = async () => { stopped = true; await unkey(true); await ended; };
+  running.add(abort);
   const dog = setTimeout(() => { stopped = true; void unkey(true); }, (o.freqs?.length ?? 1) * (o.seconds + 3) * 1000 + 5000);
   try {
-    await c.command(`M ${o.mode} 0`);
+    let set = '';
     await c.command(`L RFPOWER ${o.level.toFixed(3)}`);
     for (const f of targets) {
       if (stopped) break;
       await c.command(`F ${f}`);
+      const m = carrierMode(f, o.mode);
+      if (m !== o.mode && !warnings.some((w) => w.includes('phone segment'))) warnings.push(`${o.mode} is legal only in the phone segments, so a plain carrier (RTTY) was used outside them.`);
+      if (m !== set) { await c.command(`M ${m} 0`); set = m; }
+      if (stopped) break;
       keyed = everKeyed = true; await c.command('T 1');
       await onWait(800);
       const swrs: number[] = [], fwds: number[] = [], alcs: number[] = [];
@@ -85,12 +121,13 @@ export async function runTune(c: CommandLink, o: { freqs: number[] | null; mode:
       if (noRf && high !== null && fwd! > 0.1) { warnings.push(`The radio cut its power to ${fwd!.toFixed(1)} W, which it does into a bad match: SWR reads about ${high.toFixed(1)} at ${(f / 1e6).toFixed(3)} MHz.`); points.push({ freq: f, swr: Math.round(high * 100) / 100, fwd: Math.round(fwd! * 10) / 10, alc: med(alcs) }); break; }
       const swr = noRf ? null : med(swrs);
       points.push({ freq: f, swr: swr !== null ? Math.round(swr * 100) / 100 : null, fwd: fwd !== null ? Math.round(fwd * 10) / 10 : null, alc: med(alcs) });
-      if (noRf && !warnings.some((w) => w.startsWith('No RF'))) warnings.push(`No RF out in ${o.mode}: no SWR reading. Try another tune mode.`);
+      if (noRf && !warnings.some((w) => w.startsWith('No RF'))) warnings.push(`No RF out in ${set}: no SWR reading. Try another tune mode.`);
       if (swr !== null && swr >= 3) { warnings.push(`SWR ${swr.toFixed(1)} at ${(f / 1e6).toFixed(3)} MHz: stopped the tune there.`); break; }
       if ((o.freqs?.length ?? 1) > 1) await onWait(400);
     }
   } finally {
     clearTimeout(dog);
+    try {
     await unkey(true); // always, whatever the flag says
     if (!everKeyed && stuck) stuck = false;
     // never retune or raise the power on a carrier that may still be on
@@ -101,6 +138,7 @@ export async function runTune(c: CommandLink, o: { freqs: number[] | null; mode:
       warnings.push(...back.warnings);
       if (lvl !== null) await c.command(`L RFPOWER ${lvl.toFixed(3)}`).catch(() => warnings.push('power could not be put back'));
     }
+    } finally { running.delete(abort); over(); }
   }
   return { points, warnings };
 }
@@ -111,11 +149,13 @@ export async function runTune(c: CommandLink, o: { freqs: number[] | null; mode:
  * Refused outside the amateur bands, on 60 m (the tune carrier sits on the dial, not on a channel centre) and while
  * the radio is already transmitting.
  */
-export async function pressTuner(c: CommandLink, onWait: (ms: number) => Promise<void> = sleep): Promise<{ swr: number | null; fwd: number | null; keyed: boolean; warnings: string[] }> {
+export async function pressTuner(c: CommandLink, onWait: (ms: number) => Promise<void> = sleep, licenseClass?: string): Promise<{ swr: number | null; fwd: number | null; keyed: boolean; warnings: string[] }> {
   const live = await readLive(c);
   if (!bandFromFreq(String(live.freq / 1e6))) throw new TuneError(`${(live.freq / 1e6).toFixed(4)} MHz is outside the amateur bands`);
-  if (is60m(live.freq)) throw new TuneError(`the tuner's carrier would sit on the dial, not a channel centre (${RULE_60}): tune on 60 m with the carrier above instead`);
-  if (live.ptt !== null && live.ptt !== '0') throw new TuneError('the radio is transmitting now; stop it first');
+  if (!classAllows(licenseClass, live.freq)) throw new TuneError(`${(live.freq / 1e6).toFixed(4)} MHz is outside a ${licenseClass} license's part of the band (47 CFR 97.301)`);
+  if (is60m(live.freq)) throw new TuneError(`the tuner's carrier would sit on the dial, not a channel centre (${RULE_60}): tune on 60m with the carrier above instead`);
+  if (live.ptt === null) throw new TuneError('could not tell whether the radio is transmitting, so nothing was keyed: try again');
+  if (live.ptt !== '0') throw new TuneError('the radio is transmitting now; stop it first');
   const warnings: string[] = [];
   try { await c.command('U TUNER 1'); } catch { /* some radios have no on/off: the TUNE press still works */ }
   await c.command('G TUNE');
@@ -131,7 +171,11 @@ export async function pressTuner(c: CommandLink, onWait: (ms: number) => Promise
     } else if (keyed || i >= 10) break; // done, or it never keyed within 3 s
   }
   if (!keyed) warnings.push('the radio did not transmit: check that a tuner is connected and switched on');
-  else if (await readPtt(c) !== '0') warnings.push('the radio is still transmitting after 20 s: check it');
+  else if (await readPtt(c) !== '0') {
+    await c.command('U TUNER 0').catch(() => {});
+    await c.command('T 0').catch(() => {});
+    if (await readPtt(c) !== '0') warnings.push('the radio is still transmitting after 20 s: switch it off');
+  }
   return { swr: swr !== null ? Math.round(swr * 100) / 100 : null, fwd: fwd !== null ? Math.round(fwd * 10) / 10 : null, keyed, warnings };
 }
 
@@ -142,8 +186,25 @@ export function sweepFreqs(lo: number, hi: number, n: number): number[] {
   return Array.from({ length: n }, (_, i) => Math.round((lo + ((hi - lo) * i) / (n - 1)) / 1000) * 1000);
 }
 
+let fccStore: LicenseStore | null = null;
+/** The operator's license class from the FCC build on disk; undefined when there is none. */
+function classOf(cfg: Config): string | undefined {
+  const dir = process.env.W1GIV_LICENSES_DIR?.trim(), call = cfg.stations[0]?.callsign.split('/')[0];
+  if (!dir || !call) return undefined;
+  try { return (fccStore ??= new LicenseStore(dir)).lookup(call)?.fields.licenseClass; } catch { return undefined; }
+}
+
 const BUSY = new WeakSet<Log>();
 const bandMax = (model: string, max: number, hz: number): number => bandMaxPower(model, max, hz) ?? max;
+
+/** Tune carriers on the air now. */
+const running = new Set<() => Promise<void>>();
+
+/** The server is stopping: every tune carrier comes off first (for at most `ms`). */
+export async function stopTunes(ms = 4000): Promise<void> {
+  if (!running.size) return;
+  await Promise.race([Promise.allSettled([...running].map((f) => f())), new Promise((r) => setTimeout(r, ms))]);
+}
 
 /** Rigs whose carrier could not be switched off, until it is. */
 export const stuckCarrier = new WeakMap<Log, string>();
@@ -158,10 +219,11 @@ export async function keepUnkeying(log: Log, rigId: number, done: () => void, te
   tell('The radio link dropped while a tune carrier was on, and the radio may still be transmitting. Switch it off at the radio. The site keeps trying to stop it.', 'bad');
   try {
     for (;;) {
+      if (!o.link && !getRig(log, rigId)) return; // the rig was removed: there is nothing to reach
       const j = o.link ? { link: o.link, close: () => {} } : jobLink(log, rigId);
       try {
         const c = await j.link();
-        await c.command('T 0');
+        await c.command('T 0').catch((e) => { if ((e as { code?: number }).code === undefined) throw e; }); // refused, not lost: ask anyway
         if ((await readPtt(c)) === '0') break;
       } catch { /* still down */ } finally { j.close(); }
       await new Promise((r) => { const t = setTimeout(r, o.everyMs ?? 1000); t.unref?.(); });
@@ -169,6 +231,9 @@ export async function keepUnkeying(log: Log, rigId: number, done: () => void, te
     tell('The radio answers again and the tune carrier is off. Check its frequency and power before transmitting.', 'warn');
   } finally { stuckCarrier.delete(log); done(); }
 }
+
+/** Remember (or forget) that a tune carrier is on. Never stands in the way of switching it off. */
+const marked = (log: Log, v: string) => { try { log.setState('tune.keyed', v); } catch { /* the log is busy */ } };
 
 async function tune(cfg: Config, log: Log, b: Record<string, unknown>): Promise<TuneResult> {
   const id = activeRigId(log);
@@ -206,13 +271,15 @@ async function tune(cfg: Config, log: Log, b: Record<string, unknown>): Promise<
   let stuck = false;
   try {
     const c = await j.link();
-    const r = await runTune(c, { freqs, mode, level: Math.round((watts / bandMax(rig.model, max, freqs?.[0] ?? (await readLive(c)).freq)) * 1000) / 1000, seconds, watts,
-      onStuck: () => { stuck = true; void keepUnkeying(log, id, () => { release(); BUSY.delete(log); }, (t, l) => { for (const i of hub.instances.values()) hub.noteAnswer(i, t, l); }); } });
+    marked(log, String(id)); // a server that dies now switches the carrier off when it starts again
+    const r = await runTune(c, { freqs, mode, level: Math.round((watts / bandMax(rig.model, max, freqs?.[0] ?? (await readLive(c)).freq)) * 1000) / 1000, seconds, watts, licenseClass: classOf(cfg),
+      onStuck: () => { stuck = true; void keepUnkeying(log, id, () => { marked(log, ''); release(); BUSY.delete(log); }, (t, l) => { for (const i of hub.instances.values()) hub.noteAnswer(i, t, l); }); } });
     const f0 = r.points[0]?.freq ?? 0;
     const out: TuneResult = { at: new Date().toISOString(), band: bandFromFreq(String(f0 / 1e6)) ?? '', mode, watts, ...r };
-    if (out.band) { log.setState(`tune.${out.band}`, JSON.stringify(out)); recordTune(log, out); }
+    // a busy log must not turn a finished tune into an error
+    if (out.band) try { log.setState(`tune.${out.band}`, JSON.stringify(out)); recordTune(log, out); } catch (e) { out.warnings.push(`This reading was not saved: ${(e as Error).message}`); }
     return out;
-  } finally { j.close(); if (!stuck) { release(); BUSY.delete(log); } } // a stuck carrier keeps the rig until it is off
+  } finally { j.close(); if (!stuck) { marked(log, ''); release(); BUSY.delete(log); } } // a stuck carrier keeps the rig until it is off
 }
 
 async function tuner(cfg: Config, log: Log) {
@@ -227,7 +294,7 @@ async function tuner(cfg: Config, log: Log) {
   const hub = hubFor(log, cfg);
   await Promise.all([...hub.instances.values()].filter((i) => i.status?.txEnabled).map((i) => hub.send(i, encode.haltTx(i.id, true)).catch(() => {})));
   const j = jobLink(log, id);
-  try { return { at: new Date().toISOString(), ...(await pressTuner(await j.link())) }; } finally { j.close(); release(); BUSY.delete(log); }
+  try { return { at: new Date().toISOString(), ...(await pressTuner(await j.link(), sleep, classOf(cfg))) }; } finally { j.close(); release(); BUSY.delete(log); }
 }
 
 /**
@@ -237,12 +304,17 @@ async function tuner(cfg: Config, log: Log) {
  * never in WSPR or FST4W, whose band hopping runs unattended. State tune.auto: '0' turns it off.
  */
 export const AUTO_TUNE_BANDS = new Set(['160M', '80M', '40M', '30M', '20M', '17M', '15M', '12M', '10M', '6M']);
+/** In a part of the band that is only for voice (160 m and 6 m mix voice and digital). */
+export const onPhone = (hz: number) => hz > 3_000_000 && hz < 30_000_000 && PHONE_KHZ.some(([lo, hi]) => hz / 1000 >= lo && hz / 1000 <= hi);
 export const autoTuneWanted = (band: string, mode: string, on: boolean) => on && AUTO_TUNE_BANDS.has(band.toUpperCase()) && !/^(WSPR|FST4W)/i.test(mode);
 
 export const tuneFeature: Feature = {
   name: 'tune',
   start: (cfg, log) => {
     const hub = hubFor(log, cfg);
+    // the last run died in the middle of a tune: its carrier may still be on
+    const left = Number(log.getState('tune.keyed') || 0);
+    if (left && getRig(log, left)) void keepUnkeying(log, left, () => log.setState('tune.keyed', ''), (t, l) => { console.error(t); for (const i of hub.instances.values()) hub.noteAnswer(i, t, l); });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const listener = (inst: Parameters<typeof hub.bandListeners[number]>[0], band: string, mode: string) => {
       if (!autoTuneWanted(band, mode, log.getState('tune.auto') !== '0')) return;
@@ -251,8 +323,12 @@ export const tuneFeature: Feature = {
         timer = undefined;
         const st = inst.status;
         if (!st || bandOf(st.dialHz) !== band || st.transmitting) return;
+        // sent to a voice frequency (a spot, a memory): a carrier there lands on somebody's contact
+        if (onPhone(st.dialHz)) { hub.noteAnswer(inst, `Not auto-tuned: ${(st.dialHz / 1e6).toFixed(3)} MHz is a voice frequency. Press Tune when it is clear.`); return; }
         tuner(cfg, log).then((r) => {
-          if (!r.keyed) hub.noteAnswer(inst, `Auto-tune on ${band.toLowerCase()}: the radio did not transmit. Press Tune.`, 'warn');
+          const bad = r.warnings.find((w) => /still transmitting/.test(w));
+          if (bad) hub.noteAnswer(inst, `Auto-tune on ${band.toLowerCase()}: ${bad}.`, 'bad');
+          else if (!r.keyed) hub.noteAnswer(inst, `Auto-tune on ${band.toLowerCase()}: the radio did not transmit. Press Tune.`, 'warn');
           else hub.noteAnswer(inst, `Auto-tuned on ${band.toLowerCase()}${r.swr !== null ? `: SWR ${r.swr.toFixed(1)}` : ''}.`, r.swr !== null && r.swr >= 2 ? 'warn' : undefined);
         }).catch((e) => hub.noteAnswer(inst, `Auto-tune on ${band.toLowerCase()} failed: ${(e as Error).message}`, 'warn'));
       }, 3000);

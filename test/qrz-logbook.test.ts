@@ -67,6 +67,9 @@ interface FakeOpts {
   confirmed?: Record<string, AdifRecord[]>;
   /** COUNT to claim on FETCH (a cut-off reply) */
   fetchCount?: number;
+  /** done while an INSERT is on its way */
+  during?: () => void;
+  bookCall?: string;
 }
 
 function fakeQrz(o: FakeOpts = {}) {
@@ -81,9 +84,9 @@ function fakeQrz(o: FakeOpts = {}) {
     const adif = adifText ? parseAdif(adifText).records[0] : undefined;
     calls.push({ key, action, option: form.get('OPTION') ?? undefined, adif, ua: new Headers(init?.headers).get('User-Agent') ?? undefined });
     if (o.auth?.has(key)) return reply('STATUS=AUTH&RESULT=AUTH&REASON=invalid api key');
-    if (action === 'STATUS') return reply('RESULT=OK&COUNT=12&CONFIRMED=3&DATA=CALLSIGN%3DN0CALL%26BOOKID%3D77');
+    if (action === 'STATUS') return reply(`RESULT=OK&COUNT=12&CONFIRMED=3&DATA=CALLSIGN%3D${o.bookCall ?? 'N0CALL'}%26BOOKID%3D77`);
     if (action === 'INSERT') {
-      inserts++;
+      inserts++; o.during?.();
       if (o.authAfter !== undefined && inserts > o.authAfter) return reply('STATUS=AUTH&RESULT=AUTH');
       const call = adif?.CALL ?? '';
       if (o.dupCalls?.has(call)) return reply('STATUS=FAIL&RESULT=FAIL&REASON=Unable to add QSO to database: duplicate&EXTENDED=');
@@ -427,4 +430,36 @@ test('QSOs dated before qrzFrom never go to QRZ; from that day on they do', asyn
   await qrzSync(cfg, log, { ...fast, fetchImpl: q.impl });
   assert.deepEqual(q.inserts().map((c) => c.adif!.CALL), ['K2YYY']);
   assert.equal(log.qso(old.id)!.qrz_status, 'skip');
+});
+
+test('a QSO deleted while its insert is on the way comes off QRZ again', async () => {
+  const { cfg, log } = setup();
+  const a = log.addQso(rec(), 't')!;
+  const q = fakeQrz({ during: () => { log.deleteQso(a.id); } });
+  await qrzSync(cfg, log, { ...fast, fetchImpl: q.impl });
+  assert.equal(log.qso(a.id), undefined);
+  const q2 = fakeQrz();
+  await qrzSync(cfg, log, { ...fast, fetchImpl: q2.impl });
+  assert.equal(q2.calls.filter((c) => c.action === 'DELETE').length, 1);
+});
+
+test('a QSO QRZ only ever called a duplicate, then edited: replaced, or an error, never quietly "uploaded"', async () => {
+  const { cfg, log } = setup();
+  const a = log.addQso(rec(), 't')!;
+  await qrzSync(cfg, log, { ...fast, fetchImpl: fakeQrz({ dupCalls: new Set(['K1ZZZ']) }).impl });
+  assert.equal(log.qso(a.id)!.qrz_status, 'uploaded');
+  log.editQso(a.id, { notes: 'changed' });
+  const q = fakeQrz({ dupCalls: new Set(['K1ZZZ']) });
+  await qrzSync(cfg, log, { ...fast, fetchImpl: q.impl });
+  assert.equal(q.inserts()[0]!.option, 'REPLACE');
+  assert.equal(log.qso(a.id)!.qrz_status, 'error');
+});
+
+test('a portable profile on the base call\'s book sends each QSO once', async () => {
+  const { cfg, log } = setup();
+  cfg.stations.find((s) => s.id === 'home')!.callsign = 'N0CALL/P';
+  log.addQso(rec({ STATION_CALLSIGN: 'N0CALL/P' }), 't');
+  const q = fakeQrz();
+  for (let i = 0; i < 3; i++) await qrzSync(cfg, log, { ...fast, fetchImpl: q.impl });
+  assert.equal(q.inserts().length, 1);
 });

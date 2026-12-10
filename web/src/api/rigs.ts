@@ -100,7 +100,6 @@ export const rigsApi = {
   removeSweep: (id: number) => req<{ ok: true }>(`/api/rigs/sweeps/${id}`, { method: 'DELETE' }),
 };
 
-/** Live state of one rig ('active' follows the active rig) from the server-sent event stream. */
 /**
  * An EventSource that comes back. The browser retries a dropped stream by itself, but an error reply (the proxy's
  * 502 while the server restarts for a deploy) closes it for good: the page then showed stale readings, and no
@@ -121,14 +120,48 @@ function stream(url: string, onData: (d: unknown) => void, onDown?: () => void):
   return () => { stopped = true; clearTimeout(timer); es?.close(); };
 }
 
+/**
+ * One stream per address for the whole tab, however many parts of the page read it, and none while the tab is hidden.
+ * A browser opens six connections to a server at most, over all its tabs, and a stream holds one for good: with one
+ * per component, two tabs left none for the Halt button.
+ */
+interface Shared { last?: unknown; down: boolean; users: Set<(d: unknown, down: boolean) => void>; stop: () => void }
+const streams = new Map<string, Shared>();
+
+export function sharedStream(url: string, on: (d: unknown, down: boolean) => void): () => void {
+  let s = streams.get(url);
+  if (!s) {
+    const me: Shared = { down: false, users: new Set(), stop: () => undefined };
+    s = me;
+    streams.set(url, me);
+    const tell = () => { for (const u of [...me.users]) u(me.last, me.down); };
+    let close: (() => void) | undefined;
+    const seen = () => {
+      const hidden = typeof document !== 'undefined' && document.hidden;
+      if (hidden) { close?.(); close = undefined; }
+      else close ??= stream(url, (d) => { me.last = d; me.down = false; tell(); }, () => { me.down = true; tell(); });
+    };
+    seen();
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', seen);
+    me.stop = () => { close?.(); if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', seen); };
+  }
+  const st = s;
+  st.users.add(on);
+  if (st.last !== undefined || st.down) on(st.last, st.down);
+  return () => {
+    st.users.delete(on);
+    if (!st.users.size && streams.get(url) === st) { streams.delete(url); st.stop(); }
+  };
+}
+
+/** Live state of one rig ('active' follows the active rig) from the server-sent event stream. */
 export function useRigState(id: number | 'active' | null): RigState | undefined {
   const [s, setS] = useState<RigState>();
   useEffect(() => {
     setS(undefined);
     if (id === null) return;
     // the stream itself broke (server down, network gone): keep the last reading but say it is not current
-    return stream(`/api/rigs/${id}/stream`, (d) => setS(d as RigState),
-      () => setS((p) => ({ ...(p ?? { id: 0, status: 'offline', at: '' }), unreachable: true })));
+    return sharedStream(`/api/rigs/${id}/stream`, (d, down) => setS(down ? { ...((d as RigState | undefined) ?? { id: 0, status: 'offline', at: '' }), unreachable: true } : d as RigState));
   }, [id]);
   return s;
 }
@@ -143,7 +176,10 @@ export const setActiveRig = (v: { freq?: number; mode?: string; passband?: numbe
 export function useAllRigStates(): Record<number, RigState> {
   const [s, setS] = useState<Record<number, RigState>>({});
   useEffect(() => {
-    return stream('/api/rigs/stream', (d) => setS(d as Record<number, RigState>));
+    return sharedStream('/api/rigs/stream', (d, down) => {
+      const all = (d ?? {}) as Record<number, RigState>;
+      setS(down ? Object.fromEntries(Object.entries(all).map(([k, v]) => [k, { ...v, unreachable: true }])) : all);
+    });
   }, []);
   return s;
 }

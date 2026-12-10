@@ -2,7 +2,7 @@
 // takes the menu's place beside the page (on a phone, a sheet from the bottom), so nothing it opens from is lost. It never transmits.
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useApp, liveStation } from '../app';
-import { api, useLoad, type Qso } from '../api';
+import { api, netFetch, useLoad, type Qso } from '../api';
 import { dxccApi, type AwardsFull } from '../api/dxcc';
 import { localTime, lookupApi, qslLine, type Lookup } from '../api/lookup';
 import { wsjtxApi } from '../api/wsjtx';
@@ -28,11 +28,24 @@ const awards = () => {
   return awardsCache.p;
 };
 
-/** Every contact with this operator, portable calls included (K9ZZA/P under K9ZZA), newest first. */
-async function history(call: string): Promise<Qso[]> {
+/** Every contact with this operator, portable calls included (K9ZZA/P under K9ZZA), newest first; those made from an archived station apart: they count for nothing here. */
+async function history(call: string): Promise<{ rows: Qso[]; old: Qso[] }> {
   const base = baseCall(call);
-  const { rows } = await api.qsos({ q: base, limit: 500 });
-  return rows.filter((q) => baseCall(q.call) === base);
+  const [live, all] = await Promise.all([api.qsos({ q: base, limit: 500, archive: false }), api.qsos({ q: base, limit: 500 })]);
+  const mine = (x: Qso[]) => x.filter((q) => baseCall(q.call) === base);
+  const rows = mine(live.rows), ids = new Set(rows.map((q) => q.id));
+  return { rows, old: mine(all.rows).filter((q) => !ids.has(q.id)) };
+}
+
+/** The US state the awards count this call in; null when it is not known. */
+const whereIs = (i: CallInfo): Promise<{ state: string | null } | null> =>
+  netFetch(`/api/awards/place?call=${encodeURIComponent(i.call)}${i.grid ? `&grid=${encodeURIComponent(i.grid)}` : ''}`).then((r) => (r.ok ? r.json() as Promise<{ state: string | null }> : null)).catch(() => null);
+
+/** A contact from a station he has left: said, and not counted. */
+function Archived({ rows }: { rows: Qso[] }) {
+  const { stations } = useApp();
+  const names = [...new Set(rows.filter((q) => !busted(q)).map((q) => q.station))].filter((id) => stations.some((s) => s.id === id && s.archive)).map((id) => stations.find((s) => s.id === id)!.name);
+  return names.length ? <div className="dim" style={{ fontSize: 12 }}>Also worked from {names.join(' and ')}, not counted.</div> : null;
 }
 
 const busted = (q: Qso) => q.fields.APP_W1GIV_BUSTED === 'Y';
@@ -69,14 +82,13 @@ function Worked({ rows }: { rows: Qso[] }) {
       <div style={{ fontSize: 13 }}>Worked {good.length === 1 ? 'once' : `${good.length} times`}, last {date(good[0]!.time)}.{good.some((q) => q.lotw.confirmed) ? '' : ' Not confirmed on LoTW.'}</div>
       <div style={{ overflowX: 'auto' }}>
         <table className="cp-table">
-          <thead><tr><th>Band</th><th style={{ textAlign: "right" }}>QSOs</th><th>Last</th><th>QSL</th></tr></thead>
+          <thead><tr><th>Band, last</th><th>QSL</th></tr></thead>
           <tbody>{lines.map((l) => {
             const q = l[0]!, lotw = l.some((x) => x.lotw.confirmed), qrz = l.some((x) => x.qrz?.status === 'confirmed');
             return (
               <tr key={`${q.band}${modeName(q)}`}>
-                <td>{bandName(q.band)} {modeName(q)}</td><td className="m" style={{ textAlign: 'right' }}>{l.length}</td>
-                <td className="m"><Link to={`/qso/${q.id}`} title="Open this contact">{date(q.time)}</Link></td>
-                <td>{lotw ? <span className="chip ok">LoTW</span> : null} {qrz ? <span className="chip ok">QRZ</span> : null}{!lotw && !qrz ? <span className="dim">no</span> : null}</td>
+                <td>{bandName(q.band)} {modeName(q)}{l.length > 1 ? <span className="dim"> ×{l.length}</span> : null}<div className="m" style={{ whiteSpace: 'nowrap', fontSize: 11 }}><Link to={`/qso/${q.id}`} title="Open this contact">{date(q.time)}</Link></div></td>
+                <td><span style={{ display: 'inline-flex', flexDirection: 'column', gap: 3, alignItems: 'flex-start' }}>{lotw ? <span className="chip ok" style={{ padding: '0 5px' }}>LoTW</span> : null}{qrz ? <span className="chip ok" style={{ padding: '0 5px' }}>QRZ</span> : null}{!lotw && !qrz ? <span className="dim">no</span> : null}</span></td>
               </tr>
             );
           })}</tbody>
@@ -94,10 +106,12 @@ function Panel({ info, path }: { info: CallInfo; path: string }) {
   const aw = useLoad(awards, [info.call]);
   // a new call: the old call's answers are someone else's
   const l = look.data && look.data.call.toUpperCase() === info.call ? look.data : undefined;
-  const rows = past.loading ? undefined : past.data;
+  const rows = past.loading ? undefined : past.data?.rows, old = past.loading ? [] : past.data?.old ?? [];
   const mhz = Number(info.freq) || null;
   const band = mhz ? BANDS.find((b) => mhz >= b.lo && mhz <= b.hi)?.adif : undefined;
-  const needs = useMemo(() => (aw.data && l ? needsFor(aw.data, { dxcc: l.dxcc, entity: l.entity, state: l.state, band }) : undefined), [aw.data, l, band]);
+  // the state the server counts for it (the same for Spots, Digital and Awards); asked after the lookup, which may be what tells it
+  const at = useLoad(() => (l ? whereIs(info) : Promise.resolve(undefined)), [l, info.call, info.grid]);
+  const needs = useMemo(() => (aw.data && l && !at.loading && at.data !== undefined ? needsFor(aw.data, { dxcc: l.dxcc, entity: l.entity, state: at.data?.state ?? undefined, band }) : undefined), [aw.data, l, band, at.loading, at.data]);
   const place = l ? [l.city, l.state, l.entity ?? l.country].filter(Boolean).join(', ') : '';
   const qsl = l ? qslLine(l.qsl) : null;
   useEffect(() => { box.current?.focus({ preventScroll: true }); rememberCall(info.call); }, [info.call]);
@@ -126,7 +140,7 @@ function Panel({ info, path }: { info: CallInfo; path: string }) {
             <>
               <div style={{ fontSize: 16, fontWeight: 600 }}>{l.name ?? (l.found ? 'No name listed' : 'Name not known')}</div>
               {place && <div style={{ fontSize: 13 }}>{place}</div>}
-              <Path l={l} info={info} logged={rows?.find((q) => q.fields.GRIDSQUARE)?.fields.GRIDSQUARE} />
+              <Path l={l} info={info} logged={[...(rows ?? []), ...old].find((q) => q.fields.GRIDSQUARE)?.fields.GRIDSQUARE} />
               {l.utcOffset !== undefined && <div className="dim" style={{ fontSize: 13 }}>Their time {localTime(l.utcOffset)}</div>}
               {qsl && <div className="dim" style={{ fontSize: 13 }}>QSL: {qsl}</div>}
             </>
@@ -140,11 +154,11 @@ function Panel({ info, path }: { info: CallInfo; path: string }) {
       </section>
 
       <section aria-label="Contacts" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {past.error ? <div className="dim" style={{ fontSize: 13 }}>Log not loaded: {past.error}</div> : !rows ? <div className="dim" style={{ fontSize: 13 }}>Checking the log…</div> : <Worked rows={rows} />}
+        {past.error ? <div className="dim" style={{ fontSize: 13 }}>Log not loaded: {past.error}</div> : !rows ? <div className="dim" style={{ fontSize: 13 }}>Checking the log…</div> : <><Worked rows={rows} /><Archived rows={old} /></>}
       </section>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <Link className="btn bp" to={workUrl(info)} style={{ justifyContent: 'center' }} title="Fills in the log form. It does not transmit.">Work this station{mhz ? ` on ${mhz.toFixed(3)} MHz` : ''}</Link>
+        <Link className="btn bp" to={workUrl(info)} style={{ justifyContent: 'center' }} title="Fills in the log form. It does not tune or transmit.">Open in log form</Link>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <Link className="btn" to={logbookUrl(baseCall(info.call))} style={{ flex: 1, justifyContent: 'center' }}>See in logbook</Link>
           <a className="btn" href={qrzUrl(info.call)} target="_blank" rel="noreferrer" style={{ flex: 1, justifyContent: 'center' }}>Open on QRZ</a>

@@ -23,7 +23,7 @@ export interface VnaStatus {
   calibration: { grid: string; start: number; stop: number; points: number; taken: string; ageDays: number; device: string; loadRlDb: number | null }[];
   txHeld: string | null;
 }
-export interface ScanItem { id: number; antennaId: number; taken: string; location: string; source: string; note: string; baseline: boolean; pinned: boolean }
+export interface ScanItem { id: number; antennaId: number; taken: string; location: string; source: string; note: string; baseline: boolean; pinned: boolean; /** Calibrated within a day before the scan, longer ago, or not known. */ cal: 'fresh' | 'old' | 'none'; calTaken: string | null; /** When this antenna's setup last changed after the scan. */ changedSince: string | null }
 export interface Z { r: number; x: number }
 export interface AtAntenna { at: number; coaxDb: number; swrShack: number; swrAntenna: number; lossDb: number; reachPct: number; lengthFt: number; lengthFrom: 'profile' | 'echo'; uncertain: boolean }
 export interface BandRow {

@@ -102,7 +102,7 @@ test('L12: NAQP gives QSO credit for non-NA, KH6 and KL7 are state multipliers',
   assert.deepEqual(d.mults!(q({ rcvd: { loc: 'DX' }, them: st({ dxcc: 230, cont: 'EU' }) }), me), []);
   assert.deepEqual(d.mults!(q({ rcvd: {}, them: st({ dxcc: 110, cont: 'OC' }) }), me), ['20M:HI']);
   assert.deepEqual(d.mults!(q({ rcvd: {}, them: st({ dxcc: 6, cont: 'NA' }) }), me), ['20M:AK']);
-  assert.deepEqual(d.mults!(q({ rcvd: { loc: 'KP4' }, them: st({ dxcc: 202, cont: 'NA' }) }), me), ['20M:KP4']);
+  assert.deepEqual(d.mults!(q({ rcvd: { loc: 'KP4' }, them: st({ dxcc: 202, cont: 'NA' }) }), me), ['20M:DX202'], 'another NA country counts by its entity, whatever was typed');
 });
 
 test('L12: IARU HF: HQ stations and officials are one point', () => {

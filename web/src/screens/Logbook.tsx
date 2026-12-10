@@ -6,7 +6,7 @@ import { useApp } from '../app';
 import { useQueryState, useRouter } from '../router';
 import { Icon } from '../components/Icon';
 import { confirmAsk, Failed, Loading, PageHeader, say, Seg, useNarrow } from '../components/ui';
-import { band, date, lotw, mode, n, rst, utc } from '../format';
+import { date, lotw, mode, n, rst, utc } from '../format';
 import { CallLink } from '../components/CallLink';
 import { Link } from '../router';
 import { gridPath } from '../geo';
@@ -14,7 +14,7 @@ import { qrzApi, qrzChip, runLine } from '../api/qrz';
 import { download } from '../adif';
 import { AddQso } from '../components/log/AddQso';
 import { Imports } from '../components/log/Imports';
-import { listParams, listSearch, qsoUrl } from '../components/log/list';
+import { bandName as band, listParams, listSearch, qsoUrl } from '../components/log/list';
 import { syncLine } from '../status';
 
 const PAGE = 50;
@@ -95,6 +95,8 @@ export default function Logbook() {
   const wide = !narrow;
   const showPwr = wide && rows.some((r) => r.fields.TX_PWR);
   const varies = (k: string) => new Set(rows.map((r) => r.fields[k] ?? '')).size > 1;
+  // one live station: every other row is an archive's, and says so on its own
+  const showStation = wide && stations.filter((s) => !s.archive).length > 1 && new Set(rows.map((r) => r.station)).size > 1;
   const showRig = wide && varies('MY_RIG'), showAnt = wide && varies('MY_ANTENNA');
   const lastUp = status?.lastUpload;
   // QRZ beside LoTW once any profile has a QRZ logbook
@@ -116,7 +118,7 @@ export default function Logbook() {
     setBusy('import'); setNote('');
     try {
       const r = await api.importAdif(f);
-      setNote(r.records ? '' : `${f.name} has no QSOs in it. Is it an ADIF file?`);
+      setNote(r.heldCount ? `${n(r.heldCount)} QSO${r.heldCount === 1 ? ' is' : 's are'} in the log but will not go to LoTW: ${r.held!.slice(0, 3).map((h) => `${h.call}: ${h.why}`).join(' ')}${r.heldCount > 3 ? ` And ${n(r.heldCount - 3)} more.` : ''}` : r.records ? '' : `${f.name} has no QSOs in it. Is it an ADIF file?`);
       setStamp((x) => x + 1); reload();
     } catch (e) {
       const body = (e as { body?: { refused?: { reason: string }[] } }).body;
@@ -178,7 +180,7 @@ export default function Logbook() {
       </PageHeader>
 
       {add && <section className="card" aria-label="Add a QSO" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <h2>Add a QSO</h2><AddQso onSaved={reload} />
+        <h2>Add a QSO</h2><AddQso draft="logbook.add" onSaved={reload} />
       </section>}
 
       {undo > 0 && (
@@ -236,11 +238,16 @@ export default function Logbook() {
           <div className="empty">{page > 0 ? <>Nothing on this page. <button className="btn" onClick={() => setPage(0)}>First page</button></> : 'No contacts match.'}</div>
         ) : (
           <div style={{ overflowX: 'auto' }}>
-            <style>{'@media (max-width: 820px) { .lb-t th, .lb-t td { padding: 8px 6px; } }'}</style>
+            <style>{`
+              .lb-t th, .lb-t td { padding: 8px 8px; } .lb-t .cut { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+              @media (max-width: 1500px) { .lb-t .lb3 { display: none; } }
+              @media (max-width: 1240px) { .lb-t .lb2 { display: none; } }
+              @media (max-width: 820px) { .lb-t th, .lb-t td { padding: 8px 4px; font-size: 12px; } .lb-t th:first-child, .lb-t td:first-child { padding-left: 8px; } .lb-t th:last-child, .lb-t td:last-child { padding-right: 8px; } .lb-t .chip { padding: 0 6px; } }
+            `}</style>
             <table className="lb-t">
               <thead><tr>
                 <th style={{ width: 20 }}><input type="checkbox" aria-label="Select all on this page" checked={allOn} onChange={() => setSel(allOn ? new Set() : new Set(rows.map((r) => r.id)))} /></th>
-                <th>{wide ? 'Date' : 'UTC'}</th>{wide && <th>UTC</th>}<th>Call</th>{wide && <><th style={{ width: '22%' }}>Name · place</th><th style={{ textAlign: 'right' }}>Distance</th></>}{wide ? <><th>Band</th><th>Mode</th><th>RST</th>{showRig && <th>Rig</th>}{showAnt && <th>Antenna</th>}</> : <th>Band</th>}{showPwr && <th>Power</th>}{wide && <th>Station</th>}<th>{!wide && qrzOn ? 'LoTW · QRZ' : 'LoTW'}</th>{wide && qrzOn && <th>QRZ</th>}
+                <th>{wide ? 'Date' : 'UTC'}</th>{wide && <th>UTC</th>}<th>Call</th>{wide && <><th style={{ width: '34%' }}>Name · place</th><th className="lb2" style={{ textAlign: 'right' }}>Distance</th></>}{wide ? <><th>Band</th><th>Mode</th><th className="lb2">RST</th>{showRig && <th className="lb3">Rig</th>}{showAnt && <th className="lb3">Antenna</th>}</> : <th>Band</th>}{showPwr && <th className="lb3">Power</th>}{showStation && <th className="lb2">Station</th>}<th>{!wide && qrzOn ? 'LoTW · QRZ' : 'LoTW'}</th>{wide && qrzOn && <th>QRZ</th>}
               </tr></thead>
               <tbody>
                 {rows.map((r: Qso) => {
@@ -254,21 +261,21 @@ export default function Logbook() {
                   return (
                     <tr key={r.id} className="click" tabIndex={0} aria-label={`${r.call}, ${band(r.band)} ${mode(r)}, ${date(r.time)} ${utc(r.time)} UTC`} onKeyDown={(e) => rowKey(e, r.id)} style={{ background: sel.has(r.id) ? '#F3F8FE' : old ? '#FAFAFB' : undefined }} onClick={() => open(r.id)}>
                       <td onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${r.call}`} checked={sel.has(r.id)} onChange={() => toggle(r.id)} /></td>
-                      <td className="m" style={{ color: dim, whiteSpace: 'nowrap' }}><Link to={qsoUrl(r.id, search)} tabIndex={-1} onClick={(e) => e.stopPropagation()} style={{ color: 'inherit', textDecoration: 'none' }}>{wide ? date(r.time) : `${shortDate(r.time)} ${utc(r.time)}`}</Link></td>
+                      <td className="m" title={st ? `${st.name} · ${st.grid}` : undefined} style={{ color: dim, whiteSpace: 'nowrap' }}><Link to={qsoUrl(r.id, search)} tabIndex={-1} onClick={(e) => e.stopPropagation()} style={{ color: 'inherit', textDecoration: 'none' }}>{wide ? date(r.time) : `${shortDate(r.time)} ${utc(r.time)}`}</Link></td>
                       {wide && <td className="m" style={{ color: dim }}>{utc(r.time)}</td>}
                       <td className="m" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}><CallLink call={r.call} style={{ color: 'var(--ink)', textDecoration: bust ? 'line-through' : 'none' }} />{bust && <span className="chip bad" style={{ marginLeft: 6 }} title="A busted call: it does not count for awards">Busted</span>}</td>
                       {wide && w && <>
-                        <td style={{ fontSize: 12, color: w.holder ? 'var(--muted)' : 'var(--ink2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 0 }} title={w.title}>{w.text}</td>
-                        <td className="m" style={{ fontSize: 12, color: dim, whiteSpace: 'nowrap', textAlign: 'right' }} title={r.fields.GRIDSQUARE}>{gridPath(stName(r.station)?.grid, r.fields.GRIDSQUARE)}</td>
+                        <td style={{ fontSize: 12, color: w.holder ? 'var(--muted)' : 'var(--ink2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 0 }} title={[w.text, w.title].filter(Boolean).join('\n')}>{w.text}</td>
+                        <td className="m lb2" style={{ fontSize: 12, color: dim, whiteSpace: 'nowrap', textAlign: 'right' }} title={r.fields.GRIDSQUARE}>{gridPath(stName(r.station)?.grid, r.fields.GRIDSQUARE)}</td>
                       </>}
                       {wide ? <><td>{band(r.band)}</td><td>{mode(r)}</td></> : <td>{band(r.band)} {mode(r)}</td>}
-                      {wide && <><td className="m">{rst(r)}</td>
-                      {showRig && <td style={{ color: dim, whiteSpace: 'nowrap' }}>{r.fields.MY_RIG ?? ''}</td>}
-                      {showAnt && <td style={{ color: dim, whiteSpace: 'nowrap' }}>{r.fields.MY_ANTENNA ?? ''}</td>}</>}
-                      {showPwr && <td className="m" style={{ color: dim }}>{r.fields.TX_PWR ? `${Math.round(Number(r.fields.TX_PWR))} W` : ''}</td>}
-                      {wide && <td style={{ whiteSpace: 'nowrap' }}><span className={old ? 'chip' : 'chip info'}>{st ? `${st.grid}${old ? ' · archive' : ''}` : r.station}</span></td>}
+                      {wide && <><td className="m lb2">{rst(r)}</td>
+                      {showRig && <td className="lb3 cut" title={r.fields.MY_RIG} style={{ color: dim, whiteSpace: 'nowrap' }}>{r.fields.MY_RIG ?? ''}</td>}
+                      {showAnt && <td className="lb3 cut" title={r.fields.MY_ANTENNA} style={{ color: dim, whiteSpace: 'nowrap' }}>{r.fields.MY_ANTENNA ?? ''}</td>}</>}
+                      {showPwr && <td className="m lb3" style={{ color: dim }}>{r.fields.TX_PWR ? `${Math.round(Number(r.fields.TX_PWR))} W` : ''}</td>}
+                      {showStation && <td className="lb2" style={{ whiteSpace: 'nowrap' }}><span className={old ? 'chip' : 'chip info'}>{st ? `${st.grid}${old ? ' · archive' : ''}` : r.station}</span></td>}
                       {wide ? <td style={{ whiteSpace: 'nowrap' }}><span className={l.cls}>{l.label}</span></td> : (
-                        // phone: the LoTW chip, with a small QRZ chip under it (its colour is the state; hover or long-press for words)
+                        // phone: the LoTW chip, with a small QRZ chip under it (its color is the state; hover or long-press for words)
                         <td><span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start', gap: 3 }}>
                           <span className={l.cls}>{l.label}</span>
                           {z && <span className={z.cls} title={z.title} aria-label={`QRZ: ${z.label}`} style={{ height: 18, fontSize: 11, padding: '0 6px' }}>{z.short}{z.label === 'Confirmed' ? ' ✓' : z.label === 'Error' ? ' !' : ''}</span>}

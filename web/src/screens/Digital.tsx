@@ -38,7 +38,10 @@ export default function Digital() {
   const [advanced, setAdvanced] = useState(() => localStorage.getItem('digital.advanced') === '1');
   const toggleAdvanced = (v: boolean) => { setAdvanced(v); localStorage.setItem('digital.advanced', v ? '1' : '0'); };
   const [pop, setPop] = useState<'sounds' | 'help' | null>(null);
-  const inst: WInstance | undefined = data?.instances.find((i) => i.id === pick) ?? data?.instances[0];
+  // the first WSJT-X shown stays shown while it is online, whichever was heard from last
+  const shownId = useRef<string | null>(null);
+  const inst: WInstance | undefined = data?.instances.find((i) => i.id === pick) ?? data?.instances.find((i) => i.id === shownId.current && i.online) ?? data?.instances[0];
+  shownId.current = inst?.id ?? null;
   const st = inst?.status ?? null;
   const advice = useAdvice(inst?.id, `${st?.txEnabled}|${st?.transmitting}|${st?.dxCall}|${inst?.lastSeq}`);
 
@@ -52,7 +55,7 @@ export default function Digital() {
   const qsoKey = (q: QsoStrip) => `${q.call}|${q.rescue?.seq ?? ''}`;
   const local = inst ? localQso(inst, data!.triesLimit, now) : null;
   const picked = inst ? pickQso(local, advice?.qso) : null;
-  const qso = picked && picked.stage === 'stalled' && !st?.txEnabled && qsoKey(picked) === dismissed ? null : picked;
+  const qso = picked && (picked.stage === 'stalled' || picked.stage === 'done') && !st?.txEnabled && qsoKey(picked) === dismissed ? null : picked;
   const busy = busyWith(inst, qso);
   const stalled = qso?.stage === 'stalled' ? bare(qso.call) : null;
   const ctx = useMemo(() => (inst ? rowCtx(inst, now, stalled) : null), [inst, now, stalled]);
@@ -77,7 +80,7 @@ export default function Digital() {
     if (!inst || (lastSent.current.seq === d.seq && Date.now() - lastSent.current.at < 1500)) return; // a double-click is one answer
     lastSent.current = { seq: d.seq, at: Date.now() };
     setDismissed('');
-    void act(wsjtxApi.reply(inst.id, d.seq), said);
+    void act(wsjtxApi.reply(inst.id, d.seq, d.message), said);
   };
   const answer = (seq: number) => {
     const d = inst?.decodes.find((x) => x.seq === seq);
@@ -110,6 +113,9 @@ export default function Digital() {
     const on = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
       const el = e.target as HTMLElement;
+      // a held-down Enter clicks a button over and over, which would also confirm its own warning
+      if (e.key === 'Enter' && e.repeat && el.closest?.('button')) { e.preventDefault(); return; }
+      if (e.key === 'Escape' && !e.repeat && el.closest?.('.dg-bar') && !document.querySelector('dialog[open], .dg-pop')) { fns.current.halt(); return; }
       if (el.closest?.('input:not([type="checkbox"]):not([type="range"]), textarea, select, [contenteditable="true"]')) return;
       if (document.querySelector('dialog[open]')) return; // the search box or a question has the keys
       const pop = document.querySelector('.dg-pop');
@@ -160,7 +166,7 @@ export default function Digital() {
     : !advice && notice && noticeAge < 60_000 && /^Called /.test(notice.text) ? { text: notice.text } : null;
   const bestRow = advice?.best && inst && ctx ? inst.decodes.find((d) => d.seq === advice.best!.seq) : undefined;
   const best = advice?.best && bestRow && ctx && !radioDown && rowAction(bestRow, ctx) ? advice.best : null;
-  const idle = !inst?.online ? 'WSJT-X has not been heard for a minute.' : radioDown ? 'No contact on.' : narrow ? 'No contact on. Tap a green row, or a red one calling you, to answer it.' : 'No contact on. Click a green row, or a red one calling you, to answer it.';
+  const idle = !inst?.online ? 'WSJT-X has not been heard for a minute.' : radioDown ? 'No contact on.' : narrow ? 'No contact on. Tap a green or blue row, or a red one calling you, to answer it.' : 'No contact on. Click a green or blue row, or a red one calling you, to answer it.';
 
   return (
     <>
@@ -195,7 +201,7 @@ export default function Digital() {
           </div>
           <div className="dg-side">
             {pending.length > 0 && <Held list={pending} reload={loadPending} setNote={setNote} />}
-            {advice && <SessionCard advice={advice} />}
+            {advice && <SessionCard advice={advice} onLog={logIt} />}
             <QsoCard inst={inst} data={data!} advanced={advanced} act={act} />
             {advanced && <HistoryCard />}
             <HeardCard band={inst.band} mode={st?.mode} size={290} />

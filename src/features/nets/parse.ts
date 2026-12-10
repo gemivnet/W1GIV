@@ -122,11 +122,13 @@ export function firstTime(s: string): string | undefined {
 
 /**
  * A schedule in the directory's vocabulary. weekly: on these weekdays (0 = Sunday), optionally only the nth
- * weekdays of the month (1..5, -1 = last) and only in some months (1..12). time: a time written inside the rule
+ * weekdays of the month (1..5, -1 = last) and only in some months (1..12). sets: "1st Mon & 3rd Wed", each with its own
+ * days (`days` then has them all). except: "Tue except 2nd", days it does not fall on (no days: any of them). time: a time written inside the rule
  * ("@ 7:00PM"), which wins over the separate time column.
  */
+export interface DaySet { days: number[]; nth?: number[] }
 export type Rule =
-  | { kind: 'weekly'; days: number[]; nth?: number[]; months?: number[]; time?: string }
+  | { kind: 'weekly'; days: number[]; nth?: number[]; sets?: DaySet[]; except?: DaySet[]; months?: number[]; time?: string }
   | { kind: 'yearly'; month: number; day: number; time?: string }
   | { kind: 'once'; date: string; time?: string }
   | { kind: 'unscheduled' }
@@ -168,36 +170,46 @@ export function parseRule(text: string): Rule {
     return withTime(md[3] ? { kind: 'once', date: ymd(Number(md[3]), month, day) } : { kind: 'yearly', month, day });
   }
   const tokens = s.replace(/[,&/+]/g, ' ').replace(/\s*-\s*/g, ' - ').split(/\s+/).filter(Boolean);
-  const days = new Set<number>();
-  const except = new Set<number>();
-  const nth: number[] = [];
-  let excepting = false, range = false, last: number | undefined;
-  for (const t of tokens) {
-    if (t === 'daily' || t === 'everyday') { [0, 1, 2, 3, 4, 5, 6].forEach((d) => days.add(d)); continue; }
-    if (t === 'weekdays' || t === 'weekday') { [1, 2, 3, 4, 5].forEach((d) => (excepting ? except : days).add(d)); continue; }
-    if (t === 'weekends' || t === 'weekend') { [0, 6].forEach((d) => (excepting ? except : days).add(d)); continue; }
-    if (t === 'except' || t === 'but' || t === 'not') { excepting = true; range = false; continue; }
-    if (t === '-' || t === 'to' || t === 'thru' || t === 'through') { if (last !== undefined && !excepting) range = true; continue; }
-    if (t in ORDINALS) { nth.push(ORDINALS[t]!); continue; }
-    if (t in DAY_WORDS) {
-      const d = DAY_WORDS[t]!;
-      const target = excepting ? except : days;
-      if (range && last !== undefined) {
-        for (let x = last; ; x = (x + 1) % 7) { target.add(x); if (x === d) break; }
-      } else target.add(d);
-      range = false;
-      last = d;
-      continue;
+  type Group = { days: Set<number>; nth: Set<number> };
+  const sets: Group[] = [], excepts: Group[] = [];
+  const at = tokens.findIndex((t) => t === 'except' || t === 'but' || t === 'not');
+  const isDay = (t: string) => t in DAY_WORDS || /^(daily|everyday|weekdays?|weekends?)$/.test(t);
+  for (const [part, out] of [[at < 0 ? tokens : tokens.slice(0, at), sets], [at < 0 ? [] : tokens.slice(at + 1), excepts]] as const) {
+    // "Monday 1st" names the ordinals after the day, "1st Monday" before it: what comes last tells
+    const after = part.filter((t) => isDay(t) || t in ORDINALS).at(-1)! in ORDINALS;
+    let range = false, last: number | undefined, prev: 'day' | 'nth' | undefined;
+    const put = (kind: 'day' | 'nth', xs: number[]) => {
+      if (!out.length || (prev && prev !== kind && kind === (after ? 'day' : 'nth'))) out.push({ days: new Set(), nth: new Set() });
+      for (const x of xs) out.at(-1)![kind === 'day' ? 'days' : 'nth'].add(x);
+      prev = kind;
+    };
+    for (const t of part) {
+      if (t === 'daily' || t === 'everyday') { put('day', [0, 1, 2, 3, 4, 5, 6]); continue; }
+      if (t === 'weekdays' || t === 'weekday') { put('day', [1, 2, 3, 4, 5]); continue; }
+      if (t === 'weekends' || t === 'weekend') { put('day', [0, 6]); continue; }
+      if (t === '-' || t === 'to' || t === 'thru' || t === 'through') { if (last !== undefined) range = true; continue; }
+      if (t in ORDINALS) { put('nth', [ORDINALS[t]!]); continue; }
+      if (t in DAY_WORDS) {
+        const d = DAY_WORDS[t]!, xs: number[] = [];
+        for (let x = range && last !== undefined ? last : d; ; x = (x + 1) % 7) { xs.push(x); if (x === d) break; }
+        put('day', xs);
+        range = false;
+        last = d;
+        continue;
+      }
+      if (FILLER.has(t)) continue;
+      return { kind: 'unparsed', raw };
     }
-    if (FILLER.has(t)) continue;
-    return { kind: 'unparsed', raw };
   }
-  for (const d of except) days.delete(d);
-  if (!days.size) return { kind: 'unparsed', raw };
-  const r: Rule = { kind: 'weekly', days: [...days].sort() };
-  if (nth.length) r.nth = [...new Set(nth)].sort((a, b) => a - b);
-  if (months) r.months = months;
-  return withTime(r);
+  const asc = (x: Set<number>) => [...x].sort((a, b) => a - b);
+  const set = (x: Group): DaySet => ({ days: asc(x.days), ...(x.nth.size ? { nth: asc(x.nth) } : {}) });
+  for (const x of excepts) if (!x.nth.size) for (const y of sets) for (const d of x.days) y.days.delete(d);
+  const some = sets.filter((x) => x.days.size).map(set), except = excepts.filter((x) => x.nth.size).map(set);
+  if (!some.length || (at >= 0 && !excepts.length)) return { kind: 'unparsed', raw };
+  return withTime({
+    kind: 'weekly', ...(some.length > 1 ? { days: asc(new Set(some.flatMap((x) => x.days))), sets: some } : some[0]!),
+    ...(except.length ? { except } : {}), ...(months ? { months } : {}),
+  });
 }
 
 /** Does the rule fall on this calendar date? */
@@ -207,13 +219,11 @@ export function ruleOn(rule: Rule, date: string): boolean {
     case 'once': return rule.date === date;
     case 'yearly': return rule.month === m && rule.day === d;
     case 'weekly': {
-      if (!rule.days.includes(weekday(date))) return false;
       if (rule.months && !rule.months.includes(m)) return false;
-      if (rule.nth) {
-        const n = Math.ceil(d / 7);
-        if (!rule.nth.includes(n) && !(rule.nth.includes(-1) && d + 7 > daysInMonth(y, m))) return false;
-      }
-      return true;
+      const n = Math.ceil(d / 7), isLast = d + 7 > daysInMonth(y, m);
+      const nth = (s: DaySet) => !s.nth || s.nth.includes(n) || (isLast && s.nth.includes(-1));
+      const on = (s: DaySet) => s.days.includes(weekday(date)) && nth(s);
+      return (rule.sets ?? [rule]).some(on) && !rule.except?.some((s) => (s.days.length ? on(s) : nth(s)));
     }
     default: return false;
   }
@@ -373,7 +383,7 @@ export function parseHamfests(text: string): Hamfest[] {
   return out;
 }
 
-/** A website cell ("www.x.org", "W9MEP", "https://...") as a link, or undefined when it is not a URL. */
+/** A website cell ("www.x.org", "W9XYZ", "https://...") as a link, or undefined when it is not a URL. */
 export function linkOf(s: string): string | undefined {
   const m = s.match(/https?:\/\/\S+/i);
   if (m) return m[0];

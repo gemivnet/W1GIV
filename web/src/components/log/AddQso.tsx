@@ -5,26 +5,40 @@ import { api, ApiError, type Entry, type EntryCheck, type Qso } from '../../api'
 import { Link } from '../../router';
 import { parseMhz } from '../../api/rigs';
 import { date as day, utc } from '../../format';
-import { BLANK, FIELD_GRID, parseTime, QsoFields, type Values } from './fields';
+import { useDraft } from './draft';
+import { BLANK, FIELD_GRID, parseTime, QsoFields, usualRst, type Values } from './fields';
 import { Duplicates } from './Duplicates';
 
 const isCheck = (b: unknown): b is EntryCheck => !!b && typeof b === 'object' && Array.isArray((b as EntryCheck).problems);
 
-export function AddQso({ call = '', onCall, onSaved, suggest, autoFocus = true }: {
-  call?: string; onCall?: (call: string) => void; onSaved?: (q: Qso) => void;
+export function AddQso({ call = '', draft, onCall, onSaved, suggest, autoFocus = true }: {
+  call?: string;
+  /** Keep what is typed under this name until it is saved, so leaving the page loses nothing. */
+  draft?: string; onCall?: (call: string) => void; onSaved?: (q: Qso) => void;
   /** Who holds the call now, offered to fill in. */
   suggest?: { name?: string; grid?: string; qth?: string; state?: string };
   autoFocus?: boolean;
 }) {
   // the time starts empty: the moment of typing is not when an old QSO happened
-  const [v, setV] = useState<Values>(() => ({ ...BLANK, call, date: new Date().toISOString().slice(0, 10) }));
-  const [place, setPlace] = useState({ profile: '', myGrid: '', myState: '' });
+  const [v, setV] = useDraft<Values>(draft, () => ({ ...BLANK, call, date: new Date().toISOString().slice(0, 10) }));
+  const [place, setPlace] = useDraft(draft && `${draft}.place`, () => ({ profile: '', myGrid: '', myState: '' }));
   const [check, setCheck] = useState<EntryCheck>();
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [done, setDone] = useState<{ q: Qso; text: string }>();
-  const set = (p: Partial<Values>) => { setV((x) => ({ ...x, ...p })); if (p.call !== undefined) onCall?.(p.call); setErr(''); };
+  const set = (p: Partial<Values>) => {
+    setV((x) => {
+      const y = { ...x, ...p };
+      // the usual report follows the mode until one is typed
+      if (p.mode !== undefined) for (const k of ['rstSent', 'rstRcvd'] as const) if (x[k] === usualRst(x.mode)) y[k] = usualRst(y.mode);
+      return y;
+    }); if (p.call !== undefined) onCall?.(p.call);
+    setErr('');
+  };
+
+  // an unstarted form kept from another day starts today
+  useEffect(() => { if (!v.call) setV((x) => ({ ...x, date: new Date().toISOString().slice(0, 10) })); else onCall?.(v.call); }, []);
 
   const time = parseTime(v.time);
   const mhz = v.freq ? parseMhz(v.freq) : null;
@@ -48,7 +62,7 @@ export function AddQso({ call = '', onCall, onSaved, suggest, autoFocus = true }
       const r = await api.addEntry({ ...entry, station: check?.station?.id, duplicateOk });
       setDone({ q: r.qso, text: `Logged ${r.qso.call}, ${day(r.qso.time)} ${utc(r.qso.time)} UTC, to ${r.station?.name ?? r.qso.station}. ${r.fate}` });
       // the next line of the same paper log: same day, band and rig, a new time and call
-      setV((x) => ({ ...BLANK, date: x.date, band: x.band, mode: x.mode, freq: x.freq, power: x.power, rig: x.rig, antenna: x.antenna }));
+      setV((x) => ({ ...BLANK, date: x.date, band: x.band, mode: x.mode, rstSent: usualRst(x.mode), rstRcvd: usualRst(x.mode), freq: x.freq, power: x.power, rig: x.rig, antenna: x.antenna }));
       setTried(false); setCheck(undefined); onCall?.(''); onSaved?.(r.qso);
     } catch (e) {
       const b = (e as ApiError).body;

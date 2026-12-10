@@ -5,11 +5,10 @@
 // card or the operator has touched since. A QSO that was in the log before the import is never removed, and details
 // the file filled in on one stay (undo says how many).
 
+import { inChunks, inTx, rollback, writable } from './dbsafe.js';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { basename } from 'node:path';
-import { parseAdif } from './adif.js';
-import { isSent, Log, type QsoRow } from './db.js';
+import { parseAdif, type AdifRecord } from './adif.js';
+import { isSent, Log, uploadProblem, type QsoRow } from './db.js';
 
 export interface ImportSummary {
   file: string;
@@ -22,43 +21,97 @@ export interface ImportSummary {
   importId?: number;
   /** Of the merged ones: QSOs this file filled in a missing detail on. */
   filled?: number;
+  /** New QSOs kept in the log but never sent to LoTW, because they do not add up (the first 20), and how many. */
+  held?: { id: number; call: string; why: string }[];
+  heldCount?: number;
 }
 
 /** What an added row looked like right after its import. */
 const stateOf = (r: Pick<QsoRow, 'fields' | 'created_at'>) => createHash('sha1').update(`${r.created_at}\n${r.fields}`).digest('hex');
 
+type RowKind = 'added' | 'filled' | 'same';
+interface Run { sum: ImportSummary; held: NonNullable<ImportSummary['held']>; rows: Map<number, RowKind> }
+
+/** Add records to the log (inside the caller's transaction), counting what became of them. */
+function take(log: Log, run: Run, records: AdifRecord[]): void {
+  const { sum, held, rows } = run;
+  for (const rec of records) {
+    const r = log.addQso(rec, sum.file);
+    if (!r) { sum.skipped++; continue; }
+    if (r.created) sum.added++; else sum.merged++;
+    sum.byStation[r.station] = (sum.byStation[r.station] ?? 0) + 1;
+    if (r.created) rows.set(r.id, 'added');
+    if (r.created && log.qso(r.id)!.lotw_status === 'not_for_upload' && log.station(r.station)?.upload) {
+      const why = uploadProblem(Log.fullFields(log.qso(r.id)!));
+      if (why) held.push({ id: r.id, call: log.qso(r.id)!.call, why });
+    }
+    else if (rows.get(r.id) !== 'added' && (r.filled || !rows.has(r.id))) rows.set(r.id, r.filled ? 'filled' : 'same');
+  }
+}
+/** Remember a file import, so that it can be undone; `rows` are put in by saveRow. */
+function remember(log: Log, { sum, rows }: Run): void {
+  sum.importId = Number(log.db.prepare('INSERT INTO log_imports (at, source, records, added, merged, skipped, by_station) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(new Date().toISOString(), sum.file, sum.records, sum.added, sum.merged, sum.skipped, JSON.stringify(sum.byStation)).lastInsertRowid);
+  sum.filled = [...rows.values()].filter((k) => k === 'filled').length;
+}
+function saveRow(log: Log, importId: number, id: number, kind: RowKind): void {
+  log.db.prepare('INSERT INTO log_import_rows (import_id, qso_id, kind, state) VALUES (?, ?, ?, ?)').run(importId, id, kind, kind === 'added' ? stateOf(log.qso(id)!) : '');
+}
+function finish(log: Log, { sum, held }: Run): ImportSummary {
+  log.event('import', true, `${sum.file}: ${sum.added} added, ${sum.merged} already in the log, ${sum.skipped} unusable${held.length ? `, ${held.length} kept off LoTW` : ''}`, sum);
+  return held.length ? { ...sum, held: held.slice(0, 20), heldCount: held.length } : sum;
+}
+const startRun = (source: string, records: AdifRecord[]): Run => ({ sum: { file: source, records: records.length, added: 0, merged: 0, skipped: 0, byStation: {} }, held: [], rows: new Map() });
+
 export function importAdifText(log: Log, text: string | Buffer, source: string): ImportSummary {
-  const { records } = parseAdif(text);
-  const sum: ImportSummary = { file: source, records: records.length, added: 0, merged: 0, skipped: 0, byStation: {} };
-  const rows = new Map<number, 'added' | 'filled' | 'same'>();
+  return importNow(log, parseAdif(text).records, source);
+}
+function importNow(log: Log, records: AdifRecord[], source: string): ImportSummary {
+  const run = startRun(source, records);
   log.db.exec('BEGIN');
   try {
-    for (const rec of records) {
-      const r = log.addQso(rec, source);
-      if (!r) { sum.skipped++; continue; }
-      if (r.created) sum.added++; else sum.merged++;
-      sum.byStation[r.station] = (sum.byStation[r.station] ?? 0) + 1;
-      if (r.created) rows.set(r.id, 'added');
-      else if (rows.get(r.id) !== 'added' && (r.filled || !rows.has(r.id))) rows.set(r.id, r.filled ? 'filled' : 'same');
-    }
-    if (source.startsWith('import:')) {
-      sum.importId = Number(log.db.prepare('INSERT INTO log_imports (at, source, records, added, merged, skipped, by_station) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(new Date().toISOString(), source, sum.records, sum.added, sum.merged, sum.skipped, JSON.stringify(sum.byStation)).lastInsertRowid);
-      sum.filled = [...rows.values()].filter((k) => k === 'filled').length;
-      const ins = log.db.prepare('INSERT INTO log_import_rows (import_id, qso_id, kind, state) VALUES (?, ?, ?, ?)');
-      for (const [id, kind] of rows) ins.run(sum.importId, id, kind, kind === 'added' ? stateOf(log.qso(id)!) : '');
-    }
+    take(log, run, records);
+    if (source.startsWith('import:')) { remember(log, run); for (const [id, kind] of run.rows) saveRow(log, run.sum.importId!, id, kind); }
     log.db.exec('COMMIT');
   } catch (e) {
-    log.db.exec('ROLLBACK');
+    rollback(log.db);
     throw e;
   }
-  log.event('import', true, `${source}: ${sum.added} added, ${sum.merged} already in the log, ${sum.skipped} unusable`, sum);
-  return sum;
+  return finish(log, run);
 }
 
-export function importAdifFile(log: Log, path: string): ImportSummary {
-  return importAdifText(log, readFileSync(path), `import:${basename(path)}`);
+/** QSOs in one transaction of a long import. */
+const CHUNK = 15;
+/**
+ * The same, a little at a time: the server goes on answering (and another program's server can write) while a long file
+ * comes in. When it fails part way, what did go in is remembered all the same and can be undone.
+ */
+export async function importAdif(log: Log, text: string | Buffer, source: string): Promise<ImportSummary> {
+  const { records } = parseAdif(text);
+  if (records.length <= CHUNK) { await writable(log); return importNow(log, records, source); }
+  const run = startRun(source, records);
+  const save = async () => {
+    if (!source.startsWith('import:')) return;
+    await writable(log);
+    remember(log, run);
+    await inChunks(log, [...run.rows], 50, ([id, kind]) => { if (log.qso(id)) saveRow(log, run.sum.importId!, id, kind); });
+  };
+  try {
+    for (let i = 0; i < records.length; i += CHUNK) {
+      await writable(log);
+      const before = { ...run.sum, byStation: { ...run.sum.byStation } };
+      try { inTx(log.db, () => take(log, run, records.slice(i, i + CHUNK))); } catch (e) { run.sum = before; throw e; }
+      await new Promise((r) => { setTimeout(r, 1); });
+    }
+  } catch (e) {
+    if (run.sum.added || run.rows.size) {
+      await save();
+      log.event('import', false, `${source}: stopped after ${run.sum.added} added and ${run.sum.merged} already in the log: ${(e as Error).message}`, run.sum);
+    }
+    throw e;
+  }
+  await save();
+  return finish(log, run);
 }
 
 /** Why undo leaves a QSO the import added in the log. */
@@ -146,7 +199,7 @@ export function undoImport(log: Log, id: number): ImportRecord {
         .run(new Date().toISOString(), JSON.stringify(undo), JSON.stringify(p.remove.map((r) => ({ station: r.station, fields: JSON.parse(r.fields) as unknown }))), id);
       log.db.exec('COMMIT');
     } catch (e) {
-      log.db.exec('ROLLBACK');
+      rollback(log.db);
       throw e;
     }
     log.event('import', true, `${imp.source}: import undone, ${undo.remove} QSOs removed, ${undo.kept.length} kept`, { import: id, removed: undo.remove, kept: undo.kept.length });

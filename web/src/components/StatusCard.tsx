@@ -62,8 +62,8 @@ export function StatusCard({ status, onNavigate }: { status?: Status; onNavigate
     try {
       const before = qrz.data?.lastRun?.finished ?? '';
       const r = await qrzApi.sync();
-      if (r.status === 202) { waiting.current = before; say('QRZ sync running. A long queue takes a few minutes.'); } else { const run = r.body as QrzRun; say(runLine(run), { tone: run.ok ? 'ok' : 'warn' }); }
-    } catch (e) { say(`QRZ sync did not work: ${(e as Error).message}`, { tone: 'bad' }); } finally { setBusy(''); refresh(); reload(); }
+      if (r.status === 202) { waiting.current = before; say('Syncing QRZ. A long queue takes a few minutes.'); } else { const run = r.body as QrzRun; say(runLine(run), { tone: run.ok ? 'ok' : 'warn' }); }
+    } catch (e) { say(`Sync QRZ did not work: ${(e as Error).message}`, { tone: 'bad' }); } finally { setBusy(''); refresh(); reload(); }
   }
 
   const feeds = health.data?.feeds ?? [];
@@ -73,7 +73,7 @@ export function StatusCard({ status, onNavigate }: { status?: Status; onNavigate
   const certs = status && Array.isArray(status.certificates) ? status.certificates : [];
   const badCert = status && !certs.some((c) => c.status === 'active') ? (certs[0] ? `LoTW certificate for ${certs[0].call} is ${certs[0].status.replace(/-/g, ' ')}` : 'No LoTW certificate') : '';
   return (
-    <section aria-label="Status" style={{ background: '#fff', border: '1px solid var(--line)', borderRadius: 10, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
+    <section aria-label="Status" style={{ background: '#fff', border: '1px solid var(--line)', borderRadius: 10, padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
       <Line tone={down ? 'bad' : status ? 'ok' : 'off'}>{down ? 'Server not answering' : status ? 'Server online' : 'Connecting'}</Line>
       {lotw && <Line tone={lotw.tone}>{lotw.text}</Line>}
       {badCert && <Line tone="warn">{badCert}</Line>}

@@ -86,21 +86,21 @@ test('messages: fresh decodes are kept, once; replays, weak guesses and off-air 
   s.decode('CQ W8ZZD EN82', { at, isNew: false });
   s.decode('CQ W7ZZD DN17', { at, lowConfidence: true });
   s.decode('CQ W6ZZD CM87', { at, offAir: true });
-  const rows = search(log, '', 10);
+  const rows = search(log, '', 10).rows;
   assert.deepEqual(rows.map((r) => r.message).sort(), ['CQ K9ZZA EN51', 'K9ZZA W1ZZK -05']);
   const k = rows.find((r) => r.call === 'K9ZZA')!;
   assert.deepEqual([k.band, k.mode, k.snr, k.df], ['20M', 'FT8', -6, 640]);
   assert.equal(Math.floor(k.at / 1000), Math.floor(at / 1000));
-  assert.deepEqual(search(log, 'k9zza', 10).length, 2, 'from or to the call');
-  assert.deepEqual(search(log, 'EN5', 10).map((r) => r.call), ['K9ZZA'], 'any text');
-  assert.equal(search(log, '%', 10).length, 0, 'no wildcards');
+  assert.deepEqual(search(log, 'k9zza', 10).rows.length, 2, 'from or to the call');
+  assert.deepEqual(search(log, 'EN5', 10).rows.map((r) => r.call), ['K9ZZA'], 'any text');
+  assert.equal(search(log, '%', 10).rows.length, 0, 'no wildcards');
 });
 
-test('messages: 90 days are kept, and a broken table never stops decoding', () => {
+test('messages: 90 days are kept, and a broken table never stops decoding', async () => {
   const log = setup(), now = Date.now();
   msg(log, now - 91 * 86400_000, 'CQ K1OLD FN42'); msg(log, now - 89 * 86400_000, 'CQ K1NEW FN42'); flush(log);
-  assert.equal(prune(log, now), 1);
-  assert.deepEqual(search(log, 'CQ', 10).map((r) => r.call), ['K1NEW']);
+  assert.equal(await prune(cfg, log, now), 1);
+  assert.deepEqual(search(log, 'CQ', 10).rows.map((r) => r.call), ['K1NEW']);
   const s = station(log);
   log.db.exec('DROP TABLE digital_messages');
   const err = console.error; console.error = () => {};
@@ -458,7 +458,7 @@ test('log by hand: what was exchanged, once', async (t) => {
   const row = log.qso(r.id!)!, f = JSON.parse(row.fields) as Record<string, string>;
   assert.deepEqual([row.call, row.band, row.mode, row.station, row.source], ['K9ZZA', '20M', 'FT8', live.id, 'wsjtx']);
   assert.deepEqual([f.RST_SENT, f.RST_RCVD, f.FREQ, f.GRIDSQUARE, f.MY_GRIDSQUARE], ['-10', '-12', '14.075300', 'EN51', live.grid]);
-  assert.equal(Math.abs(Date.parse(row.ts) - o.t0) < 2000, true);
+  assert.equal(Math.abs(Date.parse(row.ts) - (o.t0 + P)) < 2000, true, 'it starts at their first message to us');
   const again = await send('K9ZZA');
   assert.deepEqual([again.status, again.body!.error], [409, 'K9ZZA on 20m is already in the log']);
   assert.equal(log.qsos().length, 1);

@@ -1,5 +1,8 @@
 // Every fresh decoded message, kept 90 days (digital_messages): who called whom is not in perf_rx, and cannot be
 // rebuilt. Writes are collected for a second and go in as one transaction, so a busy period costs one commit.
+import { inTx, isBusy, pruneOld } from '../../dbsafe.js';
+import { offload } from '../../offload.js';
+import type { Config } from '../../config.js';
 import type { Log } from '../../db.js';
 
 export const SCHEMA = `
@@ -67,24 +70,37 @@ export function flush(log: Log): void {
   if (!b) return;
   clearTimeout(b.timer); b.timer = undefined;
   if (!b.rows.length) return;
-  const rows = b.rows; b.rows = [];
+  const rows = b.rows.slice(-KEEP_WAITING);
   try {
-    log.db.exec('BEGIN');
-    try {
+    inTx(log.db, () => {
       const ins = log.db.prepare('INSERT OR IGNORE INTO digital_messages (at, band, dial, df, mode, snr, message, call, to_call) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
       for (const m of rows) {
         const msg = m.message.trim().toUpperCase();
         ins.run(Math.round(m.at), m.band.toUpperCase(), Math.round(m.dial), Math.round(m.df), m.mode, Math.round(m.snr), msg, m.call?.toUpperCase() ?? null, read(msg).to);
       }
-      log.db.exec('COMMIT');
-    } catch (e) { log.db.exec('ROLLBACK'); throw e; }
-  } catch (e) { console.error('digital:', (e as Error).message); }
+    });
+    b.rows = [];
+  } catch (e) {
+    if (!isBusy(e)) console.error('digital:', (e as Error).message);
+    // another program has the log, or the disk is full: kept, and tried again
+    b.rows = rows;
+    b.timer = setTimeout(() => flush(log), isBusy(e) ? 1000 : 30_000);
+    b.timer.unref?.();
+  }
+}
+/** Messages that wait in memory at most, while the log cannot be written. */
+const KEEP_WAITING = 20_000;
+
+/** Messages older than this must go for the table to hold no more than `rows`; null when it holds fewer. */
+export function overCap(log: Log, rows = KEEP_ROWS): number | null {
+  return (log.db.prepare('SELECT at FROM digital_messages ORDER BY at DESC LIMIT 1 OFFSET ?').get(rows) as { at: number } | undefined)?.at ?? null;
 }
 
-export function prune(log: Log, now = Date.now()): number {
-  const old = Number(log.db.prepare('DELETE FROM digital_messages WHERE at < ?').run(now - KEEP_MS).changes);
-  const over = log.db.prepare('SELECT at FROM digital_messages ORDER BY at DESC LIMIT 1 OFFSET ?').get(KEEP_ROWS) as { at: number } | undefined;
-  return old + (over ? Number(log.db.prepare('DELETE FROM digital_messages WHERE at <= ?').run(over.at).changes) : 0);
+/** Drop what is too old or too many, a little at a time. */
+export async function prune(cfg: Config, log: Log, now = Date.now()): Promise<number> {
+  const old = await pruneOld(log, 'digital_messages', 'at', now - KEEP_MS);
+  const over = await offload(cfg, log, 'digital', 'digital.overCap', { rows: KEEP_ROWS }, () => overCap(log), 0);
+  return old + (over === null ? 0 : await pruneOld(log, 'digital_messages', 'at', over + 1));
 }
 
 export interface Row { at: number; band: string; mode: string; snr: number; df: number; message: string; call: string | null }
@@ -96,20 +112,24 @@ export function sentBy(log: Log, call: string, band: string, from: number, to: n
   return rows.map((r) => ({ ...r, ...read(r.message) }));
 }
 
-/** Saved messages with a call or any text in them, newest first. A text search gives up after `capMs`, newest days first. */
-export function search(log: Log, q: string, limit: number, now = Date.now(), capMs = 400): Row[] {
+/**
+ * Saved messages with a call or any text in them, newest first. A text search reads the newest days first and stops after
+ * `capMs`; `searchedTo` is then the moment it got back to, and null when nothing was left out.
+ */
+export function search(log: Log, q: string, limit: number, now = Date.now(), capMs = 400): { rows: Row[]; searchedTo: number | null } {
   flush(log);
   const s = q.trim().toUpperCase().slice(0, 40);
-  if (!s) return log.db.prepare(`SELECT ${COLS} FROM digital_messages ORDER BY at DESC LIMIT ?`).all(limit) as unknown as Row[];
+  if (!s) return { rows: log.db.prepare(`SELECT ${COLS} FROM digital_messages ORDER BY at DESC LIMIT ?`).all(limit) as unknown as Row[], searchedTo: null };
   if (/^[A-Z0-9/]{3,13}$/.test(s) && isCall(s)) {
     const rows = log.db.prepare(`SELECT ${COLS} FROM (SELECT * FROM (SELECT ${COLS} FROM digital_messages WHERE call = ? ORDER BY at DESC LIMIT ?)
       UNION SELECT * FROM (SELECT ${COLS} FROM digital_messages WHERE to_call = ? ORDER BY at DESC LIMIT ?)) ORDER BY at DESC LIMIT ?`).all(s, limit, s, limit, limit) as unknown as Row[];
-    if (rows.length) return rows;
+    if (rows.length) return { rows, searchedTo: null };
   }
   const out: Row[] = [], t0 = Date.now(), day = 86400_000;
   const st = log.db.prepare(`SELECT ${COLS} FROM digital_messages WHERE at >= ? AND at < ? AND message LIKE ? ESCAPE '\\' ORDER BY at DESC LIMIT ?`);
   const like = `%${s.replace(/[\\%_]/g, '\\$&')}%`;
-  for (let hi = now + day; hi > now - KEEP_MS && out.length < limit && Date.now() - t0 < capMs; hi -= day)
+  let hi = now + day;
+  for (; hi > now - KEEP_MS && out.length < limit && Date.now() - t0 < capMs; hi -= day)
     out.push(...(st.all(hi - day, hi, like, limit - out.length) as unknown as Row[]));
-  return out;
+  return { rows: out, searchedTo: hi > now - KEEP_MS && out.length < limit ? hi : null };
 }

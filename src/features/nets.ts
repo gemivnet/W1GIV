@@ -3,6 +3,7 @@
 //
 // Env: W1GIV_NET_DIRECTORY_CSV and W1GIV_HAMFEST_CSV (a URL, or a file path for offline use). Sheet times are
 // read in W1GIV_DIRECTORY_TZ (default America/Chicago); the calendar and your own nets use TZ (same default).
+import { rollback } from '../dbsafe.js';
 import { readFileSync } from 'node:fs';
 import type { Log } from '../db.js';
 import { clock, contests, type Contest } from '../extras.js';
@@ -105,7 +106,7 @@ export function storeDirectory(log: Log, text: string, now = new Date()): number
     }
     markOk(log, 'directory', nets.length, updated ?? null, now);
     db.exec('COMMIT');
-  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  } catch (e) { rollback(db); throw e; }
   return nets.length;
 }
 
@@ -121,7 +122,7 @@ export function storeHamfests(log: Log, text: string, now = new Date()): number 
     for (const h of list) ins.run(h.key, h.row, h.state, h.dateText, h.start, h.end, h.time, h.name, h.location, h.address, h.price, h.website, h.comment, h.cancelled ? 1 : 0);
     markOk(log, 'hamfests', list.length, null, now);
     db.exec('COMMIT');
-  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  } catch (e) { rollback(db); throw e; }
   return list.length;
 }
 

@@ -360,13 +360,13 @@ test('undo: the same file imported twice comes out when both are undone', () => 
   assert.equal(log.qsos().length, 0);
 });
 
-test('undo: a new QSO that got a deleted row\'s number is not the import\'s', () => {
+test('undo: a deleted row\'s number is never another QSO\'s', () => {
   const { log } = setup();
   const s = imp(log, [adi({})]);
   const id = log.qsos()[0]!.id;
   log.deleteQso(id);
   const other = log.addQso(adi({ CALL: 'W8ZZD' }), 'wsjtx')!;
-  assert.equal(other.id, id, 'SQLite hands the number out again');
+  assert.ok(other.id > id);
   const u = undoImport(log, s.importId!);
   assert.deepEqual(u.undo, { remove: 0, kept: [], gone: 1 });
   assert.equal(log.qsos()[0]!.call, 'W8ZZD');

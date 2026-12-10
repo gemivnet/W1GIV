@@ -8,6 +8,7 @@ import { UtcClock } from './UtcClock';
 import { TxMeter } from './TxMeter';
 import { n } from '../format';
 import type { Status } from '../api';
+import { useApp } from '../app';
 
 export interface NavItem { key: IconName; label: string; to: string }
 export const NAV: { label: string; items: NavItem[] }[] = [
@@ -55,9 +56,15 @@ export function Sidebar({ status, open, onNavigate, onSearch }: { status?: Statu
   const { path } = useRouter();
   const active = activeKey(path);
   const hidden = useHidden(path);
-  const total = status?.stations.reduce((a, s) => a + s.total, 0);
+  // the live stations' contacts: an archived station never counts
+  const { stations } = useApp();
+  const total = stations.length ? status?.stations.filter((s) => !stations.some((x) => x.id === s.station && x.archive)).reduce((a, s) => a + s.total, 0) : undefined;
   return (
     <nav aria-label="Main" className={open ? 'side open' : 'side'}>
+      <style>{`
+        .side-status { position: sticky; bottom: -12px; padding: 6px 0 12px; margin-bottom: -12px; background: var(--side); }
+        @media (min-width: 821px) and (max-height: 1000px) { .side { gap: 6px; padding-top: 10px; } .side a.nav { height: 25px; } .side .side-search { height: 30px; } .side .side-more { padding-top: 1px; } }
+      `}</style>
       <div className="side-brand" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '0 8px' }}>
         <div style={{ width: 32, height: 32, borderRadius: 9, background: 'var(--ink)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12, letterSpacing: '-0.02em' }}>W1</div>
         <div><div style={{ fontWeight: 700, fontSize: 15, letterSpacing: '-0.01em' }}>W1GIV</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>Station console</div></div>
@@ -89,7 +96,7 @@ export function Sidebar({ status, open, onNavigate, onSearch }: { status?: Statu
         </div>
       ))}
       <div style={{ flex: 1 }} />
-      <StatusCard status={status} onNavigate={onNavigate} />
+      <div className="side-status"><StatusCard status={status} onNavigate={onNavigate} /></div>
     </nav>
   );
 }

@@ -12,7 +12,7 @@ import { hubFor } from '../src/features/wsjtx.ts';
 import * as rf from '../src/features/vna/rf.ts';
 import { Agent, NanoVNA, VnaError, checkStandards, combine, correct, solveCal, type Scan } from '../src/features/vna/device.ts';
 import { normalize, sweepsOf, TEMPLATES } from '../src/features/vna/profiles.ts';
-import { atAntenna } from '../src/features/vna/analysis.ts';
+import { atAntenna, tunerNeeded } from '../src/features/vna/analysis.ts';
 import { analyse, calibrate, importScan, inferLocation, listScans, measure, readTouchstone, saveProfile, stateOf, status } from '../src/features/vna/index.ts';
 
 const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
@@ -221,4 +221,20 @@ test('a band read from the wide sweep ignores dips far outside it', () => {
   const r = importScan(log, { taken: '2026-01-03T10:00:00', location: 'shack', source: 'tool', note: '', importKey: 't:1', sweeps: [{ name: 'wide', f, re: g.map((x) => x.re), im: g.map((x) => x.im) }] }, new URLSearchParams({ antenna: String(ant.id) }));
   const b = analyse(log, r.id).bands.find((x) => x.band === '80m')!;
   assert.equal(b.dip, null);
+});
+
+test('a scan says whether it was calibrated, and whether the antenna changed since', () => {
+  const log = fresh();
+  const ant = saveAntenna(log, { name: 'Test doublet' }) as { id: number };
+  const put = (taken: string, location: string, cal?: unknown) => importScan(log, { taken, location, source: 'tool', note: '', importKey: taken, meta: { calibration: cal }, sweeps: [{ name: 'wide', f: [1e6, 2e6], re: [0.5, 0.4], im: [0, 0] }] }, new URLSearchParams({ antenna: String(ant.id) }));
+  put('2026-01-02T10:00:00Z', 'shack', { wide: { when: '2026-01-02T09:00:00Z', how: 'exact' } });
+  put('2026-01-03T10:00:00Z', 'shack', { wide: { when: '2025-12-01T09:00:00Z', how: 'exact' } });
+  put('2026-01-04T10:00:00Z', 'arrestor', 'unknown');
+  assert.deepEqual(listScans(log, ant.id).map((s) => [s.cal, s.changedSince]), [['fresh', null], ['old', null], ['none', null]]);
+  log.db.prepare("INSERT INTO perf_variants (station, antenna_id, name, details, effective, notes, created_at) VALUES ('home', ?, 'Higher', '', '2026-01-03T18:00:00Z', '', 'x')").run(ant.id);
+  assert.deepEqual(listScans(log, ant.id).map((s) => !!s.changedSince), [true, true, false]);
+});
+
+test('tuner words never claim a built-in tuner', () => {
+  for (const swr of [1.5, 2.5, 5, 20]) assert.doesNotMatch(tunerNeeded(swr), /built-in/);
 });

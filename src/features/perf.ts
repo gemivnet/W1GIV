@@ -6,15 +6,17 @@
 //   - conditions: solar flux, A and K every hour (perf_solar), so a better night is not mistaken for a better antenna.
 // Antenna variants (perf_variants) put the station's setups on a timeline with effective dates ("Dipole, flat top at
 // 25 ft, from 2026-01-10"). Nothing stores a variant id: each data point belongs to the variant in effect at its time
-// on its band, so moving an effective date re-files the data. Every figure is "us minus a neighbour" (a station in our
+// on its band, so moving an effective date re-files the data. Every figure is "us minus a neighbor" (a station in our
 // grid square, same receiver or same sender, same minutes), so propagation cancels; a change between two periods is
-// paired per neighbour. Ranges are cluster bootstraps (neighbours, then hours), since one neighbour or one slot
-// gives many values that are not independent.
+// paired per neighbor. Ranges are t intervals over the neighbors' medians, widened by how the hours
+// disagree, since one neighbor or one hour gives many values that are not independent.
 import type { Config } from '../config.js';
 import type { Log } from '../db.js';
 import { gridToLatLon, pathTo } from '../geo.js';
 import { bandFromFreq } from '../qso.js';
 import { liveStation, localDay } from '../stations.js';
+import { defer, inChunks, writeSoon } from '../dbsafe.js';
+import { BadQuestion as Bad, forgetAnswers, offload } from '../offload.js';
 import { WSPR_URL, WSPR_BANDS } from './rigs/lab.js';
 import { ensureRefColumns } from './psk.js';
 import { Reply, type Feature } from './types.js';
@@ -50,29 +52,29 @@ CREATE INDEX IF NOT EXISTS perf_wspr_band ON perf_wspr(band, at);
 
 export function recordRx(log: Log, r: { at: number; band: string; freq: number; mode: string; call: string; grid: string | null; snr: number; dt: number }): void {
   if (!r.band || !r.call) return;
-  log.db.prepare('INSERT OR IGNORE INTO perf_rx (at, band, freq, mode, call, grid, snr, dt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(r.at, r.band.toUpperCase(), Math.round(r.freq), r.mode, r.call.toUpperCase(), r.grid ?? '', Math.round(r.snr), r.dt);
+  defer(log, () => log.db.prepare('INSERT OR IGNORE INTO perf_rx (at, band, freq, mode, call, grid, snr, dt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(r.at, r.band.toUpperCase(), Math.round(r.freq), r.mode, r.call.toUpperCase(), r.grid ?? '', Math.round(r.snr), r.dt));
 }
 
 export function recordTx(log: Log, t: { start: number; end: number; band: string; freq: number; mode: string; msg: string; watts: number | null; fwd: number | null; swr: number | null; swrPeak: number | null; alc: number | null }): void {
   if (!t.band || t.end <= t.start) return;
-  log.db.prepare('INSERT OR REPLACE INTO perf_tx (start, end, band, freq, mode, msg, watts, fwd, swr, swr_peak, alc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(t.start, t.end, t.band.toUpperCase(), Math.round(t.freq), t.mode, t.msg, t.watts, t.fwd, t.swr, t.swrPeak, t.alc);
+  writeSoon(log, () => log.db.prepare('INSERT OR REPLACE INTO perf_tx (start, end, band, freq, mode, msg, watts, fwd, swr, swr_peak, alc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(t.start, t.end, t.band.toUpperCase(), Math.round(t.freq), t.mode, t.msg, t.watts, t.fwd, t.swr, t.swrPeak, t.alc));
 }
 
 export function recordTune(log: Log, t: { at: string; band: string; mode: string; watts: number; points: unknown[] }): void {
   if (!t.band) return;
-  log.db.prepare('INSERT OR REPLACE INTO perf_tune (at, band, mode, watts, points) VALUES (?, ?, ?, ?, ?)').run(Date.parse(t.at), t.band.toUpperCase(), t.mode, t.watts, JSON.stringify(t.points));
+  writeSoon(log, () => log.db.prepare('INSERT OR REPLACE INTO perf_tune (at, band, mode, watts, points) VALUES (?, ?, ?, ?, ?)').run(Date.parse(t.at), t.band.toUpperCase(), t.mode, t.watts, JSON.stringify(t.points)));
 }
 
 export function recordRbn(log: Log, s: { time: string; spotter: string; freq: number; band: string; mode: string; snr?: number; wpm?: number }): void {
-  log.db.prepare('INSERT OR IGNORE INTO perf_rbn (at, skimmer, freq, band, mode, snr, wpm) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(Date.parse(s.time), s.spotter.toUpperCase().replace(/-#$/, ''), s.freq, s.band.toUpperCase(), s.mode, s.snr ?? null, s.wpm ?? null);
+  writeSoon(log, () => log.db.prepare('INSERT OR IGNORE INTO perf_rbn (at, skimmer, freq, band, mode, snr, wpm) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(Date.parse(s.time), s.spotter.toUpperCase().replace(/-#$/, ''), s.freq, s.band.toUpperCase(), s.mode, s.snr ?? null, s.wpm ?? null));
 }
 
 /** One row per hour (the latest reading in it). */
 export function recordSolar(log: Log, s: { sfi: number | null; a: number | null; k: number | null; sunspots: number | null; xray: string }, at = Date.now()): void {
-  log.db.prepare('INSERT OR REPLACE INTO perf_solar (at, sfi, a, k, ssn, xray) VALUES (?, ?, ?, ?, ?, ?)').run(Math.floor(at / 3600_000) * 3600_000, s.sfi, s.a, s.k, s.sunspots, s.xray);
+  writeSoon(log, () => log.db.prepare('INSERT OR REPLACE INTO perf_solar (at, sfi, a, k, ssn, xray) VALUES (?, ?, ?, ?, ?, ?)').run(Math.floor(at / 3600_000) * 3600_000, s.sfi, s.a, s.k, s.sunspots, s.xray));
 }
 
 /** The station's own WSPR spots from wspr.live since `fromMs`, all bands. Returns how many were new. */
@@ -86,19 +88,18 @@ export async function pollWspr(log: Log, call: string, fromMs: number, fetchFn: 
   const byCode = new Map(Object.entries(WSPR_BANDS).map(([k, v]) => [v, k.replace(' ', '')]));
   const ins = log.db.prepare('INSERT OR IGNORE INTO perf_wspr (at, band, freq, rx_call, rx_grid, snr, dbm) VALUES (?, ?, ?, ?, ?, ?, ?)');
   let n = 0;
-  for (const r of rows) {
+  await inChunks(log, rows, 500, (r) => {
     const band = byCode.get(Number(r[1])) ?? bandFromFreq(String(Number(r[2]) / 1e6)) ?? '';
-    if (!band) continue;
-    n += Number(ins.run(Number(r[0]) * 1000, band.toUpperCase(), Number(r[2]), String(r[3]).toUpperCase(), String(r[4] ?? ''), Number(r[5]), Number(r[6])).changes);
-  }
+    if (band) n += Number(ins.run(Number(r[0]) * 1000, band.toUpperCase(), Number(r[2]), String(r[3]).toUpperCase(), String(r[4] ?? ''), Number(r[5]), Number(r[6])).changes);
+  });
   return n;
 }
 
 /**
- * WSPR neighbours: spots of other stations in our grid square by the same receiver, in the same 2-minute slot, on the
+ * WSPR neighbors: spots of other stations in our grid square by the same receiver, in the same 2-minute slot, on the
  * same band as one of ours since `fromMs`. WSPR carries each sender's power, so the comparison is exact.
  */
-export async function pollWsprNeighbours(log: Log, call: string, grid4: string, fromMs: number, fetchFn: typeof fetch = fetch): Promise<number> {
+export async function pollWsprNeighbors(log: Log, call: string, grid4: string, fromMs: number, fetchFn: typeof fetch = fetch): Promise<number> {
   if (!/^[A-Z0-9/]{3,15}$/.test(call) || !/^[A-R]{2}\d{2}$/i.test(grid4)) return 0;
   const ts = new Date(fromMs).toISOString().slice(0, 19).replace('T', ' ');
   const sql = `SELECT toUnixTimestamp(time), band, rx_sign, rx_loc, tx_sign, snr, power FROM wspr.rx WHERE time >= '${ts}' AND tx_loc LIKE '${grid4.toUpperCase()}%' AND tx_sign != '${call}'`
@@ -109,11 +110,10 @@ export async function pollWsprNeighbours(log: Log, call: string, grid4: string, 
   const byCode = new Map(Object.entries(WSPR_BANDS).map(([k, v]) => [v, k.replace(' ', '')]));
   const ins = log.db.prepare('INSERT OR IGNORE INTO perf_wspr_ref (at, band, rx_call, rx_grid, ref_call, snr, dbm) VALUES (?, ?, ?, ?, ?, ?, ?)');
   let n = 0;
-  for (const r of rows) {
+  await inChunks(log, rows, 500, (r) => {
     const band = byCode.get(Number(r[1]));
-    if (!band) continue;
-    n += Number(ins.run(Number(r[0]) * 1000, band.toUpperCase(), String(r[2]).toUpperCase(), String(r[3] ?? ''), String(r[4]).toUpperCase(), Number(r[5]), Number(r[6])).changes);
-  }
+    if (band) n += Number(ins.run(Number(r[0]) * 1000, band.toUpperCase(), String(r[2]).toUpperCase(), String(r[3] ?? ''), String(r[4]).toUpperCase(), Number(r[5]), Number(r[6])).changes);
+  });
   return n;
 }
 
@@ -121,29 +121,27 @@ export async function pollWsprNeighbours(log: Log, call: string, grid4: string, 
  * Backfill from WSJT-X's ALL.TXT ("260110_031230    14.074 Rx FT8    -15  0.2 1200 K0AAA N0ZZZ -08"): Rx lines become
  * decodes, Tx lines transmissions (power unknown). Returns counts.
  */
-export function importAllTxt(log: Log, text: string, me: string): { rx: number; tx: number } {
+export async function importAllTxt(log: Log, text: string, me: string): Promise<{ rx: number; tx: number }> {
   let rx = 0, tx = 0;
   const re = /^(\d{6})_(\d{6})\s+([\d.]+)\s+(Rx|Tx)\s+(\S+)\s+(-?\d+)\s+(-?[\d.]+)\s+(\d+)\s+(.*)$/;
-  for (const line of text.split(/\r?\n/)) {
+  const putTx = log.db.prepare('INSERT OR IGNORE INTO perf_tx (start, end, band, freq, mode, msg) VALUES (?, ?, ?, ?, ?, ?)');
+  const putRx = log.db.prepare('INSERT OR IGNORE INTO perf_rx (at, band, freq, mode, call, grid, snr, dt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+  await inChunks(log, text.split(/\r?\n/), 500, (line) => {
     const m = re.exec(line.trim());
-    if (!m) continue;
+    if (!m) return;
     const [, d, t, mhz, dir, mode, snr, dt, df, msg] = m;
     const at = Date.UTC(2000 + Number(d!.slice(0, 2)), Number(d!.slice(2, 4)) - 1, Number(d!.slice(4, 6)), Number(t!.slice(0, 2)), Number(t!.slice(2, 4)), Number(t!.slice(4, 6)));
     const dial = Math.round(Number(mhz) * 1e6);
     const band = bandFromFreq(String(Number(mhz))) ?? '';
-    if (!band) continue;
+    if (!band) return;
     if (dir === 'Tx') {
-      const before = (log.db.prepare('SELECT COUNT(*) n FROM perf_tx').get() as { n: number }).n;
-      recordTx(log, { start: at, end: at + 12_640, band, freq: dial + Number(df), mode: mode!, msg: msg!.trim(), watts: null, fwd: null, swr: null, swrPeak: null, alc: null });
-      tx += (log.db.prepare('SELECT COUNT(*) n FROM perf_tx').get() as { n: number }).n - before;
-      continue;
+      // a transmission already there keeps its measured power
+      tx += Number(putTx.run(at, at + 12_640, band.toUpperCase(), dial + Number(df), mode!, msg!.trim()).changes);
+      return;
     }
     const p = senderOf(msg!.trim(), me);
-    if (!p.call) continue;
-    const r = log.db.prepare('INSERT OR IGNORE INTO perf_rx (at, band, freq, mode, call, grid, snr, dt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(at, band.toUpperCase(), dial + Number(df), mode!, p.call, p.grid ?? '', Number(snr), Number(dt));
-    rx += Number(r.changes);
-  }
+    if (p.call) rx += Number(putRx.run(at, band.toUpperCase(), dial + Number(df), mode!, p.call, p.grid ?? '', Number(snr), Number(dt)).changes);
+  });
   return { rx, tx };
 }
 
@@ -215,11 +213,11 @@ const median = (xs: number[]) => { if (!xs.length) return null; const s = [...xs
 const r1 = (x: number | null) => (x === null ? null : Math.round(x * 10) / 10);
 const SECTORS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const sector = (b: number) => SECTORS[Math.round(((b % 360) + 360) % 360 / 45) % 8]!;
-const DIST = [[0, 1000, '< 1,000 km'], [1000, 3000, '1,000 to 3,000'], [3000, 6000, '3,000 to 6,000'], [6000, 99999, '6,000 km +']] as const;
-/** Near paths (under 1,000 km: high-angle, one short hop) against far ones (low-angle, DX): where an antenna's height shows. */
+const DIST = [[0, 1000, '< 620 miles'], [1000, 3000, '620 to 1,900'], [3000, 6000, '1,900 to 3,700'], [6000, 99999, '3,700 miles +']] as const;
+/** Near paths (under 1,000 km, 620 miles: high-angle, one short hop) against far ones (low-angle, DX): where an antenna's height shows. */
 export const NEAR_KM = 1000;
-/** A figure needs this many different neighbours and different hours before it is shown as a percentage. */
-export const MIN_NEIGHBOURS = 3, MIN_HOURS = 3;
+/** A figure needs this many different neighbors, different hours and comparisons before it is shown. */
+export const MIN_NEIGHBORS = 6, MIN_HOURS = 3, MIN_PAIRS = 20;
 /** Differences smaller than this are called even: FT8 SNR comes in whole dB and decoders differ by about that much. */
 export const DEAD_DB = 1;
 const modeOk = (a: string | null | undefined, b: string | null | undefined) => !a || !b || a.toUpperCase() === b.toUpperCase();
@@ -256,7 +254,7 @@ function midnight(day: string): number {
   const [y, m, d] = day.split('-').map(Number);
   let t = Date.UTC(y!, m! - 1, d!, 12); // noon UTC is the same calendar day everywhere in the Americas and Europe
   while (localDay(t) === day) t -= 3600_000;
-  while (localDay(t) !== day) t += 60_000;
+  while (localDay(t) !== day) t += 900_000; // every time zone is a whole number of quarter hours
   return t;
 }
 /** The start of a station day: local noon of that date. */
@@ -268,10 +266,10 @@ export function dayStart(day: string): number {
 /** The station day a moment belongs to (before local noon it is still the day before). */
 export function stationDay(ms = Date.now()): string { const d = localDay(ms); return localHour(ms) < 12 ? shiftDay(d, -1) : d; }
 
-/** One comparison: our SNR minus one neighbour's, for one far station (receiver or sender), in one 10-minute slot. */
+/** One comparison: our SNR minus one neighbor's, for one far station (receiver or sender), in one 10-minute slot. */
 export interface Cell { v: number; nbr: string; far: string; slot: number; hour: number; band: string; geo: { km: number; bearing: number } | null }
 
-/** Groups raw differences into cells (the median within each) so every cell has one neighbour, one far station, one slot. */
+/** Groups raw differences into cells (the median within each) so every cell has one neighbor, one far station, one slot. */
 function cellsOf(raw: { v: number; nbr: string; far: string; atMs: number; band: string; geo: Cell['geo'] }[]): Cell[] {
   const by = new Map<string, { vs: number[]; r: (typeof raw)[number] }>();
   for (const r of raw) {
@@ -281,29 +279,32 @@ function cellsOf(raw: { v: number; nbr: string; far: string; atMs: number; band:
   return [...by.values()].map(({ vs, r }) => ({ v: median(vs)!, nbr: r.nbr, far: r.far, slot: Math.floor(r.atMs / 600_000), hour: Math.floor(r.atMs / 3600_000), band: r.band, geo: r.geo }));
 }
 
-const lcg = (seed: number) => () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
-const pick = <T>(xs: T[], rnd: () => number) => xs[Math.floor(rnd() * xs.length)]!;
-const quant = (sorted: number[], q: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(q * (sorted.length - 1))))]!;
-/** Cells grouped by neighbour, then by hour: the clusters the bootstrap resamples. */
-const clusters = (cells: Cell[]) => {
-  const by = new Map<string, Map<number, number[]>>();
-  for (const c of cells) { let h = by.get(c.nbr); if (!h) by.set(c.nbr, (h = new Map())); const a = h.get(c.hour); if (a) a.push(c.v); else h.set(c.hour, [c.v]); }
-  return [...by.values()].map((h) => [...h.values()]);
-};
-/** One cluster-bootstrap draw: neighbours with replacement, then each one's hours with replacement. */
-const draw = (cl: number[][][], rnd: () => number) => { const out: number[] = []; for (let i = 0; i < cl.length; i++) { const hs = pick(cl, rnd); for (let j = 0; j < hs.length; j++) out.push(...pick(hs, rnd)); } return out; };
-
-/** Cluster-bootstrap 95% range of the median (seeded, so the page shows the same numbers on every load). */
-export function clusterRange(cells: Cell[], reps = 600): { lo: number; hi: number } | null {
-  if (!cells.length) return null;
-  const cl = clusters(cells), rnd = lcg(12345), meds: number[] = [];
-  for (let k = 0; k < reps; k++) meds.push(median(draw(cl, rnd))!);
-  meds.sort((a, b) => a - b);
-  return { lo: quant(meds, 0.025), hi: quant(meds, 0.975) };
+/** Two-sided 95% points of Student's t for 1 to 30 degrees of freedom. */
+const T95 = [12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.16, 2.145, 2.131, 2.12, 2.11, 2.101, 2.093, 2.086, 2.08, 2.074, 2.069, 2.064, 2.06, 2.056, 2.052, 2.048, 2.045, 2.042];
+const t95 = (df: number) => (df < 1 ? Infinity : df <= 30 ? T95[df - 1]! : 1.96 + 2.5 / df);
+const mean = (xs: number[]) => xs.reduce((a, x) => a + x, 0) / xs.length;
+/** Squared standard error of the mean of `xs`. */
+const se2 = (xs: number[]) => { if (xs.length < 2) return Infinity; const m = mean(xs); return xs.reduce((a, x) => a + (x - m) ** 2, 0) / (xs.length - 1) / xs.length; };
+/** The median of each group's values. */
+function medians<K>(cells: Cell[], key: (c: Cell) => K): Map<K, number> {
+  const by = new Map<K, number[]>();
+  for (const c of cells) { const a = by.get(key(c)); if (a) a.push(c.v); else by.set(key(c), [c.v]); }
+  return new Map([...by].map(([k, vs]) => [k, median(vs)!]));
 }
+/**
+ * The mean of one value per neighbor with its 95% range. Two things vary and neither shows in the count of
+ * comparisons: neighbors differ from one another (their stations), and hours differ (our own fading and noise go into
+ * every comparison of that hour). Both standard errors are added, with the smaller number of degrees of freedom.
+ */
+function range95(perNeighbor: number[], hours: number[][]): { mid: number; lo: number; hi: number } {
+  const mid = mean(perNeighbor);
+  const w = t95(Math.min(perNeighbor.length, ...hours.map((h) => h.length)) - 1) * Math.sqrt(se2(perNeighbor) + hours.reduce((a, h) => a + se2(h), 0));
+  return { mid, lo: mid - w, hi: mid + w };
+}
+const hourly = (cells: Cell[]) => [...medians(cells, (c) => c.hour).values()];
 
 export type Word = 'ahead' | 'behind' | 'even' | 'unclear';
-/** The one rule for words: ahead or behind only when the 95% range is clear of zero and the median is 1 dB or more away. */
+/** The one rule for words: ahead or behind only when the 95% range is clear of zero and the figure is 1 dB or more away. */
 export function wordFor(m: number, lo: number, hi: number): Word {
   if (lo > 0 && m >= DEAD_DB) return 'ahead';
   if (hi < 0 && m <= -DEAD_DB) return 'behind';
@@ -315,83 +316,86 @@ export const pct = (db: number | null) => (db === null ? null : Math.round(100 *
 
 export interface Judged {
   db: number | null; lo: number | null; hi: number | null; pct: number | null; pctLo: number | null; pctHi: number | null; word: Word | null; ok: boolean;
-  pairs: number; neighbours: string[]; hours: number; receivers: number; needed: number | null;
+  pairs: number; neighbors: string[]; hours: number; receivers: number; needed: number | null;
 }
 /**
- * Standing against the neighbours from a set of cells: the median, a cluster-bootstrap range, a percentage of their
- * signal power, and the evidence. Shown as a number only with MIN_NEIGHBOURS neighbours over MIN_HOURS hours;
- * otherwise `needed` estimates how many more comparisons would give a range of about ±2 dB.
+ * Standing against the neighbors from a set of cells: the mean of the neighbors' medians, its 95% range, the same as a
+ * share of their signal power, and the evidence. Shown as a number only with MIN_NEIGHBORS neighbors, MIN_HOURS hours
+ * and MIN_PAIRS comparisons; `needed` is how many more comparisons that takes.
  */
 export function judge(cells: Cell[]): Judged {
-  const neighbours = [...new Set(cells.map((c) => c.nbr))].sort();
+  const per = medians(cells, (c) => c.nbr);
+  const neighbors = [...per.keys()].sort();
   const hours = new Set(cells.map((c) => c.hour)).size, receivers = new Set(cells.map((c) => c.far)).size;
-  const ok = neighbours.length >= MIN_NEIGHBOURS && hours >= MIN_HOURS;
-  const vs = cells.map((c) => c.v);
-  const m = median(vs);
-  const r = ok ? clusterRange(cells) : null;
-  let needed: number | null = null;
-  if (!ok) {
-    const mean = vs.length ? vs.reduce((s, x) => s + x, 0) / vs.length : 0;
-    const sd = vs.length >= 5 ? Math.sqrt(vs.reduce((s, x) => s + (x - mean) ** 2, 0) / (vs.length - 1)) : 6;
-    needed = Math.max(0, Math.ceil(((1.96 * 1.25 * Math.max(sd, 4)) / 2) ** 2) - vs.length);
-  }
-  const db = ok ? r1(m) : null, lo = r ? r1(r.lo) : null, hi = r ? r1(r.hi) : null;
-  return { db, lo, hi, pct: pct(db), pctLo: pct(lo), pctHi: pct(hi), word: ok && m !== null && r ? wordFor(m, r.lo, r.hi) : null, ok, pairs: cells.length, neighbours, hours, receivers, needed };
+  const ok = neighbors.length >= MIN_NEIGHBORS && hours >= MIN_HOURS && cells.length >= MIN_PAIRS;
+  const r = ok ? range95([...per.values()], [hourly(cells)]) : null;
+  const db = r ? r1(r.mid) : null, lo = r ? r1(r.lo) : null, hi = r ? r1(r.hi) : null;
+  return { db, lo, hi, pct: pct(db), pctLo: pct(lo), pctHi: pct(hi), word: r ? wordFor(r.mid, r.lo, r.hi) : null, ok, pairs: cells.length, neighbors, hours, receivers, needed: ok ? null : Math.max(0, MIN_PAIRS - cells.length) };
 }
 
-export interface Change { change: number | null; lo: number | null; hi: number | null; word: Word | null; neighbours: string[]; bands: string[] }
+export interface Change { change: number | null; lo: number | null; hi: number | null; word: Word | null; neighbors: string[]; bands: string[] }
 /**
- * B minus A, paired: on each band, for each neighbour in both periods, the change in our standing against that one
- * neighbour (so a different mix of neighbours cannot pass for a better antenna); the median over neighbours per band,
- * then the bands averaged with equal weights. The range resamples neighbours, then hours in each period.
+ * B minus A, paired: for each neighbor in both periods, the change in our standing against that one neighbor on each
+ * band they share (so a different mix of neighbors cannot pass for a better antenna), averaged into one value per
+ * neighbor however many bands it was on. A verdict needs as many neighbors, hours and comparisons in each period as a
+ * standing does.
  */
 export function pairedChange(a: Cell[], b: Cell[]): Change {
-  const group = (cs: Cell[]) => { const m = new Map<string, Map<string, Map<number, number[]>>>(); for (const c of cs) { let x = m.get(c.band); if (!x) m.set(c.band, (x = new Map())); let y = x.get(c.nbr); if (!y) x.set(c.nbr, (y = new Map())); const z = y.get(c.hour); if (z) z.push(c.v); else y.set(c.hour, [c.v]); } return m; };
-  const A = group(a), B = group(b);
-  const per: { band: string; nbrs: { nbr: string; a: number[][]; b: number[][] }[] }[] = [];
-  for (const [band, an] of A) {
-    const bn = B.get(band); if (!bn) continue;
-    const nbrs = [...an.keys()].filter((n) => bn.has(n)).sort().map((n) => ({ nbr: n, a: [...an.get(n)!.values()], b: [...bn.get(n)!.values()] }));
-    if (nbrs.length) per.push({ band, nbrs });
+  const key = (c: Cell) => `${c.band}|${c.nbr}`;
+  const A = medians(a, key), B = medians(b, key);
+  const per = new Map<string, number[]>(), bandSet = new Set<string>();
+  for (const [k, va] of A) {
+    const vb = B.get(k);
+    if (vb === undefined) continue;
+    const [band, nbr] = k.split('|') as [string, string];
+    bandSet.add(band);
+    per.set(nbr, [...(per.get(nbr) ?? []), vb - va]);
   }
-  const neighbours = [...new Set(per.flatMap((p) => p.nbrs.map((n) => n.nbr)))].sort();
-  const bands = per.map((p) => p.band);
-  if (!per.length) return { change: null, lo: null, hi: null, word: null, neighbours, bands };
-  const flat = (hs: number[][]) => hs.flat();
-  const est = (f: (n: { a: number[][]; b: number[][] }) => number) => per.reduce((s, p) => s + median(p.nbrs.map(f))!, 0) / per.length;
-  const change = est((n) => median(flat(n.b))! - median(flat(n.a))!);
-  const pairsN = per.reduce((s, p) => s + p.nbrs.length, 0);
-  if (pairsN < MIN_NEIGHBOURS) return { change: r1(change), lo: null, hi: null, word: null, neighbours, bands };
-  const rnd = lcg(777), ds: number[] = [];
-  for (let k = 0; k < 600; k++) {
-    let s = 0;
-    for (const p of per) {
-      const d: number[] = [];
-      for (let i = 0; i < p.nbrs.length; i++) {
-        const n = pick(p.nbrs, rnd);
-        const ra: number[] = [], rb: number[] = [];
-        for (let j = 0; j < n.a.length; j++) ra.push(...pick(n.a, rnd));
-        for (let j = 0; j < n.b.length; j++) rb.push(...pick(n.b, rnd));
-        d.push(median(rb)! - median(ra)!);
-      }
-      s += median(d)!;
-    }
-    ds.push(s / per.length);
-  }
-  ds.sort((x, y) => x - y);
-  const lo = quant(ds, 0.025), hi = quant(ds, 0.975);
-  return { change: r1(change), lo: r1(lo), hi: r1(hi), word: wordFor(change, lo, hi), neighbours, bands };
+  const neighbors = [...per.keys()].sort(), bands = [...bandSet];
+  if (!per.size) return { change: null, lo: null, hi: null, word: null, neighbors, bands };
+  const both = (cs: Cell[]) => cs.filter((c) => A.has(key(c)) && B.has(key(c)));
+  const ca = both(a), cb = both(b), ha = hourly(ca), hb = hourly(cb);
+  const vals = [...per.values()].map(mean), change = mean(vals);
+  if (per.size < MIN_NEIGHBORS || Math.min(ha.length, hb.length) < MIN_HOURS || Math.min(ca.length, cb.length) < MIN_PAIRS) return { change: r1(change), lo: null, hi: null, word: null, neighbors, bands };
+  const r = range95(vals, [ha, hb]);
+  return { change: r1(change), lo: r1(r.lo), hi: r1(r.hi), word: wordFor(change, r.lo, r.hi), neighbors, bands };
 }
 
-function geoFor(cfg: Config) {
-  const cache = new Map<string, { lat: number; lon: number } | null>();
+/** The live station at a moment. Its local day changes on a quarter hour, so one answer serves all of one. */
+function stationAt(cfg: Config) {
+  const cache = new Map<number, ReturnType<typeof liveStation<Config['stations'][number]>>>();
+  return (ms: number) => {
+    const k = Math.floor(ms / 900_000);
+    if (!cache.has(k)) cache.set(k, liveStation(cfg.stations, localDay(k * 900_000)));
+    return cache.get(k);
+  };
+}
+type StationAt = ReturnType<typeof stationAt>;
+function geoFor(at: StationAt) {
+  const cache = new Map<string, { km: number; bearing: number } | null>();
   return (ms: number, grid: string): { km: number; bearing: number } | null => {
-    const st = liveStation(cfg.stations, localDay(ms));
+    const st = at(ms);
     if (!st || !grid) return null;
-    if (!cache.has(st.grid)) cache.set(st.grid, gridToLatLon(st.grid));
-    const me = cache.get(st.grid);
-    const p = gridToLatLon(grid);
-    return me && p ? pathTo(me, p) : null;
+    const k = `${st.grid}|${grid}`;
+    let g = cache.get(k);
+    if (g === undefined) {
+      const me = gridToLatLon(st.grid), p = gridToLatLon(grid);
+      cache.set(k, (g = me && p ? pathTo(me, p) : null));
+    }
+    return g;
+  };
+}
+/** Adds a list to another (`push(...list)` overflows the stack on a long one). */
+const addAll = <T>(to: T[], from: T[]): void => { for (const x of from) to.push(x); };
+/** Rows by a name and the 10 minutes they fall in, so that looking up what came near a moment does not read them all. */
+function bySlot<T extends { at: number }>(rows: T[], name: (r: T) => string) {
+  const m = new Map<string, T[]>();
+  for (const r of rows) { const k = `${name(r)}|${Math.floor(r.at / 600)}`; const a = m.get(k); if (a) a.push(r); else m.set(k, [r]); }
+  /** The rows of `who` within `s` seconds of `at`. */
+  return (who: string, at: number, s: number): T[] => {
+    const out: T[] = [];
+    for (let k = Math.floor((at - s) / 600); k <= Math.floor((at + s) / 600); k++) for (const r of m.get(`${who}|${k}`) ?? []) if (Math.abs(r.at - at) <= s) out.push(r);
+    return out;
   };
 }
 
@@ -411,15 +415,14 @@ type Span = { from: number; to: number; station?: string };
 interface BandData {
   psk: Cell[]; wspr: Cell[]; rx: Cell[];
   power: { measured: number; setOnly: number; none: number };
-  decodes: { ratio: number; slot: number }[];
 }
 
-/** Every comparison against the neighbours on one band in one span. */
+/** Every comparison against the neighbors on one band in one span. */
 function bandData(cfg: Config, log: Log, s: Span, band: string, call: string): BandData {
   ensureRefColumns(log);
   const B = band.toUpperCase();
-  const geo = geoFor(cfg);
-  const inStation = (ms: number) => !s.station || liveStation(cfg.stations, localDay(ms))?.id === s.station;
+  const at = stationAt(cfg), geo = geoFor(at);
+  const inStation = (ms: number) => !s.station || at(ms)?.id === s.station;
   const { powerAt } = txOf(log, B, s.from, s.to, inStation);
   const fs = Math.floor(s.from / 1000), ts = Math.ceil(s.to / 1000);
   // transmit, PSK Reporter: same receiver within 5 minutes, ours as if 100 W reached the feed line
@@ -427,16 +430,15 @@ function bandData(cfg: Config, log: Log, s: Span, band: string, call: string): B
   const mine = (log.db.prepare('SELECT rx_call, rx_grid, snr, at, mode FROM psk_reports WHERE call = ? AND upper(band) = ? AND at >= ? AND at < ? AND snr IS NOT NULL').all(call, B, fs, ts) as { rx_call: string; rx_grid: string; snr: number; at: number; mode: string }[])
     .filter((m) => inStation(m.at * 1000));
   const refs = log.db.prepare('SELECT rx_call, ref_call, snr, at, mode FROM psk_ref_tx WHERE band = ? AND at >= ? AND at < ?').all(B, fs - 600, ts + 600) as { rx_call: string; ref_call: string; snr: number; at: number; mode: string | null }[];
-  const byRx = new Map<string, typeof refs>();
-  for (const r of refs) { const a = byRx.get(r.rx_call); if (a) a.push(r); else byRx.set(r.rx_call, [r]); }
+  const near5 = bySlot(refs, (r) => r.rx_call);
   const rawTx: Parameters<typeof cellsOf>[0] = [];
   for (const m of mine) {
-    const near = (byRx.get(m.rx_call) ?? []).filter((r) => Math.abs(r.at - m.at) <= 300 && modeOk(m.mode, r.mode));
+    const near = near5(m.rx_call, m.at, 300).filter((r) => modeOk(m.mode, r.mode));
     if (!near.length) continue;
     const p = powerAt(m.at * 1000);
     if (!p) { power.none++; continue; }
     if (p.measured) power.measured++; else power.setOnly++;
-    const best = new Map<string, number>(); // each neighbour once: its report nearest in time
+    const best = new Map<string, number>(); // each neighbor once: its report nearest in time
     for (const r of near.sort((x, y) => Math.abs(x.at - m.at) - Math.abs(y.at - m.at))) if (!best.has(r.ref_call)) best.set(r.ref_call, r.snr);
     const g = geo(m.at * 1000, m.rx_grid);
     for (const [ref, snr] of best) rawTx.push({ v: adj100(m.snr, p.w) - snr, nbr: ref, far: m.rx_call, atMs: m.at * 1000, band: B, geo: g });
@@ -446,51 +448,26 @@ function bandData(cfg: Config, log: Log, s: Span, band: string, call: string): B
     ON r.at = w.at AND r.band = w.band AND r.rx_call = w.rx_call WHERE w.band = ? AND w.at >= ? AND w.at < ? AND w.dbm IS NOT NULL`).all(B, s.from, s.to) as { rx_call: string; rx_grid: string; at: number; d: number; ref_call: string }[])
     .filter((r) => inStation(r.at));
   const rawW = ws.map((r) => ({ v: r.d, nbr: r.ref_call, far: r.rx_call, atMs: r.at, band: B, geo: geo(r.at, r.rx_grid) }));
-  // receive: the same sender decoded by us and by a neighbour receiver within 30 seconds, same mode
-  const heard = (log.db.prepare('SELECT call, grid, snr, at, mode, freq FROM perf_rx WHERE band = ? AND at >= ? AND at < ?').all(B, s.from, s.to) as { call: string; grid: string; snr: number; at: number; mode: string; freq: number }[])
-    .filter((m) => inStation(m.at));
+  // receive: the same sender decoded by us and by a neighbor receiver within 30 seconds, same mode
+  const rrefs = log.db.prepare('SELECT sender, rx_call, snr, at, mode FROM psk_ref_rx WHERE band = ? AND at >= ? AND at < ?').all(B, fs - 60, ts + 60) as { sender: string; rx_call: string; snr: number; at: number; mode: string | null }[];
+  const nearRx = bySlot(rrefs, (r) => r.sender), known = new Set(rrefs.map((r) => r.sender));
   const gridOf = new Map<string, string>();
-  for (const m of heard) if (m.grid) gridOf.set(m.call, m.grid);
-  const rrefs = log.db.prepare('SELECT sender, rx_call, snr, at, mode, freq FROM psk_ref_rx WHERE band = ? AND at >= ? AND at < ?').all(B, fs - 60, ts + 60) as { sender: string; rx_call: string; snr: number; at: number; mode: string | null; freq: number | null }[];
-  const bySender = new Map<string, typeof rrefs>();
-  for (const r of rrefs) { const a = bySender.get(r.sender); if (a) a.push(r); else bySender.set(r.sender, [r]); }
-  const rawRx: Parameters<typeof cellsOf>[0] = [];
-  for (const m of heard) {
-    const t = m.at / 1000;
-    const g = gridOf.get(m.call) ? geo(m.at, gridOf.get(m.call)!) : null;
-    for (const r of bySender.get(m.call) ?? []) if (Math.abs(r.at - t) <= 30 && modeOk(m.mode, r.mode)) rawRx.push({ v: m.snr - r.snr, nbr: r.rx_call, far: m.call, atMs: m.at, band: B, geo: g });
+  const both: { call: string; at: number; v: number; nbr: string }[] = [];
+  // read one at a time: months of decodes are not held in memory
+  if (rrefs.length) for (const m of log.db.prepare('SELECT call, grid, snr, at, mode FROM perf_rx WHERE band = ? AND at >= ? AND at < ?').iterate(B, s.from, s.to) as Iterable<{ call: string; grid: string; snr: number; at: number; mode: string }>) {
+    if (!known.has(m.call) || !inStation(m.at)) continue;
+    if (m.grid) gridOf.set(m.call, m.grid);
+    for (const r of nearRx(m.call, m.at / 1000, 30)) if (modeOk(m.mode, r.mode)) both.push({ call: m.call, at: m.at, v: m.snr - r.snr, nbr: r.rx_call });
   }
-  // decodes: in 10-minute windows we only listened (no transmission at all) and a neighbour query covered in full,
-  // our distinct senders over the typical neighbour receiver's, same mode and within our receive passband
-  const decodes: BandData['decodes'] = [];
-  const cov = log.db.prepare("SELECT from_s, to_s FROM psk_ref_cov WHERE kind = 'rx' AND band = ? AND to_s >= ? AND from_s <= ?").all(B, fs, ts) as { from_s: number; to_s: number }[];
-  if (cov.length) {
-    const anyTx = log.db.prepare('SELECT 1 FROM perf_tx WHERE start < ? AND end > ? LIMIT 1');
-    const slots = new Map<number, typeof heard>();
-    for (const m of heard) { const k = Math.floor(m.at / 600_000); const a = slots.get(k); if (a) a.push(m); else slots.set(k, [m]); }
-    for (const [k, ms] of slots) {
-      const lo = k * 600, hi = lo + 600;
-      if (!cov.some((c) => c.from_s <= lo && c.to_s >= hi)) continue;
-      if (anyTx.get(hi * 1000, lo * 1000)) continue;
-      const mode = ms[0]!.mode, f0 = median(ms.map((m) => m.freq))!;
-      const me = new Set(ms.filter((m) => modeOk(m.mode, mode)).map((m) => m.call)).size;
-      const per = new Map<string, Set<string>>();
-      for (const r of rrefs) {
-        if (r.at < lo || r.at >= hi || !r.mode || r.freq === null || r.mode.toUpperCase() !== mode.toUpperCase() || Math.abs(r.freq - f0) > 2500) continue;
-        let x = per.get(r.rx_call); if (!x) per.set(r.rx_call, (x = new Set())); x.add(r.sender);
-      }
-      const counts = [...per.values()].map((x) => x.size);
-      if (counts.length && me) decodes.push({ ratio: me / median(counts)!, slot: k });
-    }
-  }
-  return { psk: cellsOf(rawTx), wspr: cellsOf(rawW), rx: cellsOf(rawRx), power, decodes };
+  const rawRx = both.map((m) => ({ v: m.v, nbr: m.nbr, far: m.call, atMs: m.at, band: B, geo: geo(m.at, gridOf.get(m.call) ?? '') }));
+  return { psk: cellsOf(rawTx), wspr: cellsOf(rawW), rx: cellsOf(rawRx), power };
 }
 
 /** Raw figures for one band in one span: context only, they move with propagation. */
 function context(cfg: Config, log: Log, s: Span, band: string, call: string) {
   const B = band.toUpperCase();
-  const geo = geoFor(cfg);
-  const inStation = (ms: number) => !s.station || liveStation(cfg.stations, localDay(ms))?.id === s.station;
+  const at = stationAt(cfg), geo = geoFor(at);
+  const inStation = (ms: number) => !s.station || at(ms)?.id === s.station;
   const { tx, powerAt } = txOf(log, B, s.from, s.to, inStation);
   const fs = Math.floor(s.from / 1000), ts = Math.ceil(s.to / 1000);
   type H = { call: string; at: number; snr: number | null; adj: number | null; grid: string };
@@ -501,33 +478,45 @@ function context(cfg: Config, log: Log, s: Span, band: string, call: string) {
     .filter((r) => inStation(r.at)).map((r) => ({ call: r.skimmer, at: r.at, snr: r.snr, adj: null, grid: '' }));
   const wspr: H[] = (log.db.prepare('SELECT rx_call, rx_grid, snr, dbm, at FROM perf_wspr WHERE band = ? AND at >= ? AND at < ?').all(B, s.from, s.to) as { rx_call: string; rx_grid: string; snr: number; dbm: number | null; at: number }[])
     .filter((r) => inStation(r.at)).map((r) => ({ call: r.rx_call, at: r.at, snr: r.snr, adj: r.dbm === null ? null : r.snr - (r.dbm - 50), grid: r.rx_grid }));
-  const rx: H[] = (log.db.prepare('SELECT call, grid, snr, at FROM perf_rx WHERE band = ? AND at >= ? AND at < ?').all(B, s.from, s.to) as { call: string; grid: string; snr: number; at: number }[])
-    .filter((r) => inStation(r.at)).map((r) => ({ call: r.call, at: r.at, snr: r.snr, adj: null, grid: r.grid }));
+  const rxBuckets = new Set<number>();
+  const decodes = function* (): Generator<H> {
+    for (const r of log.db.prepare('SELECT call, grid, snr, at FROM perf_rx WHERE band = ? AND at >= ? AND at < ?').iterate(B, s.from, s.to) as Iterable<{ call: string; grid: string; snr: number; at: number }>) {
+      if (!inStation(r.at)) continue;
+      rxBuckets.add(Math.floor(r.at / 600_000));
+      yield { call: r.call, at: r.at, snr: r.snr, adj: null, grid: r.grid };
+    }
+  };
   const txBuckets = new Set(tx.map((t) => Math.floor(t.start / 600_000)));
-  const rxBuckets = new Set(rx.map((h) => Math.floor(h.at / 600_000)));
-  const summarize = (items: H[], buckets: number) => {
-    const calls = new Map<string, H[]>();
-    for (const h of items) { const a = calls.get(h.call); if (a) a.push(h); else calls.set(h.call, [h]); }
-    const per10 = new Map<number, Set<string>>();
-    for (const h of items) { const k = Math.floor(h.at / 600_000); let x = per10.get(k); if (!x) per10.set(k, (x = new Set())); x.add(h.call); }
+  const summarize = (items: Iterable<H>, active: number | Set<number>) => {
+    const calls = new Map<string, { at: number; grid: string }>(), per10 = new Map<number, Set<string>>(), snrs: number[] = [], adjs: number[] = [];
+    let reports = 0;
+    for (const h of items) {
+      reports++;
+      const c = calls.get(h.call);
+      if (!c) calls.set(h.call, { at: h.at, grid: h.grid }); else if (!c.grid && h.grid) c.grid = h.grid;
+      const k = Math.floor(h.at / 600_000); let x = per10.get(k); if (!x) per10.set(k, (x = new Set())); x.add(h.call);
+      if (h.snr !== null) snrs.push(h.snr);
+      if (h.adj !== null) adjs.push(h.adj);
+    }
+    const buckets = typeof active === 'number' ? active : active.size;
     const dist = DIST.map(([lo, hi, label]) => ({ label, stations: 0, lo, hi }));
     let farthest: { call: string; km: number } | null = null;
     const kms: number[] = [];
-    for (const [c, hs] of calls) {
-      const g = hs.find((h) => h.grid)?.grid ?? '';
-      const p = g ? geo(hs[0]!.at, g) : null;
+    for (const [c, h] of calls) {
+      const p = geo(h.at, h.grid);
       if (!p) continue;
       kms.push(p.km);
       dist.find((d) => p.km >= d.lo && p.km < d.hi)!.stations++;
       if (!farthest || p.km > farthest.km) farthest = { call: c, km: Math.round(p.km) };
     }
     return {
-      reports: items.length, stations: calls.size, calls: [...calls.keys()],
+      reports, stations: calls.size, calls: [...calls.keys()],
       perActive10min: buckets ? r1([...per10.values()].reduce((n, x) => n + x.size, 0) / buckets) : null,
-      medianSnr: r1(median(items.map((h) => h.snr).filter((x): x is number => x !== null))), medianSnr100W: r1(median(items.map((h) => h.adj).filter((x): x is number => x !== null))),
+      medianSnr: r1(median(snrs)), medianSnr100W: r1(median(adjs)),
       medianKm: kms.length ? Math.round(median(kms)!) : null, farthest, distance: dist.map(({ label, stations }) => ({ label, stations })),
     };
   };
+  const rx = summarize(decodes(), rxBuckets);
   const tune = (log.db.prepare('SELECT at, watts, points FROM perf_tune WHERE band = ? AND at >= ? AND at < ? ORDER BY at').all(B, s.from, s.to) as { at: number; watts: number; points: string }[])
     .map((t) => ({ at: new Date(t.at).toISOString(), watts: t.watts, points: (JSON.parse(t.points) as { freq: number; swr: number | null }[]).map((x) => ({ freq: x.freq, swr: x.swr })) }));
   const qsos = (log.db.prepare('SELECT COUNT(*) n FROM qsos WHERE upper(band) = ? AND ts >= ? AND ts < ?').get(B, new Date(s.from).toISOString(), new Date(s.to).toISOString()) as { n: number }).n;
@@ -540,10 +529,10 @@ function context(cfg: Config, log: Log, s: Span, band: string, call: string) {
       minutes: Math.round(tx.reduce((n, t) => n + (t.end - t.start), 0) / 60_000), transmissions: tx.length,
       watts: r1(median(tx.map((t) => t.watts).filter((x): x is number => x !== null))), fwd: r1(median(tx.map((t) => t.fwd).filter((x): x is number => x !== null))),
       measured: pw.filter((p) => p?.measured).length, setOnly: pw.filter((p) => p && !p.measured).length, noPower: pw.filter((p) => !p).length,
-      swr: swrs.length ? Math.round(median(swrs)! * 100) / 100 : null, swrPeak: tx.some((t) => t.swr_peak !== null) ? Math.max(...tx.map((t) => t.swr_peak ?? 0)) : null,
+      swr: swrs.length ? Math.round(median(swrs)! * 100) / 100 : null, swrPeak: tx.some((t) => t.swr_peak !== null) ? tx.reduce((m, t) => Math.max(m, t.swr_peak ?? 0), 0) : null,
       alc: r1(median(tx.map((t) => t.alc).filter((x): x is number => x !== null))),
     },
-    psk: summarize(psk, new Set([...txBuckets, ...psk.map((h) => Math.floor(h.at / 600_000))]).size), rbn: summarize(rbn, 0), wspr: summarize(wspr, 0), rx: summarize(rx, rxBuckets.size),
+    psk: summarize(psk, new Set([...txBuckets, ...psk.map((h) => Math.floor(h.at / 600_000))]).size), rbn: summarize(rbn, 0), wspr: summarize(wspr, 0), rx,
     tune, qsos, activeMinutes: hours.reduce((n, h) => n + h, 0), hours,
   };
   return out;
@@ -584,8 +573,6 @@ function placed(cells: Cell[]) {
   };
 }
 
-const decodesOf = (d: { ratio: number }[]) => (d.length >= 3 ? { pct: Math.round(median(d.map((x) => x.ratio))! * 100), windows: d.length } : { pct: null, windows: d.length });
-
 export function compare(cfg: Config, log: Log, a: Period, b: Period, bands?: string[]) {
   const call = callOf(cfg), vs = listVariants(log);
   const list = bands?.length ? bands.map((x) => x.toUpperCase()).sort(byFreq) : [...new Set([...bandsOf(log, a, call), ...bandsOf(log, b, call)])].sort(byFreq);
@@ -596,7 +583,7 @@ export function compare(cfg: Config, log: Log, a: Period, b: Period, bands?: str
     const ca = context(cfg, log, sa, band, call), cb = context(cfg, log, sb, band, call);
     const overlap = ca.hours.reduce((n, h, i) => n + Math.min(h, cb.hours[i]!), 0);
     const side = (d: BandData, c: typeof ca) => ({
-      psk: judge(d.psk), wspr: judge(d.wspr), rx: judge(d.rx), decodes: decodesOf(d.decodes), power: d.power,
+      psk: judge(d.psk), wspr: judge(d.wspr), rx: judge(d.rx), power: d.power,
       tx: c.tx, psk_: dropCalls(c.psk), rbn: dropCalls(c.rbn), wspr_: dropCalls(c.wspr), rx_: dropCalls(c.rx), qsos: c.qsos, tune: c.tune, activeMinutes: c.activeMinutes,
     });
     return {
@@ -615,27 +602,27 @@ function solarIn(log: Log, p: { from: number; to: number }) {
 }
 
 // ── Scorecard: one or two numbers ────────────────────────────────────────────────────────────────────────────
-// "How good is the station next to the neighbours", as a percentage of their signal power: 100% = even, 50% = 3 dB
-// behind, 200% = 3 dB ahead. Transmit is WSPR (declared powers both ways) when it has enough neighbours and hours,
+// "How good is the station next to the neighbors", as a percentage of their signal power: 100% = even, 50% = 3 dB
+// behind, 200% = 3 dB ahead. Transmit is WSPR (declared powers both ways) when it has enough neighbors and hours,
 // else PSK Reporter (our antenna as if 100 W reached the feed line, theirs as they run it); the other is a second line.
 
 export function scorecard(cfg: Config, log: Log, p: Period, bands?: string[]) {
   const call = callOf(cfg), vs = listVariants(log);
-  const all = { psk: [] as Cell[], wspr: [] as Cell[], rx: [] as Cell[], decodes: [] as { ratio: number }[], power: { measured: 0, setOnly: 0, none: 0 } };
+  const all = { psk: [] as Cell[], wspr: [] as Cell[], rx: [] as Cell[], power: { measured: 0, setOnly: 0, none: 0 } };
   const per = bandsOf(log, p, call, bands).map((band) => {
     const s = spanOf(log, p, band, vs);
     if (!s) return null;
     const d = bandData(cfg, log, s, band, call);
     const c = context(cfg, log, s, band, call);
-    all.psk.push(...d.psk); all.wspr.push(...d.wspr); all.rx.push(...d.rx); all.decodes.push(...d.decodes);
+    addAll(all.psk, d.psk); addAll(all.wspr, d.wspr); addAll(all.rx, d.rx);
     for (const k of ['measured', 'setOnly', 'none'] as const) all.power[k] += d.power[k];
     const psk = judge(d.psk), wspr = judge(d.wspr), src = txSource(psk, wspr);
-    return { band, span: s, data: d, row: { band, source: src, tx: src === 'wspr' ? wspr : psk, psk, wspr, rx: judge(d.rx), decodes: decodesOf(d.decodes), txMinutes: c.tx.minutes, watts: c.tx.fwd ?? c.tx.watts } };
+    return { band, span: s, data: d, row: { band, source: src, tx: src === 'wspr' ? wspr : psk, psk, wspr, rx: judge(d.rx), txMinutes: c.tx.minutes, watts: c.tx.fwd ?? c.tx.watts } };
   }).filter((x): x is NonNullable<typeof x> => x !== null && (x.row.psk.pairs > 0 || x.row.wspr.pairs > 0 || x.row.rx.pairs > 0 || x.row.txMinutes > 0));
   const psk = judge(all.psk), wspr = judge(all.wspr), source = txSource(psk, wspr);
   const txCells = source === 'wspr' ? all.wspr : all.psk;
   const ptx = placed(txCells), prx = placed(all.rx);
-  // the variant before, per band (the latest earlier variant of the same station on that band), paired per neighbour
+  // the variant before, per band (the latest earlier variant of the same station on that band), paired per neighbor
   let previous: null | { label: string; variants: number[]; source: 'wspr' | 'psk'; tx: Change; other: Change; rx: Change; near: Change; far: Change } = null;
   const cur = p.variant ? vs.find((v) => v.id === p.variant) : undefined;
   if (cur) {
@@ -647,8 +634,8 @@ export function scorecard(cfg: Config, log: Log, p: Period, bands?: string[]) {
       if (!pv || !ps) continue;
       if (!used.includes(pv)) used.push(pv);
       const d = bandData(cfg, log, { ...ps, station: pv.station || undefined }, x.band, call);
-      before.psk.push(...d.psk); before.wspr.push(...d.wspr); before.rx.push(...d.rx);
-      after.psk.push(...x.data.psk); after.wspr.push(...x.data.wspr); after.rx.push(...x.data.rx);
+      addAll(before.psk, d.psk); addAll(before.wspr, d.wspr); addAll(before.rx, d.rx);
+      addAll(after.psk, x.data.psk); addAll(after.wspr, x.data.wspr); addAll(after.rx, x.data.rx);
     }
     if (used.length) {
       const cw = pairedChange(before.wspr, after.wspr), cp = pairedChange(before.psk, after.psk);
@@ -664,11 +651,11 @@ export function scorecard(cfg: Config, log: Log, p: Period, bands?: string[]) {
   return {
     period: p, source,
     tx: txCells === all.wspr ? wspr : psk, psk, wspr,
-    rx: { ...judge(all.rx), decodes: decodesOf(all.decodes) },
+    rx: judge(all.rx),
     power: all.power,
     distance: [
-      { key: 'near', label: `Near (under ${NEAR_KM.toLocaleString('en-US')} km)`, tx: ptx.near, rx: prx.near },
-      { key: 'far', label: `Far (${NEAR_KM.toLocaleString('en-US')} km and more)`, tx: ptx.far, rx: prx.far },
+      { key: 'near', label: 'Near (to 620 mi)', tx: ptx.near, rx: prx.near },
+      { key: 'far', label: 'Far (over 620 mi)', tx: ptx.far, rx: prx.far },
     ],
     unplaced: { tx: ptx.unplaced, rx: prx.unplaced },
     sectors: SECTORS.map((x, i) => ({ sector: x, tx: ptx.sectors[i]!.j, rx: prx.sectors[i]!.j })),
@@ -691,7 +678,7 @@ export function daily(cfg: Config, log: Log, band: string, days: number) {
     const psk = judge(d.psk), wspr = judge(d.wspr), src = txSource(psk, wspr), rx = judge(d.rx);
     const sol = solarIn(log, s);
     out.push({
-      day, source: src, tx: src === 'wspr' ? wspr : psk, other: src === 'wspr' ? psk : wspr, rx, decodes: decodesOf(d.decodes),
+      day, source: src, tx: src === 'wspr' ? wspr : psk, other: src === 'wspr' ? psk : wspr, rx,
       txMinutes: c.tx.minutes, watts: c.tx.fwd ?? c.tx.watts, swr: c.tx.swr, qsos: c.qsos,
       heardBy: new Set([...c.psk.calls, ...c.wspr.calls, ...c.rbn.calls]).size, heardPer10: c.psk.perActive10min, snr100W: c.psk.medianSnr100W ?? c.wspr.medianSnr100W,
       farthestKm: Math.max(c.psk.farthest?.km ?? 0, c.wspr.farthest?.km ?? 0) || null, heard: c.rx.stations, rxSnr: c.rx.medianSnr, sfi: sol.sfi, kMax: sol.kMax,
@@ -728,19 +715,36 @@ export function collectionStatus(log: Log, call: string) {
     f('Decodes you heard (WSJT-X)', q('SELECT COUNT(*) n, MIN(at) first, MAX(at) last FROM perf_rx')),
     f('Transmissions (power, SWR, ALC)', q('SELECT COUNT(*) n, MIN(start) first, MAX(start) last FROM perf_tx')),
     f('Tune checks', q('SELECT COUNT(*) n, MIN(at) first, MAX(at) last FROM perf_tune')),
-    f('Neighbours heard by the same receivers (PSK)', q('SELECT COUNT(*) n, MIN(at) first, MAX(at) last FROM psk_ref_tx'), 1000),
-    f('Neighbour receivers (PSK)', q('SELECT COUNT(*) n, MIN(at) first, MAX(at) last FROM psk_ref_rx'), 1000),
-    f('Neighbour queries (time covered)', q('SELECT COUNT(*) n, MIN(from_s) first, MAX(to_s) last FROM psk_ref_cov'), 1000),
-    f('WSPR neighbours, same slot and receiver', q('SELECT COUNT(*) n, MIN(at) first, MAX(at) last FROM perf_wspr_ref')),
+    f('Neighbors heard by the same receivers (PSK)', q('SELECT COUNT(*) n, MIN(at) first, MAX(at) last FROM psk_ref_tx'), 1000),
+    f('Neighbor receivers (PSK)', q('SELECT COUNT(*) n, MIN(at) first, MAX(at) last FROM psk_ref_rx'), 1000),
+    f('Neighbor queries (time covered)', q('SELECT COUNT(*) n, MIN(from_s) first, MAX(to_s) last FROM psk_ref_cov'), 1000),
+    f('WSPR neighbors, same slot and receiver', q('SELECT COUNT(*) n, MIN(at) first, MAX(at) last FROM perf_wspr_ref')),
     f('Solar conditions (hourly)', q('SELECT COUNT(*) n, MIN(at) first, MAX(at) last FROM perf_solar')),
   ];
 }
 
-class Bad extends Error {}
 const wrap = (fn: (c: Parameters<NonNullable<Feature['routes']>[number]['handle']>[0]) => unknown) => async (c: Parameters<NonNullable<Feature['routes']>[number]['handle']>[0]) => {
   try { return await fn(c); } catch (e) { if (e instanceof Bad) return new Reply(400, { error: e.message }); throw e; }
 };
 const obj = async (c: { body: () => Promise<unknown> }) => { const b = await c.body(); if (!b || typeof b !== 'object') throw new Bad('send JSON'); return b as Record<string, unknown>; };
+
+const bandsAsked = (q: Record<string, string>) => (q.band ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+/** What reads months of data: answered off the server's own thread (src/worker.ts). */
+export const PERF_JOBS = {
+  status: (cfg: Config, log: Log, _q: Record<string, string>) => collectionStatus(log, liveStation(cfg.stations)?.callsign ?? ''),
+  compare: (cfg: Config, log: Log, q: Record<string, string>) => compare(cfg, log, parsePeriod(log, q.a ?? ''), parsePeriod(log, q.b ?? ''), bandsAsked(q)),
+  score: (cfg: Config, log: Log, q: Record<string, string>) => scorecard(cfg, log, parsePeriod(log, q.p ?? ''), bandsAsked(q)),
+  daily: (cfg: Config, log: Log, q: Record<string, string>) => {
+    const band = (q.band ?? '').toUpperCase();
+    if (!/^\d+(M|CM)$/.test(band)) throw new Bad('band, e.g. 40M');
+    return { band, days: daily(cfg, log, band, Math.max(2, Math.min(366, Number(q.days) || 60))) };
+  },
+};
+type Jobs = typeof PERF_JOBS;
+const heavy = Object.fromEntries(Object.entries(PERF_JOBS).map(([k, f]) => [k, (cfg: Config, log: Log, q: Record<string, string>) => {
+  ensureRefColumns(log); // the thread only reads
+  return offload(cfg, log, 'perf', `perf.${k}`, q, () => (f as (c: Config, l: Log, x: Record<string, string>) => unknown)(cfg, log, q), 60_000);
+}])) as unknown as { [K in keyof Jobs]: (cfg: Config, log: Log, q: Record<string, string>) => Promise<ReturnType<Jobs[K]>> };
 
 const wsprState = { okAt: null as string | null, error: null as string | null };
 export const wsprHealth = () => wsprState;
@@ -755,6 +759,7 @@ export const perf: Feature = {
         const v = variantBody(await obj(c), c.cfg);
         const r = c.log.db.prepare('INSERT INTO perf_variants (station, antenna_id, name, details, bands, effective, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
           .run(v.station, v.antenna_id, v.name, v.details, v.bands, v.effective, v.notes, new Date().toISOString());
+        forgetAnswers(c.log);
         return { id: Number(r.lastInsertRowid), variants: listVariants(c.log) };
       }),
     },
@@ -764,35 +769,31 @@ export const perf: Feature = {
         const r = c.log.db.prepare('UPDATE perf_variants SET station = ?, antenna_id = ?, name = ?, details = ?, bands = ?, effective = ?, notes = ? WHERE id = ?')
           .run(v.station, v.antenna_id, v.name, v.details, v.bands, v.effective, v.notes, Number(c.params.id));
         if (!r.changes) return new Reply(404, { error: 'no such variant' });
+        forgetAnswers(c.log);
         return { variants: listVariants(c.log) };
       }),
     },
     {
       method: 'DELETE', path: /^\/api\/perf\/variants\/(?<id>\d+)$/, handle: ({ log, params }) => {
         log.db.prepare('DELETE FROM perf_variants WHERE id = ?').run(Number(params.id));
+        forgetAnswers(log);
         return { variants: listVariants(log) };
       },
     },
-    { method: 'GET', path: '/api/perf/status', handle: ({ cfg, log }) => ({ sources: collectionStatus(log, liveStation(cfg.stations)?.callsign ?? ''), wspr: wsprState }) },
+    { method: 'GET', path: '/api/perf/status', handle: async ({ cfg, log }) => ({ sources: await heavy.status(cfg, log, {}), wspr: wsprState }) },
     {
       method: 'GET', path: '/api/perf/compare', handle: wrap(({ cfg, log, url }) => {
-        const a = parsePeriod(log, url.searchParams.get('a') ?? ''), b = parsePeriod(log, url.searchParams.get('b') ?? '');
-        const bands = (url.searchParams.get('band') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
-        return compare(cfg, log, a, b, bands);
+        return heavy.compare(cfg, log, Object.fromEntries(url.searchParams));
       }),
     },
     {
       method: 'GET', path: '/api/perf/score', handle: wrap(({ cfg, log, url }) => {
-        const p = parsePeriod(log, url.searchParams.get('p') ?? '');
-        const bands = (url.searchParams.get('band') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
-        return scorecard(cfg, log, p, bands);
+        return heavy.score(cfg, log, Object.fromEntries(url.searchParams));
       }),
     },
     {
-      method: 'GET', path: '/api/perf/daily', handle: wrap(({ cfg, log, url }) => {
-        const band = url.searchParams.get('band') ?? '';
-        if (!/^\d+(M|CM)$/i.test(band)) throw new Bad('band, e.g. 40M');
-        return { band: band.toUpperCase(), days: daily(cfg, log, band.toUpperCase(), Math.max(2, Math.min(366, Number(url.searchParams.get('days')) || 60))), variants: listVariants(log) };
+      method: 'GET', path: '/api/perf/daily', handle: wrap(async ({ cfg, log, url }) => {
+        return { ...await heavy.daily(cfg, log, Object.fromEntries(url.searchParams)), variants: listVariants(log) };
       }),
     },
     {
@@ -814,7 +815,7 @@ export const perf: Feature = {
         const from = first || !last ? Date.now() - 30 * 86400_000 : last - 3 * 3600_000;
         const n = await pollWspr(log, call, from);
         const grid = liveStation(cfg.stations)?.grid.slice(0, 4) ?? '';
-        if ((n || first) && grid) await pollWsprNeighbours(log, call, grid, from);
+        if ((n || first) && grid) await pollWsprNeighbors(log, call, grid, from);
         first = false; wsprState.okAt = new Date().toISOString(); wsprState.error = null;
       } catch (e) { wsprState.error = (e as Error).message; }
       timer = setTimeout(() => void tick(), 30 * 60_000); timer.unref();

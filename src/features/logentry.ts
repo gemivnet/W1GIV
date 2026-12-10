@@ -3,7 +3,8 @@
 //
 //   POST /api/logentry/check        what saving this would do: the station it lands on, the ADIF, likely duplicates
 //   POST /api/logentry              save it (409 when it looks like a QSO already in the log, unless duplicateOk)
-//   PUT  /api/logentry/:id          change a QSO (Log.editQso)
+//   PUT  /api/logentry/:id          change a QSO (Log.editQso); { expect: { call, updated } } refuses one that is not as the
+//                                   page showed it (409), { loseConfirmation } gives up a LoTW confirmation
 //   GET  /api/logentry/ids          the ids the Logbook's filters match, in list order
 //   GET  /api/logentry/neighbors/:id  the QSOs before and after one in that list
 //   POST /api/logentry/export       the ADIF of { ids }
@@ -15,7 +16,7 @@
 
 import { writeAdif, type AdifRecord } from '../adif.js';
 import type { Config, Station } from '../config.js';
-import { FUTURE_MS, isCall, qsoFilter, watts, type Log, type QsoEdit, type QsoRow } from '../db.js';
+import { Conflict, FUTURE_MS, isCall, LosesConfirmation, qsoFilter, watts, type Log, type QsoEdit, type QsoRow } from '../db.js';
 import { clock } from '../extras.js';
 import { imports, undoImport, UndoBusy } from '../importer.js';
 import { adifMode, bandEdges, bandFromFreq, core } from '../qso.js';
@@ -244,11 +245,13 @@ export const logEntry: Feature = {
         if (!c.log.qso(id)) return new Reply(404, { error: 'not found' });
         const edit: QsoEdit = {};
         for (const k of EDIT) if (b[k] !== undefined && b[k] !== null) edit[k] = String(b[k]);
+        if (b.loseConfirmation === true) edit.loseConfirmation = true;
         try {
+          c.log.expect(id, b.expect as { call?: string; updated?: string } | undefined);
           const r = c.log.editQso(id, edit);
           kickQrz(c.cfg, c.log);
           return { ...r, qso: (await server()).qsoJson(c.log.qso(r.id)!, c.cfg.qrzLogbooks) };
-        } catch (e) { return new Reply(422, { error: (e as Error).message }); }
+        } catch (e) { return new Reply(e instanceof Conflict ? 409 : 422, { error: (e as Error).message, ...(e instanceof LosesConfirmation ? { losesConfirmation: true } : {}) }); }
       },
     },
   ],

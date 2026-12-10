@@ -1,6 +1,6 @@
 // Built-in fallback for the DXCC resolver, used only until the first cty.csv download succeeds. Derived from AD1C's
 // cty.csv (https://www.country-files.com, free to use and redistribute): one line per entity, prefixes only (a few
-// exact calls for entities that have no prefix), no zone overrides. The weekly download replaces it with the full file.
+// exact calls for entities that have no prefix), zone overrides for Canada only. The weekly download replaces it with the full file.
 export const CTY_FALLBACK = `
 1A,Sov Mil Order of Malta,246,EU,15,28,41.90,-12.43,-1.0,1A;
 1S,Spratly Islands,247,AS,26,50,9.88,-114.23,-8.0,9M0 BM9S BN9S BO9S BP9S BQ9S BU9S BV9S BW9S BX9S;
@@ -283,7 +283,7 @@ V5,Namibia,464,AF,38,57,-22.00,-17.00,-1.0,V5;
 V6,Micronesia,173,OC,27,65,6.88,-158.20,-10.0,V6;
 V7,Marshall Islands,168,OC,31,65,9.08,-167.33,-12.0,V7;
 V8,Brunei Darussalam,345,OC,28,54,4.50,-114.60,-8.0,V8;
-VE,Canada,1,NA,5,9,44.35,78.75,5.0,CF CG CJ CK VA VB VC VE VG VX VY9 XL XM CH1 CH2 CI0 CI1 CI2 CY1 CY2 CZ0 CZ1 CZ2 VD1 VD2 VF1 VF2 VO1 VO2 VY0 VY1 VY2 XJ1 XJ2 XK0 XK1 XK2 XN1 XN2 XO0 XO1 XO2;
+VE,Canada,1,NA,5,9,44.35,78.75,5.0,CF CG CJ CK VA VB VC VE VG VX VY9 XL XM CH1 CH2(2) CI0(2)[4] CI1(1)[2] CI2 CY1 CY2(2) CZ0(2)[4] CZ1(1)[2] CZ2 VD1 VD2(2) VF1(1)[2] VF2 VO1 VO2(2) VY0(2)[4] VY1(1)[2] VY2 XJ1 XJ2(2) XK0(2)[4] XK1(1)[2] XK2 XN1 XN2(2) XO0(2)[4] XO1(1)[2] XO2;
 VK,Australia,150,OC,30,59,-23.70,-132.33,-10.0,AX VI VJ VK VL;
 VK0H,Heard Island,111,AF,39,68,-53.08,-73.50,-5.0,=VK0EK;
 VK0M,Macquarie Island,153,OC,30,60,-54.60,-158.88,-10.0,=VK0MQ;

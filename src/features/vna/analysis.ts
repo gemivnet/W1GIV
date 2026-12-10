@@ -17,8 +17,8 @@ export const fmtMhz = (hz: number): string => (hz / 1e6).toFixed(3).replace(/\.?
 const fmtDist = (m: number) => `${(m * rf.FT_PER_M).toFixed(1)} ft / ${m.toFixed(1)} m`;
 export function tunerNeeded(swrWorst: number): string {
   if (swrWorst <= 2) return 'no tuner needed';
-  if (swrWorst <= 3) return "radio's built-in tuner";
-  if (swrWorst <= 10) return 'external tuner';
+  if (swrWorst <= 3) return 'tuner needed';
+  if (swrWorst <= 10) return 'wide-range tuner needed';
   return 'very hard to match';
 }
 

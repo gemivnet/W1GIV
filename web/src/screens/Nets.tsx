@@ -1,4 +1,4 @@
-// Nets & skeds: week and month calendar of followed directory nets, your own nets and skeds, hamfests and contests
+// Nets & skeds: week and month calendar of followed directory nets, your own nets and skeds, and hamfests (contests are on the Contest page)
 // (all from /api/nets/calendar), the detail card with check-in, the area net directory and upcoming hamfests.
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useLoad } from '../api';
@@ -11,7 +11,7 @@ import { band as fmtBand } from '../format';
 import { netsApi, type CalEvent, type Calendar, type DirectoryNet, type Hamfest, type Kind, type MyNet, type MyNetInput, type SourceState } from '../api/nets';
 
 type Range = 'Week' | 'Month';
-const KIND_BG: Record<Kind, string> = { net: '#E8F1FC', sked: '#E6F4EA', contest: '#FFF0E0', hamfest: '#F2F2F4', sat: '#F1ECFB' };
+const KIND_BG: Record<Kind, string> = { net: '#E8F1FC', sked: '#E6F4EA', contest: 'none', hamfest: '#F2F2F4', sat: '#F1ECFB' };
 const DOW = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -36,6 +36,7 @@ const ZONES: Record<string, string> = { 'America/Chicago': 'Central time', 'Amer
 const zoneLabel = (z: string) => ZONES[z] ?? z;
 const zoneAbbr = (ms: number, zone: string) => new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'short' }).formatToParts(new Date(ms)).find((p) => p.type === 'timeZoneName')?.value ?? '';
 const localHM = (t: string, zone: string) => new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(t));
+const statusWord = (s: string) => (s === 'cancelled' ? 'Canceled' : cap(s));
 const statusCls = (s: string) => `chip ${s === 'confirmed' ? 'ok' : s === 'cancelled' ? 'bad' : 'warn'}`;
 function rangeLabel(r: Range, from: string, to: string) {
   if (r === 'Month') return `${MONTH_NAMES[+from.slice(5, 7) - 1]} ${from.slice(0, 4)}`;
@@ -43,7 +44,7 @@ function rangeLabel(r: Range, from: string, to: string) {
 }
 
 // ─── What a day shows ────────────────────────────────────────────────────────
-type Item = { id: string; kind: Kind; t: string; n: string; f: string; cancelled?: boolean; e?: CalEvent; contests?: CalEvent[]; passes?: CalEvent[]; day?: string; marker?: boolean };
+type Item = { id: string; kind: Kind; t: string; n: string; f: string; cancelled?: boolean; e?: CalEvent; passes?: CalEvent[]; day?: string; marker?: boolean };
 /** Pass predictions run 72 hours ahead (src/features/nets.ts): orbital elements get less accurate past that. */
 const PASS_HOURS = 72;
 const maxEl = (e: CalEvent) => Number(/Max (\d+)/.exec(e.timeText ?? '')?.[1] ?? 0);
@@ -57,22 +58,15 @@ function itemsFor(day: string, events: CalEvent[], passEnd?: { date: string; tim
     return 'All day';
   };
   const sub = (e: CalEvent) => {
-    if (e.kind === 'hamfest') return e.cancelled ? 'Cancelled' : e.location ?? '';
-    if (e.kind === 'contest') return e.timeText ?? '';
+    if (e.kind === 'hamfest') return e.cancelled ? 'Canceled' : e.location ?? '';
     if (e.kind === 'sat') return [e.mode, e.timeText?.split(',')[0]].filter(Boolean).join(' · ');
     return [e.freq, e.mode].filter(Boolean).join(' ') || e.location || '';
   };
   const items: Item[] = [];
-  // A busy contest weekend would bury the nets: several contests on one day become one entry.
-  const contests = on.filter((e) => e.kind === 'contest');
-  if (contests.length > 1) {
-    items.push({ id: `contests:${day}`, kind: 'contest', t: label(contests[0]!), n: `${contests.length} contests`, f: contests.slice(0, 2).map((c) => c.title).join(', ') + (contests.length > 2 ? '...' : ''), contests });
-  }
-  // Satellite passes the same way: a dozen a day would push everything else off the screen.
+  // Satellite passes on one day become one entry: a dozen a day would push everything else off the screen.
   const passes = on.filter((e) => e.kind === 'sat');
   let passAt = -1;
   for (const e of on) {
-    if (e.kind === 'contest' && contests.length > 1) continue;
     if (e.kind === 'sat' && passes.length > 1) {
       if (passAt < 0) passAt = items.length;
       continue;
@@ -120,12 +114,11 @@ function whenLine(e: CalEvent, cal: Calendar, now: number): string {
   if (span(cal.from, cal.to) > 7) head += ` ${short(e.date).toUpperCase()}`;
   if (e.endDate) head += ` - ${short(e.endDate).toUpperCase()}`;
   const parts = [head];
-  if (e.start && e.kind !== 'contest') {
+  if (e.start) {
     parts.push(`${e.time} ${zoneAbbr(Date.parse(e.start), cal.zone)}`);
     const h = (Date.parse(e.start) - now) / 3600000;
     if (h > 0 && h < 48) parts.push(h < 1 ? `IN ${Math.max(1, Math.round(h * 60))} MIN` : `IN ${Math.round(h)} H`);
-  } else if (e.kind === 'contest' && e.start) parts.push(`${e.time} ${zoneAbbr(Date.parse(e.start), cal.zone)}`);
-  else if (e.timeText) parts.push(e.timeText.toUpperCase());
+  } else if (e.timeText) parts.push(e.timeText.toUpperCase());
   else if (e.time) parts.push(e.time);
   return parts.join(' · ');
 }
@@ -225,26 +218,6 @@ function Detail({ it, cal, now, onChange, note, edit }: { it: Item | undefined; 
     <section id="nets-detail" className="card" aria-label={label} style={{ flex: '1 1 560px', minWidth: 0, padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>{body}</section>
   );
   if (!it) return card('Details', <div className="empty">Nothing on the calendar in this range. Follow nets in Browse directory, or add your own with New net or New sked.</div>);
-  if (it.contests) {
-    return card('Contests', (
-      <>
-        <div><div className="lbl">{it.contests[0] ? DAY_NAMES[wday(it.id.slice(9))]!.toUpperCase() : ''} · CONTESTS</div><div style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>{it.n}</div></div>
-        <div>
-          {it.contests.map((c) => (
-            <div key={c.id} style={{ display: 'flex', gap: 12, padding: '8px 0', borderTop: '1px solid var(--line2)', alignItems: 'baseline' }}>
-              <span className="m" style={{ fontSize: 12, color: 'var(--muted)', width: 46, flex: '0 0 auto' }}>{c.time}</span>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                {c.links?.[0] ? <a href={c.links[0]} target="_blank" rel="noreferrer" style={{ fontSize: 13, fontWeight: 600 }}>{c.title}</a> : <span style={{ fontSize: 13, fontWeight: 600 }}>{c.title}</span>}
-                <div className="m" style={{ fontSize: 12, color: 'var(--muted)' }}>{c.timeText}</div>
-              </div>
-              <Link to={`/contest?start=${encodeURIComponent(c.title)}`} style={{ fontSize: 13, whiteSpace: 'nowrap' }}>Log it</Link>
-            </div>
-          ))}
-        </div>
-        <div style={{ fontSize: 12, color: 'var(--muted)' }}>Local start times. From the WA7BNM contest calendar, which covers the next 8 days.</div>
-      </>
-    ));
-  }
   if (it.passes) {
     return card('Satellite passes', (
       <>
@@ -276,9 +249,8 @@ function Detail({ it, cal, now, onChange, note, edit }: { it: Item | undefined; 
         <div style={{ flex: 1 }} />
         {(e.kind === 'net' || e.kind === 'sked') && e.freq && <span className="chip m">{e.freq}{e.kind === 'sked' && e.mode ? ` ${e.mode}` : ''}</span>}
         {e.kind === 'net' && <span className="chip">{e.source === 'mine' ? 'Your net' : 'Directory net'}</span>}
-        {e.kind === 'sked' && e.status && <span className={statusCls(e.status)}>{cap(e.status)}</span>}
-        {e.kind === 'hamfest' && (e.cancelled ? <span className="chip bad">Cancelled</span> : <span className="chip">Hamfest</span>)}
-        {e.kind === 'contest' && <span className="chip warn">Contest</span>}
+        {e.kind === 'sked' && e.status && <span className={statusCls(e.status)}>{statusWord(e.status)}</span>}
+        {e.kind === 'hamfest' && (e.cancelled ? <span className="chip bad">Canceled</span> : <span className="chip">Hamfest</span>)}
         {e.kind === 'sat' && <span className="chip info">Satellite pass</span>}
       </div>
       {e.kind === 'net' && <NetDetail e={e} cal={cal} now={now} onChange={onChange} note={note} edit={edit} />}
@@ -306,13 +278,6 @@ function Detail({ it, cal, now, onChange, note, edit }: { it: Item | undefined; 
           <div className="kv"><span>Pass</span><span>{e.time} to {e.endTime} · {e.timeText}</span></div>
           {e.mode && <div className="kv"><span>Mode</span><span>{e.mode}</span></div>}
           <div><Link to="/satellites">Open in Satellites</Link></div>
-        </>
-      )}
-      {e.kind === 'contest' && (
-        <>
-          <div className="kv"><span>When (UTC)</span><span className="m">{e.timeText}</span></div>
-          <Links links={e.links} />
-          <div><Link className="btn" to={`/contest?start=${encodeURIComponent(e.title)}`}>Log this contest</Link></div>
         </>
       )}
     </>
@@ -367,7 +332,7 @@ function NetForm({ st, today, done, cancel }: { st: FormState; today: string; do
           : field('DAYS', <input className="inp" value={v.recurrence} onChange={set('recurrence')} required placeholder="Tuesday, Weekdays, 1st & 3rd Sunday" />)}
         {field('TIME (24 h)', <input className="inp m" value={v.time} onChange={set('time')} placeholder="20:00" />)}
         {!sked && field('NET CONTROL', <input className="inp m" value={v.ncs} onChange={set('ncs')} placeholder="N0CALL" />)}
-        {sked && field('STATUS', <select className="inp" value={v.status} onChange={set('status')}><option value="proposed">Proposed</option><option value="confirmed">Confirmed</option><option value="cancelled">Cancelled</option></select>)}
+        {sked && field('STATUS', <select className="inp" value={v.status} onChange={set('status')}><option value="proposed">Proposed</option><option value="confirmed">Confirmed</option><option value="cancelled">Canceled</option></select>)}
         {field('REMINDER (min before)', <input className="inp m" inputMode="numeric" value={v.reminder} onChange={set('reminder')} placeholder="10" />)}
         {field('NOTES', <textarea className="inp" value={v.notes} onChange={set('notes')} rows={2} style={{ height: 'auto', padding: 10 }} />, true)}
       </div>
@@ -444,7 +409,7 @@ function Directory({ note }: { note: (s: string) => void }) {
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--muted)' }}>{[n.sponsor, n.location, n.type].filter(Boolean).join(' · ')}</div>
               </div>
-              <div className="m" style={{ flex: '1 1 200px', fontSize: 12, color: 'var(--ink2)', minWidth: 0 }}>{n.freqs.map((f, i) => <div key={i}>{f.text}{f.label ? ` (${f.label})` : ''}</div>)}</div>
+              <div className="m" style={{ flex: '1 1 150px', fontSize: 12, color: 'var(--ink2)', minWidth: 0 }}>{n.freqs.map((f, i) => <div key={i}>{f.text}{f.label ? ` (${f.label})` : ''}</div>)}</div>
               <button className={n.following ? 'btn' : 'btn bp'} style={{ width: 96, justifyContent: 'center' }} disabled={busy === n.key} aria-pressed={n.following} onClick={() => void toggle(n)}>{n.following ? 'Following' : 'Follow'}</button>
               {n.following && <div style={{ flexBasis: '100%' }}><DirReminder netKey={n.key} note={note} /></div>}
             </div>
@@ -474,7 +439,7 @@ function Skeds({ list, today, edit, note }: { list: MyNet[]; today: string; edit
     <section className="card" aria-label="Skeds" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 4 }}>
       <h2 style={{ marginBottom: 8 }}>Skeds</h2>
       {!skeds.length && <div className="empty" style={{ padding: '12px 0' }}>No skeds yet. New sked adds one.</div>}
-      {skeds.map((s) => row(s, s.status ? <span className={statusCls(s.status)}>{cap(s.status)}</span> : null))}
+      {skeds.map((s) => row(s, s.status ? <span className={statusCls(s.status)}>{statusWord(s.status)}</span> : null))}
       {nets.length > 0 && <>
         <h2 style={{ margin: '14px 0 8px' }}>Your nets</h2>
         {nets.map((n) => row(n, <span className={n.following ? 'chip info' : 'chip'}>{n.following ? 'On calendar' : 'Hidden'}</span>))}
@@ -505,7 +470,7 @@ function Hamfests({ list, source }: { list: Hamfest[]; source: SourceState }) {
             <div style={{ fontSize: 12, color: 'var(--muted)' }}>{[h.location, h.state].filter(Boolean).join(', ')}{h.price ? ` · ${h.price}` : ''}</div>
             {h.cancelled && h.comment && <div style={{ fontSize: 12, color: 'var(--muted)' }}>{h.comment}</div>}
           </div>
-          {h.cancelled && <span className="chip bad">Cancelled</span>}
+          {h.cancelled && <span className="chip bad">Canceled</span>}
         </div>
       ))}
       {list.length > 6 && <button className="btn" style={{ alignSelf: 'flex-start', marginTop: 6 }} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${list.length}`}</button>}
@@ -518,7 +483,7 @@ function Hamfests({ list, source }: { list: Hamfest[]; source: SourceState }) {
 export default function Nets() {
   const [range, setRange] = useState<Range>('Week');
   const [anchor, setAnchor] = useState<string | null>(null);
-  const [browsing, setBrowsing] = useState(false);
+  const [browse, setBrowsing] = useState<boolean | null>(null); // null: the directory until a net is followed
   const [form, setForm] = useState<FormState | null>(null);
   const [selId, setSel] = useState<string | null>(null);
   const setMsg = (t: string) => say(t);
@@ -530,9 +495,11 @@ export default function Nets() {
   const cal = useLoad(() => netsApi.calendar(from ? { from, to } : { view: range === 'Week' ? 'week' : 'month' }), [from, to, range]);
   const mineL = useLoad(() => netsApi.mine());
   const ham = useLoad(() => netsApi.hamfests(true));
-  const dirAll = useLoad(() => netsApi.directory(), [browsing]);
+  const dirAll = useLoad(() => netsApi.directory(), [browse]);
   // directory nets followed and own nets on the calendar; only when there is a directory to follow from
   const followed = dirAll.data?.nets.length && mineL.data ? dirAll.data.nets.filter((x) => x.following).length + mineL.data.filter((x) => x.kind === 'net' && x.following).length : undefined;
+  const deciding = browse === null && !anchor && ((dirAll.loading && !dirAll.data) || (mineL.loading && !mineL.data));
+  const browsing = browse ?? followed === 0;
   // The first load asks the server for "this week", so today follows the server's zone (and its demo clock).
   useEffect(() => { if (!anchor && cal.data) setAnchor(cal.data.today); }, [anchor, cal.data]);
   const refresh = () => { cal.reload(); mineL.reload(); };
@@ -543,13 +510,13 @@ export default function Nets() {
     if (c) for (let d = c.from; d <= c.to; d = addDays(d, 1)) out.push(d);
     return out;
   }, [c]);
-  const byDay = useMemo(() => new Map(days.map((d) => [d, itemsFor(d, c?.events ?? [])])), [days, c]);
+  const byDay = useMemo(() => new Map(days.map((d) => [d, itemsFor(d, (c?.events ?? []).filter((e) => e.kind !== 'contest'))])), [days, c]);
   const allItems = useMemo(() => [...byDay.values()].flat(), [byDay]);
   // Default selection: the next net or sked from now, else the first thing in view.
   const sel = allItems.find((i) => i.id === selId)
     ?? allItems.find((i) => i.e && (i.kind === 'net' || i.kind === 'sked') && (i.e.start ? Date.parse(i.e.start) > now - 3600000 : i.e.date >= (c?.today ?? '')))
     ?? allItems.find((i) => i.kind === 'net' || i.kind === 'sked')
-    ?? allItems[0];
+    ?? allItems.find((i) => (i.e?.endDate ?? i.e?.date ?? i.day ?? '') >= (c?.today ?? ''));
 
   const step = (dir: number) => {
     if (!anchor) return;
@@ -598,7 +565,12 @@ export default function Nets() {
         </section>
       )}
 
-      {browsing ? <Directory note={setMsg} /> : cal.error ? <Failed error={cal.error} retry={cal.reload} /> : !c ? <Loading what="Loading the calendar" /> : (
+      {deciding ? <Loading what="Loading the nets" /> : browsing ? (
+        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+          <div style={{ flex: '1 1 560px', minWidth: 0 }}><Directory note={setMsg} /></div>
+          <div className="nets-side">{ham.error ? <Failed error={ham.error} retry={ham.reload} /> : ham.data && <Hamfests list={ham.data.hamfests} source={ham.data.source} />}</div>
+        </div>
+      ) : cal.error ? <Failed error={cal.error} retry={cal.reload} /> : !c ? <Loading what="Loading the calendar" /> : (
         <>
           {range === 'Week' ? (
             <section className="card nets-week" aria-label="Week" style={{ padding: 12 }}>
@@ -626,16 +598,11 @@ export default function Nets() {
               </div>
             </section>
           )}
-          {(c.contestsError || !c.directory.configured) && (
-            <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-              {c.contestsError && `Contests are missing: ${c.contestsError}. `}
-              {!c.directory.configured && 'No net directory is configured, so only your own nets and skeds can go on the calendar.'}
-            </div>
-          )}
+          {!c.directory.configured && <div style={{ fontSize: 12, color: 'var(--muted)' }}>No net directory is configured, so only your own nets and skeds can go on the calendar.</div>}
         </>
       )}
 
-      {!browsing && (
+      {!browsing && !deciding && (
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
           {c && <Detail key={sel?.id ?? 'none'} it={sel} cal={c} now={now} onChange={refresh} note={setMsg} edit={edit} />}
           <div className="nets-side">

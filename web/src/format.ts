@@ -5,7 +5,7 @@ export const n = (x: number) => x.toLocaleString('en-US');
 export const date = (iso: string) => iso.slice(0, 10);
 export const utc = (iso: string) => iso.slice(11, 16);
 /** "20M" to "20 m", "70CM" to "70 cm". */
-export const band = (b: string) => b.replace(/^(\d+(?:\.\d+)?)(C?M)$/i, (_, x: string, u: string) => `${x} ${u.toLowerCase()}`);
+export const band = (b: string) => b.replace(/^(\d+(?:\.\d+)?)(C?M)$/i, (_, x: string, u: string) => `${x}${u.toLowerCase()}`);
 export const mode = (q: Pick<Qso, 'mode' | 'submode'>) => q.submode || q.mode;
 export const freq = (f?: string) => {
   if (!f) return '';

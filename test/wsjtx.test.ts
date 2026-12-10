@@ -48,7 +48,9 @@ test('wsjtx: the hub keeps status and decodes, clears, and logs WSJT-X QSOs', (t
   const hub = new Hub(log, cfg);
   const from = { address: '127.0.0.1', port: 50000 };
   hub.handle(encode.heartbeat('WSJT-X'), from);
+  assert.equal(hub.instances.size, 0, 'nothing but a Status starts an instance');
   hub.handle(encode.status('WSJT-X', status), from);
+  hub.handle(encode.heartbeat('WSJT-X'), from);
   hub.handle(encode.decode('WSJT-X', dec('CQ K1ABC FN42', 800)), from);
   hub.handle(encode.decode('WSJT-X', dec(`${live.callsign} K1ABC -05`, 1200)), from);
   let j = hub.json();
@@ -169,6 +171,7 @@ function rig(extra: Partial<WStatus> = {}, c: Config = cfg) {
   const st = (o: Partial<WStatus> = {}) => hub.handle(encode.status('WSJT-X', { ...status, decoding: false, ...extra, ...o }), from);
   /** A decode from the period before the fake clock's current one. */
   const dec = (message: string, o: Partial<WDecode> = {}) => {
+    if (!hub.json().instances.length) st(); // an instance begins with a Status
     const ms = Date.parse(process.env.W1GIV_FAKE_NOW!) % 86400_000;
     hub.handle(encode.decode('WSJT-X', { isNew: true, timeMs: Math.floor(ms / 15000) * 15000 - 15000, snr: -12, dt: 0.1, df: 900, mode: '~', message, lowConfidence: false, offAir: false, ...o }), from);
   };
@@ -377,7 +380,7 @@ test('wsjtx: an auto-logged QSO the server did not watch is held; an id stays wi
   // a packet with the same id from another address is ignored, even long after
   at('20:00.000');
   hub.handle(encode.decode('WSJT-X', { isNew: true, timeMs: 0, snr: 0, dt: 0, df: 1000, mode: '~', message: `${me} K9ZZZ FN42`, lowConfidence: false, offAir: false }), { address: '127.0.0.2', port: 50001 });
-  assert.equal(hub.json().instances[0]!.decodes.length, 0);
+  assert.equal(hub.json().instances.length, 0, 'forgotten after ten minutes, and not started by another address');
   dec('CQ N0AAA EN10');
   assert.equal(hub.json().instances[0]!.decodes.length, 1);
 });
@@ -658,6 +661,7 @@ test('wsjtx: the 0 W warning waits for 4 s of transmitting and the median, not t
   at('00:35.000'); I().txAcc.fwd.push(0, 0, 0, 0); meter(0); hub.audioReport(0.5);
   assert.ok(hub.json().instances[0]!.notices.some((n) => /0 W out/.test(n.text)));
 });
+
 const twoDeadCqs = (r: ReturnType<typeof rig>) => {
   at('00:00.000'); r.st();
   const I = r.inst() as unknown as { txAcc: { fwd: number[] } };
@@ -702,4 +706,33 @@ test('one click is answered by itself at most four times, however often they rep
   }
   assert.equal(sent.filter((x) => x === 'REPLY').length, 4, sent.join());
   assert.ok(hub.json().instances[0]!.notices.some((n) => /keeps sending/.test(n.text)));
+});
+
+test('WSJT-X dies while transmitting: the radio is told to receive, once; a live or silent-but-receiving WSJT-X is left alone', async (t) => {
+  clean(t);
+  const { log, hub, st } = rig();
+  log.db.prepare("INSERT INTO rigs_rigs (name, control, active, created_at, updated_at) VALUES ('R', 'rigctld', 1, '', '')").run();
+  const cmds: string[] = [];
+  const link = { command: async (c: string) => { cmds.push(c); return { values: { PTT: '1' }, lines: ['1'] } as never; } };
+  at('00:00.000'); st({ txEnabled: true, transmitting: true });
+  at('00:20.000'); await hub.unkeyOrphan(link);
+  assert.ok(!cmds.includes('T 0'));
+  at('00:50.000'); await hub.unkeyOrphan(link); await hub.unkeyOrphan(link);
+  assert.equal(cmds.filter((c) => c === 'T 0').length, 1);
+  at('01:00.000'); st({ transmitting: false }); cmds.length = 0;
+  at('03:00.000'); await hub.unkeyOrphan(link);
+  assert.deepEqual(cmds, []);
+});
+
+test('a 73 sent again does not log the contact twice', (t) => {
+  clean(t);
+  const { hub, st, dec, log } = rig();
+  const adif = (band: string, freq: string) => `<CALL:5>K1ABC <QSO_DATE:8>20261208 <TIME_ON:6>120015 <BAND:${band.length}>${band} <MODE:3>FT8 <FREQ:${freq.length}>${freq} <RST_SENT:3>-05 <RST_RCVD:3>-12 <STATION_CALLSIGN:${me.length}>${me} <MY_GRIDSQUARE:${live.grid.length}>${live.grid} <EOR>`;
+  const count = () => (log.db.prepare('SELECT COUNT(*) n FROM qsos').get() as { n: number }).n;
+  at('00:15.000'); st(); dec(`${me} K1ABC -05`);
+  at('01:00.000'); hub.handle(encode.adif('WSJT-X', adif('20m', '14.075200')), { address: '127.0.0.1', port: 50000 });
+  assert.equal(count(), 1);
+  at('01:45.000'); hub.handle(encode.adif('WSJT-X', adif('20m', '14.075200')), { address: '127.0.0.1', port: 50000 });
+  assert.equal(count(), 1);
+  assert.equal(hub.json().instances[0]!.logged.length, 1);
 });

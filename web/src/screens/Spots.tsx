@@ -1,6 +1,5 @@
 // Spots & propagation: live spots from the DX cluster, POTA and (optionally) RBN, marked against the log; solar data
 // and band conditions from N0NBH; "who hears me" from RBN skimmers.
-import { HeardCard } from '../components/HeardCard';
 import { useEffect, useState } from 'react';
 import { liveStation, useApp } from '../app';
 import { Failed, Loading, Seg, useNarrow } from '../components/ui';
@@ -9,11 +8,10 @@ import { spotsApi, usePoll, why, type SpotSource } from '../api/spots';
 import { bandRange, conditionCls, solarApi, vhfLabel } from '../api/solar';
 import { rigCanWork } from '../api/rigs';
 import { useSpotAlerts } from '../api/reminders';
-import { useLoad } from '../api';
 import { miles } from '../geo';
 import { Link, useQueryState } from '../router';
 import { needLabel } from '../components/spots/needs';
-import { noSpottingHelp } from '../components/spots/contestGuard';
+import { noSpottingHelp, NOT_CHECKED } from '../components/spots/contestGuard';
 import { useTuneWork } from '../components/spots/TuneWork';
 import { CallLink } from '../components/CallLink';
 
@@ -46,7 +44,7 @@ export default function Spots() {
   const newCalls = callsQ === '1';
   const { rigs, noCtl, buttons } = useTuneWork();
   const alerts = useSpotAlerts();
-  const contest = useLoad(noSpottingHelp, []);
+  const contest = usePoll(noSpottingHelp, [], 60_000);
   const [anyway, setAnyway] = useState(false);
   const [shown, setShown] = useState(PAGE);
   const narrow = useNarrow();
@@ -133,7 +131,7 @@ export default function Spots() {
         <select className="inp" aria-label="Award" value={award} onChange={(e) => setAward(e.target.value)} style={{ width: 'auto' }}>{AWARDS.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}</select>
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}><input type="checkbox" checked={onlyMine} onChange={(e) => setMine(e.target.checked ? '1' : '')} />My rigs can work</label>
         {f === 'needed' && !award && (
-          <label title="Also list calls you have never worked, in entities, bands and modes you already have" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+          <label title="Also list calls you have never worked, in countries and bands you already have" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
             <input type="checkbox" checked={newCalls} onChange={(e) => setCalls(e.target.checked ? '1' : '')} />New calls too
           </label>
         )}
@@ -157,7 +155,7 @@ export default function Spots() {
 
       {alerts.on && alerts.perm === 'denied' && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>Alerts are on, but this browser blocks notifications for W1GIV. Allow them in the site settings.</div>}
       {hidden && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <span style={{ flex: '1 1 260px' }}>You are logging {contest.data!.title} as not assisted, so spots are hidden. <Link to="/contest">Change that in the contest log</Link>.</span>
+        <span style={{ flex: '1 1 260px' }}>{contest.data!.unknown ? NOT_CHECKED : <>You are logging {contest.data!.title} as not assisted, so spots are hidden. <Link to="/contest">Change that in the contest log</Link>.</>}</span>
         <button type="button" className="btn" onClick={() => setAnyway(true)}>Show anyway</button>
       </div>}
 
@@ -173,13 +171,13 @@ export default function Spots() {
               <button type="button" className={band ? 'chip' : 'chip info'} aria-pressed={!band} style={{ border: 0, cursor: 'pointer' }} onClick={() => setBand('')}>All bands</button>
               {bandList.map(([b, c]) => (
                 <button key={b} type="button" className={band === b ? 'chip info' : 'chip'} aria-pressed={band === b} style={{ border: 0, cursor: 'pointer' }} onClick={() => setBand(band === b ? '' : b)}>
-                  {bandLabel(b)} <span className="m" style={{ opacity: 0.7 }}>{c}</span>
+                  {bandLabel(b)} <span className="m" style={{ fontSize: 13 }}>{c}</span>
                 </button>
               ))}
             </div>
           )}
           {spots.error ? <Failed error={spots.error} retry={spots.reload} />
-            : !spots.data ? <Loading what="Loading spots" />
+            : !spots.data || contest.data === undefined ? <Loading what="Loading spots" />
             : spots.data.length === 0 ? (
               <div className="empty">
                 {on.length === 0 ? 'Every source is switched off.'
@@ -190,13 +188,17 @@ export default function Spots() {
               </div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
-                <style>{'.sp-t td:last-child, .sp-t th:last-child { padding-right: 14px; } @media (max-width: 820px) { .sp-t th, .sp-t td { padding: 7px 5px; } .sp-t td:last-child { padding-right: 10px; } }'}</style>
+                <style>{`.sp-t tr { background: #fff; } .sp-t tr.hot { background: #F3F8FE; } .sp-t th, .sp-t td { padding: 7px 8px; white-space: normal; }
+                  .sp-t th:first-child, .sp-t td:first-child { padding-left: 14px; }
+                  /* the buttons stay in sight whatever the width */
+                  .sp-t td:last-child, .sp-t th:last-child { position: sticky; right: 0; background: inherit; padding-right: 14px; white-space: nowrap; text-align: right; }
+                  @media (max-width: 820px) { .sp-t th, .sp-t td { padding: 7px 5px; } .sp-t td:last-child, .sp-t th:last-child { padding-right: 10px; } }`}</style>
                 <table className="sp-t" style={{ width: '100%' }}>
-                  <thead><tr>{!narrow && <th>UTC</th>}<th>kHz</th><th>Call</th>{!narrow && <><th>Entity</th><th>Spotter</th></>}<th>Need</th><th></th></tr></thead>
+                  <thead><tr>{!narrow && <th>UTC</th>}<th>kHz</th><th>Call</th>{!narrow && <><th>Entity</th><th>Need</th></>}<th></th></tr></thead>
                   <tbody>
                     {spots.data.slice(0, shown).map((s) => {
-                      const w = why(s);
-                      const rest = (s.awards ?? []).filter((x) => needLabel(x) !== w.label && !(w.label === 'New band' && x.award === 'DXCC'));
+                      const y = why(s), w = s.needed === 'band' && y.label === 'Country new on band' ? { ...y, label: needLabel({ award: 'DXCC', key: '', name: '', status: 'new', band: s.band }) } : y;
+                      const rest = (s.awards ?? []).filter((x) => needLabel(x) !== w.label && !(s.needed === 'band' && x.award === 'DXCC'));
                       const also2 = rest.length ? `also ${needLabel(rest[0]!).replace(/^New/, 'new')}${rest.length > 1 ? ` and ${rest.length - 1} more` : ''}` : '';
                       const spotter = s.spotter.replace(/-#$/, '');
                       // RBN: count is skimmer reports in the last 15 minutes, not distinct skimmers
@@ -204,15 +206,15 @@ export default function Spots() {
                       const also = (s.sources ?? []).filter((x) => x !== s.source).map((x) => SOURCES.find((y) => y.key === x)?.label ?? x);
                       const tip = [s.parkName && `${s.park} ${s.parkName}${s.location ? ` (${s.location})` : ''}`, s.park && s.entity, s.comment, w.title].filter(Boolean).join('\n');
                       return (
-                        <tr key={`${s.call}|${s.band}`} title={tip || undefined} style={{ background: s.needed === 'entity' || s.awards?.some((x) => x.status === 'new' && x.award === 'DXCC' && !x.band) ? '#F3F8FE' : undefined }}>
+                        <tr key={`${s.call}|${s.band}`} title={tip || undefined} className={s.needed === 'entity' || s.awards?.some((x) => x.status === 'new' && x.award === 'DXCC' && !x.band) ? 'hot' : undefined}>
                           {!narrow && <td className="m" style={{ color: 'var(--muted)' }}>{hhmm(s.time)}</td>}
                           <td className="m" style={{ whiteSpace: 'nowrap', fontSize: narrow ? 12 : undefined }}>{s.freq.toFixed(1)}<div style={{ fontSize: 11, color: 'var(--muted)' }}>{s.mode}</div></td>
-                          <td><CallLink call={s.call} freq={s.freq / 1000} mode={s.mode} />{narrow && <div style={{ fontSize: 11, fontWeight: 400, color: 'var(--muted)', fontFamily: 'Inter, system-ui, sans-serif', maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis' }}>{[s.state ?? (s.entity || 'Unknown'), s.park].filter(Boolean).join(' · ')}</div>}</td>
-                          {!narrow && <><td>{s.entity ?? <span style={{ color: 'var(--muted)' }}>Unknown</span>}{s.state && <span title={s.stateFrom === 'park' ? 'The state the park is in' : 'The state on the license, from the callsign lookup'} style={{ color: 'var(--muted)' }}> · {s.state}</span>}{s.park && <div className="m" style={{ fontSize: 11, color: 'var(--muted)' }} title={s.parkName}>{s.park}</div>}</td>
+                          <td><CallLink call={s.call} freq={s.freq / 1000} mode={s.mode} />{narrow && <div style={{ fontSize: 11, fontWeight: 400, color: 'var(--muted)', fontFamily: 'Inter, system-ui, sans-serif', maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis' }}>{[s.state ?? (s.entity || 'Unknown'), s.park].filter(Boolean).join(' · ')}</div>}{narrow && <span className={w.cls} title={w.title} style={{ whiteSpace: 'normal', height: 'auto', padding: '2px 6px', lineHeight: 1.2, fontFamily: 'Inter, system-ui, sans-serif' }}>{w.label}</span>}</td>
+                          {!narrow && <><td>{s.entity ?? <span style={{ color: 'var(--muted)' }}>Unknown</span>}{s.state && <span title={s.stateFrom === 'park' ? 'The state the park is in' : 'The state on the license, from the callsign lookup'} style={{ color: 'var(--muted)' }}> · {s.state}</span>}{s.park && <span className="m" style={{ fontSize: 11, color: 'var(--muted)' }} title={s.parkName}> · {s.park}</span>}
+                            <div className="m" style={{ fontSize: 11, color: 'var(--muted)' }}>{spotter ? <>by <CallLink call={spotter} style={{ fontWeight: 400 }} /></> : null}{more}{also.length ? `, also ${also.join(', ')}` : null}</div></td>
+                          <td><span className={w.cls} title={w.title}>{w.label}</span>{also2 && <div style={{ fontSize: 11, color: 'var(--muted)' }}>{also2}</div>}</td>
                           </>}
-                          {!narrow && <td className="m" style={{ color: 'var(--muted)', whiteSpace: 'nowrap' }}>{spotter ? <CallLink call={spotter} style={{ fontWeight: 400 }} /> : null}{more}{also.length ? <div style={{ fontSize: 11 }}>also {also.join(', ')}</div> : null}</td>}
-                          <td><span className={w.cls} title={w.title} style={narrow ? { whiteSpace: 'normal', height: 'auto', padding: '3px 6px', lineHeight: 1.2 } : undefined}>{w.label}</span>{!narrow && also2 && <div style={{ fontSize: 11, color: 'var(--muted)', whiteSpace: 'nowrap' }}>{also2}</div>}</td>
-                          <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>{buttons(s)}</td>
+                          <td>{buttons(s)}</td>
                         </tr>
                       );
                     })}
@@ -229,7 +231,6 @@ export default function Spots() {
         </section>}
 
         <div style={{ flex: '0 1 380px', minWidth: 'min(300px, 100%)', display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <HeardCard minutes={60} size={360} bands />
           {heard.data?.enabled && heard.data.bands.length > 0 && <section className="card" aria-label="Who hears me" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center' }}><h2>Who hears {call}</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>Last 30 min</span></div>
             {heard.error ? <Failed error={heard.error} retry={heard.reload} />

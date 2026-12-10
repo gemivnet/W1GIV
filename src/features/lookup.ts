@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import type { Log } from '../db.js';
 import { resolveCall, usCqZone, type Resolved } from './dxcc.js';
+import { lookupChanged } from '../extras.js';
 import { Reply, type Feature } from './types.js';
 
 export type LookupSource = 'qrz' | 'fcc' | 'callook' | 'cty';
@@ -407,6 +408,7 @@ async function cached(log: Log, call: string, source: LookupSource, now: Date, r
       `INSERT INTO lookup_cache (call, source, at, found, data) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(call, source) DO UPDATE SET at = excluded.at, found = excluded.found, data = excluded.data`,
     ).run(call, source, now.toISOString(), hit ? 1 : 0, hit ? JSON.stringify(hit) : null);
+    lookupChanged(log);
     return { hit, status: { source, status: hit ? 'found' : 'not found' } };
   } catch (e) {
     // A stale answer beats none when the provider is down.

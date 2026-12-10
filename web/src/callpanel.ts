@@ -90,11 +90,12 @@ export interface AwardsLike {
   was: { states: { state: string; confirmed: boolean }[] };
 }
 export interface Need { text: string; tone: 'new' | 'unconfirmed' | 'none' }
-const bandName = (b: string) => b.replace(/^(\d+(?:\.\d+)?)(C?M)$/i, (_, x: string, u: string) => `${x} ${u.toLowerCase()}`);
+const bandName = (b: string) => b.toLowerCase();
 
 /** What a contact with this station would add to DXCC and WAS, from the log's award counts. Null: its country is unknown. */
 export function needsFor(a: AwardsLike, s: { dxcc?: number; entity?: string; state?: string; band?: string }): Need[] | null {
   if (!s.dxcc && !s.entity) return null;
+  if (s.band?.toUpperCase() === '60M') return [{ text: 'A 60m contact counts for no DXCC or state award', tone: 'none' }];
   const out: Need[] = [];
   const e = a.dxcc.entities.find((x) => (s.dxcc ? Number(x.dxcc) === s.dxcc : x.country.toUpperCase() === s.entity!.toUpperCase()));
   const name = s.entity ?? e?.country ?? 'This country';

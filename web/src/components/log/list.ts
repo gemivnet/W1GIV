@@ -2,6 +2,9 @@
 // step through the list it was opened from.
 import type { QueryParams } from '../../api';
 
+/** "20M" as 20m. */
+export const bandName = (b: string) => b.toLowerCase();
+
 /** The server's query for a Logbook URL's search part ("view=upload&q=K9ZZA"). */
 export function listParams(search: string): QueryParams {
   const q = new URLSearchParams(search);

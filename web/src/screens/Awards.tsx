@@ -1,6 +1,6 @@
-// Awards: DXCC, WAS, WAZ, VUCC and contacts by rig, counted live by /api/awards for one station (the live one until
+// Awards: DXCC, WAS, WAZ, VUCC, counted live by /api/awards for one station (the live one until
 // another is picked). Each award counts what its rules allow: DXCC and WAZ every profile in the same entity, WAS the
-// profiles within 50 miles, VUCC within 200 km; each tile says which. Confirmed means confirmed in LoTW. Every state,
+// profiles within 50 miles, VUCC within 124 miles; each tile says which. Confirmed means confirmed in LoTW. Every state,
 // entity, zone and grid opens what is behind it: the contacts, and who is on the air now that would fill it.
 import { useQueryState } from '../router';
 import { useState } from 'react';
@@ -8,7 +8,7 @@ import { awardsApi, type AwardKind } from '../api/awards';
 import { AwardDetail } from '../components/awards/AwardDetail';
 import { nextEndorsement, useLoad } from '../api';
 import { dxccApi } from '../api/dxcc';
-import { useApp } from '../app';
+import { liveStation, useApp } from '../app';
 import { Failed, Loading, Seg, useNarrow } from '../components/ui';
 import { band, n } from '../format';
 
@@ -47,6 +47,7 @@ const legend = (bg: string, label: string, border?: string) => (
 
 export default function Awards() {
   const { stations } = useApp();
+  const live = liveStation(stations);
   // the live station until another is picked: each award then counts the profiles its own rules allow
   const [station, setStation] = useQueryState('station', '');
   // what is open: "state:OH", "dxcc:291", "zone:4", "grid:EN52:6M"
@@ -94,9 +95,7 @@ export default function Awards() {
     for (const st of list) if (STATES.includes(st.state)) { x.w.add(st.state); if (st.confirmed) x.c.add(st.state); }
     stateBand.set(b, x);
   }
-  const rigs = d?.rigs ?? [];
-  const maxRig = Math.max(1, ...rigs.map((r) => r.qsos));
-  // VUCC: the band with the most grids (6 m when nothing above 6 m has a grid yet).
+  // VUCC: the band with the most grids (6m when nothing above it has a grid yet).
   const vuccBand = d ? Object.entries(d.vucc).sort(([a, x], [b, y]) => y.worked - x.worked || bandIdx(a) - bandIdx(b))[0] : undefined;
   const [vuccPick, setVuccPick] = useQueryState('vucc', '');
   const vucc = d?.vucc[vuccPick] ? { band: vuccPick, ...d.vucc[vuccPick]! } : vuccBand ? { band: vuccBand[0], ...vuccBand[1] } : { band: '6M', worked: 0, confirmed: 0, goal: 100, grids: [] };
@@ -131,7 +130,7 @@ export default function Awards() {
           <span style={{ color: 'var(--muted)' }}>Counting from</span>
           <select aria-label="Station" value={station} onChange={(e) => setStation(e.target.value)}
             style={{ border: 0, background: 'transparent', font: 'inherit', fontSize: 13, fontWeight: 500, color: 'var(--ink)', cursor: 'pointer', padding: 0, maxWidth: 240 }}>
-            <option value="">Live station{d?.station ? ` (${nameOf(d.station)})` : ''}</option>
+            <option value="">Live station{live ? ` (${live.name})` : ''}</option>
             {stations.map((s) => <option key={s.id} value={s.id}>{s.name} · {s.grid}</option>)}
           </select>
         </label>
@@ -178,9 +177,7 @@ export default function Awards() {
                   })}
                 </div>
                 <div style={{ fontSize: 13, color: 'var(--ink2)' }}>
-                  {needed.length ? <>Needed: {needed.map((s, i) => <span key={s}>{i ? ', ' : ''}<button type="button" className="aw-link" onClick={() => setPick(`state:${s}`)}>{s}</button></span>)}. </> : 'Every state worked. '}
-                  {waiting.length ? <>Worked, waiting for a confirmation: {waiting.join(', ')}.</> : needed.length ? '' : 'All confirmed.'}
-                  {derived.size > 0 && <span style={{ color: 'var(--muted)' }}> {[...derived].sort().join(', ')}: the state comes from the callsign lookup, so it counts as worked only.</span>}
+                  {derived.size > 0 && <span style={{ color: 'var(--muted)' }}>{[...derived].sort().join(', ')}: the state comes from the callsign lookup, so it counts as worked only.</span>}
                   {!!d.busted && <span style={{ color: 'var(--muted)' }}> {plural(d.busted, 'busted call')} left out.</span>}
                 </div>
               </section>
@@ -215,8 +212,8 @@ export default function Awards() {
                             <tr key={e.dxcc}>
                               <td style={{ whiteSpace: 'normal' }}><button type="button" className="aw-link" onClick={() => setPick(`dxcc:${e.dxcc}`)}>{e.country || `DXCC ${e.dxcc}`}</button></td>
                               <td style={{ whiteSpace: 'normal', minWidth: narrow ? 90 : 160 }}>{e.bands.slice().sort((a, b) => bandIdx(a) - bandIdx(b)).map((b, i) => <span key={b} title={cb.includes(b) ? 'Confirmed' : 'Worked, not confirmed'} style={{ color: cb.includes(b) ? 'var(--ink)' : '#9A3D00' }}>{i ? ', ' : ''}{band(b)}</span>)}</td>
-                              <td style={{ whiteSpace: 'nowrap' }}><span className={e.confirmed ? 'chip ok' : 'chip warn'}>{e.confirmed ? 'Confirmed' : 'Not confirmed'}</span>
-                                {!e.confirmed && e.fromCall && <span className="chip" style={{ marginLeft: 4 }} title="No QSO with this entity carries a DXCC field: it comes from the callsign prefix. Check the QSO.">From the call</span>}</td>
+                              <td style={{ whiteSpace: narrow ? 'normal' : 'nowrap' }}><span className={e.confirmed ? 'chip ok' : 'chip warn'}>{e.confirmed ? 'Confirmed' : 'Not confirmed'}</span>
+                                {!e.confirmed && e.fromCall && <span className="chip" style={{ margin: '2px 0' }} title="No QSO with this entity carries a DXCC field: it comes from the callsign prefix. Check the QSO.">From the call</span>}</td>
                             </tr>
                           );
                         })}
@@ -264,23 +261,12 @@ export default function Awards() {
               <section className="card" aria-label="Grids" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><h2>Grids</h2>
                   {Object.keys(d.vucc).length > 1 && <Seg label="VUCC band" value={vucc.band} options={Object.keys(d.vucc).sort((a, b) => bandIdx(a) - bandIdx(b)).map((b) => ({ value: b, label: band(b) }))} onChange={setVuccPick} />}</div>
-                {vucc.grids.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>No grids logged on 6 m or up yet.</div> : (
+                {vucc.grids.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>No grids logged on 6m or up yet.</div> : (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, maxHeight: 190, overflowY: 'auto', padding: 2 }}>
                     {vucc.grids.map((g) => <button key={g.grid} type="button" className="m aw-cell" aria-pressed={pick === `grid:${g.grid}:${vucc.band}`} onClick={() => setPick(`grid:${g.grid}:${vucc.band}`)} title={g.confirmed ? 'Confirmed' : 'Worked, not confirmed'}
                       style={{ width: 54, height: 30, ...(g.confirmed ? { background: 'var(--blue)', color: '#fff', border: 0 } : { background: '#B9D5F6', color: '#0B3E78', border: 0 }) }}>{g.grid}</button>)}
                   </div>
                 )}
-              </section>
-
-              <section className="card" aria-label="By rig" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <h2>Contacts by rig</h2>
-                {rigs.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>No contacts yet.</div> : rigs.map(({ rig, qsos }) => (
-                  <div key={rig ?? ''} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
-                    <span style={{ width: 84, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: rig ? undefined : 'var(--muted)' }} title={rig ?? 'No rig recorded'}>{rig ?? 'Not recorded'}</span>
-                    <div style={{ flex: 1, height: 8, borderRadius: 4, background: '#EEEEF0', overflow: 'hidden' }}><div style={{ height: '100%', width: `${Math.max(2, (qsos / maxRig) * 100)}%`, background: 'var(--blue)', borderRadius: 4 }} /></div>
-                    <span className="m" style={{ width: 44, textAlign: 'right' }}>{n(qsos)}</span>
-                  </div>
-                ))}
               </section>
             </div>
           </div>

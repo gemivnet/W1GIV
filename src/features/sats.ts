@@ -4,6 +4,7 @@
 // Sources and how often they are fetched:
 //   CelesTrak GP "amateur" group, TLE format: at most every 12 hours (SATS_TLE_URL overrides the address).
 //   SatNOGS DB transmitters (no key needed): at most once a day (SATS_TX_URL overrides it; "off" skips it).
+import { rollback } from '../dbsafe.js';
 import * as satellite from 'satellite.js';
 import type { Config } from '../config.js';
 import type { Log } from '../db.js';
@@ -249,7 +250,7 @@ export let dataVersion = 0;
 
 function replaceAll(log: Log, fill: () => void): void {
   log.db.exec('BEGIN');
-  try { fill(); log.db.exec('COMMIT'); } catch (e) { log.db.exec('ROLLBACK'); throw e; }
+  try { fill(); log.db.exec('COMMIT'); } catch (e) { rollback(log.db); throw e; }
   passCache = null;
   dataVersion++;
 }
@@ -314,12 +315,15 @@ export async function refresh(log: Log, fetchImpl: typeof fetch = fetch, now = D
 
 /** One side of a link. `hz` is the centre (the passband middle for a linear transponder). */
 export interface LinkInfo { hz: number; lowHz?: number; highHz?: number; mode: string | null }
+export interface SatLink { description: string; uplink?: LinkInfo; downlink?: LinkInfo; invert: boolean }
 export interface SatInfo {
   norad: number; sat: string; name: string; epoch: string; kind: SatKind; mode: string;
   /** On the curated list of voice satellites in use. */
   active: boolean;
   /** The transmitter shown on the screen (SatNOGS description), with its uplink and downlink. */
-  primary?: { description: string; uplink?: LinkInfo; downlink?: LinkInfo; invert: boolean };
+  primary?: SatLink;
+  /** Its other voice links (AO-7 runs mode A or mode B, never both). */
+  also?: SatLink[];
   transmitters: number;
 }
 
@@ -328,18 +332,28 @@ function epochOf(line1: string): string {
   return iso(Date.UTC(yy < 57 ? 2000 + yy : 1900 + yy, 0, 1) + (day - 1) * 86400_000);
 }
 
+const pair = (t: Transmitter) => `${t.uplinkLow}|${t.downlinkLow}`;
+/** Uplink tones SatNOGS leaves out of the description, which is where the Doppler tracker reads them: PO-101 (FM voice, 141.3 Hz). */
+const TONES: Record<number, number> = { 43678: 141.3 };
+const describeTx = (t: Transmitter) => (TONES[t.norad] && t.uplinkLow && isFm(t.uplinkMode ?? t.mode) && !/CTCSS/i.test(t.description) ? `${t.description} CTCSS ${TONES[t.norad]!.toFixed(1)} Hz` : t.description);
+
 export function satInfo(t: Tle, txs: Transmitter[]): SatInfo {
   const p = primaryTransmitter(txs);
   const kind = kindOf(p);
   const link = (lo: number | null, hi: number | null, mode: string | null): LinkInfo | undefined =>
     !lo ? undefined : hi && hi > lo ? { hz: (lo + hi) / 2, lowHz: lo, highHz: hi, mode } : { hz: lo, mode };
+  const links = (x: Transmitter): SatLink => ({
+    description: describeTx(x), invert: x.invert,
+    uplink: link(x.uplinkLow, x.uplinkHigh, x.uplinkMode ?? x.mode), downlink: link(x.downlinkLow, x.downlinkHigh, x.mode),
+  });
+  // one per pair of passbands: SatNOGS lists the same transponder once for SSB and once for CW
+  const seen = new Set(p ? [pair(p)] : []);
+  const also = kind === 'Other' ? [] : txs.filter((x) => x.downlinkLow && kindOf(x) !== 'Other' && !seen.has(pair(x)) && !!seen.add(pair(x)));
   const mode = !p ? '' : kind === 'Linear' ? (p.invert ? 'Linear, inverting' : 'Linear') : kind === 'FM' ? 'FM' : (p.mode ?? '');
   return {
     norad: t.norad, sat: satName(t), name: t.name, epoch: epochOf(t.line1), kind, mode, transmitters: txs.length, active: activeSet().has(t.norad),
-    ...(p ? { primary: {
-      description: p.description, invert: p.invert,
-      uplink: link(p.uplinkLow, p.uplinkHigh, p.uplinkMode ?? p.mode), downlink: link(p.downlinkLow, p.downlinkHigh, p.mode),
-    } } : {}),
+    ...(p ? { primary: links(p) } : {}),
+    ...(also.length ? { also: also.map(links) } : {}),
   };
 }
 

@@ -75,11 +75,11 @@ function CardDetail({ c, onChange }: { c: Card; onChange: () => void }) {
       )}
       <div style={{ display: 'grid', gridTemplateColumns: '90px 1fr', gap: '8px 12px', fontSize: 13, alignItems: 'center' }}>
         <span style={{ color: 'var(--muted)' }}>Route</span>
-        <select className="inp" value={c.route} onChange={(e) => act(qslApi.update(c.id, { route: e.target.value as Route }))}>{(Object.keys(ROUTE) as Route[]).map((r) => <option key={r} value={r}>{ROUTE[r]}</option>)}</select>
+        <select className="inp" aria-label="Route" value={c.route} onChange={(e) => act(qslApi.update(c.id, { route: e.target.value as Route }))}>{(Object.keys(ROUTE) as Route[]).map((r) => <option key={r} value={r}>{ROUTE[r]}</option>)}</select>
         <span style={{ color: 'var(--muted)' }}>Via</span>
-        <input className="inp m" value={via} placeholder="QSL manager" onChange={(e) => setVia(e.target.value.toUpperCase())} onBlur={() => via !== c.via && act(qslApi.update(c.id, { via }))} />
+        <input className="inp m" aria-label="QSL manager" value={via} placeholder="QSL manager" onChange={(e) => setVia(e.target.value.toUpperCase())} onBlur={() => via !== c.via && act(qslApi.update(c.id, { via }))} />
         <span style={{ color: 'var(--muted)' }}>Why</span>
-        <input className="inp" value={reason} onChange={(e) => setReason(e.target.value)} onBlur={() => reason !== c.reason && act(qslApi.update(c.id, { reason }))} />
+        <input className="inp" aria-label="Why" value={reason} onChange={(e) => setReason(e.target.value)} onBlur={() => reason !== c.reason && act(qslApi.update(c.id, { reason }))} />
         <span style={{ color: 'var(--muted)' }}>Sent</span>
         <span>{c.sentAt ? `${c.sentAt.slice(0, 10)}${c.postageCents ? ` · ${dollars(c.postageCents)}` : ''}${c.waitingDays !== null ? ` · ${c.waitingDays} days ago` : ''}` : c.queuedAt ? 'Not yet' : 'Not sending'}</span>
         <span style={{ color: 'var(--muted)' }}>Received</span><span>{c.rcvdAt ? `${c.rcvdAt.slice(0, 10)}${c.rcvdRoute ? ` · ${ROUTE[c.rcvdRoute as Route] ?? c.rcvdRoute}` : ''}` : 'No'}</span>
@@ -138,7 +138,7 @@ function ScanInbox({ onChange }: { onChange: () => void }) {
             {s.call ? <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}><CallLink call={s.call} style={{ color: 'var(--ink)' }} />
               <button type="button" title="Change the call" onClick={() => void qslApi.setScanCall(s.id, '').then(scans.reload)} style={{ fontSize: 12, border: 0, background: 'none', padding: 0, cursor: 'pointer', color: 'var(--link)' }}>Change</button></span> : (
               <form onSubmit={(e) => { e.preventDefault(); void setCall(s.id); }} style={{ display: 'flex', gap: 6 }}>
-                <input className="inp m" placeholder="Call on the card" value={calls[s.id] ?? ''} onChange={(e) => setCalls({ ...calls, [s.id]: e.target.value.toUpperCase() })} style={{ flex: 1, height: 30 }} />
+                <input className="inp m" placeholder="Call on the card" aria-label="Call on the card" value={calls[s.id] ?? ''} onChange={(e) => setCalls({ ...calls, [s.id]: e.target.value.toUpperCase() })} style={{ flex: 1, height: 30 }} />
                 <button className="btn" type="submit" style={{ height: 30 }}>Find</button>
               </form>
             )}

@@ -13,11 +13,13 @@ import { bandFromFreq } from '../qso.js';
 import { liveStation, newQsoProblems } from '../stations.js';
 import { positionOf } from './profiles.js';
 import { kickQrz } from '../qrzlog/sync.js';
-import { activeRigId, getRig, RigBusy, rigHolder, rigHooks, setRig, watcher } from './rigs/index.js';
+import { activeRigId, getRig, jobLink, readPtt, RigBusy, rigHolder, rigHooks, setRig, watcher, type CommandLink } from './rigs/index.js';
 import { check60, is60m, where60 } from '../rules60.js';
 import { recordRx, recordTx } from './perf.js';
 import { reportDecode, setReceiverSource } from './pskupload.js';
 import { recordMessage } from './digital/messages.js';
+import { isBusy } from '../dbsafe.js';
+import { keepUnlogged, retryUnlogged, stopUnlogged, type Unlogged } from './unlogged.js';
 import { audioStep, type AudioState } from './txaudio.js';
 import { median, wattsText } from './rigs/power.js';
 import { entityOf, neededFor } from './spots.js';
@@ -409,7 +411,8 @@ export const bandOf = (hz: number) => (bandFromFreq(String(hz / 1e6)) ?? '').toU
 
 const MAX_DECODES = 400;
 const MAX_INSTANCES = 8;
-const MAX_PINS = 64;
+/** Instances one address may have, so one machine's junk cannot crowd out the real one. */
+const MAX_PER_ADDRESS = 4;
 const MAX_PACKET = 16_384;
 const MAX_NOTICES = 20;
 /** How long a call that addressed us counts as having called (the stale guard and the autolog hold). */
@@ -434,6 +437,10 @@ export function allowed(address: string, spec = process.env.W1GIV_WSJTX_ALLOW ||
   return rules.some((r) => !r.startsWith('!') && match(r));
 }
 const STALE_MS = 60_000;
+/** An instance is forgotten this long after its last packet, and the hold its address has on the id after this long. */
+const FORGET_MS = 600_000, PIN_MS = 3600_000;
+/** A Status that a WSJT-X set up for a station could have sent: anything else on the port starts no instance. */
+const realStatus = (s: WStatus): boolean => /^[A-Z0-9/]{3,13}$/i.test(s.deCall) && /\d/.test(s.deCall) && /^[A-Z0-9 +-]{2,12}$/i.test(s.mode) && s.dialHz >= 0 && s.dialHz < 1e12;
 const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 
 export class Hub {
@@ -441,8 +448,8 @@ export class Hub {
   private seq = 0;
   /** Set when this logged a QSO, so the next decode re-reads what is worked. */
   private logChanged = false;
-  /** Each instance id stays with the address it was first heard from until the server restarts. */
-  private pins = new Map<string, string>();
+  /** Each instance id stays with the address it was first heard from, until an hour of silence. */
+  private pins = new Map<string, { address: string; at: number }>();
   /** Changes on every start, so the page knows to fetch everything again (decode numbers restart). */
   readonly boot = Math.random().toString(36).slice(2, 10);
   /** When any WSJT-X packet was last accepted (survives an instance being forgotten). */
@@ -564,6 +571,27 @@ export class Hub {
       t.unref?.();
     }
   }
+  private orphaned = new WeakSet<Instance>();
+  /** WSJT-X went silent in the middle of a transmission (it crashed): the radio is told to receive, once. */
+  async unkeyOrphan(link?: CommandLink): Promise<boolean> {
+    const now = clock().getTime();
+    for (const i of this.instances.values()) {
+      const quiet = now - Date.parse(i.lastSeen);
+      if (quiet < 40_000) { this.orphaned.delete(i); continue; }
+      if (!i.status?.transmitting || quiet > 600_000 || this.orphaned.has(i)) continue;
+      const id = activeRigId(this.log);
+      if (!id) continue;
+      const j = link ? { link: async () => link, close: () => {} } : jobLink(this.log, id);
+      try {
+        const c = await j.link();
+        if ((await readPtt(c)) === '1') { await c.command('T 0'); this.note(i, 'WSJT-X stopped answering in the middle of a transmission: the radio was switched back to receive.', 'bad'); }
+        this.orphaned.add(i);
+        return true;
+      } catch { /* the radio is out of reach too: tried again in 5 s */ } finally { j.close(); }
+    }
+    return false;
+  }
+
   /** When the operator last clicked something that transmits. */
   private repliedAt = -Infinity;
   clicked(inst: Instance): void { this.repliedAt = clock().getTime(); inst.autoReplies = { dx: '', n: 0 }; }
@@ -630,7 +658,7 @@ export class Hub {
     if (this.hold && clock().getTime() < this.hold.until) return this.hold.reason;
     // a job that moves the dial or keys a carrier has the radio: WSJT-X must not send into the middle of it
     const id = activeRigId(this.log), who = id ? rigHolder(this.log, id) : undefined;
-    return who === 'the scanner' || who === 'the tune carrier' || who === 'a memory write' || who === 'a memory read' ? `${who} is using the radio` : null;
+    return who === 'the scanner' || who === 'the tune carrier' || who === 'the tuner' || who === 'a memory write' || who === 'a memory read' ? `${who} is using the radio` : null;
   }
 
   private note(inst: Instance, text: string, level?: 'warn' | 'bad'): void {
@@ -652,26 +680,27 @@ export class Hub {
     if (buf.length > MAX_PACKET || !allowed(from.address)) return;
     const m = parse(buf);
     if (!m || !m.id || m.id.length > 64) return;
-    // An instance id stays with the address it was first heard from until restart: a packet from elsewhere with the
-    // same id cannot redirect Halt Tx or replies, nor feed it decodes
-    const pin = this.pins.get(m.id);
-    if (pin !== undefined && pin !== from.address) return;
-    if (pin === undefined) { if (this.pins.size >= MAX_PINS) return; this.pins.set(m.id, from.address); }
     const now = clock().toISOString();
-    this.lastHeardAt = now;
     this.evict(Date.parse(now));
+    // An instance id stays with the address it was first heard from: a packet from elsewhere with the same id cannot
+    // redirect Halt Tx or replies, nor feed it decodes
+    const pin = this.pins.get(m.id);
+    if (pin && pin.address !== from.address) return;
     let inst = this.instances.get(m.id);
     if (!inst) {
-      if (this.instances.size >= MAX_INSTANCES) {
-        const oldest = [...this.instances.values()].sort((a, b) => a.lastSeen.localeCompare(b.lastSeen))[0]!;
-        this.instances.delete(oldest.id);
-      }
-      inst = { id: m.id, address: from.address, port: from.port, version: '', lastSeen: now, status: null, decodes: [], logged: [], notices: [], addressed: new Map(), seen: new Map() };
+      const made: Instance = { id: m.id, address: from.address, port: from.port, version: '', lastSeen: now, status: null, decodes: [], logged: [], notices: [], addressed: new Map(), seen: new Map() };
+      // a QSO is never thrown away, even when it is the first thing heard after a restart
+      if (m.type === 'adif') { this.logAdif(made, m.adif); return; }
+      // only a real Status makes a new one; after that (a silence, a sleep) any packet brings it back
+      if (m.type === 'close' || (!pin && (m.type !== 'status' || !realStatus(m.status))) || !this.room(from.address, Date.parse(now))) return;
+      inst = made;
       this.instances.set(m.id, inst);
       // A new instance (or this server just restarted): ask WSJT-X to send its band activity again, so the page is
       // not empty until the next period. Those come back with isNew false and count for nothing but the list.
-      if (m.type !== 'close') { const i = inst; setTimeout(() => { this.send(i, encode.replay(i.id)).catch(() => {}); }, 500); }
+      const i = inst; setTimeout(() => { this.send(i, encode.replay(i.id)).catch(() => {}); }, 500);
     }
+    this.pins.set(m.id, { address: from.address, at: Date.parse(now) });
+    this.lastHeardAt = now;
     inst.port = from.port; inst.lastSeen = now;
     switch (m.type) {
       case 'heartbeat': inst.version = m.version; break;
@@ -1051,7 +1080,19 @@ export class Hub {
 
   /** Forget instances not heard from for 10 minutes. */
   private evict(now: number): void {
-    for (const [id, i] of this.instances) if (now - Date.parse(i.lastSeen) > 600_000) this.instances.delete(id);
+    for (const [id, i] of this.instances) if (now - Date.parse(i.lastSeen) > FORGET_MS) this.instances.delete(id);
+    for (const [id, p] of this.pins) if (now - p.at > PIN_MS) this.pins.delete(id);
+  }
+
+  /** Whether another instance fits, from this address. A silent one makes way; one that is being heard never does. */
+  private room(address: string, now: number): boolean {
+    const fits = (list: Instance[], max: number) => {
+      if (list.length < max) return true;
+      const old = list.filter((i) => now - Date.parse(i.lastSeen) > STALE_MS).sort((a, b) => a.lastSeen.localeCompare(b.lastSeen))[0];
+      return !!old && this.instances.delete(old.id);
+    };
+    const all = [...this.instances.values()];
+    return fits(all.filter((i) => i.address === address), MAX_PER_ADDRESS) && fits([...this.instances.values()], MAX_INSTANCES);
   }
 
   /**
@@ -1063,29 +1104,59 @@ export class Hub {
     const out: { id: number | null; error?: string }[] = [];
     for (const rec of parseAdif(adif).records) {
       const call = rec.CALL ?? '?';
-      const rid = activeRigId(this.log);
-      if (!rec.MY_RIG) {
-        const rig = rid ? getRig(this.log, rid) : null;
-        if (rig) rec.MY_RIG = rig.model || rig.name;
-      }
-      // TX_PWR is what actually went out to this station: the median of the radio's power meter over our own
-      // transmissions between TIME_ON and TIME_OFF on this band (each transmission's own median, perf_tx). FT8 output
-      // follows the audio drive, so it is usually 75 to 90% of the setting. No meter reading: the power the radio is
-      // set to, when that reading is live (online, under two minutes old), as before.
-      const measured = txPowerUsed(this.log, rec);
-      if (measured !== null) rec.TX_PWR = wattsText(measured);
-      else if (!rec.TX_PWR && rid) {
-        const st = watcher(this.log, rid).state;
-        if (st.status === 'online' && st.power !== undefined && Date.now() - Date.parse(st.at) < 120_000) rec.TX_PWR = wattsText(st.power);
-      }
-      stampMobile(this.cfg, this.log, rec);
-      const r = logOrHold(this.cfg, this.log, rec, inst.id, byHand ? null : unheard(inst, rec));
+      // A 73 sent again (they missed the first) makes WSJT-X log the same contact a second time
+      const again = byHand ? undefined : inst.logged.find((l) => l.id && l.call.toUpperCase() === call.toUpperCase() && l.band.toUpperCase() === (rec.BAND ?? '').toUpperCase() && l.mode.toUpperCase() === (rec.MODE ?? '').toUpperCase() && Date.parse(at) - Date.parse(l.at) < CALLED_MS);
+      if (again) { this.note(inst, `${call} is already in the log from a few minutes ago, so it was not logged twice.`); out.push({ id: again.id }); continue; }
+      const hold = byHand ? null : unheard(inst, rec);
+      let r: ReturnType<typeof logOrHold>;
+      try {
+        const rid = activeRigId(this.log);
+        if (!rec.MY_RIG) {
+          const rig = rid ? getRig(this.log, rid) : null;
+          if (rig) rec.MY_RIG = rig.model || rig.name;
+        }
+        // TX_PWR is what actually went out to this station: the median of the radio's power meter over our own
+        // transmissions between TIME_ON and TIME_OFF on this band (each transmission's own median, perf_tx). FT8 output
+        // follows the audio drive, so it is usually 75 to 90% of the setting. No meter reading: the power the radio is
+        // set to, when that reading is live (online, under two minutes old), as before.
+        const measured = txPowerUsed(this.log, rec);
+        if (measured !== null) rec.TX_PWR = wattsText(measured);
+        else if (!rec.TX_PWR && rid) {
+          const st = watcher(this.log, rid).state;
+          if (st.status === 'online' && st.power !== undefined && Date.now() - Date.parse(st.at) < 120_000) rec.TX_PWR = wattsText(st.power);
+        }
+        stampMobile(this.cfg, this.log, rec);
+        r = logOrHold(this.cfg, this.log, rec, inst.id, hold);
+      } catch (e) { r = { id: null, error: this.keepQso(inst, { rec, instance: inst.id, hold }, e) }; }
       out.push(r);
       inst.logged.unshift({ at, call, band: rec.BAND ?? '', mode: rec.MODE ?? '', id: r.id, ...(r.error ? { error: r.error, pending: r.pending } : {}) });
       if (r.id) this.logChanged = true;
     }
     inst.logged.splice(20);
     return out;
+  }
+
+  /** The log cannot take a QSO now, and WSJT-X sends it only once: keep it, say so, and try again until it is in. */
+  private keepQso(inst: Instance, u: Unlogged, e: unknown): string {
+    const file = keepUnlogged(this.log, u), call = u.rec.CALL ?? 'a station';
+    this.retryKept();
+    const why = isBusy(e) ? `The log is in use by another program. Your QSO with ${call} goes in as soon as it is free.`
+      : `Your QSO with ${call} could not be saved: ${(e as Error).message}. ${file ? `It is kept in ${file} and` : 'It is only in memory, so do not restart the server. It'} goes in as soon as the log can be written.`;
+    console.error('wsjtx:', why);
+    this.note(inst, why, 'bad');
+    return why;
+  }
+  /** Try the QSOs the log could not take, now and after a restart. */
+  retryKept(): void {
+    retryUnlogged(this.log, (u) => {
+      const was = u.hold ? this.log.db.prepare('SELECT id FROM wsjtx_pending WHERE adif = ?').get(JSON.stringify(u.rec)) : undefined;
+      const r = was ? { id: null, error: u.hold! } : logOrHold(this.cfg, this.log, u.rec, u.instance, u.hold);
+      this.logChanged = true;
+      const inst = this.instances.get(u.instance);
+      const l = inst?.logged.find((x) => x.id === null && x.call === (u.rec.CALL ?? '?') && x.pending === undefined);
+      if (l) { l.id = r.id; l.error = r.error; l.pending = (r as { pending?: number }).pending; }
+      if (inst) this.note(inst, r.id ? `Your QSO with ${u.rec.CALL ?? 'a station'} is in the log now.` : `Your QSO with ${u.rec.CALL ?? 'a station'} is waiting for review: ${r.error ?? 'the log did not take it'}`);
+    });
   }
 
   /** The instance to talk to: the one asked for, else the one heard from most recently. */
@@ -1477,13 +1548,17 @@ export const wsjtx: Feature = {
     },
   ],
   start: (cfg, log) => {
-    const p = process.env.W1GIV_WSJTX_PORT ?? '2237';
-    if (p === 'off' || p === '0') return;
-    const port = Number(p);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) { console.error(`wsjtx: W1GIV_WSJTX_PORT ${p} is not a port; the link is off`); return; }
     const hub = hubFor(log, cfg);
+    hub.retryKept();
+    const stop = () => { stopUnlogged(log); hub.close(); };
+    const p = process.env.W1GIV_WSJTX_PORT ?? '2237';
+    if (p === 'off' || p === '0') return stop;
+    const port = Number(p);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) { console.error(`wsjtx: W1GIV_WSJTX_PORT ${p} is not a port; the link is off`); return stop; }
     void hub.listen(port);
-    return () => hub.close();
+    const orphan = setInterval(() => { void hub.unkeyOrphan().catch(() => {}); }, 5000);
+    orphan.unref?.();
+    return () => { clearInterval(orphan); stop(); };
   },
 };
 
@@ -1504,14 +1579,14 @@ export function txPowerUsed(log: Log, rec: Record<string, string | undefined>): 
   const d = rec.QSO_DATE, on = rec.TIME_ON, band = (rec.BAND ?? '').toUpperCase();
   if (!d || !on || !band) return null;
   const t = (date: string, hhmmss: string) => Date.parse(`${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}T${hhmmss.slice(0, 2)}:${hhmmss.slice(2, 4)}:${(hhmmss.slice(4, 6) || '00')}Z`);
-  // WSJT-X's TIME_ON can fall after our first report to them (W9BBX: on 22:54, report sent 22:53), so transmissions
+  // WSJT-X's TIME_ON can fall after our first report to them (logged 01:31, report sent 01:30), so transmissions
   // addressed to the call count from 3 minutes before; the fallback (anything sent) keeps to 30 s
   const from = t(d, on) - 180_000;
   const to = t(rec.QSO_DATE_OFF ?? d, rec.TIME_OFF ?? on) + 30_000;
   if (!Number.isFinite(from) || !Number.isFinite(to)) return null;
   let rows: { fwd: number; msg: string; start: number }[] = [];
   try { rows = log.db.prepare('SELECT fwd, msg, start FROM perf_tx WHERE start >= ? AND start <= ? AND upper(band) = ? AND fwd IS NOT NULL AND fwd > 0').all(from, to, band) as typeof rows; } catch { return null; }
-  // the transmissions sent to this station ("W9BBX W1GIV -25"), not a CQ or another call in the window
+  // the transmissions sent to this station ("K9ZZA N0CALL -15"), not a CQ or another call in the window
   const call = (rec.CALL ?? '').toUpperCase();
   const toThem = rows.filter((r) => { const w = r.msg.toUpperCase().replace(/[<>]/g, '').split(/\s+/)[0]; return !!call && w === call; });
   return median((toThem.length ? toThem : rows.filter((r) => r.start >= from + 150_000)).map((r) => r.fwd));

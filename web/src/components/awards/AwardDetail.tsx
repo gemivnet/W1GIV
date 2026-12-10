@@ -2,19 +2,18 @@
 import { useEffect, useRef } from 'react';
 import { awardsApi, type AwardKind } from '../../api/awards';
 import { spotFreq, usePoll } from '../../api/spots';
-import { useLoad } from '../../api';
 import { band as bandName, date, n } from '../../format';
 import { Link } from '../../router';
 import { CallLink } from '../CallLink';
 import { Failed, Loading } from '../ui';
-import { noSpottingHelp } from '../spots/contestGuard';
+import { noSpottingHelp, NOT_CHECKED } from '../spots/contestGuard';
 import { useTuneWork } from '../spots/TuneWork';
 
 const KIND: Record<AwardKind, string> = { dxcc: 'DXCC entity', state: 'Worked All States', zone: 'CQ zone', grid: 'VUCC grid' };
 
 export function AwardDetail({ kind, k, name, band, station, stationName, close }: { kind: AwardKind; k: string; name: string; band?: string; station?: string; stationName: string; close: () => void }) {
   const q = usePoll(() => awardsApi.detail(kind, k, { band, station }), [kind, k, band, station], 60_000);
-  const contest = useLoad(noSpottingHelp, []);
+  const contest = usePoll(noSpottingHelp, [], 60_000);
   const { buttons } = useTuneWork();
   const ref = useRef<HTMLElement>(null);
   useEffect(() => { ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [kind, k]);
@@ -34,7 +33,8 @@ export function AwardDetail({ kind, k, name, band, station, stationName, close }
           <div style={{ flex: '1 1 340px', minWidth: 0 }}>
             <div className="lbl" style={{ marginBottom: 4 }}>ON THE AIR NOW</div>
             {!d.live ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>Spots are for your live station. These counts are for {stationName}, so none are shown.</div>
-              : contest.data ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>Hidden while you log {contest.data.title} as not assisted.</div>
+              : contest.data === undefined ? <Loading />
+              : contest.data ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>{contest.data.unknown ? NOT_CHECKED : <>Hidden while you log {contest.data.title} as not assisted.</>}</div>
               : d.spots.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>Nobody spotted right now.{kind === 'state' ? ' A spot shows here once its state is known, from its park or from a callsign lookup.' : ''}</div>
               : d.spots.slice(0, 8).map((s) => (
                 <div key={`${s.call}|${s.band}`} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderTop: '1px solid var(--line2)', fontSize: 13 }}>
@@ -42,7 +42,7 @@ export function AwardDetail({ kind, k, name, band, station, stationName, close }
                   {buttons(s)}
                 </div>
               ))}
-            {d.live && !contest.data && d.spots.length > 8 && <div style={{ fontSize: 12, color: 'var(--muted)', paddingTop: 6 }}>and {d.spots.length - 8} more</div>}
+            {d.live && contest.data === null && d.spots.length > 8 && <div style={{ fontSize: 12, color: 'var(--muted)', paddingTop: 6 }}>and {d.spots.length - 8} more</div>}
           </div>
           <div style={{ flex: '1 1 340px', minWidth: 0 }}>
             <div className="lbl" style={{ marginBottom: 4 }}>{d.total ? `${n(d.total)} ${d.total === 1 ? 'CONTACT' : 'CONTACTS'} IN THE LOG` : 'IN THE LOG'}</div>

@@ -46,6 +46,10 @@ const DROP_SUFFIX = new Set(['P', 'M', 'QRP', 'QRPP', 'A', 'B', 'LH', 'AE', 'AG'
 /** Maritime and aeronautical mobile are in no DXCC entity. */
 const NO_ENTITY = new Set(['MM', 'AM']);
 
+/** Canadian call areas whose CQ and ITU zones are not the country's own 5 and 9 (as in AD1C's big cty.csv); prefixes with letters of their own (VO2, VY1) are in every copy. */
+const VE_ZONES: [string, number, number][] = [['2', 5, 4], ['3', 4, 4], ['4', 4, 3], ['5', 4, 3], ['6', 4, 2], ['7', 3, 2], ['8', 1, 3]];
+const VE_PREFIXES = 'CF CG CJ CK VA VB VC VE VG VX XL XM'.split(' ');
+
 export class Cty {
   readonly entities: CtyEntity[] = [];
   private exact = new Map<string, Alias>();
@@ -80,6 +84,10 @@ export class Cty {
         (m[1] ? this.exact : this.prefixes).set(m[2]!, a);
       }
     }
+    // The small cty.csv has no prefixes for Lord Howe and Macquarie, and gives nearly all of Canada one zone
+    for (const e of this.entities) if (/^VK(9L|0M)$/.test(e.prefix) && !this.prefixes.has(e.prefix)) this.prefixes.set(e.prefix, { e });
+    const ve = this.entities.find((e) => e.dxcc === 1);
+    if (ve) for (const [digit, cqz, ituz] of VE_ZONES) for (const p of VE_PREFIXES) if (!this.prefixes.has(p + digit)) this.prefixes.set(p + digit, { e: ve, cqz, ituz });
     // A WAE-only area whose number has no DXCC row of its own keeps its own name.
     for (const e of this.entities) if (!this.names.has(e.dxcc)) this.names.set(e.dxcc, e.name);
   }

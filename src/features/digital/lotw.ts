@@ -1,5 +1,6 @@
 // Who uploads to LoTW, and when they last did: ARRL's public list (call,date,time), fetched weekly into
 // digital_lotw. A failure is silent: until a list has loaded, nothing is said either way. W1GIV_LOTW_USERS=off.
+import { rollback } from '../../dbsafe.js';
 import type { Log } from '../../db.js';
 import { baseCall } from '../../stations.js';
 
@@ -30,7 +31,7 @@ export async function refreshUsers(log: Log, o: { fetch?: typeof fetch; now?: nu
   const ins = log.db.prepare('INSERT INTO digital_lotw (call, last) VALUES (?, ?) ON CONFLICT(call) DO UPDATE SET last = excluded.last');
   for (let i = 0; i < users.length; i += 2000) {
     log.db.exec('BEGIN');
-    try { for (const u of users.slice(i, i + 2000)) ins.run(...u); log.db.exec('COMMIT'); } catch (e) { log.db.exec('ROLLBACK'); throw e; }
+    try { for (const u of users.slice(i, i + 2000)) ins.run(...u); log.db.exec('COMMIT'); } catch (e) { rollback(log.db); throw e; }
     await new Promise((r) => setImmediate(r));
   }
   log.setState(KEY, new Date(now).toISOString());
