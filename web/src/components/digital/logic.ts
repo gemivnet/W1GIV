@@ -112,6 +112,24 @@ export function busyWith(inst: WInstance | undefined, qso: QsoStrip | null): str
   return null;
 }
 
+/**
+ * A contact we ended with RR73 that they may not have: until their next turn has gone by, or while they keep sending
+ * their R-report (N6YYZ, 2026-12-10). `again` is that message, when they sent one.
+ */
+export function unfinished(inst: WInstance, now: number): { call: string; again: WDecode | null; movedOn: boolean } | null {
+  const me = bare(inst.status?.deCall ?? ''), P = (inst.periodS ?? 15) * 1000, sent = inst.sent ?? [];
+  let i = sent.length - 1;
+  while (i >= 0 && !/ (RR73|RRR)$/.test(sent[i]!.message.trim().toUpperCase())) i--;
+  const last = sent[i];
+  if (!last || !me) return null;
+  const call = bare(wordsOf(last.message)[0]!), slot = Math.floor(Date.parse(last.at ?? '') / P) * P;
+  const movedOn = sent.slice(i + 1).some((x) => bare(wordsOf(x.message)[0]!) !== call);
+  const heard = inst.decodes.filter((d) => d.isNew !== false && bare(d.call ?? '') === call && periodStart(d.utc, now) > slot);
+  const d = heard.at(-1);
+  if (d) return d.toMe && /^R[+-]\d{2}$/.test(wordsOf(d.message).at(-1) ?? '') && now - periodStart(d.utc, now) < 180_000 ? { call, again: d, movedOn } : null;
+  return now < slot + 2 * P && !movedOn ? { call, again: null, movedOn } : null;
+}
+
 /** New or unconfirmed for an award: by the server's reasons, the same the row's labels say, when it has them. */
 function needs(d: WDecode, o: { inst: WInstance; awards: WsjtxReply['awards']; advice: { calls: Record<string, CallAdvice> } | null }): boolean {
   const a = d.call ? o.advice?.calls[d.call] : undefined;

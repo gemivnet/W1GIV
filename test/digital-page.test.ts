@@ -1,7 +1,7 @@
 // What the Digital page decides: which rows can be answered, who a click would drop, what a row says, when it sounds.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { awardChips, busyWith, callerDecode, cqText, forAbout, hearsChip, localQso, passes, pickQso, rowAction, rowChips, rowColor, rowCtx, waitingCallers, workedHere, workingNow } from '../web/src/components/digital/logic.ts';
+import { awardChips, busyWith, callerDecode, cqText, forAbout, hearsChip, localQso, passes, pickQso, rowAction, rowChips, rowColor, rowCtx, unfinished, waitingCallers, workedHere, workingNow } from '../web/src/components/digital/logic.ts';
 import { AlertGate } from '../web/src/alerts.ts';
 import { freeTextSaid } from '../web/src/components/WsjtxPanel.tsx';
 import type { WDecode, WInstance, WStatus } from '../web/src/api/wsjtx.ts';
@@ -85,6 +85,20 @@ test('digital: who a click would drop', () => {
   const strip = { call: 'K9ZZA', instance: 'X', step: 3, now: '', next: '', tries: 0, triesLimit: 2, sinceMs: 0, hears: null, rescue: null, canLog: false };
   assert.equal(busyWith(inst(), { ...strip, stage: 'reports' }), 'K9ZZA', 'TX paused in the middle of a contact');
   assert.equal(busyWith(inst(), { ...strip, stage: 'stalled' }), null);
+});
+
+test('digital: a contact is not over until they have our RR73', () => {
+  // now is 15:00:20; our RR73 went out in the slot of 14:59:45, theirs is 15:00:00 to 15:00:15
+  const rr = (s: number, m = `N6ZZY ${ME} RR73`) => ({ utc: '000000', message: m, df: 1500, at: iso(-s) });
+  assert.deepEqual(unfinished(inst([], { sent: [rr(20)] }), NOW), { call: 'N6ZZY', again: null, movedOn: false }, 'their turn is still on');
+  assert.equal(unfinished(inst([], { sent: [rr(35)] }), NOW), null, 'their turn went by with nothing');
+  const again = dec(`${ME} N6ZZY R-03`, 20);
+  assert.equal(unfinished(inst([again], { sent: [rr(35)] }), NOW)!.again, again, 'they ask again');
+  assert.equal(unfinished(inst([dec(`${ME} N6ZZY 73`, 20)], { sent: [rr(35)] }), NOW), null, 'they have it');
+  assert.equal(unfinished(inst([dec('CQ N6ZZY CM99', 20)], { sent: [rr(35)] }), NOW), null, 'they moved on');
+  assert.equal(unfinished(inst([dec(`${ME} N6ZZY R-03`, 50)], { sent: [rr(20)] }), NOW)!.again, null, 'the R-report it answered does not count');
+  assert.equal(unfinished(inst([again], { sent: [rr(35), rr(5, `N1ZZG ${ME} -17`)] }), NOW)!.movedOn, true);
+  assert.equal(unfinished(inst([], { sent: [rr(20, `N6ZZY ${ME} 73`)] }), NOW), null, 'our 73 answers their RR73');
 });
 
 test('digital: the contact from WSJT-X alone: calling, waiting, stalled with a way back, done', () => {

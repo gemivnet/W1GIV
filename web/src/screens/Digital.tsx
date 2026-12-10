@@ -14,7 +14,7 @@ import { ActionBar, type Act } from '../components/digital/ActionBar';
 import { BandActivity, useFilters } from '../components/digital/BandActivity';
 import { DIGITAL_CSS } from '../components/digital/css';
 import { Held, Setup } from '../components/digital/Held';
-import { bare, busyWith, cqText, forAbout, localQso, pickQso, rowAction, rowCtx, tryText } from '../components/digital/logic';
+import { bare, busyWith, cqText, forAbout, localQso, pickQso, rowAction, rowCtx, tryText, unfinished } from '../components/digital/logic';
 import { Passband } from '../components/digital/Passband';
 import { HelpButton, SoundsButton } from '../components/digital/Popovers';
 import { QsoCard } from '../components/digital/QsoCard';
@@ -56,8 +56,14 @@ export default function Digital() {
   const qsoKey = (q: QsoStrip) => `${q.call}|${q.rescue?.seq ?? ''}`;
   const local = inst ? localQso(inst, data!.triesLimit, now) : null;
   const picked = inst ? pickQso(local, advice?.qso) : null;
-  const qso = picked && (picked.stage === 'stalled' || picked.stage === 'done') && !st?.txEnabled && qsoKey(picked) === dismissed ? null : picked;
-  const busy = busyWith(inst, qso);
+  // they still ask: the contact is not over, whatever the log says
+  const unf = inst ? unfinished(inst, now) : null;
+  const ask = unf?.again && !st?.txEnabled && !st?.transmitting ? unf.again : null;
+  const shownQso: QsoStrip | null = ask && inst ? { ...(picked && bare(picked.call) === unf!.call ? picked : { step: 4, tries: 0, triesLimit: 0, sinceMs: 0, hears: null, canLog: false }), instance: inst.id, call: unf!.call, stage: 'stalled',
+    now: `${unf!.call} still needs your RR73`, next: `They sent ${ask.message.trim().split(/\s+/).at(-1)} again. "Pick it back up" sends it`, rescue: { seq: ask.seq, message: ask.message.trim() } } : picked;
+  const qso = shownQso && (shownQso.stage === 'stalled' || shownQso.stage === 'done') && !st?.txEnabled && qsoKey(shownQso) === dismissed ? null : shownQso;
+  const left = unf && !unf.movedOn && !(unf.again && `${unf.call}|${unf.again.seq}` === dismissed) ? unf.call : null;
+  const busy = busyWith(inst, qso) ?? left;
   const stalled = qso?.stage === 'stalled' ? bare(qso.call) : null;
   const ctx = useMemo(() => (inst ? rowCtx(inst, now, stalled) : null), [inst, now, stalled]);
 
@@ -74,6 +80,7 @@ export default function Digital() {
       return true;
     }
     setArmed({ target, drop: busy, at: t });
+    if (busy === left) toasts.push(`Not sent: ${unf?.again ? `${busy} is still asking for your RR73` : `${busy} may not have your RR73 yet`}. Click again to ${target === 'CQ' ? 'call CQ' : `call ${target}`} anyway.`, 'warn');
     return false;
   };
   const lastSent = useRef({ seq: -1, at: 0 });
