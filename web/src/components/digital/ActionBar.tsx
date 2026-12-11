@@ -59,8 +59,8 @@ function ModeBand({ inst, rigOk, act, bands }: { inst: WInstance; rigOk: boolean
   );
 }
 
-export function ActionBar({ inst, rig, bands, act, narrow, onHalt, onCq, cqArmed }: {
-  inst: WInstance | undefined; rig: RigState | undefined; bands: DigitalAdvice['bands']; act: Act; narrow: boolean;
+export function ActionBar({ inst, rig, bands, act, narrow, tries, onHalt, onCq, cqArmed }: {
+  inst: WInstance | undefined; rig: RigState | undefined; bands: DigitalAdvice['bands']; act: Act; narrow: boolean; /** Calls to a station that has not answered; 0 is no limit. */ tries: number | undefined;
   onHalt: () => void; onCq: () => void; /** The station Call CQ would drop: one more click does it. */ cqArmed: string | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -73,6 +73,7 @@ export function ActionBar({ inst, rig, bands, act, narrow, onHalt, onCq, cqArmed
     return () => { o.disconnect(); root.removeProperty(name); };
   }, [narrow]);
   const [watts, setWatts] = useState('');
+  const [wantTries, setWantTries] = useState<number | null>(null);
   const [asking, setAsking] = useState<number | null>(null), ask = useRef(0);
   const setPower = (w: number) => {
     const n = ++ask.current;
@@ -92,6 +93,16 @@ export function ActionBar({ inst, rig, bands, act, narrow, onHalt, onCq, cqArmed
       {asking !== null && st?.transmitting && <span role="status" style={{ fontSize: 12, color: 'var(--muted)', whiteSpace: 'nowrap' }}>{asking} W after TX</span>}
     </form>
   );
+  const triesBox = inst && tries !== undefined && (
+    <select className="inp" aria-label="Tries before giving up on a station" value={wantTries ?? tries} style={{ width: 'auto', padding: '0 6px' }} title="How many times a station is called before giving up if it does not answer, the first call included. It does not change Call CQ."
+      onChange={(e) => {
+        const n = Number(e.target.value);
+        setWantTries(n);
+        void act(wsjtxApi.setTries(n, true).finally(() => setTimeout(() => setWantTries(null), 2500)), n ? `A station that does not answer is called ${n === 1 ? 'once' : `${n} times`}.` : 'A station is called until you halt.');
+      }}>
+      {[...new Set([1, 2, 3, 4, 5, 6, 8, 10, tries])].sort((a, b) => (a || 99) - (b || 99)).map((n) => <option key={n} value={n}>{n ? `${n} ${n === 1 ? 'try' : 'tries'}` : 'no limit'}</option>)}
+    </select>
+  );
   const cqBtn = (
     <button className="btn bp" disabled={!inst?.online || !cq || rig?.status === 'offline'} onClick={onCq} style={cqArmed ? { background: '#9A3D00', borderColor: '#9A3D00' } : undefined}
       title={rig?.status === 'offline' ? 'The radio is off or not answering' : cqArmed ? `Click again to drop ${cqArmed} and call CQ` : cq ? `Sends "${cq}" from the next period, until a station answers or you halt` : 'WSJT-X has not said its callsign yet'}>{cqArmed ? `Drop ${cqArmed}?` : 'Call CQ'}</button>
@@ -101,14 +112,14 @@ export function ActionBar({ inst, rig, bands, act, narrow, onHalt, onCq, cqArmed
     <div ref={ref} className="dg-bar" role="toolbar" aria-label="Operating controls">
       {narrow ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <div className="dg-row">{clock}{power}</div>
+          <div className="dg-row">{clock}{triesBox}{power}</div>
           <div className="dg-row">{inst && <ModeBand inst={inst} rigOk={rigOk} act={act} bands={bands} />}<div style={{ flex: 1 }} />{cqBtn}{halt}</div>
         </div>
       ) : (
         <div className="dg-row" style={{ flexWrap: 'wrap' }}>
           {inst && <ModeBand inst={inst} rigOk={rigOk} act={act} bands={bands} />}
           {st && st.dialHz > 0 && <span className="chip m" title="Dial frequency">{dial(st.dialHz)}</span>}
-          {clock}{power}<div style={{ flex: 1 }} />
+          {clock}{triesBox}{power}<div style={{ flex: 1 }} />
           {cqBtn}{halt}
         </div>
       )}

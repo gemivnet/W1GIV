@@ -84,8 +84,8 @@ function busyWith(log: Log, call: string, band: string, from: number, now: numbe
   return x.to && x.to !== me && ['report', 'rreport', 'call', 'grid'].includes(x.what) ? x.to : null;
 }
 
-export function qsoStrip(o: { log: Log; inst: Instance; me: string; limit: number; now: number; hears: (call: string) => Hears | null }): QsoStrip | null {
-  const { log, inst, me, limit, now } = o;
+export function qsoStrip(o: { log: Log; inst: Instance; me: string; limit: number; /** For the opening call. */ first?: number; now: number; hears: (call: string) => Hears | null }): QsoStrip | null {
+  const { log, inst, me, now } = o;
   const st = inst.status;
   if (!st || !me) return null;
   flush(log);
@@ -135,6 +135,7 @@ export function qsoStrip(o: { log: Log; inst: Instance; me: string; limit: numbe
   const n = inst.tries?.key.startsWith(`${call}|`) ? inst.tries.n : mine.length;
   const ourTurn = live && !onAir && (!lastMine || (lastTheirs && lastTheirs.at > lastMine.at));
   const ours = (live && cur.to === call ? cur.what : lastMine?.what) ?? 'other';
+  const limit = ours === 'call' || ours === 'grid' ? o.first ?? o.limit : o.limit;
   let text: string, next: string;
   if (done) {
     text = isLogged ? 'Done and logged' : 'Done, but not logged yet';

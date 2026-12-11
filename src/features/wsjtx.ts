@@ -342,6 +342,8 @@ export function answerDeadline(utc: string, periodSec: number, now: number): num
 }
 /** How many times to call a station that does not answer before stopping auto TX; 0 = never stop (WSJT-X's watchdog only). */
 export const triesLimit = (log: Log) => { const v = Number(log.getState('wsjtx.tries') ?? 1); return Number.isInteger(v) && v >= 0 && v <= 20 ? v : 1; };
+/** The same for the first call, before they have answered (the Tries box); follows the other until it is set. */
+export const firstTries = (log: Log) => { const s = log.getState('wsjtx.tries.first'), v = Number(s); return s && Number.isInteger(v) && v >= 0 && v <= 20 ? v : triesLimit(log); };
 
 const GRID = /^[A-R]{2}\d{2}$/;
 /** A call without the hash brackets WSJT-X puts round a non-standard one: "<PJ4/K1ABC>" -> "PJ4/K1ABC". */
@@ -980,9 +982,10 @@ export class Hub {
    */
   private watchTries(inst: Instance, next: WStatus): void {
     const prev = inst.status;
-    const limit = triesLimit(this.log);
     const msg = next.txMessage.trim().toUpperCase();
     const words = msg.split(/\s+/);
+    // the opening call ("K1ABC W1XYZ EM58", or the two calls alone) has its own number of tries
+    const limit = words.length === 2 || (words.at(-1) !== 'RR73' && /^[A-R]{2}\d{2}$/.test(words.at(-1)!)) ? firstTries(this.log) : triesLimit(this.log);
     const dx = bare(next.dxCall);
     // "K1ABC W1XYZ EM58", or with a non-standard call in brackets: "<PJ4/K1ABC> W1XYZ -12"
     const calling = !!dx && words.length >= 2 && bare(words[0]) === dx;
@@ -1364,7 +1367,7 @@ export class Hub {
       listening: { ...this.listening, advertise: process.env.W1GIV_WSJTX_ADVERTISE || null },
       instances,
       lastHeard: instances.length ? null : this.lastHeard(),
-      triesLimit: triesLimit(this.log), swr: swrLimits(this.log),
+      triesLimit: triesLimit(this.log), firstTries: firstTries(this.log), swr: swrLimits(this.log),
       audio: { ...this.audio, helper: !!this.audio.at && clock().getTime() - Date.parse(this.audio.at) < 15_000 },
       restartRig: this.restartRig,
       boost: this.boost?.view() ?? null,
@@ -1577,7 +1580,7 @@ export const wsjtx: Feature = {
         const b = await obj(c);
         const n = Number(b.tries);
         if (!Number.isInteger(n) || n < 0 || n > 20) throw new Bad('tries: 0 (keep calling) to 20');
-        c.log.setState('wsjtx.tries', String(n));
+        c.log.setState(b.first === true ? 'wsjtx.tries.first' : 'wsjtx.tries', String(n));
         return { tries: n };
       }),
     },

@@ -197,6 +197,25 @@ test('wsjtx one call: Enable Tx goes off the moment our call ends; no answer, no
   assert.equal(hub.json().triesLimit, 1, 'one call by default');
 });
 
+test('wsjtx tries: the opening call has its own number, the rest of the contact keeps its own', (t) => {
+  clean(t);
+  const run = (msg: string) => {
+    const { sent, st, log } = rig({ dxCall: 'K1ABC', txEnabled: true, txMessage: msg });
+    log.setState('wsjtx.tries.first', '3');
+    let n = 0;
+    for (const s of ['00:00', '00:30', '01:00', '01:30']) {
+      at(`${s}.100`); st({ transmitting: true }); n++;
+      at(`${s.slice(0, 3)}${s.endsWith('00') ? '12' : '42'}.740`); st({ transmitting: false });
+      if (sent.length) break;
+    }
+    return [n, sent.join()];
+  };
+  assert.deepEqual(run(`K1ABC ${me} EM58`), [3, 'halt(auto-only)']);
+  assert.deepEqual(run(`<K1ABC> ${me}`), [3, 'halt(auto-only)']);
+  assert.deepEqual(run(`K1ABC ${me} -12`), [1, 'halt(auto-only)'], 'a report');
+  assert.deepEqual(run(`K1ABC ${me} RR73`), [1, 'halt(auto-only)'], 'RR73 looks like a grid and is not one');
+});
+
 test('wsjtx one call: their answer, even from a pass that ends after the boundary, is answered with a Reply', (t) => {
   clean(t);
   const { sent, st, dec, hub } = rig({ dxCall: 'K1ABC', txEnabled: true, txMessage: `K1ABC ${me} EM58` });

@@ -166,7 +166,7 @@ const WAITING: Record<Kind, string> = { call: 'Waiting for their answer', report
 const THEN: Record<Kind, string> = { call: 'Then your report goes back', report: 'Then RR73', rreport: 'Then 73, and it is logged', rr73: 'WSJT-X logs it', '73': 'WSJT-X logs it' };
 
 /** Where the contact stands from WSJT-X's own status, for when the server's advice has not said (or is not there). */
-export function localQso(inst: WInstance, triesLimit: number, now: number): QsoStrip | null {
+export function localQso(inst: WInstance, triesLimit: number, now: number, first = triesLimit): QsoStrip | null {
   const st = inst.status;
   if (!st || !inst.online) return null;
   const on = st.txEnabled || st.transmitting;
@@ -187,7 +187,7 @@ export function localQso(inst: WInstance, triesLimit: number, now: number): QsoS
     if (wordsOf(msg)[0] !== call) return null;
     const k = kindOf(msg), sent = lastSent?.message.trim().toUpperCase() === msg;
     const stage = k === 'call' ? 'calling' : k === 'report' ? 'answered' : k === 'rreport' ? 'reports' : 'rogers';
-    return { ...base, call, tries, stage, step: sent && !st.transmitting ? DONE[k] : DONE[k] - 1,
+    return { ...base, triesLimit: k === 'call' ? first : triesLimit, call, tries, stage, step: sent && !st.transmitting ? DONE[k] : DONE[k] - 1,
       now: st.transmitting ? SENDING[k] : sent ? WAITING[k] : `${SENDING[k]} in the next period`, next: THEN[k] };
   }
   if (!lastSent || age(lastSent.at) > 600_000) return null;

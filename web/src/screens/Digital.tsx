@@ -55,7 +55,7 @@ export default function Digital() {
   // ── the contact under way ──
   const [dismissed, setDismissed] = useState('');
   const qsoKey = (q: QsoStrip) => `${q.call}|${q.rescue?.seq ?? ''}`;
-  const local = inst ? localQso(inst, data!.triesLimit, now) : null;
+  const local = inst ? localQso(inst, data!.triesLimit, now, data!.firstTries) : null;
   const picked = inst ? pickQso(local, advice?.qso) : null;
   // they still ask: the contact is not over, whatever the log says
   const unf = inst ? unfinished(inst, now) : null;
@@ -193,7 +193,7 @@ export default function Digital() {
       </header>
       <Confirmations inst={inst} push={toasts.push} />
 
-      <ActionBar inst={inst} rig={rig} bands={advice?.bands ?? []} act={act} narrow={narrow} onHalt={halt} onCq={callCq} cqArmed={armedNow?.target === 'CQ' ? armedNow.drop : null} />
+      <ActionBar inst={inst} rig={rig} bands={advice?.bands ?? []} act={act} narrow={narrow} tries={data?.firstTries} onHalt={halt} onCq={callCq} cqArmed={armedNow?.target === 'CQ' ? armedNow.drop : null} />
 
       {data && !inst && <Setup port={data.listening.port} error={data.listening.error} host={data.listening.advertise} lastHeard={data.lastHeard ?? null} />}
 

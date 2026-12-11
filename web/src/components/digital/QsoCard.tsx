@@ -54,11 +54,11 @@ export function QsoCard({ inst, data, advanced, act }: { inst: WInstance; data: 
       </label>}
       {advanced && <>
         <div style={row}>
-          <span className="lbl" style={{ width: 52 }}>CALLS</span>
-          <select className="inp" style={{ width: 'auto' }} aria-label="Calls before giving up" value={data.triesLimit} onChange={(e) => void act(wsjtxApi.setTries(Number(e.target.value)), Number(e.target.value) ? `A station that does not answer gets ${e.target.value} call${e.target.value === '1' ? '' : 's'}.` : 'WSJT-X keeps calling until its watchdog.')}>
+          <span className="lbl" style={{ width: 52 }}>REPEATS</span>
+          <select className="inp" style={{ width: 'auto' }} aria-label="Times each message of a contact is sent" title="Once they have answered: how many times each message is sent before transmit stops" value={data.triesLimit} onChange={(e) => void act(wsjtxApi.setTries(Number(e.target.value)), Number(e.target.value) ? `During a contact each message is sent up to ${e.target.value === '1' ? 'once' : `${e.target.value} times`}.` : 'WSJT-X keeps calling until its watchdog.')}>
             {[...new Set([1, 2, 3, 4, 6, ...(data.triesLimit ? [data.triesLimit] : [])])].sort((a, b) => a - b).map((x) => <option key={x} value={x}>{x} then stop</option>)}<option value={0}>keep calling</option>
           </select>
-          <span style={{ fontSize: 11, color: 'var(--muted)' }}>{inst.tries && inst.tries.n ? `${inst.tries.call}: ${inst.tries.n} sent${inst.tries.stopped ? ', stopped' : ''}` : 'the exchange itself stays automatic'}</span>
+          <span style={{ fontSize: 11, color: 'var(--muted)' }}>{inst.tries && inst.tries.n ? `${inst.tries.call}: ${inst.tries.n} sent${inst.tries.stopped ? ', stopped' : ''}` : 'after they answer; the first call is set by Tries, at the top'}</span>
         </div>
         <div style={row}>
           <span className="lbl" style={{ width: 52 }}>SWR</span>

@@ -5,7 +5,7 @@ import type { Config } from '../../config.js';
 import type { Log } from '../../db.js';
 import { liveStation } from '../../stations.js';
 import { Reply, type Feature } from '../types.js';
-import { bandOf, bare, hubFor, periodS, swrLimits, triesLimit, type DecodeOut, type Instance } from '../wsjtx.js';
+import { bandOf, bare, hubFor, periodS, swrLimits, firstTries, triesLimit, type DecodeOut, type Instance } from '../wsjtx.js';
 import { gridHave, lookedUp, type GridHave, whyFor, workedOf, workedOnBand, type Why, type Worked } from './awards.js';
 import { bandsNow, quietSpots, review, sessionNow } from './bands.js';
 import { callers, chanceOf, history, learn, record, SCHEMA as CHANCE_SCHEMA, type Chance } from './chance.js';
@@ -79,7 +79,7 @@ export function advice(cfg: Config, log: Log, id?: string, only: Only[] = []) {
   const hears = (c: string) => (ev ? hearsFor(ev, c, gridOf(c), copied.get(c) ?? null, now) : null);
   const missed = band ? keep(log, `missed|${band}`, 5000, () => missedOn(log, band, now)) : new Map<string, { n: number; until: number }>();
 
-  const qso = inst ? qsoStrip({ log, inst, me, limit: triesLimit(log), now, hears }) : null;
+  const qso = inst ? qsoStrip({ log, inst, me, limit: triesLimit(log), first: firstTries(log), now, hears }) : null;
 
   const calls: Record<string, CallAdvice> = {};
   const list = new Set(here.flatMap((d) => (d.call ? [d.call.toUpperCase()] : [])));
