@@ -15,7 +15,7 @@ import { evidence, hearsFor } from '../src/features/digital/hears.ts';
 import { groupTries, latest, missedOn, odds, settle, type TryCtx } from '../src/features/digital/tries.ts';
 import { pickBest, score, type Candidate } from '../src/features/digital/rank.ts';
 import { whyFor, workedOf } from '../src/features/digital/awards.ts';
-import { bandsNow, cqSpot, quietSpots, review, sessionNow, usualHours } from '../src/features/digital/bands.ts';
+import { answerSpot, bandsNow, cqSpot, quietSpots, review, sessionNow, usualHours } from '../src/features/digital/bands.ts';
 import { lotwOf, parseUsers, refreshUsers } from '../src/features/digital/lotw.ts';
 import { logByHand } from '../src/features/digital/strip.ts';
 import { connectPacket, packet, Parser, publish, subscribe, subscribePacket } from '../src/features/digital/mqtt.ts';
@@ -526,6 +526,13 @@ test('quiet offsets: the widest gaps, and from our own periods when there are en
   s.inst.status!.txDf = q[0]!.df; assert.equal(cqSpot(s.inst), null);
   s.inst.status!.specialOp = 6; s.inst.status!.txDf = 600; assert.equal(cqSpot(s.inst), null, 'a special mode has its own rules');
   s.inst.status!.specialOp = 0;
+  // answering a station heard in the other slot: these are the ones we would cover
+  const heard = { timeMs: (t + P) % 86400_000, df: 620 };
+  s.inst.status!.txDf = 620; assert.equal(answerSpot(s.inst, heard), q[0]!.df);
+  s.inst.status!.txDf = q[0]!.df; assert.equal(answerSpot(s.inst, heard), null, 'clear already');
+  assert.notEqual(answerSpot(s.inst, { ...heard, df: q[0]!.df }), null, 'never on the station\'s own frequency');
+  s.inst.status!.dialHz = 5_357_000; s.inst.status!.txDf = 620; assert.equal(answerSpot(s.inst, heard), null, '60 m stays');
+  s.inst.status!.dialHz = 14_074_000;
   // the other period is full there: it does not matter, we never transmit in it
   for (let f = 1400; f <= 1700; f += 30) s.decode(`CQ W${f % 10}ZZ${String.fromCharCode(65 + (f / 30) % 26)} EN51`, { at: t + P, df: f });
   s.inst.sent = [{ utc: new Date(t).toISOString().slice(11, 19).replace(/:/g, ''), message: 'CQ', df: 1300, at: '' }];

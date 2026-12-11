@@ -6,6 +6,7 @@ import { gridToLatLon, pathTo } from '../../geo.js';
 import { liveStation } from '../../stations.js';
 import { resolveCall } from '../dxcc.js';
 import { BAND_ORDER, splitCall } from '../spots.js';
+import { is60m } from '../../rules60.js';
 import { periodS, signalHz, type Instance } from '../wsjtx.js';
 import { awardWeight } from './rank.js';
 import { whyFor, workedOnBand } from './awards.js';
@@ -47,23 +48,37 @@ export function quietSpots(inst: Instance, now = Date.now()): { df: number; text
 const STAY_HZ = 50;
 /** Where to move our signal before a CQ: the clearest spot, or null to stay (clear enough already, or too little heard to say). */
 export function cqSpot(inst: Instance, now = Date.now()): number | null {
+  return moveTo(inst, now);
+}
+/**
+ * The same before answering a station: what counts is the slot we answer in, which is the one they do not transmit in,
+ * and their own frequency is taken, because others call them there. 60 m keeps its spot (the segment has edges).
+ */
+export function answerSpot(inst: Instance, d: { timeMs: number; df: number }, now = Date.now()): number | null {
+  const st = inst.status;
+  if (!st || is60m(st.dialHz)) return null;
+  return moveTo(inst, now, 1 - parityOf(d.timeMs, periodS(st) * 1000), d.df);
+}
+const parityOf = (ms: number, P: number) => Math.round((ms % 86400_000) / P) % 2;
+function moveTo(inst: Instance, now: number, slot?: number, also?: number): number | null {
   const st = inst.status;
   if (!st || (st.mode !== 'FT8' && st.mode !== 'FT4') || st.specialOp) return null;
-  const { out, clear } = spots(inst, now);
+  const { out, clear } = spots(inst, now, slot, also);
   if (!out.length || !clear) return null;
   return st.txDf >= 200 && st.txDf <= SPAN_HI && clear(st.txDf) >= STAY_HZ ? null : out[0]!.df;
 }
-function spots(inst: Instance, now: number): { out: { df: number; text: string }[]; clear?: (f: number) => number } {
+/** `slot`: the odd (1) or even (0) periods we will transmit in, else those of our last transmission. `also`: a frequency to keep off. */
+function spots(inst: Instance, now: number, slot?: number, also?: number): { out: { df: number; text: string }[]; clear?: (f: number) => number } {
   const st = inst.status;
   if (!st) return { out: [] };
   const P = periodS(st) * 1000, w = Math.ceil(signalHz(st.mode, st.subMode, st.trPeriod)), band = inst.decodes.at(-1)?.band;
   const recent = inst.decodes.filter((d) => d.isNew && !d.offAir && d.band === band && now - decodeAt(d.utc, now) < 20 * P && (!inst.bandSince || d.at >= inst.bandSince));
-  const parity = (ms: number) => Math.round((ms % 86400_000) / P) % 2;
-  const mine = inst.sent?.at(-1);
-  const own = mine ? recent.filter((d) => parity(decodeAt(d.utc, now)) === parity(decodeAt(mine.utc, now))) : [];
+  const parity = (utc: string) => parityOf(decodeAt(utc, now), P);
+  const mine = inst.sent?.at(-1), ours = slot ?? (mine ? parity(mine.utc) : undefined);
+  const own = ours === undefined ? [] : recent.filter((d) => parity(d.utc) === ours);
   const ds = own.length >= 8 ? own : recent;
   if (ds.length < 8) return { out: [] };
-  const used = [...new Set(ds.map((d) => d.df))];
+  const used = [...new Set([...ds.map((d) => d.df), ...(also === undefined ? [] : [also])])];
   // clear Hz on the nearer side of a signal `w` wide that starts at f (negative: it would sit on somebody)
   const clear = (f: number) => used.reduce((m, u) => Math.min(m, u >= f ? u - (f + w) : f - (u + w)), ENOUGH_HZ);
   const all: { df: number; gap: number }[] = [];

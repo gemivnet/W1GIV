@@ -74,13 +74,13 @@ let stns = cast();
 
 // ── WSJT-X ──
 const ID = 'WSJT-X', sock = createSocket('udp4');
-const w = { txEnabled: false, transmitting: false, dxCall: '', dxGrid: '', msg: '', parity: 0 as 0 | 1, sentCount: 0, rprt: '', final: false };
+const w = { txEnabled: false, transmitting: false, dxCall: '', dxGrid: '', msg: '', parity: 0 as 0 | 1, sentCount: 0, rprt: '', final: false, txDf: 1300, hold: false };
 const txLog: { at: string; text: string }[] = [];
 const note = (text: string) => { txLog.push({ at: new Date().toISOString(), text }); if (txLog.length > 500) txLog.shift(); console.log(text); };
 const send = (b: Buffer) => sock.send(b, udp, '127.0.0.1');
 const snr = (x: number) => (x < 0 ? '-' : '+') + String(Math.abs(x)).padStart(2, '0');
 const status = () => send(encode.status(ID, { dialHz: radioOn ? freq : 0, mode: 'FT8', dxCall: w.dxCall, report: '-10', txMode: 'FT8', txEnabled: w.txEnabled, transmitting: w.transmitting, decoding: false,
-  rxDf: 1500, txDf: 1300, deCall: ME, deGrid: GRID, dxGrid: w.dxGrid, txWatchdog: false, subMode: '', fastMode: false, trPeriod: 15, config: 'Default', txMessage: w.msg }));
+  rxDf: 1500, txDf: w.txDf, deCall: ME, deGrid: GRID, dxGrid: w.dxGrid, txWatchdog: false, subMode: '', fastMode: false, trPeriod: 15, config: 'Default', txMessage: w.msg }));
 const seen = new Map<string, Stn>();
 /** What WSJT-X would send next after hearing `text` from a station. */
 function next(text: string, s: Stn): string | null {
@@ -95,9 +95,10 @@ function next(text: string, s: Stn): string | null {
 sock.on('message', (b) => {
   const r = new Reader(b); r.u32(); r.u32(); const kind = r.u32(); r.str();
   if (kind === T.Reply) {
-    const t = r.time(); r.i32(); r.f64(); r.u32(); r.str(); const text = r.str(), s = seen.get(text);
+    const t = r.time(); r.i32(); r.f64(); const df = r.u32(); r.str(); const text = r.str(), s = seen.get(text);
     note(`SITE -> Reply to "${text}"`);
     if (!s) { note('  ignored: not in this band activity'); return; }
+    if (!w.hold) w.txDf = df; // as WSJT-X does without Hold Tx Freq
     const m = next(text, s); if (!m) { note('  nothing to send'); return; }
     Object.assign(w, { txEnabled: true, dxCall: s.call, dxGrid: s.grid, msg: m, parity: (1 - (Math.floor(t / 15000) % 2)) as 0 | 1, final: / 73$/.test(m) });
   } else if (kind === T.HaltTx) { note(`SITE -> Halt TX (autoOnly ${r.bool()})`); w.txEnabled = false; w.transmitting = ptt = false; }
@@ -132,7 +133,7 @@ setInterval(() => {
   if (p !== period) {
     period = p; const par = (p % 2) as 0 | 1;
     w.transmitting = w.txEnabled && !!w.msg && w.parity === par; ptt = w.transmitting && radioOn;
-    if (w.transmitting) note(`TRANSMIT "${w.msg}"`);
+    if (w.transmitting) note(`TRANSMIT "${w.msg}" on ${w.txDf} Hz`);
     status();
   }
   if (into > 12_600 && into < 12_900 && w.transmitting) {
@@ -157,6 +158,19 @@ setInterval(() => {
   }
 }, 250);
 setInterval(() => { send(encode.heartbeat(ID)); status(); }, 2000);
+// the PC helper
+const helper = async (): Promise<void> => {
+  let wait = 2000;
+  try {
+    const r = await (await fetch(`http://127.0.0.1:${port}/api/wsjtx/audio`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-w1giv': '1' }, body: JSON.stringify({ volume: 0.5, hold: w.hold }) })).json() as { pollMs?: number; tickHold?: true; txDf?: number; enableTx?: true };
+    if (r.pollMs) wait = r.pollMs;
+    if (r.tickHold) { w.hold = true; note('HELPER ticks Hold Tx Freq'); }
+    if (r.txDf) { w.txDf = r.txDf; note(`HELPER sets Tx ${r.txDf} Hz`); status(); }
+    if (r.enableTx) { w.txEnabled = true; note('HELPER presses Enable Tx'); status(); }
+  } catch { /* the app is not up yet */ }
+  setTimeout(() => void helper(), wait);
+};
+void helper();
 http((q, r) => {
   if (q.url === '/radio/off') { radioOn = false; for (const s of socks) s.destroy(); } else if (q.url === '/radio/on') radioOn = true;
   else if (q.url === '/reset') { stns = cast(); w.txEnabled = w.transmitting = ptt = false; txLog.length = 0; }

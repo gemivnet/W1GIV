@@ -141,6 +141,25 @@ function Set-WsjtxTxDf([int]$hz) {
     }
   } catch { }
 }
+# WSJT-X's Hold Tx Freq box, so that answering a station leaves our signal on its own spot. True, False, or null when
+# WSJT-X is not there. -Tick presses it when it is off: a real press, because WSJT-X forgets a mere toggle on a mode change.
+function Get-WsjtxHold([switch]$Tick) {
+  try {
+    $p = Get-Process wsjtx -ErrorAction Stop | Select-Object -First 1
+    $pc = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ProcessIdProperty, $p.Id)
+    $ac = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, 'MainWindow.centralWidget.lower_panel_widget.controls_stack_widget.page.QSO_controls_widget.cbHoldTxFreq')
+    foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $pc)) {
+      $b = $w.FindFirst([Windows.Automation.TreeScope]::Descendants, $ac)
+      if ($b) {
+        $t = $b.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+        if ($Tick -and $t.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep -Milliseconds 200 }
+        return ($t.Current.ToggleState -eq [Windows.Automation.ToggleState]::On)
+      }
+    }
+  } catch { }
+  return $null
+}
+$hold = $null; $nextHold = [DateTime]::MinValue
 $nextRig = [DateTime]::Now.AddSeconds(30)
 $nextClock = [DateTime]::MinValue
 
@@ -178,9 +197,11 @@ while ($true) {
   try {
     $vol = [W1Vol]::Get($Device)
     if ($vol -ge 0) {
-      $r = Invoke-RestMethod -Method Post -Uri "$Server/api/wsjtx/audio" -Headers $headers -ContentType 'application/json' -Body (@{ volume = [math]::Round($vol, 3) } | ConvertTo-Json) -TimeoutSec 5
+      if ([DateTime]::Now -ge $nextHold) { $nextHold = [DateTime]::Now.AddSeconds(5); $hold = Get-WsjtxHold }
+      $r = Invoke-RestMethod -Method Post -Uri "$Server/api/wsjtx/audio" -Headers $headers -ContentType 'application/json' -Body (@{ volume = [math]::Round($vol, 3); hold = $hold } | ConvertTo-Json) -TimeoutSec 5
       if ($null -ne $r.volume) { [void][W1Vol]::Set($Device, [float]$r.volume) }
       if ($r.pollMs) { $wait = [int]$r.pollMs }
+      if ($r.tickHold) { $hold = Get-WsjtxHold -Tick }
       if ($r.txDf) { Set-WsjtxTxDf ([int]$r.txDf) }
       if ($r.enableTx) { Enable-WsjtxTx }
       if ($r.restartRig -and $RestartTask) { Restart-RadioLink }

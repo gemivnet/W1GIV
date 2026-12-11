@@ -31,4 +31,4 @@ export function audioStep(volume: number, alc: number | null, fwd: number | null
   return null;
 }
 
-export interface AudioState { volume: number | null; at: string | null; changedAt: string | null; from: number | null; reason: string | null }
+export interface AudioState { volume: number | null; at: string | null; changedAt: string | null; from: number | null; reason: string | null; /** Hold Tx Freq in WSJT-X, as the helper last saw it (null: it does not say). */ hold?: boolean | null }

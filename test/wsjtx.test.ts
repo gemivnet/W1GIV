@@ -7,7 +7,8 @@ import { createSocket } from 'node:dgram';
 import { Log } from '../src/db.ts';
 import { parseStations, type Config } from '../src/config.ts';
 import { applySchemas } from '../src/features/index.ts';
-import { bandOf, cqTiming, encode, Hub, logOrHold, opensQso, parse, parseMessage, pendingList, periodS, Reader, retryPending, signalHz, T, txSpan, unheard, wsjtx, type WDecode, type WStatus } from '../src/features/wsjtx.ts';
+import { rigHooks } from '../src/features/rigs/index.ts';
+import { bandOf, cqTiming, encode, Hub, hubFor, intoSlot, logOrHold, opensQso, parse, parseMessage, pendingList, periodS, Reader, retryPending, signalHz, T, txSpan, unheard, wsjtx, type WDecode, type WStatus } from '../src/features/wsjtx.ts';
 
 const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
 const live = stations.find((s) => !s.archive)!;
@@ -100,7 +101,6 @@ test('wsjtx: a reply goes back over UDP to the instance, echoing the decode', as
     const d = hub.json().instances[0]!.decodes[0]!;
     // through the route, as the page calls it (hubFor needs the same log, so register this hub)
     const route = (p: string) => wsjtx.routes!.find((x) => x.path === p)!;
-    const { hubFor } = await import('../src/features/wsjtx.ts');
     const h2 = hubFor(log, cfg);
     h2.sock = hub.sock; h2.instances = hub.instances;
     const res = await route('/api/wsjtx/reply').handle({ log, cfg, body: async () => ({ seq: d.seq }) } as never);
@@ -893,4 +893,127 @@ test('answer: a message that is not a CQ turns transmit on through the station\'
   // a Halt in between drops it
   await hub.answer(inst(), last()); await new Promise((r) => setTimeout(r, 600)); await hub.haltAll(false);
   assert.equal(hub.audioReport(0.3).enableTx, undefined);
+});
+
+const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
+test('wsjtx: how far into our slot a click comes', () => {
+  const day = Date.parse('2026-12-08T00:00:00Z'), on = (s: number) => day + 43200_000 + s * 1000;
+  // heard at 12:00:15: our slots are 12:00:30, 12:01:00...
+  assert.deepEqual([28, 30, 36, 44, 45, 59, 60, 66].map((s) => intoSlot('120015', 15, on(s))), [-2, 0, 6, 14, -15, -1, 0, 6]);
+  assert.equal(intoSlot('120000', 7.5, on(10)), 2.5);
+  assert.equal(intoSlot('120007', 7.5, on(15)), 0, 'FT4: 07 is 7.5');
+});
+
+test('wsjtx: a click 5 s or more into our slot waits for the next one; a Halt, another click or a band change drops it', async (t) => {
+  clean(t);
+  const run = async (click: string, then?: (r: ReturnType<typeof rig>) => unknown, o: Partial<WStatus> = {}) => {
+    const r = rig({ txEnabled: false, ...o });
+    at('00:31.000'); r.st(); r.dec('CQ K9ZZB EN52'); r.dec('CQ K9ZZC EN53');
+    const ds = r.inst().decodes;
+    at(click); r.st();
+    const { next } = await r.hub.answerClick(r.inst(), ds.at(-2)!);
+    const early = [...r.sent];
+    await nap(250); assert.deepEqual(r.sent, early, 'nothing more yet');
+    await then?.(r);
+    at('00:41.600'); await nap(350);
+    return { next, early, sent: [...r.sent], r };
+  };
+  assert.deepEqual((({ next, early }) => ({ next, early }))(await run('00:34.900')), { next: false, early: ['REPLY'] }, '4.9 s: at once');
+  const held = await run('00:36.000');
+  assert.deepEqual([held.next, held.early, held.sent], [true, [], ['REPLY']], '6 s: held, then sent once');
+  assert.deepEqual((({ next, early }) => ({ next, early }))(await run('00:43.000')), { next: true, early: ['REPLY'] }, 'WSJT-X waits by itself by now');
+  assert.deepEqual((({ next, early }) => ({ next, early }))(await run('00:50.000')), { next: false, early: ['REPLY'] }, 'their turn: ready for our next slot');
+  const halted = await run('00:36.000', async ({ hub }) => { at('00:37.000'); await hub.haltAll(false); });
+  assert.ok(!halted.sent.includes('REPLY'), 'Halt wins');
+  const twice = await run('00:36.000', async ({ hub, inst }) => { at('00:38.000'); await hub.answerClick(inst(), inst().decodes.at(-1)!); });
+  assert.equal(twice.sent.filter((x) => x === 'REPLY').length, 1, 'only the last click');
+  const moved = await run('00:36.000', ({ st }) => st({ dialHz: 7_074_000 }));
+  assert.deepEqual(moved.sent, []);
+  assert.deepEqual((await run('00:36.000', ({ st }) => st({ dialHz: 14_285_000 }))).sent, [], 'a retune on the same band');
+  assert.deepEqual((await run('00:36.000', ({ st }) => st({ mode: 'FT4', trPeriod: 7 }))).sent, [], 'another mode');
+  const blip = await run('00:36.000', async ({ st }) => { st({ dialHz: 0 }); await nap(150); st(); });
+  assert.deepEqual(blip.sent, ['REPLY'], 'the radio not answering for a moment drops nothing');
+  // stopped meanwhile: by the server (SWR, 60 m, a retune), or by hand in WSJT-X
+  const calling = { transmitting: true, txEnabled: true, dxCall: 'W5ZZC', txMessage: `W5ZZC ${me} EM58` };
+  const swr = await run('00:36.000', ({ hub, inst }) => hub.stop(inst()));
+  assert.ok(!swr.sent.includes('REPLY')); assert.match(swr.r.hub.json().instances[0]!.notices[0]!.text, /K9ZZB was dropped: transmitting was stopped/);
+  const quiet = await run('00:36.000', async ({ log, hub }) => { const h = hubFor(log, cfg); h.instances = hub.instances; await rigHooks.quiet(log, undefined as never); });
+  assert.ok(!quiet.sent.includes('REPLY'), 'the site moving the radio');
+  const hand = await run('00:36.000', ({ st }) => { at('00:38.000'); st({ transmitting: false, txEnabled: false }); }, calling);
+  assert.ok(!hand.sent.includes('REPLY'), 'Halt pressed in WSJT-X');
+  const lock = await run('00:36.000', ({ hub }) => hub.holdTx('the NanoVNA', 60_000));
+  assert.ok(!lock.sent.includes('REPLY'), 'the transmit lock');
+  // our own transmission under way is not cut off: it goes once that ends
+  const busy = await run('00:36.000', ({ st }) => st({ transmitting: true, txEnabled: true, dxCall: 'W5ZZC', txMessage: `W5ZZC ${me} EM58` }));
+  assert.ok(!busy.sent.includes('REPLY'));
+  at('00:43.200'); busy.r.st({ dxCall: 'W5ZZC' }); await nap(250);
+  assert.ok(busy.r.sent.includes('REPLY'));
+});
+
+test('wsjtx: an answer goes out on a clear spot, when Hold Tx Freq keeps it there', async (t) => {
+  clean(t);
+  const go = async (hold: boolean | null, o: { tx?: number; first?: string; halt?: boolean; when?: string; on?: boolean } = {}) => {
+    const r = rig({ txEnabled: false, txDf: o.tx ?? 620 });
+    at('00:31.000'); r.st();
+    for (let k = 0; k < 10; k++) r.dec(`CQ K9ZZ${'ABCDEFGHIJ'[k]} EN52`, { df: 600 + k * 60 });
+    r.hub.audioReport(0.5, hold); r.hub.audioReport(0.5, hold);
+    if (o.first) r.st({ transmitting: true, txEnabled: true, dxCall: 'K9ZZA', txMessage: o.first }), r.st();
+    if (o.when) at(o.when);
+    if (o.when || o.on) r.st({ txEnabled: !!o.on, dxCall: 'W5ZZC' });
+    r.hub.audioReport(0.5, hold); r.sent.length = 0;
+    const p = r.hub.answerClick(r.inst(), r.inst().decodes[0]!);
+    await nap(80);
+    const before = [...r.sent], df = r.hub.audioReport(0.5, hold).txDf;
+    if (o.halt) { at('00:31.500'); await r.hub.haltAll(false); } else if (df) r.st({ txDf: df });
+    await p;
+    return { before, df, sent: r.sent.filter((x) => x === 'REPLY').length };
+  };
+  const x = await go(true);
+  assert.ok(x.df! > 1200 && x.df! <= 2600, `a clear spot (${x.df})`);
+  assert.deepEqual([x.before, x.sent], [[], 1], 'moved first, then answered');
+  assert.deepEqual(await go(true, { tx: 1900 }), { before: ['REPLY'], df: undefined, sent: 1 }, 'clear already: at once');
+  for (const h of [false, null]) assert.deepEqual(await go(h), { before: ['REPLY'], df: undefined, sent: 1 }, 'the answer would take it back: at once');
+  assert.deepEqual(await go(true, { first: `K9ZZA ${me} EM58` }), { before: ['REPLY'], df: undefined, sent: 1 }, 'under way: stays where they hear us');
+  assert.equal((await go(true, { halt: true })).sent, 0);
+  assert.deepEqual(await go(true, { when: '00:34.500' }), { before: ['REPLY'], df: undefined, sent: 1 }, 'no time for it: at once');
+  assert.deepEqual(await go(true, { when: '00:59.700', on: true }), { before: ['REPLY'], df: undefined, sent: 1 }, 'WSJT-X is about to key');
+  assert.deepEqual((await go(true, { when: '00:59.700' })).before, [], 'it is not: moved first');
+  // a helper that does nothing holds it up for under a second
+  const r = rig({ txEnabled: false, txDf: 620 });
+  at('00:31.000'); r.st(); for (let k = 0; k < 10; k++) r.dec(`CQ K9ZZ${'ABCDEFGHIJ'[k]} EN52`, { df: 600 + k * 60 });
+  r.hub.audioReport(0.5, true);
+  const t0 = Date.now(); await r.hub.answerClick(r.inst(), r.inst().decodes[0]!);
+  assert.ok(Date.now() - t0 < 1000); assert.ok(r.sent.includes('REPLY')); assert.equal(r.hub.audioReport(0.5, true).txDf, undefined, 'and it never moves mid-transmission');
+});
+
+test('wsjtx: the helper is asked to tick Hold Tx Freq, once a minute at most, never while transmitting', (t) => {
+  clean(t);
+  const { hub, st } = rig({ txEnabled: false });
+  at('00:00.000'); st({ transmitting: true });
+  assert.equal(hub.audioReport(0.5, false).tickHold, undefined);
+  st();
+  assert.equal(hub.audioReport(0.5, null).tickHold, undefined, 'an old helper, or no WSJT-X');
+  assert.equal(hub.audioReport(0.5, true).tickHold, undefined);
+  assert.deepEqual([hub.audioReport(0.5, false).tickHold, hub.audioReport(0.5, false).tickHold], [true, undefined]);
+  at('01:01.000'); st(); assert.equal(hub.audioReport(0.5, false).tickHold, true);
+  const other = rig({ mode: 'Q65' }); other.st(); assert.equal(other.hub.audioReport(0.5, false).tickHold, undefined);
+});
+
+test('answer: a 73 that ends our contact is never answered, with Tx on or off', async (t) => {
+  clean(t);
+  const { hub, st, dec, inst, sent } = rig({ dxCall: 'K9ZZB' });
+  at('00:45.600');
+  for (const txEnabled of [true, false]) { st({ txEnabled }); dec(`${me} K9ZZB 73`); sent.length = 0; await hub.answer(inst(), inst().decodes.at(-1)!); assert.deepEqual(sent, []); }
+});
+
+test('wsjtx one call: a station clicked during our transmission to another is not called twice', (t) => {
+  clean(t);
+  const { st, sent, log } = rig({ txEnabled: true });
+  log.setState('wsjtx.tries', '1');
+  const b = { dxCall: 'K9ZZB', txMessage: `K9ZZB ${me} EM58` };
+  at('00:29.000'); st({ dxCall: 'W5ZZC', txMessage: `W5ZZC ${me} EM58` });
+  at('00:30.050'); st({ dxCall: 'W5ZZC', txMessage: `W5ZZC ${me} EM58`, transmitting: true });
+  at('00:32.000'); st({ ...b, transmitting: true });
+  at('00:43.100'); st(b);
+  assert.deepEqual(sent, ['halt(auto-only)']);
 });

@@ -8,7 +8,7 @@ import { HeardCard } from '../components/HeardCard';
 import { ModeCard, WsjtxStatus } from '../components/WsjtxPanel';
 import { useGateRig, useRadioDown } from '../components/RadioGate';
 import { useChange, useToasts, type Tone } from '../components/Toasts';
-import { answerDeadline, wsjtxApi, type WDecode, type WInstance, type WPending } from '../api/wsjtx';
+import { waitsForNext, wsjtxApi, type WDecode, type WInstance, type WPending } from '../api/wsjtx';
 import { digitalApi, type QsoStrip } from '../api/digital';
 import { ALERT_SOUND } from '../alerts';
 import { ActionBar, type Act } from '../components/digital/ActionBar';
@@ -96,8 +96,8 @@ export default function Digital() {
     const d = inst?.decodes.find((x) => x.seq === seq);
     const a = d && inst ? rowAction(d, rowCtx(inst, Date.now(), stalled)) : null;
     if (!d || !a || !guarded(bare(d.call))) return;
-    const t = Date.now(), soon = answerDeadline(d.utc, inst!.periodS ?? 15, t) > t;
-    reply(d, a === 'rescue' ? `Picking the contact with ${d.call} back up.` : a === 'tail' ? `Calling ${d.call} in the next slot.` : soon ? `Answering ${d.call} now.` : `Answering ${d.call}.`);
+    const when = waitsForNext(d.utc, inst!.periodS ?? 15) ? 'in the next slot' : 'now';
+    reply(d, a === 'rescue' ? `Picking the contact with ${d.call} back up.` : a === 'tail' ? `Calling ${d.call} in the next slot.` : `Answering ${d.call} ${when}.`);
   };
   const halt = () => {
     setArmed(null);

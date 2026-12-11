@@ -5,7 +5,7 @@ import { awardChips, busyWith, callerDecode, cqText, forAbout, hearsChip, localQ
 import { ALERT_KINDS, AlertGate, claim, TONES, type Claims } from '../web/src/alerts.ts';
 import { newStations, type NewOptions } from '../web/src/components/digital/newStations.ts';
 import { freeTextSaid } from '../web/src/components/WsjtxPanel.tsx';
-import type { WDecode, WInstance, WStatus } from '../web/src/api/wsjtx.ts';
+import { waitsForNext, type WDecode, type WInstance, type WStatus } from '../web/src/api/wsjtx.ts';
 
 const NOW = Date.parse('2026-12-10T15:00:20Z'), ME = 'N0CALL';
 const iso = (s: number) => new Date(NOW + s * 1000).toISOString();
@@ -250,4 +250,11 @@ test('digital: with the page open twice, one of them makes the sound', () => {
 
 test('digital: every sound is short and well formed', () => {
   for (const k of ALERT_KINDS) for (const [f, at, len, loud = 1] of TONES[k].notes) assert.ok(f > 100 && f < 4000 && at >= 0 && len > 0 && at + len < 2 && loud <= 1, k);
+});
+
+test('answer next: past a third of our slot a click waits for the next one, as on the server', () => {
+  const at = (hms: string) => Date.parse(`2026-12-08T${hms}Z`);
+  // heard at 12:00:15, so our slots are 12:00:30 and 12:01:00
+  const x = (hms: string) => waitsForNext('120015', 15, at(hms));
+  assert.deepEqual(['12:00:28', '12:00:34.9', '12:00:35', '12:00:44', '12:00:46', '12:01:02', '12:01:06'].map(x), [false, false, true, true, false, false, true]);
 });

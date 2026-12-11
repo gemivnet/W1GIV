@@ -150,6 +150,8 @@ export function periodStart(utc: string, now = Date.now()): number {
   const t = day + (Number(utc.slice(0, 2)) * 3600 + Number(utc.slice(2, 4)) * 60 + Number(utc.slice(4))) * 1000;
   return t > now + 60_000 ? t - 86400_000 : t;
 }
+/** The same to the half second: WSJT-X sends FT4's 7.5 s as 7. */
+const slotStart = (utc: string, p: number, now: number) => { const t = periodStart(utc, now); return p % 1000 ? Math.round(t / p) * p : t; };
 /**
  * The last moment an answer to a decode still goes out in the next period: a reply that starts later than this into
  * our slot may be too short to decode. Same rule as the server's (src/features/wsjtx.ts answerDeadline).
@@ -160,5 +162,10 @@ export function answerDeadline(utc: string, periodS: number, now = Date.now()): 
   // the other side still decodes it with a second or so lost. The operator's call: up to 1.5 s late on FT8
   // (FT4 0.75 s) is on time; after that the page says the answer goes out late.
   const late = p * 0.1;
-  return periodStart(utc, now) + p + late;
+  return slotStart(utc, p, now) + p + late;
+}
+/** A click now waits for the next slot: more than a third of ours has gone (5 s on FT8). The server's rule: TOO_LATE. */
+export function waitsForNext(utc: string, periodS: number, now = Date.now()): boolean {
+  const p = periodS * 1000, x = (now - slotStart(utc, p, now)) % (2 * p) - p;
+  return periodS <= 15 && x >= p / 3;
 }

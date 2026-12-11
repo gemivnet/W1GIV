@@ -4,7 +4,7 @@
 // the main log, and sends Reply (answer a CQ, as a double-click would), Halt Tx and Free Text back to the instance.
 // Messages are Qt QDataStream, big-endian: magic 0xadbccbda, schema, type, id, then the type's fields
 // (NetworkMessage.hpp in the WSJT-X source).
-import { cqSpot } from './digital/bands.js';
+import { answerSpot, cqSpot } from './digital/bands.js';
 import { createSocket, type Socket } from 'node:dgram';
 import type { Config } from '../config.js';
 import type { Log } from '../db.js';
@@ -252,6 +252,8 @@ export interface Instance {
   busyDx?: string;
   /** Transmissions in a row with the radio keyed but 0 W out. */
   deadTx?: number;
+  /** How many times the server has stopped a transmission for a reason (SWR, 60 m, a retune). */
+  stops?: number;
   /** The last thing the server did on its own (stopped calling, high SWR), and the ones before it. */
   notice?: Notice;
   notices: Notice[];
@@ -334,11 +336,19 @@ export function answerDeadline(utc: string, periodSec: number, now: number): num
   let t = day + (Number(utc.slice(0, 2)) * 3600 + Number(utc.slice(2, 4)) * 60 + Number(utc.slice(4))) * 1000;
   if (t > now + 60_000) t -= 86400_000;
   const p = periodSec * 1000;
+  if (p % 1000) t = Math.round(t / p) * p; // FT4: WSJT-X sends whole seconds, so 7.5 s arrives as 7
   // WSJT-X starts a late transmission until 75% of the slot (mainwindow.cpp, fTR < 0.75), skipping what was missed;
   // the other side still decodes it with a second or so lost. The operator's call: up to 1.5 s late on FT8
   // (FT4 0.75 s) is on time; after that the page says the answer goes out late.
   const late = p * 0.1;
   return t + p + late;
+}
+/** Past this share of our slot (5 s on FT8) an answer is too short to be decoded; past the second, WSJT-X will not start one. */
+const TOO_LATE = 1 / 3, NO_START = 0.75;
+/** Seconds into the slot an answer to this decode goes out in; negative while it is their turn. */
+export function intoSlot(utc: string, periodSec: number, now: number): number {
+  const p = periodSec * 1000, x = now - (answerDeadline(utc, periodSec, now) - p * 0.1);
+  return ((((x + p) % (2 * p)) + 2 * p) % (2 * p) - p) / 1000;
 }
 /** How many times to call a station that does not answer before stopping auto TX; 0 = never stop (WSJT-X's watchdog only). */
 export const triesLimit = (log: Log) => { const v = Number(log.getState('wsjtx.tries') ?? 1); return Number.isInteger(v) && v >= 0 && v <= 20 ? v : 1; };
@@ -484,13 +494,22 @@ export class Hub {
   resumeCq: string | null = null;
   private resumeBand = '';
 
-  audioReport(volume: number): { volume: number | null; pollMs: number; enableTx?: true; restartRig?: true; restartWsjtx?: true; txDf?: number } {
+  /** The PC helper is there: it does what UDP cannot (the Tx frequency, Hold Tx Freq, Enable Tx). */
+  helperOn(): boolean { return !!this.audio.at && clock().getTime() - Date.parse(this.audio.at) < 15_000; }
+  private holdAskedAt = -Infinity;
+
+  /** `hold`: whether Hold Tx Freq is ticked in WSJT-X (null when the helper cannot tell). */
+  audioReport(volume: number, hold: boolean | null = null): { volume: number | null; pollMs: number; enableTx?: true; restartRig?: true; restartWsjtx?: true; txDf?: number; tickHold?: true } {
     const r0 = this.audioReportInner(volume);
+    this.audio.hold = hold;
     const now = clock().getTime();
-    let r: typeof r0 & { restartWsjtx?: true; txDf?: number } = r0;
+    let r: typeof r0 & { restartWsjtx?: true; txDf?: number; tickHold?: true } = r0;
     const move = this.moveTx;
     if (move && now - move.at > 5_000) this.moveTx = null;
-    else if (move && move.inst.status && !move.inst.status.transmitting) { this.moveTx = null; r = { ...r, txDf: move.df }; }
+    else if (move && move.inst.status && !move.inst.status.transmitting) { this.moveTx = null; r = { ...r, txDf: move.df, pollMs: 100 }; } // back at once: Enable Tx may be next
+    // without Hold Tx Freq a Reply takes our signal to the station's own frequency, where everybody calls it
+    const ft = hold === false && now - this.holdAskedAt > 60_000 ? [...this.instances.values()].find((i) => now - Date.parse(i.lastSeen) < STALE_MS && i.status)?.status : undefined;
+    if (ft && (ft.mode === 'FT8' || ft.mode === 'FT4') && !ft.specialOp && !ft.transmitting) { this.holdAskedAt = now; r = { ...r, tickHold: true, pollMs: 100 }; }
     if (this.restartWsjtxAt !== undefined && !this.restartWsjtxSent && now - this.restartWsjtxAt < 60_000) {
       this.restartWsjtxSent = true;
       r = { ...r, restartWsjtx: true };
@@ -521,15 +540,15 @@ export class Hub {
    * The helper's poll, held open while idle: pressing Enable Tx is wanted within a moment of the click, and a helper
    * asleep for 5 s cost N2FBV's answer most of its slot (2026-12-10). Shorter than the helper's own 5 s timeout.
    */
-  async audioPoll(volume: number, holdMs = 3500): Promise<ReturnType<Hub['audioReport']>> {
+  async audioPoll(volume: number, holdMs = 3500, hold: boolean | null = null): Promise<ReturnType<Hub['audioReport']>> {
     const now = () => Date.now(), end = now() + holdMs;
-    let r = this.audioReport(volume);
+    let r = this.audioReport(volume, hold);
     const idle = () => r.pollMs >= 5000 && !r.restartRig && !r.restartWsjtx && !r.enableTx && r.txDf === undefined;
     if (!idle() || ![...this.instances.values()].some((i) => i.status && clock().getTime() - Date.parse(i.lastSeen) < STALE_MS)) return r;
     while (idle() && now() < end) {
       await new Promise((f) => { setTimeout(f, 100); });
       const busy = [...this.instances.values()].some((i) => i.status?.txEnabled || i.status?.transmitting);
-      if (busy || this.moveTx || this.enableTxAt !== undefined || this.restartRigAt !== undefined) r = this.audioReport(volume);
+      if (busy || this.moveTx || this.enableTxAt !== undefined || this.restartRigAt !== undefined) r = this.audioReport(volume, hold);
     }
     return idle() ? { ...r, pollMs: 100 } : r;
   }
@@ -575,18 +594,36 @@ export class Hub {
   /** The answer that needs it, when it is not for a CQ. */
   private enableFor: { inst: Instance; call: string } | undefined;
   private moveTx: { inst: Instance; df: number; at: number } | null = null;
+  /** The server stopped transmitting for a reason (SWR, 60 m, the dial moved): nothing waiting to go out may go out. */
+  stop(inst: Instance, autoOnly = false): Promise<void> {
+    inst.stops = (inst.stops ?? 0) + 1;
+    return this.send(inst, encode.haltTx(inst.id, autoOnly));
+  }
+  /**
+   * What has happened since that a transmission may not follow: null (nothing), 'other' (another click or a Halt), or
+   * why, in words. A dial of 0 is the radio not answering for a moment.
+   */
+  private disturbed(inst: Instance): () => string | null {
+    const clicked = this.repliedAt, halted = this.haltedAt, stops = inst.stops, dial = inst.status?.dialHz ?? 0, mode = inst.status?.mode;
+    return () => {
+      const st = inst.status;
+      if (this.repliedAt !== clicked || this.haltedAt !== halted) return 'other';
+      if (inst.stops !== stops) return 'transmitting was stopped';
+      if (st && ((st.dialHz && dial && Math.abs(st.dialHz - dial) > 100) || st.mode !== mode)) return 'the radio was tuned somewhere else';
+      return null;
+    };
+  }
   /**
    * Move WSJT-X's Tx frequency (its UDP has no message for that, so the PC helper sets the box) and wait a moment for
-   * it: a CQ goes out either way. False when something else happened meanwhile (a Halt, another click).
+   * it: what follows goes out either way. False when something else happened meanwhile (a Halt, another click).
    */
   async moveTxTo(inst: Instance, df: number, waitMs = 1500): Promise<boolean> {
-    const clicked = this.repliedAt, halted = this.haltedAt, band = bandOf(inst.status?.dialHz ?? 0);
-    const same = () => this.repliedAt === clicked && this.haltedAt === halted && bandOf(inst.status?.dialHz ?? 0) === band;
+    const other = this.disturbed(inst);
     const ask = { inst, df, at: clock().getTime() };
     this.moveTx = ask;
-    for (const end = Date.now() + waitMs; Date.now() < end && same() && inst.status?.txDf !== df;) await new Promise((f) => { setTimeout(f, 50); });
+    for (const end = Date.now() + waitMs; Date.now() < end && !other() && inst.status?.txDf !== df;) await new Promise((f) => { setTimeout(f, 50); });
     if (this.moveTx === ask) this.moveTx = null;
-    return same();
+    return !other();
   }
   requestEnableTx(): void { this.enableFor = undefined; this.enableTxAt = clock().getTime(); }
 
@@ -687,12 +724,19 @@ export class Hub {
    * keys (CO8LY, 2026-12-10). So with Tx off, or on for someone else, their last CQ is answered first, which turns it
    * on, and then their message itself, which picks the right reply; both land long before anything is sent. A 73
    * matches with the space WSJT-X pads its line with. If Tx is still off after that, the PC helper presses the button.
+   * With Hold Tx Freq ticked any Reply turns it on, and one to a 73 that ends our contact leaves WSJT-X ready to key on
+   * some later message (3.0.2's processMessage returns before it clears the click), so that one is never sent.
    */
   async answer(inst: Instance, d: DecodeOut): Promise<void> {
     const st = inst.status, call = d.call ? bare(d.call) : '', cqLike = /^(CQ|CQDX|QRZ) /.test(d.message.trim().toUpperCase());
     const ready = !!st?.txEnabled && bare(st.dxCall) === call;
-    const theirs73 = d.toMe && /\s73$/.test(d.message.trim()); // it ends our own contact: nothing to send
-    if (cqLike || ready || !call || theirs73) return this.send(inst, encode.reply(inst.id, d, 0));
+    const theirs73 = d.toMe && /\s73(\s|$)/.test(d.message.trim()); // it ends our own contact: nothing to send
+    if (!call) return;
+    if (theirs73) {
+      if (st && bare(st.dxCall) !== call) await this.send(inst, encode.configure(inst.id, { fastMode: st.fastMode, dxCall: d.call!, generate: true }));
+      return;
+    }
+    if (cqLike || ready) return this.send(inst, encode.reply(inst.id, d, 0));
     const pm = st ? periodMs(st) : 15_000, slot = (x: DecodeOut) => Math.floor(x.timeMs / pm) % 2;
     const cq = [...inst.decodes].reverse().find((x) => x.cq && !x.offAir && x.call && bare(x.call) === call && x.band === d.band && slot(x) === slot(d)
       && /^(CQ|QRZ) /.test(x.message.trim().toUpperCase()) && d.timeMs - x.timeMs >= 0 && d.timeMs - x.timeMs < 900_000);
@@ -710,6 +754,64 @@ export class Hub {
       this.enableTxAt = clock().getTime();
     }, 300);
     t.unref?.();
+  }
+
+  /**
+   * The operator clicked a station. Answered at once, on a clear spot; but a click too far into our slot would go out
+   * too short to be decoded, so it waits until WSJT-X no longer starts one in this slot, and goes in the next. Until
+   * then a Halt (here or in WSJT-X), another click, a stop by the server or a move of the dial drops it.
+   */
+  async answerClick(inst: Instance, d: DecodeOut): Promise<{ next: boolean }> {
+    this.clicked(inst);
+    const other = this.disturbed(inst), ps = inst.status ? periodS(inst.status) : 15, who = d.call ?? d.message.trim();
+    const at = clock().getTime(), into = intoSlot(d.utc, ps, at), ft = /^FT[48]$/.test(inst.status?.mode ?? ''), next = into >= ps * (ft ? TOO_LATE : NO_START);
+    const drop = (why: string) => { if (why !== 'other') this.note(inst, `Your answer to ${who} was dropped: ${why}.`, 'warn'); };
+    const go = async () => {
+      await this.clearSpot(inst, d, ps);
+      const why = other();
+      if (why) return drop(why);
+      await this.answer(inst, d);
+      // how late into our slot it went: the record for "it did not key" (an answer about 1 s late once waited a whole cycle)
+      const s = intoSlot(d.utc, ps, clock().getTime());
+      this.note(inst, `Answered ${who} ${next ? 'for the next slot' : s > 0 ? `${s.toFixed(1)} s into the slot` : `${(-s).toFixed(1)} s before the slot`}.`);
+    };
+    if (!next || into >= ps * NO_START) { await go(); return { next }; }
+    this.note(inst, `Your answer to ${who} waits for the next slot: this one started ${into.toFixed(1)} s ago.`);
+    const free = at + (ps * NO_START - into) * 1000 + 200, giveUp = Date.now() + ps * 2000;
+    // a transmission, or Enable Tx, that ends well before its time was stopped by hand in WSJT-X
+    const early = at + (ps * (ps < 10 ? 0.7 : 0.85) - into) * 1000;
+    const busy = inst.busyDx; // the server turning Enable Tx off there is no Halt
+    let was = { tx: !!inst.status?.transmitting, on: !!inst.status?.txEnabled };
+    const wait = () => {
+      const t = setTimeout(() => {
+        const now = clock().getTime(), st = inst.status, why = other() ?? this.heldReason();
+        if (why) return drop(why);
+        const is = { tx: !!st?.transmitting, on: !!st?.txEnabled };
+        if (now < early && ((was.tx && !is.tx) || (was.on && !is.on && inst.busyDx === busy))) return drop('transmitting was stopped');
+        was = is;
+        if (Date.now() > giveUp) return drop('the radio did not get free in time');
+        if (now < free || is.tx || !st?.dialHz) wait(); else go().catch(() => {});
+      }, 100);
+      t.unref?.();
+    };
+    wait();
+    return { next };
+  }
+  /**
+   * Before an answer: our signal on a clear spot, not on the station's own frequency. A contact under way stays where
+   * it is. Only with the helper there and Hold Tx Freq ticked, else the answer goes out as WSJT-X sends it; and only
+   * when there is time: neither so late that the wait would make the answer too short, nor with Enable Tx on as a slot
+   * starts, when a transmission would begin in the middle of it.
+   */
+  private async clearSpot(inst: Instance, d: DecodeOut, ps: number): Promise<void> {
+    const st = inst.status, now = clock().getTime(), call = bare(d.call ?? '');
+    if (!st || st.transmitting || !this.helperOn() || this.audio.hold !== true) return;
+    const into = intoSlot(d.utc, ps, now), slot = (now / 1000) % ps;
+    if (into < ps * TOO_LATE && into > ps * TOO_LATE - 1) return;
+    if (st.txEnabled && (slot > ps - 2 || slot < 0.5)) return;
+    if (inst.sent?.some((m) => now - Date.parse(m.at) < 180_000 && bare(m.message.split(/\s+/)[0]) === call)) return;
+    const spot = answerSpot(inst, d, now);
+    if (spot !== null) await this.moveTxTo(inst, spot, 800);
   }
 
   /** Say what the server did on its own: the latest for the page's banner, the last 20 for its history. */
@@ -989,7 +1091,8 @@ export class Hub {
     const calling = !!dx && words.length >= 2 && bare(words[0]) === dx;
     const key = calling ? `${dx}|${msg}` : '';
     if (inst.wait && inst.wait.dx !== dx) inst.wait = undefined; // another station picked
-    if (key !== inst.tries?.key) inst.tries = { key, n: 0, stopped: false };
+    // a click during our own transmission changes the message in the middle of it: that one counts as a call
+    if (key !== inst.tries?.key) inst.tries = { key, n: next.transmitting && prev?.transmitting ? 1 : 0, stopped: false };
     const t = inst.tries;
     if (!calling || !limit) return;
     if (t.stopped) {
@@ -1039,7 +1142,7 @@ export class Hub {
     if (startedNow) {
       const why = where ?? (pw?.watts == null ? 'the server cannot read the radio\'s power, so the 60 m power limit cannot be checked.' : check60(lo, hi, 'PKTUSB', pw.watts));
       if (why) {
-        this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
+        this.stop(inst, false).catch(() => {});
         this.note(inst, `Transmit stopped: ${why}`, 'bad');
       }
       return;
@@ -1052,7 +1155,7 @@ export class Hub {
     const [lo, hi] = txSpan(next);
     const off = (why: string) => {
       inst.last60 = Date.now();
-      this.send(inst, encode.haltTx(inst.id, true)).catch(() => {});
+      this.stop(inst, true).catch(() => {});
       this.note(inst, `Enable Tx turned off: ${why}`, 'bad');
     };
     if (where) return off(`${where} Move the Tx offset or the dial.`);
@@ -1104,7 +1207,7 @@ export class Hub {
         this.restartWsjtxAt = clock().getTime(); this.restartWsjtxSent = false;
         this.resumeCq = a.msg.toUpperCase().startsWith('CQ ') ? a.msg : null;
         this.resumeBand = bandOf(next.dialHz);
-        this.send(inst, encode.haltTx(inst.id, true)).catch(() => {});
+        this.stop(inst, true).catch(() => {});
         this.note(inst, `0 W out on two transmissions in a row: WSJT-X's audio to the radio has stopped. Restarting WSJT-X${this.resumeCq ? ', then calling CQ again' : ''}.`, 'bad');
       }
     }
@@ -1130,7 +1233,7 @@ export class Hub {
     const band = bandOf(next.dialHz);
     if (this.calledSince(inst, dx, band, now - CALLED_MS)) return;
     if (report && (inst.seen.get(`${dx}|${band}`) ?? -1) >= now - CALLED_MS) return;
-    this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
+    this.stop(inst, false).catch(() => {});
     this.note(inst, `WSJT-X started "${next.txMessage.trim()}" but ${dx} has not called you on ${band.toLowerCase()}: stopped. A leftover DX call; pick a station or call CQ again.`, 'warn');
   }
 
@@ -1160,7 +1263,7 @@ export class Hub {
         if (max !== undefined && st.fwd > max * 1.1) hot++; else hot = 0;
         if (max !== undefined && hot >= 2) {
           clearInterval(inst.swrTimer); inst.swrTimer = undefined;
-          this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
+          this.stop(inst, false).catch(() => {});
           this.note(inst, `Transmit stopped: the radio reads ${st.fwd.toFixed(1)} W forward on 60 m, over the ${max} W limit. Check the power setting.`, 'bad');
           return;
         }
@@ -1173,7 +1276,7 @@ export class Hub {
       if (st.swr >= lim.stop) high++; else high = 0;
       if (high >= 2) {
         clearInterval(inst.swrTimer); inst.swrTimer = undefined;
-        this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
+        this.stop(inst, false).catch(() => {});
         this.note(inst, `SWR ${st.swr.toFixed(1)} on ${meter.band.toLowerCase()}: transmit stopped. Check the antenna and tuner before you transmit again.`, 'bad');
       } else if (st.swr >= lim.warn && !(inst.notice?.level === 'warn' && Date.now() - Date.parse(inst.notice.at) < 60_000)) {
         this.note(inst, `SWR ${st.swr.toFixed(1)} on ${meter.band.toLowerCase()}: high. The server stops TX at ${lim.stop}.`, 'warn');
@@ -1366,7 +1469,7 @@ export class Hub {
       instances,
       lastHeard: instances.length ? null : this.lastHeard(),
       triesLimit: triesLimit(this.log), firstTries: firstTries(this.log), swr: swrLimits(this.log),
-      audio: { ...this.audio, helper: !!this.audio.at && clock().getTime() - Date.parse(this.audio.at) < 15_000 },
+      audio: { ...this.audio, helper: this.helperOn() },
       restartRig: this.restartRig,
       boost: this.boost?.view() ?? null,
       // only on a full fetch (since=0) and once a minute after, to keep the 0.5 s polls small
@@ -1502,9 +1605,10 @@ rigHooks.held = (log) => hubs.get(log)?.heldReason() ?? null;
 rigHooks.quiet = async (log, rigId) => {
   const hub = hubs.get(log);
   if (!hub || activeRigId(log) !== rigId) return;
+  for (const i of hub.instances.values()) i.stops = (i.stops ?? 0) + 1; // an answer waiting for its slot is off too
   const on = () => [...hub.instances.values()].filter((i) => clock().getTime() - Date.parse(i.lastSeen) < 20_000 && i.status && (i.status.txEnabled || i.status.transmitting));
   if (!on().length) return;
-  for (const i of on()) { await hub.send(i, encode.haltTx(i.id, false)).catch(() => {}); hub.noteAnswer(i, 'Transmit stopped: the radio was tuned somewhere else.'); }
+  for (const i of on()) { await hub.stop(i).catch(() => {}); hub.noteAnswer(i, 'Transmit stopped: the radio was tuned somewhere else.'); }
   for (let n = 0; n < 30 && on().length; n++) await new Promise((r) => setTimeout(r, 100));
   if (on().length) throw new RigBusy('WSJT-X, which is still set to transmit,');
 };
@@ -1542,25 +1646,17 @@ export const wsjtx: Feature = {
         if (d.band && inst.status?.dialHz && d.band !== bandOf(inst.status.dialHz)) throw new Bad(`that was heard on ${d.band.toLowerCase()}, and the radio has moved`);
         const held = hubFor(c.log, c.cfg).heldReason();
         if (held) throw new Bad(`transmitting is held: ${held}`);
-        // past the cutoff it still starts right away, until 75% of the slot; after that it goes in their next turn
-        const now = clock().getTime();
-        const ps = inst.status ? periodS(inst.status) : 15;
-        const next = !!inst.status && now > answerDeadline(d.utc, ps, now) + ps * 650;
-        const hub = hubFor(c.log, c.cfg);
-        hub.clicked(inst);
-        await hub.answer(inst, d);
-        // how late into our slot the answer went: the record for "it did not key" (an answer about 1 s late once waited a whole cycle)
-        const into = (now - (answerDeadline(d.utc, ps, now) - ps * 100)) / 1000;
-        hub.noteAnswer(inst, `Answered ${d.call ?? d.message.trim()} ${next ? 'for the next slot' : into > 0 ? `${into.toFixed(1)} s into the slot` : `${(-into).toFixed(1)} s before the slot`}.`);
+        if (!d.call) throw new Bad('that message names no station to answer');
+        const { next } = await hubFor(c.log, c.cfg).answerClick(inst, d);
         return { ok: true, next };
       }),
     },
     {
       // from the desktop helper: the playback level it has now; the answer is the level to set (null: leave it)
       method: 'POST', path: '/api/wsjtx/audio', handle: wrap(async (c) => {
-        const v = Number((await obj(c)).volume);
+        const b = await obj(c), v = Number(b.volume);
         if (!(v >= 0 && v <= 1)) throw new Bad('volume: 0 to 1');
-        return hubFor(c.log, c.cfg).audioPoll(v);
+        return hubFor(c.log, c.cfg).audioPoll(v, undefined, typeof b.hold === 'boolean' ? b.hold : null);
       }),
     },
     {
@@ -1697,7 +1793,7 @@ export const wsjtx: Feature = {
         if (b.send === true && held) throw new Bad(`transmitting is held: ${held}`);
         if (b.send === true) hub.clicked(inst);
         // the PC helper does what UDP cannot: set the Tx frequency, and tick Enable Tx
-        const helper = !!hub.audio.at && clock().getTime() - Date.parse(hub.audio.at) < 15_000;
+        const helper = hub.helperOn();
         const spot = b.send === true && helper && text.startsWith('CQ ') ? cqSpot(inst, clock().getTime()) : null;
         if (spot !== null && !await hub.moveTxTo(inst, spot)) throw new Bad('The CQ was not sent: something else was clicked first.');
         const txDf = spot !== null && inst.status?.txDf === spot ? { txDf: spot } : {};

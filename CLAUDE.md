@@ -49,6 +49,10 @@ contact: load it before changing anything that can transmit, and before any push
 - LoTW report: `qso_qsl=no` + `qso_qsorxsince` = accepted QSOs, `qso_qsl=yes` + `qso_qslsince` = QSLs; header
   `APP_LoTW_LASTQSORX` / `APP_LoTW_LASTQSL` are the next watermarks; `APP_LoTW_NUMREC` must equal the records.
   Wrong login = an HTML page with "Username/password incorrect" and HTTP 200.
+- Answers go out on a clear spot because Hold Tx Freq is ticked in WSJT-X (the PC helper ticks it when the server asks).
+  With it ticked EVERY UDP Reply turns Enable Tx on, so nothing may send one that is not meant to transmit, and a 73 that
+  ends our contact is never answered (WSJT-X 3.0.2 would keep the click and key on a later message). The box must be
+  pressed, not toggled: WSJT-X restores its own copy on a mode change, updated only by a click.
 - LoTW can hold the same contact twice (uploaded once with seconds and once rounded); the log merges them.
 - The TQSL program is not used at all. It is wxWidgets even with `-x`: `-i` opens a dialog and hangs, and 2.8.1's
   batch signing builds a progress dialog and segfaults without a window (2026-12-08, even under xvfb). Everything

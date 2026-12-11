@@ -4,7 +4,7 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CallLink, qrzUrl } from '../CallLink';
 import { gridPath } from '../../geo';
-import { answerDeadline, periodStart, type WDecode, type WInstance, type WsjtxReply } from '../../api/wsjtx';
+import { answerDeadline, periodStart, waitsForNext, type WDecode, type WInstance, type WsjtxReply } from '../../api/wsjtx';
 import type { DigitalAdvice } from '../../api/digital';
 import { bare, big, callerDecode, newGrid, passes, seeking, rowAction, rowChips, rowColor, rowCtx, waitingCallers, workedHere, workingNow, type Filters, type RowAction, type RowChip } from './logic';
 import { useNow, useWidth } from './useWsjtx';
@@ -23,6 +23,7 @@ function Message({ d, muted, freq, mode, grid }: { d: WDecode; muted?: boolean; 
 interface RowProps {
   d: WDecode; period: number; hi: boolean; action: RowAction | null;
   /** Seconds left to answer in the next period; 0 once it is too late. */ left: number;
+  /** A click now waits for the slot after this one. */ next: boolean;
   /** Show the answer chip (not while in a QSO with someone else). */ chip: boolean;
   /** The station a second click would drop, when one click has been made. */ armed: string | null;
   /** JSON of { chips, title }: a string, so an unchanged row is not drawn again. */ chips: string;
@@ -34,7 +35,8 @@ interface RowProps {
 const answerText = (p: RowProps): [string, string, string] => p.action === 'tail' ? ['call next', '#5B6470', `${p.d.call} just finished with someone: a click calls them in the next slot`]
   : p.action === 'rescue' ? ['pick up', '#9A3D00', `Your contact with ${p.d.call} stalled: a click answers this message`]
   : p.left > 0 ? [`answer · ${p.left} s`, '#B0001A', 'Time left before your slot starts: click to answer now']
-  : ['answer', '#4A525C', 'Sends your answer in your slot. If that slot has already started, it goes out at once with the start cut off.'];
+  : p.next ? ['answer next', '#4A525C', 'Too late in this slot to be heard: a click answers in your next one']
+  : ['answer', '#4A525C', 'Sends your answer in your slot. Just after it starts, it goes out at once with the start cut off.'];
 
 function Chips({ json }: { json: string }) {
   const { chips, title } = JSON.parse(json) as { chips: RowChip[]; title: string };
@@ -182,7 +184,7 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
     const arm = armed && armed.target === bare(d.call) && action ? armed.drop : null;
     return {
       d, period: p, action, hi: d.toMe || (f.highlight && big(d)), left: action === 'answer' ? Math.max(0, Math.ceil((answerDeadline(d.utc, pS, now) - now) / 1000)) : 0,
-      chip: !busy || busy === bare(d.call), armed: arm,
+      next: action === 'answer' && waitsForNext(d.utc, pS, now), chip: !busy || busy === bare(d.call), armed: arm,
       chips: JSON.stringify(rowChips(d, { action, working: workingNow(d, ctx), state: w?.state, awards, advice: d.call ? advice?.calls[d.call] : undefined, grid: newGrid(d.call ? advice?.calls[d.call] : undefined, f) })),
       name: w?.name ?? '', place: w?.place ?? '', dist: gridPath(st?.deGrid, grid || null), grid, freq: st?.dialHz ? st.dialHz / 1e6 : undefined, mode: st?.mode, advanced, showPlace, showDist, onPick: onRow,
     };
