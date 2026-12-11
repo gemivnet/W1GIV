@@ -37,8 +37,9 @@ contact: load it before changing anything that can transmit, and before any push
 | `src/features/cqrun.ts` | calling CQ again after each contact: when to, when that ends |
 | `src/features/rxwidth.ts` | keeps the radio's receive filter at 3 kHz while WSJT-X runs FT8 or FT4 |
 | `src/features/digital/` | Digital page advice: who hears us (`hears`), award reasons (`awards`), chance of an answer (`chance`), who to call (`rank`), a power to try (`power`), the contact under way (`strip`), how tries went (`tries`). Advice only |
+| `src/features/noise.ts`, `noiseaudio.ts` | Noise page: an HF scan on request (receive only, tuner in bypass, all put back), the FT8-gap log, and the receive audio from `desktop/w1giv-noise-audio.ps1` as a second meter |
 | `src/features/boost.ts`, `perf.ts`, `grids.ts` | double power for a repeated report; station performance; the grid map |
-| `desktop/` | PowerShell helpers for the PC beside the radio (audio level, Enable Tx, restarts, NanoVNA) |
+| `desktop/` | PowerShell helpers for the PC beside the radio (audio level, Enable Tx, restarts, NanoVNA, receive-audio noise) |
 | `scripts/dev.ts` | a simulated station (WSJT-X and radio) to try the page on; build `web/dist` first |
 | `src/geo.ts` | Maidenhead to lat/lon, great-circle distance and bearing |
 | `pi/` | shack Pi kit: `setup.sh` writes one rigctld systemd unit per radio in `rigs.conf` |
