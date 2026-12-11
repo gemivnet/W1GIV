@@ -2,7 +2,7 @@
 // steps the radio, receive only, and puts it back), and the log kept while WSJT-X runs FT8 or FT4.
 import { useEffect, useMemo, useState } from 'react';
 import { useRigState } from '../api/rigs';
-import { dbm, noiseApi, sMeter, type BandFloor, type NoiseView, type ScanDetail, type ScanState } from '../api/noise';
+import { dbm, noiseApi, sMeter, type AudioLive, type BandFloor, type NoiseView, type ScanDetail, type ScanState } from '../api/noise';
 import { Failed, Loading, PageHeader, useConfirm, useNotes } from '../components/ui';
 import { useQueryState } from '../router';
 
@@ -17,6 +17,112 @@ function diffWords(d: number): string {
   return r === 0 ? 'about the same' : r > 0 ? `${r} dB louder` : `${-r} dB quieter`;
 }
 const diffTone = (d: number) => (d >= 10 ? '#C8102E' : d >= 4 ? '#C77700' : '#1D7A35');
+const adb = (v: number) => `${v.toFixed(1)} dB`;
+
+/** The receive audio across the same scan: every step and the floor per 500 kHz, on its own scale (dB of full scale). */
+function AudioScanChart({ d }: { d: ScanDetail }) {
+  const W = 900, H = 200, L = 52, R = 128, T = 12, B = 30;
+  const lo = 1.8e6, hi = 30e6;
+  const pts = d.points.filter((p) => p.audio !== null && p.audio !== undefined) as { hz: number; db: number; audio: number }[];
+  const segs = d.audio?.segments ?? [];
+  const [hover, setHover] = useState<(typeof pts)[number] | null>(null);
+  if (pts.length < 2) return null;
+  const vs = pts.map((p) => p.audio);
+  const yLo = Math.floor(Math.min(...vs) / 5) * 5 - 5, yHi = Math.ceil(Math.max(...vs) / 5) * 5 + 5;
+  const x = (hz: number) => L + ((hz - lo) / (hi - lo)) * (W - L - R);
+  const y = (v: number) => T + ((yHi - v) / (yHi - yLo)) * (H - T - B);
+  const step = yHi - yLo > 40 ? 10 : 5;
+  const ticks = Array.from({ length: Math.floor((yHi - yLo) / step) + 1 }, (_, i) => yLo + i * step);
+  const floorPath = segs.map((g, i) => `${i ? 'L' : 'M'}${x(Math.max(lo, g.from)).toFixed(1)},${y(g.floor).toFixed(1)}H${x(Math.min(hi, g.to)).toFixed(1)}`).join('');
+  return (
+    <div>
+      <div style={{ fontSize: 13, fontWeight: 600, margin: '4px 0 2px' }}>The same scan, by the radio's receive audio</div>
+      <div style={{ overflowX: 'auto' }}><div style={{ position: 'relative', minWidth: 720 }}>
+        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Receive audio noise across HF; the table below has the floor per band" style={{ width: '100%', height: 'auto', display: 'block' }}>
+          {d.bands.map((b) => <rect key={b.band} x={x(b.from)} y={T} width={Math.max(2, x(b.to) - x(b.from))} height={H - T - B} fill="#F2F4F7" />)}
+          {ticks.map((t) => <g key={t}><line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke="#ECEEF1" /><text x={L - 6} y={y(t) + 4} fontSize={11} textAnchor="end" fill="#5E5E63">{t}</text></g>)}
+          {[2, 5, 10, 15, 20, 25, 30].map((m) => <text key={m} x={x(m * 1e6)} y={H - 10} fontSize={11} textAnchor="middle" fill="#5E5E63">{m} MHz</text>)}
+          <polyline points={pts.map((p) => `${x(p.hz).toFixed(1)},${y(p.audio).toFixed(1)}`).join(' ')} fill="none" stroke="#C9B8E8" strokeWidth={1} />
+          <path d={floorPath} fill="none" stroke="#6A3FB5" strokeWidth={2} />
+          {segs.length > 0 && <text x={W - R + 6} y={y(segs[segs.length - 1]!.floor) + 4} fontSize={11} fontWeight={600} fill="#1D1D1F">Audio floor</text>}
+          {hover && <g pointerEvents="none"><line x1={x(hover.hz)} x2={x(hover.hz)} y1={T} y2={H - B} stroke="#8E8E93" /><circle cx={x(hover.hz)} cy={y(hover.audio)} r={4.5} fill="#6A3FB5" stroke="#fff" strokeWidth={2} /></g>}
+          <rect x={L} y={T} width={W - L - R} height={H - T - B} fill="transparent" onMouseLeave={() => setHover(null)} onMouseMove={(e) => {
+            const box = e.currentTarget.ownerSVGElement!.getBoundingClientRect();
+            const hz = lo + (((e.clientX - box.left) / box.width) * W - L) / (W - L - R) * (hi - lo);
+            let best = pts[0]!; for (const p of pts) if (Math.abs(p.hz - hz) < Math.abs(best.hz - hz)) best = p;
+            setHover(best);
+          }} />
+        </svg>
+        {hover && <div className="card" role="tooltip" style={{ position: 'absolute', left: `${(x(hover.hz) / W) * 100}%`, top: 8, transform: x(hover.hz) > W * 0.7 ? 'translateX(calc(-100% - 10px))' : 'translateX(10px)', padding: '6px 9px', fontSize: 12, pointerEvents: 'none', whiteSpace: 'nowrap' }}>
+          <div className="m" style={{ fontWeight: 700 }}>{mhz(hover.hz)} MHz</div>
+          <div>Audio {adb(hover.audio)}</div>
+          <div style={{ color: 'var(--muted)' }}>S-meter {sMeter(hover.db)}</div>
+        </div>}
+      </div></div>
+      <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', fontSize: 12, color: 'var(--ink2)', marginTop: 6 }}>
+        <span><svg width="22" height="8" aria-hidden="true"><line x1="0" x2="22" y1="4" y2="4" stroke="#C9B8E8" strokeWidth="1.5" /></svg> Every step</span>
+        <span><svg width="22" height="8" aria-hidden="true"><line x1="0" x2="22" y1="4" y2="4" stroke="#6A3FB5" strokeWidth="2" /></svg> Audio floor, per 500 kHz</span>
+      </div>
+    </div>
+  );
+}
+
+/** What the receive audio hears right now, a value a second for the last 10 minutes: for switching things off one by one. */
+function ListenCard({ freq }: { freq: number | null }) {
+  const [a, setA] = useState<AudioLive>();
+  const [hover, setHover] = useState<AudioLive['series'][number] | null>(null);
+  useEffect(() => {
+    let on = true;
+    const load = () => noiseApi.live(10).then((x) => { if (on) setA(x); }, () => {});
+    void load();
+    const t = setInterval(load, 2000);
+    return () => { on = false; clearInterval(t); };
+  }, []);
+  const W = 900, H = 180, L = 52, R = 20, T = 12, B = 28;
+  const pts = (a?.series ?? []).filter((p) => !p.tx);
+  const now = Date.now(), t0 = now - 10 * 60_000;
+  const vs = pts.map((p) => p.db);
+  const yLo = vs.length ? Math.floor(Math.min(...vs) / 5) * 5 - 5 : -80, yHi = vs.length ? Math.ceil(Math.max(...vs) / 5) * 5 + 5 : -40;
+  const x = (t: number) => L + ((t - t0) / (now - t0)) * (W - L - R);
+  const y = (v: number) => T + ((yHi - v) / (yHi - yLo)) * (H - T - B);
+  const step = yHi - yLo > 40 ? 10 : 5;
+  const ticks = Array.from({ length: Math.floor((yHi - yLo) / step) + 1 }, (_, i) => yLo + i * step);
+  let path = '';
+  pts.forEach((p, i) => { path += `${i && p.t - pts[i - 1]!.t <= 2000 ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.db).toFixed(1)}`; });
+  return (
+    <section className="card" aria-label="Listening now" style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+        <h2 style={{ margin: 0 }}>Listening now</h2>
+        {freq ? <span style={{ fontSize: 13, color: 'var(--muted)' }}>{mhz(freq)} MHz, receive audio</span> : null}
+        <div style={{ flex: 1 }} />
+        {a?.now !== null && a?.now !== undefined && <span className="m" style={{ fontSize: 22, fontWeight: 700 }}>{adb(a.now)}</span>}
+      </div>
+      {!a ? <Loading /> : a.helper === 'never' || a.helper === 'silent' ? <p style={{ margin: 0, color: 'var(--muted)' }}>The PC beside the radio is not sending audio levels{a.lastAt ? ` (last at ${when(a.lastAt)})` : ''}. Its task w1giv noise audio has to be running.</p>
+        : a.helper === 'error' ? <p style={{ margin: 0, color: '#C8102E' }}>The PC cannot listen to the radio: {a.error}</p>
+        : <>
+          <p style={{ margin: 0, fontSize: 13, color: 'var(--ink2)' }}>The noise in the radio's receive audio, under any signals, once a second. Switch one thing off at a time and watch for a drop: 3 dB is half the noise power. Seconds while you transmit are left out.</p>
+          {pts.length > 1 && <div style={{ overflowX: 'auto' }}><div style={{ position: 'relative', minWidth: 600 }}>
+            <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Receive audio noise over the last 10 minutes" style={{ width: '100%', height: 'auto', display: 'block' }}>
+              {ticks.map((t) => <g key={t}><line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke="#ECEEF1" /><text x={L - 6} y={y(t) + 4} fontSize={11} textAnchor="end" fill="#5E5E63">{t}</text></g>)}
+              {[10, 8, 6, 4, 2, 0].map((m) => <text key={m} x={x(now - m * 60_000)} y={H - 8} fontSize={11} textAnchor="middle" fill="#5E5E63">{m ? `${m} min ago` : 'now'}</text>)}
+              <path d={path} fill="none" stroke="#6A3FB5" strokeWidth={2} />
+              {hover && <circle cx={x(hover.t)} cy={y(hover.db)} r={4.5} fill="#6A3FB5" stroke="#fff" strokeWidth={2} pointerEvents="none" />}
+              <rect x={L} y={T} width={W - L - R} height={H - T - B} fill="transparent" onMouseLeave={() => setHover(null)} onMouseMove={(e) => {
+                const box = e.currentTarget.ownerSVGElement!.getBoundingClientRect();
+                const t = t0 + ((((e.clientX - box.left) / box.width) * W - L) / (W - L - R)) * (now - t0);
+                let best = pts[0]!; for (const p of pts) if (Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+                setHover(best);
+              }} />
+            </svg>
+            {hover && <div className="card" role="tooltip" style={{ position: 'absolute', left: `${(x(hover.t) / W) * 100}%`, top: 8, transform: x(hover.t) > W * 0.7 ? 'translateX(calc(-100% - 10px))' : 'translateX(10px)', padding: '6px 9px', fontSize: 12, pointerEvents: 'none', whiteSpace: 'nowrap' }}>
+              <div style={{ fontWeight: 700 }}>{new Date(hover.t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}</div>
+              <div>{adb(hover.db)}{hover.clipped ? ', too loud for the audio (clipped)' : ''}</div>
+            </div>}
+          </div></div>}
+        </>}
+    </section>
+  );
+}
 
 /** Noise across 1.8 to 30 MHz: every reading, the floor, and typical levels for a house and for quiet countryside. */
 function ScanChart({ d }: { d: ScanDetail }) {
@@ -77,14 +183,16 @@ function ScanChart({ d }: { d: ScanDetail }) {
 }
 
 function BandTable({ bands }: { bands: BandFloor[] }) {
+  const audio = bands.some((b) => b.audioFloor !== null && b.audioFloor !== undefined);
   return (
     <div style={{ overflowX: 'auto' }}><table>
-      <thead><tr><th>Band</th><th>Noise floor</th><th>Estimated power</th><th>Typical house</th><th>Compared with a typical house</th></tr></thead>
+      <thead><tr><th>Band</th><th>Noise floor</th><th>Estimated power</th><th>Typical house</th><th>Compared with a typical house</th>{audio && <th>Audio floor</th>}</tr></thead>
       <tbody>{bands.filter((b) => b.floor !== null).map((b) => {
         const d = b.floor! - b.refs.residential;
         return <tr key={b.band}>
           <td>{band(b.band)}</td><td className="m">{sMeter(b.floor!)}</td><td className="m">{dbm(b.floor!)} dBm</td><td className="m">{sMeter(b.refs.residential)}</td>
           <td style={{ color: diffTone(d), fontWeight: 600 }}>{diffWords(d)}</td>
+          {audio && <td className="m">{b.audioFloor !== null && b.audioFloor !== undefined ? adb(b.audioFloor) : 'none'}</td>}
         </tr>;
       })}</tbody>
     </table></div>
@@ -129,6 +237,7 @@ function ScanCard({ v, rigOnline, onChange }: { v: NoiseView; rigOnline: boolean
       {err && <Failed error={err} />}
       {!shown && !live && <p style={{ margin: 0, color: 'var(--muted)' }}>No scans yet. Scan HF steps the radio from 1.8 to 30 MHz, listening only, and shows how loud the noise is on every band.</p>}
       {d && d.points.length > 1 && <ScanChart d={d} />}
+      {d && <AudioScanChart d={d} />}
       {d && d.bands.length > 0 && <BandTable bands={d.bands} />}
       {s && <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>
         {s.done} of {s.total} steps, PKTUSB at {s.passband} Hz, {s.bypassed ? 'tuner in bypass, ' : ''}preamp and attenuator off{s.preampBefore ? ` (the preamp was on at ${s.preampBefore} dB and was put back)` : ''}{s.nb === '1' ? ', noise blanker on' : ''}.
@@ -201,15 +310,16 @@ function LogCard({ v, pick, setPick }: { v: NoiseView; pick: string; setPick: (b
         <h2 style={{ margin: 0 }}>While you operate</h2>
         <span style={{ fontSize: 13, color: 'var(--muted)' }}>last {l.days} days, {l.count} reading{l.count === 1 ? '' : 's'}</span>
       </div>
-      <p style={{ margin: 0, fontSize: 13, color: 'var(--ink2)' }}>Once a minute while WSJT-X runs FT8 or FT4, the S-meter is read in the last second of a period, after the signals stop, and the lowest reading kept. Nothing is retuned.{l.skipped ? ` ${l.skipped} reading${l.skipped === 1 ? '' : 's'} with the preamp or attenuator on are left out.` : ''}</p>
+      <p style={{ margin: 0, fontSize: 13, color: 'var(--ink2)' }}>Once a minute while WSJT-X runs FT8 or FT4, the S-meter and the receive audio are read in the last second of a period, after the signals stop. Nothing is retuned.{l.skipped ? ` ${l.skipped} reading${l.skipped === 1 ? '' : 's'} with the preamp or attenuator on are left out.` : ''}</p>
       {l.bands.length === 0 ? <p style={{ margin: 0, color: 'var(--muted)' }}>No readings yet. They start the next time WSJT-X runs FT8 or FT4 with the radio in PKTUSB at 3 kHz.</p> : <>
         <div style={{ overflowX: 'auto' }}><table>
-          <thead><tr><th>Band</th><th>Noise floor</th><th>Compared with a typical house</th><th>By antenna setup</th><th>Readings</th></tr></thead>
+          <thead><tr><th>Band</th><th>Noise floor</th><th>Compared with a typical house</th><th>Audio</th><th>By antenna setup</th><th>Readings</th></tr></thead>
           <tbody>{l.bands.map((b) => {
             const d = b.median! - b.refs.residential;
             return <tr key={b.band} className="click" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') setPick(b.band); }} style={{ background: b.band === pick ? 'var(--soft)' : undefined }} onClick={() => setPick(b.band)}>
               <td>{band(b.band)}</td><td className="m">{sMeter(b.median!)} <span style={{ color: 'var(--muted)' }}>({dbm(b.median!)} dBm)</span></td>
               <td style={{ color: diffTone(d), fontWeight: 600 }}>{diffWords(d)}</td>
+              <td className="m">{b.audio !== null && b.audio !== undefined ? adb(b.audio) : 'none'}</td>
               <td style={{ fontSize: 12 }}>{b.setups.map((s) => <div key={s.id}>{s.name}: <span className="m">{s.median !== null ? sMeter(s.median) : 'none'}</span> <span style={{ color: 'var(--muted)' }}>({s.n})</span></div>)}</td>
               <td className="m">{b.n}</td>
             </tr>;
@@ -241,7 +351,9 @@ export default function Noise() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       <PageHeader title="Noise" sub="How loud your bands are with nobody on them" />
       <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)', maxWidth: 820 }}>Levels come from the radio's S-meter, taking S9 as -73 dBm and 6 dB per S-unit, so the dBm figures are estimates. Comparing bands, hours and antenna setups with each other is the reliable part. Typical levels are the ITU-R P.372 medians for a residential area and for quiet countryside, in the same 3 kHz filter.</p>
+      <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)', maxWidth: 820 }}>The receive audio is a second meter, in dB of the audio's full scale. It moves in tenths of a dB and keeps going where the S-meter shows S0, but the radio's AGC (which cannot be switched off over CAT) holds it back once the noise is loud, where the S-meter is the better guide. Compare audio readings only with each other, at the same RF gain.</p>
       {err && !v ? <div className="card"><Failed error={err} retry={() => setTick(tick + 1)} /></div> : !v ? <div className="card"><Loading /></div> : <>
+        <ListenCard freq={rig?.status === 'online' ? rig.freq ?? null : null} />
         <ScanCard v={v} rigOnline={rig?.status === 'online'} onChange={() => setTick(tick + 1)} />
         <LogCard v={v} pick={bandShown} setPick={setPick} />
       </>}

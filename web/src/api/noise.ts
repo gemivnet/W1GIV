@@ -13,19 +13,28 @@ export interface ScanRow {
   id: number; started: string; finished: string | null; status: string; total: number; done: number; mode: string; passband: number;
   agc: string | null; nb: string | null; preampBefore: number | null; attBefore: number | null; error: string | null;
   /** the radio's tuner was put in bypass for the scan; null for a scan from before that, or a radio that does not say */
-  tunerBefore: string | null; bypassed: boolean | null;
+  tunerBefore: string | null; bypassed: boolean | null; rf: number | null;
   restore: { ok: boolean; warnings: string[] } | null;
 }
-export interface BandFloor { band: string; from: number; to: number; n: number; floor: number | null; median: number | null; refs: Record<RefKey, number> }
-export interface ScanDetail { scan: ScanRow; points: { hz: number; db: number }[]; bands: BandFloor[]; segments: { from: number; to: number; floor: number }[] }
+export interface BandFloor { band: string; from: number; to: number; n: number; floor: number | null; median: number | null; refs: Record<RefKey, number>; audioFloor?: number | null }
+export interface ScanDetail {
+  scan: ScanRow; points: { hz: number; db: number; audio?: number | null }[]; bands: BandFloor[]; segments: { from: number; to: number; floor: number }[];
+  /** the receive audio at the same steps (dB of full scale, the spectrum's median): absent for scans from before it */
+  audio?: { n: number; segments: { from: number; to: number; floor: number }[] };
+}
+/** The PC helper's audio levels: one value a second (dB of full scale), and whether it is sending. */
+export interface AudioLive {
+  helper: 'live' | 'error' | 'silent' | 'never'; device: string | null; error: string | null; lastAt: string | null; now: number | null;
+  series: { t: number; db: number; tx: boolean; clipped: boolean }[];
+}
 export interface LogBand {
-  band: string; n: number; median: number | null; last: { at: number; hz: number; db: number };
+  band: string; n: number; median: number | null; last: { at: number; hz: number; db: number }; audio?: number | null;
   refs: Record<RefKey, number>;
   setups: { id: number; name: string; n: number; median: number | null; from: string; to: string }[];
 }
 export interface NoiseView {
   scan: ScanState | null; scans: ScanRow[]; steps: number; refs: { key: RefKey; label: string }[];
-  log: { days: number; count: number; skipped: number; bands: LogBand[]; series?: { at: number; db: number; preamp: number | null; att: number | null; setup: string | null }[] };
+  log: { days: number; count: number; skipped: number; bands: LogBand[]; series?: { at: number; db: number; audio?: number | null; preamp: number | null; att: number | null; setup: string | null }[] };
 }
 
 async function req<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
@@ -40,6 +49,7 @@ export const noiseApi = {
   scan: (id: number) => req<ScanDetail>(`/api/noise/scans/${id}`),
   start: () => req<ScanState>('/api/noise/scan', 'POST', {}),
   stop: () => req<ScanState>('/api/noise/scan/stop', 'POST', {}),
+  live: (minutes = 10) => req<AudioLive>(`/api/noise/audio?minutes=${minutes}`),
   remove: (id: number) => req<{ scans: ScanRow[] }>(`/api/noise/scans/${id}`, 'DELETE'),
 };
 

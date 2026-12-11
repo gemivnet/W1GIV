@@ -234,3 +234,49 @@ test('noise: a radio that keys when its tuner is switched back on is unkeyed at 
   assert.equal(await restoreLeftover(log, fake.link), null);
   assert.equal(fake.rig.ptt, '0');
 });
+
+test('noise audio: the PC clock offset drops out, blocks are kept on the server clock, and a window takes their median', async () => {
+  const { ingest, audioIn, audioLive, audioUpTo } = await import('../src/features/noiseaudio.ts');
+  const { log } = setup();
+  const now = 1_000_000_000_000, pc = now - 3_000; // the PC runs 3 s behind
+  // two batches: 40 ms then 5 ms on the way; the smaller one sets the offset
+  ingest(log, { sent: pc - 40, blocks: [] }, false, now);
+  ingest(log, { sent: pc + 995, device: 'Microphone (USB Audio CODEC )', blocks: [[pc + 0, -70, -30, -20], [pc + 50, -72, -30, -20], [pc + 100, -40, -10, -0.1], [pc + 150, -71, -30, -20]] }, false, now + 1000);
+  assert.equal(audioUpTo(log), now + 5 + 200);
+  const a = audioIn(log, now, now + 300)!;
+  assert.equal(a.n, 4);
+  assert.equal(a.db, -71, 'the median: one loud block does not lift it');
+  assert.equal(a.clipped, true);
+  assert.equal(audioIn(log, now + 400, now + 600), null);
+  // while WSJT-X transmits, blocks are kept out
+  ingest(log, { sent: pc + 1995, blocks: [[pc + 1000, -10, -5, -3]] }, true, now + 2000);
+  assert.equal(audioIn(log, now + 990, now + 1100), null);
+  const live = audioLive(log, 10, now + 2000);
+  assert.equal(live.helper, 'live');
+  assert.equal(live.series.find((p) => p.tx)?.db, -10);
+});
+
+test('noise audio: a scan fills in each step with the receive audio of its own moments', async () => {
+  const { ingest, resetAudio } = await import('../src/features/noiseaudio.ts');
+  const { log } = setup();
+  resetAudio(log);
+  const fake = fakeRig((hz) => (hz < 14_020_000 ? -40 : -20));
+  // a helper sending 50 ms blocks of the noise where the radio is now (on the server's own clock)
+  let t = Date.now(), stop = false;
+  const helper = (async () => {
+    while (!stop) {
+      await wait(50);
+      const blocks: number[][] = [];
+      for (; t + 50 <= Date.now(); t += 50) blocks.push([t, fake.rig.f < 14_020_000 ? -90 : -60, -30, -20]);
+      ingest(log, { sent: Date.now(), blocks });
+    }
+  })();
+  const s = startScan(log, fake.link, [14_000_000, 14_010_000, 14_030_000, 14_040_000], 250);
+  await until(() => s.status !== 'scanning', 10_000);
+  await wait(300);
+  stop = true; await helper;
+  const d = scanDetail(log, s.id)!;
+  assert.deepEqual(d.points.map((p) => p.audio), [-90, -90, -60, -60]);
+  assert.equal(d.bands.find((b) => b.band === '20M')?.audioFloor, -90);
+  assert.equal(d.audio.n, 4);
+});

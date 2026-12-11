@@ -22,6 +22,7 @@ import { acquireRig, activeRigId, jobLink, readPtt, restoreVfo, RigBusy, rigHold
 import { first, parseAddress } from './rigs/rigctld.js';
 import { Reply, type Ctx, type Feature } from './types.js';
 import { hubs, type Hub } from './wsjtx.js';
+import { audioIn, audioLive, audioUpTo, ingest, onAudio } from './noiseaudio.js';
 
 export const OWNER = 'the noise scan';
 export const S9_DBM = -73;
@@ -159,6 +160,25 @@ async function soft(c: CommandLink, cmd: string): Promise<string | null> {
   try { const v = first(await c.command(cmd)); return v === '' ? null : v; } catch { return null; }
 }
 
+/** Audio for a window once the helper's blocks for it have arrived (a second or so later); dropped after 10 s. */
+type Pending = { from: number; to: number; until: number; apply: (v: { db: number; clipped: boolean }) => void };
+const pendings = new WeakMap<Log, Pending[]>();
+export function afterAudio(log: Log, from: number, to: number, apply: Pending['apply']): void {
+  let list = pendings.get(log);
+  if (!list) { list = []; pendings.set(log, list); onAudio(log, () => settle(log)); }
+  list.push({ from, to, until: to + 10_000, apply });
+  settle(log);
+}
+function settle(log: Log): void {
+  const list = pendings.get(log);
+  if (!list) return;
+  const up = audioUpTo(log), now = clock().getTime();
+  for (let i = list.length - 1; i >= 0; i--) {
+    const p = list[i]!;
+    if (p.to <= up) { const v = audioIn(log, p.from, p.to); if (v) p.apply(v); list.splice(i, 1); } else if (now > p.until) list.splice(i, 1);
+  }
+}
+
 export class NoiseScan {
   state: ScanState;
   private stopFlag = false;
@@ -181,6 +201,7 @@ export class NoiseScan {
       snap = await snapshotVfo(c);
       preamp = await soft(c, 'l PREAMP'); att = await soft(c, 'l ATT');
       s.agc = await soft(c, 'l AGC'); s.nb = await soft(c, 'u NB');
+      const rf = await soft(c, 'l RF');
       const tuner = await soft(c, 'u TUNER');
       s.before = { freq: snap.a.freq, mode: snap.a.mode, passband: snap.a.passband, preamp: preamp === null ? null : Number(preamp), att: att === null ? null : Number(att), tuner };
       s.id = Number(db.prepare('INSERT INTO noise_scans (started, rig, status, total, mode, passband, agc, nb, preamp_before, att_before, tuner_before) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -196,7 +217,8 @@ export class NoiseScan {
       // the tuner in bypass: its match for the band it was last tuned on would mute every other band
       if (tuner === '1') await twice(c, 'U TUNER 0').catch(() => {});
       s.bypassed = tuner === null ? null : (await soft(c, 'u TUNER')) === '0';
-      db.prepare('UPDATE noise_scans SET bypassed = ? WHERE id = ?').run(s.bypassed === null ? null : Number(s.bypassed), s.id);
+      db.prepare('UPDATE noise_scans SET bypassed = ?, rf = ? WHERE id = ?').run(s.bypassed === null ? null : Number(s.bypassed), rf === null ? null : Number(rf), s.id);
+      const setAudio = db.prepare('UPDATE noise_points SET audio = ? WHERE scan = ? AND hz = ?');
       const add = db.prepare('INSERT OR REPLACE INTO noise_points (scan, hz, db) VALUES (?, ?, ?)');
       let band: string | null | undefined, heldSince = 0;
       for (let i = 0; i < this.plan.length && !this.stopFlag;) {
@@ -213,6 +235,7 @@ export class NoiseScan {
         const hz = this.plan[i]!;
         save(hz);
         await twice(c, `F ${hz}`);
+        const tuned = clock().getTime();
         // the mode again on each band (and between bands): the operator may have changed it on the radio
         const b = hamBand(hz);
         if (b !== band || i % 40 === 0) { await twice(c, `M ${SCAN_MODE} ${SCAN_PASSBAND}`); band = b; }
@@ -224,7 +247,12 @@ export class NoiseScan {
         // keyed during the dwell: a reading under TX means nothing, so this step is done again
         if ((await readPtt(c)) !== '0') continue;
         const v = a === null ? b2 : b2 === null ? a : Math.min(a, b2);
-        if (v !== null) { add.run(s.id, hz, v); s.db = v; }
+        if (v !== null) {
+          add.run(s.id, hz, v); s.db = v;
+          // the receive audio over the same moments, after the radio has settled (filled in when the helper's blocks come)
+          const id = s.id, to = clock().getTime();
+          if (to - tuned > 170) afterAudio(this.log, tuned + 120, to, (a) => { setAudio.run(a.db, id, hz); });
+        }
         s.done = ++i;
       }
       if (this.stopFlag) end = 'stopped';
@@ -321,7 +349,7 @@ export function quietGap(mode: string): { period: number; from: number; to: numb
   return null;
 }
 
-export interface Sample { at: number; station?: string; hz: number; band: string; mode: string; db: number; reads: number; preamp: number | null; att: number | null }
+export interface Sample { at: number; station?: string; hz: number; band: string; mode: string; db: number; reads: number; preamp: number | null; att: number | null; from?: number; to?: number }
 
 /**
  * One reading in the quiet end of the current period. Null (nothing read) when the radio is not where WSJT-X says, not
@@ -352,7 +380,7 @@ export async function sampleGap(c: CommandLink, dialHz: number, mode: string, no
   if (!xs.length) return null;
   const band = hamBand(dialHz);
   if (!band) return null;
-  return { at: start, hz: dialHz, band, mode, db: Math.min(...xs), reads: xs.length, preamp: preamp === null ? null : Number(preamp), att: att === null ? null : Number(att) };
+  return { at: start, hz: dialHz, band, mode, db: Math.min(...xs), reads: xs.length, preamp: preamp === null ? null : Number(preamp), att: att === null ? null : Number(att), from: start + g.from, to: start + g.to };
 }
 
 export function recordSample(log: Log, s: Sample): void {
@@ -373,7 +401,10 @@ export function logger(log: Log, hub: () => Pick<Hub, 'instances'> | undefined, 
     const j = jobLink(log, rig);
     try {
       const s = await sampleGap(await j.link(), st.dialHz, st.mode);
-      if (s && !rigHolder(log, rig)) recordSample(log, { ...s, station: station() });
+      if (s && !rigHolder(log, rig)) {
+        recordSample(log, { ...s, station: station() });
+        if (s.from && s.to) afterAudio(log, s.from, s.to, (a) => { log.db.prepare('UPDATE noise_log SET audio = ? WHERE at = ?').run(a.db, s.at); });
+      }
     } catch { /* the radio is out of reach: next minute */ } finally { j.close(); busy = false; }
   };
   const iv = setInterval(() => { void tick(); }, 5_000);
@@ -382,10 +413,10 @@ export function logger(log: Log, hub: () => Pick<Hub, 'instances'> | undefined, 
 
 // ── Reading it back ──────────────────────────────────────────────────────────────────────────────────────────────
 
-interface ScanRow { id: number; started: string; finished: string | null; rig: number; status: string; total: number; done: number; mode: string; passband: number; agc: string | null; nb: string | null; preamp_before: number | null; att_before: number | null; tuner_before: string | null; bypassed: number | null; error: string | null; restore: string | null }
+interface ScanRow { id: number; started: string; finished: string | null; rig: number; status: string; total: number; done: number; mode: string; passband: number; agc: string | null; nb: string | null; preamp_before: number | null; att_before: number | null; tuner_before: string | null; bypassed: number | null; rf: number | null; error: string | null; restore: string | null }
 const scanJson = (r: ScanRow) => ({
   id: r.id, started: r.started, finished: r.finished, status: r.status, total: r.total, done: r.done, mode: r.mode, passband: r.passband,
-  agc: r.agc, nb: r.nb, preampBefore: r.preamp_before, attBefore: r.att_before, tunerBefore: r.tuner_before, bypassed: r.bypassed === null ? null : r.bypassed === 1, error: r.error, restore: r.restore ? JSON.parse(r.restore) as ScanState['restore'] : null,
+  agc: r.agc, nb: r.nb, preampBefore: r.preamp_before, attBefore: r.att_before, tunerBefore: r.tuner_before, bypassed: r.bypassed === null ? null : r.bypassed === 1, rf: r.rf, error: r.error, restore: r.restore ? JSON.parse(r.restore) as ScanState['restore'] : null,
 });
 
 export function listScans(log: Log) {
@@ -395,8 +426,13 @@ export function listScans(log: Log) {
 export function scanDetail(log: Log, id: number) {
   const r = log.db.prepare('SELECT * FROM noise_scans WHERE id = ?').get(id) as unknown as ScanRow | undefined;
   if (!r) return null;
-  const points = log.db.prepare('SELECT hz, db FROM noise_points WHERE scan = ? ORDER BY hz').all(id) as { hz: number; db: number }[];
-  return { scan: scanJson(r), points, bands: bandFloors(points), segments: segments(points) };
+  const points = log.db.prepare('SELECT hz, db, audio FROM noise_points WHERE scan = ? ORDER BY hz').all(id) as { hz: number; db: number; audio: number | null }[];
+  const heard = points.filter((p) => p.audio !== null).map((p) => ({ hz: p.hz, db: p.audio! }));
+  const af = new Map(bandFloors(heard).map((b) => [b.band, b.floor]));
+  return {
+    scan: scanJson(r), points, bands: bandFloors(points).map((b) => ({ ...b, audioFloor: af.get(b.band) ?? null })), segments: segments(points),
+    audio: { n: heard.length, segments: segments(heard) },
+  };
 }
 
 /** The antenna setup (Performance variant) in use at a time, by name. */
@@ -411,7 +447,7 @@ function setupAt(vs: ReturnType<typeof listVariants>, at: number, band: string, 
  */
 export function logSummary(log: Log, days = 7, band?: string) {
   const since = clock().getTime() - days * 86_400_000;
-  const rows = log.db.prepare('SELECT at, station, hz, band, mode, db, preamp, att FROM noise_log WHERE at >= ? ORDER BY at').all(since) as { at: number; station: string; hz: number; band: string; mode: string; db: number; preamp: number | null; att: number | null }[];
+  const rows = log.db.prepare('SELECT at, station, hz, band, mode, db, preamp, att, audio FROM noise_log WHERE at >= ? ORDER BY at').all(since) as { at: number; station: string; hz: number; band: string; mode: string; db: number; preamp: number | null; att: number | null; audio: number | null }[];
   const vs = listVariants(log);
   const plain = rows.filter((r) => !r.preamp && !r.att);
   const bands = HAM.map((h) => {
@@ -427,11 +463,12 @@ export function logSummary(log: Log, days = 7, band?: string) {
     const mid = xs[xs.length - 1]!.hz;
     return {
       band: h.band, n: xs.length, median: pct(xs.map((r) => r.db), 50), last: xs[xs.length - 1]!,
+      audio: pct(xs.filter((r) => r.audio !== null).map((r) => r.audio!), 50) ?? null,
       refs: Object.fromEntries(P372.map((e) => [e.key, refDb(e, mid)])),
       setups: [...by.values()].map((e) => ({ id: e.id, name: e.name, n: e.dbs.length, median: pct(e.dbs, 50), from: new Date(e.from).toISOString(), to: new Date(e.to).toISOString() })),
     };
   }).filter((b): b is NonNullable<typeof b> => b !== null);
-  const series = band ? rows.filter((r) => r.band === band.toUpperCase()).map((r) => ({ at: r.at, db: r.db, preamp: r.preamp, att: r.att, setup: setupAt(vs, r.at, r.band, r.station)?.name ?? null })) : undefined;
+  const series = band ? rows.filter((r) => r.band === band.toUpperCase()).map((r) => ({ at: r.at, db: r.db, audio: r.audio, preamp: r.preamp, att: r.att, setup: setupAt(vs, r.at, r.band, r.station)?.name ?? null })) : undefined;
   return { days, count: rows.length, skipped: rows.length - plain.length, bands, ...(series ? { series } : {}) };
 }
 
@@ -447,12 +484,12 @@ export const noise: Feature = {
 CREATE TABLE IF NOT EXISTS noise_scans (
   id INTEGER PRIMARY KEY, started TEXT NOT NULL, finished TEXT, rig INTEGER, status TEXT NOT NULL, total INTEGER NOT NULL DEFAULT 0,
   done INTEGER NOT NULL DEFAULT 0, mode TEXT NOT NULL, passband INTEGER NOT NULL, agc TEXT, nb TEXT, preamp_before REAL, att_before REAL,
-  error TEXT, restore TEXT, tuner_before TEXT, bypassed INTEGER
+  error TEXT, restore TEXT, tuner_before TEXT, bypassed INTEGER, rf REAL
 );
-CREATE TABLE IF NOT EXISTS noise_points (scan INTEGER NOT NULL, hz INTEGER NOT NULL, db REAL NOT NULL, PRIMARY KEY (scan, hz)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS noise_points (scan INTEGER NOT NULL, hz INTEGER NOT NULL, db REAL NOT NULL, audio REAL, PRIMARY KEY (scan, hz)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS noise_log (
   at INTEGER PRIMARY KEY, station TEXT NOT NULL DEFAULT '', hz INTEGER NOT NULL, band TEXT NOT NULL, mode TEXT NOT NULL, db REAL NOT NULL, reads INTEGER NOT NULL,
-  preamp REAL, att REAL
+  preamp REAL, att REAL, audio REAL
 );
 CREATE INDEX IF NOT EXISTS noise_log_band ON noise_log(band, at);`,
   routes: [
@@ -476,6 +513,16 @@ CREATE INDEX IF NOT EXISTS noise_log_band ON noise_log(band, at);`,
     },
     { method: 'POST', path: '/api/noise/scan', handle: wrap(({ log }) => startScan(log)) },
     {
+      // from the PC helper: 50 ms audio levels of the radio's receive audio (src/features/noiseaudio.ts)
+      method: 'POST', path: '/api/noise/audio', handle: async ({ log, body }) => {
+        const b = await body();
+        if (!b || typeof b !== 'object') return new Reply(400, { error: 'a JSON body' });
+        const tx = [...(hubs.get(log)?.instances.values() ?? [])].some((i) => i.status?.transmitting);
+        return { took: ingest(log, b as Record<string, unknown>, tx), pollMs: 1000 };
+      },
+    },
+    { method: 'GET', path: '/api/noise/audio', handle: ({ log, url }) => audioLive(log, Math.min(30, Math.max(1, Number(url.searchParams.get('minutes')) || 10))) },
+    {
       method: 'POST', path: '/api/noise/scan/stop', handle: wrap(async ({ log }) => {
         const s = scans.get(log);
         if (!s || s.state.status !== 'scanning') throw new Bad('no noise scan is running');
@@ -494,6 +541,10 @@ CREATE INDEX IF NOT EXISTS noise_log_band ON noise_log(band, at);`,
     const sc = cols('noise_scans');
     if (!sc.includes('tuner_before')) log.db.exec('ALTER TABLE noise_scans ADD COLUMN tuner_before TEXT');
     if (!sc.includes('bypassed')) log.db.exec('ALTER TABLE noise_scans ADD COLUMN bypassed INTEGER');
+    // and from before the audio readings
+    if (!sc.includes('rf')) log.db.exec('ALTER TABLE noise_scans ADD COLUMN rf REAL');
+    if (!cols('noise_points').includes('audio')) log.db.exec('ALTER TABLE noise_points ADD COLUMN audio REAL');
+    if (!cols('noise_log').includes('audio')) log.db.exec('ALTER TABLE noise_log ADD COLUMN audio REAL');
     const back = () => { void restoreLeftover(log).then((r) => { if (r) console.log(`noise scan left over: ${r}`); }); };
     const t = setTimeout(back, 15_000), iv = setInterval(back, 30_000);
     const stopLog = logger(log, () => hubs.get(log), () => liveStation(cfg.stations)?.id ?? '');

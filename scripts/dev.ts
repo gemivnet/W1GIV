@@ -47,6 +47,16 @@ function simStrength(): number {
   const t = Date.now() % 15_000, ft8 = [1.84, 3.573, 7.074, 10.136, 14.074, 18.1, 21.074, 24.915, 28.074].some((f) => Math.abs(mhz - f) < 0.003);
   return Math.round(ft8 && t > 500 && t < 13_100 ? 15 : floor);
 }
+// the PC helper's receive audio (invented): the noise under the S-meter's floor still moves, and AGC flattens it above S5
+let audioT = Date.now();
+setInterval(() => {
+  const blocks: number[][] = [];
+  for (; audioT + 50 <= Date.now(); audioT += 50) {
+    const mhz = freq / 1e6, n = -8 - 22 * Math.log10(mhz) + ((audioT / 50) % 7) * 0.3, agc = n > -24 ? -24 + (n + 24) * 0.25 : n;
+    blocks.push([audioT, ptt ? -140 : Math.round((-62 + agc) * 10) / 10, -30, -20]);
+  }
+  void fetch(`${base}/api/noise/audio`, { method: 'POST', headers: J, body: JSON.stringify({ sent: Date.now(), device: 'Microphone (Example Audio)', blocks }) }).catch(() => {});
+}, 1000);
 const rig = tcp((s) => {
   if (!radioOn) { s.destroy(); return; }
   socks.add(s); s.on('close', () => socks.delete(s)); s.on('error', () => {});
