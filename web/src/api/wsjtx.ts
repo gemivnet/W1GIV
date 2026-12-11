@@ -29,6 +29,7 @@ export interface WPending { kind: 'profile' | 'unheard' | 'await73'; id: number;
 export interface WInstance {
   id: string; address: string; version: string; lastSeen: string; online: boolean; status: WStatus | null; band: string | null;
   decodes: WDecode[]; lastSeq: number; logged: WLogged[];
+  /** Calling CQ from the site, again after each contact, until it is stopped. */ run?: { since: string } | null;
   tries: { call: string; n: number; stopped: boolean } | null; notice: WNotice | null;
   /** What the server did on its own, newest first (20 at most). */
   notices?: WNotice[];
@@ -91,6 +92,14 @@ export const wsjtxApi = {
   /** The message goes along: the server refuses when its number has come to mean another station. */
   reply: (id: string, seq: number, message: string) => send('/api/wsjtx/reply', { id, seq, message }),
   halt: (id: string, autoOnly = false) => send('/api/wsjtx/halt', { id, autoOnly }),
+  /** A page of the site is open. */
+  watching: () => fetch('/api/wsjtx/watching'),
+  stopCq: async (id: string): Promise<{ /** The contact under way, which goes on. */ contact: string | null }> => {
+    const res = await fetch('/api/wsjtx/stop-cq', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+    const j = await res.json().catch(() => undefined) as { error?: string; contact?: string | null } | undefined;
+    if (!res.ok) throw new ApiError(res.status, j?.error ?? `HTTP ${res.status}`, j);
+    return { contact: j?.contact ?? null };
+  },
   configure: (id: string, c: string | WConfigure) => send('/api/wsjtx/configure', { id, ...(typeof c === 'string' ? { mode: c } : c) }),
   clear: (id: string, window: 0 | 1 | 2) => send('/api/wsjtx/clear', { id, window }),
   setBoost: (on: boolean) => send('/api/wsjtx/boost', { on }),

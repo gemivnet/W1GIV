@@ -59,10 +59,10 @@ function ModeBand({ inst, rigOk, act, bands }: { inst: WInstance; rigOk: boolean
   );
 }
 
-export function ActionBar({ inst, rig, bands, act, narrow, tries, suggest, onHalt, onCq, cqArmed }: {
+export function ActionBar({ inst, rig, bands, act, narrow, tries, suggest, onHalt, onCq, onStopCq, cqArmed }: {
   inst: WInstance | undefined; rig: RigState | undefined; bands: DigitalAdvice['bands']; act: Act; narrow: boolean; /** Calls to a station that has not answered; 0 is no limit. */ tries: number | undefined;
   /** A power to try. */ suggest: DigitalAdvice['power'];
-  onHalt: () => void; onCq: () => void; /** The station Call CQ would drop: one more click does it. */ cqArmed: string | null;
+  onHalt: () => void; onCq: () => void; onStopCq: () => void; /** The station Call CQ would drop: one more click does it. */ cqArmed: string | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -105,9 +105,11 @@ export function ActionBar({ inst, rig, bands, act, narrow, tries, suggest, onHal
       {[...new Set([1, 2, 3, 4, 5, 6, 8, 10, tries])].sort((a, b) => (a || 99) - (b || 99)).map((n) => <option key={n} value={n}>{n ? `${n} ${n === 1 ? 'try' : 'tries'}` : 'no limit'}</option>)}
     </select>
   );
-  const cqBtn = (
+  const cqBtn = inst?.run && !cqArmed ? (
+    <button className="btn" onClick={onStopCq} style={{ borderColor: '#9A3D00', color: '#9A3D00', fontWeight: 600 }} title="Calling CQ again after each contact. This stops it; a contact under way is finished.">Stop CQ</button>
+  ) : (
     <button className="btn bp" disabled={!inst?.online || !cq || rig?.status === 'offline'} onClick={onCq} style={cqArmed ? { background: '#9A3D00', borderColor: '#9A3D00' } : undefined}
-      title={rig?.status === 'offline' ? 'The radio is off or not answering' : cqArmed ? `Click again to drop ${cqArmed} and call CQ` : cq ? `Sends "${cq}" from the next period, until a station answers or you halt` : 'WSJT-X has not said its callsign yet'}>{cqArmed ? `Drop ${cqArmed}?` : 'Call CQ'}</button>
+      title={rig?.status === 'offline' ? 'The radio is off or not answering' : cqArmed ? `Click again to drop ${cqArmed} and call CQ` : cq ? `Sends "${cq}" from the next period, and again after each contact, until you click Stop CQ` : 'WSJT-X has not said its callsign yet'}>{cqArmed ? `Drop ${cqArmed}?` : 'Call CQ'}</button>
   );
   const halt = <button className="btn dg-halt" onClick={onHalt} title="Stop transmitting now (Esc)" style={{ padding: '0 16px' }}>Halt TX</button>;
   return (

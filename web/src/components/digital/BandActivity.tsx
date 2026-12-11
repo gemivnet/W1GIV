@@ -6,7 +6,7 @@ import { CallLink, qrzUrl } from '../CallLink';
 import { gridPath } from '../../geo';
 import { answerDeadline, periodStart, waitsForNext, type WDecode, type WInstance, type WsjtxReply } from '../../api/wsjtx';
 import type { DigitalAdvice } from '../../api/digital';
-import { bare, big, callerDecode, newGrid, passes, seeking, rowAction, rowChips, rowColor, rowCtx, waitingCallers, workedHere, workingNow, type Filters, type RowAction, type RowChip } from './logic';
+import { ANY_SNR, START_SNR, bare, big, callerDecode, newGrid, passes, seeking, rowAction, rowChips, rowColor, rowCtx, waitingCallers, workedHere, workingNow, type Filters, type RowAction, type RowChip } from './logic';
 import { useNow, useWidth } from './useWsjtx';
 
 /** "050915" -> "05:09:15" */
@@ -92,16 +92,17 @@ const Card = memo(function Card(p: RowProps) {
   );
 });
 
-const FILTER_KEYS: Record<keyof Filters, string> = { highlight: 'digital.highlight', cqOnly: 'digital.cqOnly', needOnly: 'digital.needOnly', hearMe: 'digital.hearMe', gridOnly: 'digital.gridOnly', gridBand: 'digital.gridBand' };
+const FILTER_KEYS: Record<keyof Filters, string> = { highlight: 'digital.highlight', cqOnly: 'digital.cqOnly', needOnly: 'digital.needOnly', hearMe: 'digital.hearMe', gridOnly: 'digital.gridOnly', gridBand: 'digital.gridBand', minSnr: 'digital.minSnr' };
 /** Set the filters to look for new grids; the Digital page takes them when it opens. */
 export function lookForGrids(thisBand: boolean): void {
   localStorage.setItem(FILTER_KEYS.gridOnly, thisBand ? '0' : '1'); localStorage.setItem(FILTER_KEYS.gridBand, thisBand ? '1' : '0');
   localStorage.setItem(FILTER_KEYS.needOnly, '0'); localStorage.setItem(FILTER_KEYS.hearMe, '0');
 }
+const storedSnr = () => { const v = localStorage.getItem(FILTER_KEYS.minSnr), n = Number(v); return v && n >= ANY_SNR && n <= 0 ? n : START_SNR; };
 /** Remembered in this browser, so leaving the page and coming back keeps them. */
-export function useFilters(): [Filters, (k: keyof Filters, v: boolean) => void] {
-  const [f, setF] = useState<Filters>(() => ({ highlight: localStorage.getItem(FILTER_KEYS.highlight) !== '0', cqOnly: localStorage.getItem(FILTER_KEYS.cqOnly) === '1', needOnly: localStorage.getItem(FILTER_KEYS.needOnly) === '1', hearMe: localStorage.getItem(FILTER_KEYS.hearMe) === '1', gridOnly: localStorage.getItem(FILTER_KEYS.gridOnly) === '1', gridBand: localStorage.getItem(FILTER_KEYS.gridBand) === '1' }));
-  return [f, (k, v) => { localStorage.setItem(FILTER_KEYS[k], v ? '1' : '0'); setF((x) => ({ ...x, [k]: v })); }];
+export function useFilters(): [Filters, (k: keyof Filters, v: boolean | number) => void] {
+  const [f, setF] = useState<Filters>(() => ({ highlight: localStorage.getItem(FILTER_KEYS.highlight) !== '0', cqOnly: localStorage.getItem(FILTER_KEYS.cqOnly) === '1', needOnly: localStorage.getItem(FILTER_KEYS.needOnly) === '1', hearMe: localStorage.getItem(FILTER_KEYS.hearMe) === '1', gridOnly: localStorage.getItem(FILTER_KEYS.gridOnly) === '1', gridBand: localStorage.getItem(FILTER_KEYS.gridBand) === '1', minSnr: storedSnr() }));
+  return [f, (k, v) => { localStorage.setItem(FILTER_KEYS[k], typeof v === 'number' ? String(v) : v ? '1' : '0'); setF((x) => ({ ...x, [k]: v })); }];
 }
 
 /** The last four periods on this band, ours (we transmitted, so decoded nothing) included, oldest first. */
@@ -192,7 +193,7 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
   const head = (g: (typeof groups)[number]) => `${fmtUtc(g.u)}${g.when ? ` · ${g.when}` : ''} · ${g.mine.length ? 'you transmitted' : `${g.ds.length} decode${g.ds.length === 1 ? '' : 's'}`}`;
   const headStyle = (g: (typeof groups)[number]): React.CSSProperties => ({ background: g.live ? '#EAF2FF' : '#F1F2F4', color: g.live ? '#0058B0' : 'var(--muted)', fontSize: 11, fontWeight: 600, padding: '3px 10px', borderTop: g.p ? '2px solid var(--line)' : undefined });
   const cols = 4 + (advanced ? 3 : 0) + (showPlace ? 1 : 0) + (showDist ? 1 : 0);
-  const check = (k: keyof Filters, label: string, title?: string, disabled?: boolean) => (
+  const check = (k: Exclude<keyof Filters, 'minSnr'>, label: string, title?: string, disabled?: boolean) => (
     <label title={title} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: disabled ? 'var(--muted)' : 'var(--ink2)' }}><input type="checkbox" checked={f[k]} disabled={disabled} onChange={(e) => setF(k, e.target.checked)} />{label}</label>
   );
   const checks = <>
@@ -201,9 +202,12 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
     {check('gridOnly', 'New grid', 'Only stations in a grid square you have never contacted, plus calls to you. With "New or unconfirmed only" on too, either one counts. It dings as well.')}
     {check('gridBand', 'New grid on this band', 'Only stations in a grid square you have not contacted on this band, plus calls to you. It dings as well.')}
     {check('hearMe', 'Can hear me', advice ? 'Only stations with evidence that they hear you, plus calls to you. Most stations never report who they hear.' : 'No reports of who hears you yet', !advice)}
+    <label title="Hides stations you hear weaker than this, which seldom hear you. Calls to you, the station you are calling, and a new country, zone or state always show. All the way left shows everyone." style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}>Weakest signal
+      <input type="range" min={ANY_SNR} max={0} step={1} aria-label="Weakest signal to list, in dB" aria-valuetext={f.minSnr <= ANY_SNR ? 'any' : `${f.minSnr} dB`} value={f.minSnr} onChange={(e) => setF('minSnr', Number(e.target.value))} style={{ width: 110 }} />
+      <span className="m" style={{ width: 44 }}>{f.minSnr <= ANY_SNR ? 'any' : `${f.minSnr} dB`}</span></label>
   </>;
-  const active = Number(f.cqOnly) + Number(f.needOnly) + Number(f.gridOnly) + Number(f.gridBand) + Number(f.hearMe && !!advice);
-  const empty = hidden ? (f.hearMe && advice && !f.cqOnly && !seeking(f) ? `No station in the last four periods is known to hear you. That is not a no: most never report it.` : `${hidden} decode${hidden === 1 ? '' : 's'} hidden by the filters above.`)
+  const active = Number(f.cqOnly) + Number(f.needOnly) + Number(f.gridOnly) + Number(f.gridBand) + Number(f.hearMe && !!advice) + Number(f.minSnr > ANY_SNR);
+  const empty = hidden ? (f.hearMe && advice && !f.cqOnly && !seeking(f) && f.minSnr <= ANY_SNR ? `No station in the last four periods is known to hear you. That is not a no: most never report it.` : `${hidden} decode${hidden === 1 ? '' : 's'} hidden by the filters above.`)
     : !inst.online ? 'WSJT-X has not been heard for a minute. Its decodes show here when it is back.'
     : radioDown ? 'Nothing to show while the radio is off.'
     : `No decodes yet. They show here at the end of each period (every ${pS} s for ${st?.mode ?? 'FT8'}). Clearing band activity in WSJT-X empties this list too.`;

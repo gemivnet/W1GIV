@@ -38,6 +38,12 @@ export function bandsNow(cfg: Config, log: Log, me: string, now = Date.now()): B
 /** The flat part of the audio passband, and the gap past which a wider one is no better. */
 const SPAN_LO = 400, SPAN_HI = 2600, ENOUGH_HZ = 200;
 /**
+ * How far up to go: 2400 Hz, and past it only where something was heard. Higher up nobody decoded may mean nothing
+ * (WSJT-X decodes no further than its Wide Graph shows: one that ended at 2475 Hz made 2550 look clear, 2026-12-11).
+ */
+const SURE_HZ = 2400;
+const heardTo = (inst: Instance) => Math.min(SPAN_HI, inst.decodes.reduce((m, d) => (d.isNew && !d.offAir && !d.lowConfidence ? Math.max(m, d.df) : m), SURE_HZ));
+/**
  * Clear offsets to transmit on: the widest gaps between what was decoded lately. Decodes from the periods we
  * transmit in (odd or even) are the ones we would cover, so when there are enough of those only they count.
  */
@@ -65,7 +71,7 @@ function moveTo(inst: Instance, now: number, slot?: number, also?: number): numb
   if (!st || (st.mode !== 'FT8' && st.mode !== 'FT4') || st.specialOp) return null;
   const { out, clear } = spots(inst, now, slot, also);
   if (!out.length || !clear) return null;
-  return st.txDf >= 200 && st.txDf <= SPAN_HI && clear(st.txDf) >= STAY_HZ ? null : out[0]!.df;
+  return st.txDf >= 200 && st.txDf <= heardTo(inst) && clear(st.txDf) >= STAY_HZ ? null : out[0]!.df;
 }
 /** `slot`: the odd (1) or even (0) periods we will transmit in, else those of our last transmission. `also`: a frequency to keep off. */
 function spots(inst: Instance, now: number, slot?: number, also?: number): { out: { df: number; text: string }[]; clear?: (f: number) => number } {
@@ -82,7 +88,8 @@ function spots(inst: Instance, now: number, slot?: number, also?: number): { out
   // clear Hz on the nearer side of a signal `w` wide that starts at f (negative: it would sit on somebody)
   const clear = (f: number) => used.reduce((m, u) => Math.min(m, u >= f ? u - (f + w) : f - (u + w)), ENOUGH_HZ);
   const all: { df: number; gap: number }[] = [];
-  for (let f = SPAN_LO; f + w <= SPAN_HI; f += 10) { const gap = clear(f); if (gap >= 15) all.push({ df: f, gap }); }
+  const hi = heardTo(inst);
+  for (let f = SPAN_LO; f + w <= hi; f += 10) { const gap = clear(f); if (gap >= 15) all.push({ df: f, gap }); }
   all.sort((a, b) => b.gap - a.gap || Math.abs(a.df - 1500) - Math.abs(b.df - 1500));
   const out: typeof all = [];
   for (const c of all) { if (out.every((o) => Math.abs(o.df - c.df) >= 150)) out.push(c); if (out.length === 3) break; }

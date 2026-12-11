@@ -108,7 +108,11 @@ export default function Digital() {
     if (!inst?.online || !cq || rig?.status === 'offline' || !guarded('CQ')) return;
     let how: string | undefined, df: number | undefined;
     void act(wsjtxApi.freeText(inst.id, cq, true).then((r) => { how = r.enableTx; df = r.txDf; }), () => how === 'click' ? `${cq} is set, but Enable Tx is off in WSJT-X and the PC helper is not running: click Enable Tx there.`
-      : `Calling ${cq}${df ? ` on a clear spot (${df.toLocaleString('en-US')} Hz)` : ''}${how === 'helper' ? ' (Enable Tx turned on in WSJT-X)' : ''}. The first station to answer gets a report; Halt TX stops it.`);
+      : `Calling ${cq}${df ? ` on a clear spot (${df.toLocaleString('en-US')} Hz)` : ''}${how === 'helper' ? ' (Enable Tx turned on in WSJT-X)' : ''}. The first station to answer gets a report, and after the contact it calls CQ again. Stop CQ ends it.`);
+  };
+  const stopCq = () => {
+    let who: string | null = null;
+    void act(wsjtxApi.stopCq(inst?.id ?? '').then((r) => { who = r.contact; }), () => `CQ stopped.${who ? ` Your contact with ${who} goes on.` : ''}`);
   };
   const logIt = (call: string) => void act(digitalApi.logNow(call), `${call} logged.`);
 
@@ -195,7 +199,7 @@ export default function Digital() {
       </header>
       <Confirmations inst={inst} push={toasts.push} />
 
-      <ActionBar inst={inst} rig={rig} bands={advice?.bands ?? []} act={act} narrow={narrow} tries={data?.firstTries} suggest={advice?.power ?? null} onHalt={halt} onCq={callCq} cqArmed={armedNow?.target === 'CQ' ? armedNow.drop : null} />
+      <ActionBar inst={inst} rig={rig} bands={advice?.bands ?? []} act={act} narrow={narrow} tries={data?.firstTries} suggest={advice?.power ?? null} onHalt={halt} onCq={callCq} onStopCq={stopCq} cqArmed={armedNow?.target === 'CQ' ? armedNow.drop : null} />
 
       {data && !inst && <Setup port={data.listening.port} error={data.listening.error} host={data.listening.advertise} lastHeard={data.lastHeard ?? null} />}
 

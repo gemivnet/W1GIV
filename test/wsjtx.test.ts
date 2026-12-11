@@ -817,6 +817,7 @@ test('a station called earlier that answers late is switched to, but never out o
     const { hub, st, dec, sent, inst } = rig();
     at('00:00.100'); st(); hub.clicked(inst()); st({ dxCall: 'VE3ZZK', txEnabled: true, transmitting: true, txMessage: `VE3ZZK ${me} EM58` });
     at('00:13.000'); st({ dxCall: 'VE3ZZK', txEnabled: true, txMessage: `VE3ZZK ${me} EM58` });
+    if (then.txEnabled === false) { at('00:13.200'); st({ dxCall: 'VE3ZZK', txMessage: `VE3ZZK ${me} EM58` }); } // the server's one call
     if (o.halt) void hub.haltAll(false);
     at('00:30.100'); if (o.key !== false) st({ dxCall: 'W8ZZM', txEnabled: true, transmitting: true, ...then });
     at('00:43.000'); st({ dxCall: 'W8ZZM', txEnabled: true, ...then });
@@ -946,7 +947,7 @@ test('wsjtx: a click 5 s or more into our slot waits for the next one; a Halt, a
   // our own transmission under way is not cut off: it goes once that ends
   const busy = await run('00:36.000', ({ st }) => st({ transmitting: true, txEnabled: true, dxCall: 'W5ZZC', txMessage: `W5ZZC ${me} EM58` }));
   assert.ok(!busy.sent.includes('REPLY'));
-  at('00:43.200'); busy.r.st({ dxCall: 'W5ZZC' }); await nap(250);
+  at('00:42.600'); busy.r.st({ dxCall: 'W5ZZC' }); await nap(250);
   assert.ok(busy.r.sent.includes('REPLY'));
 });
 
@@ -1016,4 +1017,159 @@ test('wsjtx one call: a station clicked during our transmission to another is no
   at('00:32.000'); st({ ...b, transmitting: true });
   at('00:43.100'); st(b);
   assert.deepEqual(sent, ['halt(auto-only)']);
+});
+
+test('CQ run: after the contact it calls CQ again, until it is stopped', async (t) => {
+  clean(t);
+  const r = rig({ txEnabled: false }), { hub, st, sent, inst, log } = r;
+  const cq = `CQ ${me} EM58`, k9 = { dxCall: 'K9ZZB', txMessage: `K9ZZB ${me} RR73` };
+  const FT = String(T.FreeText), count = () => sent.filter((x) => x === FT).length;
+  const go = async () => { hub.cqTick(inst()); await nap(30); };
+  const post = (path: string, b: object) => { const h = hubFor(log, cfg); h.instances = hub.instances; Object.assign(h, { send: (hub as unknown as { send: unknown }).send, audio: hub.audio }); return wsjtx.routes!.find((x) => x.path === path)!.handle({ log, cfg, body: async () => b } as never); };
+  const up = () => { hub.audioReport(0.5, true); hub.pageAt = Date.parse(process.env.W1GIV_FAKE_NOW!); };
+  /** A CQ goes out, K9ZZB answers and gets RR73: all that is left is their 73. */
+  const worked = async (text = cq) => {
+    at('00:00.000'); inst()?.logged.splice(0); st(); if (inst()) { inst().addressed.clear(); inst().lastTx = undefined; inst().stops = 0; inst().stoppedAt = inst().haltSent = inst().noColdAt = undefined; } up(); sent.length = 0;
+    hub.startRun(inst(), text);
+    at('00:15.200'); st({ transmitting: true, txEnabled: true, txMessage: cq }); at('00:28.100'); st({ txEnabled: true, txMessage: cq });
+    at('00:43.500'); r.dec(`${me} K9ZZB EN52`, { timeMs: (12 * 3600 + 30) * 1000 }); await nap(500);
+    for (const [s, m] of [['00:45', '-10'], ['01:15', 'RR73']] as const) {
+      at(`${s}.200`); st({ dxCall: 'K9ZZB', transmitting: true, txEnabled: m !== 'RR73', txMessage: `K9ZZB ${me} ${m}` });
+      at(s === '00:45' ? '00:58.100' : '01:28.100'); st({ dxCall: 'K9ZZB', txEnabled: m !== 'RR73', txMessage: `K9ZZB ${me} ${m}` });
+    }
+    up(); await go();
+    assert.equal(count(), 0, 'not before their turn has gone by');
+    sent.length = 0;
+  };
+  const theirs = (m: string, s = '01:43.600') => { at(s); st(k9); up(); r.dec(m, { timeMs: (12 * 3600 + 90) * 1000 }); };
+
+  await worked(); theirs(`${me} K9ZZB 73`); await go();
+  assert.equal(count(), 1, 'their 73: CQ again'); assert.equal(hub.audioReport(0.5, true).enableTx, true, 'and the helper presses Enable Tx');
+  await go(); assert.equal(count(), 1, 'once');
+  // the CQ is under way: turned off by hand, or by WSJT-X\'s watchdog, it ends
+  at('01:45.500'); st({ transmitting: true, txEnabled: true, txMessage: cq }); at('01:58.100'); st({ txEnabled: true, txMessage: cq }); at('02:02.000'); st({ txMessage: cq }); await go();
+  assert.equal(inst().run, undefined); assert.equal(count(), 1);
+
+  await worked(); at('01:45.100'); st(k9); up(); await go(); assert.equal(count(), 0); at('01:45.400'); up(); await go(); assert.equal(count(), 1, 'no 73 heard: CQ after their turn');
+  await worked(); at('01:47.500'); st(k9); up(); await go(); assert.equal(count(), 0, 'never in the middle of our slot'); at('02:01.000'); up(); await go(); assert.equal(count(), 1);
+  await worked(); theirs(`${me} K9ZZB R-07`); await nap(30); await go(); assert.equal(count(), 0, 'they still ask for RR73');
+  assert.ok(sent.includes('REPLY'));
+  // a station that called as we finished comes before the next CQ
+  await worked(); theirs(`${me} N0ZZD EN10`, '01:43.500'); r.dec(`${me} K9ZZB 73`, { timeMs: (12 * 3600 + 90) * 1000 }); sent.length = 0; await go();
+  assert.deepEqual([count(), sent.filter((x) => x === 'REPLY').length], [0, 1]);
+
+  // what ends it
+  for (const [what, f] of Object.entries({
+    halt: () => hub.haltAll(false),
+    retune: () => st({ ...k9, dialHz: 14_285_000 }),
+    swr: () => hub.stop(inst()),
+    lock: () => hub.holdTx('the NanoVNA', 1000),
+    'someone else clicked': () => hub.answerClick(inst(), { ...inst().decodes.at(-1)!, cq: true, toMe: false, message: 'CQ W5ZZC EM10', call: 'W5ZZC' }),
+    'no page': () => { hub.pageAt = -Infinity; },
+    'no helper': () => { hub.audio.at = null; },
+    'stop cq': () => post('/api/wsjtx/stop-cq', {}),
+  })) { await worked(); theirs(`${me} K9ZZB 73`); await f(); await go(); assert.equal(count(), 0, what); assert.equal(inst().run, undefined, what); hub.releaseTx(); }
+
+  // given up: no answer to our report
+  await worked(); inst().lastTx = { start: Date.parse('2026-12-08T12:00:45.200Z'), end: Date.parse('2026-12-08T12:00:58.100Z'), message: `K9ZZB ${me} -10` }; inst().wait = { dx: 'K9ZZB', since: 0, until: Date.parse('2026-12-08T12:01:31.000Z'), last: '', replied: false };
+  at('01:30.000'); st(k9); up(); await go(); assert.equal(count(), 0); at('01:31.500'); up(); await go(); assert.equal(count(), 1);
+  // transmit off in the middle of a contact for no reason of ours: somebody stopped it
+  await worked(); inst().lastTx = { start: Date.parse('2026-12-08T12:00:45.200Z'), end: Date.parse('2026-12-08T12:00:58.100Z'), message: `K9ZZB ${me} -10` }; inst().wait = undefined;
+  at('02:40.000'); st(k9); up(); await go(); assert.equal(count(), 0); assert.equal(inst().run, undefined);
+  await worked(); at('01:45.200'); st({ ...k9, transmitting: true }); at('01:53.000'); st(k9); assert.equal(inst().run, undefined, 'Halt in WSJT-X');
+
+  // the site: Call CQ starts it, other free text ends it, Stop CQ leaves a contact under way alone
+  at('00:00.000'); st(); up(); await post('/api/wsjtx/freetext', { text: 'CQ N0C EN58', send: true }); assert.equal(inst().run?.text, 'CQ N0C EN58'); assert.ok(hub.json().instances[0]!.run);
+  await post('/api/wsjtx/freetext', { text: 'TNX 73 GL', send: true }); assert.equal(inst().run, undefined);
+  await worked(); hub.startRun(inst(), cq); inst().run!.asked = 'answer'; st({ ...k9, txEnabled: true }); sent.length = 0;
+  assert.deepEqual(await post('/api/wsjtx/stop-cq', {}), { ok: true, contact: 'K9ZZB' }); assert.deepEqual(sent, []); assert.equal(inst().run, undefined);
+  // asked for, but WSJT-X still shows the old message: that is a CQ to stop
+  hub.startRun(inst(), cq); st({ ...k9, txEnabled: true }); await post('/api/wsjtx/stop-cq', {}); assert.ok(sent.includes('HALT(now)'));
+});
+
+test('CQ run: transmit turned off by hand, a retune or a click ends it, whatever it was doing', async (t) => {
+  clean(t);
+  const cq = `CQ ${me} EM58`, rep = { dxCall: 'K9ZZB', txMessage: `K9ZZB ${me} -10` }, rr = { dxCall: 'K9ZZB', txMessage: `K9ZZB ${me} RR73` };
+  const ms = (s: string) => (12 * 3600 + Number(s.slice(0, 2)) * 60 + Number(s.slice(3))) * 1000;
+  const mk = async () => {
+    const r = rig({ txEnabled: false }), { hub, st, sent, inst } = r;
+    const up = () => { hub.audioReport(0.5, true); hub.pageAt = Date.parse(process.env.W1GIV_FAKE_NOW!); };
+    const go = async () => { hub.cqTick(inst()); await nap(30); };
+    const hear = (s: string, m: string, period: string) => { at(s); up(); r.dec(m, { timeMs: ms(period) }); };
+    at('00:00.000'); st(); up(); hub.startRun(inst(), cq);
+    at('00:15.200'); st({ transmitting: true, txEnabled: true, txMessage: cq }); at('00:28.100'); st({ txEnabled: true, txMessage: cq }); sent.length = 0;
+    /** K9ZZB answers and our report begins. */
+    const report = async () => { hear('00:43.500', `${me} K9ZZB EN52`, '00:30'); await nap(450); at('00:45.200'); st({ ...rep, transmitting: true, txEnabled: true }); };
+    /** And our RR73 is done. */
+    const rr73 = async () => { await report(); at('00:58.100'); st({ ...rep, txEnabled: true }); hear('01:13.500', `${me} K9ZZB R-05`, '01:00'); await nap(30); at('01:15.200'); st({ ...rr, transmitting: true, txEnabled: true }); at('01:15.250'); st({ ...rr, transmitting: true }); };
+    const did = () => [sent.filter((x) => x === 'REPLY').length, sent.filter((x) => x === String(T.FreeText)).length];
+    return { ...r, up, go, hear, report, rr73, did };
+  };
+
+  // unticked while our report goes out: a caller later on is not answered, and no CQ comes
+  let x = await mk(); await x.report(); at('00:50.000'); x.st({ ...rep, transmitting: true }); assert.equal(x.inst().run, undefined);
+  at('00:58.100'); x.st(rep); x.sent.length = 0; x.hear('01:43.500', `${me} N0ZZD EN10`, '01:30'); await nap(450); await x.go(); assert.deepEqual(x.did(), [0, 0]);
+  // the watchdog does the same
+  x = await mk(); await x.report(); at('00:50.000'); x.st({ ...rep, transmitting: true, txWatchdog: true }); assert.equal(x.inst().run, undefined);
+  // the server stopping after its one call does not; nor does WSJT-X as RR73 begins
+  x = await mk(); await x.report(); at('00:58.100'); x.st({ ...rep, txEnabled: true }); at('00:58.300'); x.st(rep); assert.ok(x.inst().run);
+  x = await mk(); await x.rr73(); assert.ok(x.inst().run);
+  // unticked between the resume and the CQ, with the old RR73 still in the status
+  at('01:28.100'); x.st(rr); x.hear('01:43.600', `${me} K9ZZB 73`, '01:30'); await x.go(); assert.deepEqual(x.did()[1], 1);
+  at('01:44.000'); x.st({ ...rr, txEnabled: true }); at('01:44.500'); x.st(rr); assert.equal(x.inst().run, undefined);
+  x.sent.length = 0; x.hear('01:44.800', `${me} N0ZZD EN10`, '01:30'); await nap(450); assert.deepEqual(x.did(), [0, 0]);
+
+  // a lost status packet at the end of RR73 ends nothing, and the 73 brings the CQ back
+  x = await mk(); await x.rr73(); at('01:41.800'); x.st({ ...rr, decoding: true }); assert.ok(x.inst().run); x.sent.length = 0;
+  x.hear('01:43.600', `${me} K9ZZB 73`, '01:30'); at('01:43.700'); x.st(rr); await x.go(); assert.deepEqual(x.did(), [0, 1]);
+
+  // a wait that ran out earlier is not this contact's
+  x = await mk(); await x.report(); at('00:58.100'); x.st({ ...rep, txEnabled: true }); at('00:58.300'); x.st(rep); at('01:31.500'); x.st(rep); x.up(); await x.go(); assert.equal(x.did()[1], 1, 'given up');
+  assert.equal(x.inst().wait, undefined);
+
+  // Stop CQ stops whatever CQ goes out: WSJT-X's own after our RR73, or ours when it took no notice of the answer
+  x = await mk(); await x.report(); at('00:58.100'); x.st({ ...rep, txEnabled: true }); at('01:15.200'); x.st({ transmitting: true, txEnabled: true, txMessage: cq }); x.sent.length = 0;
+  assert.deepEqual(await x.hub.stopCq(x.inst()), { contact: null }); assert.ok(x.sent.includes('HALT(now)'));
+  // a station double-clicked in WSJT-X: his own call, so no CQ after it
+  x = await mk(); at('00:45.200'); x.st({ dxCall: 'W5ZZC', transmitting: true, txEnabled: true, txMessage: `W5ZZC ${me} EM58` }); assert.equal(x.inst().run, undefined);
+
+  // the dial moved by hand while CQ is called: the CQ stops too
+  x = await mk(); at('00:33.000'); x.st({ txEnabled: true, txMessage: cq, dialHz: 14_080_000 }); await x.go(); assert.ok(x.sent.includes('HALT(now)')); assert.equal(x.inst().run, undefined);
+  // and Enable Tx asked for just before a stop is not pressed after it
+  x = await mk(); await x.rr73(); at('01:28.100'); x.st(rr); x.hear('01:43.600', `${me} K9ZZB 73`, '01:30'); await x.go(); x.hub.dropPlans(x.inst()); at('01:43.900'); x.st({ ...rr, dialHz: 7_074_000 });
+  assert.equal(x.hub.audioReport(0.5, true).enableTx, undefined);
+});
+
+test('CQ run: after a stop nobody is answered, however lately something was clicked', async (t) => {
+  clean(t);
+  const cq = `CQ ${me} EM58`, rep = { dxCall: 'K9ZZB', txMessage: `K9ZZB ${me} -10` }, rr = { dxCall: 'K9ZZB', txMessage: `K9ZZB ${me} RR73` };
+  const ms = (s: string) => (12 * 3600 + Number(s.slice(0, 2)) * 60 + Number(s.slice(3))) * 1000;
+  const mk = async () => {
+    const r = rig({ txEnabled: false }), { hub, st, sent, inst } = r;
+    const hear = async (s: string, m: string, period: string) => { at(s); hub.audioReport(0.5, true); hub.pageAt = Date.parse(process.env.W1GIV_FAKE_NOW!); r.dec(m, { timeMs: ms(period) }); await nap(450); };
+    at('00:00.000'); st(); hub.audioReport(0.5, true); hub.clicked(inst()); hub.startRun(inst(), cq);
+    at('00:15.200'); st({ transmitting: true, txEnabled: true, txMessage: cq });
+    const report = async () => { at('00:28.100'); st({ txEnabled: true, txMessage: cq }); await hear('00:43.500', `${me} K9ZZB EN52`, '00:30'); at('00:45.200'); st({ ...rep, transmitting: true, txEnabled: true }); };
+    const rr73 = async () => { await report(); at('00:58.100'); st({ ...rep, txEnabled: true }); at('00:58.300'); st(rep); await hear('01:13.500', `${me} K9ZZB R-05`, '01:00'); at('01:15.200'); st({ ...rr, transmitting: true }); };
+    return { ...r, hear, report, rr73, keyed: () => sent.filter((x) => x === 'REPLY' || x === String(T.FreeText)).length };
+  };
+  for (const [what, f] of Object.entries<(x: Awaited<ReturnType<typeof mk>>) => unknown>({
+    unticked: (x) => { at('00:28.100'); x.st({ txEnabled: true, txMessage: cq }); at('00:30.000'); x.st({ txMessage: cq }); },
+    'Halt in WSJT-X': (x) => { at('00:20.000'); x.st({ txMessage: cq }); },
+    'SWR stop': async (x) => { at('00:20.000'); await x.hub.stop(x.inst()); x.st({ txMessage: cq }); },
+    'Stop CQ': async (x) => { at('00:20.000'); await x.hub.stopCq(x.inst()); x.st({ txMessage: cq }); },
+  })) { const x = await mk(); await f(x); x.sent.length = 0; await x.hear('00:43.500', `${me} K9ZZB EN52`, '00:30'); assert.equal(x.keyed(), 0, what); }
+  // in the middle of the contact: their answer is not taken up either
+  let x = await mk(); await x.report(); at('00:50.000'); x.st(rep); x.sent.length = 0; await x.hear('01:13.500', `${me} K9ZZB R-05`, '01:00'); assert.equal(x.keyed(), 0);
+  x = await mk(); await x.rr73(); at('01:20.000'); x.st(rr); x.sent.length = 0; await x.hear('02:13.500', `${me} N0ZZD EN10`, '02:00'); assert.equal(x.keyed(), 0, 'our RR73 cut short');
+  x = await mk(); await x.rr73(); await x.hub.stopCq(x.inst()); at('01:28.100'); x.st(rr); x.sent.length = 0; await x.hear('02:13.500', `${me} N0ZZD EN10`, '02:00'); assert.equal(x.keyed(), 0, 'Stop CQ in the contact');
+  // but that contact is finished: they ask for our RR73 again
+  x = await mk(); await x.rr73(); at('01:28.100'); x.st(rr); await x.hub.stopCq(x.inst()); x.sent.length = 0; await x.hear('01:43.500', `${me} K9ZZB R-05`, '01:30'); assert.equal(x.keyed(), 1);
+  // the transmit lock: not the one that was being waited for either
+  x = await mk(); await x.report(); at('00:58.100'); x.st({ ...rep, txEnabled: true }); at('00:58.300'); x.st(rep); x.hub.holdTx('the NanoVNA', 60_000); x.sent.length = 0; await x.hear('01:13.500', `${me} K9ZZB R-05`, '01:00'); assert.equal(x.keyed(), 0, 'transmit lock');
+  // and the next click starts over
+  x = await mk(); at('00:20.000'); x.st({ txMessage: cq }); at('00:25.000'); x.hub.clicked(x.inst()); x.sent.length = 0; await x.hear('00:43.500', `${me} K9ZZB EN52`, '00:30'); assert.equal(x.keyed(), 1);
+  // WSJT-X sends RR73 again by itself while the next CQ waits: Enable Tx going off then is no stop
+  x = await mk(); await x.rr73(); at('01:28.100'); x.st(rr); x.inst().run!.asked = 'cq'; x.inst().run!.askedAt = Date.parse(process.env.W1GIV_FAKE_NOW!); at('01:59.000'); x.st({ ...rr, txEnabled: true });
+  x.inst().addressed.set('K9ZZB|20M', { call: 'K9ZZB', band: '20M', at: Date.parse('2026-12-08T12:02:13.500Z'), utc: '120200', snr: -10, message: `${me} K9ZZB R-05` }); at('02:15.200'); x.st(rr); assert.ok(x.inst().run);
 });

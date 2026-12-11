@@ -505,7 +505,7 @@ test('60 m rules: power lowered before the dial moves into the segment; off-allo
   // the radio is at 50 W on 20 m; FT8 on 60 m
   const st = await setRig(log, r.id, { freq: 5_357_000, mode: 'PKTUSB' });
   const cmds = f.seen.filter((c) => /^\+[LFM] /.test(c));
-  assert.deepEqual(cmds.slice(-3), ['+L RFPOWER 0.091', '+M PKTUSB 0', '+F 5357000'], 'into 60 m: power first, then the mode, then the dial');
+  assert.deepEqual(cmds.slice(-3), ['+L RFPOWER 0.091', '+M PKTUSB 3000', '+F 5357000'], 'into 60 m: power first, then the mode, then the dial');
   assert.match(st.notice!, /Power set to 9.1 W: the 60 m limit/);
   await assert.rejects(setRig(log, r.id, { power: 15 }), /over the 60 m limit of 9.1 W/);
   await assert.rejects(setRig(log, r.id, { freq: 5_287_200 }), /outside the 60 m allocation/);

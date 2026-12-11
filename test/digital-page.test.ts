@@ -199,7 +199,7 @@ test('digital: alerts are rate limited', () => {
 test('digital: what the filters let through, which is also what dings', () => {
   const i = inst([], { who: { K9ZZA: { name: '', place: '', state: 'IL' } } } as Partial<WInstance>);
   const awards = { dxcc: { worked: ['291', '230'], confirmed: ['291'] }, states: { worked: ['IL', 'OH'], confirmed: ['OH'] } };
-  const f = { highlight: true, cqOnly: true, needOnly: true, hearMe: false, gridOnly: false, gridBand: false }, ok = (d: WDecode, o = f) => passes(d, o, { inst: i, awards, advice: null });
+  const f = { highlight: true, cqOnly: true, needOnly: true, hearMe: false, gridOnly: false, gridBand: false, minSnr: -25 }, ok = (d: WDecode, o = f) => passes(d, o, { inst: i, awards, advice: null });
   assert.equal(ok(dec('CQ K9ZZA EN51', 20, { dxcc: 291 })), true, 'a state not confirmed');
   assert.equal(ok(dec('CQ W8ZZD EN82', 20, { dxcc: 291 })), false, 'nothing new');
   assert.equal(ok(dec('CQ DL1ZZB JO31', 20, { dxcc: 230 })), true, 'a country not confirmed');
@@ -212,7 +212,7 @@ test('digital: what the filters let through, which is also what dings', () => {
 test('digital: a new station makes one sound, by what it is and whether it can be called', () => {
   const advice = { calls: Object.fromEntries(([['V31ZZ', 'entity', 'New DXCC: Belize'], ['K5ZZQ', 'state-confirm', 'Unconfirmed state: Texas'], ['W8ZZD', 'call', 'Never contacted']] as const)
     .map(([c, kind, text]) => [c, { hears: null, why: [{ kind, text, big: kind === 'entity' }], worked: null, missed: 0, score: 1 }])) } as NewOptions['advice'];
-  const f = { highlight: true, cqOnly: false, needOnly: true, hearMe: false, gridOnly: false, gridBand: false };
+  const f = { highlight: true, cqOnly: false, needOnly: true, hearMe: false, gridOnly: false, gridBand: false, minSnr: -25 };
   const found = (msgs: [string, number, Partial<WDecode>?][], o: Partial<NewOptions> = {}) => {
     const i = inst(msgs.map(([m, s, x]) => dec(m, s, x)));
     return newStations(i, { filters: f, awards: undefined, advice, busy: null, stalled: null, opened: 0, now: NOW, hidden: false, ...o }).map((n) => `${n.call} ${n.kind}`);
@@ -257,4 +257,14 @@ test('answer next: past a third of our slot a click waits for the next one, as o
   // heard at 12:00:15, so our slots are 12:00:30 and 12:01:00
   const x = (hms: string) => waitsForNext('120015', 15, at(hms));
   assert.deepEqual(['12:00:28', '12:00:34.9', '12:00:35', '12:00:44', '12:00:46', '12:01:02', '12:01:06'].map(x), [false, false, true, true, false, false, true]);
+});
+
+test('digital: the weakest signal to list', () => {
+  const i = inst([], { status: status({ dxCall: 'W8ZZD' }) } as Partial<WInstance>);
+  const f = { highlight: true, cqOnly: false, needOnly: false, hearMe: false, gridOnly: false, gridBand: false, minSnr: -17 };
+  const ok = (m: string, snr: number, minSnr = -17) => passes(dec(m, 20, { snr }), { ...f, minSnr }, { inst: i, awards: undefined, advice: null });
+  assert.deepEqual([ok('CQ K9ZZA EN51', -17), ok('CQ K9ZZA EN51', -18), ok('CQ K9ZZA EN51', -24, -25)], [true, false, true]);
+  assert.equal(ok(`${ME} K9ZZA EN51`, -24), true, 'a call to us always shows');
+  assert.equal(ok('CQ W8ZZD EN82', -20), true, 'so does the station being called');
+  assert.equal(passes(dec('CQ V31ZZ EK57', 20, { snr: -22, needed: 'entity' }), f, { inst: i, awards: undefined, advice: null }), true, 'and a new country');
 });

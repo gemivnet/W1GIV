@@ -34,6 +34,8 @@ contact: load it before changing anything that can transmit, and before any push
 | `src/extras.ts` | awards (DXCC entity from the ADIF field, else the cty resolver; WAS, WAZ, VUCC, by rig), WA7BNM contest RSS (6 h cache), `clock()` (honours `W1GIV_FAKE_NOW`), static file serving |
 | `src/features/` | one module per feature (`types.ts`: `schema`, `routes`, `start`), listed in `index.ts`, mounted by server.ts, schemas applied by the CLI. lookup (local FCC build, callook, QRZ XML, cty), dxcc (AD1C cty.csv), solar (N0NBH), spots (DX cluster, POTA, RBN), sats (CelesTrak + SatNOGS, satellite.js), nets (net directory and hamfest sheets, own nets, check-ins), rigs/ (inventory, memories, rigctld client, antenna lab, WSPR A/B) |
 | `src/features/wsjtx.ts` | the WSJT-X UDP link: status, decodes, replies, the number of tries, late answers, what is logged and what is held |
+| `src/features/cqrun.ts` | calling CQ again after each contact: when to, when that ends |
+| `src/features/rxwidth.ts` | keeps the radio's receive filter at 3 kHz while WSJT-X runs FT8 or FT4 |
 | `src/features/digital/` | Digital page advice: who hears us (`hears`), award reasons (`awards`), chance of an answer (`chance`), who to call (`rank`), a power to try (`power`), the contact under way (`strip`), how tries went (`tries`). Advice only |
 | `src/features/boost.ts`, `perf.ts`, `grids.ts` | double power for a repeated report; station performance; the grid map |
 | `desktop/` | PowerShell helpers for the PC beside the radio (audio level, Enable Tx, restarts, NanoVNA) |

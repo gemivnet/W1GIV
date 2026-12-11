@@ -541,6 +541,18 @@ test('quiet offsets: the widest gaps, and from our own periods when there are en
   assert.ok(!quietSpots(s.inst).some((x) => x.df >= 1450 && x.df <= 1650));
 });
 
+test('quiet offsets: never above what we can hear', () => {
+  const log = setup(), s = station(log), t = Math.floor(Date.now() / (2 * P)) * 2 * P - 4 * P;
+  for (let f = 400; f <= 2400; f += 40) if (f < 1400 || f > 1520) s.decode(`CQ K9Z${String.fromCharCode(65 + (f / 40) % 26)}A EN51`, { at: t, df: f });
+  // nothing decoded up there: deaf, not clear
+  assert.ok(quietSpots(s.inst).every((x) => x.df + 50 <= 2400), JSON.stringify(quietSpots(s.inst)));
+  const spot = quietSpots(s.inst)[0]!.df;
+  s.inst.status!.txDf = 2550; assert.equal(cqSpot(s.inst), spot, 'and it leaves there');
+  // once something is heard up there, it is a place like any other
+  s.decode('CQ W8ZZD EN82', { at: t, df: 2900 });
+  s.inst.status!.txDf = 2500; assert.equal(cqSpot(s.inst), null);
+});
+
 test('session: since the last two hours of nothing', () => {
   const log = setup(), now = Date.now();
   assert.equal(sessionNow(log), null);

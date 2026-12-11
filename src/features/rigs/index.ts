@@ -843,6 +843,8 @@ function streamAll(ctx: Ctx, log: Log): void {
 const MODE_RE = /^[A-Z]{2,8}$/;
 
 export const FREQ_MIN = 100_000, FREQ_MAX = 10_000_000_000, PASSBAND_MAX = 20_000;
+/** The receive filter for data modes: a radio's own default can be narrower than FT8 is wide. */
+export const DATA_HZ = 3000;
 
 function checkBusy(log: Log, id: number): void {
   const h = rigHolder(log, id);
@@ -922,7 +924,7 @@ export async function setRig(log: Log, id: number, b: Record<string, unknown>, o
   }
   if (freq === undefined && mode === undefined && asked === undefined) throw new Bad('send freq, mode and/or power');
   if (mode !== undefined && !MODE_RE.test(mode)) throw new Bad(`not a hamlib mode: ${mode}`);
-  const pb = b.passband === undefined ? 0 : num(b.passband) ?? 0;
+  const pb = b.passband === undefined ? (mode && /^PKT[UL]SB$/.test(mode) ? DATA_HZ : 0) : num(b.passband) ?? 0;
   if (!(Number.isInteger(pb) && pb >= 0 && pb <= PASSBAND_MAX)) throw new Bad(`passband must be 0 to ${PASSBAND_MAX} Hz (0 = the rig's default)`);
   checkBusy(log, id);
   const w = watcher(log, id);

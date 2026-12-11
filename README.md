@@ -75,7 +75,7 @@ WSJT-X keeps decoding and transmitting; the page does everything else.
 - **Mode, band and power** from the header: the band dropdown tunes the radio to the mode's dial frequency.
   A 15-second period clock shows where the cycle is.
 - **Call CQ**, and the server answers the first station that replies (WSJT-X's "Call 1st"); the exchange runs on
-  WSJT-X's auto-sequencing.
+  WSJT-X's auto-sequencing, and after the contact it calls CQ again, until Stop CQ.
 - **A few calls, then stop**: a station that does not answer gets two calls (settable), not a repeat every period
   until the watchdog.
 - **More power for a repeated report**: when a station has not copied your report, the power doubles, up to 50 W, for

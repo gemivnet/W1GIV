@@ -136,7 +136,11 @@ function needs(d: WDecode, o: { inst: WInstance; awards: WsjtxReply['awards']; a
   if (a) return a.why.some((w) => w.kind !== 'call' && w.kind !== 'entity-band' && !w.weak);
   return d.needed === 'entity' || awardChips(d, o.inst.who?.[d.call ?? '']?.state, o.awards).length > 0;
 }
-export interface Filters { highlight: boolean; cqOnly: boolean; needOnly: boolean; hearMe: boolean; gridOnly: boolean; gridBand: boolean }
+/** A new country, zone or state, however weak. */
+const rare = (d: WDecode, o: { advice: { calls: Record<string, CallAdvice> } | null }) => { const a = d.call ? o.advice?.calls[d.call] : undefined; return a ? a.why.some((w) => w.big) : d.needed === 'entity'; };
+export interface Filters { highlight: boolean; cqOnly: boolean; needOnly: boolean; hearMe: boolean; gridOnly: boolean; gridBand: boolean; /** The weakest signal worth listing, dB; ANY_SNR for all. */ minSnr: number }
+/** The signal slider's left end lists everybody. Its start: most stations weaker than that did not answer him. */
+export const ANY_SNR = -25, START_SNR = -17;
 /** Any of the filters that pick out something new. */
 export const seeking = (f: Filters) => f.needOnly || f.gridOnly || f.gridBand;
 /** The same, as the server's advice takes it. */
@@ -149,7 +153,8 @@ export function newGrid(a: CallAdvice | undefined, f: Pick<Filters, 'gridOnly' |
 /** Whether the band activity filters let a row through. */
 export function passes(d: WDecode, f: Filters, o: { inst: WInstance; awards: WsjtxReply['awards']; advice: { calls: Record<string, CallAdvice> } | null }): boolean {
   return !!d.toMe || (
-    (!f.cqOnly || (d.cq && !workedHere(d) && !d.notForMe))
+    (f.minSnr <= ANY_SNR || d.snr >= f.minSnr || !!d.wspr || rare(d, o) || (!!d.call && bare(d.call) === bare(o.inst.status?.dxCall)))
+    && (!f.cqOnly || (d.cq && !workedHere(d) && !d.notForMe))
     && (!seeking(f) || (f.needOnly && needs(d, o)) || !!newGrid(o.advice?.calls[d.call ?? ''], f))
     && (!f.hearMe || !o.advice || canHear(d.call ? o.advice.calls[d.call]?.hears : null)));
 }
