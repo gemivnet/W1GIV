@@ -103,7 +103,9 @@ export interface ScanState {
   /** the radio is transmitting ('tx') or PTT cannot be read ('unknown'): the scan holds and does not retune */
   tx?: 'tx' | 'unknown' | false;
   /** what the radio was set to before, and how putting it back went */
-  before?: { freq: number; mode?: string; passband?: number; preamp: number | null; att: number | null };
+  before?: { freq: number; mode?: string; passband?: number; preamp: number | null; att: number | null; tuner?: string | null };
+  /** the tuner was switched to bypass for the scan (true), could not be (false), or its state could not be read (null) */
+  bypassed?: boolean | null;
   restore?: { ok: boolean; warnings: string[] };
   /** settings that change readings, as they were during the scan */
   agc: string | null; nb: string | null;
@@ -132,11 +134,21 @@ async function receiving(c: CommandLink, ms: number): Promise<boolean> {
 }
 /** What a scan saves while it runs, so the radio can be put back even if the scan or the server dies. */
 interface Saved { rig: number; at: string; before: NonNullable<ScanState['before']>; scan?: number; last?: number; prev?: number }
-/** Frequency, mode, preamp and attenuator as they were. */
-async function putBack(c: CommandLink, b: Saved['before'], snap?: VfoSnapshot): Promise<{ ok: boolean; warnings: string[] }> {
-  const r = await restoreVfo(c, snap ?? { a: { freq: b.freq, mode: b.mode, passband: b.passband } });
+/** Frequency and mode (unless `retune` is false), preamp, attenuator and tuner as they were. */
+async function putBack(c: CommandLink, b: Saved['before'], snap?: VfoSnapshot, retune = true): Promise<{ ok: boolean; warnings: string[] }> {
+  const r = retune ? await restoreVfo(c, snap ?? { a: { freq: b.freq, mode: b.mode, passband: b.passband } }) : { ok: true, warnings: [] as string[] };
   if (b.preamp) await twice(c, `L PREAMP ${b.preamp}`).catch(() => { r.ok = false; r.warnings.push('the preamp could not be put back on'); });
   if (b.att) await twice(c, `L ATT ${b.att}`).catch(() => { r.ok = false; r.warnings.push('the attenuator could not be put back on'); });
+  if (b.tuner === '1') {
+    // the radio's tuner on again (out of bypass). That alone does not transmit; if the radio keys anyway, it is unkeyed
+    await twice(c, 'U TUNER 1').catch(() => { r.ok = false; r.warnings.push('the tuner could not be switched back on: press TUNE once on the radio'); });
+    await sleep(Math.min(500, DWELL_MS * 2));
+    if ((await readPtt(c)) !== '0') {
+      await c.command('U TUNER 0').catch(() => {}); await c.command('T 0').catch(() => {});
+      // not retried later (that would key again): the rest is back, so the record is done
+      r.warnings.push('the radio keyed when the tuner was switched back on, so it was unkeyed and the tuner left in bypass: press TUNE once on the radio');
+    }
+  }
   return r;
 }
 /** Give up holding after this long: PTT unreadable for 30 s, or a transmission of 5 minutes. */
@@ -169,9 +181,10 @@ export class NoiseScan {
       snap = await snapshotVfo(c);
       preamp = await soft(c, 'l PREAMP'); att = await soft(c, 'l ATT');
       s.agc = await soft(c, 'l AGC'); s.nb = await soft(c, 'u NB');
-      s.before = { freq: snap.a.freq, mode: snap.a.mode, passband: snap.a.passband, preamp: preamp === null ? null : Number(preamp), att: att === null ? null : Number(att) };
-      s.id = Number(db.prepare('INSERT INTO noise_scans (started, rig, status, total, mode, passband, agc, nb, preamp_before, att_before) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(s.started, s.rig, 'scanning', s.total, SCAN_MODE, SCAN_PASSBAND, s.agc, s.nb, s.before.preamp, s.before.att).lastInsertRowid);
+      const tuner = await soft(c, 'u TUNER');
+      s.before = { freq: snap.a.freq, mode: snap.a.mode, passband: snap.a.passband, preamp: preamp === null ? null : Number(preamp), att: att === null ? null : Number(att), tuner };
+      s.id = Number(db.prepare('INSERT INTO noise_scans (started, rig, status, total, mode, passband, agc, nb, preamp_before, att_before, tuner_before) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(s.started, s.rig, 'scanning', s.total, SCAN_MODE, SCAN_PASSBAND, s.agc, s.nb, s.before.preamp, s.before.att, tuner).lastInsertRowid);
       // kept until the radio is back as it was, so a scan or server that dies in the middle still puts it back (see restoreLeftover)
       const saved: Saved = { rig: s.rig, at: clock().toISOString(), before: s.before, scan: s.id };
       // the step being set and the one before (a retune that failed leaves the radio on the earlier one); `at` kept fresh
@@ -180,6 +193,10 @@ export class NoiseScan {
       save();
       if (preamp !== null && Number(preamp) !== 0) await twice(c, 'L PREAMP 0').catch(() => {});
       if (att !== null && Number(att) !== 0) await twice(c, 'L ATT 0').catch(() => {});
+      // the tuner in bypass: its match for the band it was last tuned on would mute every other band
+      if (tuner === '1') await twice(c, 'U TUNER 0').catch(() => {});
+      s.bypassed = tuner === null ? null : (await soft(c, 'u TUNER')) === '0';
+      db.prepare('UPDATE noise_scans SET bypassed = ? WHERE id = ?').run(s.bypassed === null ? null : Number(s.bypassed), s.id);
       const add = db.prepare('INSERT OR REPLACE INTO noise_points (scan, hz, db) VALUES (?, ?, ?)');
       let band: string | null | undefined, heldSince = 0;
       for (let i = 0; i < this.plan.length && !this.stopFlag;) {
@@ -282,10 +299,8 @@ export async function restoreLeftover(log: Log, link?: () => Promise<CommandLink
         if (!link) await rigHooks.quiet(log, saved.rig);
         r = await putBack(c, b);
       } else {
-        // never retuned: only the preamp and attenuator were changed
-        r = { ok: true, warnings: [] };
-        if (b.preamp) await twice(c, `L PREAMP ${b.preamp}`).catch(() => { r.ok = false; });
-        if (b.att) await twice(c, `L ATT ${b.att}`).catch(() => { r.ok = false; });
+        // never retuned: only the preamp, attenuator and tuner were changed
+        r = await putBack(c, b, undefined, false);
       }
       if (r.ok) {
         log.setState('noise.restore', '');
@@ -367,10 +382,10 @@ export function logger(log: Log, hub: () => Pick<Hub, 'instances'> | undefined, 
 
 // ── Reading it back ──────────────────────────────────────────────────────────────────────────────────────────────
 
-interface ScanRow { id: number; started: string; finished: string | null; rig: number; status: string; total: number; done: number; mode: string; passband: number; agc: string | null; nb: string | null; preamp_before: number | null; att_before: number | null; error: string | null; restore: string | null }
+interface ScanRow { id: number; started: string; finished: string | null; rig: number; status: string; total: number; done: number; mode: string; passband: number; agc: string | null; nb: string | null; preamp_before: number | null; att_before: number | null; tuner_before: string | null; bypassed: number | null; error: string | null; restore: string | null }
 const scanJson = (r: ScanRow) => ({
   id: r.id, started: r.started, finished: r.finished, status: r.status, total: r.total, done: r.done, mode: r.mode, passband: r.passband,
-  agc: r.agc, nb: r.nb, preampBefore: r.preamp_before, attBefore: r.att_before, error: r.error, restore: r.restore ? JSON.parse(r.restore) as ScanState['restore'] : null,
+  agc: r.agc, nb: r.nb, preampBefore: r.preamp_before, attBefore: r.att_before, tunerBefore: r.tuner_before, bypassed: r.bypassed === null ? null : r.bypassed === 1, error: r.error, restore: r.restore ? JSON.parse(r.restore) as ScanState['restore'] : null,
 });
 
 export function listScans(log: Log) {
@@ -432,7 +447,7 @@ export const noise: Feature = {
 CREATE TABLE IF NOT EXISTS noise_scans (
   id INTEGER PRIMARY KEY, started TEXT NOT NULL, finished TEXT, rig INTEGER, status TEXT NOT NULL, total INTEGER NOT NULL DEFAULT 0,
   done INTEGER NOT NULL DEFAULT 0, mode TEXT NOT NULL, passband INTEGER NOT NULL, agc TEXT, nb TEXT, preamp_before REAL, att_before REAL,
-  error TEXT, restore TEXT
+  error TEXT, restore TEXT, tuner_before TEXT, bypassed INTEGER
 );
 CREATE TABLE IF NOT EXISTS noise_points (scan INTEGER NOT NULL, hz INTEGER NOT NULL, db REAL NOT NULL, PRIMARY KEY (scan, hz)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS noise_log (
@@ -473,7 +488,12 @@ CREATE INDEX IF NOT EXISTS noise_log_band ON noise_log(band, at);`,
     // nothing scans at start: a row still marked as scanning was cut short by a restart
     log.db.prepare("UPDATE noise_scans SET status = 'stopped', error = 'the server restarted during the scan' WHERE status = 'scanning'").run();
     // a table from before the station column
-    if (!(log.db.prepare('PRAGMA table_info(noise_log)').all() as { name: string }[]).some((c) => c.name === 'station')) log.db.exec("ALTER TABLE noise_log ADD COLUMN station TEXT NOT NULL DEFAULT ''");
+    const cols = (t: string) => (log.db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((c) => c.name);
+    if (!cols('noise_log').includes('station')) log.db.exec("ALTER TABLE noise_log ADD COLUMN station TEXT NOT NULL DEFAULT ''");
+    // tables from before the tuner was bypassed for scans
+    const sc = cols('noise_scans');
+    if (!sc.includes('tuner_before')) log.db.exec('ALTER TABLE noise_scans ADD COLUMN tuner_before TEXT');
+    if (!sc.includes('bypassed')) log.db.exec('ALTER TABLE noise_scans ADD COLUMN bypassed INTEGER');
     const back = () => { void restoreLeftover(log).then((r) => { if (r) console.log(`noise scan left over: ${r}`); }); };
     const t = setTimeout(back, 15_000), iv = setInterval(back, 30_000);
     const stopLog = logger(log, () => hubs.get(log), () => liveStation(cfg.stations)?.id ?? '');

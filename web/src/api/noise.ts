@@ -12,6 +12,8 @@ export interface ScanState {
 export interface ScanRow {
   id: number; started: string; finished: string | null; status: string; total: number; done: number; mode: string; passband: number;
   agc: string | null; nb: string | null; preampBefore: number | null; attBefore: number | null; error: string | null;
+  /** the radio's tuner was put in bypass for the scan; null for a scan from before that, or a radio that does not say */
+  tunerBefore: string | null; bypassed: boolean | null;
   restore: { ok: boolean; warnings: string[] } | null;
 }
 export interface BandFloor { band: string; from: number; to: number; n: number; floor: number | null; median: number | null; refs: Record<RefKey, number> }

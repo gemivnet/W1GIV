@@ -24,7 +24,7 @@ function setup() {
 
 /** A rig with a noise level per frequency; records the commands it was sent. Starts on 14.074 PKTUSB, preamp on. */
 function fakeRig(level: (hz: number) => number) {
-  const rig = { f: 14_074_000, m: 'PKTUSB', pb: 3000, ptt: '0' as string | null, preamp: '10', att: '0' };
+  const rig = { f: 14_074_000, m: 'PKTUSB', pb: 3000, ptt: '0' as string | null, preamp: '10', att: '0', tuner: '1', keyOnTuner: false, tunerDuring: new Set<string>() };
   const sent: string[] = [], retunedUnderTx: number[] = [];
   return {
     sent, rig, retunedUnderTx,
@@ -39,6 +39,10 @@ function fakeRig(level: (hz: number) => number) {
         if (cmd.startsWith('M ')) { const [, m, pb] = cmd.split(' '); rig.m = m!; if (Number(pb)) rig.pb = Number(pb); }
         if (cmd.startsWith('L PREAMP ')) rig.preamp = cmd.slice(9);
         if (cmd.startsWith('L ATT ')) rig.att = cmd.slice(6);
+        if (cmd.startsWith('U TUNER ')) { rig.tuner = cmd.slice(8); if (rig.tuner === '1' && rig.keyOnTuner) rig.ptt = '1'; }
+        if (cmd === 'T 0') rig.ptt = '0';
+        if (cmd === 'u TUNER') return { lines: [rig.tuner], values: {} };
+        if (cmd === 'l STRENGTH') rig.tunerDuring.add(rig.tuner);
         if (cmd === 'f') return { lines: [`Frequency: ${rig.f}`], values: { Frequency: String(rig.f) } };
         if (cmd === 'm') return { lines: [`Mode: ${rig.m}`, `Passband: ${rig.pb}`], values: { Mode: rig.m, Passband: String(rig.pb) } };
         if (cmd === 'l STRENGTH') return { lines: [String(level(rig.f) + (rig.preamp === '0' ? 0 : 10))], values: {} };
@@ -105,6 +109,10 @@ test('noise: a scan reads every step with the preamp off, holds under PTT, then 
   assert.equal(fake.rig.f, 14_074_000);
   assert.equal(fake.rig.m, 'PKTUSB');
   assert.equal(fake.rig.preamp, '10', 'preamp back on as it was');
+  assert.deepEqual([...fake.rig.tunerDuring], ['0'], 'every reading with the tuner in bypass');
+  assert.equal(fake.rig.tuner, '1', 'the tuner back on after it');
+  assert.equal(d.scan.bypassed, true);
+  assert.equal(d.scan.tunerBefore, '1');
   assert.equal(s.restore?.ok, true);
   assert.equal(rigHolder(log, rig.id), undefined);
   assert.ok(Number.isFinite(rigFreedAt(log, rig.id)), 'auto-tune ignores the dial coming back for a minute after this');
@@ -211,4 +219,18 @@ test('noise: a radio still transmitting when the scan ends is not retuned; it is
   assert.match((await restoreLeftover(log, fake.link))!, /moved since/);
   assert.equal(fake.rig.f, 18_100_000);
   assert.equal(log.getState('noise.restore'), '');
+});
+
+test('noise: a radio that keys when its tuner is switched back on is unkeyed at once, and the tuner left in bypass', async () => {
+  const { log } = setup();
+  const fake = fakeRig(() => -20);
+  fake.rig.keyOnTuner = true;
+  const s = startScan(log, fake.link, scanPlan(14_000_000, 14_030_000), 5);
+  await until(() => s.status !== 'scanning');
+  assert.equal(fake.rig.ptt, '0', 'unkeyed');
+  assert.equal(fake.rig.tuner, '0');
+  assert.match(s.restore!.warnings.join(' '), /press TUNE once/);
+  assert.equal(log.getState('noise.restore'), '', 'never tried again (it would key again)');
+  assert.equal(await restoreLeftover(log, fake.link), null);
+  assert.equal(fake.rig.ptt, '0');
 });

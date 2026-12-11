@@ -36,6 +36,7 @@ const base = `http://127.0.0.1:${port}`;
 // ── the radio ──
 let freq = 14_074_000, ptt = false, radioOn = true;
 const socks = new Set<Socket>();
+let tuner = '1';
 const level: Record<string, string> = { STRENGTH: '-20', RFPOWER: '0.30', SWR: '1.4', RFPOWER_METER_WATTS: '28', RFPOWER_METER: '0.28', ALC: '0.2', PREAMP: '0', ATT: '0' };
 /** Invented S-meter readings for the Noise page: noise falling with frequency, broadcasters, and FT8 signals in the period. */
 function simStrength(): number {
@@ -57,7 +58,7 @@ const rig = tcp((s) => {
       const ok = (name: string, body = '') => s.write(`${name}:\n${body}RPRT 0\n`);
       if (c === 'f') ok('get_freq', `Frequency: ${freq}\n`); else if (c === 'm') ok('get_mode', 'Mode: PKTUSB\nPassband: 3000\n');
       else if (c === 't') ok('get_ptt', `PTT: ${ptt ? 1 : 0}\n`); else if (c === 'F') { freq = Number(a[0]); ok('set_freq'); } else if (c === 'M') ok('set_mode');
-      else if (c === 'L') { level[a[0]!] = a[1]!; ok('set_level'); } else if (c === 'T') { note(`RADIO KEYED OVER CAT: T ${a[0]}`); ok('set_ptt'); }
+      else if (c === 'L') { level[a[0]!] = a[1]!; ok('set_level'); } else if (c === 'U' && a[0] === 'TUNER') { tuner = a[1]!; ok('set_func'); } else if (c === 'u' && a[0] === 'TUNER') s.write(`get_func: TUNER\n${tuner}\nRPRT 0\n`); else if (c === 'T') { note(`RADIO KEYED OVER CAT: T ${a[0]}`); ok('set_ptt'); }
       else if (c === 'l' && a[0] === 'STRENGTH') s.write(`get_level: STRENGTH\n${ptt ? -54 : simStrength()}\nRPRT 0\n`);
       else if (c === 'l') s.write(level[a[0]!] !== undefined ? `get_level: ${a[0]}\n${level[a[0]!]}\nRPRT 0\n` : `get_level: ${a[0]}\nRPRT -11\n`);
       else s.write(`${c}:\nRPRT -11\n`);

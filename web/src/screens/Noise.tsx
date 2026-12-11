@@ -108,7 +108,7 @@ function ScanCard({ v, rigOnline, onChange }: { v: NoiseView; rigOnline: boolean
   }, [shown, live?.id, live?.status]);
   const start = async () => {
     const mins = Math.round((v.steps * STEP_S) / 60);
-    if (!(await confirm({ title: 'Scan all of HF?', action: 'Scan', body: `The radio leaves your frequency for about ${mins} minutes and steps from 1.8 to 30 MHz. It only listens. WSJT-X transmit is stopped and held until the scan ends, so you click again afterwards. The preamp and attenuator are off during the scan and put back after it, with the frequency and mode.` }))) return;
+    if (!(await confirm({ title: 'Scan all of HF?', action: 'Scan', body: `The radio leaves your frequency for about ${mins} minutes and steps from 1.8 to 30 MHz. It only listens. WSJT-X transmit is stopped and held until the scan ends, so you click again afterwards. The tuner is in bypass, and the preamp and attenuator are off, during the scan. All of them are put back after it, with the frequency and mode.` }))) return;
     try { await noiseApi.start(); setPick(''); onChange(); } catch (e) { notes((e as Error).message, { tone: 'bad' }); }
   };
   const stop = async () => { try { await noiseApi.stop(); onChange(); } catch (e) { notes((e as Error).message, { tone: 'bad' }); } };
@@ -131,7 +131,8 @@ function ScanCard({ v, rigOnline, onChange }: { v: NoiseView; rigOnline: boolean
       {d && d.points.length > 1 && <ScanChart d={d} />}
       {d && d.bands.length > 0 && <BandTable bands={d.bands} />}
       {s && <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>
-        {s.done} of {s.total} steps, PKTUSB at {s.passband} Hz, preamp and attenuator off{s.preampBefore ? ` (the preamp was on at ${s.preampBefore} dB and was put back)` : ''}{s.nb === '1' ? ', noise blanker on' : ''}.
+        {s.done} of {s.total} steps, PKTUSB at {s.passband} Hz, {s.bypassed ? 'tuner in bypass, ' : ''}preamp and attenuator off{s.preampBefore ? ` (the preamp was on at ${s.preampBefore} dB and was put back)` : ''}{s.nb === '1' ? ', noise blanker on' : ''}.
+        {s.bypassed !== true && <strong style={{ color: 'var(--ink2)', fontWeight: 600 }}>{s.bypassed === false ? ' The tuner could not be put in bypass,' : ' The tuner was not in bypass for this scan,'} so bands other than the one it was tuned for may read wrong. </strong>}
         {s.error ? ` Stopped: ${s.error}.` : ''}{s.restore && !s.restore.ok ? ` Putting the radio back: ${s.restore.warnings.join('; ')}.` : ''}
         {' '}{live?.id !== s.id && <button className="btn" type="button" style={{ height: 24, fontSize: 12, padding: '0 8px', marginLeft: 6 }} onClick={() => void confirm({ title: 'Delete this scan?', body: `The scan of ${when(s.started)} will be forgotten.`, action: 'Delete', danger: true }).then(async (yes) => { if (yes) { await noiseApi.remove(s.id); setPick(''); onChange(); } })}>Delete</button>}
       </p>}
