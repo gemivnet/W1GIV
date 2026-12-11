@@ -35,6 +35,7 @@ import { RigWatcher, RigctldClient, RigctldError, first, parseAddress, type Repl
 import { isRxOnly, parseChirp, writeChirp, type MemoryInput } from './chirp.js';
 import { bandFromFreq } from '../../qso.js';
 import { parseS1p } from './lab.js';
+import { clock } from '../../extras.js';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS rigs_antennas (
@@ -590,6 +591,12 @@ const leaseMap = (log: Log) => { let m = leases.get(log); if (!m) { m = new Map(
 /** Who holds the rig (e.g. "the scanner"), or undefined when it is free. */
 export const rigHolder = (log: Log, rigId: number): string | undefined => leases.get(log)?.get(rigId)?.owner;
 
+const freed = new WeakMap<Log, Map<number, number>>();
+/** Jobs that move the dial; the tuner and a manual tune stay on the band. */
+export const DIAL_JOBS = new Set(['the scanner', 'the noise scan', 'the Doppler tracker', 'a memory write', 'a memory read']);
+/** When a job last let go of the rig (ms), or -Infinity. The dial may have just come back from somewhere else. */
+export const rigFreedAt = (log: Log, rigId: number): number => freed.get(log)?.get(rigId) ?? -Infinity;
+
 /** Take the rig for `owner` ("the scanner"); throws RigBusy if someone else has it. The returned release is idempotent. */
 export function acquireRig(log: Log, rigId: number, owner: string): () => void {
   const m = leaseMap(log);
@@ -597,7 +604,13 @@ export function acquireRig(log: Log, rigId: number, owner: string): () => void {
   if (cur) throw new RigBusy(cur.owner);
   const token = Symbol(owner);
   m.set(rigId, { owner, token });
-  return () => { if (m.get(rigId)?.token === token) m.delete(rigId); };
+  return () => {
+    if (m.get(rigId)?.token !== token) return;
+    m.delete(rigId);
+    if (!DIAL_JOBS.has(owner)) return;
+    let f = freed.get(log); if (!f) { f = new Map(); freed.set(log, f); }
+    f.set(rigId, clock().getTime());
+  };
 }
 
 /**

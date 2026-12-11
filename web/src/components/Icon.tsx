@@ -10,6 +10,7 @@ export const ICONS = {
   rigs: 'M3 4h18v6H3z M3 14h18v6H3z M7 7h5 M7 17h5 M17 7h.01 M17 17h.01',
   memories: 'M9 6h12 M9 12h12 M9 18h12 M4 6h.01 M4 12h.01 M4 18h.01',
   scanner: 'M12 12l6-6 M4 12a8 8 0 1 0 16 0a8 8 0 1 0 -16 0 M8 12a4 4 0 0 1 4-4',
+  noise: 'M2 14l2-3 2 5 2-8 2 6 2-4 2 7 2-9 2 6 2-3 2 2',
   lab: 'M12 10v11 M8 21h8 M12 10L5 3 M12 10l7-7 M8.5 6.5h7',
   perf: 'M3 21h18 M4 17l5-6 4 3 7-9 M15 5h5v5',
   tune: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M12 12l4-5 M7 16h10',

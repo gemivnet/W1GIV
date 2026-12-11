@@ -1,0 +1,482 @@
+// Noise: how loud the bands are with nobody on them, read off the radio's S-meter (hamlib STRENGTH, dB relative to S9).
+//
+// Two sources:
+// - A scan the operator starts (and only then): steps the radio across 1.8 to 30 MHz in PKTUSB at 3 kHz, receive
+//   only, with the preamp and attenuator off so every scan reads the same way, and puts everything back at the end.
+// - A log while WSJT-X runs FT8 or FT4: no retuning. FT8 signals fill the passband for 12.6 s of each 15 s period,
+//   so the meter reads the signals, not the noise; in the last second of the period nearly everyone has stopped and
+//   it reads the noise (seen on the air, 2026-12-11: S9+15 under the signals, S9-11 to -14 in the gap). Once a
+//   minute the server reads the meter a few times in that gap and keeps the lowest reading.
+//
+// Safety: the scan holds the rig's lease ("the noise scan"), so WSJT-X transmitting is held (heldReason) and stopped
+// before the first retune (rigHooks.quiet); it never retunes while PTT is on or cannot be read; auto-tune ignores the
+// dial coming back for a minute after the lease ends (wsjtx.ts). The log only reads, and skips any period we transmit in.
+//
+// Readings are the radio's own estimate: an S-meter is not a calibrated receiver, so dBm values are approximate
+// (S9 taken as -73 dBm). Comparisons with itself (band to band, hour to hour, before and after a change) hold up best.
+import type { Log } from '../db.js';
+import { clock } from '../extras.js';
+import { listVariants } from './perf.js';
+import { liveStation } from '../stations.js';
+import { acquireRig, activeRigId, jobLink, readPtt, restoreVfo, RigBusy, rigHolder, rigHooks, snapshotVfo, target, type CommandLink, type VfoSnapshot } from './rigs/index.js';
+import { first, parseAddress } from './rigs/rigctld.js';
+import { Reply, type Ctx, type Feature } from './types.js';
+import { hubs, type Hub } from './wsjtx.js';
+
+export const OWNER = 'the noise scan';
+export const S9_DBM = -73;
+/** The receive filter for scans and the log: the same one FT8 runs in. */
+export const SCAN_MODE = 'PKTUSB', SCAN_PASSBAND = 3000;
+
+/** HF amateur bands (US), Hz. */
+export const HAM: { band: string; from: number; to: number }[] = [
+  { band: '160M', from: 1_800_000, to: 2_000_000 }, { band: '80M', from: 3_500_000, to: 4_000_000 },
+  { band: '60M', from: 5_330_000, to: 5_406_500 }, { band: '40M', from: 7_000_000, to: 7_300_000 },
+  { band: '30M', from: 10_100_000, to: 10_150_000 }, { band: '20M', from: 14_000_000, to: 14_350_000 },
+  { band: '17M', from: 18_068_000, to: 18_168_000 }, { band: '15M', from: 21_000_000, to: 21_450_000 },
+  { band: '12M', from: 24_890_000, to: 24_990_000 }, { band: '10M', from: 28_000_000, to: 29_700_000 },
+];
+export const hamBand = (hz: number) => HAM.find((b) => hz >= b.from && hz <= b.to)?.band ?? null;
+
+/**
+ * ITU-R P.372 man-made noise, median: Fam = c - d log10(f in MHz), dB above kT0b. Typical levels for a place, to
+ * compare a reading with; a real site varies by 10 dB or more around them.
+ */
+export const P372 = [
+  { key: 'city', label: 'City', c: 76.8, d: 27.7 },
+  { key: 'residential', label: 'Residential', c: 72.5, d: 27.7 },
+  { key: 'rural', label: 'Rural', c: 67.2, d: 27.7 },
+  { key: 'quiet', label: 'Quiet rural', c: 53.6, d: 28.6 },
+] as const;
+/** The expected S-meter reading (dB relative to S9) for an environment's noise at `hz` in a `bw` Hz filter. */
+export function refDb(env: (typeof P372)[number], hz: number, bw = SCAN_PASSBAND): number {
+  const fa = env.c - env.d * Math.log10(hz / 1e6);
+  return Math.round((-174 + 10 * Math.log10(bw) + fa - S9_DBM) * 10) / 10;
+}
+
+/** The frequencies a scan visits: every 10 kHz inside the bands, every 25 kHz between them, each band edge included. */
+export function scanPlan(from = 1_800_000, to = 30_000_000, inBand = 10_000, between = 25_000): number[] {
+  const out: number[] = [];
+  let f = from;
+  while (f <= to) {
+    out.push(f);
+    let next = f + (hamBand(f) ? inBand : between);
+    const edge = HAM.find((b) => b.from > f && b.from < next);
+    if (edge) next = edge.from;
+    f = next;
+  }
+  return out;
+}
+
+/** Nearest-rank percentile of a list (p from 0 to 100); null for an empty list. */
+export function pct(xs: number[], p: number): number | null {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.max(0, Math.ceil((p / 100) * s.length) - 1))]!;
+}
+
+/**
+ * A band's noise floor from a scan: the 25th percentile of its readings, so stations, carriers and broadcasters on
+ * some of the steps do not lift it. The median is kept too: far above the floor means a busy band.
+ */
+export function bandFloors(points: { hz: number; db: number }[]) {
+  return HAM.map((b) => {
+    const xs = points.filter((p) => p.hz >= b.from && p.hz <= b.to).map((p) => p.db);
+    const floor = pct(xs, 25);
+    const mid = (b.from + b.to) / 2;
+    return { band: b.band, from: b.from, to: b.to, n: xs.length, floor, median: pct(xs, 50), refs: Object.fromEntries(P372.map((e) => [e.key, refDb(e, mid)])) };
+  }).filter((b) => b.n > 0);
+}
+
+/** The floor in steps of `width` Hz across the scan (25th percentile of each step), for the chart's floor line. */
+export function segments(points: { hz: number; db: number }[], width = 500_000) {
+  const by = new Map<number, number[]>();
+  for (const p of points) { const k = Math.floor(p.hz / width); by.set(k, [...(by.get(k) ?? []), p.db]); }
+  return [...by.entries()].sort((a, b) => a[0] - b[0]).map(([k, xs]) => ({ from: k * width, to: (k + 1) * width, floor: pct(xs, 25)! }));
+}
+
+// ── The scan ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface ScanState {
+  id: number; rig: number; status: 'scanning' | 'done' | 'stopped' | 'error'; started: string; finished?: string;
+  total: number; done: number; hz: number | null; db: number | null; error?: string;
+  /** the radio is transmitting ('tx') or PTT cannot be read ('unknown'): the scan holds and does not retune */
+  tx?: 'tx' | 'unknown' | false;
+  /** what the radio was set to before, and how putting it back went */
+  before?: { freq: number; mode?: string; passband?: number; preamp: number | null; att: number | null };
+  restore?: { ok: boolean; warnings: string[] };
+  /** settings that change readings, as they were during the scan */
+  agc: string | null; nb: string | null;
+}
+
+/** The meter settles in about 200 ms after a retune (the simulator sets a shorter one through the environment). */
+const DWELL_MS = Number(process.env.W1GIV_NOISE_DWELL_MS) || 200, SECOND_READ_MS = Math.min(80, DWELL_MS);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const scans = new WeakMap<Log, NoiseScan>();
+
+async function strength(c: CommandLink): Promise<number | null> {
+  try { const v = Number(first(await c.command('l STRENGTH'))); return Number.isFinite(v) ? v : null; } catch { return null; }
+}
+/** A command again after a short wait when the first try fails (one rigctld timeout must not end a scan). */
+async function twice(c: CommandLink, cmd: string) {
+  try { return await c.command(cmd); } catch { await sleep(300); return c.command(cmd); }
+}
+/** Wait until the radio is receiving, up to `ms`. False when it is still transmitting or PTT cannot be read. */
+async function receiving(c: CommandLink, ms: number): Promise<boolean> {
+  const end = Date.now() + ms;
+  for (;;) {
+    if ((await readPtt(c)) === '0') return true;
+    if (Date.now() >= end) return false;
+    await sleep(300);
+  }
+}
+/** What a scan saves while it runs, so the radio can be put back even if the scan or the server dies. */
+interface Saved { rig: number; at: string; before: NonNullable<ScanState['before']>; scan?: number; last?: number; prev?: number }
+/** Frequency, mode, preamp and attenuator as they were. */
+async function putBack(c: CommandLink, b: Saved['before'], snap?: VfoSnapshot): Promise<{ ok: boolean; warnings: string[] }> {
+  const r = await restoreVfo(c, snap ?? { a: { freq: b.freq, mode: b.mode, passband: b.passband } });
+  if (b.preamp) await twice(c, `L PREAMP ${b.preamp}`).catch(() => { r.ok = false; r.warnings.push('the preamp could not be put back on'); });
+  if (b.att) await twice(c, `L ATT ${b.att}`).catch(() => { r.ok = false; r.warnings.push('the attenuator could not be put back on'); });
+  return r;
+}
+/** Give up holding after this long: PTT unreadable for 30 s, or a transmission of 5 minutes. */
+const UNKNOWN_MS = 30_000, TX_MS = 5 * 60_000;
+
+/** A level or function the rig may not have: null when it cannot be read. */
+async function soft(c: CommandLink, cmd: string): Promise<string | null> {
+  try { const v = first(await c.command(cmd)); return v === '' ? null : v; } catch { return null; }
+}
+
+export class NoiseScan {
+  state: ScanState;
+  private stopFlag = false;
+  done: Promise<void> = Promise.resolve();
+
+  constructor(private log: Log, private link: () => Promise<CommandLink>, private release: () => void, rig: number, private plan: number[], private dwellMs = DWELL_MS, private restoreWaitMs = 30_000) {
+    this.state = { id: 0, rig, status: 'scanning', started: clock().toISOString(), total: plan.length, done: 0, hz: null, db: null, agc: null, nb: null };
+  }
+
+  start(): void { this.done = this.run(); }
+  stop(): Promise<void> { this.stopFlag = true; return this.done; }
+
+  private async run(): Promise<void> {
+    const s = this.state, db = this.log.db;
+    let c: CommandLink | null = null, snap: VfoSnapshot | null = null;
+    let preamp: string | null = null, att: string | null = null;
+    let end: ScanState['status'] = 'done';
+    try {
+      c = await this.link();
+      snap = await snapshotVfo(c);
+      preamp = await soft(c, 'l PREAMP'); att = await soft(c, 'l ATT');
+      s.agc = await soft(c, 'l AGC'); s.nb = await soft(c, 'u NB');
+      s.before = { freq: snap.a.freq, mode: snap.a.mode, passband: snap.a.passband, preamp: preamp === null ? null : Number(preamp), att: att === null ? null : Number(att) };
+      s.id = Number(db.prepare('INSERT INTO noise_scans (started, rig, status, total, mode, passband, agc, nb, preamp_before, att_before) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(s.started, s.rig, 'scanning', s.total, SCAN_MODE, SCAN_PASSBAND, s.agc, s.nb, s.before.preamp, s.before.att).lastInsertRowid);
+      // kept until the radio is back as it was, so a scan or server that dies in the middle still puts it back (see restoreLeftover)
+      const saved: Saved = { rig: s.rig, at: clock().toISOString(), before: s.before, scan: s.id };
+      // the step being set and the one before (a retune that failed leaves the radio on the earlier one); `at` kept fresh
+      let prev: number | undefined;
+      const save = (last?: number) => { this.log.setState('noise.restore', JSON.stringify({ ...saved, at: clock().toISOString(), ...(last ? { last } : {}), ...(prev ? { prev } : {}) })); if (last) prev = last; };
+      save();
+      if (preamp !== null && Number(preamp) !== 0) await twice(c, 'L PREAMP 0').catch(() => {});
+      if (att !== null && Number(att) !== 0) await twice(c, 'L ATT 0').catch(() => {});
+      const add = db.prepare('INSERT OR REPLACE INTO noise_points (scan, hz, db) VALUES (?, ?, ?)');
+      let band: string | null | undefined, heldSince = 0;
+      for (let i = 0; i < this.plan.length && !this.stopFlag;) {
+        // never retune under a transmission: hold while PTT is on or unreadable, and give up after a while
+        const ptt = await readPtt(c);
+        if (ptt !== '0') {
+          s.tx = ptt === null ? 'unknown' : 'tx';
+          heldSince ||= Date.now();
+          if (Date.now() - heldSince > (ptt === null ? UNKNOWN_MS : TX_MS)) throw new Error(ptt === null ? 'PTT could not be read for 30 s, and the scan never retunes without knowing the radio is receiving' : 'the radio transmitted for 5 minutes');
+          await sleep(300);
+          continue;
+        }
+        s.tx = false; heldSince = 0;
+        const hz = this.plan[i]!;
+        save(hz);
+        await twice(c, `F ${hz}`);
+        // the mode again on each band (and between bands): the operator may have changed it on the radio
+        const b = hamBand(hz);
+        if (b !== band || i % 40 === 0) { await twice(c, `M ${SCAN_MODE} ${SCAN_PASSBAND}`); band = b; }
+        s.hz = hz;
+        await sleep(this.dwellMs);
+        const a = await strength(c);
+        await sleep(SECOND_READ_MS);
+        const b2 = await strength(c);
+        // keyed during the dwell: a reading under TX means nothing, so this step is done again
+        if ((await readPtt(c)) !== '0') continue;
+        const v = a === null ? b2 : b2 === null ? a : Math.min(a, b2);
+        if (v !== null) { add.run(s.id, hz, v); s.db = v; }
+        s.done = ++i;
+      }
+      if (this.stopFlag) end = 'stopped';
+    } catch (e) {
+      end = 'error';
+      s.error = (e as Error).message;
+    } finally {
+      if (c && snap && s.before) {
+        // never retuned under a transmission: if it does not stop, the saved settings put the radio back later
+        if (await receiving(c, this.restoreWaitMs)) s.restore = await putBack(c, s.before, snap).catch((e: Error) => ({ ok: false, warnings: [e.message] }));
+        else s.restore = { ok: false, warnings: ['the radio was transmitting (or PTT could not be read), so it was not retuned: it is put back once it is receiving, if it is still where the scan left it'] };
+        if (s.restore.ok) this.log.setState('noise.restore', '');
+      }
+      this.release();
+      s.status = end;
+      s.finished = clock().toISOString();
+      if (s.id) db.prepare('UPDATE noise_scans SET status = ?, finished = ?, done = ?, error = ?, restore = ? WHERE id = ?')
+        .run(end, s.finished, s.done, s.error ?? null, s.restore ? JSON.stringify(s.restore) : null, s.id);
+    }
+  }
+}
+
+class Bad extends Error {}
+
+export function startScan(log: Log, link?: () => Promise<CommandLink>, plan = scanPlan(), dwellMs?: number, restoreWaitMs?: number): ScanState {
+  const rig = activeRigId(log);
+  if (!rig) throw new Bad('no active rig: set one on the Rigs page');
+  const t = target(log, rig);
+  if (!t) throw new Bad('no such rig');
+  if (!link && (t.control !== 'rigctld' || !parseAddress(t.address))) throw new Bad('the active rig is not computer controlled (no rigctld address)');
+  const prev = scans.get(log);
+  if (prev?.state.status === 'scanning') throw new Bad('a noise scan is already running');
+  if (log.getState('noise.restore')) throw new Bad('the radio is still to be put back after the last scan (tried every 30 s, once it is receiving)');
+  const release = acquireRig(log, rig, OWNER);
+  const own = link ? null : jobLink(log, rig);
+  // WSJT-X off transmit first (and held while the lease is out): it must not send on a scanned frequency
+  const sc = new NoiseScan(log, link ?? (async () => { await rigHooks.quiet(log, rig); return own!.link(); }), () => { own?.close(); release(); }, rig, plan, dwellMs, restoreWaitMs);
+  scans.set(log, sc);
+  sc.start();
+  return sc.state;
+}
+
+export const currentScan = (log: Log) => scans.get(log)?.state ?? null;
+
+/**
+ * A scan that could not put the radio back (it was transmitting, the link dropped, the server restarted) saved what
+ * it changed: put it back, if that was in the last 30 minutes, the radio is receiving, and it is still on the last
+ * frequency the scan set (anything else means the operator has moved it since). Tried every 30 s until done.
+ */
+export async function restoreLeftover(log: Log, link?: () => Promise<CommandLink>): Promise<string | null> {
+  const raw = log.getState('noise.restore');
+  if (!raw || scans.get(log)?.state.status === 'scanning') return null;
+  let saved: Saved;
+  try { saved = JSON.parse(raw) as Saved; } catch { log.setState('noise.restore', ''); return null; }
+  if (clock().getTime() - Date.parse(saved.at) > 30 * 60_000) { log.setState('noise.restore', ''); return 'too long ago: the radio is left as it is'; }
+  // the checks only read, without taking the rig: a pending record must not hold WSJT-X or auto-tune every 30 s
+  if (rigHolder(log, saved.rig)) return null;
+  const own = link ? null : jobLink(log, saved.rig);
+  try {
+    const c = await (link ?? own!.link)();
+    if ((await readPtt(c)) !== '0') return null; // transmitting, or no answer: next time
+    const f = Math.round(Number(first(await c.command('f'))));
+    const near = (hz?: number) => hz !== undefined && Math.abs(f - hz) <= 100;
+    const b = saved.before, stepped = saved.last !== undefined;
+    // anywhere but where the scan left it (or, if it never retuned, where it started) means the operator has moved it
+    if (stepped ? !near(saved.last) && !near(saved.prev) : !near(b.freq)) { log.setState('noise.restore', ''); return 'the radio was moved since the scan: left where it is'; }
+    let release: () => void;
+    try { release = acquireRig(log, saved.rig, OWNER); } catch { return null; }
+    try {
+      let r: { ok: boolean; warnings: string[] };
+      if (stepped) {
+        if (!link) await rigHooks.quiet(log, saved.rig);
+        r = await putBack(c, b);
+      } else {
+        // never retuned: only the preamp and attenuator were changed
+        r = { ok: true, warnings: [] };
+        if (b.preamp) await twice(c, `L PREAMP ${b.preamp}`).catch(() => { r.ok = false; });
+        if (b.att) await twice(c, `L ATT ${b.att}`).catch(() => { r.ok = false; });
+      }
+      if (r.ok) {
+        log.setState('noise.restore', '');
+        if (saved.scan) log.db.prepare('UPDATE noise_scans SET restore = ? WHERE id = ?').run(JSON.stringify(r), saved.scan);
+      }
+      return r.ok ? 'put back' : null;
+    } finally { release(); }
+  } catch { return null; } finally { own?.close(); }
+}
+
+// ── The log while FT8 or FT4 runs ────────────────────────────────────────────────────────────────────────────────
+
+/** A digital mode's period and the quiet end of it (ms into the period): after the signals, before the next ones. */
+export function quietGap(mode: string): { period: number; from: number; to: number } | null {
+  // FT8: 12.64 s of signal from 0.5 s, so done by 13.1 s for a station on time; FT4: 5.04 s from 0.5 s
+  if (mode === 'FT8') return { period: 15_000, from: 13_850, to: 14_750 };
+  if (mode === 'FT4') return { period: 7_500, from: 6_300, to: 7_250 };
+  return null;
+}
+
+export interface Sample { at: number; station?: string; hz: number; band: string; mode: string; db: number; reads: number; preamp: number | null; att: number | null }
+
+/**
+ * One reading in the quiet end of the current period. Null (nothing read) when the radio is not where WSJT-X says, not
+ * in PKTUSB at about 3 kHz, transmitting at any point, or a job has the dial. `wait` is how the gap is waited for.
+ */
+export async function sampleGap(c: CommandLink, dialHz: number, mode: string, now: () => number = () => clock().getTime(), wait = sleep): Promise<Sample | null> {
+  const g = quietGap(mode);
+  if (!g) return null;
+  const t = now(), start = Math.floor(t / g.period) * g.period;
+  // our own transmission ends near 13.1 s: a period we transmit in is skipped (PTT read just before the gap)
+  if (t - start > g.from - 1000) return null;
+  await wait(start + g.from - 1000 - t);
+  if ((await readPtt(c)) !== '0') return null;
+  const f = Math.round(Number(first(await c.command('f'))));
+  if (!(Math.abs(f - dialHz) <= 100)) return null;
+  const m = await c.command('m');
+  const md = (m.values.Mode ?? m.lines[0] ?? '').trim(), pb = Number(m.values.Passband ?? m.lines[1]);
+  if (md !== SCAN_MODE || !(pb >= SCAN_PASSBAND - 200)) return null;
+  const preamp = await soft(c, 'l PREAMP'), att = await soft(c, 'l ATT');
+  await wait(start + g.from - now());
+  const xs: number[] = [];
+  while (now() < start + g.to) {
+    if ((await readPtt(c)) !== '0') return null;
+    const v = await strength(c);
+    if (v !== null) xs.push(v);
+    await wait(250);
+  }
+  if (!xs.length) return null;
+  const band = hamBand(dialHz);
+  if (!band) return null;
+  return { at: start, hz: dialHz, band, mode, db: Math.min(...xs), reads: xs.length, preamp: preamp === null ? null : Number(preamp), att: att === null ? null : Number(att) };
+}
+
+export function recordSample(log: Log, s: Sample): void {
+  log.db.prepare('INSERT OR REPLACE INTO noise_log (at, station, hz, band, mode, db, reads, preamp, att) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(s.at, s.station ?? '', s.hz, s.band, s.mode, s.db, s.reads, s.preamp, s.att);
+}
+
+/** Once a minute while WSJT-X runs FT8 or FT4 on the active rig, and no job has the dial. */
+export function logger(log: Log, hub: () => Pick<Hub, 'instances'> | undefined, station: () => string = () => ''): () => void {
+  let stop = false, last = -Infinity, busy = false;
+  const tick = async () => {
+    if (stop || busy || clock().getTime() - last < 55_000) return;
+    const inst = [...(hub()?.instances.values() ?? [])].find((i) => i.status && clock().getTime() - Date.parse(i.lastSeen) < 15_000);
+    const st = inst?.status, rig = activeRigId(log);
+    if (!st || !rig || !quietGap(st.mode) || st.transmitting || !st.dialHz || rigHolder(log, rig)) return;
+    const t = target(log, rig);
+    if (!t || t.control !== 'rigctld' || !parseAddress(t.address)) return;
+    busy = true; last = clock().getTime();
+    const j = jobLink(log, rig);
+    try {
+      const s = await sampleGap(await j.link(), st.dialHz, st.mode);
+      if (s && !rigHolder(log, rig)) recordSample(log, { ...s, station: station() });
+    } catch { /* the radio is out of reach: next minute */ } finally { j.close(); busy = false; }
+  };
+  const iv = setInterval(() => { void tick(); }, 5_000);
+  return () => { stop = true; clearInterval(iv); };
+}
+
+// ── Reading it back ──────────────────────────────────────────────────────────────────────────────────────────────
+
+interface ScanRow { id: number; started: string; finished: string | null; rig: number; status: string; total: number; done: number; mode: string; passband: number; agc: string | null; nb: string | null; preamp_before: number | null; att_before: number | null; error: string | null; restore: string | null }
+const scanJson = (r: ScanRow) => ({
+  id: r.id, started: r.started, finished: r.finished, status: r.status, total: r.total, done: r.done, mode: r.mode, passband: r.passband,
+  agc: r.agc, nb: r.nb, preampBefore: r.preamp_before, attBefore: r.att_before, error: r.error, restore: r.restore ? JSON.parse(r.restore) as ScanState['restore'] : null,
+});
+
+export function listScans(log: Log) {
+  return (log.db.prepare('SELECT * FROM noise_scans ORDER BY id DESC LIMIT 50').all() as unknown as ScanRow[]).map(scanJson);
+}
+
+export function scanDetail(log: Log, id: number) {
+  const r = log.db.prepare('SELECT * FROM noise_scans WHERE id = ?').get(id) as unknown as ScanRow | undefined;
+  if (!r) return null;
+  const points = log.db.prepare('SELECT hz, db FROM noise_points WHERE scan = ? ORDER BY hz').all(id) as { hz: number; db: number }[];
+  return { scan: scanJson(r), points, bands: bandFloors(points), segments: segments(points) };
+}
+
+/** The antenna setup (Performance variant) in use at a time, by name. */
+function setupAt(vs: ReturnType<typeof listVariants>, at: number, band: string, station: string): { id: number; name: string } | null {
+  const v = vs.filter((x) => (!x.station || !station || x.station === station) && (!x.bands.length || x.bands.includes(band)) && Date.parse(x.effective) <= at && (!x.until || at < Date.parse(x.until))).sort((a, b) => Date.parse(b.effective) - Date.parse(a.effective))[0];
+  return v ? { id: v.id, name: v.name } : null;
+}
+
+/**
+ * The log, per band: the median of the readings over `days`, and per antenna setup (so before and after a change
+ * shows); `band` adds that band's readings for a chart. Only readings with the preamp and attenuator off compare.
+ */
+export function logSummary(log: Log, days = 7, band?: string) {
+  const since = clock().getTime() - days * 86_400_000;
+  const rows = log.db.prepare('SELECT at, station, hz, band, mode, db, preamp, att FROM noise_log WHERE at >= ? ORDER BY at').all(since) as { at: number; station: string; hz: number; band: string; mode: string; db: number; preamp: number | null; att: number | null }[];
+  const vs = listVariants(log);
+  const plain = rows.filter((r) => !r.preamp && !r.att);
+  const bands = HAM.map((h) => {
+    const xs = plain.filter((r) => r.band === h.band);
+    if (!xs.length) return null;
+    const by = new Map<number, { id: number; name: string; dbs: number[]; from: number; to: number }>();
+    for (const r of xs) {
+      const v = setupAt(vs, r.at, r.band, r.station);
+      if (!v) continue;
+      const e = by.get(v.id) ?? { id: v.id, name: v.name, dbs: [], from: r.at, to: r.at };
+      e.dbs.push(r.db); e.to = r.at; by.set(v.id, e);
+    }
+    const mid = xs[xs.length - 1]!.hz;
+    return {
+      band: h.band, n: xs.length, median: pct(xs.map((r) => r.db), 50), last: xs[xs.length - 1]!,
+      refs: Object.fromEntries(P372.map((e) => [e.key, refDb(e, mid)])),
+      setups: [...by.values()].map((e) => ({ id: e.id, name: e.name, n: e.dbs.length, median: pct(e.dbs, 50), from: new Date(e.from).toISOString(), to: new Date(e.to).toISOString() })),
+    };
+  }).filter((b): b is NonNullable<typeof b> => b !== null);
+  const series = band ? rows.filter((r) => r.band === band.toUpperCase()).map((r) => ({ at: r.at, db: r.db, preamp: r.preamp, att: r.att, setup: setupAt(vs, r.at, r.band, r.station)?.name ?? null })) : undefined;
+  return { days, count: rows.length, skipped: rows.length - plain.length, bands, ...(series ? { series } : {}) };
+}
+
+// ── Routes ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const wrap = (fn: (c: Ctx) => unknown) => async (c: Ctx) => {
+  try { return await fn(c); } catch (e) { if (e instanceof Bad || e instanceof RigBusy) return new Reply(422, { error: e.message }); throw e; }
+};
+
+export const noise: Feature = {
+  name: 'noise',
+  schema: `
+CREATE TABLE IF NOT EXISTS noise_scans (
+  id INTEGER PRIMARY KEY, started TEXT NOT NULL, finished TEXT, rig INTEGER, status TEXT NOT NULL, total INTEGER NOT NULL DEFAULT 0,
+  done INTEGER NOT NULL DEFAULT 0, mode TEXT NOT NULL, passband INTEGER NOT NULL, agc TEXT, nb TEXT, preamp_before REAL, att_before REAL,
+  error TEXT, restore TEXT
+);
+CREATE TABLE IF NOT EXISTS noise_points (scan INTEGER NOT NULL, hz INTEGER NOT NULL, db REAL NOT NULL, PRIMARY KEY (scan, hz)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS noise_log (
+  at INTEGER PRIMARY KEY, station TEXT NOT NULL DEFAULT '', hz INTEGER NOT NULL, band TEXT NOT NULL, mode TEXT NOT NULL, db REAL NOT NULL, reads INTEGER NOT NULL,
+  preamp REAL, att REAL
+);
+CREATE INDEX IF NOT EXISTS noise_log_band ON noise_log(band, at);`,
+  routes: [
+    {
+      method: 'GET', path: '/api/noise', handle: ({ log, url }) => ({
+        scan: currentScan(log), scans: listScans(log), steps: scanPlan().length, refs: P372.map((e) => ({ key: e.key, label: e.label })),
+        log: logSummary(log, Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 7)), url.searchParams.get('band') || undefined),
+      }),
+    },
+    {
+      method: 'GET', path: /^\/api\/noise\/scans\/(?<id>\d+)$/, handle: ({ log, params }) => scanDetail(log, Number(params.id)) ?? new Reply(404, { error: 'no such scan' }),
+    },
+    {
+      method: 'DELETE', path: /^\/api\/noise\/scans\/(?<id>\d+)$/, handle: wrap(({ log, params }) => {
+        const id = Number(params.id);
+        if (currentScan(log)?.id === id && currentScan(log)?.status === 'scanning') throw new Bad('stop the scan first');
+        log.db.prepare('DELETE FROM noise_points WHERE scan = ?').run(id);
+        log.db.prepare('DELETE FROM noise_scans WHERE id = ?').run(id);
+        return { scans: listScans(log) };
+      }),
+    },
+    { method: 'POST', path: '/api/noise/scan', handle: wrap(({ log }) => startScan(log)) },
+    {
+      method: 'POST', path: '/api/noise/scan/stop', handle: wrap(async ({ log }) => {
+        const s = scans.get(log);
+        if (!s || s.state.status !== 'scanning') throw new Bad('no noise scan is running');
+        await s.stop();
+        return s.state;
+      }),
+    },
+  ],
+  start: (cfg, log) => {
+    // nothing scans at start: a row still marked as scanning was cut short by a restart
+    log.db.prepare("UPDATE noise_scans SET status = 'stopped', error = 'the server restarted during the scan' WHERE status = 'scanning'").run();
+    // a table from before the station column
+    if (!(log.db.prepare('PRAGMA table_info(noise_log)').all() as { name: string }[]).some((c) => c.name === 'station')) log.db.exec("ALTER TABLE noise_log ADD COLUMN station TEXT NOT NULL DEFAULT ''");
+    const back = () => { void restoreLeftover(log).then((r) => { if (r) console.log(`noise scan left over: ${r}`); }); };
+    const t = setTimeout(back, 15_000), iv = setInterval(back, 30_000);
+    const stopLog = logger(log, () => hubs.get(log), () => liveStation(cfg.stations)?.id ?? '');
+    return () => { clearTimeout(t); clearInterval(iv); stopLog(); void scans.get(log)?.stop(); };
+  },
+};

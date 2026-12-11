@@ -813,12 +813,13 @@ test('after our RR73 a contact is logged only when they send 73 back', (t) => {
 
 test('a station called earlier that answers late is switched to, but never out of a contact', async (t) => {
   clean(t);
-  const run = async (then: Partial<WStatus>, o: { halt?: boolean; y?: string; msg?: string; key?: boolean } = {}) => {
+  const run = async (then: Partial<WStatus>, o: { halt?: boolean; job?: boolean; y?: string; msg?: string; key?: boolean } = {}) => {
     const { hub, st, dec, sent, inst } = rig();
     at('00:00.100'); st(); hub.clicked(inst()); st({ dxCall: 'VE3ZZK', txEnabled: true, transmitting: true, txMessage: `VE3ZZK ${me} EM58` });
     at('00:13.000'); st({ dxCall: 'VE3ZZK', txEnabled: true, txMessage: `VE3ZZK ${me} EM58` });
     if (then.txEnabled === false) { at('00:13.200'); st({ dxCall: 'VE3ZZK', txMessage: `VE3ZZK ${me} EM58` }); } // the server's one call
     if (o.halt) void hub.haltAll(false);
+    if (o.job) hub.jobTookRadio();
     at('00:30.100'); if (o.key !== false) st({ dxCall: 'W8ZZM', txEnabled: true, transmitting: true, ...then });
     at('00:43.000'); st({ dxCall: 'W8ZZM', txEnabled: true, ...then });
     sent.length = 0;
@@ -835,12 +836,14 @@ test('a station called earlier that answers late is switched to, but never out o
   assert.equal((await run({ txMessage: `W8ZZM ${me} RR73` })).sent, 0, 'W8ZZM may not have our RR73');
   assert.doesNotMatch((await run(call, { y: `${me} W8ZZM -03` })).note, /earlier call/, 'the one being called has just answered');
   assert.equal((await run(call, { halt: true })).sent, 0, 'Halt was pressed');
+  assert.equal((await run(call, { job: true })).sent, 0, 'a scan took the radio meanwhile');
   assert.equal((await run(call, { msg: `${me} VE3ZZK 73` })).sent, 0);
   assert.equal((await run(call, { msg: `${me} K4ZZQ -12` })).sent, 0, 'never called, and W8ZZM is being called');
-  const cold = async (o: { click?: boolean; halt?: boolean; late?: boolean; second?: boolean } = {}) => {
+  const cold = async (o: { click?: boolean; halt?: boolean; job?: boolean; late?: boolean; second?: boolean } = {}) => {
     const { hub, st, dec, sent, inst } = rig({ dxCall: 'W8ZZM', txMessage: `W8ZZM ${me} 73` });
     at('00:00.100'); st(); if (o.click !== false) hub.clicked(inst());
     if (o.halt) { at('00:02.000'); await hub.haltAll(false); }
+    if (o.job) { at('00:02.000'); hub.jobTookRadio(); }
     sent.length = 0;
     at(o.late ? '06:00.000' : '00:59.000'); st(); dec(`${me} K4ZZQ FN20`); if (o.second) dec(`${me} K5ZZR EM12`);
     await tick(); await tick();
@@ -848,7 +851,7 @@ test('a station called earlier that answers late is switched to, but never out o
   };
   assert.equal(await cold(), 1, 'free: a station that calls is answered');
   assert.equal(await cold({ second: true }), 1, 'the first of two');
-  assert.deepEqual([await cold({ click: false }), await cold({ halt: true }), await cold({ late: true })], [0, 0, 0], 'nobody is operating');
+  assert.deepEqual([await cold({ click: false }), await cold({ halt: true }), await cold({ job: true }), await cold({ late: true })], [0, 0, 0, 0], 'nobody is operating');
 });
 
 test('answer: an R-report from a station that is not in the DX Call box puts it there first', async (t) => {
@@ -1185,4 +1188,41 @@ test('a band reported as WSJT-X starts, or the radio comes back, is no band chan
   assert.deepEqual(heard, ['40M'], 'a minute on it is');
   at('02:30.000'); st({ dialHz: 0 }); at('02:40.000'); st({ dialHz: 7_074_000 }); at('02:45.000'); st({ dialHz: 14_074_000 });
   assert.deepEqual(heard, ['40M']);
+});
+
+test('a scan or other job moving the dial is no band change: not while it has the rig, nor in the minute after', async (t) => {
+  clean(t);
+  const { hub, st } = rig(), heard: string[] = [];
+  const { acquireRig, activate, saveRig } = await import('../src/features/rigs/index.ts');
+  const log = (hub as unknown as { log: Log }).log;
+  const r = saveRig(log, { name: 'Test rig', control: 'rigctld', rigctld: '127.0.0.1:1' }); activate(log, r.id);
+  hub.bandListeners.push((_i, band) => { heard.push(band); });
+  at('00:00.000'); st({ dialHz: 14_074_000 });
+  at('01:10.000');
+  const release = acquireRig(log, r.id, 'the noise scan');
+  assert.equal(hub.heldReason(), 'the noise scan is using the radio');
+  st({ dialHz: 3_600_000 }); st({ dialHz: 21_000_000 });
+  assert.deepEqual(heard, []);
+  release();
+  at('01:20.000'); st({ dialHz: 14_074_000 });
+  assert.deepEqual(heard, [], 'the dial coming back after the scan');
+  at('02:30.000'); st({ dialHz: 7_074_000 });
+  assert.deepEqual(heard, ['40M'], 'a real change a minute later is one');
+  // WSJT-X reporting the dial back late (it saw the scanned band during the scan): still no band change
+  const r2 = acquireRig(log, r.id, 'the noise scan');
+  at('03:00.000'); st({ dialHz: 21_000_000 }); r2();
+  at('05:00.000'); st({ dialHz: 7_074_000 });
+  assert.deepEqual(heard, ['40M'], 'back to the band it was on, minutes later');
+  at('06:30.000'); st({ dialHz: 14_074_000 });
+  assert.deepEqual(heard, ['40M', '20M']);
+  // the dial back on the old band while the job still runs: forgotten, so a later return to it is a band change again
+  const r3 = acquireRig(log, r.id, 'the noise scan');
+  at('08:00.000'); st({ dialHz: 3_600_000 }); st({ dialHz: 14_074_000 }); r3();
+  at('09:30.000'); st({ dialHz: 7_074_000 });
+  at('10:40.000'); st({ dialHz: 14_074_000 });
+  assert.deepEqual(heard, ['40M', '20M', '40M', '20M']);
+  // the tuner stays on the band: a real change just after it is auto-tuned as usual
+  acquireRig(log, r.id, 'the tuner')();
+  at('10:50.000'); st({ dialHz: 10_136_000 });
+  assert.deepEqual(heard, ['40M', '20M', '40M', '20M', '30M']);
 });

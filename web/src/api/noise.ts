@@ -1,0 +1,51 @@
+// Noise client: /api/noise (src/features/noise.ts). Scans of all HF the operator starts, and the log the server keeps
+// while WSJT-X runs FT8 or FT4. Levels are the radio's S-meter in dB relative to S9.
+import { ApiError, netFetch } from '../api';
+
+export type RefKey = 'city' | 'residential' | 'rural' | 'quiet';
+export interface ScanState {
+  id: number; rig: number; status: 'scanning' | 'done' | 'stopped' | 'error'; started: string; finished?: string;
+  total: number; done: number; hz: number | null; db: number | null; error?: string; tx?: 'tx' | 'unknown' | false;
+  before?: { freq: number; mode?: string; passband?: number; preamp: number | null; att: number | null };
+  restore?: { ok: boolean; warnings: string[] };
+}
+export interface ScanRow {
+  id: number; started: string; finished: string | null; status: string; total: number; done: number; mode: string; passband: number;
+  agc: string | null; nb: string | null; preampBefore: number | null; attBefore: number | null; error: string | null;
+  restore: { ok: boolean; warnings: string[] } | null;
+}
+export interface BandFloor { band: string; from: number; to: number; n: number; floor: number | null; median: number | null; refs: Record<RefKey, number> }
+export interface ScanDetail { scan: ScanRow; points: { hz: number; db: number }[]; bands: BandFloor[]; segments: { from: number; to: number; floor: number }[] }
+export interface LogBand {
+  band: string; n: number; median: number | null; last: { at: number; hz: number; db: number };
+  refs: Record<RefKey, number>;
+  setups: { id: number; name: string; n: number; median: number | null; from: string; to: string }[];
+}
+export interface NoiseView {
+  scan: ScanState | null; scans: ScanRow[]; steps: number; refs: { key: RefKey; label: string }[];
+  log: { days: number; count: number; skipped: number; bands: LogBand[]; series?: { at: number; db: number; preamp: number | null; att: number | null; setup: string | null }[] };
+}
+
+async function req<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const res = await netFetch(path, body === undefined ? { method } : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await res.json().catch(() => undefined);
+  if (!res.ok) throw new ApiError(res.status, (j as { error?: string } | undefined)?.error ?? `HTTP ${res.status}`, j);
+  return j as T;
+}
+
+export const noiseApi = {
+  get: (band?: string, days = 7) => req<NoiseView>(`/api/noise?days=${days}${band ? `&band=${encodeURIComponent(band)}` : ''}`),
+  scan: (id: number) => req<ScanDetail>(`/api/noise/scans/${id}`),
+  start: () => req<ScanState>('/api/noise/scan', 'POST', {}),
+  stop: () => req<ScanState>('/api/noise/scan/stop', 'POST', {}),
+  remove: (id: number) => req<{ scans: ScanRow[] }>(`/api/noise/scans/${id}`, 'DELETE'),
+};
+
+/** dB relative to S9 as an S-meter reading: S9+12, S6.5. Six dB per S-unit, the usual convention. */
+export function sMeter(db: number): string {
+  if (db >= 0) return db < 0.5 ? 'S9' : `S9+${Math.round(db)}`;
+  const s = 9 + db / 6;
+  return s < 0.05 ? 'S0' : `S${s.toFixed(1)}`;
+}
+/** An estimate of the power at the receiver, taking S9 as -73 dBm. */
+export const dbm = (db: number) => Math.round(-73 + db);

@@ -14,7 +14,7 @@ export interface NavItem { key: IconName; label: string; to: string }
 export const NAV: { label: string; items: NavItem[] }[] = [
   { label: 'OPERATE', items: [{ key: 'operate', label: 'Operate', to: '/' }, { key: 'digital', label: 'Digital', to: '/digital' }, { key: 'tune', label: 'Tune & SWR', to: '/tune' }, { key: 'contest', label: 'Contest', to: '/contest' }] },
   { label: 'LOG', items: [{ key: 'logbook', label: 'Logbook', to: '/logbook' }, { key: 'qsl', label: 'QSL Cards', to: '/qsl' }, { key: 'awards', label: 'Awards', to: '/awards' }, { key: 'grids', label: 'Grid Map', to: '/grids' }] },
-  { label: 'STATION', items: [{ key: 'rigs', label: 'Rigs', to: '/rigs' }, { key: 'memories', label: 'Memories', to: '/memories' }, { key: 'scanner', label: 'Scanner', to: '/scanner' }, { key: 'lab', label: 'Antennas', to: '/antenna-lab' }, { key: 'perf', label: 'Performance', to: '/performance' }, { key: 'stations', label: 'Station Profiles', to: '/stations' }] },
+  { label: 'STATION', items: [{ key: 'rigs', label: 'Rigs', to: '/rigs' }, { key: 'memories', label: 'Memories', to: '/memories' }, { key: 'scanner', label: 'Scanner', to: '/scanner' }, { key: 'noise', label: 'Noise', to: '/noise' }, { key: 'lab', label: 'Antennas', to: '/antenna-lab' }, { key: 'perf', label: 'Performance', to: '/performance' }, { key: 'stations', label: 'Station Profiles', to: '/stations' }] },
   { label: 'ACTIVITY', items: [{ key: 'spots', label: 'Spots & Propagation', to: '/spots' }, { key: 'sats', label: 'Satellites', to: '/satellites' }, { key: 'nets', label: 'Nets & Skeds', to: '/nets' }] },
 ];
 
@@ -33,7 +33,7 @@ function useHidden(path: string): Set<IconName> {
         const h = new Set<IconName>();
         if (mems.length === 0) h.add('memories');
         // the range scan works without memories; it only needs a radio it can reach
-        if (!rigs.some((r) => r.control === 'rigctld' && r.rigctld.trim())) h.add('scanner');
+        if (!rigs.some((r) => r.control === 'rigctld' && r.rigctld.trim())) { h.add('scanner'); h.add('noise'); }
         setHidden((prev) => (prev.size === h.size && [...h].every((k) => prev.has(k)) ? prev : h));
       }, () => { if (live) setHidden(new Set()); });
     };

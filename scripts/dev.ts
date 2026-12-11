@@ -28,6 +28,7 @@ log.setState('psk.upload', 'off'); // invented decodes must never reach PSK Repo
 const home = liveStation(cfg.stations)!, ME = home.callsign, GRID = home.grid.slice(0, 4);
 wsjtx.start!(cfg, log);
 (await import('../src/features/boost.ts')).boost.start!(cfg, log);
+(await import('../src/features/noise.ts')).noise.start!(cfg, log);
 createApp(cfg, log).listen(port, '127.0.0.1');
 const J = { 'content-type': 'application/json', 'x-w1giv': '1' };
 const base = `http://127.0.0.1:${port}`;
@@ -35,7 +36,16 @@ const base = `http://127.0.0.1:${port}`;
 // ── the radio ──
 let freq = 14_074_000, ptt = false, radioOn = true;
 const socks = new Set<Socket>();
-const level: Record<string, string> = { STRENGTH: '-20', RFPOWER: '0.30', SWR: '1.4', RFPOWER_METER_WATTS: '28', RFPOWER_METER: '0.28', ALC: '0.2' };
+const level: Record<string, string> = { STRENGTH: '-20', RFPOWER: '0.30', SWR: '1.4', RFPOWER_METER_WATTS: '28', RFPOWER_METER: '0.28', ALC: '0.2', PREAMP: '0', ATT: '0' };
+/** Invented S-meter readings for the Noise page: noise falling with frequency, broadcasters, and FT8 signals in the period. */
+function simStrength(): number {
+  const mhz = freq / 1e6, jitter = ((freq / 5000) * 7919) % 5;
+  const floor = -8 - 22 * Math.log10(mhz) + jitter;
+  const bc = [[5.9, 6.2], [7.2, 7.45], [9.4, 9.9], [11.6, 12.1], [15.1, 15.8], [17.48, 17.9], [21.45, 21.85]].some(([a, b]) => mhz >= a! && mhz <= b!);
+  if (bc && (freq / 5000) % 3 < 1) return Math.round(10 + jitter * 3);
+  const t = Date.now() % 15_000, ft8 = [1.84, 3.573, 7.074, 10.136, 14.074, 18.1, 21.074, 24.915, 28.074].some((f) => Math.abs(mhz - f) < 0.003);
+  return Math.round(ft8 && t > 500 && t < 13_100 ? 15 : floor);
+}
 const rig = tcp((s) => {
   if (!radioOn) { s.destroy(); return; }
   socks.add(s); s.on('close', () => socks.delete(s)); s.on('error', () => {});
@@ -48,6 +58,7 @@ const rig = tcp((s) => {
       if (c === 'f') ok('get_freq', `Frequency: ${freq}\n`); else if (c === 'm') ok('get_mode', 'Mode: PKTUSB\nPassband: 3000\n');
       else if (c === 't') ok('get_ptt', `PTT: ${ptt ? 1 : 0}\n`); else if (c === 'F') { freq = Number(a[0]); ok('set_freq'); } else if (c === 'M') ok('set_mode');
       else if (c === 'L') { level[a[0]!] = a[1]!; ok('set_level'); } else if (c === 'T') { note(`RADIO KEYED OVER CAT: T ${a[0]}`); ok('set_ptt'); }
+      else if (c === 'l' && a[0] === 'STRENGTH') s.write(`get_level: STRENGTH\n${ptt ? -54 : simStrength()}\nRPRT 0\n`);
       else if (c === 'l') s.write(level[a[0]!] !== undefined ? `get_level: ${a[0]}\n${level[a[0]!]}\nRPRT 0\n` : `get_level: ${a[0]}\nRPRT -11\n`);
       else s.write(`${c}:\nRPRT -11\n`);
     }

@@ -15,7 +15,7 @@ import { bandFromFreq } from '../qso.js';
 import { liveStation, newQsoProblems } from '../stations.js';
 import { positionOf } from './profiles.js';
 import { kickQrz } from '../qrzlog/sync.js';
-import { activeRigId, getRig, jobLink, readPtt, RigBusy, rigHolder, rigHooks, setRig, watcher, type CommandLink } from './rigs/index.js';
+import { activeRigId, DIAL_JOBS, getRig, jobLink, readPtt, RigBusy, rigFreedAt, rigHolder, rigHooks, setRig, watcher, type CommandLink } from './rigs/index.js';
 import { check60, is60m, where60 } from '../rules60.js';
 import { recordRx, recordTx } from './perf.js';
 import { reportDecode, setReceiverSource } from './pskupload.js';
@@ -284,6 +284,8 @@ export interface Instance {
   haltSent?: number;
   /** When WSJT-X last got hold of the radio: its start, or the radio coming back (ms). */
   dialSince?: number;
+  /** The band WSJT-X was on when a job moved the dial (a scan): going back to it is no band change. */
+  jobBand?: string;
   /** When transmitting was last stopped other than with Halt on the site (ms). */
   stoppedAt?: number;
   /** When Stop CQ left a contact to finish (ms): nobody new is answered after it. */
@@ -626,10 +628,10 @@ export class Hub {
    * why, in words. A dial of 0 is the radio not answering for a moment.
    */
   private disturbed(inst: Instance): () => string | null {
-    const clicked = this.repliedAt, halted = this.haltedAt, stops = inst.stops, dial = inst.status?.dialHz ?? 0, mode = inst.status?.mode;
+    const clicked = this.repliedAt, halted = this.stopAt(), stops = inst.stops, dial = inst.status?.dialHz ?? 0, mode = inst.status?.mode;
     return () => {
       const st = inst.status;
-      if (this.repliedAt !== clicked || this.haltedAt !== halted) return 'other';
+      if (this.repliedAt !== clicked || this.stopAt() !== halted) return 'other';
       if (inst.stops !== stops) return 'transmitting was stopped';
       if (st && ((st.dialHz && dial && Math.abs(st.dialHz - dial) > 100) || st.mode !== mode)) return 'the radio was tuned somewhere else';
       return null;
@@ -654,6 +656,9 @@ export class Hub {
   /** Raises the power for a report that has to be sent again (boost.ts). */
   boost: import('./boost.js').Boost | null = null;
   private haltedAt = -Infinity;
+  /** When a job last took the radio (jobTookRadio): like a Halt for what the server does by itself, apart from Halt's resends. */
+  private jobAt = -Infinity;
+  private stopAt(): number { return Math.max(this.haltedAt, this.jobAt); }
   /**
    * Halt means halt: every WSJT-X stops, and nothing the server had planned (a reply, a resumed CQ, pressing Enable
    * Tx, an auto-tune) happens afterwards. UDP gets lost, so it is sent again until WSJT-X says transmit is off.
@@ -772,7 +777,7 @@ export class Hub {
     const asked = clock().getTime();
     const t = setTimeout(() => {
       const now = inst.status;
-      if (this.haltedAt >= asked || !now || now.txEnabled || now.transmitting || bare(now.dxCall) !== call) return;
+      if (this.stopAt() >= asked || !now || now.txEnabled || now.transmitting || bare(now.dxCall) !== call) return;
       this.enableFor = { inst, call };
       this.enableTxAt = clock().getTime();
     }, 300);
@@ -855,12 +860,21 @@ export class Hub {
     for (const i of this.instances.values()) if (i.status?.txEnabled || i.status?.transmitting) this.send(i, encode.haltTx(i.id, false)).catch(() => {});
   }
   releaseTx(): void { this.hold = null; }
+  /**
+   * A job (a scan, a memory write) takes the radio: like Halt for everything the server would do by itself, so no late
+   * answer, caller or CQ goes out afterwards until the operator clicks again.
+   */
+  jobTookRadio(): void {
+    const t = clock().getTime();
+    this.jobAt = t; this.resumeCq = null; this.enableTxAt = undefined; this.enableFor = undefined; this.moveTx = null;
+    for (const i of this.instances.values()) { this.dropPlans(i); i.stoppedAt = t; i.wait = undefined; i.siteCq = undefined; i.run = undefined; i.autoReplies = { dx: '', n: 0 }; }
+  }
   /** Why transmitting is held now, or null. */
   heldReason(): string | null {
     if (this.hold && clock().getTime() < this.hold.until) return this.hold.reason;
     // a job that moves the dial or keys a carrier has the radio: WSJT-X must not send into the middle of it
     const id = activeRigId(this.log), who = id ? rigHolder(this.log, id) : undefined;
-    return who === 'the scanner' || who === 'the tune carrier' || who === 'the tuner' || who === 'a memory write' || who === 'a memory read' ? `${who} is using the radio` : null;
+    return who === 'the scanner' || who === 'the noise scan' || who === 'the tune carrier' || who === 'the tuner' || who === 'a memory write' || who === 'a memory read' ? `${who} is using the radio` : null;
   }
 
   private note(inst: Instance, text: string, level?: 'warn' | 'bad'): void {
@@ -1022,7 +1036,15 @@ export class Hub {
           // a radio coming back (dial 0, then a band) is not a band change: nothing may key because it was switched on,
           // nor in the first minute, when WSJT-X can report the band it closed on before the radio's own (it did, and
           // the tuner keyed with somebody at the antenna for all it knew, 2026-12-11)
-          if (was && band && Date.parse(now) - (inst.dialSince ?? Infinity) > 60_000) for (const f of this.bandListeners) try { f(inst, band, mode); } catch { /* a listener never breaks the link */ }
+          // nor while a job (a scan) has the dial, or in the minute after it let go: the dial coming back is no band change
+          // (nor when WSJT-X reports it back late: a change back to the band it was on when the job began never counts)
+          const rid = activeRigId(this.log), freed = rid ? Date.parse(now) - rigFreedAt(this.log, rid) : Infinity;
+          const job = !!rid && (DIAL_JOBS.has(rigHolder(this.log, rid) ?? '') || freed < 60_000);
+          let back = false;
+          // the band before the job, until the dial is back on it (or for 10 minutes after the job)
+          if (job) { if (inst.jobBand === undefined) inst.jobBand = was; else if (band === inst.jobBand) inst.jobBand = undefined; }
+          else if (inst.jobBand !== undefined) { back = band === inst.jobBand && freed < 600_000; inst.jobBand = undefined; }
+          if (was && band && !job && !back && Date.parse(now) - (inst.dialSince ?? Infinity) > 60_000) for (const f of this.bandListeners) try { f(inst, band, mode); } catch { /* a listener never breaks the link */ }
         }
         if ((m.status.txEnabled || m.status.transmitting) && this.heldReason()) this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
         this.watch60(inst, m.status); this.watchStale(inst, m.status); this.watchTx(inst, m.status); this.watchTries(inst, m.status); this.watchSwr(inst, m.status);
@@ -1100,7 +1122,7 @@ export class Hub {
       inst.autoReplies = { dx: p.call, n: auto + 1 };
       const who = p.call, asked = clock().getTime(), mine = inst.decodes.at(-1)!;
       const go = () => {
-        if (this.haltedAt >= asked || this.heldReason()) return;
+        if (this.stopAt() >= asked || this.heldReason()) return;
         this.answer(inst, mine).catch(() => {});
         this.note(inst, `${who} answered (${d.message.trim()}): replying.`);
       };
@@ -1120,7 +1142,7 @@ export class Hub {
       inst.answeredUtc = utc;
       const call = p.call, asked = clock().getTime();
       const go = () => {
-        if (this.haltedAt >= asked || this.heldReason()) return;
+        if (this.stopAt() >= asked || this.heldReason()) return;
         const s2 = inst.status;
         if (!s2 || !cqNow(s2)) return; // WSJT-X answered, or TX went off
         this.answering(inst);
@@ -1168,7 +1190,7 @@ export class Hub {
    */
   private lateAnswer(inst: Instance, message: string, from: string, band: string, now: number, utc: string): boolean {
     const st = inst.status!, call = bare(from), last = message.trim().toUpperCase().split(/\s+/).at(-1)!;
-    const at = inst.tried?.get(`${call}|${band}`), stopped = Math.max(this.haltedAt, inst.stoppedAt ?? -Infinity), tried = at !== undefined && now - at <= LATE_MS && stopped < at && ((inst.noColdAt ?? -Infinity) < at || call === bare(st.dxCall));
+    const at = inst.tried?.get(`${call}|${band}`), stopped = Math.max(this.stopAt(), inst.stoppedAt ?? -Infinity), tried = at !== undefined && now - at <= LATE_MS && stopped < at && ((inst.noColdAt ?? -Infinity) < at || call === bare(st.dxCall));
     const cold = opensQso(message) && !st.txEnabled && !st.transmitting && ((!!inst.run && (inst.lastTx?.end ?? -Infinity) >= inst.run.askedAt) || (now - this.repliedAt <= LATE_MS && Math.max(stopped, inst.noColdAt ?? -Infinity) < this.repliedAt));
     if (!(tried && (/^R?[+-]\d{2}$/.test(last) || last === 'RR73' || last === 'RRR' || opensWithGrid(message))) && !cold) return false;
     if ((!inst.run && now - this.repliedAt > 2 * LATE_MS) || this.heldReason() || inst.answeredUtc === utc) return false;
@@ -1717,7 +1739,7 @@ export function retryPending(cfg: Config, log: Log, id?: number, force = false):
   return { logged, still };
 }
 
-const hubs = new WeakMap<Log, Hub>();
+export const hubs = new WeakMap<Log, Hub>();
 // PSK Reporter's receiver record: the call and grid WSJT-X is set to, and the active rig's antenna
 setReceiverSource((log) => {
   const h = hubs.get(log);
@@ -1735,7 +1757,7 @@ rigHooks.held = (log) => hubs.get(log)?.heldReason() ?? null;
 rigHooks.quiet = async (log, rigId) => {
   const hub = hubs.get(log);
   if (!hub || activeRigId(log) !== rigId) return;
-  for (const i of hub.instances.values()) hub.dropPlans(i);
+  hub.jobTookRadio();
   const on = () => [...hub.instances.values()].filter((i) => clock().getTime() - Date.parse(i.lastSeen) < 20_000 && i.status && (i.status.txEnabled || i.status.transmitting));
   if (!on().length) return;
   for (const i of on()) { await hub.stop(i).catch(() => {}); hub.noteAnswer(i, 'Transmit stopped: the radio was tuned somewhere else.'); }

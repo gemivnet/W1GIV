@@ -35,6 +35,7 @@ import Awards from './screens/Awards';
 import Rigs from './screens/Rigs';
 import Memories from './screens/Memories';
 import Scanner from './screens/Scanner';
+import Noise from './screens/Noise';
 import AntennaLab from './screens/AntennaLab';
 import Performance from './screens/Performance';
 import Stations from './screens/Stations';
@@ -53,7 +54,7 @@ const RADIO_PAGES = new Set(['/', '/digital', '/tune', '/scanner']);
 
 const ROUTES: Record<string, ComponentType> = {
   '/': Operate, '/digital': Digital, '/tune': Tune, '/contest': Contest, '/logbook': Logbook, '/qsl': Qsl, '/awards': Awards, '/grids': Grids,
-  '/rigs': Rigs, '/memories': Memories, '/scanner': Scanner, '/antenna-lab': AntennaLab, '/performance': Performance, '/stations': Stations,
+  '/rigs': Rigs, '/memories': Memories, '/scanner': Scanner, '/noise': Noise, '/antenna-lab': AntennaLab, '/performance': Performance, '/stations': Stations,
   '/spots': Spots, '/satellites': Satellites, '/nets': Nets,
 };
 

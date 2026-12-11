@@ -69,6 +69,10 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
     { panel: 'Read from / write to the radio', real: '/api/rigs/:id/radio (memories over rigctld: set_mem, vfo_op FROM_VFO / TO_VFO)' },
   ] },
   scanner: { file: 'Scanner.tsx', route: '/scanner', panels: [{ panel: 'Scan setup, now hearing, activity log', real: '/api/scanner (steps a rig over rigctld)' }] },
+  noise: { file: 'Noise.tsx', route: '/noise', panels: [
+    { panel: 'Across HF: scan, chart, floor per band', real: '/api/noise, /api/noise/scans/:id, POST /api/noise/scan (steps the active rig over rigctld, receive only)' },
+    { panel: 'While you operate: floor per band and antenna setup, over time', real: '/api/noise (S-meter read in the quiet end of FT8 / FT4 periods)' },
+  ] },
   lab: { file: 'AntennaLab.tsx', route: '/antenna-lab', panels: [
     { panel: 'Antennas (add / edit / delete)', real: '/api/rigs/antennas' },
     { panel: 'NanoVNA: calibrate, measure, live SWR, scans and comparisons', real: '/api/vna/* (the NanoVNA on the shack PC, through desktop/w1giv-vna.ps1)' },
