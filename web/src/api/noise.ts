@@ -8,12 +8,13 @@ export interface ScanState {
   total: number; done: number; hz: number | null; db: number | null; error?: string; tx?: 'tx' | 'unknown' | false;
   before?: { freq: number; mode?: string; passband?: number; preamp: number | null; att: number | null };
   restore?: { ok: boolean; warnings: string[] };
+  kind?: 'full' | 'quick'; label?: string | null;
 }
 export interface ScanRow {
   id: number; started: string; finished: string | null; status: string; total: number; done: number; mode: string; passband: number;
   agc: string | null; nb: string | null; preampBefore: number | null; attBefore: number | null; error: string | null;
   /** the radio's tuner was put in bypass for the scan; null for a scan from before that, or a radio that does not say */
-  tunerBefore: string | null; bypassed: boolean | null; rf: number | null;
+  tunerBefore: string | null; bypassed: boolean | null; rf: number | null; kind?: string; label?: string | null;
   restore: { ok: boolean; warnings: string[] } | null;
 }
 export interface BandFloor { band: string; from: number; to: number; n: number; floor: number | null; median: number | null; refs: Record<RefKey, number>; audioFloor?: number | null }
@@ -32,7 +33,14 @@ export interface LogBand {
   refs: Record<RefKey, number>;
   setups: { id: number; name: string; n: number; median: number | null; from: string; to: string }[];
 }
+/** The quick check: hot spots from a loud and a quiet full scan, and each check's readings there. */
+export interface QuickView {
+  references: { quiet: number; loud: number } | null;
+  spots: { hz: number; quiet: number; loud: number }[];
+  checks: (ScanRow & { spots: { hz: number; db: number; above: number; share: number }[]; above: number | null; share: number | null })[];
+}
 export interface NoiseView {
+  quick?: QuickView;
   scan: ScanState | null; scans: ScanRow[]; steps: number; refs: { key: RefKey; label: string }[];
   log: { days: number; count: number; skipped: number; bands: LogBand[]; series?: { at: number; db: number; audio?: number | null; preamp: number | null; att: number | null; setup: string | null }[] };
 }
@@ -49,6 +57,7 @@ export const noiseApi = {
   scan: (id: number) => req<ScanDetail>(`/api/noise/scans/${id}`),
   start: () => req<ScanState>('/api/noise/scan', 'POST', {}),
   stop: () => req<ScanState>('/api/noise/scan/stop', 'POST', {}),
+  quick: (label: string) => req<ScanState>('/api/noise/quick', 'POST', { label }),
   live: (minutes = 10) => req<AudioLive>(`/api/noise/audio?minutes=${minutes}`),
   remove: (id: number) => req<{ scans: ScanRow[] }>(`/api/noise/scans/${id}`, 'DELETE'),
 };

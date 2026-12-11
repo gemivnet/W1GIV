@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { Log } from '../src/db.ts';
 import { parseStations } from '../src/config.ts';
 import { applySchemas } from '../src/features/index.ts';
-import { bandFloors, currentScan, hamBand, HAM, logSummary, P372, pct, quietGap, recordSample, refDb, restoreLeftover, sampleGap, scanDetail, scanPlan, startScan, OWNER } from '../src/features/noise.ts';
+import { bandFloors, currentScan, hamBand, HAM, listScans, logSummary, P372, pct, quietGap, recordSample, refDb, restoreLeftover, sampleGap, scanDetail, scanPlan, startScan, OWNER } from '../src/features/noise.ts';
 import { activate, rigFreedAt, rigHolder, saveRig } from '../src/features/rigs/index.ts';
 import { RigctldError } from '../src/features/rigs/rigctld.ts';
 
@@ -279,4 +279,28 @@ test('noise audio: a scan fills in each step with the receive audio of its own m
   assert.deepEqual(d.points.map((p) => p.audio), [-90, -90, -60, -60]);
   assert.equal(d.bands.find((b) => b.band === '20M')?.audioFloor, -90);
   assert.equal(d.audio.n, 4);
+});
+
+test('noise quick check: the hot spots are where the loud scan sat above the quiet one, and a check says how much of it is back', async () => {
+  const { references, hotSpots, startQuick, quickView } = await import('../src/features/noise.ts');
+  const { log } = setup();
+  const plan = Array.from({ length: 61 }, (_, i) => 9_000_000 + i * 100_000);
+  // a quiet scan, then a loud one with a hump around 10 to 14 MHz (and a station at 9.5 MHz in the quiet one only)
+  const quiet = startScan(log, fakeRig((hz) => (hz === 9_500_000 ? 0 : -54)).link, plan, 1);
+  await until(() => quiet.status !== 'scanning', 20_000);
+  const loud = startScan(log, fakeRig((hz) => (hz > 10_000_000 && hz < 14_000_000 ? -24 : -54)).link, plan, 1);
+  await until(() => loud.status !== 'scanning', 20_000);
+  assert.deepEqual(references(log), { quiet: quiet.id, loud: loud.id });
+  const spots = hotSpots(log, quiet.id, loud.id);
+  assert.ok(spots.length >= 4 && spots.length <= 8);
+  assert.ok(spots.every((x) => x.hz > 10_000_000 && x.hz < 14_000_000 && x.loud - x.quiet === 30));
+  // the noise half back
+  const c = startQuick(log, 'breaker 7 off', undefined, undefined, fakeRig((hz) => (hz > 10_000_000 && hz < 14_000_000 ? -39 : -54)).link, 1);
+  await until(() => c.status !== 'scanning', 20_000);
+  assert.equal(c.total, spots.length * 3);
+  const v = quickView(log);
+  assert.equal(v.checks[0]!.label, 'breaker 7 off');
+  assert.equal(v.checks[0]!.above, 15);
+  assert.equal(v.checks[0]!.share, 0.5);
+  assert.equal(listScans(log).some((x) => x.id === c.id), false, 'not among the full scans');
 });

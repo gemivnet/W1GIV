@@ -110,6 +110,8 @@ export interface ScanState {
   restore?: { ok: boolean; warnings: string[] };
   /** settings that change readings, as they were during the scan */
   agc: string | null; nb: string | null;
+  /** a full scan, or the quick check of the hot spots */
+  kind?: 'full' | 'quick'; label?: string | null;
 }
 
 /** The meter settles in about 200 ms after a retune (the simulator sets a shorter one through the environment). */
@@ -184,8 +186,8 @@ export class NoiseScan {
   private stopFlag = false;
   done: Promise<void> = Promise.resolve();
 
-  constructor(private log: Log, private link: () => Promise<CommandLink>, private release: () => void, rig: number, private plan: number[], private dwellMs = DWELL_MS, private restoreWaitMs = 30_000) {
-    this.state = { id: 0, rig, status: 'scanning', started: clock().toISOString(), total: plan.length, done: 0, hz: null, db: null, agc: null, nb: null };
+  constructor(private log: Log, private link: () => Promise<CommandLink>, private release: () => void, rig: number, private plan: number[], private dwellMs = DWELL_MS, private restoreWaitMs = 30_000, private kind: 'full' | 'quick' = 'full', private label: string | null = null) {
+    this.state = { id: 0, rig, status: 'scanning', started: clock().toISOString(), total: plan.length, done: 0, hz: null, db: null, agc: null, nb: null, kind, label };
   }
 
   start(): void { this.done = this.run(); }
@@ -204,8 +206,8 @@ export class NoiseScan {
       const rf = await soft(c, 'l RF');
       const tuner = await soft(c, 'u TUNER');
       s.before = { freq: snap.a.freq, mode: snap.a.mode, passband: snap.a.passband, preamp: preamp === null ? null : Number(preamp), att: att === null ? null : Number(att), tuner };
-      s.id = Number(db.prepare('INSERT INTO noise_scans (started, rig, status, total, mode, passband, agc, nb, preamp_before, att_before, tuner_before) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(s.started, s.rig, 'scanning', s.total, SCAN_MODE, SCAN_PASSBAND, s.agc, s.nb, s.before.preamp, s.before.att, tuner).lastInsertRowid);
+      s.id = Number(db.prepare('INSERT INTO noise_scans (started, rig, status, total, mode, passband, agc, nb, preamp_before, att_before, tuner_before, kind, label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(s.started, s.rig, 'scanning', s.total, SCAN_MODE, SCAN_PASSBAND, s.agc, s.nb, s.before.preamp, s.before.att, tuner, this.kind, this.label).lastInsertRowid);
       // kept until the radio is back as it was, so a scan or server that dies in the middle still puts it back (see restoreLeftover)
       const saved: Saved = { rig: s.rig, at: clock().toISOString(), before: s.before, scan: s.id };
       // the step being set and the one before (a retune that failed leaves the radio on the earlier one); `at` kept fresh
@@ -218,8 +220,9 @@ export class NoiseScan {
       if (tuner === '1') await twice(c, 'U TUNER 0').catch(() => {});
       s.bypassed = tuner === null ? null : (await soft(c, 'u TUNER')) === '0';
       db.prepare('UPDATE noise_scans SET bypassed = ?, rf = ? WHERE id = ?').run(s.bypassed === null ? null : Number(s.bypassed), rf === null ? null : Number(rf), s.id);
-      const setAudio = db.prepare('UPDATE noise_points SET audio = ? WHERE scan = ? AND hz = ?');
-      const add = db.prepare('INSERT OR REPLACE INTO noise_points (scan, hz, db) VALUES (?, ?, ?)');
+      // a frequency read more than once (the quick check goes round its spots a few times) keeps its lowest reading
+      const setAudio = db.prepare('UPDATE noise_points SET audio = CASE WHEN audio IS NULL OR ?1 < audio THEN ?1 ELSE audio END WHERE scan = ?2 AND hz = ?3');
+      const add = db.prepare('INSERT INTO noise_points (scan, hz, db) VALUES (?, ?, ?) ON CONFLICT (scan, hz) DO UPDATE SET db = min(db, excluded.db)');
       let band: string | null | undefined, heldSince = 0;
       for (let i = 0; i < this.plan.length && !this.stopFlag;) {
         // never retune under a transmission: hold while PTT is on or unreadable, and give up after a while
@@ -277,7 +280,7 @@ export class NoiseScan {
 
 class Bad extends Error {}
 
-export function startScan(log: Log, link?: () => Promise<CommandLink>, plan = scanPlan(), dwellMs?: number, restoreWaitMs?: number): ScanState {
+export function startScan(log: Log, link?: () => Promise<CommandLink>, plan = scanPlan(), dwellMs?: number, restoreWaitMs?: number, kind: 'full' | 'quick' = 'full', label: string | null = null): ScanState {
   const rig = activeRigId(log);
   if (!rig) throw new Bad('no active rig: set one on the Rigs page');
   const t = target(log, rig);
@@ -289,7 +292,7 @@ export function startScan(log: Log, link?: () => Promise<CommandLink>, plan = sc
   const release = acquireRig(log, rig, OWNER);
   const own = link ? null : jobLink(log, rig);
   // WSJT-X off transmit first (and held while the lease is out): it must not send on a scanned frequency
-  const sc = new NoiseScan(log, link ?? (async () => { await rigHooks.quiet(log, rig); return own!.link(); }), () => { own?.close(); release(); }, rig, plan, dwellMs, restoreWaitMs);
+  const sc = new NoiseScan(log, link ?? (async () => { await rigHooks.quiet(log, rig); return own!.link(); }), () => { own?.close(); release(); }, rig, plan, dwellMs, restoreWaitMs, kind, label);
   scans.set(log, sc);
   sc.start();
   return sc.state;
@@ -413,14 +416,14 @@ export function logger(log: Log, hub: () => Pick<Hub, 'instances'> | undefined, 
 
 // ── Reading it back ──────────────────────────────────────────────────────────────────────────────────────────────
 
-interface ScanRow { id: number; started: string; finished: string | null; rig: number; status: string; total: number; done: number; mode: string; passband: number; agc: string | null; nb: string | null; preamp_before: number | null; att_before: number | null; tuner_before: string | null; bypassed: number | null; rf: number | null; error: string | null; restore: string | null }
+interface ScanRow { id: number; started: string; finished: string | null; rig: number; status: string; total: number; done: number; mode: string; passband: number; agc: string | null; nb: string | null; preamp_before: number | null; att_before: number | null; tuner_before: string | null; bypassed: number | null; rf: number | null; kind: string | null; label: string | null; error: string | null; restore: string | null }
 const scanJson = (r: ScanRow) => ({
   id: r.id, started: r.started, finished: r.finished, status: r.status, total: r.total, done: r.done, mode: r.mode, passband: r.passband,
-  agc: r.agc, nb: r.nb, preampBefore: r.preamp_before, attBefore: r.att_before, tunerBefore: r.tuner_before, bypassed: r.bypassed === null ? null : r.bypassed === 1, rf: r.rf, error: r.error, restore: r.restore ? JSON.parse(r.restore) as ScanState['restore'] : null,
+  agc: r.agc, nb: r.nb, preampBefore: r.preamp_before, attBefore: r.att_before, tunerBefore: r.tuner_before, bypassed: r.bypassed === null ? null : r.bypassed === 1, rf: r.rf, kind: r.kind ?? 'full', label: r.label, error: r.error, restore: r.restore ? JSON.parse(r.restore) as ScanState['restore'] : null,
 });
 
 export function listScans(log: Log) {
-  return (log.db.prepare('SELECT * FROM noise_scans ORDER BY id DESC LIMIT 50').all() as unknown as ScanRow[]).map(scanJson);
+  return (log.db.prepare("SELECT * FROM noise_scans WHERE coalesce(kind, 'full') = 'full' ORDER BY id DESC LIMIT 50").all() as unknown as ScanRow[]).map(scanJson);
 }
 
 export function scanDetail(log: Log, id: number) {
@@ -472,6 +475,67 @@ export function logSummary(log: Log, days = 7, band?: string) {
   return { days, count: rows.length, skipped: rows.length - plain.length, bands, ...(series ? { series } : {}) };
 }
 
+// ── The quick check: a few hot spots, for switching things off one at a time ───────────────────────────────────
+
+/** A full scan's 8 to 16 MHz floor (median of its 500 kHz floors): the house noise showed there. */
+function hum(log: Log, id: number): number | null {
+  const pts = log.db.prepare('SELECT hz, db FROM noise_points WHERE scan = ? AND hz BETWEEN 8000000 AND 16000000').all(id) as { hz: number; db: number }[];
+  return pts.length >= 20 ? pct(segments(pts).map((x) => x.floor), 50) : null;
+}
+
+/** The quiet and the loud reference: the finished full scans with the lowest and the highest hum (ids may be asked). */
+export function references(log: Log, quiet?: number, loud?: number): { quiet: number; loud: number } | null {
+  const full = (log.db.prepare("SELECT id FROM noise_scans WHERE coalesce(kind, 'full') = 'full' AND status = 'done' ORDER BY id").all() as { id: number }[])
+    .map((r) => ({ id: r.id, hum: hum(log, r.id) })).filter((r): r is { id: number; hum: number } => r.hum !== null);
+  if (full.length < 2) return null;
+  const q = quiet ?? [...full].sort((a, b) => a.hum - b.hum)[0]!.id, l = loud ?? [...full].sort((a, b) => b.hum - a.hum)[0]!.id;
+  return q === l ? null : { quiet: q, loud: l };
+}
+
+/**
+ * Where the loud scan is furthest above the quiet one: the difference smoothed over each step and its neighbours (a
+ * station on one step does not count), the `n` best at least 300 kHz apart, and only where the quiet scan heard nothing.
+ */
+export function hotSpots(log: Log, quiet: number, loud: number, n = 8): { hz: number; quiet: number; loud: number }[] {
+  const q = new Map((log.db.prepare('SELECT hz, db FROM noise_points WHERE scan = ?').all(quiet) as { hz: number; db: number }[]).map((p) => [p.hz, p.db]));
+  const both = (log.db.prepare('SELECT hz, db FROM noise_points WHERE scan = ? ORDER BY hz').all(loud) as { hz: number; db: number }[])
+    .filter((p) => q.has(p.hz)).map((p) => ({ hz: p.hz, loud: p.db, quiet: q.get(p.hz)!, d: p.db - q.get(p.hz)! }));
+  const smooth = both.map((p, i) => ({ ...p, s: pct(both.slice(Math.max(0, i - 2), i + 3).map((x) => x.d), 50)! }));
+  const out: typeof smooth = [];
+  for (const p of smooth.filter((x) => x.s >= 10 && x.quiet <= -40).sort((a, b) => b.s - a.s)) {
+    if (out.length >= n) break;
+    if (out.every((o) => Math.abs(o.hz - p.hz) >= 300_000)) out.push(p);
+  }
+  return out.sort((a, b) => a.hz - b.hz).map((p) => ({ hz: p.hz, quiet: p.quiet, loud: p.loud }));
+}
+
+const ROUNDS = 3;
+/** Start a quick check: the hot spots, read ROUNDS times each (the lowest kept). */
+export function startQuick(log: Log, label: string | null, quiet?: number, loud?: number, link?: () => Promise<CommandLink>, dwellMs?: number): ScanState {
+  const ref = references(log, quiet, loud);
+  if (!ref) throw new Bad('run a full scan with the noise and one without it first');
+  const spots = hotSpots(log, ref.quiet, ref.loud);
+  if (!spots.length) throw new Bad('those two scans do not differ anywhere: no spots to check');
+  const plan = Array.from({ length: ROUNDS }, () => spots.map((x) => x.hz)).flat();
+  return startScan(log, link, plan, dwellMs, undefined, 'quick', label?.trim().slice(0, 80) || null);
+}
+
+/** The quick checks, newest first: how far above the quiet reference each spot read, and the share of the house noise. */
+export function quickView(log: Log, quiet?: number, loud?: number) {
+  const ref = references(log, quiet, loud);
+  const spots = ref ? hotSpots(log, ref.quiet, ref.loud) : [];
+  const rows = log.db.prepare("SELECT * FROM noise_scans WHERE kind = 'quick' ORDER BY id DESC LIMIT 40").all() as unknown as ScanRow[];
+  const checks = rows.map((r) => {
+    const pts = new Map((log.db.prepare('SELECT hz, db FROM noise_points WHERE scan = ?').all(r.id) as { hz: number; db: number }[]).map((p) => [p.hz, p.db]));
+    const per = spots.filter((x) => pts.has(x.hz)).map((x) => {
+      const db = pts.get(x.hz)!;
+      return { hz: x.hz, db, above: db - x.quiet, share: Math.max(0, Math.min(1, (db - x.quiet) / Math.max(1, x.loud - x.quiet))) };
+    });
+    return { ...scanJson(r), spots: per, above: pct(per.map((p) => p.above), 50) ?? null, share: pct(per.map((p) => p.share), 50) ?? null };
+  });
+  return { references: ref, spots, checks };
+}
+
 // ── Routes ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const wrap = (fn: (c: Ctx) => unknown) => async (c: Ctx) => {
@@ -484,7 +548,7 @@ export const noise: Feature = {
 CREATE TABLE IF NOT EXISTS noise_scans (
   id INTEGER PRIMARY KEY, started TEXT NOT NULL, finished TEXT, rig INTEGER, status TEXT NOT NULL, total INTEGER NOT NULL DEFAULT 0,
   done INTEGER NOT NULL DEFAULT 0, mode TEXT NOT NULL, passband INTEGER NOT NULL, agc TEXT, nb TEXT, preamp_before REAL, att_before REAL,
-  error TEXT, restore TEXT, tuner_before TEXT, bypassed INTEGER, rf REAL
+  error TEXT, restore TEXT, tuner_before TEXT, bypassed INTEGER, rf REAL, kind TEXT NOT NULL DEFAULT 'full', label TEXT
 );
 CREATE TABLE IF NOT EXISTS noise_points (scan INTEGER NOT NULL, hz INTEGER NOT NULL, db REAL NOT NULL, audio REAL, PRIMARY KEY (scan, hz)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS noise_log (
@@ -495,7 +559,7 @@ CREATE INDEX IF NOT EXISTS noise_log_band ON noise_log(band, at);`,
   routes: [
     {
       method: 'GET', path: '/api/noise', handle: ({ log, url }) => ({
-        scan: currentScan(log), scans: listScans(log), steps: scanPlan().length, refs: P372.map((e) => ({ key: e.key, label: e.label })),
+        scan: currentScan(log), scans: listScans(log), steps: scanPlan().length, quick: quickView(log), refs: P372.map((e) => ({ key: e.key, label: e.label })),
         log: logSummary(log, Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 7)), url.searchParams.get('band') || undefined),
       }),
     },
@@ -512,6 +576,13 @@ CREATE INDEX IF NOT EXISTS noise_log_band ON noise_log(band, at);`,
       }),
     },
     { method: 'POST', path: '/api/noise/scan', handle: wrap(({ log }) => startScan(log)) },
+    {
+      method: 'POST', path: '/api/noise/quick', handle: wrap(async ({ log, body }) => {
+        const b = ((await body()) ?? {}) as { label?: unknown; quiet?: unknown; loud?: unknown };
+        const num = (x: unknown) => (Number.isInteger(Number(x)) && Number(x) > 0 ? Number(x) : undefined);
+        return startQuick(log, typeof b.label === 'string' ? b.label : null, num(b.quiet), num(b.loud));
+      }),
+    },
     {
       // from the PC helper: 50 ms audio levels of the radio's receive audio (src/features/noiseaudio.ts)
       method: 'POST', path: '/api/noise/audio', handle: async ({ log, body }) => {
@@ -543,6 +614,8 @@ CREATE INDEX IF NOT EXISTS noise_log_band ON noise_log(band, at);`,
     if (!sc.includes('bypassed')) log.db.exec('ALTER TABLE noise_scans ADD COLUMN bypassed INTEGER');
     // and from before the audio readings
     if (!sc.includes('rf')) log.db.exec('ALTER TABLE noise_scans ADD COLUMN rf REAL');
+    if (!sc.includes('kind')) log.db.exec("ALTER TABLE noise_scans ADD COLUMN kind TEXT NOT NULL DEFAULT 'full'");
+    if (!sc.includes('label')) log.db.exec('ALTER TABLE noise_scans ADD COLUMN label TEXT');
     if (!cols('noise_points').includes('audio')) log.db.exec('ALTER TABLE noise_points ADD COLUMN audio REAL');
     if (!cols('noise_log').includes('audio')) log.db.exec('ALTER TABLE noise_log ADD COLUMN audio REAL');
     const back = () => { void restoreLeftover(log).then((r) => { if (r) console.log(`noise scan left over: ${r}`); }); };

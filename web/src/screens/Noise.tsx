@@ -2,7 +2,7 @@
 // steps the radio, receive only, and puts it back), and the log kept while WSJT-X runs FT8 or FT4.
 import { useEffect, useMemo, useState } from 'react';
 import { useRigState } from '../api/rigs';
-import { dbm, noiseApi, sMeter, type AudioLive, type BandFloor, type NoiseView, type ScanDetail, type ScanState } from '../api/noise';
+import { dbm, noiseApi, sMeter, type AudioLive, type BandFloor, type QuickView, type NoiseView, type ScanDetail, type ScanState } from '../api/noise';
 import { Failed, Loading, PageHeader, useConfirm, useNotes } from '../components/ui';
 import { useQueryState } from '../router';
 
@@ -199,8 +199,52 @@ function BandTable({ bands }: { bands: BandFloor[] }) {
   );
 }
 
-function ScanCard({ v, rigOnline, onChange }: { v: NoiseView; rigOnline: boolean; onChange: () => void }) {
+/** Switch one thing off, check: the hot spots of the house noise read again in about 10 seconds. */
+function QuickCard({ v, rigOnline, onChange }: { v: NoiseView; rigOnline: boolean; onChange: () => void }) {
+  const q: QuickView | undefined = v.quick;
+  const [label, setLabel] = useState('');
+  const notes = useNotes();
   const live = v.scan?.status === 'scanning' ? v.scan : null;
+  const mine = live?.kind === 'quick' ? live : null;
+  const fmtDiff = (x: number) => (Math.round(x) <= 0 ? 'at the quiet level' : `${Math.round(x)} dB above quiet`);
+  const verdict = (share: number | null) => share === null ? null : share < 0.2 ? { w: 'Quiet', c: '#1D7A35' } : share > 0.7 ? { w: 'Noisy', c: '#C8102E' } : { w: 'Partly quieter', c: '#C77700' };
+  const go = async () => {
+    try { await noiseApi.quick(label); onChange(); } catch (e) { notes((e as Error).message, { tone: 'bad' }); }
+  };
+  if (!q) return null;
+  const ref = q.references, quiet = ref && v.scans.find((x) => x.id === ref.quiet), loud = ref && v.scans.find((x) => x.id === ref.loud);
+  return (
+    <section className="card" aria-label="Quick check" style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <h2 style={{ margin: 0 }}>Quick check</h2>
+        <span style={{ fontSize: 13, color: 'var(--muted)' }}>about 10 seconds</span>
+      </div>
+      {!ref || !q.spots.length ? <p style={{ margin: 0, color: 'var(--muted)' }}>It needs two full scans to compare: one with the noise and one without it (with the breakers off, say). Then it reads just the frequencies where they differ most.</p> : <>
+        <p style={{ margin: 0, fontSize: 13, color: 'var(--ink2)' }}>Reads the {q.spots.length} frequencies where the scan of {loud ? when(loud.started) : '?'} was loudest above the quiet scan of {quiet ? when(quiet.started) : '?'} ({q.spots.map((x) => mhz(x.hz)).join(', ')} MHz), three times each. Switch one thing off or on, name it, and check. WSJT-X transmit is held during the check.</p>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <input aria-label="What you switched" placeholder="What you switched (breaker 7 off, purifier on)" value={label} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !live && rigOnline) void go(); }} style={{ flex: '1 1 260px', height: 32 }} />
+          <button className="btn bp" type="button" disabled={!!live || !rigOnline} title={live ? 'A scan is running' : rigOnline ? 'Reads the hot spots, receive only, then puts the radio back' : 'The radio is not reachable'} onClick={() => void go()}>{mine ? `Checking ${mine.done} of ${mine.total}` : 'Check now'}</button>
+        </div>
+        {q.checks.length > 0 && <div style={{ overflowX: 'auto' }}><table>
+          <thead><tr><th>When</th><th>What you switched</th><th>Result</th><th>Noise at the hot spots</th><th>Share of the house noise</th></tr></thead>
+          <tbody>{q.checks.map((c) => {
+            const vd = c.status === 'done' ? verdict(c.share) : null;
+            return <tr key={c.id}>
+              <td className="m">{new Date(c.started).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}</td>
+              <td>{c.label ?? 'none given'}</td>
+              <td style={{ fontWeight: 600, color: vd?.c }}>{vd ? vd.w : c.status === 'scanning' ? 'Checking' : c.status === 'error' ? `Failed: ${c.error ?? ''}` : 'Stopped'}</td>
+              <td className="m">{c.above !== null ? fmtDiff(c.above) : 'none'}</td>
+              <td className="m">{c.share !== null ? `${Math.round(c.share * 100)}%` : 'none'}</td>
+            </tr>;
+          })}</tbody>
+        </table></div>}
+      </>}
+    </section>
+  );
+}
+
+function ScanCard({ v, rigOnline, onChange }: { v: NoiseView; rigOnline: boolean; onChange: () => void }) {
+  const live = v.scan?.status === 'scanning' && v.scan.kind !== 'quick' ? v.scan : null;
   const [pick, setPick] = useQueryState('scan', '');
   const shown = Number(pick) || live?.id || v.scans.find((s) => s.done > 0)?.id || 0;
   const [d, setD] = useState<ScanDetail>();
@@ -354,6 +398,7 @@ export default function Noise() {
       <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)', maxWidth: 820 }}>The receive audio is a second meter, in dB of the audio's full scale. It moves in tenths of a dB and keeps going where the S-meter shows S0, but the radio's AGC (which cannot be switched off over CAT) holds it back once the noise is loud, where the S-meter is the better guide. Compare audio readings only with each other, at the same RF gain.</p>
       {err && !v ? <div className="card"><Failed error={err} retry={() => setTick(tick + 1)} /></div> : !v ? <div className="card"><Loading /></div> : <>
         <ListenCard freq={rig?.status === 'online' ? rig.freq ?? null : null} />
+        <QuickCard v={v} rigOnline={rig?.status === 'online'} onChange={() => setTick(tick + 1)} />
         <ScanCard v={v} rigOnline={rig?.status === 'online'} onChange={() => setTick(tick + 1)} />
         <LogCard v={v} pick={bandShown} setPick={setPick} />
       </>}

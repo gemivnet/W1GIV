@@ -70,6 +70,7 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
   ] },
   scanner: { file: 'Scanner.tsx', route: '/scanner', panels: [{ panel: 'Scan setup, now hearing, activity log', real: '/api/scanner (steps a rig over rigctld)' }] },
   noise: { file: 'Noise.tsx', route: '/noise', panels: [
+    { panel: 'Quick check: the hot spots of the house noise, per thing switched', real: '/api/noise (quick), POST /api/noise/quick (the hot spots from two full scans, receive only)' },
     { panel: 'Listening now: receive audio noise, a value a second', real: '/api/noise/audio (the radio\'s receive audio, from desktop/w1giv-noise-audio.ps1)' },
     { panel: 'Across HF: scan, chart, floor per band', real: '/api/noise, /api/noise/scans/:id, POST /api/noise/scan (steps the active rig over rigctld, receive only; S-meter and receive audio)' },
     { panel: 'While you operate: floor per band and antenna setup, over time', real: '/api/noise (S-meter read in the quiet end of FT8 / FT4 periods)' },
