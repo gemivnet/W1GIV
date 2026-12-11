@@ -665,7 +665,7 @@ test('wsjtx: a band change tells the band listeners (auto-tune), once per change
   hub.bandListeners.push((_i, band, mode) => got.push(`${band} ${mode}`));
   at('00:00.000'); st({ dialHz: 7_074_000 });
   st({ dialHz: 7_074_000 });
-  st({ dialHz: 3_573_000 });
+  at('01:10.000'); st({ dialHz: 3_573_000 });
   st({ dialHz: 3_573_000 });
   assert.deepEqual(got, ['80M FT8']);
 });
@@ -744,7 +744,7 @@ test('a radio switched on (dial 0, then a band) is not a band change: nothing ke
   at('00:00.000'); st({ dialHz: 14_074_000 }); seen.length = 0;
   st({ dialHz: 0 }); st({ dialHz: 14_074_000 }); st({ dialHz: 0 }); st({ dialHz: 7_074_000 });
   assert.deepEqual(seen, []);
-  st({ dialHz: 14_074_000 });
+  at('01:10.000'); st({ dialHz: 14_074_000 });
   assert.deepEqual(seen, ['20M']);
 });
 
@@ -1172,4 +1172,17 @@ test('CQ run: after a stop nobody is answered, however lately something was clic
   // WSJT-X sends RR73 again by itself while the next CQ waits: Enable Tx going off then is no stop
   x = await mk(); await x.rr73(); at('01:28.100'); x.st(rr); x.inst().run!.asked = 'cq'; x.inst().run!.askedAt = Date.parse(process.env.W1GIV_FAKE_NOW!); at('01:59.000'); x.st({ ...rr, txEnabled: true });
   x.inst().addressed.set('K9ZZB|20M', { call: 'K9ZZB', band: '20M', at: Date.parse('2026-12-08T12:02:13.500Z'), utc: '120200', snr: -10, message: `${me} K9ZZB R-05` }); at('02:15.200'); x.st(rr); assert.ok(x.inst().run);
+});
+
+test('a band reported as WSJT-X starts, or the radio comes back, is no band change: nothing may key', (t) => {
+  clean(t);
+  const { hub, st } = rig(), heard: string[] = [];
+  hub.bandListeners.push((_i, band) => { heard.push(band); });
+  at('00:00.000'); st({ dialHz: 7_074_000 });
+  at('00:05.000'); st({ dialHz: 14_074_000 });
+  assert.deepEqual(heard, []);
+  at('01:10.000'); st({ dialHz: 7_074_000 });
+  assert.deepEqual(heard, ['40M'], 'a minute on it is');
+  at('02:30.000'); st({ dialHz: 0 }); at('02:40.000'); st({ dialHz: 7_074_000 }); at('02:45.000'); st({ dialHz: 14_074_000 });
+  assert.deepEqual(heard, ['40M']);
 });

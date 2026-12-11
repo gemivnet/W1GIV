@@ -282,6 +282,8 @@ export interface Instance {
   lastTx?: { start: number; end: number; message: string };
   /** When the server last turned Enable Tx off by itself (ms): its going off then was nobody's decision. */
   haltSent?: number;
+  /** When WSJT-X last got hold of the radio: its start, or the radio coming back (ms). */
+  dialSince?: number;
   /** When transmitting was last stopped other than with Halt on the site (ms). */
   stoppedAt?: number;
   /** When Stop CQ left a contact to finish (ms): nobody new is answered after it. */
@@ -1013,11 +1015,14 @@ export class Hub {
           if (tried.size > 300) tried.clear();
           tried.set(`${to}|${bandOf(m.status.dialHz)}`, Date.parse(now));
         }
+        if (m.status.dialHz && !inst.status?.dialHz) inst.dialSince = Date.parse(now);
         if (inst.status && bandOf(inst.status.dialHz) !== bandOf(m.status.dialHz)) {
           inst.bandSince = now;
           const was = bandOf(inst.status.dialHz), band = bandOf(m.status.dialHz), mode = m.status.mode;
-          // a radio coming back (dial 0, then a band) is not a band change: nothing may key because it was switched on
-          if (was && band) for (const f of this.bandListeners) try { f(inst, band, mode); } catch { /* a listener never breaks the link */ }
+          // a radio coming back (dial 0, then a band) is not a band change: nothing may key because it was switched on,
+          // nor in the first minute, when WSJT-X can report the band it closed on before the radio's own (it did, and
+          // the tuner keyed with somebody at the antenna for all it knew, 2026-12-11)
+          if (was && band && Date.parse(now) - (inst.dialSince ?? Infinity) > 60_000) for (const f of this.bandListeners) try { f(inst, band, mode); } catch { /* a listener never breaks the link */ }
         }
         if ((m.status.txEnabled || m.status.transmitting) && this.heldReason()) this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
         this.watch60(inst, m.status); this.watchStale(inst, m.status); this.watchTx(inst, m.status); this.watchTries(inst, m.status); this.watchSwr(inst, m.status);
