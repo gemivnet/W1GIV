@@ -41,7 +41,7 @@ export function SoundsButton({ said, settings, set, audio, open, setOpen }: { sa
         {said.map((x) => <div key={`${x.at}|${x.text}`} style={{ display: 'flex', gap: 8 }}><span className="m dim">{new Date(x.at).toISOString().slice(11, 19)}</span><span title={ALERT_SOUND[x.kind]}>{x.text}</span></div>)}
       </div>}
       <div style={{ borderTop: '1px solid var(--line2)', paddingTop: 10, fontSize: 12, color: 'var(--ink2)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <span>Sounds play while the Digital page is open. New stations follow the filters above the list; with none for new ones ticked, only a new DXCC, CQ zone or state that can hear you. Each is announced once in half an hour.</span>
+        <span>Sounds play while the Digital page is open. New stations sound once you can call them, and follow the filters above the list; with none for new ones ticked, only a new DXCC, CQ zone or state that can hear you. Each is announced once in half an hour.</span>
         {perm === 'granted' ? 'The same events also show as a browser notification while you are on another tab.'
           : perm === 'denied' ? 'Browser notifications are blocked for this site; its settings in the browser can allow them.'
           : perm === 'unsupported' ? 'Browser notifications need a secure (https) address.'

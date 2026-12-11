@@ -22,7 +22,7 @@ export function useAudio(): AudioReady {
 
 /** A sound that was made, and what for. */
 export interface Said { kind: AlertKind; text: string; at: number }
-interface Seen { key: string; callers: Map<string, string>; logged: string; notice: string; watchdog: boolean; down: boolean; busy: string | null }
+interface Seen { key: string; callers: Map<string, string>; logged: string; notice: string; watchdog: boolean; down: boolean; busy: string | null; dx: string }
 
 export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advice: DigitalAdvice | null; busy: string | null; stalled: string | null; down: boolean; filters: Filters; awards?: WsjtxReply['awards'] }): { settings: AlertSettings; set: (s: AlertSettings) => void; /** The newest first. */ said: Said[] } {
   const [settings, setSettings] = useState(loadAlerts);
@@ -33,7 +33,7 @@ export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advic
   // sound still locked and the tab in view: nothing could be noticed, so it does not count as said
   const ready = (kind: AlertKind) => settings.on[kind] && (audioState() !== 'locked' || document.hidden);
   const say = (kind: AlertKind, keys: string[], title: string, body: string) => {
-    const note = () => { if (kind !== 'tick') notifyHidden(title, body, `w1giv-${kind}`); };
+    const note = () => notifyHidden(title, body, `w1giv-${kind}`);
     if (audioState() !== 'ready') { note(); return; } // another page of ours that can make sound must still make it
     const volume = settings.volume;
     void claimAlert(keys.map((k) => `${kind}|${k}`)).then((mine) => {
@@ -51,7 +51,7 @@ export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advic
     const now: Seen = {
       key: `${i.id}|${o.boot ?? ''}|${i.band ?? ""}`,
       callers: new Map((i.callers ?? []).map((c) => [bare(c.call), c.at])),
-      logged: last ? `${last.at}|${last.call}|${last.id}` : '', notice: i.notice ? i.notice.at : '', watchdog: !!st?.txWatchdog, down: o.down, busy: o.busy,
+      logged: last ? `${last.at}|${last.call}|${last.id}` : '', notice: i.notice ? i.notice.at : '', watchdog: !!st?.txWatchdog, down: o.down, busy: o.busy, dx: bare(st?.dxCall),
     };
     const was = seen.current;
     seen.current = now;
@@ -59,9 +59,9 @@ export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advic
     for (const c of i.callers ?? []) {
       const call = bare(c.call);
       const before = was.callers.get(call);
-      // already in the contact it belongs to: no news. One the server has just answered by itself still is.
-      if ((before === undefined || c.at > before) && Date.now() - Date.parse(c.at) < 60_000 && call !== was.busy
-        && (opensQso(c.message) || (call === bare(st?.dxCall) && !/\b73$/.test(c.message.trim())))) fire('caller', call, `${c.call} is calling you`, c.message);
+      // the station he called coming back is news (he asked for both); the rest of that contact is not
+      if ((before === undefined || c.at > before) && Date.now() - Date.parse(c.at) < 60_000
+        && (opensQso(c.message) || (call !== was.busy && call === bare(st?.dxCall) && !/\b73$/.test(c.message.trim())))) fire('caller', call, `${c.call} ${call === was.dx ? 'answered you' : 'is calling you'}`, c.message);
     }
     if (last?.id && now.logged !== was.logged) fire('logged', now.logged, `Logged ${last.call}`, `${last.band.toLowerCase()} ${last.mode}`);
     if (i.notice?.level === 'bad' && now.notice !== was.notice) fire('problem', i.notice.text, 'TX stopped', i.notice.text);
@@ -74,13 +74,13 @@ export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advic
     const i = o.inst, g = gate.current;
     if (!i || o.down) return;
     // he picked this one himself: it is no news when the call comes to nothing
-    if (o.busy) for (const k of ['big', 'small', 'tick'] as const) g.tell(k, `${o.busy}|${i.band ?? ''}`);
+    if (o.busy) for (const k of ['big', 'small'] as const) g.tell(k, `${o.busy}|${i.band ?? ''}`);
     const found = newStations(i, { filters: o.filters, awards: o.awards, advice: o.advice, busy: o.busy, stalled: o.stalled, opened, now: Date.now(), hidden: document.hidden });
-    const news = found.filter((n) => ready(n.kind) && !(n.kind === 'tick' && (g.told('big', n.key) || g.told('small', n.key))) && g.ask(n.kind, n.key));
-    const kind = (['big', 'small', 'tick'] as const).find((k) => news.some((n) => n.kind === k));
+    const news = found.filter((n) => ready(n.kind) && g.ask(n.kind, n.key));
+    const kind = (['big', 'small'] as const).find((k) => news.some((n) => n.kind === k));
     if (!kind) return;
     const of = news.filter((n) => n.kind === kind), first = of[0]!;
-    say(kind, of.map((n) => n.key), `${first.call}: ${first.why}${kind === 'tick' ? ', busy for now' : ''}${of.length > 1 ? `, and ${of.length - 1} more` : ''}`, of.map((n) => `${n.call}: ${n.why}`).join('\n'));
+    say(kind, of.map((n) => n.key), `${first.call}: ${first.why}${of.length > 1 ? `, and ${of.length - 1} more` : ''}`, of.map((n) => `${n.call}: ${n.why}`).join('\n'));
   }, [o.advice, o.inst?.lastSeq, o.busy, o.down]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the tab's title says who is waiting

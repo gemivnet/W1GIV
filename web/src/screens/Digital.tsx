@@ -189,7 +189,7 @@ export default function Digital() {
         {err ? <span className="chip bad" role="alert" title={err}>Server not answering, this is the last it said</span>
           : inst ? narrow && inst.online ? null : <span className={inst.online ? 'chip ok' : 'chip warn'}><span style={{ width: 6, height: 6, borderRadius: '50%', background: inst.online ? 'var(--green)' : '#C77700' }} />{inst.id}{inst.version ? ` ${inst.version}` : ''}{inst.online ? '' : ' · not heard for a minute'}</span>
           : data ? <span className="chip">WSJT-X not linked</span> : null}
-        {!narrow && alerts.said[0] && now - alerts.said[0].at < 120_000 && <span className={alerts.said[0].kind === 'problem' ? 'chip bad' : alerts.said[0].kind === 'tick' ? 'chip' : 'chip info'} title={`The last sound: ${ALERT_SOUND[alerts.said[0].kind].toLowerCase()}`} style={{ minWidth: 0, maxWidth: 420, overflow: 'hidden', textOverflow: 'ellipsis' }}>{alerts.said[0].text}</span>}
+        {!narrow && alerts.said[0] && now - alerts.said[0].at < 120_000 && <span className={alerts.said[0].kind === 'problem' ? 'chip bad' : 'chip info'} title={`The last sound: ${ALERT_SOUND[alerts.said[0].kind].toLowerCase()}`} style={{ minWidth: 0, maxWidth: 420, overflow: 'hidden', textOverflow: 'ellipsis' }}>{alerts.said[0].text}</span>}
         <SoundsButton said={alerts.said} settings={alerts.settings} set={alerts.set} audio={audio} open={pop === 'sounds'} setOpen={(v) => setPop(v ? 'sounds' : null)} />
         {!narrow && <HelpButton open={pop === 'help'} setOpen={(v) => setPop(v ? 'help' : null)} />}
       </header>

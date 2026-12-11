@@ -3,8 +3,8 @@ import { periodStart, type WDecode, type WInstance, type WsjtxReply } from '../.
 import type { CallAdvice } from '../../api/digital';
 import { awardChips, bare, canHear, newGrid, passes, rowAction, rowCtx, seeking, workedHere, type Filters } from './logic';
 
-/** big: a new DXCC entity, CQ zone or state. small: anything else new. tick: new, but a click cannot call it yet. */
-export interface NewStation { call: string; key: string; kind: 'big' | 'small' | 'tick'; why: string }
+/** big: a new DXCC entity, CQ zone or state. small: anything else new. */
+export interface NewStation { call: string; key: string; kind: 'big' | 'small'; why: string }
 export interface NewOptions {
   filters: Filters; awards: WsjtxReply['awards']; advice: { calls: Record<string, CallAdvice> } | null;
   /** The station we are in a contact with. */ busy: string | null; stalled: string | null;
@@ -14,9 +14,10 @@ export interface NewOptions {
 const BIG = new Set(['entity', 'zone', 'state']);
 
 /**
- * The new stations of the last four periods (what the list shows), one entry each. With a filter for new ones on:
- * whatever it lets through, also while the station is busy with someone else (a tick). With none on: only a big one
- * that can hear us. During a contact of ours only big ones; the rest come up after it, if they are still there.
+ * The new stations of the last four periods (what the list shows) that a click would call, one entry each; one busy
+ * with someone else says nothing until it is free. With a filter for new ones on: whatever it lets through. With none
+ * on: only a big one that can hear us. During a contact of ours only big ones; the rest come up after it, if they are
+ * still there.
  */
 export function newStations(inst: WInstance, o: NewOptions): NewStation[] {
   if (!inst.online) return [];
@@ -32,15 +33,12 @@ export function newStations(inst: WInstance, o: NewOptions): NewStation[] {
     if (o.advice && !a) continue; // too new for the server's word, which comes within seconds
     const chips = a ? [] : awardChips(d, inst.who?.[d.call]?.state, o.awards);
     const big = a ? a.why.some((w) => BIG.has(w.kind)) : d.needed === 'entity' || chips.some((c) => c.text.startsWith('New '));
-    const x = { inst, awards: o.awards, advice: o.advice }, can = !!rowAction(d, ctx) && passes(d, o.filters, x);
-    // "CQ not worked" hides a busy station, but the tick is there to say one is about
-    if (seek ? !passes(d, { ...o.filters, cqOnly: false }, x) : !(can && big && a && canHear(a.hears))) continue;
+    if (!rowAction(d, ctx) || !passes(d, o.filters, { inst, awards: o.awards, advice: o.advice })) continue;
+    if (!seek && !(big && a && canHear(a.hears))) continue;
     if (o.busy && !big) continue;
-    // one message of it that can be answered is enough
-    if (!can && out.get(call) && out.get(call)!.kind !== 'tick') continue;
     const grid = newGrid(a, o.filters);
     const why = a?.why.find((w) => w.kind !== 'call' && w.kind !== 'entity-band' && !w.weak)?.text ?? (grid ? `New grid: ${grid}` : chips[0]?.text ?? 'New DXCC');
-    out.set(call, { call: d.call, key: `${call}|${d.band ?? ''}`, kind: !can ? 'tick' : big ? 'big' : 'small', why });
+    out.set(call, { call: d.call, key: `${call}|${d.band ?? ''}`, kind: big ? 'big' : 'small', why });
   }
   return [...out.values()];
 }

@@ -194,9 +194,6 @@ test('digital: alerts are rate limited', () => {
   assert.equal(g.ask('big', 'JA1ZZC|20M', 400_000), true, 'kinds do not hold each other back');
   assert.equal(g.ask('big', 'DL1ZZB|20M', 400_500), true, 'nor one new station another');
   assert.equal(g.ask('big', 'JA1ZZC|20M', 900_000), false);
-  assert.equal(g.ask('tick', 'a', 0), true);
-  assert.equal(g.ask('tick', 'b', 5_000), false);
-  assert.equal(g.ask('tick', 'b', 20_000), false, 'a tick held back is not made late');
 });
 
 test('digital: what the filters let through, which is also what dings', () => {
@@ -221,16 +218,16 @@ test('digital: a new station makes one sound, by what it is and whether it can b
     return newStations(i, { filters: f, awards: undefined, advice, busy: null, stalled: null, opened: 0, now: NOW, hidden: false, ...o }).map((n) => `${n.call} ${n.kind}`);
   };
   assert.deepEqual(found([['CQ V31ZZ EK57', 20], ['CQ K5ZZQ EM10', 20], ['CQ W8ZZD EN82', 20]]), ['V31ZZ big', 'K5ZZQ small']);
-  assert.deepEqual(found([['K9ZZA V31ZZ -12', 20], ['K9ZZA K5ZZQ -12', 20]]), ['V31ZZ tick', 'K5ZZQ tick'], 'busy with someone else');
+  assert.deepEqual(found([['K9ZZA V31ZZ -12', 20], ['K9ZZA K5ZZQ -12', 20]]), [], 'busy with someone else');
   assert.deepEqual(found([['K9ZZA V31ZZ -12', 50], ['K9ZZA V31ZZ RR73', 20]]), ['V31ZZ big'], 'free now');
-  assert.deepEqual(found([['CQ V31ZZ EK57', 50], ['K9ZZA V31ZZ -12', 20]]), ['V31ZZ tick'], 'taken since');
+  assert.deepEqual(found([['CQ V31ZZ EK57', 50], ['K9ZZA V31ZZ -12', 20]]), [], 'taken since');
   const mid = { busy: 'K9ZZA' };
   assert.deepEqual(found([['CQ V31ZZ EK57', 20], ['CQ K5ZZQ EM10', 20]], mid), ['V31ZZ big'], 'in a contact: only the big ones');
   assert.deepEqual(found([['CQ K5ZZQ EM10', 50]]), ['K5ZZQ small'], 'and the rest after it');
   assert.deepEqual(found([['CQ K5ZZQ EM10', 80]]), [], 'gone by then');
   assert.deepEqual(found([['CQ V31ZZ EK57', 20]], { busy: 'V31ZZ' }), [], 'the one being worked');
   const cqOnly = { filters: { ...f, cqOnly: true } };
-  assert.deepEqual(found([['K9ZZA V31ZZ RR73', 20], ['CQ K5ZZQ EM10', 20]], cqOnly), ['V31ZZ tick', 'K5ZZQ small'], 'a row the CQ filter hides is a tick at most');
+  assert.deepEqual(found([['K9ZZA V31ZZ RR73', 20], ['CQ K5ZZQ EM10', 20]], cqOnly), ['K5ZZQ small'], 'a row the CQ filter hides is silent');
   for (const x of [{ lowConfidence: true }, { isNew: false }, { needed: null }, { notForMe: 'CQ AS' }]) assert.deepEqual(found([['CQ V31ZZ EK57', 20, x]]), [], JSON.stringify(x));
   assert.deepEqual(found([['CQ V31ZZ EK57', 20]], { opened: NOW }), [], 'there before the page opened');
   assert.deepEqual(found([['CQ JA1ZZC PM95', 20, { dxcc: 339, needed: 'entity' }]]), [], 'the server has not judged it yet');
