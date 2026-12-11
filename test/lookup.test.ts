@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { fnv, homeCall, LicenseStore, lookupCall, merge, parseCallook, parseQrz, Qrz, qrzFields, titleCase } from '../src/features/lookup.ts';
+import { fnv, homeCall, LicenseStore, lookupCached, lookupCall, merge, parseCallook, parseQrz, Qrz, qrzFields, titleCase } from '../src/features/lookup.ts';
 import { applySchemas } from '../src/features/index.ts';
 import { Log } from '../src/db.ts';
 import { parseStations } from '../src/config.ts';
@@ -233,4 +233,20 @@ test('lookup: no local build configured falls back to callook; QRZ wins when con
   assert.equal(r.from.zip, 'callook', 'QRZ had no ZIP, callook did');
   assert.equal(r.dxcc, 291);
   assert.equal(r.from.dxcc, 'qrz');
+});
+
+test('what the cache holds is answered at once, also when it is due to be asked again', () => {
+  const log = freshLog();
+  const put = (call: string, at: string, found: number, data: unknown) => log.db.prepare("INSERT INTO lookup_cache (call, source, at, found, data) VALUES (?, 'qrz', ?, ?, ?)").run(call, at, found, data === null ? null : typeof data === 'string' ? data : JSON.stringify(data));
+  const raw = { call: 'K0TST', fname: 'PAT', name: 'DOE', addr2: 'EXAMPLEVILLE', state: 'IL', dxcc: '291' }, now = new Date().toISOString();
+  put('K0TST', now, 1, { fields: {}, raw });
+  put('N0OLD', '2020-01-01T00:00:00.000Z', 1, { fields: {}, raw: { ...raw, call: 'N0OLD' } });
+  put('K0BAD', now, 1, '{');
+  put('K0NON', now, 0, null);
+  const hit = lookupCached(log, 'k0tst')!;
+  assert.deepEqual([hit.result.state, hit.result.city?.toUpperCase(), hit.stale], ['IL', 'EXAMPLEVILLE', false]);
+  assert.match(hit.result.name!, /^Pat/);
+  assert.equal(lookupCached(log, 'K0TST/P')!.result.homeCall, 'K0TST');
+  assert.equal(lookupCached(log, 'N0OLD')!.stale, true);
+  for (const c of ['K0BAD', 'K0NON', 'W0CLB']) assert.equal(lookupCached(log, c), null, c);
 });

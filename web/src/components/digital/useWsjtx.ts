@@ -11,6 +11,24 @@ export function useNow(ms: number): number {
   return now;
 }
 
+/**
+ * Calls `f` every second while the tab is hidden: a browser slows a hidden page's own timers, to as little as one a
+ * minute, but not a worker's. (The radio's stream used to do this, until it was closed in hidden tabs.)
+ */
+function useHiddenTick(f: () => void): void {
+  useEffect(() => {
+    let w: Worker | undefined;
+    const see = () => {
+      if (!document.hidden) { w?.terminate(); w = undefined; return; }
+      if (w || typeof Worker === 'undefined') return;
+      try { w = new Worker('/tick.js'); w.onmessage = f; } catch { /* the page's own timers, slowly */ }
+    };
+    see();
+    document.addEventListener('visibilitychange', see);
+    return () => { document.removeEventListener('visibilitychange', see); w?.terminate(); };
+  }, [f]);
+}
+
 /** The width of an element, kept current. */
 export function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
   const ref = useRef<T>(null);
@@ -27,10 +45,8 @@ export function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, n
 
 /**
  * Poll with `since`: only new decodes come back, merged here; a server restart (a new boot) fetches everything again.
- * `wake` changes whenever the radio's live stream says something: a browser slows the timers of a hidden tab to one a
- * minute but not its streams, so a caller still gets noticed there.
  */
-export function useWsjtx(wake: unknown): { data: WsjtxReply | null; err: string; awards: WsjtxReply['awards'] } {
+export function useWsjtx(): { data: WsjtxReply | null; err: string; awards: WsjtxReply['awards'] } {
   const [data, setData] = useState<WsjtxReply | null>(null);
   const [err, setErr] = useState('');
   const [awards, setAwards] = useState<WsjtxReply['awards']>();
@@ -68,7 +84,7 @@ export function useWsjtx(wake: unknown): { data: WsjtxReply | null; err: string;
     const t = setInterval(load, 500); // fast: an answer has about 2 s between the end of decoding and our next period
     return () => { alive.current = false; clearInterval(t); };
   }, [load]);
-  useEffect(() => { if (document.hidden && Date.now() - at.current > 1500) load(); }, [wake, load]);
+  useHiddenTick(load);
   return { data, err, awards };
 }
 
@@ -91,6 +107,7 @@ export function useAdvice(instance: string | undefined, kick: unknown, /** Sugge
     });
   }, []);
   useEffect(() => { if (inst.current !== instance) { inst.current = instance; setA(null); next.current = 0; } load(); const t = setInterval(load, 1000); return () => clearInterval(t); }, [instance, load]);
+  useHiddenTick(load);
   // something changed (a new message, TX on or off): ask sooner, but never against a server that has no advice
   useEffect(() => { if (at.current && Date.now() - at.current < 10_000) { next.current = Math.min(next.current, at.current + 600); load(); } }, [kick, load]);
   return a;

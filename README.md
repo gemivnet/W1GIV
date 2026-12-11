@@ -70,7 +70,8 @@ WSJT-X keeps decoding and transmitting; the page does everything else.
   back up from their latest message, or logged by hand; a try that failed says why when it is known.
 - **Guards**: a click during a contact needs a second one to drop it, clicks right after rows move are ignored, and
   Halt TX cancels everything planned, on every page size.
-- **Sounds and notifications** for a caller, a needed station that can hear you, a QSO logged and a problem.
+- **Sounds and notifications**, each with its own sound, for a caller, a new station by how much it matters, a QSO
+  logged and a problem.
 - **Mode, band and power** from the header: the band dropdown tunes the radio to the mode's dial frequency.
   A 15-second period clock shows where the cycle is.
 - **Call CQ**, and the server answers the first station that replies (WSJT-X's "Call 1st"); the exchange runs on

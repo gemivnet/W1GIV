@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { awardChips, busyWith, callerDecode, cqText, forAbout, hearsChip, localQso, passes, pickQso, rowAction, rowChips, rowColor, rowCtx, unfinished, waitingCallers, workedHere, workingNow } from '../web/src/components/digital/logic.ts';
-import { AlertGate } from '../web/src/alerts.ts';
+import { ALERT_KINDS, AlertGate, claim, TONES, type Claims } from '../web/src/alerts.ts';
+import { newStations, type NewOptions } from '../web/src/components/digital/newStations.ts';
 import { freeTextSaid } from '../web/src/components/WsjtxPanel.tsx';
 import type { WDecode, WInstance, WStatus } from '../web/src/api/wsjtx.ts';
 
@@ -190,10 +191,12 @@ test('digital: alerts are rate limited', () => {
   assert.equal(g.ask('caller', 'W8ZZD', 61_000), true);
   assert.equal(g.ask('caller', 'G4ZZF', 61_500), false, 'two callers in one breath are one sound');
   assert.equal(g.ask('caller', 'K9ZZA', 400_000), true);
-  assert.equal(g.ask('needed', 'JA1ZZC|20M', 400_000), true, 'kinds do not hold each other back');
-  assert.equal(g.ask('needed', 'DL1ZZB|20M', 410_000), false);
-  assert.equal(g.ask('needed', 'DL1ZZB|20M', 431_000), true, 'held back, not forgotten');
-  assert.equal(g.ask('needed', 'JA1ZZC|20M', 900_000), false);
+  assert.equal(g.ask('big', 'JA1ZZC|20M', 400_000), true, 'kinds do not hold each other back');
+  assert.equal(g.ask('big', 'DL1ZZB|20M', 400_500), true, 'nor one new station another');
+  assert.equal(g.ask('big', 'JA1ZZC|20M', 900_000), false);
+  assert.equal(g.ask('tick', 'a', 0), true);
+  assert.equal(g.ask('tick', 'b', 5_000), false);
+  assert.equal(g.ask('tick', 'b', 20_000), false, 'a tick held back is not made late');
 });
 
 test('digital: what the filters let through, which is also what dings', () => {
@@ -207,6 +210,47 @@ test('digital: what the filters let through, which is also what dings', () => {
   assert.equal(ok(dec('CQ JA1ZZC PM95', 20, { dxcc: 339, needed: null })), false, 'worked on this band');
   assert.equal(ok(dec('K5ZZQ JA1ZZC -09', 20, { dxcc: 339 })), false, 'not a CQ');
   assert.equal(ok(dec('K5ZZQ JA1ZZC -09', 20, { dxcc: 339 }), { ...f, cqOnly: false }), true);
-  const g = new AlertGate();
-  assert.deepEqual([g.ask('match', 'a', 0), g.ask('match', 'b', 0), g.ask('match', 'a', 60_000), g.ask('match', 'a', 1_900_000)], [true, true, false, true]);
+});
+
+test('digital: a new station makes one sound, by what it is and whether it can be called', () => {
+  const advice = { calls: Object.fromEntries(([['V31ZZ', 'entity', 'New DXCC: Belize'], ['K5ZZQ', 'state-confirm', 'Unconfirmed state: Texas'], ['W8ZZD', 'call', 'Never contacted']] as const)
+    .map(([c, kind, text]) => [c, { hears: null, why: [{ kind, text, big: kind === 'entity' }], worked: null, missed: 0, score: 1 }])) } as NewOptions['advice'];
+  const f = { highlight: true, cqOnly: false, needOnly: true, hearMe: false, gridOnly: false, gridBand: false };
+  const found = (msgs: [string, number, Partial<WDecode>?][], o: Partial<NewOptions> = {}) => {
+    const i = inst(msgs.map(([m, s, x]) => dec(m, s, x)));
+    return newStations(i, { filters: f, awards: undefined, advice, busy: null, stalled: null, opened: 0, now: NOW, hidden: false, ...o }).map((n) => `${n.call} ${n.kind}`);
+  };
+  assert.deepEqual(found([['CQ V31ZZ EK57', 20], ['CQ K5ZZQ EM10', 20], ['CQ W8ZZD EN82', 20]]), ['V31ZZ big', 'K5ZZQ small']);
+  assert.deepEqual(found([['K9ZZA V31ZZ -12', 20], ['K9ZZA K5ZZQ -12', 20]]), ['V31ZZ tick', 'K5ZZQ tick'], 'busy with someone else');
+  assert.deepEqual(found([['K9ZZA V31ZZ -12', 50], ['K9ZZA V31ZZ RR73', 20]]), ['V31ZZ big'], 'free now');
+  assert.deepEqual(found([['CQ V31ZZ EK57', 50], ['K9ZZA V31ZZ -12', 20]]), ['V31ZZ tick'], 'taken since');
+  const mid = { busy: 'K9ZZA' };
+  assert.deepEqual(found([['CQ V31ZZ EK57', 20], ['CQ K5ZZQ EM10', 20]], mid), ['V31ZZ big'], 'in a contact: only the big ones');
+  assert.deepEqual(found([['CQ K5ZZQ EM10', 50]]), ['K5ZZQ small'], 'and the rest after it');
+  assert.deepEqual(found([['CQ K5ZZQ EM10', 80]]), [], 'gone by then');
+  assert.deepEqual(found([['CQ V31ZZ EK57', 20]], { busy: 'V31ZZ' }), [], 'the one being worked');
+  const cqOnly = { filters: { ...f, cqOnly: true } };
+  assert.deepEqual(found([['K9ZZA V31ZZ RR73', 20], ['CQ K5ZZQ EM10', 20]], cqOnly), ['V31ZZ tick', 'K5ZZQ small'], 'a row the CQ filter hides is a tick at most');
+  for (const x of [{ lowConfidence: true }, { isNew: false }, { needed: null }, { notForMe: 'CQ AS' }]) assert.deepEqual(found([['CQ V31ZZ EK57', 20, x]]), [], JSON.stringify(x));
+  assert.deepEqual(found([['CQ V31ZZ EK57', 20]], { opened: NOW }), [], 'there before the page opened');
+  assert.deepEqual(found([['CQ JA1ZZC PM95', 20, { dxcc: 339, needed: 'entity' }]]), [], 'the server has not judged it yet');
+  assert.deepEqual(found([['CQ JA1ZZC PM95', 20, { dxcc: 339, needed: 'entity' }]], { advice: null }), ['JA1ZZC big'], 'no server advice at all');
+  const none = { filters: { ...f, needOnly: false } };
+  assert.deepEqual(found([['CQ V31ZZ EK57', 20]], none), [], 'no filter on: only one that can hear us');
+  const hears = { calls: { V31ZZ: { ...advice!.calls.V31ZZ!, hears: { kind: 'them' as const, snr: -9, agoMin: 2, text: '', strength: 1 } } } };
+  assert.deepEqual(found([['CQ V31ZZ EK57', 20]], { ...none, advice: hears }), ['V31ZZ big']);
+  assert.deepEqual(newStations(inst([dec('CQ V31ZZ EK57', 20)], { online: false }), { filters: f, awards: undefined, advice, busy: null, stalled: null, opened: 0, now: NOW, hidden: false }), []);
+});
+
+test('digital: with the page open twice, one of them makes the sound', () => {
+  const said: Claims = {};
+  assert.deepEqual(claim(said, ['big|a'], 'one', 0), ['big|a']);
+  assert.deepEqual(claim(said, ['big|a'], 'two', 500), []);
+  assert.deepEqual(claim(said, ['big|a', 'big|b'], 'two', 600), ['big|b']);
+  assert.deepEqual(claim(said, ['big|a'], 'one', 2000), ['big|a'], 'its own do not stop it');
+  assert.deepEqual(claim(said, ['big|a'], 'two', 300_000), ['big|a'], 'and not for good');
+});
+
+test('digital: every sound is short and well formed', () => {
+  for (const k of ALERT_KINDS) for (const [f, at, len, loud = 1] of TONES[k].notes) assert.ok(f > 100 && f < 4000 && at >= 0 && len > 0 && at + len < 2 && loud <= 1, k);
 });

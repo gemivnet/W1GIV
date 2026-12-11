@@ -528,6 +528,22 @@ export async function lookupCall(log: Log, input: string, opts: LookupOptions = 
   return merge(call, hits, status, home);
 }
 
+/**
+ * What the cache already says about a call, at once and without asking anyone: null unless QRZ has answered for it
+ * before. `stale`: old enough to be asked again.
+ */
+export function lookupCached(log: Log, input: string): { result: LookupResult; stale: boolean } | null {
+  if (process.env.W1GIV_FAKE_NOW) return null; // a demo shows no real record
+  const call = input.toUpperCase().trim(), home = homeCall(call);
+  const row = log.db.prepare("SELECT at, data FROM lookup_cache WHERE call = ? AND source = 'qrz' AND found = 1").get(home) as { at: string; data: string | null } | undefined;
+  if (!row?.data) return null;
+  let hit: Hit | null;
+  try { const h = JSON.parse(row.data) as Hit; hit = h.raw ? qrzFields(h.raw) : h; } catch { return null; }
+  const resolved = resolveCall(log, call);
+  const hits = { qrz: hit, ...(resolved ? { cty: ctyFields(resolved, undefined) } : {}) };
+  return { result: merge(call, hits, [{ source: 'qrz', status: 'found', cachedAt: row.at }], home), stale: Date.now() - Date.parse(row.at) > TTL_FOUND };
+}
+
 export const lookup: Feature = {
   name: 'lookup',
   schema: SCHEMA,

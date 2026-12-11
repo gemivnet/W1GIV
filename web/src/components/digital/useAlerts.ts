@@ -1,10 +1,11 @@
 // Watches WSJT-X's state and the advice for the things worth a sound, and puts waiting callers in the tab's title.
 // Never for what was already there when the page opened, nor for decodes WSJT-X sent again.
 import { useEffect, useRef, useState } from 'react';
-import { AlertGate, audioState, loadAlerts, notifyHidden, onAudioState, playTone, saveAlerts, unlockAudio, type AlertKind, type AlertSettings, type AudioReady } from '../../alerts';
-import { opensQso, periodStart, type WInstance, type WsjtxReply } from '../../api/wsjtx';
+import { AlertGate, audioState, claimAlert, loadAlerts, notifyHidden, onAudioState, playTone, saveAlerts, unlockAudio, type AlertKind, type AlertSettings, type AudioReady } from '../../alerts';
+import { opensQso, type WInstance, type WsjtxReply } from '../../api/wsjtx';
 import type { DigitalAdvice } from '../../api/digital';
-import { bare, canHear, passes, seeking, rowAction, waitingCallers, type Filters, type RowCtx } from './logic';
+import { bare, waitingCallers, type Filters } from './logic';
+import { newStations } from './newStations';
 
 export function useAudio(): AudioReady {
   const [s, setS] = useState(audioState);
@@ -19,19 +20,29 @@ export function useAudio(): AudioReady {
   return s;
 }
 
-interface Seen { key: string; callers: Map<string, string>; logged: string; notice: string; watchdog: boolean; down: boolean }
+/** A sound that was made, and what for. */
+export interface Said { kind: AlertKind; text: string; at: number }
+interface Seen { key: string; callers: Map<string, string>; logged: string; notice: string; watchdog: boolean; down: boolean; busy: string | null }
 
-export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advice: DigitalAdvice | null; busy: string | null; ctx: RowCtx | null; down: boolean; filters: Filters; awards?: WsjtxReply['awards'] }): { settings: AlertSettings; set: (s: AlertSettings) => void } {
+export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advice: DigitalAdvice | null; busy: string | null; stalled: string | null; down: boolean; filters: Filters; awards?: WsjtxReply['awards'] }): { settings: AlertSettings; set: (s: AlertSettings) => void; /** The newest first. */ said: Said[] } {
   const [settings, setSettings] = useState(loadAlerts);
+  const [said, setSaid] = useState<Said[]>([]);
   const gate = useRef(new AlertGate());
   const seen = useRef<Seen | null>(null);
   const [opened] = useState(Date.now);
-  const fire = (kind: AlertKind, key: string, title: string, body: string) => {
-    // sound still locked and the tab in view: nothing could be noticed, so it does not count as said
-    if (!settings.on[kind] || (audioState() === 'locked' && !document.hidden) || !gate.current.ask(kind, key)) return;
-    playTone(kind, settings.volume);
-    notifyHidden(title, body, `w1giv-${kind}`);
+  // sound still locked and the tab in view: nothing could be noticed, so it does not count as said
+  const ready = (kind: AlertKind) => settings.on[kind] && (audioState() !== 'locked' || document.hidden);
+  const say = (kind: AlertKind, keys: string[], title: string, body: string) => {
+    const note = () => { if (kind !== 'tick') notifyHidden(title, body, `w1giv-${kind}`); };
+    if (audioState() !== 'ready') { note(); return; } // another page of ours that can make sound must still make it
+    const volume = settings.volume;
+    void claimAlert(keys.map((k) => `${kind}|${k}`)).then((mine) => {
+      if (!mine) return;
+      if (playTone(kind, volume)) setSaid((l) => [{ kind, text: title, at: Date.now() }, ...l].slice(0, 6));
+      note();
+    });
   };
+  const fire = (kind: AlertKind, key: string, title: string, body: string) => { if (ready(kind) && gate.current.ask(kind, key)) say(kind, [key], title, body); };
   useEffect(() => {
     const i = o.inst;
     if (!i) return;
@@ -40,7 +51,7 @@ export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advic
     const now: Seen = {
       key: `${i.id}|${o.boot ?? ''}|${i.band ?? ""}`,
       callers: new Map((i.callers ?? []).map((c) => [bare(c.call), c.at])),
-      logged: last ? `${last.at}|${last.call}|${last.id}` : '', notice: i.notice ? i.notice.at : '', watchdog: !!st?.txWatchdog, down: o.down,
+      logged: last ? `${last.at}|${last.call}|${last.id}` : '', notice: i.notice ? i.notice.at : '', watchdog: !!st?.txWatchdog, down: o.down, busy: o.busy,
     };
     const was = seen.current;
     seen.current = now;
@@ -48,7 +59,8 @@ export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advic
     for (const c of i.callers ?? []) {
       const call = bare(c.call);
       const before = was.callers.get(call);
-      if ((before === undefined || c.at > before) && Date.now() - Date.parse(c.at) < 60_000 && call !== o.busy
+      // already in the contact it belongs to: no news. One the server has just answered by itself still is.
+      if ((before === undefined || c.at > before) && Date.now() - Date.parse(c.at) < 60_000 && call !== was.busy
         && (opensQso(c.message) || (call === bare(st?.dxCall) && !/\b73$/.test(c.message.trim())))) fire('caller', call, `${c.call} is calling you`, c.message);
     }
     if (last?.id && now.logged !== was.logged) fire('logged', now.logged, `Logged ${last.call}`, `${last.band.toLowerCase()} ${last.mode}`);
@@ -57,30 +69,19 @@ export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advic
     if (now.down && !was.down && o.busy) fire('problem', 'radio', 'The radio stopped answering', `The contact with ${o.busy} is cut off.`);
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // a needed station that can hear us, decoded in the last period or two, while we are free to call it
+  // new stations: those that come in together make one sound, the most important one's
   useEffect(() => {
-    const i = o.inst, a = o.advice, c = o.ctx;
-    if (!i || !a || !c || o.busy || o.down) return;
-    // "New or unconfirmed only" is on: anything new that the filters let through and a click would answer. Stations
-    // that come in together make one ding; the same one is quiet for half an hour. A hidden tab wakes up rarely, so
-    // there they count for longer.
-    const fresh = (utc: string) => Date.now() - periodStart(utc) <= (document.hidden ? 90_000 : 2.5 * (i.periodS ?? 15) * 1000);
-    if (seeking(o.filters) && settings.on.match && (audioState() !== 'locked' || document.hidden)) {
-      const hit = i.decodes.filter((d) => d.call && !d.toMe && d.isNew !== false && Date.parse(d.at) >= opened && fresh(d.utc)
-        && passes(d, o.filters, { inst: i, awards: o.awards, advice: a }) && rowAction(d, c) && gate.current.ask('match', `${d.call}|${d.band}`));
-      if (hit.length) {
-        playTone('match', settings.volume);
-        notifyHidden(`${hit[0]!.call} is on${hit.length > 1 ? ` and ${hit.length - 1} more` : ''}`, hit.map((d) => d.message.trim()).join(', '), 'w1giv-match');
-        return; // one sound at a time
-      }
-    }
-    for (const d of i.decodes) {
-      if (!d.call || d.isNew === false || Date.parse(d.at) < opened || Date.now() - periodStart(d.utc) > 2.5 * (i.periodS ?? 15) * 1000) continue;
-      const x = a.calls[d.call];
-      if (!x?.hears || !canHear(x.hears) || !x.why.some((w) => w.big) || !rowAction(d, c)) continue;
-      fire('needed', `${d.call}|${d.band}`, `${d.call} can hear you`, `${x.why.find((w) => w.big)!.text}. ${x.hears.text}.`);
-    }
-  }, [o.advice]); // eslint-disable-line react-hooks/exhaustive-deps
+    const i = o.inst, g = gate.current;
+    if (!i || o.down) return;
+    // he picked this one himself: it is no news when the call comes to nothing
+    if (o.busy) for (const k of ['big', 'small', 'tick'] as const) g.tell(k, `${o.busy}|${i.band ?? ''}`);
+    const found = newStations(i, { filters: o.filters, awards: o.awards, advice: o.advice, busy: o.busy, stalled: o.stalled, opened, now: Date.now(), hidden: document.hidden });
+    const news = found.filter((n) => ready(n.kind) && !(n.kind === 'tick' && (g.told('big', n.key) || g.told('small', n.key))) && g.ask(n.kind, n.key));
+    const kind = (['big', 'small', 'tick'] as const).find((k) => news.some((n) => n.kind === k));
+    if (!kind) return;
+    const of = news.filter((n) => n.kind === kind), first = of[0]!;
+    say(kind, of.map((n) => n.key), `${first.call}: ${first.why}${kind === 'tick' ? ', busy for now' : ''}${of.length > 1 ? `, and ${of.length - 1} more` : ''}`, of.map((n) => `${n.call}: ${n.why}`).join('\n'));
+  }, [o.advice, o.inst?.lastSeq, o.busy, o.down]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the tab's title says who is waiting
   const waiting = o.inst ? waitingCallers(o.inst, o.busy, 180_000).filter((c) => opensQso(c.message)).map((c) => c.call) : [];
@@ -92,5 +93,5 @@ export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advic
     return () => { if (document.title === title) document.title = 'Digital · W1GIV'; };
   }, [title]);
 
-  return { settings, set: (s) => { setSettings(s); saveAlerts(s); } };
+  return { settings, set: (s) => { setSettings(s); saveAlerts(s); }, said };
 }

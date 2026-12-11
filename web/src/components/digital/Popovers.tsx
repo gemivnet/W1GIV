@@ -1,7 +1,8 @@
 // The two small panels in the page's header: which events make a sound, and the keyboard shortcuts.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ALERT_KINDS, ALERT_LABEL, playTone, unlockAudio, type AlertSettings, type AudioReady } from '../../alerts';
+import { ALERT_KINDS, ALERT_LABEL, ALERT_SOUND, playTone, unlockAudio, type AlertSettings, type AudioReady } from '../../alerts';
 import { useNotifyPermission } from '../../api/reminders';
+import type { Said } from './useAlerts';
 
 function Pop({ label, text, title, children, open, setOpen }: { label: string; text: ReactNode; title?: string; children: ReactNode; open: boolean; setOpen: (v: boolean) => void }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -19,7 +20,7 @@ function Pop({ label, text, title, children, open, setOpen }: { label: string; t
   );
 }
 
-export function SoundsButton({ settings, set, audio, open, setOpen }: { settings: AlertSettings; set: (s: AlertSettings) => void; audio: AudioReady; open: boolean; setOpen: (v: boolean) => void }) {
+export function SoundsButton({ said, settings, set, audio, open, setOpen }: { said: Said[]; settings: AlertSettings; set: (s: AlertSettings) => void; audio: AudioReady; open: boolean; setOpen: (v: boolean) => void }) {
   const [perm, ask] = useNotifyPermission();
   const any = ALERT_KINDS.some((k) => settings.on[k]) && settings.volume > 0;
   return (
@@ -30,12 +31,17 @@ export function SoundsButton({ settings, set, audio, open, setOpen }: { settings
       {audio === 'none' && <div style={{ fontSize: 12, color: '#9A3D00' }}>This browser cannot play sounds.</div>}
       {ALERT_KINDS.map((k) => (
         <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1 }}><input type="checkbox" checked={settings.on[k]} onChange={(e) => set({ ...settings, on: { ...settings.on, [k]: e.target.checked } })} />{ALERT_LABEL[k]}</label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1 }}><input type="checkbox" checked={settings.on[k]} onChange={(e) => set({ ...settings, on: { ...settings.on, [k]: e.target.checked } })} /><span>{ALERT_LABEL[k]}<span className="dim" style={{ display: 'block', fontSize: 12 }}>{ALERT_SOUND[k]}</span></span></label>
           <button type="button" className="btn" style={{ height: 26, fontSize: 12, padding: '0 8px' }} aria-label={`Hear the sound for: ${ALERT_LABEL[k]}`} onClick={() => { unlockAudio(); if (!playTone(k, settings.volume)) setTimeout(() => playTone(k, settings.volume), 250); }}>Hear it</button>
         </div>
       ))}
       <label style={{ display: 'flex', alignItems: 'center', gap: 10 }}>Volume<input type="range" min={0} max={100} step={5} aria-label="Volume" value={Math.round(settings.volume * 100)} onChange={(e) => set({ ...settings, volume: Number(e.target.value) / 100 })} style={{ flex: 1 }} /><span className="m dim" style={{ fontSize: 12, width: 36, textAlign: 'right' }}>{Math.round(settings.volume * 100)}%</span></label>
+      {said.length > 0 && <div style={{ borderTop: '1px solid var(--line2)', paddingTop: 10, fontSize: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <b>The last sounds</b>
+        {said.map((x) => <div key={`${x.at}|${x.text}`} style={{ display: 'flex', gap: 8 }}><span className="m dim">{new Date(x.at).toISOString().slice(11, 19)}</span><span title={ALERT_SOUND[x.kind]}>{x.text}</span></div>)}
+      </div>}
       <div style={{ borderTop: '1px solid var(--line2)', paddingTop: 10, fontSize: 12, color: 'var(--ink2)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <span>Sounds play while the Digital page is open. New stations follow the filters above the list; with none for new ones ticked, only a new DXCC, CQ zone or state that can hear you. Each is announced once in half an hour.</span>
         {perm === 'granted' ? 'The same events also show as a browser notification while you are on another tab.'
           : perm === 'denied' ? 'Browser notifications are blocked for this site; its settings in the browser can allow them.'
           : perm === 'unsupported' ? 'Browser notifications need a secure (https) address.'

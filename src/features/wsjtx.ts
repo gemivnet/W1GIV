@@ -25,7 +25,7 @@ import { audioStep, type AudioState } from './txaudio.js';
 import { median, wattsText } from './rigs/power.js';
 import { entityOf, neededFor } from './spots.js';
 import { resolveCall } from './dxcc.js';
-import { lookupCall } from './lookup.js';
+import { lookupCached, lookupCall, type LookupResult } from './lookup.js';
 import { awards } from '../extras.js';
 import { Reply as HttpReply, type Ctx, type Feature } from './types.js';
 
@@ -650,10 +650,10 @@ export class Hub {
   };
 
   /**
-   * Who each decoded call is (name "Pat", place "Dayton, OH"), for the band activity list. Looked up in the background
-   * through the lookup feature (its lookup_cache table keeps every answer, so a call costs QRZ one query a month), one at
-   * a time, a second after each real QRZ query (cache hits go straight on); a miss is remembered
-   * as empty so it is not asked again this run.
+   * Who each call is (name "Pat", place "Dayton, OH"), for the band activity list and the logbook. What the lookup_cache
+   * table holds is answered at once (the logbook waited 5 s for names it already had, 2026-12-11). The rest is looked up
+   * in the background (a call costs QRZ one query a month), one at a time, a second after each real QRZ query; a miss is
+   * remembered as empty so it is not asked again this run.
    */
   private who = new Map<string, Who | null>();
   private whoQueue: string[] = [];
@@ -662,9 +662,10 @@ export class Hub {
     const v = this.who.get(call);
     if (v !== undefined) return v ?? undefined;
     if (process.env.W1GIV_WSJTX_WHO === 'off' || this.whoQueue.includes(call)) return undefined;
-    this.whoQueue.push(call);
-    this.pumpWho();
-    return undefined;
+    const had = lookupCached(this.log, call);
+    if (had) this.who.set(call, whoOf(had.result));
+    if (!had || had.stale) { this.whoQueue.push(call); this.pumpWho(); }
+    return (had && this.who.get(call)) ?? undefined;
   }
   private pumpWho(): void {
     while (this.whoBusy < 1 && this.whoQueue.length) {
@@ -674,11 +675,8 @@ export class Hub {
       lookupCall(this.log, call).then((l) => {
         // only a query that really went to QRZ (or callook) earns the pause; a cache hit goes straight on
         gap = l.sources.some((x) => (x.source === 'qrz' || x.source === 'callook') && x.status !== 'skipped' && !x.cachedAt) ? 1000 : 0;
-        const first = l.name ? titleWord(l.name.split(/\s+/)[0]!) : '';
-        const where = l.city && l.state ? `${titleWord(l.city)}, ${l.state}` : l.city ? `${titleWord(l.city)}${l.entity ? `, ${l.entity}` : ''}` : l.state ? `${l.state}${l.entity && l.entity !== 'United States' ? `, ${l.entity}` : ''}` : l.entity ?? '';
-        const us = l.dxcc === 291 || l.dxcc === 6 || l.dxcc === 110;
-        this.who.set(call, first || where ? { name: first, place: where, ...(us && l.state && /^[A-Z]{2}$/.test(l.state) ? { state: l.state } : {}) } : null);
-      }, () => { this.who.set(call, null); gap = 1000; }).finally(() => { const t = setTimeout(() => { this.whoBusy--; this.pumpWho(); }, gap); t.unref?.(); });
+        this.who.set(call, whoOf(l));
+      }, () => { if (!this.who.has(call)) this.who.set(call, null); gap = 1000; }).finally(() => { const t = setTimeout(() => { this.whoBusy--; this.pumpWho(); }, gap); t.unref?.(); });
     }
     if (this.who.size > 5000) this.who.clear();
   }
@@ -1732,6 +1730,14 @@ export const wsjtx: Feature = {
 
 /** Who a call is, for lists: first name and place ("Pat", "Dayton, OH"); either may be empty. */
 export interface Who { name: string; place: string; /** US state (two letters), for WAS */ state?: string }
+
+/** The name and place of a lookup, or null when it has neither. */
+export function whoOf(l: LookupResult): Who | null {
+  const first = l.name ? titleWord(l.name.split(/\s+/)[0]!) : '';
+  const where = l.city && l.state ? `${titleWord(l.city)}, ${l.state}` : l.city ? `${titleWord(l.city)}${l.entity ? `, ${l.entity}` : ''}` : l.state ? `${l.state}${l.entity && l.entity !== 'United States' ? `, ${l.entity}` : ''}` : l.entity ?? '';
+  const us = l.dxcc === 291 || l.dxcc === 6 || l.dxcc === 110;
+  return first || where ? { name: first, place: where, ...(us && l.state && /^[A-Z]{2}$/.test(l.state) ? { state: l.state } : {}) } : null;
+}
 
 /** "DAYTON" or "dayton" -> "Dayton"; mixed case is left alone. */
 function titleWord(s: string): string {

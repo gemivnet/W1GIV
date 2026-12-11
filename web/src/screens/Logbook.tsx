@@ -82,7 +82,14 @@ export default function Logbook() {
   const callsKey = [...new Set(rows.filter((r) => !archived.has(r.station) && !r.fields.NAME && !r.fields.QTH).map((r) => r.call))].join(',');
   const who = useLoad(() => (callsKey ? fetch(`/api/who?calls=${encodeURIComponent(callsKey)}`).then((x) => x.json() as Promise<Record<string, { name: string; place: string }>>) : Promise.resolve({} as Record<string, { name: string; place: string }>)), [callsKey]);
   const whoCount = Object.keys(who.data ?? {}).length;
-  useEffect(() => { if (!callsKey || whoCount >= callsKey.split(',').length) return; const t = setTimeout(who.reload, 5000); return () => clearTimeout(t); }, [callsKey, whoCount]);
+  // the server answers at once for every call it has looked up before; a new one takes it a moment, or has no name at all
+  const whoTries = useRef({ key: '', n: 0 });
+  useEffect(() => {
+    if (whoTries.current.key !== callsKey) whoTries.current = { key: callsKey, n: 0 };
+    if (!callsKey || who.loading || whoCount >= callsKey.split(',').length || whoTries.current.n >= 5) return;
+    const t = setTimeout(() => { whoTries.current.n++; who.reload(); }, 1500 * 2 ** whoTries.current.n);
+    return () => clearTimeout(t);
+  }, [callsKey, who.data, who.loading]);
   const whoOf = (r: Qso): { text: string; title: string; holder: boolean } => {
     const own = [r.fields.NAME, r.fields.QTH].filter(Boolean).join(' · ');
     if (own) return { text: own, title: 'From the QSO', holder: false };
