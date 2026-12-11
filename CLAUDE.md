@@ -10,6 +10,11 @@ Tests, fixtures, examples and screenshots use invented data only (`N0CALL`, `EN5
 messages and PR text follow the same rule. Before every push: `git log origin/main..HEAD -p | grep -iE '<real
 call-free identifiers you know from memory>'` must be empty. The project name and the callsign in it are fine.
 
+## Publishing, deploying, operating
+
+The owner's private `w1giv` skill holds the publish and deploy scripts, the on-air safety rules and how to look into a
+contact: load it before changing anything that can transmit, and before any push (local `main` is never pushed).
+
 ## Map
 
 | | |
@@ -28,6 +33,11 @@ call-free identifiers you know from memory>'` must be empty. The project name an
 | `src/server.ts` | HTTP API, serves `web/dist` at `/` (index.html for unknown paths), nightly scheduler, inbox watcher, push heartbeat |
 | `src/extras.ts` | awards (DXCC entity from the ADIF field, else the cty resolver; WAS, WAZ, VUCC, by rig), WA7BNM contest RSS (6 h cache), `clock()` (honours `W1GIV_FAKE_NOW`), static file serving |
 | `src/features/` | one module per feature (`types.ts`: `schema`, `routes`, `start`), listed in `index.ts`, mounted by server.ts, schemas applied by the CLI. lookup (local FCC build, callook, QRZ XML, cty), dxcc (AD1C cty.csv), solar (N0NBH), spots (DX cluster, POTA, RBN), sats (CelesTrak + SatNOGS, satellite.js), nets (net directory and hamfest sheets, own nets, check-ins), rigs/ (inventory, memories, rigctld client, antenna lab, WSPR A/B) |
+| `src/features/wsjtx.ts` | the WSJT-X UDP link: status, decodes, replies, the number of tries, late answers, what is logged and what is held |
+| `src/features/digital/` | Digital page advice: who hears us (`hears`), award reasons (`awards`), chance of an answer (`chance`), who to call (`rank`), a power to try (`power`), the contact under way (`strip`), how tries went (`tries`). Advice only |
+| `src/features/boost.ts`, `perf.ts`, `grids.ts` | double power for a repeated report; station performance; the grid map |
+| `desktop/` | PowerShell helpers for the PC beside the radio (audio level, Enable Tx, restarts, NanoVNA) |
+| `scripts/dev.ts` | a simulated station (WSJT-X and radio) to try the page on; build `web/dist` first |
 | `src/geo.ts` | Maidenhead to lat/lon, great-circle distance and bearing |
 | `pi/` | shack Pi kit: `setup.sh` writes one rigctld systemd unit per radio in `rigs.conf` |
 | `web/src` | React web app. `main.tsx` routes, `app.tsx` shared status/stations, `api.ts` typed client, `api/<feature>.ts` feature clients, `screens/` one file per canvas screen, `mock/` invented data for panels without a backend yet, `sources.ts` the real/mock registry |
