@@ -128,7 +128,7 @@ export function advice(cfg: Config, log: Log, id?: string, only: Only[] = []) {
       // "New or unconfirmed only" is ticked: nobody else is suggested either
       const newGrid = a.grid && ((only.includes('grid') || only.includes('gridband')) && a.grid.have === 'no' || only.includes('gridband') && a.grid.have === 'other-band');
       if (only.length && !us && !newGrid && !(only.includes('award') && a.why.some(forAward))) continue;
-      const why: Why[] = newGrid && !a.why.some((w) => w.kind === 'grid') ? [{ kind: 'grid', text: `New grid${a.grid!.have === 'no' ? '' : ` ${band.toLowerCase()}`}: ${a.grid!.g}`, big: true }, ...a.why] : a.why;
+      const why: Why[] = newGrid && !a.why.some((w) => w.kind === 'grid') ? [...a.why.filter((w) => w.big), { kind: 'grid', text: `New grid${a.grid!.have === 'no' ? '' : ` ${band.toLowerCase()}`}: ${a.grid!.g}`, big: true }, ...a.why.filter((w) => !w.big)] : a.why;
       cs.push({ call: c, seq: d.seq, hears: a.hears, why, missed: a.missed, callsUs: us, chance: a.chance && a.chance.pct / 100 });
     }
     const b = pickBest(cs), ch = b && calls[b.call]?.chance;

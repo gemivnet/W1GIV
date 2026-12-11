@@ -159,8 +159,12 @@ test('digital: at most two chips, the useful ones first, the rest in the tooltip
   assert.deepEqual(quiet.chips.map((c) => c.text), ['New DXCC'], 'a row nobody can answer shows only the award');
   assert.equal(rowChips(dec('K5ZZQ K9ZZA -09', 20, { needed: 'mode' }), { action: null, working: null, awards: undefined }).chips[0]!.text, 'Already contacted');
   assert.equal(hearsChip({ kind: 'weak', snr: null, agoMin: null, text: 'you copy them well', strength: 0.1 }), null, 'a guess is not a chip');
-  const gridChip = (have: 'no' | 'other-band') => rowChips(d, { action: 'answer', working: null, awards: undefined, advice: { ...advice, grid: { g: 'EM89', have } }, grid: 'EM89' }).chips[0]!.text;
+  const gridChip = (have: 'no' | 'other-band', why = [] as typeof advice.why) => rowChips(d, { action: 'answer', working: null, awards: undefined, advice: { ...advice, why, grid: { g: 'EM89', have } }, grid: 'EM89' }).chips[0]!.text;
   assert.deepEqual([gridChip('no'), gridChip('other-band')], ['New grid: EM89', 'New grid 20m: EM89']);
+  // the owner's order for the label: DXCC, CQ zone, state, grid, then the unconfirmed
+  const w = (kind: string, short: string, big = true) => ({ kind, text: short, short, big }) as (typeof advice.why)[number];
+  const all = [w('state-confirm', 'Unconfirmed state: OH', false), w('state', 'New state: OH'), w('zone', 'New CQ zone: 4'), w('entity', 'New DXCC: Japan')];
+  assert.deepEqual([4, 3, 2, 1].map((n) => gridChip('no', all.slice(0, n))), ['New DXCC: Japan', 'New CQ zone: 4', 'New state: OH', 'New grid: EM89']);
   const aw = { dxcc: { worked: ['291'], confirmed: ['291'] }, states: { worked: ['OH'], confirmed: [] } };
   assert.deepEqual(awardChips(dec('CQ W8ZZD EN82', 20, { dxcc: 291 }), 'OH', aw).map((c) => c.text), ['Unconfirmed state: OH']);
   assert.deepEqual(awardChips(dec('CQ W8ZZD EN82', 20, { dxcc: 339 }), 'WI', aw).map((c) => c.text), ['New DXCC', 'New state: WI']);

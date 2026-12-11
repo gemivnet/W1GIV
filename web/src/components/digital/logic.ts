@@ -257,6 +257,9 @@ export function awardChips(d: WDecode, state: string | undefined, a: WsjtxReply[
   return out;
 }
 
+/** Which award a row names first, the owner's order: new DXCC, CQ zone, state, grid, then the rest as they come. */
+const labelRank = (t: string) => { const i = [/^New DXCC(?! on )/, /^New CQ zone/, /^New state/, /^New grid/].findIndex((r) => r.test(t)); return i < 0 ? 4 : i; };
+
 /**
  * The chips of a row: the chance of an answer, then at most two, the most useful first, and everything there is to say as a tooltip. Rows nobody can
  * answer stay quiet: only an award or who they are working.
@@ -275,8 +278,9 @@ export function rowChips(d: WDecode, o: { action: RowAction | null; working: str
     : [...(d.needed && !d.toMe && (big(d) || d.cq) && !worked && !(d.needed === 'entity' && awards.some((x) => x.text === 'New DXCC')) ? [{ text: NEEDED_LABEL[d.needed], cls: big(d) ? 'chip info' : 'chip' }] : []), ...awards];
   if (o.grid && !worked) {
     for (let i = tagged.length; i--;) if (tagged[i]!.text.startsWith('New grid')) tagged.splice(i, 1);
-    tagged.unshift({ text: `New grid${a?.grid?.have === 'other-band' && d.band ? ` ${d.band.toLowerCase()}` : ''}: ${o.grid}`, cls: 'chip info', title: a?.grid?.have === 'other-band' ? `Grid ${o.grid}: contacted on other bands, not on this one` : `Grid ${o.grid}: never contacted` });
+    tagged.push({ text: `New grid${a?.grid?.have === 'other-band' && d.band ? ` ${d.band.toLowerCase()}` : ''}: ${o.grid}`, cls: 'chip info', title: a?.grid?.have === 'other-band' ? `Grid ${o.grid}: contacted on other bands, not on this one` : `Grid ${o.grid}: never contacted` });
   }
+  tagged.sort((x, y) => labelRank(x.text) - labelRank(y.text));
   if (tagged[0]) all.push(tagged[0]);
   // a contact they never upload confirms nothing, so it is said beside the award
   const old = a?.lotw && Date.now() - Date.parse(a.lotw.last) > 365 * 86400_000;

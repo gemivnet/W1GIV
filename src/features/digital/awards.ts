@@ -81,7 +81,7 @@ export function lookedUp(log: Log, call: string): { state: string | null; grid: 
   return { state: stateOf(log, c).state, grid: splitCall(c).base === c ? cachedPlaces(log).get(c)?.grid ?? null : null };
 }
 
-/** What the contact would move, best first. */
+/** What the contact would move, in the owner's order (2026-12-10): DXCC, CQ zone, state, grid; then what is only unconfirmed. */
 export function whyFor(log: Log, call: string, band: string, grid: string | null): Why[] {
   const n = need(log), B = band.toUpperCase();
   const key = `${call}|${B}|${grid ?? ''}|${listLoaded(log) ?? ''}`;
@@ -101,9 +101,9 @@ export function whyFor(log: Log, call: string, band: string, grid: string | null
   const canConfirm = !n.worked.get(workedKey(call))?.bands.has(B);
   const unsure = weak === 'none' ? ', but they do not use LoTW' : weak ? `, but they have sent LoTW nothing since ${l!.last.slice(0, 7)}` : '';
   if (r && !e && arrl) add('entity', `New DXCC: ${r.entity}`, `New DXCC: ${r.entity}`, true);
-  if (state && arrl && !n.states.has(state)) add('state', `New state: ${NAMES[state]}`, `New state: ${state}`, true);
   const zone = r ? (us ? (state ? usCqZone(state) : undefined) : r.cqz) : undefined;
   if (zone && !n.zones.has(zone)) add('zone', `New CQ zone: ${zone}`, `New CQ zone: ${zone}`, true);
+  if (state && arrl && !n.states.has(state)) add('state', `New state: ${NAMES[state]}`, `New state: ${state}`, true);
   const g = grid?.slice(0, 4).toUpperCase();
   if (g && VUCC_GOAL[B] && !n.grids.get(B)?.has(g)) add('grid', `New grid ${B.toLowerCase()}: ${g}`, `New grid ${B.toLowerCase()}: ${g}`, true);
   if (r && e && arrl && !e.confirmed && canConfirm) add('entity-confirm', `Unconfirmed DXCC: ${r.entity}${unsure}`, 'Unconfirmed DXCC', false, weak);
