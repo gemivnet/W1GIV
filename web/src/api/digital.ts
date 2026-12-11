@@ -50,6 +50,8 @@ export interface DigitalAdvice {
   /** Who to call next, with a decode that can be answered now. Null when nobody stands out or a QSO is on. */
   best: { call: string; seq: number; reason: string } | null;
   qso: QsoStrip | null;
+  /** A power to try, from how strongly stations report you; null when it is fine or not known. */
+  power?: { watts: number; why: string } | null;
   /** The newest tries, newest first (10 at most). */
   tries: TryResult[];
   /** Last 60 minutes by band. */

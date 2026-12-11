@@ -14,6 +14,8 @@ import { lotwOf, refreshUsers, SCHEMA as LOTW_SCHEMA } from './lotw.js';
 import { flush, overCap, prune, read, SCHEMA as MESSAGES_SCHEMA, search } from './messages.js';
 import { isBusy } from '../../dbsafe.js';
 import { offload } from '../../offload.js';
+import { activeRigId, watcher } from '../rigs/index.js';
+import { suggestPower } from './power.js';
 import { pickBest, score, type Candidate } from './rank.js';
 import { decodeAt, logByHand, qsoStrip, Refused } from './strip.js';
 import { latest, missedOn, odds, SCHEMA as TRIES_SCHEMA, settle } from './tries.js';
@@ -91,23 +93,33 @@ export function advice(cfg: Config, log: Log, id?: string, only: Only[] = []) {
     const h = hears(c), why = whyFor(log, c, band, gridOf(c)), lotw = lotwOf(log, c), n = missed.get(c)?.n ?? 0;
     const us = !!inst && callsUs(c) && answerable(newest.get(c)!, inst, now);
     const rep = ev?.them.get(c) ?? ev?.answered.get(c);
-    const ch = us || !past || !copied.has(c) ? undefined : chanceOf(log, { snr: copied.get(c)!, heard: !!rep, heardSnr: rep?.snr ?? null, recent: past.recent(c), missed: past.missed(c), others: pile!.get(c)?.size ?? 0 });
+    const ch = us || !past || !copied.has(c) ? undefined : chanceOf(log, { snr: copied.get(c)!, heard: !!rep, heardSnr: rep?.snr ?? null, recent: past.recent(c), missed: past.missed(c), others: pile!.get(c)?.size ?? 0, band: past.band(c) });
     // a station already worked on this band is only worth a call when it calls us
     const pts = !us && workedOnBand(log, c, band) ? 0 : score({ hears: h, why, missed: n, callsUs: us, chance: ch && ch.pct / 100 });
     const grid = gridHave(log, gridOf(c), band);
     calls[c] = { hears: h, why, ...(grid ? { grid } : {}), ...(lotw !== undefined ? { lotw } : {}), worked: workedOf(log, c), missed: n, score: pts, ...(ch ? { chance: ch } : {}) };
   }
 
+  const best = inst && st && band ? bestNow() : null;
   return {
-    at: new Date(now).toISOString(), instance: inst?.id ?? null, band, calls,
-    best: inst && st && band ? bestNow() : null,
-    qso,
+    at: new Date(now).toISOString(), instance: inst?.id ?? null, band, calls, best, qso,
+    power: powerNow(),
     tries: latest(log),
     bands: keep(log, `bands|${me}`, 20_000, () => bandsNow(cfg, log, me)),
     quiet: inst && band ? quietSpots(inst, now) : [],
     session: keep(log, 'session', 45_000, () => sessionNow(log)),
     odds: keep(log, 'odds', 30_000, () => ({ ...odds(log), record: record(log) })),
   };
+
+  function powerNow() {
+    const rid = activeRigId(log);
+    if (!inst || !band || !rid || !['FT8', 'FT4'].includes(st!.mode.toUpperCase()) || hub.boost?.active) return null;
+    const r = watcher(log, rid).state;
+    if (r.status !== 'online' || !r.power || bandOf(r.freq ?? 0) !== band) return null;
+    const target = qso?.call && qso.stage !== 'done' ? qso.call : best?.call ?? null, watts = Math.round(r.power);
+    const noMore = inst.meter?.band?.toUpperCase() === band && (inst.meter.peakSwr ?? 0) >= swrLimits(log).warn;
+    return keep(log, `power|${band}|${watts}|${target}|${noMore}`, 20_000, () => suggestPower(log, { me, band, watts, target, noMore, now }));
+  }
 
   function bestNow() {
     // never while a contact is on: only a running CQ, or nothing, may be interrupted

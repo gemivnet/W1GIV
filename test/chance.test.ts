@@ -52,6 +52,15 @@ test('chance: learns a call once it is over, from what was known when it began',
   learn(log, ME, now + 600_000); assert.equal(all(log).length, 4);
 });
 
+test('chance: how all earlier calls on the band went counts', () => {
+  const log = setup(), pct = (n: number, answered: number) => chanceOf(log, f({ band: { n, answered } })).pct;
+  assert.ok(pct(100, 23) < pct(0, 0) && pct(0, 0) < pct(100, 60));
+  assert.match(chanceOf(log, f({ band: { n: 99, answered: 23 } })).why, /23 of all your 99 calls on this band did/);
+  for (const [i, c, ans] of [[1, 'K9ZZA', 1], [2, 'K9ZZB', 0], [3, 'K9ZZB', 1]] as const) log.db.prepare('INSERT INTO digital_chances VALUES (?, ?, ?, ?, ?, ?, ?)').run(i, i, c, '20M', JSON.stringify(f()), 0.5, ans);
+  assert.deepEqual(history(log, '20M', 10).band('K9ZZB'), { n: 1, answered: 1 }, 'not its own calls');
+  assert.deepEqual(history(log, '20M', 2).band('W8ZZD'), { n: 1, answered: 1 }, 'never what came later');
+});
+
 test('chance: counts the others calling a station, not its own contact nor us', () => {
   const log = setup(), now = Date.now();
   for (const m of ['K9ZZA W8ZZD EN82', 'K9ZZA N0ZZQ EN10', 'K9ZZA W1ZZK -10', `K9ZZA ${ME} EN52`]) recordMessage(log, { at: now - 15_000, band: '20M', dial: 14_074_000, df: 900, mode: 'FT8', snr: -9, message: m, call: read(m).from });

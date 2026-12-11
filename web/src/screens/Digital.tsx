@@ -193,7 +193,7 @@ export default function Digital() {
       </header>
       <Confirmations inst={inst} push={toasts.push} />
 
-      <ActionBar inst={inst} rig={rig} bands={advice?.bands ?? []} act={act} narrow={narrow} tries={data?.firstTries} onHalt={halt} onCq={callCq} cqArmed={armedNow?.target === 'CQ' ? armedNow.drop : null} />
+      <ActionBar inst={inst} rig={rig} bands={advice?.bands ?? []} act={act} narrow={narrow} tries={data?.firstTries} suggest={advice?.power ?? null} onHalt={halt} onCq={callCq} cqArmed={armedNow?.target === 'CQ' ? armedNow.drop : null} />
 
       {data && !inst && <Setup port={data.listening.port} error={data.listening.error} host={data.listening.advertise} lastHeard={data.lastHeard ?? null} />}
 

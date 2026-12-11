@@ -59,8 +59,9 @@ function ModeBand({ inst, rigOk, act, bands }: { inst: WInstance; rigOk: boolean
   );
 }
 
-export function ActionBar({ inst, rig, bands, act, narrow, tries, onHalt, onCq, cqArmed }: {
+export function ActionBar({ inst, rig, bands, act, narrow, tries, suggest, onHalt, onCq, cqArmed }: {
   inst: WInstance | undefined; rig: RigState | undefined; bands: DigitalAdvice['bands']; act: Act; narrow: boolean; /** Calls to a station that has not answered; 0 is no limit. */ tries: number | undefined;
+  /** A power to try. */ suggest: DigitalAdvice['power'];
   onHalt: () => void; onCq: () => void; /** The station Call CQ would drop: one more click does it. */ cqArmed: string | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -75,11 +76,11 @@ export function ActionBar({ inst, rig, bands, act, narrow, tries, onHalt, onCq, 
   const [watts, setWatts] = useState('');
   const [wantTries, setWantTries] = useState<number | null>(null);
   const [asking, setAsking] = useState<number | null>(null), ask = useRef(0);
-  const setPower = (w: number) => {
+  const setPower = (w: number, why = '') => {
     const n = ++ask.current;
     let extra = '';
     setAsking(w); setWatts('');
-    void act(rigsApi.setPower('active', w).then((s) => { extra = s.notice ? ` ${s.notice}` : ''; }).finally(() => { if (n === ask.current) setAsking(null); }), () => `Power set to ${w} W.${extra}`);
+    void act(rigsApi.setPower('active', w).then((s) => { extra = s.notice ? ` ${s.notice}` : ''; }).finally(() => { if (n === ask.current) setAsking(null); }), () => `Power set to ${w} W.${why && ` ${why}`}${extra}`);
   };
   const st = inst?.status;
   const rigOk = rig?.status === 'online' && !rig.unreachable;
@@ -89,7 +90,8 @@ export function ActionBar({ inst, rig, bands, act, narrow, tries, onHalt, onCq, 
     <form className="dg-row" style={{ gap: 6 }} onSubmit={(e) => { e.preventDefault(); const w = Number(watts); if (w) setPower(w); }}>
       <input className="inp m" aria-label="Power in watts" inputMode="numeric" placeholder={rigOk && rig?.power !== undefined ? `${rig.power} W` : 'W'} title="Power in watts: type a number and press Enter" value={watts} disabled={!rigOk}
         onChange={(e) => setWatts(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))} style={{ width: 66, padding: '0 8px' }} />
-      <button className="btn" type="submit" disabled={!rigOk || !watts} style={{ padding: '0 9px' }}>Set</button>
+      {suggest && rigOk && !watts && asking === null ? <button className="btn" type="button" title={`${suggest.why} Click to set ${suggest.watts} W.`} onClick={() => setPower(suggest.watts, suggest.why)} style={{ padding: '0 9px', color: '#0058B0', whiteSpace: 'nowrap' }}>Try {suggest.watts} W</button> :
+      <button className="btn" type="submit" disabled={!rigOk || !watts} style={{ padding: '0 9px' }}>Set</button>}
       {asking !== null && st?.transmitting && <span role="status" style={{ fontSize: 12, color: 'var(--muted)', whiteSpace: 'nowrap' }}>{asking} W after TX</span>}
     </form>
   );

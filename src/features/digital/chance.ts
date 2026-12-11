@@ -19,14 +19,18 @@ export interface Facts {
   /** Our last calls to others on this band in two hours. */ recent: { n: number; answered: number };
   /** Calls to them on this band in a day that got nothing. */ missed: number;
   /** Others calling them just now. */ others: number;
+  /** All our earlier calls to others on this band. */ band?: { n: number; answered: number };
 }
 const BASE = 0.35;
+/** Of all his calls, the share answered (188, 2026-12-11). By band it went from 23% on 40 m to 53% on 20 m. */
+const ALL = 0.38;
 const lg = (p: number) => Math.log(p / (1 - p));
 const cap = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 /** 1, then one number per fact, near -2..2. */
 const vec = (f: Facts) => [1, (cap(f.snr ?? -13, -24, 5) + 13) / 8, f.heard ? 1 : 0, f.heard && f.heardSnr !== null ? (cap(f.heardSnr, -24, 5) + 12) / 8 : 0,
-  lg((f.recent.answered + 3 * BASE) / (f.recent.n + 3)) - lg(BASE), Math.min(3, f.missed), Math.min(5, f.others)];
-const START = [-0.75, 0.4, 0.8, 0.2, 0.4, -0.4, -0.25], HOLD = [2, 6, 6, 6, 6, 6, 6];
+  lg((f.recent.answered + 3 * BASE) / (f.recent.n + 3)) - lg(BASE), Math.min(3, f.missed), Math.min(5, f.others),
+  f.band ? lg((f.band.answered + 12 * ALL) / (f.band.n + 12)) - lg(ALL) : 0];
+const START = [-0.75, 0.4, 0.8, 0.2, 0.4, -0.4, -0.25, 0.5], HOLD = [2, 6, 6, 6, 6, 6, 6, 6];
 const LEARN = 1000;
 
 const at = (w: number[], v: number[]) => 1 / (1 + Math.exp(-w.reduce((s, a, i) => s + a * v[i]!, 0)));
@@ -60,18 +64,28 @@ function model(log: Log): { n: number; w: number[] } {
   const last = (log.db.prepare('SELECT MAX(id) m FROM digital_chances').get() as { m: number | null }).m ?? 0;
   const c = models.get(log);
   if (c && c.last === last) return c;
-  const rows = log.db.prepare('SELECT x, ans FROM digital_chances ORDER BY id DESC LIMIT ?').all(LEARN) as unknown as Row[];
-  const m = { last, n: rows.length, w: fit(rows.map((r) => ({ f: JSON.parse(r.x) as Facts, ans: !!r.ans }))) };
+  const rows = log.db.prepare('SELECT band, x, ans FROM digital_chances ORDER BY id DESC LIMIT ?').all(LEARN) as unknown as Row[];
+  // a call kept before the band counted: what had happened on it by then
+  const by = new Map<string, { n: number; answered: number }>();
+  const facts = rows.reverse().map((r) => {
+    const f = JSON.parse(r.x) as Facts, b = by.get(r.band) ?? { n: 0, answered: 0 };
+    by.set(r.band, { n: b.n + 1, answered: b.answered + r.ans });
+    return { f: { ...f, band: f.band ?? b }, ans: !!r.ans };
+  });
+  const m = { last, n: rows.length, w: fit(facts) };
   models.set(log, m);
   return m;
 }
 
 const DAY = 86400_000;
 /** How our calls on this band went, up to `now`. */
-export function history(log: Log, band: string, now: number): { recent: (call: string) => Facts['recent']; missed: (call: string) => number } {
+export function history(log: Log, band: string, now: number): { recent: (call: string) => Facts['recent']; missed: (call: string) => number; band: (call: string) => NonNullable<Facts['band']> } {
+  const all = log.db.prepare('SELECT COUNT(*) n, coalesce(SUM(ans), 0) a FROM digital_chances WHERE band = ? AND until < ?').get(band, now) as { n: number; a: number };
+  const own = new Map((log.db.prepare('SELECT call, COUNT(*) n, SUM(ans) a FROM digital_chances WHERE band = ? AND until < ? GROUP BY call').all(band, now) as { call: string; n: number; a: number }[]).map((r) => [r.call, r]));
   const rows = log.db.prepare('SELECT call, until, ans FROM digital_chances WHERE band = ? AND id > ? AND until < ? ORDER BY id DESC').all(band, now - DAY, now) as unknown as Row[];
   return {
     recent: (call) => { const r = rows.filter((x) => x.call !== call && x.until > now - 2 * 3600_000).slice(0, 10); return { n: r.length, answered: r.filter((x) => x.ans).length }; },
+    band: (call) => ({ n: all.n - (own.get(call)?.n ?? 0), answered: all.a - (own.get(call)?.a ?? 0) }),
     missed: (call) => rows.filter((x) => x.call === call && !x.ans).length,
   };
 }
@@ -104,7 +118,7 @@ export function learn(log: Log, me: string, now = Date.now()): void {
     const snr = (log.db.prepare('SELECT snr FROM perf_rx WHERE band = ? AND at >= ? AND at <= ? AND call = ? ORDER BY at DESC LIMIT 1').get(g.band, t - 900_000, t, g.call) as { snr: number } | undefined)?.snr ?? null;
     const rep = log.db.prepare('SELECT snr FROM psk_reports WHERE call = ? AND at >= ? AND at <= ? AND rx_call = ? AND upper(band) = ? ORDER BY at DESC LIMIT 1').get(me, Math.floor(t / 1000) - 3600, Math.floor(t / 1000) - 8, g.call, g.band) as { snr: number | null } | undefined;
     const h = history(log, g.band, t);
-    const f: Facts = { snr, heard: !!rep, heardSnr: rep?.snr ?? null, recent: h.recent(g.call), missed: h.missed(g.call), others: callers(log, g.band, me, t).get(g.call)?.size ?? 0 };
+    const f: Facts = { snr, heard: !!rep, heardSnr: rep?.snr ?? null, recent: h.recent(g.call), missed: h.missed(g.call), others: callers(log, g.band, me, t).get(g.call)?.size ?? 0, band: h.band(g.call) };
     log.db.prepare('INSERT OR IGNORE INTO digital_chances (id, until, call, band, x, p, ans) VALUES (?, ?, ?, ?, ?, ?, ?)').run(t, last.end, g.call, g.band, JSON.stringify(f), at(model(log).w, vec(f)), ans ? 1 : 0);
   }
 }
@@ -118,6 +132,7 @@ export function chanceOf(log: Log, f: Facts): Chance {
     f.snr === null ? null : `You copy them ${f.snr >= -8 ? 'well' : f.snr >= -16 ? 'fairly' : 'weakly'} (${f.snr > 0 ? '+' : ''}${f.snr} dB)`,
     f.heard ? `They heard you in the last hour${f.heardSnr === null ? '' : ` (${f.heardSnr > 0 ? '+' : ''}${f.heardSnr} dB)`}` : 'No sign yet that they hear you',
     f.recent.n ? `${f.recent.answered} of your last ${f.recent.n} calls on this band got an answer` : null,
+    f.band && f.band.n >= 10 ? `${f.band.answered} of all your ${f.band.n} calls on this band did` : null,
     f.missed ? `You called them ${f.missed === 1 ? 'once' : `${f.missed} times`} today with no answer` : null,
     f.others ? `${f.others} other${f.others === 1 ? '' : 's'} calling them now` : null,
   ].filter(Boolean).join('. ');
