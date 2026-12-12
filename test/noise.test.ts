@@ -22,9 +22,13 @@ function setup() {
   return { log, rig };
 }
 
-/** A rig with a noise level per frequency; records the commands it was sent. Starts on 14.074 PKTUSB, preamp on. */
-function fakeRig(level: (hz: number) => number) {
+/**
+ * A rig with a noise level per frequency; records the commands it was sent. Starts on 14.074 PKTUSB, preamp on.
+ * With `bandOf`, it keeps the preamp and attenuator per band as the IC-7100 does: a retune into another band loads that band's.
+ */
+function fakeRig(level: (hz: number) => number, bandOf?: (hz: number) => string, stored: Record<string, { preamp: string; att: string }> = {}) {
   const rig = { f: 14_074_000, m: 'PKTUSB', pb: 3000, ptt: '0' as string | null, preamp: '10', att: '0', tuner: '1', keyOnTuner: false, tunerDuring: new Set<string>() };
+  const keep = () => { if (bandOf) stored[bandOf(rig.f)] = { preamp: rig.preamp, att: rig.att }; };
   const sent: string[] = [], retunedUnderTx: number[] = [];
   return {
     sent, rig, retunedUnderTx,
@@ -35,17 +39,22 @@ function fakeRig(level: (hz: number) => number) {
           return { lines: [`PTT: ${rig.ptt}`], values: { PTT: rig.ptt } };
         }
         sent.push(cmd);
-        if (cmd.startsWith('F ')) { if (rig.ptt !== '0') retunedUnderTx.push(Number(cmd.slice(2))); rig.f = Number(cmd.slice(2)); }
+        if (cmd.startsWith('F ')) {
+          if (rig.ptt !== '0') retunedUnderTx.push(Number(cmd.slice(2)));
+          keep(); rig.f = Number(cmd.slice(2));
+          const m = bandOf && stored[bandOf(rig.f)];
+          if (m) { rig.preamp = m.preamp; rig.att = m.att; }
+        }
         if (cmd.startsWith('M ')) { const [, m, pb] = cmd.split(' '); rig.m = m!; if (Number(pb)) rig.pb = Number(pb); }
-        if (cmd.startsWith('L PREAMP ')) rig.preamp = cmd.slice(9);
-        if (cmd.startsWith('L ATT ')) rig.att = cmd.slice(6);
+        if (cmd.startsWith('L PREAMP ')) { rig.preamp = cmd.slice(9); keep(); }
+        if (cmd.startsWith('L ATT ')) { rig.att = cmd.slice(6); keep(); }
         if (cmd.startsWith('U TUNER ')) { rig.tuner = cmd.slice(8); if (rig.tuner === '1' && rig.keyOnTuner) rig.ptt = '1'; }
         if (cmd === 'T 0') rig.ptt = '0';
         if (cmd === 'u TUNER') return { lines: [rig.tuner], values: {} };
         if (cmd === 'l STRENGTH') rig.tunerDuring.add(rig.tuner);
         if (cmd === 'f') return { lines: [`Frequency: ${rig.f}`], values: { Frequency: String(rig.f) } };
         if (cmd === 'm') return { lines: [`Mode: ${rig.m}`, `Passband: ${rig.pb}`], values: { Mode: rig.m, Passband: String(rig.pb) } };
-        if (cmd === 'l STRENGTH') return { lines: [String(level(rig.f) + (rig.preamp === '0' ? 0 : 10))], values: {} };
+        if (cmd === 'l STRENGTH') return { lines: [String(level(rig.f) + (rig.preamp === '0' ? 0 : 10) - Number(rig.att))], values: {} };
         if (cmd === 'l PREAMP') return { lines: [rig.preamp], values: {} };
         if (cmd === 'l ATT') return { lines: [rig.att], values: {} };
         if (cmd === 'l AGC') return { lines: ['2'], values: {} };
@@ -118,6 +127,28 @@ test('noise: a scan reads every step with the preamp off, holds under PTT, then 
   assert.ok(Number.isFinite(rigFreedAt(log, rig.id)), 'auto-tune ignores the dial coming back for a minute after this');
   assert.equal(log.getState('noise.restore'), '');
   assert.equal(currentScan(log)?.status, 'done');
+});
+
+test('noise: a band whose own preamp or attenuator comes back on with the retune reads with them off, and gets them back after', async () => {
+  const { log } = setup();
+  // the radio's bands: 10 m with nothing on (the scan starts there), 11 to 15 MHz with P.AMP2, 21 MHz with the attenuator
+  const bandOf = (hz: number) => (hz >= 11e6 && hz < 15e6 ? '20' : hz >= 15e6 && hz < 22e6 ? '15' : hz >= 22e6 ? '10' : '40');
+  const stored = { '20': { preamp: '2', att: '0' }, '15': { preamp: '0', att: '12' }, '40': { preamp: '0', att: '0' } };
+  const fake = fakeRig(() => -30, bandOf, stored);
+  fake.rig.f = 28_074_000; fake.rig.preamp = '0';
+  const s = startScan(log, fake.link, [7_000_000, 11_010_000, 14_000_000, 14_010_000, 21_000_000, 28_000_000], 5);
+  await until(() => s.status !== 'scanning');
+  assert.equal(s.status, 'done', s.error);
+  const d = scanDetail(log, s.id)!;
+  assert.deepEqual(d.points.map((p) => p.db), [-30, -30, -30, -30, -30, -30], 'every step read with the preamp and attenuator off');
+  assert.equal(d.scan.preampBefore, 0, 'off where the scan started, as on 2026-12-12');
+  assert.deepEqual(fake.sent.filter((c) => c === 'L PREAMP 0').length, 1, 'switched off once, where the band brought it back');
+  assert.deepEqual(stored['20'], { preamp: '2', att: '0' }, 'P.AMP2 back on that band');
+  assert.deepEqual(stored['15'], { preamp: '0', att: '12' }, 'the attenuator back on that band');
+  assert.equal(fake.rig.f, 28_074_000, 'and the radio back where it was');
+  assert.equal(fake.rig.preamp, '0');
+  assert.equal(s.restore?.ok, true);
+  assert.equal(log.getState('noise.restore'), '');
 });
 
 test('noise: a scan stopped midway still puts the radio back; one cut by a restart is put back at the next start', async () => {

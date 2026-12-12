@@ -3,6 +3,9 @@
 // Two sources:
 // - A scan the operator starts (and only then): steps the radio across 1.8 to 30 MHz in PKTUSB at 3 kHz, receive
 //   only, with the preamp and attenuator off so every scan reads the same way, and puts everything back at the end.
+//   Radios keep the preamp and attenuator per band (the IC-7100 does): a retune into another band can switch the
+//   preamp back on, so both are checked after every retune and switched off again, and each band's own setting is
+//   put back at the end (scan 9, 2026-12-12: 11 to 15 MHz read about 20 dB high with the 20 m preamp on).
 // - A log while WSJT-X runs FT8 or FT4: no retuning. FT8 signals fill the passband for 12.6 s of each 15 s period,
 //   so the meter reads the signals, not the noise; in the last second of the period nearly everyone has stopped and
 //   it reads the noise (seen on the air, 2026-12-11: S9+15 under the signals, S9-11 to -14 in the gap). Once a
@@ -104,7 +107,7 @@ export interface ScanState {
   /** the radio is transmitting ('tx') or PTT cannot be read ('unknown'): the scan holds and does not retune */
   tx?: 'tx' | 'unknown' | false;
   /** what the radio was set to before, and how putting it back went */
-  before?: { freq: number; mode?: string; passband?: number; preamp: number | null; att: number | null; tuner?: string | null };
+  before?: { freq: number; mode?: string; passband?: number; preamp: number | null; att: number | null; tuner?: string | null; bands?: BandSetting[] };
   /** the tuner was switched to bypass for the scan (true), could not be (false), or its state could not be read (null) */
   bypassed?: boolean | null;
   restore?: { ok: boolean; warnings: string[] };
@@ -135,11 +138,24 @@ async function receiving(c: CommandLink, ms: number): Promise<boolean> {
     await sleep(300);
   }
 }
+/** A preamp or attenuator found on after a retune (the radio's setting for that band), switched off for the scan. */
+export interface BandSetting { hz: number; preamp: number; att: number }
 /** What a scan saves while it runs, so the radio can be put back even if the scan or the server dies. */
 interface Saved { rig: number; at: string; before: NonNullable<ScanState['before']>; scan?: number; last?: number; prev?: number }
-/** Frequency and mode (unless `retune` is false), preamp, attenuator and tuner as they were. */
+/** Each band's preamp and attenuator (on that band), frequency and mode (unless `retune` is false), preamp, attenuator and tuner as they were. */
 async function putBack(c: CommandLink, b: Saved['before'], snap?: VfoSnapshot, retune = true): Promise<{ ok: boolean; warnings: string[] }> {
+  const other: string[] = [];
+  if (retune) {
+    for (const x of b.bands ?? []) {
+      try {
+        await twice(c, `F ${x.hz}`);
+        if (x.preamp) await twice(c, `L PREAMP ${x.preamp}`);
+        if (x.att) await twice(c, `L ATT ${x.att}`);
+      } catch { other.push(`the preamp or attenuator at ${(x.hz / 1e6).toFixed(3)} MHz could not be put back on`); }
+    }
+  }
   const r = retune ? await restoreVfo(c, snap ?? { a: { freq: b.freq, mode: b.mode, passband: b.passband } }) : { ok: true, warnings: [] as string[] };
+  if (other.length) { r.ok = false; r.warnings.push(...other); }
   if (b.preamp) await twice(c, `L PREAMP ${b.preamp}`).catch(() => { r.ok = false; r.warnings.push('the preamp could not be put back on'); });
   if (b.att) await twice(c, `L ATT ${b.att}`).catch(() => { r.ok = false; r.warnings.push('the attenuator could not be put back on'); });
   if (b.tuner === '1') {
@@ -223,6 +239,9 @@ export class NoiseScan {
       // a frequency read more than once (the quick check goes round its spots a few times) keeps its lowest reading
       const setAudio = db.prepare('UPDATE noise_points SET audio = CASE WHEN audio IS NULL OR ?1 < audio THEN ?1 ELSE audio END WHERE scan = ?2 AND hz = ?3');
       const add = db.prepare('INSERT INTO noise_points (scan, hz, db) VALUES (?, ?, ?) ON CONFLICT (scan, hz) DO UPDATE SET db = min(db, excluded.db)');
+      // a level the radio answered at the start is checked after every retune (null: it has none, or cannot say)
+      const read = async (name: string) => { const v = (await soft(c!, `l ${name}`)) ?? (await sleep(300), await soft(c!, `l ${name}`)); if (v === null) throw new Error(`the ${name === 'ATT' ? 'attenuator' : 'preamp'} could not be read after a retune`); return Number(v) || 0; };
+      const bands: BandSetting[] = s.before.bands = [];
       let band: string | null | undefined, heldSince = 0;
       for (let i = 0; i < this.plan.length && !this.stopFlag;) {
         // never retune under a transmission: hold while PTT is on or unreadable, and give up after a while
@@ -242,6 +261,14 @@ export class NoiseScan {
         // the mode again on each band (and between bands): the operator may have changed it on the radio
         const b = hamBand(hz);
         if (b !== band || i % 40 === 0) { await twice(c, `M ${SCAN_MODE} ${SCAN_PASSBAND}`); band = b; }
+        // the radio's own setting for the band it is now in: off for the reading, back on at the end
+        const p = preamp === null ? 0 : await read('PREAMP'), at = att === null ? 0 : await read('ATT');
+        if (p || at) {
+          bands.push({ hz, preamp: p, att: at });
+          save(hz);
+          if (p) await twice(c, 'L PREAMP 0');
+          if (at) await twice(c, 'L ATT 0');
+        }
         s.hz = hz;
         await sleep(this.dwellMs);
         const a = await strength(c);
