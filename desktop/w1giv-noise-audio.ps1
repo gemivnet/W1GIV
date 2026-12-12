@@ -3,7 +3,7 @@
 # power of the spectrum between 300 and 2700 Hz, the RMS and the peak, all in dB of full scale, to the w1giv server
 # (src/features/noiseaudio.ts). It never plays or changes anything: receive only.
 #   powershell -WindowStyle Hidden -File w1giv-noise-audio.ps1 -Server https://<w1giv host> [-Device 'USB Audio CODEC']
-# Run it at logon (a scheduled task), like w1giv-tx-audio.ps1.
+# A scheduled task under "conhost.exe --headless", started by w1giv-radio-watch.ps1 like w1giv-tx-audio.ps1.
 param([Parameter(Mandatory = $true)][string]$Server, [string]$Device = 'USB Audio CODEC')
 
 Add-Type -TypeDefinition @"

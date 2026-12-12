@@ -2,7 +2,7 @@
 # poll on /api/vna/agent), runs the shell commands it is given on the NanoVNA's USB serial port and posts the text
 # back. Sweeps, calibration and analysis all happen on the server (src/features/vna); this only moves text.
 #   powershell -WindowStyle Hidden -File w1giv-vna.ps1 -Server https://<w1giv host>
-# Run it at logon (a scheduled task). The port is opened only while there is work and closed 15 s after the last
+# Run it at logon (a scheduled task under "conhost.exe --headless", so no window can be closed). The port is opened only while there is work and closed 15 s after the last
 # job, with the NanoVNA's own sweep put back, so NanoVNA-Saver or the old tool can still use it in between.
 param([Parameter(Mandatory = $true)][string]$Server, [int]$IdleCloseSec = 15)
 

@@ -3,7 +3,7 @@
 # the server answers with. The server decides from the radio's ALC and forward power (src/features/txaudio.ts), so
 # FT8 drive stays clean without anyone moving a slider.
 #   powershell -WindowStyle Hidden -File w1giv-tx-audio.ps1 -Server https://<w1giv host> [-Device 'Speakers (USB Audio CODEC )']
-# Run it at logon (a scheduled task). It only ever changes that one device's volume. With -RestartTask it also watches
+# A scheduled task under "conhost.exe --headless", started by w1giv-radio-watch.ps1 when the radio connects. It only ever changes that one device's volume. With -RestartTask it also watches
 # rigctld on -RigPort and restarts it (and WSJT-X, through that task) when it stops answering.
 param([Parameter(Mandatory = $true)][string]$Server, [string]$Device = 'USB Audio CODEC', [int]$RigPort = 4532, [string]$RestartTask = '', [string]$RigTask = 'w1giv rigctld')
 

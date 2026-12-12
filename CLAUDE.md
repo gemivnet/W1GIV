@@ -39,7 +39,7 @@ contact: load it before changing anything that can transmit, and before any push
 | `src/features/digital/` | Digital page advice: who hears us (`hears`), award reasons (`awards`), chance of an answer (`chance`), who to call (`rank`), a power to try (`power`), the contact under way (`strip`), how tries went (`tries`). Advice only |
 | `src/features/noise.ts`, `noiseaudio.ts` | Noise page: an HF scan on request (receive only, tuner in bypass, all put back), the FT8-gap log, and the receive audio from `desktop/w1giv-noise-audio.ps1` as a second meter |
 | `src/features/boost.ts`, `perf.ts`, `grids.ts` | double power for a repeated report; station performance; the grid map |
-| `desktop/` | PowerShell helpers for the PC beside the radio (audio level, Enable Tx, restarts, NanoVNA, receive-audio noise) |
+| `desktop/` | PowerShell helpers for the PC beside the radio (audio level, Enable Tx, restarts, NanoVNA, receive-audio noise). `w1giv-radio-watch.ps1` starts rigctld, WSJT-X and the radio helpers when the radio's USB appears and stops them when it goes; every task runs under `conhost.exe --headless`, so no console window exists to close (on 2026-12-11 every helper died with the closed-window exit code) |
 | `scripts/dev.ts` | a simulated station (WSJT-X and radio) to try the page on; build `web/dist` first |
 | `src/geo.ts` | Maidenhead to lat/lon, great-circle distance and bearing |
 | `pi/` | shack Pi kit: `setup.sh` writes one rigctld systemd unit per radio in `rigs.conf` |
