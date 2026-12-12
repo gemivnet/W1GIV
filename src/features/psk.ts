@@ -5,7 +5,7 @@
 // that shows whether a power or antenna change helped. W1GIV_PSK=off turns it off.
 // Beside the polling, PSK Reporter's live feed (MQTT, http://www.mqtt.pskreporter.info/) brings the same reports within
 // seconds. When it cannot connect nothing else changes. W1GIV_PSK_MQTT=off turns it off; host:port points it elsewhere.
-import { inChunks, inTx, isBusy, pruneOld } from '../dbsafe.js';
+import { inChunks, inTx, isBusy } from '../dbsafe.js';
 import { offload } from '../offload.js';
 import type { Config } from '../config.js';
 import type { Log } from '../db.js';
@@ -19,7 +19,6 @@ import type { Feature } from './types.js';
 export const PSK_URL = process.env.W1GIV_PSK_URL || 'https://retrieve.pskreporter.info/query';
 const EVERY_MS = 5 * 60_000;
 /** How long reports of and by neighbors are kept. */
-const REF_KEEP_S = 90 * 86400;
 
 export interface PskReport { rxCall: string; rxGrid: string; freq: number; mode: string; snr: number | null; at: number; dxcc: string }
 
@@ -301,10 +300,7 @@ export const psk: Feature = {
     const stopLive = followLive(cfg, log);
     let lastOk: number | null = null, timer: NodeJS.Timeout | undefined, stopped = false, k = 0;
     const rr = { tx: 0, rx: 0 };
-    // neighbors are kept 90 days: they come by the thousands a day. A comparison with an older antenna setup has none
-    const tidy = async () => { for (const t of ['psk_ref_rx', 'psk_ref_tx', 'psk_ref_cov']) await pruneOld(log, t, 'at', Math.floor(Date.now() / 1000) - REF_KEEP_S); };
-    const tidyNow = () => { tidy().catch((e: Error) => console.error('psk:', e.message)); };
-    const t0 = setTimeout(tidyNow, 3 * 60_000), t1 = setInterval(tidyNow, 24 * 3600_000); t0.unref(); t1.unref();
+    // neighbours are kept forever like everything else (the operator, 2026-12-12), so an older antenna setup can still be compared
     const asked = new Map<string, number>(); // receivers asked for the senders they heard (band|call -> when)
     // One query per 5 minutes in all (PSK Reporter's limit), in a 20-minute cycle: our own reports (from the last
     // success, so a failed poll loses nothing), a transmit-side neighbour query (asks one receiver that heard us),
@@ -351,6 +347,6 @@ export const psk: Feature = {
       if (!stopped) { state.nextAt = Date.now() + EVERY_MS; timer = setTimeout(() => void tick(), EVERY_MS); timer.unref(); }
     };
     timer = setTimeout(() => void tick(), 5_000); timer.unref();
-    return () => { stopped = true; clearTimeout(timer); clearTimeout(t0); clearInterval(t1); stopLive(); };
+    return () => { stopped = true; clearTimeout(timer); stopLive(); };
   },
 };

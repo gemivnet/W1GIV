@@ -187,6 +187,10 @@ export interface AwardContact {
   /** US state; derived: from the callsign lookup, so worked only. */
   state: string | null; derived: boolean;
   zone: number | null; zoneQsl: boolean;
+  /** ITU zone from the record (ITUZ), else null: the Map page places the rest by grid or callsign. */
+  ituz: number | null;
+  /** The record's STATE field as written (a Canadian contact's province is in it too). */
+  subdiv: string | null;
   /** 4-character grid. */
   grid: string | null;
   rig: string | null;
@@ -273,6 +277,8 @@ export function awardContacts(log: Log, station?: string, via: Via = 'lotw'): { 
       dxcc: d, fromCall: !adifD, country: pick('COUNTRY'), ctyName: res && d === String(res.dxcc) ? res.entity : null,
       state, derived,
       zone: zone >= 1 && zone <= 40 ? zone : null, zoneQsl,
+      ituz: (() => { const n = Number(pick('ITUZ')); return n >= 1 && n <= 90 ? n : null; })(),
+      subdiv: pick('STATE')?.trim().toUpperCase() || null,
       grid: grid && /^[A-R]{2}\d{2}/i.test(grid) ? grid.slice(0, 4).toUpperCase() : null,
       rig: (f.MY_RIG ?? (JSON.parse(row.defaults || '{}') as Record<string, string>).MY_RIG)?.trim() || null,
     });

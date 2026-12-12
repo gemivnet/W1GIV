@@ -1,4 +1,4 @@
-// The grid squares contacted, for the Grid Map page: one entry per 4-character grid, with its contacts. The contacts
+// The grid squares contacted, for the Map page (grid squares): one entry per 4-character grid, with its contacts. The contacts
 // are the ones that count toward grids for a station (VUCC's rule: profiles within 124 miles), or every station's.
 import { awardContacts, type AwardContact } from '../extras.js';
 import type { Log } from '../db.js';

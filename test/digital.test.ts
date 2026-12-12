@@ -10,7 +10,7 @@ import { parseStations, type Config } from '../src/config.ts';
 import { applySchemas } from '../src/features/index.ts';
 import { encode, hubFor, type WDecode, type WStatus } from '../src/features/wsjtx.ts';
 import { advice, digital, forget } from '../src/features/digital/index.ts';
-import { flush, prune, read, recordMessage, search } from '../src/features/digital/messages.ts';
+import { flush, read, recordMessage, search } from '../src/features/digital/messages.ts';
 import { evidence, hearsFor } from '../src/features/digital/hears.ts';
 import { groupTries, latest, missedOn, odds, settle, type TryCtx } from '../src/features/digital/tries.ts';
 import { pickBest, score, type Candidate } from '../src/features/digital/rank.ts';
@@ -96,11 +96,10 @@ test('messages: fresh decodes are kept, once; replays, weak guesses and off-air 
   assert.equal(search(log, '%', 10).rows.length, 0, 'no wildcards');
 });
 
-test('messages: 90 days are kept, and a broken table never stops decoding', async () => {
+test('messages: kept forever, a text search reaches the oldest, and a broken table never stops decoding', async () => {
   const log = setup(), now = Date.now();
-  msg(log, now - 91 * 86400_000, 'CQ K1OLD FN42'); msg(log, now - 89 * 86400_000, 'CQ K1NEW FN42'); flush(log);
-  assert.equal(await prune(cfg, log, now), 1);
-  assert.deepEqual(search(log, 'CQ', 10).rows.map((r) => r.call), ['K1NEW']);
+  msg(log, now - 400 * 86400_000, 'CQ K1OLD FN42'); msg(log, now - 89 * 86400_000, 'CQ K1NEW FN42'); flush(log);
+  assert.deepEqual(search(log, 'CQ', 10, now, 5000).rows.map((r) => r.call), ['K1NEW', 'K1OLD'], 'a message from over a year ago is still there');
   const s = station(log);
   log.db.exec('DROP TABLE digital_messages');
   const err = console.error; console.error = () => {};

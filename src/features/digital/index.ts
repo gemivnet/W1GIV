@@ -11,7 +11,7 @@ import { bandsNow, quietSpots, review, sessionNow } from './bands.js';
 import { callers, chanceOf, history, learn, record, SCHEMA as CHANCE_SCHEMA, type Chance } from './chance.js';
 import { evidence, hearsFor, type Hears } from './hears.js';
 import { lotwOf, refreshUsers, SCHEMA as LOTW_SCHEMA } from './lotw.js';
-import { flush, overCap, prune, read, SCHEMA as MESSAGES_SCHEMA, search } from './messages.js';
+import { flush, read, SCHEMA as MESSAGES_SCHEMA, search } from './messages.js';
 import { isBusy } from '../../dbsafe.js';
 import { offload } from '../../offload.js';
 import { activeRigId, watcher } from '../rigs/index.js';
@@ -152,7 +152,6 @@ export function advice(cfg: Config, log: Log, id?: string, only: Only[] = []) {
 export const DIGITAL_JOBS = {
   review: (_: Config, log: Log, a: { me: string; days: number }) => review(log, a.me, a.days),
   search: (_: Config, log: Log, a: { q: string; limit: number; capMs: number }) => search(log, a.q, a.limit, Date.now(), a.capMs),
-  overCap: (_: Config, log: Log, a: { rows: number }) => overCap(log, a.rows),
 };
 
 export const digital: Feature = {
@@ -192,13 +191,11 @@ export const digital: Feature = {
   ],
   start: (cfg, log) => {
     const quietly = (f: () => unknown) => { try { f(); } catch (e) { console.error('digital:', (e as Error).message); } };
-    // tries are judged without a page open too, and messages older than 90 days go
+    // tries are judged without a page open too (messages are kept forever)
     const t = setInterval(() => quietly(() => settleNow(cfg, log)), 60_000); t.unref();
-    const tidy = () => { prune(cfg, log).catch((e: Error) => console.error('digital:', e.message)); };
-    const p = setInterval(tidy, 6 * 3600_000); p.unref();
     const users = () => { refreshUsers(log).catch(() => {}); };
-    const u0 = setTimeout(() => { tidy(); users(); }, 90_000); u0.unref();
+    const u0 = setTimeout(users, 90_000); u0.unref();
     const u = setInterval(users, 24 * 3600_000); u.unref();
-    return () => { for (const x of [t, p, u, u0]) clearInterval(x); flush(log); };
+    return () => { for (const x of [t, u, u0]) clearInterval(x); flush(log); };
   },
 };

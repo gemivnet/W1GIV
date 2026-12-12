@@ -1,8 +1,6 @@
-// Every fresh decoded message, kept 90 days (digital_messages): who called whom is not in perf_rx, and cannot be
-// rebuilt. Writes are collected for a second and go in as one transaction, so a busy period costs one commit.
-import { inTx, isBusy, pruneOld } from '../../dbsafe.js';
-import { offload } from '../../offload.js';
-import type { Config } from '../../config.js';
+// Every fresh decoded message, kept forever (digital_messages; the operator, 2026-12-12: "keep all data forever"): who
+// called whom is not in perf_rx, and cannot be rebuilt. Writes are collected for a second and go in as one transaction, so a busy period costs one commit.
+import { inTx, isBusy } from '../../dbsafe.js';
 import type { Log } from '../../db.js';
 
 export const SCHEMA = `
@@ -12,9 +10,6 @@ CREATE TABLE IF NOT EXISTS digital_messages (
 CREATE INDEX IF NOT EXISTS digital_messages_call ON digital_messages(call, at);
 CREATE INDEX IF NOT EXISTS digital_messages_to ON digital_messages(to_call, at) WHERE to_call IS NOT NULL;
 `;
-const KEEP_MS = 90 * 86400_000;
-/** And never more than this many (about 500 MB), however busy the bands. */
-const KEEP_ROWS = 4_000_000;
 
 /** What a message says: a call to someone (with or without a grid), a report, an R-report, RR73/RRR, 73, or a CQ. */
 export type What = 'cq' | 'call' | 'grid' | 'report' | 'rreport' | 'roger' | '73' | 'other';
@@ -91,18 +86,6 @@ export function flush(log: Log): void {
 /** Messages that wait in memory at most, while the log cannot be written. */
 const KEEP_WAITING = 20_000;
 
-/** Messages older than this must go for the table to hold no more than `rows`; null when it holds fewer. */
-export function overCap(log: Log, rows = KEEP_ROWS): number | null {
-  return (log.db.prepare('SELECT at FROM digital_messages ORDER BY at DESC LIMIT 1 OFFSET ?').get(rows) as { at: number } | undefined)?.at ?? null;
-}
-
-/** Drop what is too old or too many, a little at a time. */
-export async function prune(cfg: Config, log: Log, now = Date.now()): Promise<number> {
-  const old = await pruneOld(log, 'digital_messages', 'at', now - KEEP_MS);
-  const over = await offload(cfg, log, 'digital', 'digital.overCap', { rows: KEEP_ROWS }, () => overCap(log), 0);
-  return old + (over === null ? 0 : await pruneOld(log, 'digital_messages', 'at', over + 1));
-}
-
 export interface Row { at: number; band: string; mode: string; snr: number; df: number; message: string; call: string | null }
 const COLS = 'at, band, mode, snr, df, message, call';
 
@@ -128,8 +111,10 @@ export function search(log: Log, q: string, limit: number, now = Date.now(), cap
   const out: Row[] = [], t0 = Date.now(), day = 86400_000;
   const st = log.db.prepare(`SELECT ${COLS} FROM digital_messages WHERE at >= ? AND at < ? AND message LIKE ? ESCAPE '\\' ORDER BY at DESC LIMIT ?`);
   const like = `%${s.replace(/[\\%_]/g, '\\$&')}%`;
+  // back to the oldest message kept (nothing is ever deleted)
+  const oldest = (log.db.prepare('SELECT MIN(at) AS at FROM digital_messages').get() as { at: number | null }).at ?? now;
   let hi = now + day;
-  for (; hi > now - KEEP_MS && out.length < limit && Date.now() - t0 < capMs; hi -= day)
+  for (; hi > oldest && out.length < limit && Date.now() - t0 < capMs; hi -= day)
     out.push(...(st.all(hi - day, hi, like, limit - out.length) as unknown as Row[]));
-  return { rows: out, searchedTo: hi > now - KEEP_MS && out.length < limit ? hi : null };
+  return { rows: out, searchedTo: hi > oldest && out.length < limit ? hi : null };
 }

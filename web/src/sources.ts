@@ -34,7 +34,8 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
     { panel: 'Carrier, result, last check per band', real: '/api/tune, /api/rigs/antennas (keys the active rig through rigctld, reads SWR, forward power, ALC)' },
   ] },
   grids: { file: 'Grids.tsx', route: '/grids', panels: [
-    { panel: 'Grids contacted, per band', real: '/api/grids (the log)' },
+    { panel: 'Contacts by grid, DXCC entity, CQ zone, ITU zone, state and province, per band', real: '/api/maps (the log); outlines /maps/*.json (scripts/build-maps.ts)' },
+    { panel: 'Heard by me, heard me (24 h to all)', real: '/api/maps (WSJT-X decodes, PSK Reporter, WSPRnet, kept in heard_daily)' },
     { panel: 'New grids heard now', real: '/api/digital/advice (WSJT-X decodes)' },
   ] },
   contest: { file: 'Contest.tsx', route: '/contest', panels: [
