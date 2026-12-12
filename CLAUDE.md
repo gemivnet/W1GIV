@@ -56,6 +56,9 @@ contact: load it before changing anything that can transmit, and before any push
   With it ticked EVERY UDP Reply turns Enable Tx on, so nothing may send one that is not meant to transmit, and a 73 that
   ends our contact is never answered (WSJT-X 3.0.2 would keep the click and key on a later message). The box must be
   pressed, not toggled: WSJT-X restores its own copy on a mode change, updated only by a click.
+- A UDP Configure with "generate messages" set clicks WSJT-X 3.0's Generate Std Msgs button, which queues a click on
+  Tx1 (`QTimer::singleShot(0, ...)`). A Reply sent right after it can be undone by that click, so a Configure that
+  comes before a Reply never sets it; processMessage writes the messages for the new call itself.
 - LoTW can hold the same contact twice (uploaded once with seconds and once rounded); the log merges them.
 - The TQSL program is not used at all. It is wxWidgets even with `-x`: `-i` opens a dialog and hangs, and 2.8.1's
   batch signing builds a progress dialog and segfaults without a window (2026-12-08, even under xvfb). Everything

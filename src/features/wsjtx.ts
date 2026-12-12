@@ -770,8 +770,11 @@ export class Hub {
       && /^(CQ|QRZ) /.test(x.message.trim().toUpperCase()) && d.timeMs - x.timeMs >= 0 && d.timeMs - x.timeMs < 900_000);
     if (cq) await this.send(inst, encode.reply(inst.id, cq, 0));
     // WSJT-X takes a report, R-report or RR73 as part of our contact only from the station in its DX Call box; from any
-    // other it starts over with a plain report (processMessage in its source; N6YYZ got one for an R-report, 2026-12-10)
-    else if (st && d.toMe && bare(st.dxCall) !== call && !opensWithGrid(d.message)) await this.send(inst, encode.configure(inst.id, { fastMode: st.fastMode, dxCall: d.call!, generate: true }));
+    // other it starts over with a plain report (processMessage in its source; N6YYZ got one for an R-report, 2026-12-10).
+    // The call goes in the box without "Generate Std Msgs": in 3.0 that button also queues a click on Tx1 for after the
+    // current event, which can land after our Reply has picked the R-report, so a station tail-ending with a report got
+    // our grid (KA0BOJ, 2026-12-12). processMessage writes the messages for the new call itself.
+    else if (st && d.toMe && bare(st.dxCall) !== call && !opensWithGrid(d.message)) await this.send(inst, encode.configure(inst.id, { fastMode: st.fastMode, dxCall: d.call! }));
     await this.send(inst, encode.reply(inst.id, d, 0));
     if (/\s(RR)?73$/.test(d.message.trim())) await this.send(inst, encode.reply(inst.id, { ...d, message: `${d.message.trim()} ` }, 0));
     const asked = clock().getTime();

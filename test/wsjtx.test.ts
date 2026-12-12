@@ -854,11 +854,12 @@ test('a station called earlier that answers late is switched to, but never out o
   assert.deepEqual([await cold({ click: false }), await cold({ halt: true }), await cold({ job: true }), await cold({ late: true })], [0, 0, 0, 0], 'nobody is operating');
 });
 
-test('answer: an R-report from a station that is not in the DX Call box puts it there first', async (t) => {
+test('answer: an R-report from a station that is not in the DX Call box puts it there first, without Generate Std Msgs', async (t) => {
   clean(t);
   const { hub, st, dec, inst } = rig({ dxCall: 'N0ZZD', txEnabled: true, txMessage: `N0ZZD ${me} -17` });
   const out: string[] = [];
-  (hub as unknown as { send: (i: unknown, b: Buffer) => Promise<void> }).send = async (_i, b) => { const k = b.readUInt32BE(8); out.push(k === T.Configure ? `box ${b.toString('latin1').includes('K6ZZY')}` : k === T.Reply ? 'reply' : String(k)); };
+  // the last byte of a Configure is "generate messages": it must stay off, or WSJT-X 3.0 clicks Tx1 after our Reply
+  (hub as unknown as { send: (i: unknown, b: Buffer) => Promise<void> }).send = async (_i, b) => { const k = b.readUInt32BE(8); out.push(k === T.Configure ? `box ${b.toString('latin1').includes('K6ZZY')}${b.at(-1) ? ' generate' : ''}` : k === T.Reply ? 'reply' : String(k)); };
   const go = async (m: string) => { out.length = 0; dec(m); await hub.answer(inst(), inst().decodes.at(-1)!); return [...out]; };
   at('00:45.600');
   assert.deepEqual(await go(`${me} K6ZZY R-03`), ['box true', 'reply']);
