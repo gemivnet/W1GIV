@@ -35,6 +35,8 @@ contact: load it before changing anything that can transmit, and before any push
 | `src/features/` | one module per feature (`types.ts`: `schema`, `routes`, `start`), listed in `index.ts`, mounted by server.ts, schemas applied by the CLI. lookup (local FCC build, callook, QRZ XML, cty), dxcc (AD1C cty.csv), solar (N0NBH), spots (DX cluster, POTA, RBN), sats (CelesTrak + SatNOGS, satellite.js), nets (net directory and hamfest sheets, own nets, check-ins), rigs/ (inventory, memories, rigctld client, antenna lab, WSPR A/B) |
 | `src/features/wsjtx.ts` | the WSJT-X UDP link: status, decodes, replies, the number of tries, late answers, what is logged and what is held |
 | `src/features/cqrun.ts` | calling CQ again after each contact: when to, when that ends |
+| `src/features/queuenext.ts` | Queue next: a station clicked during a contact, or while it works someone else, is called once both are over (one queued, newest click wins; a busy station is waited on 3 min) |
+| `src/features/part97.ts`, `part97-notes.ts` | the Part 97 page (`/rules`): 47 CFR 97 from the eCFR API (needs `Accept-Encoding: gzip`), cached in `part97_*`, refreshed weekly; station notes per section, checked against the rule text |
 | `src/features/rxwidth.ts` | keeps the radio's receive filter at 3 kHz while WSJT-X runs FT8 or FT4 |
 | `src/features/digital/` | Digital page advice: who hears us (`hears`), award reasons (`awards`), chance of an answer (`chance`), who to call (`rank`), a power to try (`power`), the contact under way (`strip`), how tries went (`tries`). Advice only |
 | `src/features/noise.ts`, `noiseaudio.ts` | Noise page: an HF scan on request (receive only, tuner in bypass, all put back), the FT8-gap log, and the receive audio from `desktop/w1giv-noise-audio.ps1` as a second meter |
@@ -54,6 +56,10 @@ contact: load it before changing anything that can transmit, and before any push
 - LoTW report: `qso_qsl=no` + `qso_qsorxsince` = accepted QSOs, `qso_qsl=yes` + `qso_qslsince` = QSLs; header
   `APP_LoTW_LASTQSORX` / `APP_LoTW_LASTQSL` are the next watermarks; `APP_LoTW_NUMREC` must equal the records.
   Wrong login = an HTML page with "Username/password incorrect" and HTTP 200.
+- WSJT-X's Status `txMessage` is the message sent LAST until the next transmission starts (`m_currentMessage`, set in
+  guiUpdate): it never says what goes out next. Anything that needs "are we calling X" uses `inst.answered` too.
+- Every UI Automation call that changes WSJT-X (any pattern: Invoke, SetValue) makes it take the foreground about 20 ms
+  later; reading does not. The PC helper hands the foreground back within 1 to 2 ms (`W1Focus` in w1giv-tx-audio.ps1).
 - Answers go out on a clear spot because Hold Tx Freq is ticked in WSJT-X (the PC helper ticks it when the server asks).
   With it ticked EVERY UDP Reply turns Enable Tx on, so nothing may send one that is not meant to transmit, and a 73 that
   ends our contact is never answered (WSJT-X 3.0.2 would keep the click and key on a later message). The box must be

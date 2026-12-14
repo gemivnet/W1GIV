@@ -24,7 +24,8 @@ interface RowProps {
   d: WDecode; period: number; hi: boolean; action: RowAction | null;
   /** Seconds left to answer in the next period; 0 once it is too late. */ left: number;
   /** A click now waits for the slot after this one. */ next: boolean;
-  /** Show the answer chip (not while in a QSO with someone else). */ chip: boolean;
+  /** In a QSO with someone else: a click queues this station for after it. */ queue: boolean;
+  /** This station is the one queued. */ queued: boolean;
   /** The station a second click would drop, when one click has been made. */ armed: string | null;
   /** JSON of { chips, title }: a string, so an unchanged row is not drawn again. */ chips: string;
   name: string; place: string; dist: string; grid: string;
@@ -32,7 +33,10 @@ interface RowProps {
   advanced: boolean; showPlace: boolean; showDist: boolean;
   onPick: (seq: number, key?: boolean) => void;
 }
-const answerText = (p: RowProps): [string, string, string] => p.action === 'tail' ? ['call next', '#5B6470', `${p.d.call} just finished with someone: a click calls them in the next slot`]
+const answerText = (p: RowProps): [string, string, string] => p.queued ? ['queued', '#0058B0', `${p.d.call} is called once your contact is over and they are free. Halt or another click cancels it.`]
+  : p.action === 'queue' ? ['call when free', '#0058B0', `${p.d.call} is working someone else: a click calls them once they are free`]
+  : p.queue && p.action !== 'rescue' ? ['queue next', '#0058B0', `A click calls ${p.d.call} once your contact is over (and they are free). Your contact goes on.`]
+  : p.action === 'tail' ? ['call next', '#5B6470', `${p.d.call} just finished with someone: a click calls them in the next slot`]
   : p.action === 'rescue' ? ['pick up', '#9A3D00', `Your contact with ${p.d.call} stalled: a click answers this message`]
   : p.left > 0 ? [`answer · ${p.left} s`, '#B0001A', 'Time left before your slot starts: click to answer now']
   : p.next ? ['answer next', '#4A525C', 'Too late in this slot to be heard: a click answers in your next one']
@@ -60,7 +64,7 @@ const Row = memo(function Row(p: RowProps) {
       <td><Chips json={p.chips} /></td>
       <td style={{ textAlign: 'right', paddingInline: 6 }}>
         {p.armed ? <span className="chip dg-armed" role="alert">Click again to drop {p.armed}</span>
-          : p.action && p.chip ? <span className="chip m" style={{ color, background: 'rgba(255,255,255,.72)', fontSize: 11.5 }} title={why}>{label}</span> : null}
+          : p.action ? <span className="chip m" style={{ color, background: 'rgba(255,255,255,.72)', fontSize: 11.5 }} title={why}>{label}</span> : null}
       </td>
     </tr>
   );
@@ -84,8 +88,8 @@ const Card = memo(function Card(p: RowProps) {
       </div>
       {p.armed ? <span className="chip dg-armed" role="alert">Tap again to drop {p.armed}</span> : (
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-          {p.action && p.chip && <span className="chip m" style={{ color, background: 'rgba(255,255,255,.75)', fontSize: 11.5 }}>{label}</span>}
-          {d.call && !quiet && !(p.action && p.chip) && <a className="btn" href={qrzUrl(d.call)} target="_blank" rel="noreferrer" aria-label={`Open ${d.call} on QRZ.com`} onClick={(e) => e.stopPropagation()} style={{ minHeight: 40, padding: '0 8px', fontSize: 11, color: 'var(--muted)' }}>QRZ</a>}
+          {p.action && <span className="chip m" style={{ color, background: 'rgba(255,255,255,.75)', fontSize: 11.5 }}>{label}</span>}
+          {d.call && !quiet && !p.action && <a className="btn" href={qrzUrl(d.call)} target="_blank" rel="noreferrer" aria-label={`Open ${d.call} on QRZ.com`} onClick={(e) => e.stopPropagation()} style={{ minHeight: 40, padding: '0 8px', fontSize: 11, color: 'var(--muted)' }}>QRZ</a>}
         </div>
       )}
     </div>
@@ -185,7 +189,7 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
     const arm = armed && armed.target === bare(d.call) && action ? armed.drop : null;
     return {
       d, period: p, action, hi: d.toMe || (f.highlight && big(d)), left: action === 'answer' ? Math.max(0, Math.ceil((answerDeadline(d.utc, pS, now) - now) / 1000)) : 0,
-      next: action === 'answer' && waitsForNext(d.utc, pS, now), chip: !busy || busy === bare(d.call), armed: arm,
+      next: action === 'answer' && waitsForNext(d.utc, pS, now), queue: !!busy && busy !== bare(d.call), queued: !!inst.queued && inst.queued.call === bare(d.call), armed: arm,
       chips: JSON.stringify(rowChips(d, { action, working: workingNow(d, ctx), state: w?.state, awards, advice: d.call ? advice?.calls[d.call] : undefined, grid: newGrid(d.call ? advice?.calls[d.call] : undefined, f) })),
       name: w?.name ?? '', place: w?.place ?? '', dist: gridPath(st?.deGrid, grid || null), grid, freq: st?.dialHz ? st.dialHz / 1e6 : undefined, mode: st?.mode, advanced, showPlace, showDist, onPick: onRow,
     };

@@ -95,8 +95,19 @@ export default function Digital() {
   const answer = (seq: number) => {
     const d = inst?.decodes.find((x) => x.seq === seq);
     const a = d && inst ? rowAction(d, rowCtx(inst, Date.now(), stalled)) : null;
-    if (!d || !a || !guarded(bare(d.call))) return;
-    const when = waitsForNext(d.utc, inst!.periodS ?? 15) ? 'in the next slot' : 'now';
+    if (!d || !a || !inst) return;
+    // in a contact with someone else, a click queues this station for after it, and the contact goes on (2026-12-14)
+    const queue = !!busy && busy !== bare(d.call) && a !== 'rescue';
+    if (queue || a === 'queue') {
+      if (lastSent.current.seq === d.seq && Date.now() - lastSent.current.at < 1500) return;
+      lastSent.current = { seq: d.seq, at: Date.now() };
+      let w: string | null = null;
+      void act(wsjtxApi.reply(inst.id, d.seq, d.message, queue).then((r) => { w = r.queued?.with ?? null; }),
+        () => queue ? `${d.call} is next: called when your contact with ${busy} is over${w ? ` and ${d.call} is free (working ${w} now)` : ''}.` : `${d.call} is working ${w ?? 'someone'}: called when they are free.`);
+      return;
+    }
+    if (!guarded(bare(d.call))) return;
+    const when = waitsForNext(d.utc, inst.periodS ?? 15) ? 'in the next slot' : 'now';
     reply(d, a === 'rescue' ? `Picking the contact with ${d.call} back up.` : a === 'tail' ? `Calling ${d.call} in the next slot.` : `Answering ${d.call} ${when}.`);
   };
   const halt = () => {
@@ -212,6 +223,11 @@ export default function Digital() {
             <Strip qso={qso} best={best} idle={idle} note={line} narrow={narrow} transmitting={!!st?.transmitting} txOn={!!st?.txEnabled} armed={armedNow && armedNow.target !== 'CQ' ? armedNow : null}
               onReply={(q) => { if (guarded(bare(q.call))) reply({ seq: q.rescue!.seq, call: q.call, utc: '', message: q.rescue!.message }, `Picking the contact with ${q.call} back up.`); }}
               onLog={logIt} onDismiss={(q) => setDismissed(qsoKey(q))} onCall={(b) => answer(b.seq)} />
+            {inst.queued && <div className="card" role="status" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', fontSize: 13 }}>
+              <span>Next: <b>{inst.queued.call}</b>, {inst.queued.busyWith ? `once they finish with ${inst.queued.busyWith}` : busy ? `after your contact with ${busy}` : 'in their next free slot'}.</span>
+              <div style={{ flex: 1 }} />
+              <button type="button" className="btn" onClick={() => void act(wsjtxApi.unqueue(inst.id), `${inst.queued!.call} is no longer next.`)}>Cancel</button>
+            </div>}
             <BandActivity filters={filters} inst={inst} advice={advice} awards={awards} busy={busy} stalled={stalled} armed={armedNow} advanced={advanced} narrow={narrow} radioDown={radioDown} onPick={onPick} onMoved={onMoved} />
           </div>
           <div className="dg-side">
@@ -239,7 +255,9 @@ function Confirmations({ inst, push }: { inst: WInstance | undefined; push: (t: 
   const st = inst?.status;
   const msg = st?.txMessage.trim() ?? '';
   // undefined until the first status arrives: a change from undefined is the page loading, not news
-  useChange(st ? st.txEnabled : undefined, (a, b) => { if (a === undefined || b === undefined) return; push(b ? `TX enabled. Next: ${msg || 'from the next period'}` : 'TX off.'); });
+  // WSJT-X's Tx message is the one sent last until the next transmission starts (m_currentMessage in its source), so
+  // it cannot say what goes out next: the toast names the station only, and "Transmitting" says the message
+  useChange(st ? st.txEnabled : undefined, (a, b) => { if (a === undefined || b === undefined) return; push(b ? `TX enabled${st?.dxCall ? ` for ${st.dxCall}` : ''}.` : 'TX off.'); });
   useChange(st ? st.transmitting : undefined, (a, b) => { if (a !== undefined && b) push(`Transmitting: ${msg}`, 'tx'); });
   const last = inst?.logged[0];
   useChange(inst ? (last ? `${last.at}|${last.call}|${last.id}` : '') : undefined, (a, b) => { if (a !== undefined && b && last) push(last.id ? `Logged ${last.call}, ${last.band.toLowerCase()} ${last.mode}.` : `${last.call} held, not logged: ${last.error ?? ''}`, last.id ? 'ok' : 'warn'); });

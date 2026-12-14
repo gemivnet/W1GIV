@@ -21,7 +21,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Log } from '../db.js';
-import { awardContacts, awardScope, cachedPlaces, US_ENTITIES, usState, type AwardContact } from '../extras.js';
+import { awardContacts, awardScope, cachedPlaces, US_ENTITIES, usState, viaOf, type AwardContact, type Via } from '../extras.js';
 import { ctyFor, usCqZone, type Cty } from './dxcc.js';
 import { gridToLatLon } from '../geo.js';
 import { gridContacts } from './grids.js';
@@ -298,20 +298,20 @@ export interface MapReply {
   heard: Src[]; span: string;
 }
 
-function contactsFor(log: Log, kind: Kind, station?: string): AwardContact[] {
-  if (kind === 'grid') return gridContacts(log, station);
-  if (station !== 'all') return awardContacts(log, station, 'both').contacts;
+function contactsFor(log: Log, kind: Kind, station?: string, via: Via = 'both'): AwardContact[] {
+  if (kind === 'grid') return gridContacts(log, station, via);
+  if (station !== 'all') return awardContacts(log, station, via).contacts;
   const seen = new Map<number, AwardContact>();
-  for (const s of [undefined, ...log.stationList.map((x) => x.id)]) for (const c of awardContacts(log, s, 'both').contacts) if (c.own) seen.set(c.id, c);
+  for (const s of [undefined, ...log.stationList.map((x) => x.id)]) for (const c of awardContacts(log, s, via).contacts) if (c.own) seen.set(c.id, c);
   return [...seen.values()];
 }
 /** Counts toward this kind of map at all (the contacts the "unplaced" note is about). */
 const counts = (kind: Kind, c: AwardContact) => (kind === 'grid' ? true : kind === 'dxcc' ? c.use.dxcc : kind === 'state' ? c.use.was && (US_ENTITIES.includes(c.dxcc ?? '') || c.dxcc === '1') : c.use.waz);
 
-export function mapOf(log: Log, kind: Kind, opts: { station?: string; band?: string; span?: string; heard?: Src[] } = {}): MapReply {
+export function mapOf(log: Log, kind: Kind, opts: { station?: string; band?: string; span?: string; heard?: Src[]; via?: Via } = {}): MapReply {
   const cty = ctyFor(log), regions = new Map<string, MapRegion>();
   const reg = (id: string) => { let r = regions.get(id); if (!r) regions.set(id, r = { id, contacts: [], heard: {} }); return r; };
-  const contacts = contactsFor(log, kind, opts.station);
+  const contacts = contactsFor(log, kind, opts.station, opts.via);
   let unplaced = 0, total = 0;
   for (const c of [...contacts].sort((a, b) => b.ts.localeCompare(a.ts))) {
     if (!counts(kind, c)) continue;
@@ -375,7 +375,7 @@ export const maps: Feature = {
       const q = (k: string) => url.searchParams.get(k) || undefined;
       const kind = (q('kind') ?? 'grid') as Kind;
       if (!KINDS.includes(kind)) return new Reply(400, { error: `kind is one of ${KINDS.join(', ')}` });
-      return mapOf(log, kind, { station: q('station'), band: q('band'), span: q('span'), heard: (q('heard') ?? '').split(',').filter(Boolean) as Src[] });
+      return mapOf(log, kind, { station: q('station'), band: q('band'), span: q('span'), heard: (q('heard') ?? '').split(',').filter(Boolean) as Src[], via: viaOf(q('via') ?? 'both') });
     },
   }],
   start: (_cfg, log) => {

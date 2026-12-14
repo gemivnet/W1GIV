@@ -27,8 +27,9 @@ import { grids } from './grids.js';
 import { digital } from './digital/index.js';
 import { noise } from './noise.js';
 import { maps } from './maps.js';
+import { part97 } from './part97.js';
 
-export const FEATURES: Feature[] = [lookup, solar, spots, sats, nets, rigs, dxcc, reminders, contest, qsl, profiles, scanner, dopplerTrack, radioMemories, wsjtx, pskUpload, health, psk, tuneFeature, perf, vna, logEntry, digital, boost, grids, noise, maps];
+export const FEATURES: Feature[] = [lookup, solar, spots, sats, nets, rigs, dxcc, reminders, contest, qsl, profiles, scanner, dopplerTrack, radioMemories, wsjtx, pskUpload, health, psk, tuneFeature, perf, vna, logEntry, digital, boost, grids, noise, maps, part97];
 
 /** Create every feature's tables (idempotent). Called wherever a Log is opened for real use. */
 export function applySchemas(log: import('../db.js').Log): void {

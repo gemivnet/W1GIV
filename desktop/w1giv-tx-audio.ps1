@@ -108,11 +108,12 @@ function Restart-RadioLink {
 }
 $lastWsjtx = [DateTime]::MinValue; $rigBad = 0; $radioDown = $false; $needWsjtx = $false; $rigBackoff = 30
 
-# Every UI Automation press below (a button, or the Tx frequency box) makes WSJT-X (Qt) take the foreground, so a click on
-# the site pulled WSJT-X in front of the browser (seen on the PC 2026-12-14; finding or reading a control does not).
-# [W1Focus]::Keep(wsjtx pid) before a press: a background thread watches for 2 s and, if WSJT-X takes the foreground
-# from another window, gives it back. It never waits on the press, so keying is not delayed, and it does nothing when
-# WSJT-X already had the foreground.
+# Every UI Automation call that changes WSJT-X (a press, or setting the Tx frequency box, by any pattern) makes it take
+# the foreground about 20 ms later, so a click on the site pulled WSJT-X in front of the browser (tested on the PC
+# 2026-12-14; finding or reading a control does not, and the helper may not lock the foreground). [W1Focus]::Keep(pid)
+# before such a call: a background thread checks every millisecond for 2 s and, each time WSJT-X takes the foreground
+# from another window, gives it back. Polled at 20 ms it still flashed on screen; at 1 ms WSJT-X is in front for 1 to 2
+# ms, under one screen refresh. It never waits on the press, and does nothing when WSJT-X already had the foreground.
 Add-Type -TypeDefinition @"
 using System; using System.Threading; using System.Runtime.InteropServices;
 public static class W1Focus {
@@ -122,21 +123,26 @@ public static class W1Focus {
   [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
   [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool f);
   [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint p);
+  [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint p);
   static uint Pid(IntPtr h, out uint thread) { uint p; thread = GetWindowThreadProcessId(h, out p); return p; }
   public static void Keep(int wsjtxPid) {
     IntPtr prev = GetForegroundWindow(); uint t0;
     if (prev == IntPtr.Zero || Pid(prev, out t0) == (uint)wsjtxPid) return;
     var th = new Thread(() => {
-      for (int i = 0; i < 100; i++) {
-        Thread.Sleep(20);
-        IntPtr fg = GetForegroundWindow(); uint t;
-        if (fg == prev || fg == IntPtr.Zero || Pid(fg, out t) != (uint)wsjtxPid) continue;
-        if (!IsWindow(prev)) return;
-        // a background process may only set the foreground while attached to the thread that holds it
-        uint me = GetCurrentThreadId(); bool a = t != 0 && t != me && AttachThreadInput(me, t, true);
-        SetForegroundWindow(prev); if (a) AttachThreadInput(me, t, false);
-        return;
-      }
+      timeBeginPeriod(1); // Sleep(1) is otherwise 15.6 ms
+      try {
+        var end = DateTime.UtcNow.AddMilliseconds(2000);
+        while (DateTime.UtcNow < end) {
+          Thread.Sleep(1);
+          IntPtr fg = GetForegroundWindow(); uint t;
+          if (fg == prev || fg == IntPtr.Zero || Pid(fg, out t) != (uint)wsjtxPid) continue;
+          if (!IsWindow(prev)) return;
+          // a background process may only set the foreground while attached to the thread that holds it
+          uint me = GetCurrentThreadId(); bool a = t != 0 && t != me && AttachThreadInput(me, t, true);
+          SetForegroundWindow(prev); if (a) AttachThreadInput(me, t, false);
+        }
+      } finally { timeEndPeriod(1); }
     });
     th.IsBackground = true; th.Start();
   }

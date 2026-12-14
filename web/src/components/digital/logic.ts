@@ -72,8 +72,11 @@ export function workingNow(d: WDecode, c: RowCtx): string | null {
   return x && x.t > periodStart(d.utc, c.now) && x.other !== c.me ? x.other : null;
 }
 
-/** answer: a CQ, or a call to us. tail: they just finished with someone else. rescue: their late message, when ours stalled. */
-export type RowAction = 'answer' | 'tail' | 'rescue';
+/**
+ * answer: a CQ, or a call to us. tail: they just finished with someone else. rescue: their late message, when ours
+ * stalled. queue: a CQ caller now working someone else: called once they are free.
+ */
+export type RowAction = 'answer' | 'tail' | 'rescue' | 'queue';
 /** How old a message may be and still be answered: one WSJT-X sent again after a restart goes stale sooner. */
 const MAX_AGE = 600_000, MAX_AGE_REPLAYED = 120_000;
 
@@ -84,7 +87,7 @@ const MAX_AGE = 600_000, MAX_AGE_REPLAYED = 120_000;
 export function rowAction(d: WDecode, c: RowCtx): RowAction | null {
   if (!d.call || d.notForMe || d.wspr || !c.online) return null;
   if (c.now - periodStart(d.utc, c.now) > (d.isNew === false ? MAX_AGE_REPLAYED : MAX_AGE)) return null;
-  if (d.cq) return workingNow(d, c) ? null : 'answer';
+  if (d.cq) return workingNow(d, c) ? 'queue' : 'answer';
   const w = wordsOf(d.message), last = w[w.length - 1]!, call = bare(d.call);
   if (d.toMe) {
     const loggedAt = c.logged.get(call) ?? -Infinity;

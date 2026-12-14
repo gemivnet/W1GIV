@@ -105,6 +105,11 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
     { panel: 'Remind me before a pass', real: '/api/reminders/settings, POST /api/reminders/sats (browser notification)' },
     { panel: 'Arm Doppler tracking', real: '/api/sats/track (retunes the rig over rigctld, AOS to LOS)' },
   ] },
+  rules: { file: 'Rules.tsx', route: '/rules', panels: [
+    { panel: 'Section list by subpart, section text, current-as-of date', real: '/api/part97, /api/part97/section/:num (47 CFR Part 97 from the eCFR, cached weekly)' },
+    { panel: 'Search', real: '/api/part97/search?q=' },
+    { panel: 'Station note', real: '/api/part97/section/:num (src/features/part97-notes.ts)' },
+  ] },
   nets: { file: 'Nets.tsx', route: '/nets', panels: [
     { panel: 'Week and month calendar, detail card, check-in', real: '/api/nets/calendar, POST /api/nets/checkins (net directory sheet, your nets, hamfests, satellite passes you set a reminder for)' },
     { panel: 'Tune, Log', real: 'POST /api/rigs/active (rigctld), then the log form' },

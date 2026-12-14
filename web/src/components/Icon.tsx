@@ -18,6 +18,7 @@ export const ICONS = {
   spots: 'M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0 M3 12h18 M12 3c3.5 3 3.5 15 0 18 M12 3c-3.5 3-3.5 15 0 18',
   sats: 'M10 8l6 6-3 3-6-6z M13 5l6 6 M5 13l6 6 M16 2l6 6 M2 16l6 6',
   nets: 'M4 5h16v15H4z M4 10h16 M8 3v4 M16 3v4',
+  rules: 'M6 3h9l4 4v14H6z M14 3v5h5 M9 12h7 M9 16h7',
   search: 'M10 4a6 6 0 1 0 0.01 0 M15 15l5 5',
   chevron: 'M6 9l6 6 6-6',
   menu: 'M4 6h16 M4 12h16 M4 18h16',

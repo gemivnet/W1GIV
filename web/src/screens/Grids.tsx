@@ -9,6 +9,7 @@ import type { GeometryCollection, Topology } from 'topojson-specification';
 import world from 'world-atlas/countries-110m.json';
 import { netFetch, useLoad } from '../api';
 import { digitalApi } from '../api/digital';
+import type { Via } from '../api/awards';
 import { usePoll } from '../api/spots';
 import { useApp, liveStation } from '../app';
 import { CallLink } from '../components/CallLink';
@@ -34,8 +35,12 @@ const KINDS: { value: Kind; label: string; one: string; many: string }[] = [
 ];
 const SPANS = [{ value: '1d', label: '24 h' }, { value: '7d', label: '7 days' }, { value: '90d', label: '90 days' }, { value: 'all', label: 'All' }];
 const BANDS = ['160M', '80M', '60M', '40M', '30M', '20M', '17M', '15M', '12M', '10M', '6M', '2M', '1.25M', '70CM', '33CM', '23CM'];
-const load = async (kind: Kind, station: string, band: string, span: string, heard: string): Promise<Reply> => {
-  const q = new URLSearchParams({ kind, span, heard, ...(station ? { station } : {}), ...(band ? { band } : {}) });
+/** Whose confirmations count on the map, remembered in this browser (2026-12-14: "select only QRZ or LoTW"). */
+const VIA: { value: Via; label: string }[] = [{ value: 'both', label: 'Either' }, { value: 'lotw', label: 'LoTW' }, { value: 'qrz', label: 'QRZ' }];
+const VIA_KEY = 'map.via';
+const VIA_NAME: Record<Via, string> = { both: 'LoTW or QRZ', lotw: 'LoTW', qrz: 'QRZ' };
+const load = async (kind: Kind, station: string, band: string, span: string, heard: string, via: Via): Promise<Reply> => {
+  const q = new URLSearchParams({ kind, span, heard, via, ...(station ? { station } : {}), ...(band ? { band } : {}) });
   const r = await netFetch(`/api/maps?${q}`), j = await r.json() as Reply & { error?: string };
   if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
   return j;
@@ -196,13 +201,16 @@ export default function Grids() {
   const [station, setStation] = useQueryState('station', '');
   const [bandQ, setBand] = useQueryState('band', '');
   const [picked, setPicked] = useQueryState('grid', '');
-  const [heardQ, setHeard] = useQueryState('heard', 'rx,tx');
+  // heard layers start off (2026-12-14); a click on By me or Heard me turns one on
+  const [heardQ, setHeard] = useQueryState('heard', '');
   const [spanQ, setSpan] = useQueryState('span', '7d');
   const span = SPANS.some((s) => s.value === spanQ) ? spanQ : '7d';
   const layers = heardQ.split(',').filter((s): s is Src => s === 'rx' || s === 'tx');
   const toggle = (s: Src) => setHeard(layers.includes(s) ? layers.filter((x) => x !== s).join(',') : [...layers, s].join(','));
   const band = BANDS.includes(bandQ) ? bandQ : '';
-  const q = useLoad(() => load(kind, station, band, span, layers.join(',')), [kind, station, band, span, layers.join(',')]);
+  const [via, setVia] = useState<Via>(() => VIA.find((x) => x.value === localStorage.getItem(VIA_KEY))?.value ?? 'both');
+  const pickVia = (v: string) => { setVia(v as Via); localStorage.setItem(VIA_KEY, v); };
+  const q = useLoad(() => load(kind, station, band, span, layers.join(','), via), [kind, station, band, span, layers.join(','), via]);
   const sq = useLoad(() => (kind === 'grid' ? Promise.resolve(null) : outlines(kind)), [kind]);
   // on the air: who WSJT-X hears, from the advice the Digital page uses (for the live station's log only)
   const air = usePoll(() => digitalApi.advice(), [], 10_000);
@@ -258,6 +266,7 @@ export default function Grids() {
       <section className="card" aria-label="Map" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <Seg label="Map" value={kind} options={KINDS.map(({ value, label }) => ({ value, label }))} onChange={(v) => { setKind(v); setPicked(''); if (v === 'state' && view === FULL) setView(VIEWS[1]!.v); else if (v !== 'state' && view === VIEWS[1]!.v) setView(FULL); }} />
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--muted)' }} title="Whose confirmations count as confirmed on this map. Either: one is enough.">Confirmed by <Seg label="Confirmed by" value={via} options={VIA} onChange={pickVia} /></span>
           <div style={{ flex: 1 }} />
           {!station && <>
             <span style={{ fontSize: 13, color: 'var(--muted)' }}>Heard</span>
@@ -282,7 +291,7 @@ export default function Grids() {
             </div>
             <MapSvg kind={kind} shapes={shapes} view={view} setView={setView} marks={marks} home={d.home} picked={picked} onPick={(id) => setPicked(id === picked ? '' : id)} label={`World map of ${meta.many}: ${count} contacted${heardOn ? `, ${heardNew} heard and not contacted` : ''}`} />
             <div style={{ display: 'flex', gap: '6px 16px', flexWrap: 'wrap', fontSize: 12, color: 'var(--ink2)' }}>
-              {key(COLOR.confirmed, 'Confirmed (LoTW or QRZ)')}{key(COLOR.worked, 'Contacted, not confirmed')}{band && key(COLOR.other, 'Contacted on other bands only')}
+              {key(COLOR.confirmed, `Confirmed (${VIA_NAME[via]})`)}{key(COLOR.worked, 'Contacted, not confirmed')}{band && key(COLOR.other, 'Contacted on other bands only')}
               {heardOn && layers.includes('rx') && key(COLOR.rx, 'Heard here, not contacted')}{heardOn && layers.includes('tx') && key(COLOR.tx, layers.includes('rx') ? 'Only heard you, not contacted' : 'Heard you, not contacted')}
               {kind === 'grid' && !station && key(COLOR.now, 'New, heard now')}{key('transparent', 'You', { border: '2px solid #D6001C' })}
               {d.unplaced > 0 && <span style={{ color: 'var(--muted)' }}>{n(d.unplaced)} of {n(d.total)} contacts {kind === 'grid' ? 'have no grid in the log' : `could not be placed in a ${meta.one}`}, so they are not on the map.</span>}

@@ -25,7 +25,8 @@ export function QsoCard({ inst, data, advanced, act }: { inst: WInstance; data: 
       {st && (advanced || st.dxCall || st.txMessage || st.txWatchdog) && (
         <div className="m" style={{ background: 'var(--soft)', borderRadius: 10, padding: '10px 12px', fontSize: 12, lineHeight: 1.7, color: 'var(--ink2)' }}>
           {advanced ? <div>RX {st.rxDf} Hz · TX {st.txDf} Hz{st.report ? ` · report ${st.report}` : ''}</div>  : st.report && st.dxCall ? <div>Report {st.report}</div> : null}
-          {st.txMessage && (st.txEnabled || st.transmitting ? <div style={{ color: '#B0001A' }}>{st.transmitting ? 'Now' : 'Next'}: {st.txMessage}</div> : <div style={{ color: 'var(--muted)' }}>TX off, will not send: {st.txMessage}</div>)}
+          {/* WSJT-X reports the message sent last until the next transmission starts: it is not the next one */}
+          {st.txMessage && (st.transmitting ? <div style={{ color: '#B0001A' }}>Now: {st.txMessage}</div> : <div style={{ color: 'var(--muted)' }}>Last sent: {st.txMessage}</div>)}
           {st.txWatchdog && <div style={{ color: '#9A3D00' }}>The TX watchdog stopped transmitting.</div>}
           {advanced && st.config && <div style={{ color: 'var(--muted)' }}>Configuration {st.config}{st.deCall ? <> · <CallLink call={st.deCall} style={{ fontWeight: 400 }} /> {st.deGrid}</> : ''}</div>}
         </div>

@@ -6,6 +6,7 @@
 // (NetworkMessage.hpp in the WSJT-X source).
 import { answerSpot, cqSpot } from './digital/bands.js';
 import { cqNext, type CqRun } from './cqrun.js';
+import { BUSY_MS, queueNext, workingWith, type Queued } from './queuenext.js';
 import { createSocket, type Socket } from 'node:dgram';
 import type { Config } from '../config.js';
 import type { Log } from '../db.js';
@@ -278,6 +279,10 @@ export interface Instance {
   siteCq?: string;
   /** Calling CQ from the site, until it is stopped (cqrun.ts). */
   run?: CqRun;
+  /** The station the server last sent WSJT-X a Reply for, and when (ms): until our first call to it starts, WSJT-X's Tx message is still the last one sent. */
+  answered?: { call: string; at: number };
+  /** A station to call once our contact is over and it is free (queuenext.ts), with what may not happen meanwhile. */
+  queued?: Queued & { clickAt: number; stops: number };
   /** Our last transmission: when it began and ended, and what it was by then. */
   lastTx?: { start: number; end: number; message: string };
   /** When the server last turned Enable Tx off by itself (ms): its going off then was nobody's decision. */
@@ -669,7 +674,7 @@ export class Hub {
     this.boost?.halted();
     for (const f of this.haltListeners) try { f(); } catch { /* a listener never stops the halt */ }
     const all = [...this.instances.values()];
-    for (const i of all) { i.wait = undefined; i.siteCq = undefined; i.run = undefined; i.haltSent = this.haltedAt; i.autoReplies = { dx: '', n: 0 }; }
+    for (const i of all) { i.wait = undefined; i.siteCq = undefined; i.run = undefined; i.queued = undefined; i.haltSent = this.haltedAt; i.autoReplies = { dx: '', n: 0 }; }
     const on = (i: Instance) => !!i.status && (i.status.txEnabled || (!autoOnly && i.status.transmitting));
     await Promise.all(all.map((i) => this.send(i, encode.haltTx(i.id, autoOnly))));
     const mine = this.haltedAt;
@@ -764,6 +769,7 @@ export class Hub {
       return;
     }
     this.answering(inst);
+    inst.answered = { call, at: clock().getTime() };
     if (cqLike || ready) return this.send(inst, encode.reply(inst.id, d, 0));
     const pm = st ? periodMs(st) : 15_000, slot = (x: DecodeOut) => Math.floor(x.timeMs / pm) % 2;
     const cq = [...inst.decodes].reverse().find((x) => x.cq && !x.offAir && x.call && bare(x.call) === call && x.band === d.band && slot(x) === slot(d)
@@ -792,13 +798,36 @@ export class Hub {
    * too short to be decoded, so it waits until WSJT-X no longer starts one in this slot, and goes in the next. Until
    * then a Halt (here or in WSJT-X), another click, a stop by the server or a move of the dial drops it.
    */
-  async answerClick(inst: Instance, d: DecodeOut): Promise<{ next: boolean }> {
+  async answerClick(inst: Instance, d: DecodeOut, opts: { queue?: boolean } = {}): Promise<{ next: boolean; queued?: { with: string | null } }> {
     this.clicked(inst);
     if (!d.toMe) inst.run = undefined; // he went looking himself
+    inst.queued = undefined; // the newest click wins
+    const call = bare(d.call ?? ''), band = d.band ?? (inst.status?.dialHz ? bandOf(inst.status.dialHz) : '');
+    const busy = call && band ? workingWith(inst, call, band, inst.status?.deCall ?? '', clock().getTime()) : null;
+    if (call && band && (opts.queue || busy)) {
+      this.queue(inst, d, call, band);
+      this.note(inst, opts.queue ? `${call} is next: called when this contact is over${busy ? ` and ${call} is free (working ${busy} now)` : ''}.` : `${call} is working ${busy}: called when they are free.`);
+      return { next: false, queued: { with: busy } };
+    }
+    return this.sendAnswer(inst, d);
+  }
+  private queue(inst: Instance, d: DecodeOut, call: string, band: string): void {
+    inst.queued = { d, call, band, at: clock().getTime(), clickAt: this.repliedAt, stops: inst.stops ?? 0 };
+  }
+  /** Answer now, or in the next slot when it is too late in this one; a station seen busy by then is queued instead. */
+  private async sendAnswer(inst: Instance, d: DecodeOut): Promise<{ next: boolean }> {
     const other = this.disturbed(inst), ps = inst.status ? periodS(inst.status) : 15, who = d.call ?? d.message.trim();
     const at = clock().getTime(), into = intoSlot(d.utc, ps, at), ft = /^FT[48]$/.test(inst.status?.mode ?? ''), next = into >= ps * (ft ? TOO_LATE : NO_START);
     const drop = (why: string) => { if (why !== 'other') this.note(inst, `Your answer to ${who} was dropped: ${why}.`, 'warn'); };
     const go = async () => {
+      // the station may have gone to work someone else while this waited (2026-12-14): wait for them instead
+      const call = bare(d.call ?? ''), band = d.band ?? (inst.status?.dialHz ? bandOf(inst.status.dialHz) : '');
+      const busy = call && band ? workingWith(inst, call, band, inst.status?.deCall ?? '', clock().getTime()) : null;
+      if (busy && !other()) {
+        this.queue(inst, d, call, band);
+        this.note(inst, `${call} is working ${busy}: not called yet. You call them when they are free.`, 'warn');
+        return;
+      }
       await this.clearSpot(inst, d, ps);
       const why = other();
       if (why) return drop(why);
@@ -870,7 +899,7 @@ export class Hub {
   jobTookRadio(): void {
     const t = clock().getTime();
     this.jobAt = t; this.resumeCq = null; this.enableTxAt = undefined; this.enableFor = undefined; this.moveTx = null;
-    for (const i of this.instances.values()) { this.dropPlans(i); i.stoppedAt = t; i.wait = undefined; i.siteCq = undefined; i.run = undefined; i.autoReplies = { dx: '', n: 0 }; }
+    for (const i of this.instances.values()) { this.dropPlans(i); i.stoppedAt = t; i.wait = undefined; i.siteCq = undefined; i.run = undefined; i.queued = undefined; i.autoReplies = { dx: '', n: 0 }; }
   }
   /** Why transmitting is held now, or null. */
   heldReason(): string | null {
@@ -980,6 +1009,28 @@ export class Hub {
     }
     run.asked = 'cq'; run.busy = true; inst.wait = undefined;
     this.callCq(inst, run.text, () => inst.run === run && run.asked === 'cq' && !inst.status?.txEnabled).then((r) => { if (r) this.note(inst, 'Calling CQ again.'); }, () => {}).finally(() => { run.busy = false; });
+  }
+
+  /** Twice a second: the queued station, once our contact is over and it is free. */
+  queueTick(inst: Instance): void {
+    const q = inst.queued;
+    if (!q) return;
+    const now = clock().getTime(), held = this.heldReason();
+    const end = (why: string | null) => { inst.queued = undefined; if (why) this.note(inst, `Your queued call to ${q.call} was dropped: ${why}.`, 'warn'); };
+    // another click (or Call CQ) replaced it; a Halt here or in WSJT-X, a job or a stop by the server ends it
+    if (this.repliedAt !== q.clickAt) return end(null);
+    if (this.stopAt() > q.at || (inst.stoppedAt ?? -Infinity) > q.at || (inst.stops ?? 0) !== q.stops) return end('transmitting was stopped');
+    if (held) return end(held);
+    const step = queueNext(inst, q, inst.status?.deCall ?? '', now);
+    if (step.do === 'wait') return;
+    if (step.do === 'drop') return end(step.why);
+    if (step.do === 'busy') {
+      q.busySince ??= now;
+      if (q.told !== step.with) { q.told = step.with; this.note(inst, `${q.call} is working ${step.with}: you call them when they are free (up to ${BUSY_MS / 60_000} minutes).`); }
+      return;
+    }
+    inst.queued = undefined;
+    this.sendAnswer(inst, step.d).then(() => {}, () => {});
   }
 
   /** A fresh decode from `call` addressed to us on `band` at or after `since` (ms). */
@@ -1170,9 +1221,12 @@ export class Hub {
     const last = w.at(-1)!;
     // RR73 looks like a grid (it is one, in the Arctic Ocean) but ends a QSO
     if (last === 'RR73' || !(/^R?[+-]\d{2}$/.test(last) || /^[A-R]{2}\d{2}$/.test(last))) return;
-    // only while we are calling them, not mid-QSO with them: our message is addressed to them and they have not
-    // sent us anything on this band in the last 3 minutes
-    if (bare(st.txMessage.trim().split(/\s+/)[0]) !== dx) return;
+    // only while we are calling them, not mid-QSO with them: our message is addressed to them, or they were just
+    // answered and our first call has not started yet (WSJT-X's Tx message is the last one sent until then: a station
+    // got called in the middle of its QSO, 2026-12-14, while it still held our 73 to the one before), and they have not sent us
+    // anything on this band in the last 3 minutes
+    const firstCall = inst.answered?.call === dx && inst.answered.at > (inst.lastTx?.start ?? -Infinity);
+    if (bare(st.txMessage.trim().split(/\s+/)[0]) !== dx && !firstCall) return;
     const band = bandOf(st.dialHz);
     const theirs = inst.addressed.get(`${dx}|${band}`);
     if (theirs && nowMs - theirs.at < 180_000) return;
@@ -1180,9 +1234,13 @@ export class Hub {
     const key = `${dx}|${other}`;
     inst.haltSent = clock().getTime();
     this.send(inst, encode.haltTx(inst.id, true)).catch(() => {});
+    // he asked for them: call them again once they are free (2026-12-14), from their newest CQ or call to us
+    const d = [...inst.decodes].reverse().find((x) => x.band === band && !x.offAir && x.call && bare(x.call) === dx && (x.cq || x.toMe));
+    const queued = !!d && (!inst.queued || inst.queued.call === dx);
+    if (queued && !inst.queued) this.queue(inst, d!, dx, band);
     if (inst.busyDx === key) return;
     inst.busyDx = key;
-    this.note(inst, `${dx} is working ${other}: stopped calling. Answer ${dx} again when they are free.`, 'warn');
+    this.note(inst, queued ? `${dx} is working ${other}: stopped calling. You call them again when they are free.` : `${dx} is working ${other}: stopped calling. Answer ${dx} again when they are free.`, 'warn');
   }
 
   /**
@@ -1197,6 +1255,7 @@ export class Hub {
     const cold = opensQso(message) && !st.txEnabled && !st.transmitting && ((!!inst.run && (inst.lastTx?.end ?? -Infinity) >= inst.run.askedAt) || (now - this.repliedAt <= LATE_MS && Math.max(stopped, inst.noColdAt ?? -Infinity) < this.repliedAt));
     if (!(tried && (/^R?[+-]\d{2}$/.test(last) || last === 'RR73' || last === 'RRR' || opensWithGrid(message))) && !cold) return false;
     if ((!inst.run && now - this.repliedAt > 2 * LATE_MS) || this.heldReason() || inst.answeredUtc === utc) return false;
+    if (inst.queued && bare(inst.queued.call) !== call) return false; // the station he queued goes first
     if (inst.logged.some((l) => bare(l.call) === call && l.band.toUpperCase() === band && now - Date.parse(l.at) < CALLED_MS)) return false;
     const opening = (m: string) => { const w = m.trim().split(/\s+/); return !m.trim() || w[0] === 'CQ' || w.length === 2 || opensWithGrid(m); };
     const on = st.txEnabled || st.transmitting, cur = st.txMessage.trim().toUpperCase(), dx = bare(st.dxCall);
@@ -1611,6 +1670,7 @@ export class Hub {
         callers: [...i.addressed.values()].filter((c) => c.band === band && now - c.at < CALLED_MS).sort((a, b) => b.at - a.at).slice(0, 12)
           .map((c) => ({ call: c.call, at: new Date(c.at).toISOString(), utc: c.utc, snr: c.snr, message: c.message })),
         run: i.run ? { since: new Date(i.run.since).toISOString() } : null,
+        queued: i.queued ? { call: i.queued.call, at: new Date(i.queued.at).toISOString(), busyWith: i.queued.told ?? null } : null,
         tries: i.tries && i.tries.key ? { call: i.tries.key.split('|')[0], n: i.tries.n, stopped: i.tries.stopped } : null, notice: i.notice ?? null, notices: i.notices, sent: i.sent ?? [], bandSince: i.bandSince ?? null, meter: i.meter ?? null,
         // WSJT-X decodes every period it receives; none for 3 periods while online means its audio input stalled
         // (seen 2026-12-09 after a band change: Monitor on, waterfall frozen, fixed by restarting WSJT-X)
@@ -1810,8 +1870,8 @@ export const wsjtx: Feature = {
         const held = hubFor(c.log, c.cfg).heldReason();
         if (held) throw new Bad(`transmitting is held: ${held}`);
         if (!d.call) throw new Bad('that message names no station to answer');
-        const { next } = await hubFor(c.log, c.cfg).answerClick(inst, d);
-        return { ok: true, next };
+        const { next, queued } = await hubFor(c.log, c.cfg).answerClick(inst, d, { queue: b.queue === true });
+        return queued ? { ok: true, next, queued } : { ok: true, next };
       }),
     },
     {
@@ -1944,6 +2004,14 @@ export const wsjtx: Feature = {
       }),
     },
     {
+      // forget the station queued for after this contact
+      method: 'POST', path: '/api/wsjtx/unqueue', handle: wrap(async (c) => {
+        const inst = target(c, await obj(c));
+        inst.queued = undefined;
+        return { ok: true };
+      }),
+    },
+    {
       method: 'POST', path: '/api/wsjtx/stop-cq', handle: wrap(async (c) => {
         const inst = target(c, await obj(c));
         return { ok: true, ...await hubFor(c.log, c.cfg).stopCq(inst) };
@@ -1985,7 +2053,7 @@ export const wsjtx: Feature = {
     void hub.listen(port);
     const orphan = setInterval(() => { void hub.unkeyOrphan().catch(() => {}); }, 5000);
     orphan.unref?.();
-    const cq = setInterval(() => { for (const i of hub.instances.values()) hub.cqTick(i); }, 500);
+    const cq = setInterval(() => { for (const i of hub.instances.values()) { hub.cqTick(i); hub.queueTick(i); } }, 500);
     cq.unref?.();
     const widen = keepWide(log, hub), wide = setInterval(() => { void widen(); }, 10_000);
     wide.unref?.();

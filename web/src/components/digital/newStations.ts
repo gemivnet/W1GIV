@@ -33,7 +33,9 @@ export function newStations(inst: WInstance, o: NewOptions): NewStation[] {
     if (o.advice && !a) continue; // too new for the server's word, which comes within seconds
     const chips = a ? [] : awardChips(d, inst.who?.[d.call]?.state, o.awards);
     const big = a ? a.why.some((w) => BIG.has(w.kind)) : d.needed === 'entity' || chips.some((c) => c.text.startsWith('New '));
-    if (!rowAction(d, ctx) || !passes(d, o.filters, { inst, awards: o.awards, advice: o.advice })) continue;
+    // a station busy with someone else stays quiet until it can be called (a click on it would only queue it)
+    const act = rowAction(d, ctx);
+    if (!act || act === 'queue' || !passes(d, o.filters, { inst, awards: o.awards, advice: o.advice })) continue;
     if (!seek && !(big && a && canHear(a.hears))) continue;
     if (o.busy && !big) continue;
     const grid = newGrid(a, o.filters);

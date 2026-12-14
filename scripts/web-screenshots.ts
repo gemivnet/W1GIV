@@ -57,6 +57,11 @@ for (const name of ['Morning Coffee Net', 'Emcomm Net', 'Builders Net']) {
   const key = (log.db.prepare('SELECT key FROM nets_directory WHERE name = ?').get(name) as { key: string } | undefined)?.key;
   if (key) log.db.prepare('INSERT OR IGNORE INTO nets_follows (key, name, followed_at) VALUES (?, ?, ?)').run(key, name, NOW);
 }
+// Part 97: a small excerpt in the eCFR's own XML shape (no network here), as of a demo date.
+{
+  const { parsePart97, storePart97 } = await import('../src/features/part97.ts');
+  storePart97(log, parsePart97(fx('part97.xml')), '2025-06-10', new Date(NOW));
+}
 log.db.prepare('INSERT OR REPLACE INTO solar_cache (id, fetched_at, xml) VALUES (1, ?, ?)').run(new Date().toISOString(), fx('solar.xml'));
 // Satellites: public element sets re-dated to the demo day (same orbits, epoch moved), plus demo transmitters.
 const { storeTle, storeTransmitters } = await import('../src/features/sats.ts');
@@ -249,7 +254,7 @@ const firstQso = (log.qsos({ station: 'home', limit: 1 })[0])!.id;
 const PAGES: [string, string][] = [
   ['operate', '/'], ['digital', '/digital'], ['contest', '/contest'], ['logbook', '/logbook'], ['qso', `/qso/${firstQso}`],
   ['qsl', '/qsl'], ['awards', '/awards'], ['rigs', '/rigs'], ['memories', '/memories'], ['scanner', '/scanner'],
-  ['antenna-lab', '/antenna-lab'], ['stations', '/stations'], ['spots', '/spots'], ['satellites', '/satellites'], ['nets', '/nets'], ['tune', '/tune'],
+  ['antenna-lab', '/antenna-lab'], ['stations', '/stations'], ['spots', '/spots'], ['satellites', '/satellites'], ['nets', '/nets'], ['rules', '/rules?s=97.221'], ['tune', '/tune'],
 ];
 // Crops of single cards for the README's feature list: [file, path, card selector, Digital in Advanced view].
 const CROPS: [string, string, string, boolean][] = [

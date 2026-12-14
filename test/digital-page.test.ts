@@ -41,10 +41,10 @@ test('digital: a message from long ago is not answered, one WSJT-X sent again go
   assert.equal(act(c, inst([c])), 'answer', 'a server restart mid-operation keeps the CQ it interrupted');
 });
 
-test('digital: a CQ caller that has started working someone is not answered, until it calls CQ again', () => {
+test('digital: a CQ caller that has started working someone is queued, not answered, until it calls CQ again', () => {
   const cq = dec('CQ K9ZZA EN51', 50), rpt = dec('K5ZZQ K9ZZA -09', 20), i = inst([cq, rpt]);
   assert.equal(workingNow(cq, rowCtx(i, NOW, null)), 'K5ZZQ');
-  assert.equal(act(cq, i), null);
+  assert.equal(act(cq, i), 'queue', 'a click waits until they are free (2026-12-14)');
   const again = dec('CQ K9ZZA EN51', 5), j = inst([cq, rpt, again]);
   assert.equal(act(again, j), 'answer');
   const us = inst([cq, dec(`${ME} K9ZZA -09`, 20)]);

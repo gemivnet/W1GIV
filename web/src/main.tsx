@@ -46,6 +46,7 @@ import { TxMeter } from './components/TxMeter';
 import { SyncBanner } from './components/SyncBanner';
 import { RadioGate, RadioPart } from './components/RadioGate';
 import Nets from './screens/Nets';
+import Rules from './screens/Rules';
 
 /** Pages that show the LoTW failure banner: where new QSOs are made and where their upload state is read. */
 const SYNC_BANNER = new Set(['/', '/logbook']);
@@ -55,7 +56,7 @@ const RADIO_PAGES = new Set(['/', '/digital', '/tune', '/scanner']);
 const ROUTES: Record<string, ComponentType> = {
   '/': Operate, '/digital': Digital, '/tune': Tune, '/contest': Contest, '/logbook': Logbook, '/qsl': Qsl, '/awards': Awards, '/grids': Grids,
   '/rigs': Rigs, '/memories': Memories, '/scanner': Scanner, '/noise': Noise, '/antenna-lab': AntennaLab, '/performance': Performance, '/stations': Stations,
-  '/spots': Spots, '/satellites': Satellites, '/nets': Nets,
+  '/spots': Spots, '/satellites': Satellites, '/nets': Nets, '/rules': Rules,
 };
 
 function Page() {

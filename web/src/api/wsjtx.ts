@@ -30,6 +30,8 @@ export interface WInstance {
   id: string; address: string; version: string; lastSeen: string; online: boolean; status: WStatus | null; band: string | null;
   decodes: WDecode[]; lastSeq: number; logged: WLogged[];
   /** Calling CQ from the site, again after each contact, until it is stopped. */ run?: { since: string } | null;
+  /** The station called once this contact is over and it is free; `busyWith`: who it was last seen working. */
+  queued?: { call: string; at: string; busyWith: string | null } | null;
   tries: { call: string; n: number; stopped: boolean } | null; notice: WNotice | null;
   /** What the server did on its own, newest first (20 at most). */
   notices?: WNotice[];
@@ -90,7 +92,15 @@ export const wsjtxApi = {
   logAnyway: async (id: number): Promise<void> => send('/api/wsjtx/pending/log', { id }),
   dropPending: async (id: number) => { const res = await fetch(`/api/wsjtx/pending/${id}`, { method: 'DELETE' }); if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`); },
   /** The message goes along: the server refuses when its number has come to mean another station. */
-  reply: (id: string, seq: number, message: string) => send('/api/wsjtx/reply', { id, seq, message }),
+  /** Answer a decode; with `queue`, once the contact under way is over. `queued`: it waits (and who they are working). */
+  reply: async (id: string, seq: number, message: string, queue = false): Promise<{ queued: { with: string | null } | null }> => {
+    const res = await fetch('/api/wsjtx/reply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, seq, message, queue }) });
+    const j = await res.json().catch(() => undefined) as { error?: string; queued?: { with: string | null } | null } | undefined;
+    if (!res.ok) throw new ApiError(res.status, j?.error ?? `HTTP ${res.status}`, j);
+    return { queued: j?.queued ?? null };
+  },
+  /** Forget the queued station. */
+  unqueue: (id: string) => send('/api/wsjtx/unqueue', { id }),
   halt: (id: string, autoOnly = false) => send('/api/wsjtx/halt', { id, autoOnly }),
   /** A page of the site is open. */
   watching: () => fetch('/api/wsjtx/watching'),
