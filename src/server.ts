@@ -234,6 +234,40 @@ function retryLater(cfg: Config, log: Log, result: unknown, attempt: number): vo
   }, ms).unref();
 }
 
+/** The most recent HH:MM local time at or before `now`. */
+export function lastSlot(hhmm: string, now = new Date()): Date {
+  const [h, m] = hhmm.split(':').map(Number);
+  for (let back = 0; back <= 2; back++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back, h!, m!, 0, 0);
+    if (d <= now) return d;
+  }
+  return new Date(now.getTime() - 24 * 3600 * 1000);
+}
+
+/** How long after a start the server waits before a catch-up sync: past the busy first minute, and a deploy that restarts twice runs it once. */
+export const CATCH_UP_DELAY_MS = 2 * 60_000;
+
+export type MissedSync = { inMs: number; nightly: boolean; attempt: number };
+
+/**
+ * The sync a restart made the server miss, or null. The scheduler only arms the next HH:MM, so a server that was down
+ * or restarting at sync time (the 03:00 image updater restarted it at 03:30 on 2026-12-11) skipped that night, and a
+ * retry waiting on a timer went with the old process while the status page still showed it. `last` is `sync.last`
+ * (any sync, one started by hand too), `retry` is `sync.retry`.
+ */
+export function missedSync(syncAt: string, last: { started?: string } | null, retry: { at?: string; attempt?: number } | null, now = new Date()): MissedSync | null {
+  const lastAt = last?.started ? Date.parse(last.started) : NaN;
+  if (!(lastAt >= lastSlot(syncAt, now).getTime())) return { inMs: CATCH_UP_DELAY_MS, nightly: true, attempt: 0 };
+  const at = retry?.at ? Date.parse(retry.at) : NaN;
+  if (retry && Number.isFinite(at) && typeof retry.attempt === 'number') return { inMs: Math.max(CATCH_UP_DELAY_MS, at - now.getTime()), nightly: false, attempt: retry.attempt };
+  return null;
+}
+
+function stateJson(log: Log, k: string): Record<string, unknown> | null {
+  const v = log.getState(k);
+  try { return v ? JSON.parse(v) as Record<string, unknown> : null; } catch { return null; }
+}
+
 export function schedule(cfg: Config, log: Log): void {
   const arm = () => {
     setTimeout(async () => {
@@ -245,6 +279,28 @@ export function schedule(cfg: Config, log: Log): void {
     }, msUntil(cfg.syncAt));
   };
   arm();
+  catchUp(cfg, log);
+}
+
+/** At start: run the nightly sync this server missed, or the retry a restart dropped (see missedSync). */
+function catchUp(cfg: Config, log: Log): void {
+  if (!cfg.lotw?.username && !Object.keys(cfg.qrzLogbooks ?? {}).length) return;
+  const retryAtStart = log.getState('sync.retry') ?? null;
+  const due = missedSync(cfg.syncAt, stateJson(log, 'sync.last'), stateJson(log, 'sync.retry'));
+  if (!due) return;
+  const at = new Date(Date.now() + due.inMs);
+  console.log(due.nightly
+    ? `the ${cfg.syncAt} sync did not run since it was last due: running it at ${at.toISOString().slice(11, 16)} UTC`
+    : `a LoTW retry was waiting when the server stopped: running it at ${at.toISOString().slice(11, 16)} UTC`);
+  setTimeout(async () => {
+    // things may have moved on meanwhile (a start just before the nightly run, a sync by hand): only what is still due
+    if (running) return;
+    const still = missedSync(cfg.syncAt, stateJson(log, 'sync.last'), stateJson(log, 'sync.retry'));
+    if (!still || still.nightly !== due.nightly || (!due.nightly && log.getState('sync.retry') !== retryAtStart)) return;
+    let r: unknown;
+    try { r = await runSync(cfg, log, due.nightly ? { qrz: true } : {}); } catch (e) { r = e; console.error('catch-up sync failed:', (e as Error).message); }
+    retryLater(cfg, log, r, due.attempt);
+  }, due.inMs).unref();
 }
 
 /**

@@ -108,6 +108,41 @@ function Restart-RadioLink {
 }
 $lastWsjtx = [DateTime]::MinValue; $rigBad = 0; $radioDown = $false; $needWsjtx = $false; $rigBackoff = 30
 
+# Every UI Automation press below (a button, or the Tx frequency box) makes WSJT-X (Qt) take the foreground, so a click on
+# the site pulled WSJT-X in front of the browser (seen on the PC 2026-12-14; finding or reading a control does not).
+# [W1Focus]::Keep(wsjtx pid) before a press: a background thread watches for 2 s and, if WSJT-X takes the foreground
+# from another window, gives it back. It never waits on the press, so keying is not delayed, and it does nothing when
+# WSJT-X already had the foreground.
+Add-Type -TypeDefinition @"
+using System; using System.Threading; using System.Runtime.InteropServices;
+public static class W1Focus {
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool f);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  static uint Pid(IntPtr h, out uint thread) { uint p; thread = GetWindowThreadProcessId(h, out p); return p; }
+  public static void Keep(int wsjtxPid) {
+    IntPtr prev = GetForegroundWindow(); uint t0;
+    if (prev == IntPtr.Zero || Pid(prev, out t0) == (uint)wsjtxPid) return;
+    var th = new Thread(() => {
+      for (int i = 0; i < 100; i++) {
+        Thread.Sleep(20);
+        IntPtr fg = GetForegroundWindow(); uint t;
+        if (fg == prev || fg == IntPtr.Zero || Pid(fg, out t) != (uint)wsjtxPid) continue;
+        if (!IsWindow(prev)) return;
+        // a background process may only set the foreground while attached to the thread that holds it
+        uint me = GetCurrentThreadId(); bool a = t != 0 && t != me && AttachThreadInput(me, t, true);
+        SetForegroundWindow(prev); if (a) AttachThreadInput(me, t, false);
+        return;
+      }
+    });
+    th.IsBackground = true; th.Start();
+  }
+}
+"@
+
 # Call CQ from the site while Enable Tx is off: press WSJT-X's Enable Tx button through UI Automation (WSJT-X's UDP
 # interface has no message for it). Only ever turns it on, and only when the server asks right after a Call CQ.
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -122,7 +157,7 @@ function Enable-WsjtxTx {
       if ($b) {
         # Invoke is a real press (WSJT-X's click handler arms transmit); Toggle only ticks the box and leaves Tx off
         $t = $b.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-        if ($t.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+        if ($t.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) { [W1Focus]::Keep($p.Id); $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
         return
       }
     }
@@ -137,7 +172,7 @@ function Set-WsjtxTxDf([int]$hz) {
     $ac = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, 'MainWindow.centralWidget.lower_panel_widget.controls_stack_widget.page.QSO_controls_widget.TxFreqSpinBox')
     foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $pc)) {
       $b = $w.FindFirst([Windows.Automation.TreeScope]::Descendants, $ac)
-      if ($b) { $b.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern).SetValue($hz); return }
+      if ($b) { [W1Focus]::Keep($p.Id); $b.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern).SetValue($hz); return }
     }
   } catch { }
 }
@@ -152,7 +187,7 @@ function Get-WsjtxHold([switch]$Tick) {
       $b = $w.FindFirst([Windows.Automation.TreeScope]::Descendants, $ac)
       if ($b) {
         $t = $b.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-        if ($Tick -and $t.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep -Milliseconds 200 }
+        if ($Tick -and $t.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) { [W1Focus]::Keep($p.Id); $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep -Milliseconds 200 }
         return ($t.Current.ToggleState -eq [Windows.Automation.ToggleState]::On)
       }
     }

@@ -81,6 +81,7 @@ contact: load it before changing anything that can transmit, and before any push
 - Uploads only send QSOs inside the active certificate's QSO dates (TQSL `-a compliant` would skip the rest and
   still exit 9). `w1giv requeue` puts uploaded-but-never-seen QSOs back in the queue.
 - Sync, pull and upload hold a lock row in `state` (`lock.sync`, stale after 2 h), shared by CLI and server.
+- The scheduler only arms the next `SYNC_AT`, so `serve` catches up at start (`missedSync` in server.ts): no `sync.last` started since the last slot = the nightly run (with QRZ) 2 minutes later; else a `sync.retry` left by the old process runs at its time.
 - Known limit: TQSL only takes the key passphrase as `-p`, so it is visible in the process list inside the host.
 
 ## Web app rules

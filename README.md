@@ -156,7 +156,7 @@ The web app and API have no login: publish them on localhost or a private networ
 | `TQSL_KEY_PASSWORD` | passphrase of the TQSL private key (upload, certificate request) |
 | `P12_PASSWORD` | passphrase for the automatic `.p12` backup after a certificate is installed |
 | `W1GIV_INBOX` | folder watched for `.tq6` / `.p12` files (mount it read-only) |
-| `SYNC_AT` | nightly sync time, `HH:MM` in `TZ` (default `03:30`) |
+| `SYNC_AT` | nightly sync time, `HH:MM` in `TZ` (default `03:30`). A server that was down at that time runs the missed sync two minutes after it starts, and a retry it was waiting on at its own time |
 | `KUMA_PUSH_URL` | push-monitor URL, called with `status=up/down` after each sync |
 | `QRZ_LOGBOOKS` | QRZ Logbook API keys, one per station profile: `home=XXXX-XXXX-XXXX-XXXX,field=YYYY-...` (comma list of `stationId=APIKEY`). A profile without one is not linked. Keys are never logged or served, the API shows only the last four characters |
 | `W1GIV_DATA` | data directory (default `/data` in the image): `w1giv.sqlite`, `stations.yaml`, `tqsl/` |
