@@ -536,6 +536,31 @@ export function hotSpots(log: Log, quiet: number, loud: number, n = 8): { hz: nu
   return out.sort((a, b) => a.hz - b.hz).map((p) => ({ hz: p.hz, quiet: p.quiet, loud: p.loud }));
 }
 
+/**
+ * A full sweep made away from the server: the Mac script (desktop/w1giv-noise-mac.py) reads the radio over its own USB
+ * so the PC and router can be off too (the owner, 2026-12-15), and posts its readings once the network is back. The
+ * same sweep sent twice (same start) is kept once.
+ */
+export function importScan(log: Log, b: unknown): { id: number; points: number; again: boolean } {
+  const x = (b ?? {}) as Record<string, unknown>;
+  const started = typeof x.started === 'string' && Number.isFinite(Date.parse(x.started)) ? new Date(x.started).toISOString() : null;
+  const finished = typeof x.finished === 'string' && Number.isFinite(Date.parse(x.finished)) ? new Date(x.finished).toISOString() : null;
+  if (!started || !finished) throw new Bad('started and finished: ISO times');
+  const pts = Array.isArray(x.points) ? x.points : [];
+  const points = pts.map((p) => p as { hz?: unknown; db?: unknown }).filter((p) => Number.isInteger(p.hz) && (p.hz as number) >= 100_000 && (p.hz as number) <= 60_000_000 && typeof p.db === 'number' && Number.isFinite(p.db) && (p.db as number) >= -80 && (p.db as number) <= 80)
+    .map((p) => ({ hz: p.hz as number, db: p.db as number }));
+  if (points.length < 20 || points.length !== pts.length) throw new Bad('points: [{hz, db}], at least 20, every one in range');
+  const label = typeof x.label === 'string' && x.label.trim() ? x.label.trim().slice(0, 80) : 'From the Mac';
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const old = log.db.prepare("SELECT id FROM noise_scans WHERE started = ? AND kind = 'full' AND rig IS NULL").get(started) as { id: number } | undefined;
+  if (old) return { id: old.id, points: points.length, again: true };
+  const id = Number(log.db.prepare("INSERT INTO noise_scans (started, finished, rig, status, total, done, mode, passband, agc, nb, preamp_before, att_before, tuner_before, bypassed, rf, kind, label) VALUES (?, ?, NULL, 'done', ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, NULL, 'full', ?)")
+    .run(started, finished, points.length, points.length, typeof x.mode === 'string' ? x.mode.slice(0, 12) : SCAN_MODE, num(x.passband) ?? SCAN_PASSBAND, num(x.preampBefore), num(x.attBefore), typeof x.tunerBefore === 'string' ? x.tunerBefore.slice(0, 4) : null, x.bypassed === true ? 1 : x.bypassed === false ? 0 : null, label).lastInsertRowid);
+  const add = log.db.prepare('INSERT INTO noise_points (scan, hz, db) VALUES (?, ?, ?) ON CONFLICT (scan, hz) DO UPDATE SET db = min(db, excluded.db)');
+  for (const p of points) add.run(id, p.hz, p.db);
+  return { id, points: points.length, again: false };
+}
+
 const ROUNDS = 3;
 /** Start a quick check: the hot spots, read ROUNDS times each (the lowest kept). */
 export function startQuick(log: Log, label: string | null, quiet?: number, loud?: number, link?: () => Promise<CommandLink>, dwellMs?: number): ScanState {
@@ -603,6 +628,7 @@ CREATE INDEX IF NOT EXISTS noise_log_band ON noise_log(band, at);`,
       }),
     },
     { method: 'POST', path: '/api/noise/scan', handle: wrap(({ log }) => startScan(log)) },
+    { method: 'POST', path: '/api/noise/import', handle: wrap(async ({ log, body }) => importScan(log, await body())) },
     {
       method: 'POST', path: '/api/noise/quick', handle: wrap(async ({ log, body }) => {
         const b = ((await body()) ?? {}) as { label?: unknown; quiet?: unknown; loud?: unknown };

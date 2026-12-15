@@ -272,7 +272,7 @@ function ScanCard({ v, rigOnline, onChange }: { v: NoiseView; rigOnline: boolean
         {s && <span style={{ fontSize: 13, color: 'var(--muted)' }}>{live?.id === s.id ? 'Scanning now' : `Scan of ${when(s.started)}`}</span>}
         <div style={{ flex: 1 }} />
         {v.scans.length > 1 && <select aria-label="Show an earlier scan" value={shown} onChange={(e) => setPick(e.target.value)} style={{ height: 30 }}>
-          {v.scans.map((x) => <option key={x.id} value={x.id}>{when(x.started)}{x.status === 'stopped' ? ' (stopped)' : x.status === 'error' ? ' (failed)' : ''}</option>)}
+          {v.scans.map((x) => <option key={x.id} value={x.id}>{when(x.started)}{x.label ? `, ${x.label}` : ''}{x.status === 'stopped' ? ' (stopped)' : x.status === 'error' ? ' (failed)' : ''}</option>)}
         </select>}
         {live ? <button className="btn bp" type="button" onClick={() => void stop()}>Stop the scan</button>
           : <button className="btn bp" type="button" disabled={!rigOnline} title={rigOnline ? 'Steps the radio across 1.8 to 30 MHz, receive only, then puts it back' : 'The radio is not reachable'} onClick={() => void start()}>Scan HF</button>}
