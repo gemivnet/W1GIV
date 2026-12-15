@@ -12,7 +12,7 @@ import { hubFor } from '../src/features/wsjtx.ts';
 import * as rf from '../src/features/vna/rf.ts';
 import { Agent, NanoVNA, VnaError, checkStandards, combine, correct, solveCal, type Scan } from '../src/features/vna/device.ts';
 import { normalize, sweepsOf, TEMPLATES } from '../src/features/vna/profiles.ts';
-import { atAntenna, tunerNeeded } from '../src/features/vna/analysis.ts';
+import { atAntenna, compare, summarize, sweepData, tunerNeeded, type Run } from '../src/features/vna/analysis.ts';
 import { analyse, calibrate, importScan, inferLocation, listScans, measure, readTouchstone, saveProfile, stateOf, status } from '../src/features/vna/index.ts';
 
 const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
@@ -41,6 +41,33 @@ test('rf: distance to fault finds a single reflection where it is', () => {
   const top = pk.reduce((a, b) => (b.db > a.db ? b : a));
   assert.ok(Math.abs(top.d - d) < 0.2, `peak at ${top.d} m`);
   assert.ok(Math.abs(top.db - 20 * Math.log10(0.5)) < 0.5, `${top.db} dB`);
+});
+
+/** A line with reflections (metres along it at VF 0.8, magnitude) on the 50-900 MHz grid, as one run. */
+function lineRun(id: number, echoes: [number, number][]): Run {
+  const f: number[] = [], re: number[] = [], im: number[] = [];
+  for (let i = 0; i < 851; i++) {
+    const x = 50e6 + ((900e6 - 50e6) * i) / 850;
+    let a = 0, b = 0;
+    for (const [d, g] of echoes) { const ph = (-4 * Math.PI * x * d) / (rf.C * 0.8); a += g * Math.cos(ph); b += g * Math.sin(ph); }
+    f.push(x); re.push(a); im.push(b);
+  }
+  return { id, taken: `2026-01-0${id}T00:00:00Z`, location: 'shack', source: 'scan', note: '', sweeps: { wide: sweepData('wide', f, re, im) }, spots: [], z0: 50 };
+}
+test('compare: a reflection past the far end is the antenna; a line whose far end moved is not compared point by point', () => {
+  const prof = normalize({ ...TEMPLATES.vhfUhf!.profile, bands: [], markers: [] });
+  const cmp = (a: Run, b: Run) => compare(a, b, prof, summarize(a, prof), summarize(b, prof));
+  const ref = lineRun(1, [[5, 0.05], [11, 0.4]]);
+  assert.deepEqual(cmp(lineRun(2, [[5, 0.05], [11, 0.4]]), ref).filter((x) => x.level !== 'ok'), []);
+  const past = cmp(lineRun(2, [[5, 0.05], [11, 0.4], [13, 0.08]]), ref).find((x) => x.item.startsWith('Reflection at'));
+  assert.ok(past, 'the new reflection is reported');
+  assert.match(past.hint!, /past the end of the coax/);
+  const inside = cmp(lineRun(2, [[5, 0.05], [8, 0.15], [11, 0.4]]), ref).find((x) => x.item.startsWith('Reflection at'));
+  assert.match(inside!.hint!, /check connectors/);
+  const longer = cmp(lineRun(2, [[5, 0.05], [17, 0.4]]), ref);
+  const end = longer.find((x) => x.item === 'Far end of the coax');
+  assert.ok(end && end.level === 'changed' && /longer/.test(end.hint!), JSON.stringify(longer));
+  assert.equal(longer.filter((x) => x.item.startsWith('Reflection at') || x.item.startsWith('Echo from far end')).length, 0);
 });
 
 test('rf: coax loss with a mismatch, and the far end worked back from the shack', () => {

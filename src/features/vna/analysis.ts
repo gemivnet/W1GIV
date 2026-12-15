@@ -223,13 +223,24 @@ export function compare(cur: Run, ref: Run, profile: Profile, sCur: Summary, sRe
   // 5. distance to fault
   const dc = sCur.dtf, dr = sRef.dtf;
   if (dc && dr) {
-    const cell = Math.max(dc.res, dr.res), endRef = dr.farEnd;
+    const cell = Math.max(dc.res, dr.res), endRef = dr.farEnd, endCur = dc.farEnd;
+    // A far end that moved means another line (new coax, a jumper added or taken out, the antenna moved): points along
+    // it no longer line up, so neither the reflections by position nor the echo strength can be compared (2026-12-15:
+    // the dual-band's end went from 36 to 56 ft and the old code reported 21 dB more loss and five "connector" faults).
+    if (endRef && endCur && Math.abs(endCur.d - endRef.d) > Math.max(2 * cell, 0.05 * endRef.d)) {
+      const longer = endCur.d > endRef.d;
+      out.push({ item: 'Far end of the coax', before: fmtDist(endRef.d), now: fmtDist(endCur.d), change: `${longer ? '+' : '-'}${fmtDist(Math.abs(endCur.d - endRef.d))}`, level: 'changed',
+        hint: `the line to the antenna is ${longer ? 'longer' : 'shorter'} than in that scan: a different coax, a jumper ${longer ? 'added' : 'taken out'}, or the antenna moved. Reflections along the line and the far-end echo are not compared, since the points no longer line up` });
+      return out;
+    }
     for (const p of dc.peaks) {
       if (endRef && Math.abs(p.d - endRef.d) <= cell) continue;
       let before = -60;
       for (let k = 0; k < dr.d.length; k++) if (Math.abs(dr.d[k]! - p.d) <= cell) before = Math.max(before, dr.db[k]!);
       if (p.db - before >= th.dtfNewDb) {
-        out.push({ item: `Reflection at ${fmtDist(p.d)}`, before: `${before.toFixed(0)} dB`, now: `${p.db.toFixed(0)} dB`, change: `+${(p.db - before).toFixed(0)} dB`, level: 'changed', hint: 'new or stronger reflection at this point along the cable: check connectors, splices or damage there' });
+        const past = endRef !== null && p.d > endRef.d + cell;
+        out.push({ item: `Reflection at ${fmtDist(p.d)}`, before: `${before.toFixed(0)} dB`, now: `${p.db.toFixed(0)} dB`, change: `+${(p.db - before).toFixed(0)} dB`, level: 'changed',
+          hint: past ? 'past the end of the coax, so in the antenna itself (ladder line, matching section, balun or choke), not a cable connector' : 'new or stronger reflection at this point along the cable: check connectors, splices or damage there' });
       }
     }
     if (endRef) {
@@ -238,7 +249,7 @@ export function compare(cur: Run, ref: Run, profile: Profile, sCur: Summary, sRe
       if (Number.isFinite(now)) {
         const delta = now - endRef.db, a = Math.abs(delta);
         const f: Finding = { item: `Echo from far end (${fmtDist(endRef.d)})`, before: `${endRef.db.toFixed(1)} dB`, now: `${now.toFixed(1)} dB`, change: `${delta >= 0 ? '+' : ''}${delta.toFixed(1)} dB`, level: a >= 3 ? 'changed' : a >= 1.5 ? 'watch' : 'ok' };
-        if (delta <= -1.5) f.hint = `weaker echo from the far end: about ${(a / 2).toFixed(1)} dB more loss on the way there and back (coax, connectors, or a wet antenna)`;
+        if (delta <= -1.5) f.hint = `weaker echo from the far end: about ${(a / 2).toFixed(1)} dB more loss each way (coax, connectors, or a wet antenna)`;
         else if (delta >= 1.5) f.hint = 'stronger echo from the far end: the antenna reflects more than before';
         out.push(f);
       }
