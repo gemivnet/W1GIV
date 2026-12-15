@@ -218,8 +218,12 @@ test('digital: what the filters let through, which is also what dings', () => {
   assert.equal(ok(dec('CQ JA1ZZC PM95', 20, { dxcc: 339, needed: null })), false, 'worked on this band');
   assert.equal(ok(dec('K5ZZQ JA1ZZC -09', 20, { dxcc: 339 })), false, 'not a CQ');
   assert.equal(ok(dec('K5ZZQ JA1ZZC -09', 20, { dxcc: 339 }), { ...f, cqOnly: false }), true);
-  // Callable only lets a tail-end through: a click calls it (2026-12-15 audit)
-  assert.equal(passes(dec('K5ZZQ JA1ZZC RR73', 20, { dxcc: 339 }), f, { inst: i, awards, advice: null, action: 'tail' }), true);
+  // Callable only lets a tail-end through: a click calls it (2026-12-15 audit), once its grid was sent on the air
+  const sent = { calls: { JA1ZZC: { hears: null, why: [{ kind: 'entity' as const, text: 'New DXCC: Japan', big: true }], worked: null, missed: 0, score: 0, grid: { g: 'PM95', have: 'no' as const } } } };
+  assert.equal(passes(dec('K5ZZQ JA1ZZC RR73', 20, { dxcc: 339 }), f, { inst: i, awards, advice: sent, action: 'tail' }), true);
+  assert.equal(passes(dec('K5ZZQ JA1ZZC RR73', 20, { dxcc: 339 }), f, { inst: i, awards, advice: null, action: 'tail' }), false, 'no grid from the station: no 73 row');
+  assert.equal(passes(dec('K5ZZQ JA1ZZC 73', 20, { dxcc: 339 }), { ...f, cqOnly: false, looking: 'any' }, { inst: i, awards, advice: null }), false, 'with no filter on too');
+  assert.equal(passes(dec(`${ME} JA1ZZC RR73`, 20, { dxcc: 339 }), f, { inst: i, awards, advice: null, action: 'rescue' }), true, 'our own contact always shows');
 });
 
 test('digital: the old seven filters are read once into the three (2026-12-15)', () => {
@@ -244,7 +248,7 @@ test('digital: rows are coloured and ordered by worth (2026-12-15)', () => {
 
 test('digital: a new station makes one sound, by what it is and whether it can be called', () => {
   const advice = { calls: Object.fromEntries(([['V31ZZ', 'entity', 'New DXCC: Belize'], ['K5ZZQ', 'state-confirm', 'Unconfirmed state: Texas'], ['W8ZZD', 'call', 'Never contacted'], ['K4ZZG', 'grid-confirm', 'Unconfirmed grid 20m: EM73, no QRZ confirmation yet']] as const)
-    .map(([c, kind, text]) => [c, { hears: null, why: [{ kind, text, big: kind === 'entity' }], worked: null, missed: 0, score: 1 }])) } as NewOptions['advice'];
+    .map(([c, kind, text]) => [c, { hears: null, why: [{ kind, text, big: kind === 'entity' }], worked: null, missed: 0, score: 1, grid: { g: 'EK57', have: 'yes' as const } }])) } as NewOptions['advice'];
   const f: Filters = { cqOnly: false, looking: 'award', longShots: false };
   const found = (msgs: [string, number, Partial<WDecode>?][], o: Partial<NewOptions> = {}) => {
     const i = inst(msgs.map(([m, s, x]) => dec(m, s, x)));
@@ -257,6 +261,8 @@ test('digital: a new station makes one sound, by what it is and whether it can b
   assert.equal(passes(dec('CQ W8ZZD EN82', 20), f, { inst: inst([]), awards: undefined, advice }), false, 'never contacted is no award');
   assert.deepEqual(found([['K9ZZA V31ZZ -12', 20], ['K9ZZA K5ZZQ -12', 20]]), [], 'busy with someone else');
   assert.deepEqual(found([['K9ZZA V31ZZ -12', 50], ['K9ZZA V31ZZ RR73', 20]]), ['V31ZZ big'], 'free now');
+  const noGrid = { calls: { ...advice!.calls, V31ZZ: { ...advice!.calls.V31ZZ!, grid: undefined } } };
+  assert.deepEqual(found([['K9ZZA V31ZZ -12', 50], ['K9ZZA V31ZZ RR73', 20]], { advice: noGrid }), [], 'free now, but it never sent its grid: no row, no sound (2026-12-15)');
   assert.deepEqual(found([['CQ V31ZZ EK57', 50], ['K9ZZA V31ZZ -12', 20]]), [], 'taken since');
   const mid = { busy: 'K9ZZA' };
   assert.deepEqual(found([['CQ V31ZZ EK57', 20], ['CQ K5ZZQ EM10', 20]], mid), ['V31ZZ big'], 'in a contact: only the big ones');

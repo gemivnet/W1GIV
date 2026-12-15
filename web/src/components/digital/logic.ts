@@ -189,7 +189,11 @@ export function longShot(d: WDecode, a: CallAdvice | undefined): boolean {
 /** Whether the band activity filters let a row through. `action`: what a click on it does, when known. */
 export function passes(d: WDecode, f: Filters, o: { inst: WInstance; awards: WsjtxReply['awards']; advice: { calls: Record<string, CallAdvice> } | null; action?: RowAction | null }): boolean {
   const a = d.call ? o.advice?.calls[d.call] : undefined;
-  return !!d.toMe || (
+  if (d.toMe) return true;
+  // someone else's 73 or RR73 shows only once the station has sent its own grid on the air (the owner, 2026-12-15:
+  // "i dont even want to see 73s unless i have a confirmed CQ grid"); the station being called still shows
+  if (/^(RR73|73)$/.test(wordsOf(d.message).at(-1) ?? '') && !a?.grid && !(d.call && bare(d.call) === bare(o.inst.status?.dxCall))) return false;
+  return (
     (!f.longShots || !longShot(d, a) || !!d.wspr || rare(d, o) || (!!d.call && bare(d.call) === bare(o.inst.status?.dxCall)))
     && (!f.cqOnly || (d.cq && !workedHere(d) && !d.notForMe) || o.action === 'tail' || o.action === 'rescue')
     && (!seeking(f) || needs(d, o) || !!newGrid(a, f)));
