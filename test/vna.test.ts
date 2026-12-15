@@ -12,7 +12,7 @@ import { hubFor } from '../src/features/wsjtx.ts';
 import * as rf from '../src/features/vna/rf.ts';
 import { Agent, NanoVNA, VnaError, checkStandards, combine, correct, solveCal, type Scan } from '../src/features/vna/device.ts';
 import { normalize, sweepsOf, TEMPLATES } from '../src/features/vna/profiles.ts';
-import { atAntenna, compare, farEnd, summarize, sweepData, tunerNeeded, zAt, type Run } from '../src/features/vna/analysis.ts';
+import { atAntenna, compare, farEnd, spikesOf, summarize, sweepData, tunerNeeded, zAt, type Run } from '../src/features/vna/analysis.ts';
 import { analyse, calibrate, importScan, inferLocation, listScans, measure, readTouchstone, saveProfile, stateOf, status } from '../src/features/vna/index.ts';
 
 const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
@@ -98,6 +98,19 @@ test('summarize: from the shack the far end is picked out by its distance, so an
   assert.ok(uhf.gated && Math.abs(uhf.gated.magShack - 0.15) < 0.01, JSON.stringify(uhf));
   assert.ok(uhf.swrRange && uhf.swrRange[0] < uhf.swrAntenna && uhf.swrAntenna < uhf.swrRange[1]);
   assert.equal(uhf.uncertain, false);
+});
+
+test('spikes: one point off both neighbours is the analyser, a long line turning fast is not', () => {
+  const run = lineRun(1, [[0.03, 0.05], [17, 0.3]]);
+  const w = run.sweeps.wide!;
+  assert.deepEqual(spikesOf(w), []);
+  const flat = lineRun(2, [[0.03, 0.05]]), v = flat.sweeps.wide!;
+  v.g!.re[700] = v.g!.re[700]! + 0.08; v.mag[700] = Math.hypot(v.g!.re[700]!, v.g!.im[700]!);
+  assert.deepEqual(spikesOf(v), [700]);
+  const prof = normalize({ ...TEMPLATES.vhfUhf!.profile, markers: [] });
+  const sum = summarize(flat, prof);
+  assert.equal(sum.spikes.length, 1);
+  assert.ok(Math.abs(sum.spikes[0]!.f - 750e6) < 1);
 });
 
 test('zAt: between sweep points on a long line the reflection keeps its size', () => {

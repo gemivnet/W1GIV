@@ -290,7 +290,7 @@ function Calibrate({ st, act, waitJob }: { st: VnaStatus | null; act: (fn: () =>
         </div>
       </>}
       {job && <Progress job={job} />}
-      {result?.ok && <div role="status" style={{ fontSize: 13 }}>Calibrated {result.grids} sweep{result.grids === 1 ? '' : 's'}. Reading the LOAD again on the HF sweep gives {result.loadRlDb?.toFixed(0)} dB{(result.loadRlDb ?? 99) < 30 ? ': something moved between readings; check the LOAD is screwed on firmly and calibrate again' : ', so nothing moved while it was taken'} (a repeat check, not a test of the standards themselves). Put your SMA-to-coax adapter on PORT 1 and use the same one every time.</div>}
+      {result?.ok && <div role="status" style={{ fontSize: 13 }}>Calibrated {result.grids} sweep{result.grids === 1 ? '' : 's'}. Reading the LOAD again on every sweep gives {result.loadRlDb?.toFixed(0)} dB at worst{(result.loadRlDb ?? 99) < 30 ? ': something moved between readings; check the LOAD is screwed on firmly and calibrate again' : ', so nothing moved while it was taken'} (a repeat check, not a test of the standards themselves). Put your SMA-to-coax adapter on PORT 1 and use the same one every time.</div>}
       {result && !result.ok && <div role="alert" style={{ fontSize: 13, color: '#B0001A' }}>Not saved: {result.problems.join('; ')}. Start again with the OPEN.</div>}
     </div>
   );
@@ -471,6 +471,7 @@ function ScanView({ an }: { an: Analysis }) {
             </div>); })()}
         </div>
       )}
+      {(an.spikes?.length ?? 0) > 0 && <div style={{ fontSize: 12, color: 'var(--muted)' }}>{an.spikes!.length === 1 ? 'One point jumps' : `${an.spikes!.length} points jump`} away from both neighbours, the analyser's own spurs ({an.spikes!.slice(0, 4).map((x) => `${fmtMhz(x.f)} MHz`).join(', ')}{an.spikes!.length > 4 ? ', ...' : ''}): left out of the band figures.</div>}
       {an.markers.length > 0 && <div style={{ fontSize: 13, display: 'flex', gap: 16, flexWrap: 'wrap' }}>{an.markers.map((m) => <span key={m.f}><b>{fmtMhz(m.f)} MHz</b>: SWR {fmtSwr(m.swr)}, return loss {m.rl.toFixed(1)} dB{m.z ? `, ${zText(m.z)}` : ''}</span>)}</div>}
 
       {zooms.length === 0 && wide.map((s) => <SwrPlot key={s.name} title={`${s.name} · ${fmtMhz(s.start)} to ${fmtMhz(s.stop)} MHz`} curves={[{ f: s.f, swr: s.swr, role: 'now' }, ...overlay(s.name)]} lo={s.start} hi={s.stop} bands={shownBands} height={200} />)}

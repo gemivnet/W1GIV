@@ -41,6 +41,7 @@ export interface Analysis {
   sweeps: { name: string; start: number; stop: number; f: number[]; swr: number[]; smith: [number, number][] | null; bands: string[] }[];
   overlays: { role: 'baseline' | 'previous'; name: string; f: number[]; swr: number[] }[];
   dtf: { ft: number[]; db: number[]; peaks: { ft: number; db: number }[]; resFt: number; farEndFt: number | null; vf: number } | null;
+  spikes?: { sweep: string; f: number }[];
   comparisons: { role: 'baseline' | 'previous'; scan: { id: number; taken: string; note: string; source: string }; findings: Finding[]; level: Level }[];
   verdict: Level | null;
 }

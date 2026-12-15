@@ -94,6 +94,30 @@ export interface Summary {
   dips: Record<string, rf.Dip[]>;
   markers: { f: number; mag: number; swr: number; rl: number; z: rf.Cx | null }[];
   dtf: { d: number[]; db: number[]; peaks: { d: number; db: number }[]; res: number; farEnd: { d: number; db: number } | null } | null;
+  /** Single points that jump away from both neighbours (the analyser's own spurs): left out of the band figures. */
+  spikes: { sweep: string; f: number }[];
+}
+
+/**
+ * Indexes of single-point spikes: a point more than 0.03 from the mean of its two neighbours, and more than four times as
+ * far as those neighbours are from each other. A long line turns the reflection fast from point to point, which makes the
+ * neighbours far apart too, so ripple is never taken for a spike (2026-12-15: 975 and 1040 MHz read 0.06 to 0.09 off).
+ */
+export function spikesOf(s: SweepData): number[] {
+  const out: number[] = [];
+  const re = s.g?.re, im = s.g?.im;
+  for (let i = 1; i < s.f.length - 1; i++) {
+    let dev: number, spread: number;
+    if (re && im) {
+      dev = Math.hypot(re[i]! - (re[i - 1]! + re[i + 1]!) / 2, im[i]! - (im[i - 1]! + im[i + 1]!) / 2);
+      spread = Math.hypot(re[i + 1]! - re[i - 1]!, im[i + 1]! - im[i - 1]!);
+    } else {
+      dev = Math.abs(s.mag[i]! - (s.mag[i - 1]! + s.mag[i + 1]!) / 2);
+      spread = Math.abs(s.mag[i + 1]! - s.mag[i - 1]!);
+    }
+    if (dev > 0.03 && dev > 4 * spread) out.push(i);
+  }
+  return out;
 }
 
 /**
@@ -202,7 +226,16 @@ export function atAntenna(profile: Profile, location: string, f: number, magHere
 }
 
 export function summarize(run: Run, profile: Profile): Summary {
-  const out: Summary = { bands: [], dips: {}, markers: [], dtf: null };
+  const out: Summary = { bands: [], dips: {}, markers: [], dtf: null, spikes: [] };
+  // band figures use each sweep with its spikes replaced by the mean of their neighbours
+  const clean = new Map<SweepData, number[]>();
+  for (const s of Object.values(run.sweeps)) {
+    const sp = spikesOf(s);
+    if (!sp.length) continue;
+    const m = s.mag.slice();
+    for (const i of sp) { m[i] = (s.mag[i - 1]! + s.mag[i + 1]!) / 2; out.spikes.push({ sweep: s.name, f: s.f[i]! }); }
+    clean.set(s, m);
+  }
   for (const s of Object.values(run.sweeps)) {
     const dips = rf.findDips(s.f, smoothedMag(s, s.f[s.f.length - 1]! - s.f[0]!));
     for (const d of dips) { d.swr = rf.swrFromMag(s.mag[d.i]!); const z = zOf(s, d.i, run.z0); if (z) d.z = z; }
@@ -222,7 +255,7 @@ export function summarize(run: Run, profile: Profile): Summary {
     const own = specs.find((s) => s.bands.some((x) => x.name === b.name));
     const s = (own && run.sweeps[own.name]) || Object.values(run.sweeps).filter((x) => covers(x, b.lo) && covers(x, b.hi)).sort((x, y) => step(x) - step(y))[0];
     if (!s) continue;
-    const st = rf.bandStats(s.f, s.mag, b.lo, b.hi);
+    const st = rf.bandStats(s.f, clean.get(s) ?? s.mag, b.lo, b.hi);
     if (!st) continue;
     let i = 0;
     for (let k = 1; k < s.f.length; k++) if (Math.abs(s.f[k]! - st.fBest) < Math.abs(s.f[i]! - st.fBest)) i = k;

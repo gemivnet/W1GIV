@@ -234,7 +234,7 @@ export function analyse(log: Log, id: number) {
     bands: summ.bands.map((s) => ({ band: s.band, lo: s.lo / MHZ, hi: s.hi / MHZ, sweep: s.sweep, swrLo: s.swrLo, swrMid: s.swrMid, swrHi: s.swrHi, swrBest: s.swrBest, fBest: s.fBest / MHZ, swrWorst: s.swrWorst, swrMedian: s.swrMedian, pctLe2: s.pctLe2, zBest: zj(s.zBest), bw2: s.bw2 ? [s.bw2[0] / MHZ, s.bw2[1] / MHZ, s.bw2[2], s.bw2[3]] : null, dip: s.dip ? { f: s.dip.f / MHZ, swr: s.dip.swr } : null, deepest: s.deepest ? { f: s.deepest.f / MHZ, swr: s.deepest.swr } : null, tuner: s.tuner, atAntenna: s.atAntenna })),
     dips: Object.fromEntries(Object.entries(summ.dips).map(([k, v]) => [k, v.map((d) => ({ f: d.f / MHZ, swr: d.swr, z: zj(d.z) }))])),
     markers: summ.markers.map((m) => ({ f: m.f / MHZ, swr: m.swr, rl: m.rl, z: zj(m.z) })),
-    sweeps, overlays, dtf, comparisons,
+    sweeps, overlays, dtf, comparisons, spikes: summ.spikes.map((x) => ({ sweep: x.sweep, f: x.f / MHZ })),
     verdict: comparisons.length ? comparisons.map((c) => c.level).reduce<Level>((a, l) => (l === 'changed' || (l === 'watch' && a === 'ok') ? l : a), 'ok') : null,
   };
 }
@@ -402,17 +402,21 @@ export function calibrate(cfg: Config, log: Log, standard: string, antennas: num
       const k = gridKey(g);
       put.run(k, g.start, g.stop, g.points, JSON.stringify(solveCal(cal.raw.open.get(k)!, cal.raw.short.get(k)!, got.get(k)!)), t, device, reads);
     }
-    // The LOAD is still on: corrected, it should reflect almost nothing. Catches a loose connector or a standard that moved.
-    job.text = 'checking the LOAD';
-    const g0 = cal.grids[0]!, again = await st.vna.scan(g0.start, g0.stop, g0.points, { raw: true });
-    const terms = termsFor(log, g0, again.f)!;
-    const c = correct(again, terms.terms), ms = rf.mags(c).sort((a, b) => a - b);
-    const loadRl = rf.returnLoss(ms[Math.floor(0.95 * (ms.length - 1))]!);
-    // a repeat reading of the same LOAD on the first grid only: it shows nothing moved, not that the standards are good,
-    // so it is stored on that grid alone (it used to be stamped on all of them, the 900-1200 MHz one included)
-    log.db.prepare('UPDATE vna_cal SET load_rl = ? WHERE grid = ?').run(loadRl, gridKey(g0));
+    // The LOAD is still on: read it once more on every grid and correct it, it should reflect almost nothing. That is a
+    // repeat check (nothing moved, no connector came loose between readings), not a test of the standards themselves, so
+    // each grid keeps its own figure (until 2026-12-15 the first grid's was stamped on all of them) and the worst is shown.
+    const setRl = log.db.prepare('UPDATE vna_cal SET load_rl = ? WHERE grid = ?');
+    let worst = Infinity;
+    for (const g of cal.grids) {
+      job.text = `checking the LOAD: ${describeSweep(g)}`;
+      const again = await st.vna.scan(g.start, g.stop, g.points, { raw: true });
+      const c = correct(again, termsFor(log, g, again.f)!.terms), ms = rf.mags(c).sort((a, b) => a - b);
+      const rl = rf.returnLoss(ms[Math.floor(0.95 * (ms.length - 1))]!);
+      setRl.run(rl, gridKey(g));
+      worst = Math.min(worst, rl);
+    }
     st.cal = null;
-    return { standard: std, ok: true, problems: [], loadRlDb: loadRl, grids: cal.grids.length };
+    return { standard: std, ok: true, problems: [], loadRlDb: worst, grids: cal.grids.length };
   });
 }
 
