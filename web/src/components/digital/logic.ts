@@ -31,9 +31,12 @@ export function rowTier(d: WDecode, action: RowAction | null, a: CallAdvice | un
 }
 /** Sort order inside a period: what is for him first, then by worth. */
 export const TIER_RANK: Record<RowTier, number> = { you: 0, must: 1, worth: 2, plain: 3, skip: 4, busy: 5 };
-/** Row colours: to you light red, must blue, worth a try light green, skip grey; the others alternate by period. */
-export function rowColor(t: RowTier, period: number): string | undefined {
+/** Row colours: to you light red, a tail-end light purple (the owner, 2026-12-15: not blue like a CQ), must blue, worth a
+ *  try light green, skip grey; the others alternate by period. */
+export const TAIL_COLOR = '#EEE5FA';
+export function rowColor(t: RowTier, period: number, tail = false): string | undefined {
   if (t === 'you') return '#FAD4D4';
+  if (tail && t !== 'skip' && t !== 'busy') return TAIL_COLOR;
   if (t === 'must') return '#E4EEFD';
   if (t === 'worth') return '#E8F5EB';
   if (t === 'skip') return '#EEEFF1';

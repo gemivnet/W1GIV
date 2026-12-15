@@ -6,7 +6,7 @@ import { CallLink, qrzUrl } from '../CallLink';
 import { gridPath } from '../../geo';
 import { answerDeadline, periodStart, waitsForNext, type WDecode, type WInstance, type WsjtxReply } from '../../api/wsjtx';
 import type { DigitalAdvice } from '../../api/digital';
-import { FILTER_KEYS, TIER_RANK, bare, storedFilters, callerDecode, newGrid, passes, seeking, rowAction, rowChips, rowColor, rowCtx, rowTier, waitingCallers, workedHere, workingNow, type Filters, type Looking, type RowAction, type RowChip, type RowTier } from './logic';
+import { FILTER_KEYS, TAIL_COLOR, TIER_RANK, bare, storedFilters, callerDecode, newGrid, passes, seeking, rowAction, rowChips, rowColor, rowCtx, rowTier, waitingCallers, workedHere, workingNow, type Filters, type Looking, type RowAction, type RowChip, type RowTier } from './logic';
 import { useNow, useWidth } from './useWsjtx';
 
 /** "050915" -> "05:09:15" */
@@ -54,7 +54,7 @@ const Row = memo(function Row(p: RowProps) {
     <tr data-seq={d.seq} data-ans={p.action ?? undefined} className={p.action ? 'click' : undefined} title={p.action === 'answer' ? `Answer ${d.call}` : p.action ? why : undefined}
       onClick={p.action ? () => p.onPick(d.seq) : undefined} tabIndex={p.action ? 0 : undefined}
       onKeyDown={p.action ? (e) => { if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); p.onPick(d.seq, true); } } : undefined}
-      style={{ background: rowColor(p.tier, p.period), opacity: p.action || p.period === 0 || d.toMe ? 1 : 0.85, color: dim ? GRAY : undefined }}>
+      style={{ background: rowColor(p.tier, p.period, p.action === 'tail'), opacity: p.action || p.period === 0 || d.toMe ? 1 : 0.85, color: dim ? GRAY : undefined }}>
       {p.advanced && <td className="m" style={{ color: 'var(--muted)' }}>{d.utc}</td>}
       <td className="m">{signed(d.snr)}</td>
       {p.advanced && <><td className="m" style={{ color: 'var(--muted)' }}>{d.dt.toFixed(1)}</td><td className="m">{d.df}</td></>}
@@ -78,7 +78,7 @@ const Card = memo(function Card(p: RowProps) {
   return (
     <div className="dg-card" data-seq={d.seq} data-ans={p.action ?? undefined} role={p.action ? 'button' : undefined} tabIndex={p.action ? 0 : undefined} aria-label={p.action ? `${label}: ${d.message}` : undefined} title={p.action ? why : undefined}
       onClick={p.action ? () => p.onPick(d.seq) : undefined} onKeyDown={p.action ? (e) => { if (e.key === 'Enter' && !e.repeat && e.target === e.currentTarget) { e.preventDefault(); p.onPick(d.seq, true); } } : undefined}
-      style={{ background: rowColor(p.tier, p.period), opacity: p.action || p.period === 0 || d.toMe ? 1 : 0.85, color: dim ? GRAY : undefined, cursor: p.action ? 'pointer' : undefined, minHeight: quiet ? undefined : 58, paddingBlock: quiet ? 4 : undefined }}>
+      style={{ background: rowColor(p.tier, p.period, p.action === 'tail'), opacity: p.action || p.period === 0 || d.toMe ? 1 : 0.85, color: dim ? GRAY : undefined, cursor: p.action ? 'pointer' : undefined, minHeight: quiet ? undefined : 58, paddingBlock: quiet ? 4 : undefined }}>
       <div style={{ minWidth: 0 }}>
         <div className="dg-ell m" style={{ fontSize: 13.5 }}><span style={{ display: 'inline-block', width: 34, color: dim ? undefined : 'var(--muted)' }}>{signed(d.snr)}</span><span style={{ fontWeight: hi || p.action ? 600 : 400 }}>{d.message}</span></div>
         {!quiet && <div style={{ display: 'flex', gap: 6, alignItems: 'center', minWidth: 0, marginTop: 3 }}>
@@ -237,7 +237,7 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
         ) : checks}
       </div>
       {!narrow && <div style={{ display: 'flex', gap: 10, fontSize: 11, color: 'var(--muted)', alignItems: 'center', padding: '0 14px 8px' }} aria-label="Colors">
-        {([['#FAD4D4', 'To you'], ['#E4EEFD', 'New: work it'], ['#E8F5EB', 'Worth a try'], ['#EEEFF1', 'Skip']] as const).map(([c, t]) => (
+        {([['#FAD4D4', 'To you'], ['#E4EEFD', 'New: work it'], ['#E8F5EB', 'Worth a try'], [TAIL_COLOR, 'Tail-end'], ['#EEEFF1', 'Skip']] as const).map(([c, t]) => (
           <span key={t} style={{ display: 'flex', gap: 4, alignItems: 'center' }}><span style={{ width: 10, height: 10, borderRadius: 3, background: c, border: '1px solid var(--line)' }} />{t}</span>))}
         <span style={{ marginLeft: 4 }}>Best first in each period.</span>
       </div>}
