@@ -15,3 +15,4 @@ dist/
 
 # the desktop NanoVNA tool folder and its scans (owner data)
 /VNA/
+__pycache__/
