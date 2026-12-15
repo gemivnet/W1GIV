@@ -64,6 +64,10 @@ contact: load it before changing anything that can transmit, and before any push
   With it ticked EVERY UDP Reply turns Enable Tx on, so nothing may send one that is not meant to transmit, and a 73 that
   ends our contact is never answered (WSJT-X 3.0.2 would keep the click and key on a later message). The box must be
   pressed, not toggled: WSJT-X restores its own copy on a mode change, updated only by a click.
+- Any Reply, Tx button click (a Configure with generate, a free text sent) or Tx frequency change that reaches WSJT-X
+  while it transmits restarts that transmission with the new message (`if(m_transmitting) m_restart=true`; ALL.TXT then
+  holds two Tx lines for one slot). So nothing may answer another station while a report or RR73 is going out or is
+  next (`exchangeWith` in queuenext.ts): a click then is queued. Our `sent` and perf_tx follow such a restart.
 - A UDP Configure with "generate messages" set clicks WSJT-X 3.0's Generate Std Msgs button, which queues a click on
   Tx1 (`QTimer::singleShot(0, ...)`). A Reply sent right after it can be undone by that click, so a Configure that
   comes before a Reply never sets it; processMessage writes the messages for the new call itself.
