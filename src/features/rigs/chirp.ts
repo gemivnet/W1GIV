@@ -124,9 +124,14 @@ const HEAD = ['Location', 'Name', 'Frequency', 'Duplex', 'Offset', 'Tone', 'rTon
 const q = (t: string) => { const s = /^['=+\-@\t\r]/.test(t) ? `'${t}` : t; return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 const unq = (s: string) => (/^'['=+\-@]/.test(s) ? s.slice(1) : s);
 
-/** Write CHIRP CSV; `location` is the channel number to use for each row. */
-export function writeChirp(rows: (MemoryInput & { location: number })[]): string {
+/**
+ * Write CHIRP CSV; `location` is the channel number to use for each row. `watts` fills the Power column (the radio's
+ * maximum when known): CHIRP refuses a row whose Power is empty ("Invalid power specification"), so without one it gets
+ * CHIRP's own default, 50 W, which an importing radio maps to its nearest level.
+ */
+export function writeChirp(rows: (MemoryInput & { location: number })[], watts?: number | null): string {
   const lines = [HEAD.join(',')];
+  const power = `${watts && watts > 0 ? +watts.toFixed(1) : 50}W`;
   for (const r of rows) {
     const off = noTransmit(r);
     const duplex = off ? 'off' : r.offset > 0 ? '+' : r.offset < 0 ? '-' : '';
@@ -136,7 +141,7 @@ export function writeChirp(rows: (MemoryInput & { location: number })[]): string
     const code = dtcs?.[1] ?? '023';
     lines.push([
       String(r.location), q(r.name), (r.freq / 1e6).toFixed(6), duplex, (off ? 0 : Math.abs(r.offset) / 1e6).toFixed(6), tone,
-      toneStr, toneStr, code, dtcs?.[2] ?? 'NN', code, 'Tone->Tone', TO_CHIRP[r.mode.toUpperCase()] ?? r.mode, '5.00', '', '', q(r.notes), '', '', '', '',
+      toneStr, toneStr, code, dtcs?.[2] ?? 'NN', code, 'Tone->Tone', TO_CHIRP[r.mode.toUpperCase()] ?? r.mode, '5.00', '', power, q(r.notes), '', '', '', '',
     ].join(','));
   }
   return lines.join('\r\n') + '\r\n';

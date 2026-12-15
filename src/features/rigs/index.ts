@@ -554,7 +554,8 @@ export function exportChirp(log: Log, opts: { rig?: number; group?: string } = {
   if (opts.group) mems = mems.filter((m) => m.group === opts.group);
   if (opts.rig) {
     const rows = mems.flatMap((m) => m.radios.filter((r) => r.rig === opts.rig).map((r) => ({ ...m, location: r.channel })));
-    return writeChirp(rows.sort((a, b) => a.location - b.location));
+    const rig = log.db.prepare('SELECT max_power FROM rigs_rigs WHERE id = ?').get(opts.rig) as { max_power: number | null } | undefined;
+    return writeChirp(rows.sort((a, b) => a.location - b.location), rig?.max_power);
   }
   return writeChirp(mems.map((m, i) => ({ ...m, location: i + 1 })));
 }

@@ -311,6 +311,11 @@ test('CHIRP: Duplex off is kept as receive only, DTCS and Cross go into the note
   const back = parseChirp(writeChirp(got.map((g) => ({ ...g, location: g.location ?? 0 }))));
   assert.match(writeChirp([{ ...got[0]!, location: 5 }]).split('\r\n')[1]!, /^5,WX,162\.550000,off,/);
   assert.deepEqual(back.map((b) => b.notes), got.map((g) => g.notes));
+  // CHIRP refuses a row with an empty Power ("Invalid power specification"): the radio's maximum, else CHIRP's 50 W
+  const cells = (csv: string) => { const [h, row] = csv.split('\r\n'); const hs = csvSplit(h!); return csvSplit(row!)[hs.indexOf('Power')]; };
+  assert.equal(cells(writeChirp([{ ...got[0]!, location: 1 }])), '50W');
+  assert.equal(cells(writeChirp([{ ...got[0]!, location: 1 }], 5)), '5W');
+  assert.equal(cells(writeChirp([{ ...got[0]!, location: 1 }], 0.5)), '0.5W');
   const log = freshLog();
   const r = importChirp(log, CHIRP_RISKY);
   assert.equal(r.added, 3);
