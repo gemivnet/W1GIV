@@ -141,3 +141,18 @@ export function lastGrid(log: Log, call: string, now = Date.now()): string | nul
   m.set(c, { g, t: now });
   return g;
 }
+
+/**
+ * The grid a station sent over the air on this band in the hour up to `at` (ms), or null. Fills a logged contact that
+ * WSJT-X sent without one: a tail-end skips the grid exchange (2026-12-15, K5XI was logged with no grid though it had
+ * sent DM52 two minutes earlier).
+ */
+export function gridSent(log: Log, call: string, band: string, at: number): string | null {
+  flush(log);
+  for (const r of log.db.prepare('SELECT message FROM digital_messages WHERE call = ? AND band = ? AND at <= ? AND at >= ? ORDER BY at DESC LIMIT 300')
+    .all(call.toUpperCase(), band.toUpperCase(), at, at - 3600_000) as { message: string }[]) {
+    const last = r.message.trim().split(/\s+/).at(-1)!.toUpperCase();
+    if (last !== 'RR73' && /^[A-R]{2}\d{2}$/.test(last)) return last;
+  }
+  return null;
+}

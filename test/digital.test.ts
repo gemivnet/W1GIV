@@ -8,11 +8,11 @@ import { createServer, type Socket } from 'node:net';
 import { Log } from '../src/db.ts';
 import { parseStations, type Config } from '../src/config.ts';
 import { applySchemas } from '../src/features/index.ts';
-import { encode, hubFor, type WDecode, type WStatus } from '../src/features/wsjtx.ts';
+import { encode, hubFor, stampGrid, type WDecode, type WStatus } from '../src/features/wsjtx.ts';
 import { advice, digital, forget } from '../src/features/digital/index.ts';
 import { flush, lastGrid, read, recordMessage, search } from '../src/features/digital/messages.ts';
 import { evidence, hearsFor } from '../src/features/digital/hears.ts';
-import { groupTries, latest, missedOn, odds, settle, type TryCtx } from '../src/features/digital/tries.ts';
+import { groupTries, latest, markTails, missedOn, odds, settle, type TryCtx } from '../src/features/digital/tries.ts';
 import { pickBest, score, tierOf, type Candidate } from '../src/features/digital/rank.ts';
 import { whyFor, workedOf, type Why } from '../src/features/digital/awards.ts';
 import { answerSpot, bandsNow, cqSpot, quietSpots, review, sessionNow, usualHours } from '../src/features/digital/bands.ts';
@@ -224,7 +224,7 @@ test('tries: grouped, counted, and not judged before they end or before messages
   settle(log, ctx); assert.equal(latest(log).length, 1, 'again changes nothing');
   assert.equal(missedOn(log, '20M').get('W8ZZD')!.n, 1);
   assert.equal(missedOn(log, '40M').size, 0);
-  assert.deepEqual(odds(log), { tries: 1, answered: 0, percentReady: false, calibration: null });
+  assert.deepEqual(odds(log), { tries: 1, answered: 0, percentReady: false, calibration: null, tails: { n: 0, worked: 0 } });
   const early = setup();
   tx(early, now - 300_000, `W8ZZD ${ME} EN52`); msg(early, now - 100_000, 'CQ W0ZZZ DM79');
   settle(early, ctx); assert.equal(latest(early).length, 0);
@@ -243,10 +243,10 @@ test('tries: a contact in the log shows at once, without waiting out the turn af
 });
 
 test('odds: plain counts until 200 tries, then how the evidence did', () => {
-  const log = setup(), ins = log.db.prepare("INSERT INTO digital_tries VALUES (?, ?, 'K9ZZA', '20M', 'FT8', 1, ?, ?, '', 'unknown', ?, ?, ?)");
+  const log = setup(), ins = log.db.prepare("INSERT INTO digital_tries (id, until, call, band, mode, tries, outcome, cause, text, confidence, cold, answered, heard) VALUES (?, ?, 'K9ZZA', '20M', 'FT8', 1, ?, ?, '', 'unknown', ?, ?, ?)");
   for (let i = 0; i < 199; i++) ins.run(i + 1, i + 2, 'no-answer', 'unknown', 1, i % 4 === 0 ? 1 : 0, i % 2);
   ins.run(5000, 5001, 'no-answer', 'you', 1, 0, 0); ins.run(5002, 5003, 'lost', 'faded', 0, 1, 0); // our fault, and their call: not counted
-  assert.deepEqual(odds(log), { tries: 199, answered: 50, percentReady: false, calibration: null });
+  assert.deepEqual(odds(log), { tries: 199, answered: 50, percentReady: false, calibration: null, tails: { n: 0, worked: 0 } });
   ins.run(6000, 6001, 'no-answer', 'unknown', 1, 0, 1);
   const o = odds(log);
   assert.equal(o.percentReady, true);
@@ -376,7 +376,7 @@ test('best: only a decode that can be answered, never during a contact', () => {
   assert.equal(s.ask().best, null, 'a replayed line');
   s.decode('CQ W1ZZK FN42', { at: now - 5 * P });
   assert.equal(s.ask().best, null, 'too old');
-  log.db.prepare("INSERT INTO digital_tries VALUES (?, ?, 'JA1ZZC', '20M', 'FT8', 2, 'no-answer', 'unknown', '', 'unknown', 1, 0, 0)").run(now - 300_000, now - 280_000);
+  log.db.prepare("INSERT INTO digital_tries (id, until, call, band, mode, tries, outcome, cause, text, confidence, cold, answered, heard) VALUES (?, ?, 'JA1ZZC', '20M', 'FT8', 2, 'no-answer', 'unknown', '', 'unknown', 1, 0, 0)").run(now - 300_000, now - 280_000);
   s.decode('CQ JA1ZZC PM95', { at: now });
   const a = s.ask();
   assert.equal(a.best, null, 'given up on five minutes ago');
@@ -610,7 +610,7 @@ test('session: since the last two hours of nothing', () => {
   const d = new Date(now - 1800_000).toISOString();
   qso(log, 'F5ZZX'); // long ago: France is not new
   for (const c of ['F6ZZB', 'JA1ZZC']) qso(log, c, { QSO_DATE: d.slice(0, 10).replace(/-/g, ''), TIME_ON: d.slice(11, 19).replace(/:/g, '') });
-  log.db.prepare("INSERT INTO digital_tries VALUES (?, ?, 'W8ZZD', '20M', 'FT8', 1, 'no-answer', 'unknown', '', 'unknown', 1, 0, 0)").run(now - 3600_000, now - 3580_000);
+  log.db.prepare("INSERT INTO digital_tries (id, until, call, band, mode, tries, outcome, cause, text, confidence, cold, answered, heard) VALUES (?, ?, 'W8ZZD', '20M', 'FT8', 1, 'no-answer', 'unknown', '', 'unknown', 1, 0, 0)").run(now - 3600_000, now - 3580_000);
   const s = sessionNow(log)!;
   assert.equal(Date.parse(s.since), now - 3600_000);
   assert.deepEqual([s.qsos, s.perHour, s.called, s.unanswered, s.newOnes], [2, 2, 1, 1, 1]);
@@ -753,4 +753,34 @@ test('grids: only as a station sent them on the air, never from a callbook (the 
   assert.equal(lastGrid(log, 'K9ZZA', t + 600_000), 'EM48', 'the CQ before its RR73, which only looks like a grid');
   assert.equal(lastGrid(log, 'W8ZZD', t + 600_000), 'EN82', 'an R with the grid');
   assert.equal(lastGrid(log, 'K9ZZA', t + 600_000 + 1), 'EM48', 'asked again from memory');
+});
+
+test('tries: a tail-end is marked, said plainly, and counted apart (the owner, 2026-12-15)', () => {
+  // K9ZZA ends its contact with K5ZZQ the period before our first call
+  const r = tryOf({ heard: [[-1, 'K5ZZQ K9ZZA RR73']] })!;
+  assert.deepEqual([r.tail, r.outcome, r.text], [true, 'no-answer', 'They were not heard again after their contact.']);
+  assert.equal(tryOf({ heard: [[-1, 'K5ZZQ K9ZZA 73'], [1, 'CQ W8ZZD EN82'], [3, 'K4ZZG K9ZZA EM73']] })!.tail, true, 'a 73 too');
+  assert.equal(tryOf({ heard: [[-6, 'K5ZZQ K9ZZA RR73']] })!.tail, false, 'too long before our call');
+  assert.equal(tryOf({ heard: [[-1, 'CQ K9ZZA EN51']] })!.tail, false, 'a CQ is no tail');
+  assert.match(tryOf({ heard: [] })!.text, /not known why/i, 'not a tail: as before');
+  const log = setup(), t0 = Math.floor((Date.now() - 600_000) / P) * P;
+  msg(log, t0 - 40 * P, 'CQ W0ZZZ DM79'); msg(log, t0 - P, 'K5ZZQ K9ZZA RR73');
+  tx(log, t0 + 500, `K9ZZA ${ME} EN52`); tx(log, t0 + P + 500, `K9ZZA ${ME} -10`);
+  msg(log, t0 + P / 2, `${ME} K9ZZA -06`); msg(log, t0 + 2 * P, `${ME} K9ZZA RR73`);
+  qso(log, 'K9ZZA', { QSO_DATE: new Date(t0).toISOString().slice(0, 10).replace(/-/g, ''), TIME_ON: new Date(t0).toISOString().slice(11, 19).replace(/:/g, '') });
+  settle(log, ctx);
+  assert.deepEqual(odds(log).tails, { n: 1, worked: 1 });
+  // a table from before: the column is added and old tail-ends found from the messages kept
+  log.db.exec('UPDATE digital_tries SET tail = 0');
+  assert.equal(markTails(log, ME), 1);
+});
+
+test('log: a tail-end logged with no grid gets the one the station sent on the air (2026-12-15)', () => {
+  const log = setup(), at = Date.parse('2026-12-15T17:41:15Z');
+  msg(log, at, 'K5ZZQ K9ZZA EM48'); msg(log, at + 2 * P, 'K5ZZQ K9ZZA 73');
+  const rec = (o: Record<string, string> = {}) => ({ CALL: 'K9ZZA', BAND: '20M', QSO_DATE: '20261215', TIME_ON: '174300', TIME_OFF: '174345', ...o });
+  const a = rec(); stampGrid(log, a); assert.equal(a.GRIDSQUARE, 'EM48');
+  const b = rec({ GRIDSQUARE: 'EM49' }); stampGrid(log, b); assert.equal(b.GRIDSQUARE, 'EM49', 'WSJT-X had one: kept');
+  const c = rec({ BAND: '40M' }); stampGrid(log, c); assert.equal(c.GRIDSQUARE, undefined, 'another band');
+  const d = rec({ TIME_ON: '190000', TIME_OFF: '190030' }); stampGrid(log, d); assert.equal(d.GRIDSQUARE, undefined, 'over an hour old');
 });

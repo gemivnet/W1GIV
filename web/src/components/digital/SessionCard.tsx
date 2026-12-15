@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { digitalApi, type DecodeRow, type DigitalAdvice } from '../../api/digital';
 import { usePoll } from '../../api/spots';
-import { tryText } from './logic';
+import { TAIL_COLOR, tryText } from './logic';
 import { CallLink } from '../CallLink';
 
 const hm = (iso: string) => iso.slice(11, 16);
@@ -23,13 +23,14 @@ export function SessionCard({ advice, onLog }: { advice: DigitalAdvice; onLog: (
         </div>
       ) : <div className="dim" style={{ fontSize: 13 }}>Nothing yet.</div>}
       {o && o.tries > 0 && <div className="dim" style={{ fontSize: 12 }} title={o.calibration ?? undefined}>{o.percentReady ? `${Math.round((o.answered / o.tries) * 100)}% of your calls get an answer (${o.answered} of ${o.tries}).${o.calibration ? ` ${o.calibration}` : ''}` : `${o.answered} of ${plural(o.tries, 'call')} answered so far.`}{o.record ? ` ${o.record}` : ''}</div>}
+      {o?.tails && o.tails.n > 0 && <div className="dim" style={{ fontSize: 12 }} title="Calls to a station as its contact with someone else ended, counted apart from the calls above">Tail-ends: {o.tails.worked} of {plural(o.tails.n, 'call')} worked.</div>}
       {tries.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12 }}>
           <span className="lbl">LAST CALLS</span>
           {tries.map((t) => (
             <div key={t.id} style={{ display: 'grid', gridTemplateColumns: '38px minmax(0,1fr)', gap: 8 }} title={t.confidence === 'maybe' ? 'A guess' : undefined}>
               <span className="m dim">{hm(t.at)}</span>
-              <span style={{ color: t.outcome === 'worked' ? '#1E6B34' : 'var(--ink2)' }}>{tryText(t)}{/not in the log/.test(t.text) && Date.now() - Date.parse(t.at) < 1_500_000 && <> <button className="btn" style={{ minHeight: 26, padding: '0 8px', fontSize: 12 }} onClick={() => onLog(t.call)}>Log it</button></>}</span>
+              <span style={{ color: t.outcome === 'worked' ? '#1E6B34' : 'var(--ink2)' }}>{t.tail && <span className="chip" style={{ background: TAIL_COLOR, color: '#5B3A8C', marginRight: 6, fontSize: 11 }} title="Called as their contact with someone else ended">Tail</span>}{tryText(t)}{/not in the log/.test(t.text) && Date.now() - Date.parse(t.at) < 1_500_000 && <> <button className="btn" style={{ minHeight: 26, padding: '0 8px', fontSize: 12 }} onClick={() => onLog(t.call)}>Log it</button></>}</span>
             </div>
           ))}
         </div>

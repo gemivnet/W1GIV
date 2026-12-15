@@ -20,7 +20,7 @@ import { activeRigId, DIAL_JOBS, getRig, jobLink, readPtt, RigBusy, rigFreedAt, 
 import { check60, is60m, where60 } from '../rules60.js';
 import { recordRx, recordTx } from './perf.js';
 import { reportDecode, setReceiverSource } from './pskupload.js';
-import { recordMessage } from './digital/messages.js';
+import { gridSent, recordMessage } from './digital/messages.js';
 import { isBusy } from '../dbsafe.js';
 import { keepUnlogged, retryUnlogged, stopUnlogged, type Unlogged } from './unlogged.js';
 import { audioStep, type AudioState } from './txaudio.js';
@@ -1605,6 +1605,7 @@ export class Hub {
           if (st.status === 'online' && st.power !== undefined && Date.now() - Date.parse(st.at) < 120_000) rec.TX_PWR = wattsText(st.power);
         }
         stampMobile(this.cfg, this.log, rec);
+        stampGrid(this.log, rec);
         if (want73 && !newQsoProblems(this.cfg, [rec]).length) {
           this.dropAwait(call, rec.BAND ?? '', clock().getTime(), CALLED_MS);
           r = logOrHold(this.cfg, this.log, rec, inst.id, `${call} has not sent 73 yet.`, 'await73');
@@ -1759,6 +1760,16 @@ export function stampMobile(cfg: Config, log: Log, rec: Record<string, string>):
   if (!rec.MY_GRIDSQUARE || rec.MY_GRIDSQUARE.length < here.grid.length) rec.MY_GRIDSQUARE = here.grid;
   if (!rec.MY_STATE && here.state) rec.MY_STATE = here.state;
   if (!rec.MY_CNTY && here.county) rec.MY_CNTY = here.state ? `${here.state},${here.county}` : here.county;
+}
+
+/** A contact WSJT-X logged without the station's grid gets the one it sent on the air on that band in the hour before. */
+export function stampGrid(log: Log, rec: Record<string, string>): void {
+  if (rec.GRIDSQUARE?.trim() || !rec.CALL || !rec.BAND || !rec.QSO_DATE) return;
+  const t = rec.TIME_OFF ?? rec.TIME_ON ?? '', d = rec.QSO_DATE_OFF ?? rec.QSO_DATE;
+  const at = Date.parse(`${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}T${t.slice(0, 2)}:${t.slice(2, 4)}:${t.slice(4, 6) || '00'}Z`);
+  if (!Number.isFinite(at)) return;
+  const g = gridSent(log, rec.CALL, rec.BAND, at + 60_000);
+  if (g) rec.GRIDSQUARE = g;
 }
 
 /** Why a QSO is held: no live profile takes it, or the server never heard the station call. */

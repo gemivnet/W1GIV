@@ -45,7 +45,7 @@ export interface QsoStrip {
   /** Both reports went across, WSJT-X has not logged it: can be logged by hand. */
   canLog: boolean;
 }
-export interface TryResult { id: number; at: string; call: string; band: string; tries: number; outcome: 'worked' | 'no-answer' | 'lost'; cause: 'busy' | 'not-copied' | 'faded' | 'you' | 'unknown'; text: string; confidence: 'likely' | 'maybe' | 'unknown' }
+export interface TryResult { id: number; at: string; call: string; band: string; tries: number; outcome: 'worked' | 'no-answer' | 'lost'; cause: 'busy' | 'not-copied' | 'faded' | 'you' | 'unknown'; text: string; confidence: 'likely' | 'maybe' | 'unknown'; /** A tail-end call. */ tail?: boolean }
 export interface DigitalAdvice {
   at: string; instance: string | null; band: string;
   calls: Record<string, CallAdvice>;
@@ -62,7 +62,7 @@ export interface DigitalAdvice {
   quiet: { df: number; text: string }[];
   session: { since: string; qsos: number; perHour: number; called: number; unanswered: number; newOnes: number } | null;
   /** How often calls like these got an answer: plain counts; percent only past 200 tries, with how right it has been. */
-  odds: { tries: number; answered: number; percentReady: boolean; calibration: string | null; /** How right the chance of an answer has been. */ record?: string | null };
+  odds: { tries: number; answered: number; percentReady: boolean; calibration: string | null; /** How right the chance of an answer has been. */ record?: string | null; /** Tail-ends, counted apart. */ tails?: { n: number; worked: number } };
 }
 export interface ReviewItem { call: string; entity: string; why: string; band: string; times: number; hears: string | null; usually: string | null; last: string }
 export interface DecodeRow { at: string; band: string; mode: string; snr: number; df: number; message: string; call: string | null }
