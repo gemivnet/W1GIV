@@ -1,7 +1,7 @@
 // What the Digital page decides: which rows can be answered, who a click would drop, what a row says, when it sounds.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { awardChips, busyWith, callerDecode, cqText, forAbout, hearsChip, localQso, passes, pickQso, rowAction, rowChips, rowColor, rowCtx, unfinished, waitingCallers, workedHere, workingNow } from '../web/src/components/digital/logic.ts';
+import { awardChips, busyWith, txEnabledText, callerDecode, cqText, forAbout, hearsChip, localQso, passes, pickQso, rowAction, rowChips, rowColor, rowCtx, unfinished, waitingCallers, workedHere, workingNow } from '../web/src/components/digital/logic.ts';
 import { ALERT_KINDS, AlertGate, claim, TONES, type Claims } from '../web/src/alerts.ts';
 import { newStations, type NewOptions } from '../web/src/components/digital/newStations.ts';
 import { freeTextSaid } from '../web/src/components/WsjtxPanel.tsx';
@@ -277,4 +277,13 @@ test('digital: the weakest signal to list', () => {
   assert.equal(ok(`${ME} K9ZZA EN51`, -24), true, 'a call to us always shows');
   assert.equal(ok('CQ W8ZZD EN82', -20), true, 'so does the station being called');
   assert.equal(passes(dec('CQ V31ZZ EK57', 20, { snr: -22, needed: 'entity' }), f, { inst: i, awards: undefined, advice: null }), true, 'and a new country');
+});
+
+test('digital: the TX enabled toast says what the server asked for, never a leftover DX call (2026-12-15)', () => {
+  const ago = (s: number) => new Date(NOW - s * 1000).toISOString();
+  assert.equal(txEnabledText({ cq: true, call: null, at: ago(1) }, NOW), 'TX enabled: calling CQ.');
+  assert.equal(txEnabledText({ cq: false, call: 'K9ZZA', at: ago(1) }, NOW), 'TX enabled for K9ZZA.');
+  assert.equal(txEnabledText({ cq: false, call: 'K9ZZA', at: ago(600) }, NOW), 'TX enabled.', 'asked long ago: turned on some other way');
+  assert.equal(txEnabledText(null, NOW), 'TX enabled.');
+  assert.equal(txEnabledText({ cq: false, call: null, at: ago(1) }, NOW), 'TX enabled.', 'free text');
 });

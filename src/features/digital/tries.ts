@@ -125,7 +125,10 @@ export function settle(log: Log, ctx: TryCtx, now = Date.now(), since = now - 45
   groups.forEach((g, i) => {
     const first = g.txs[0]!, last = g.txs.at(-1)!;
     if (first.start < Math.max(since, from)) return;
-    if (now - last.start < 3 * periodMsOf(g.mode) || (i === groups.length - 1 && g.call === ctx.active)) return;
+    // a contact in the log is judged at once (it shows under Last calls as it is logged); any other waits until the
+    // station has had its turn to answer our last message
+    const done = inLog(log, g.call, g.band, first.start, last.end);
+    if (!done && (now - last.start < 3 * periodMsOf(g.mode) || (i === groups.length - 1 && g.call === ctx.active))) return;
     const v = judge(log, g, ctx);
     if (!v) return;
     const heard = log.db.prepare('SELECT 1 FROM psk_reports WHERE call = ? AND rx_call = ? AND at >= ? AND at <= ? AND upper(band) = ? LIMIT 1').get(ctx.me, g.call, Math.floor((first.start - HOUR) / 1000), Math.floor((first.start - 8000) / 1000), g.band);

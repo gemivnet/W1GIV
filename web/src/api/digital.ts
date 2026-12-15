@@ -81,7 +81,7 @@ export const digitalApi = {
   advice: (instance?: string, need = '') => get<DigitalAdvice>(`/api/digital/advice?${new URLSearchParams({ ...(instance ? { id: instance } : {}), ...(need ? { need } : {}) }).toString()}`),
   /** Needed stations decoded and not worked since `days` ago. */
   review: (days = 1) => get<{ from: string; items: ReviewItem[] }>(`/api/digital/review?days=${days}`),
-  /** Saved decodes, newest first: a call or text, 90 days kept. */
+  /** Saved decodes, newest first: a call or text; every decode is kept. */
   history: (q: string, limit = 100) => get<{ rows: DecodeRow[]; complete?: boolean; searchedTo?: string | null }>(`/api/digital/messages?q=${encodeURIComponent(q)}&limit=${limit}`),
   /** Log the contact under way (or just ended) with this station by hand. */
   logNow: (call: string) => post<{ id: number }>('/api/digital/log', { call }),

@@ -11,7 +11,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 export function SessionCard({ advice, onLog }: { advice: DigitalAdvice; onLog: (call: string) => void }) {
   const s = advice.session, tries = advice.tries.slice(0, 6), o = advice.odds;
-  const review = usePoll(() => digitalApi.review(1), [], 300_000);
+  const review = usePoll(() => digitalApi.review(1), [], 30_000);
   const missed = review.data?.items ?? [];
   if (!s && !tries.length && !missed.length) return null;
   return (
@@ -60,7 +60,7 @@ export function HistoryCard() {
   const find = () => { setBusy(true); setErr(''); digitalApi.history(q.trim(), 100).then((r) => setRes({ q: q.trim(), rows: r.rows, to: r.complete === false ? r.searchedTo ?? null : null }), (e: Error) => { setRes(null); setErr(e.message); }).finally(() => setBusy(false)); };
   return (
     <section className="card" aria-label="Decode history" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}><h2>Decode history</h2><span className="dim" style={{ fontSize: 12 }}>90 days kept</span></div>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}><h2>Decode history</h2><span className="dim" style={{ fontSize: 12 }}>Every decode kept</span></div>
       <form style={{ display: 'flex', gap: 6 }} onSubmit={(e) => { e.preventDefault(); if (q.trim()) find(); }}>
         <input className="inp m" aria-label="Search saved decodes" placeholder="Call or text" value={q} onChange={(e) => setQ(e.target.value.toUpperCase())} style={{ flex: 1, minWidth: 0 }} />
         <button className="btn" type="submit" disabled={busy || !q.trim()}>{busy ? 'Searching' : 'Search'}</button>

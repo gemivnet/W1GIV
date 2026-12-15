@@ -230,6 +230,18 @@ test('tries: grouped, counted, and not judged before they end or before messages
   settle(early, ctx); assert.equal(latest(early).length, 0);
 });
 
+test('tries: a contact in the log shows at once, without waiting out the turn after it (2026-12-15)', () => {
+  const log = setup(), now = Date.now();
+  msg(log, now - 3600_000, 'CQ W0ZZZ DM79');
+  tx(log, now - 50_000, `K9ZZA ${ME} R-05`);
+  tx(log, now - 20_000, `K9ZZA ${ME} RR73`);
+  settle(log, { ...ctx, active: 'K9ZZA' }); assert.equal(latest(log).length, 0, 'still under way');
+  const d = new Date(now - 50_000).toISOString();
+  qso(log, 'K9ZZA', { QSO_DATE: d.slice(0, 10).replace(/-/g, ''), TIME_ON: d.slice(11, 19).replace(/:/g, '') });
+  settle(log, { ...ctx, active: 'K9ZZA' });
+  assert.deepEqual(latest(log).map((r) => [r.call, r.outcome]), [['K9ZZA', 'worked']]);
+});
+
 test('odds: plain counts until 200 tries, then how the evidence did', () => {
   const log = setup(), ins = log.db.prepare("INSERT INTO digital_tries VALUES (?, ?, 'K9ZZA', '20M', 'FT8', 1, ?, ?, '', 'unknown', ?, ?, ?)");
   for (let i = 0; i < 199; i++) ins.run(i + 1, i + 2, 'no-answer', 'unknown', 1, i % 4 === 0 ? 1 : 0, i % 2);

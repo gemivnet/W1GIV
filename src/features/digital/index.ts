@@ -64,7 +64,8 @@ export function advice(cfg: Config, log: Log, id?: string, only: Only[] = []) {
   const me = callOf(cfg, inst);
   const st = inst?.status ?? null;
   const band = st ? bandOf(st.dialHz) : '';
-  keep(log, 'settle', 5000, () => { try { settleNow(cfg, log); } catch (e) { if (!isBusy(e)) throw e; } }); // busy: judged next time
+  // every advice (the page asks every 2 s): This session is meant to be live (2026-12-15, "make it real time")
+  keep(log, 'settle', 2000, () => { try { settleNow(cfg, log); } catch (e) { if (!isBusy(e)) throw e; } }); // busy: judged next time
 
   const ev = me && band ? evidence(log, me, band, now) : null;
   const here = inst && band ? inst.decodes.filter((d) => d.band === band && (!inst.bandSince || d.at >= inst.bandSince)) : [];
@@ -107,7 +108,7 @@ export function advice(cfg: Config, log: Log, id?: string, only: Only[] = []) {
     tries: latest(log),
     bands: keep(log, `bands|${me}`, 20_000, () => bandsNow(cfg, log, me)),
     quiet: inst && band ? quietSpots(inst, now) : [],
-    session: keep(log, 'session', 45_000, () => sessionNow(log)),
+    session: keep(log, 'session', 2000, () => sessionNow(log)),
     odds: keep(log, 'odds', 30_000, () => ({ ...odds(log), record: record(log) })),
   };
 
@@ -164,14 +165,14 @@ export const digital: Feature = {
         const days = Math.min(30, Math.max(1, Number(url.searchParams.get('days')) || 1));
         const a = { me: callOf(cfg, hubFor(log, cfg).pick()), days };
         flush(log);
-        return offload(cfg, log, 'digital', 'digital.review', a, () => DIGITAL_JOBS.review(cfg, log, a), 60_000);
+        return offload(cfg, log, 'digital', 'digital.review', a, () => DIGITAL_JOBS.review(cfg, log, a), 30_000);
       },
     },
     {
       method: 'GET', path: '/api/digital/messages', handle: async ({ cfg, log, url }) => {
         const limit = Math.min(1000, Math.max(1, Math.floor(Number(url.searchParams.get('limit')) || 100)));
         // a text search reads day by day: in its own thread it may take a few seconds; `searchedTo` is set when it
-        // still did not get through all 90 days
+        // still did not get back to the oldest decode
         const a = { q: url.searchParams.get('q') ?? '', limit, capMs: log.db.location() ? 8000 : 400 };
         flush(log);
         const r = await offload(cfg, log, 'digital', 'digital.search', a, () => DIGITAL_JOBS.search(cfg, log, a), 2000);

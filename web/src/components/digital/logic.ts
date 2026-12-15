@@ -325,3 +325,9 @@ export const tryText = (t: { call: string; text: string }) => (t.text.toUpperCas
 
 /** "for 2 min", "for over an hour": never a raw count of seconds. */
 export const forAbout = (s: number) => (s < 90 ? 'for a minute' : s < 3600 ? `for ${Math.round(s / 60)} min` : s < 7200 ? 'for over an hour' : 'for hours');
+
+/** The toast when Enable Tx comes on: what the server asked WSJT-X to send in the last minute, else nothing named. */
+export function txEnabledText(asked: WInstance['asked'], now: number): string {
+  const x = asked && now - Date.parse(asked.at) < 60_000 ? asked : null;
+  return x?.cq ? 'TX enabled: calling CQ.' : x?.call ? `TX enabled for ${x.call}.` : 'TX enabled.';
+}

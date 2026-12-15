@@ -15,7 +15,7 @@ import { ActionBar, type Act } from '../components/digital/ActionBar';
 import { BandActivity, useFilters } from '../components/digital/BandActivity';
 import { DIGITAL_CSS } from '../components/digital/css';
 import { Held, Setup } from '../components/digital/Held';
-import { bare, busyWith, cqText, forAbout, localQso, pickQso, rowAction, rowCtx, suggestOnly, tryText, unfinished } from '../components/digital/logic';
+import { bare, busyWith, cqText, txEnabledText, forAbout, localQso, pickQso, rowAction, rowCtx, suggestOnly, tryText, unfinished } from '../components/digital/logic';
 import { Passband } from '../components/digital/Passband';
 import { HelpButton, SoundsButton } from '../components/digital/Popovers';
 import { QsoCard } from '../components/digital/QsoCard';
@@ -257,9 +257,10 @@ function Confirmations({ inst, push }: { inst: WInstance | undefined; push: (t: 
   const st = inst?.status;
   const msg = st?.txMessage.trim() ?? '';
   // undefined until the first status arrives: a change from undefined is the page loading, not news
-  // WSJT-X's Tx message is the one sent last until the next transmission starts (m_currentMessage in its source), so
-  // it cannot say what goes out next: the toast names the station only, and "Transmitting" says the message
-  useChange(st ? st.txEnabled : undefined, (a, b) => { if (a === undefined || b === undefined) return; push(b ? `TX enabled${st?.dxCall ? ` for ${st.dxCall}` : ''}.` : 'TX off.'); });
+  // WSJT-X's Tx message is the one sent last until the next transmission starts (m_currentMessage in its source), and
+  // its DX Call box keeps the last station through a CQ ("TX enabled for" a call from much earlier, 2026-12-15): the
+  // toast says what the server asked for in the last minute, if anything, and "Transmitting" says the message
+  useChange(st ? st.txEnabled : undefined, (a, b) => { if (a === undefined || b === undefined) return; push(b ? txEnabledText(inst?.asked, Date.now()) : 'TX off.'); });
   useChange(st ? st.transmitting : undefined, (a, b) => { if (a !== undefined && b) push(`Transmitting: ${msg}`, 'tx'); });
   const last = inst?.logged[0];
   useChange(inst ? (last ? `${last.at}|${last.call}|${last.id}` : '') : undefined, (a, b) => { if (a !== undefined && b && last) push(last.id ? `Logged ${last.call}, ${last.band.toLowerCase()} ${last.mode}.` : `${last.call} held, not logged: ${last.error ?? ''}`, last.id ? 'ok' : 'warn'); });

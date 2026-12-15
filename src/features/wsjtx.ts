@@ -281,6 +281,9 @@ export interface Instance {
   run?: CqRun;
   /** The station the server last sent WSJT-X a Reply for, and when (ms): until our first call to it starts, WSJT-X's Tx message is still the last one sent. */
   answered?: { call: string; at: number };
+  /** What the server last asked WSJT-X to send: a CQ, or a call to a station. The DX Call box keeps the last station
+   *  through a CQ, so it cannot say this ("TX enabled for" an old call, 2026-12-15). */
+  asked?: { cq: boolean; call: string | null; at: number };
   /** A station to call once our contact is over and it is free (queuenext.ts), with what may not happen meanwhile. */
   queued?: Queued & { clickAt: number; stops: number };
   /** Our last transmission: when it began and ended, and what it was by then. */
@@ -546,6 +549,7 @@ export class Hub {
         const text = this.resumeCq; this.resumeCq = null;
         // only into the situation it was calling in: the operator may have moved on meanwhile
         if (this.heldReason() || live.status!.txEnabled || live.status!.transmitting || bandOf(live.status!.dialHz) !== this.resumeBand) return r;
+        live.asked = { cq: true, call: null, at: now };
         this.send(live, encode.freeText(live.id, text, true)).catch(() => {});
         this.markSiteCq(live, text);
         if (this.resumeRun) this.startRun(live, text);
@@ -773,6 +777,7 @@ export class Hub {
     }
     this.answering(inst);
     inst.answered = { call, at: clock().getTime() };
+    inst.asked = { cq: false, call, at: clock().getTime() };
     if (cqLike || ready) return this.send(inst, encode.reply(inst.id, d, 0));
     const pm = st ? periodMs(st) : 15_000, slot = (x: DecodeOut) => Math.floor(x.timeMs / pm) % 2;
     const cq = [...inst.decodes].reverse().find((x) => x.cq && !x.offAir && x.call && bare(x.call) === call && x.band === d.band && slot(x) === slot(d)
@@ -938,6 +943,7 @@ export class Hub {
     const helper = this.helperOn(), spot = helper ? cqSpot(inst, clock().getTime()) : null;
     if (spot !== null && !await this.moveTxTo(inst, spot) || !still()) return null;
     const txDf = spot !== null && inst.status?.txDf === spot ? { txDf: spot } : {};
+    inst.asked = { cq: true, call: null, at: clock().getTime() };
     await this.send(inst, encode.freeText(inst.id, text, true));
     // its first caller is answered by the server (WSJT-X does not sequence free text)
     this.markSiteCq(inst, text);
@@ -1221,6 +1227,7 @@ export class Hub {
         const mid = exchangeWith(inst, clock().getTime());
         if (mid && mid !== bare(call)) return; // the rest of another contact goes out first
         this.answering(inst);
+        inst.asked = { cq: false, call: bare(call), at: clock().getTime() };
         this.send(inst, encode.reply(inst.id, d, 0)).catch(() => {});
         this.note(inst, `${call} answered your CQ: replying.`);
       };
@@ -1693,6 +1700,7 @@ export class Hub {
         callers: [...i.addressed.values()].filter((c) => c.band === band && now - c.at < CALLED_MS).sort((a, b) => b.at - a.at).slice(0, 12)
           .map((c) => ({ call: c.call, at: new Date(c.at).toISOString(), utc: c.utc, snr: c.snr, message: c.message })),
         run: i.run ? { since: new Date(i.run.since).toISOString() } : null,
+        asked: i.asked ? { cq: i.asked.cq, call: i.asked.call, at: new Date(i.asked.at).toISOString() } : null,
         queued: i.queued ? { call: i.queued.call, at: new Date(i.queued.at).toISOString(), busyWith: i.queued.told ?? null } : null,
         tries: i.tries && i.tries.key ? { call: i.tries.key.split('|')[0], n: i.tries.n, stopped: i.tries.stopped } : null, notice: i.notice ?? null, notices: i.notices, sent: i.sent ?? [], bandSince: i.bandSince ?? null, meter: i.meter ?? null,
         // WSJT-X decodes every period it receives; none for 3 periods while online means its audio input stalled
@@ -2061,6 +2069,7 @@ export const wsjtx: Feature = {
           hub.startRun(inst, text);
           return { ok: true, ...r };
         }
+        if (b.send === true) inst.asked = { cq: false, call: null, at: clock().getTime() };
         await hub.send(inst, encode.freeText(inst.id, text, b.send === true));
         if (b.send === true) { hub.markSiteCq(inst, null); inst.run = undefined; }
         return { ok: true };

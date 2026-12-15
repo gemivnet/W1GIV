@@ -30,6 +30,8 @@ export interface WInstance {
   id: string; address: string; version: string; lastSeen: string; online: boolean; status: WStatus | null; band: string | null;
   decodes: WDecode[]; lastSeq: number; logged: WLogged[];
   /** Calling CQ from the site, again after each contact, until it is stopped. */ run?: { since: string } | null;
+  /** What the server last asked WSJT-X to send: CQ, or a call to `call` (null for other free text). */
+  asked?: { cq: boolean; call: string | null; at: string } | null;
   /** The station called once this contact is over and it is free; `busyWith`: who it was last seen working. */
   queued?: { call: string; at: string; busyWith: string | null } | null;
   tries: { call: string; n: number; stopped: boolean } | null; notice: WNotice | null;
