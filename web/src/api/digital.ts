@@ -22,6 +22,8 @@ export interface CallAdvice {
   /** Your calls to them on this band in the last 24 h that led nowhere. */
   missed: number;
   score: number;
+  /** How much a call is worth now: must (new DXCC, zone, state, or a grid being looked for), worth, plain, skip. */
+  tier?: 'must' | 'worth' | 'plain' | 'skip';
   /** Their grid, and whether you have contacted it. */
   grid?: { g: string; have: 'no' | 'other-band' | 'yes' };
   /** The chance they answer a call now; absent for a station calling us. */

@@ -13,7 +13,7 @@ import { advice, digital, forget } from '../src/features/digital/index.ts';
 import { flush, read, recordMessage, search } from '../src/features/digital/messages.ts';
 import { evidence, hearsFor } from '../src/features/digital/hears.ts';
 import { groupTries, latest, missedOn, odds, settle, type TryCtx } from '../src/features/digital/tries.ts';
-import { pickBest, score, type Candidate } from '../src/features/digital/rank.ts';
+import { pickBest, score, tierOf, type Candidate } from '../src/features/digital/rank.ts';
 import { whyFor, workedOf, type Why } from '../src/features/digital/awards.ts';
 import { answerSpot, bandsNow, cqSpot, quietSpots, review, sessionNow, usualHours } from '../src/features/digital/bands.ts';
 import { lotwOf, parseUsers, refreshUsers } from '../src/features/digital/lotw.ts';
@@ -292,7 +292,7 @@ test('why: an unconfirmed state with a station that does not use LoTW is said, b
   assert.deepEqual([ohio('K8ZZI').weak, ohio('K8ZZU').weak, ohio('K8ZZN').weak], ['idle', undefined, 'none']);
   assert.equal(ohio('K8ZZU').short, 'Unconfirmed state: OH (LoTW, QRZ)');
   assert.equal(ohio('K8ZZI').text, 'Unconfirmed state: Ohio, no LoTW or QRZ confirmation yet, but they have sent LoTW nothing since 2020-01');
-  assert.equal(pickBest([cand('K8ZZI', { hears: h('them', 0.95), why: [ohio('K8ZZI'), { kind: 'call', text: 'Never contacted', big: false }] })])!.reason, 'Never contacted, nothing new for awards, heard you 6 min ago at -12');
+  assert.equal(pickBest([cand('K8ZZI', { hears: h('them', 0.95), why: [ohio('K8ZZI'), { kind: 'call', text: 'Never contacted', big: false }] })])!.reason, 'Heard you 6 min ago at -12');
 });
 
 test('why: unconfirmed until LoTW and QRZ have both confirmed, naming what is missing; grids per band', () => {
@@ -340,7 +340,8 @@ const japan = [{ kind: 'entity' as const, text: 'New country: Japan', big: true 
 test('best: needed with real evidence first, otherwise the likeliest answer', () => {
   const easy = cand('K9ZZA', { hears: h('them', 0.95) });
   assert.equal(pickBest([easy, cand('JA1ZZC', { hears: h('neighbor', 0.6), why: japan })])!.call, 'JA1ZZC');
-  assert.equal(pickBest([easy, cand('JA1ZZC', { hears: h('weak', 0.25), why: japan })])!.call, 'K9ZZA', 'a guess is no evidence');
+  // a new DXCC, zone or state goes first however unlikely (the owner, 2026-12-15); it was 'a guess is no evidence'
+  assert.equal(pickBest([easy, cand('JA1ZZC', { hears: h('weak', 0.25), why: japan })])!.call, 'JA1ZZC', 'a new DXCC on a guess');
   assert.equal(pickBest([easy, cand('W8ZZD', { hears: h('them', 0.7) })])!.call, 'K9ZZA');
   assert.equal(pickBest([easy, cand('W8ZZD', { callsUs: true })])!.call, 'W8ZZD', 'calling us is the surest');
   assert.equal(pickBest([easy, cand('F5ZZX', { hears: h('area', 0.4), why: [{ kind: 'call', text: 'New call', big: false }] })])!.call, 'K9ZZA', 'a new call is no award');
@@ -349,7 +350,7 @@ test('best: needed with real evidence first, otherwise the likeliest answer', ()
   assert.equal(pickBest([cand('JA1ZZC', { hears: h('them', 0.95), why: japan })])!.reason, 'New country: Japan, heard you 6 min ago at -12');
   // a caller comes before even a new country, receivers near them are no evidence, and a hopeless one is dropped
   assert.equal(pickBest([cand('W8ZZD', { callsUs: true }), cand('JA1ZZC', { hears: h('them', 0.95), why: japan })])!.call, 'W8ZZD');
-  assert.equal(pickBest([easy, cand('JA1ZZC', { hears: h('area', 0.5), why: japan })])!.call, 'K9ZZA');
+  assert.equal(pickBest([easy, cand('JA1ZZC', { hears: h('area', 0.5), why: japan })])!.call, 'JA1ZZC');
   assert.equal(pickBest([cand('JA1ZZC', { hears: h('them', 0.95), why: japan, missed: 8 })]), null);
   assert.ok(score(cand('A', { hears: h('them', 0.95), missed: 3 })) < score(cand('A', { hears: h('them', 0.95) })));
 });
@@ -719,4 +720,25 @@ test('live feed: our reports and our neighbours land in the same tables; everyth
   assert.equal(hearsFor(evidence(log, ME, '20M'), 'JA1ZZC', null, -10)!.kind, 'neighbor');
   for (const bad of ['', '[]', 'null', '{"sc":1}', spot({ t: 5 }), spot({ f: 'x' }), spot({ f: 99_000_000 }), spot({ rc: "'; DROP" }), spot({ sc: 'K1FAR', sl: 'FN42' })])
     assert.equal(storeSpot(log, ME, live.grid, bad, Date.now() + 60_000), null, bad);
+});
+
+test('rank: worth tiers and "can probably hear you" (the owner, 2026-12-15)', () => {
+  const W = (kind: Why['kind'], big = false, weak?: 'none'): Why => ({ kind, text: kind, big, ...(weak ? { weak } : {}) });
+  const t = (o: Partial<Parameters<typeof tierOf>[0]>) => tierOf({ why: [], missed: 0, callsUs: false, workedOnBand: false, ...o });
+  assert.equal(t({ why: [W('entity', true)], chance: 0.1 }), 'must', 'a new DXCC is a must, however unlikely');
+  assert.equal(t({ why: [W('entity', true)], workedOnBand: true }), 'skip');
+  assert.equal(t({ why: [W('state-confirm')], chance: 0.3 }), 'worth');
+  assert.equal(t({ why: [W('state-confirm', false, 'none')], chance: 0.3 }), 'plain', 'a weak reason is no reason');
+  assert.equal(t({ chance: 0.55 }), 'worth'); assert.equal(t({ chance: 0.35 }), 'plain'); assert.equal(t({ chance: 0.2 }), 'skip');
+  assert.equal(t({ chance: 0.6, missed: 2 }), 'skip', 'missed twice today');
+  assert.equal(t({ callsUs: true, workedOnBand: true }), 'worth', 'calling us is never a skip');
+  // a needed station with a 45% chance and no report now beats a nothing-new one at 55%
+  const japan = [W('entity', true)];
+  assert.equal(pickBest([cand('W8ZZD', { chance: 0.55 }), cand('JA1ZZC', { why: japan, chance: 0.45 })])!.call, 'JA1ZZC');
+  assert.equal(pickBest([cand('W8ZZD', { chance: 0.55 }), cand('JA1ZZC', { why: japan, chance: 0.2 })])!.call, 'JA1ZZC', 'a new DXCC goes first however unlikely');
+  assert.equal(pickBest([cand('W8ZZD', { chance: 0.55 }), cand('JA1ZZC', { why: japan, chance: 0.05 })])!.call, 'JA1ZZC', 'even under the floor');
+  assert.equal(pickBest([cand('W8ZZD', { chance: 0.55 }), cand('K8ZZI', { why: [W('state-confirm')], chance: 0.3 })])!.call, 'W8ZZD', 'an unconfirmed one under 40% does not');
+  assert.equal(pickBest([cand('K8ZZI', { why: [W('entity-confirm')], chance: 0.9, hears: { kind: 'them', snr: -5, agoMin: 1, text: 'heard you', strength: 1 } }), cand('JA1ZZC', { why: japan, chance: 0.3 })])!.call, 'JA1ZZC', 'a new one beats a sure unconfirmed one');
+  assert.equal(pickBest([cand('W8ZZD', { callsUs: true }), cand('JA1ZZC', { why: japan, chance: 0.9 })])!.call, 'W8ZZD', 'a caller still comes first');
+  assert.equal(pickBest([cand('W8ZZD', { chance: 0.55, hears: { kind: 'area', snr: null, agoMin: 2, text: '33 stations within 250 miles of them heard you', strength: 0.3 } })])!.reason, 'Calling CQ', 'receivers near them are not quoted');
 });

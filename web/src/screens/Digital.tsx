@@ -193,7 +193,7 @@ export default function Digital() {
     : !advice && notice && noticeAge < 60_000 && /^Called /.test(notice.text) ? { text: notice.text } : null;
   const bestRow = advice?.best && inst && ctx ? inst.decodes.find((d) => d.seq === advice.best!.seq) : undefined;
   const best = advice?.best && bestRow && ctx && !radioDown && rowAction(bestRow, ctx) ? advice.best : null;
-  const idle = !inst?.online ? 'WSJT-X has not been heard for a minute.' : radioDown ? 'No contact on.' : narrow ? 'No contact on. Tap a green or blue row, or a red one calling you, to answer it.' : 'No contact on. Click a green or blue row, or a red one calling you, to answer it.';
+  const idle = !inst?.online ? 'WSJT-X has not been heard for a minute.' : radioDown ? 'No contact on.' : narrow ? 'No contact on. Tap a row to answer it: in each period calls to you come first, then the blue ones.' : 'No contact on. Click a row to answer it: in each period calls to you come first, then the blue ones.';
 
   return (
     <>

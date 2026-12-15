@@ -1,7 +1,7 @@
 // What the Digital page decides: which rows can be answered, who a click would drop, what a row says, when it sounds.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { awardChips, busyWith, txEnabledText, callerDecode, cqText, forAbout, hearsChip, localQso, passes, pickQso, rowAction, rowChips, rowColor, rowCtx, unfinished, waitingCallers, workedHere, workingNow } from '../web/src/components/digital/logic.ts';
+import { awardChips, busyWith, txEnabledText, callerDecode, cqText, forAbout, localQso, passes, pickQso, rowAction, rowChips, rowColor, rowCtx, rowTier, storedFilters, TIER_RANK, unfinished, type Filters, waitingCallers, workedHere, workingNow } from '../web/src/components/digital/logic.ts';
 import { ALERT_KINDS, AlertGate, claim, TONES, type Claims } from '../web/src/alerts.ts';
 import { newStations, type NewOptions } from '../web/src/components/digital/newStations.ts';
 import { freeTextSaid } from '../web/src/components/WsjtxPanel.tsx';
@@ -153,19 +153,24 @@ test('digital: a caller chip never answers a message from another band', () => {
 test('digital: an unknown band says nothing about worked', () => {
   const d = dec('CQ K9ZZA EN51', 20, { band: '', needed: null });
   assert.equal(workedHere(d), false);
-  assert.equal(rowColor(d, false, 0), '#E8F5EB');
+  assert.equal(rowTier(d, 'answer', undefined), 'plain');
 });
 
 test('digital: at most two chips, the useful ones first, the rest in the tooltip', () => {
   const d = dec('CQ JA1ZZC PM95', 20, { needed: 'entity', dxcc: 339 });
   const advice = { hears: { kind: 'them' as const, snr: -12, agoMin: 6, text: 'heard you 6 min ago at -12', strength: 0.9 }, why: [{ kind: 'entity' as const, text: 'New country: Japan', big: true }], lotw: { last: '2026-11-30' }, worked: { n: 2, last: '2025-01-02T00:00:00Z', bands: ['40M'] }, missed: 3, score: 9 };
   const r = rowChips(d, { action: 'answer', working: null, awards: undefined, advice });
-  assert.deepEqual(r.chips.map((c) => c.text), ['New DXCC', 'Uses LoTW']);
-  for (const t of ['New country: Japan', 'heard you 6 min ago at -12', 'got no contact: 3', 'LoTW', 'Contacted 2 times']) assert.ok(r.title.includes(t), t);
+  assert.deepEqual(r.chips.map((c) => c.text), ['New DXCC'], 'one reason; Uses LoTW and the history go to the tooltip (2026-12-15)');
+  for (const t of ['New country: Japan', 'Heard you 6 min ago at -12', 'got no contact: 3', 'Uses LoTW', 'Contacted 2 times']) assert.ok(r.title.includes(t), t);
+  const odds = rowChips(d, { action: 'answer', working: null, awards: undefined, advice: { ...advice, chance: { pct: 55, why: 'x' } } });
+  assert.deepEqual(odds.chips.map((c) => c.text), ['55%, heard you', 'New DXCC'], 'the chance, then the reason');
+  assert.deepEqual(rowChips(d, { action: 'answer', working: null, awards: undefined, advice: { ...advice, lotw: null } }).chips.map((c) => c.text), ['New DXCC · no LoTW'], 'no LoTW is said beside the award');
+  assert.deepEqual(rowChips(d, { action: 'answer', working: null, awards: undefined, advice, newest: false }).chips, [], 'an older row of the same station: none');
   const quiet = rowChips(dec('K5ZZQ JA1ZZC -09', 20, { needed: 'call' }), { action: null, working: null, awards: undefined, advice });
-  assert.deepEqual(quiet.chips.map((c) => c.text), ['New DXCC'], 'a row nobody can answer shows only the award');
-  assert.equal(rowChips(dec('K5ZZQ K9ZZA -09', 20, { needed: 'mode' }), { action: null, working: null, awards: undefined }).chips[0]!.text, 'Already contacted');
-  assert.equal(hearsChip({ kind: 'weak', snr: null, agoMin: null, text: 'you copy them well', strength: 0.1 }), null, 'a guess is not a chip');
+  assert.deepEqual(quiet.chips, [], 'a station busy with someone else: no chips (2026-12-15)');
+  assert.ok(quiet.title.includes('New country: Japan'), 'the tooltip still says it');
+  assert.equal(rowChips(dec('CQ K9ZZA EN51', 20, { needed: 'mode' }), { action: 'answer', working: null, awards: undefined, advice: { ...advice, why: [], chance: { pct: 80, why: 'x' } } }).chips.map((c) => c.text).join(), 'Already contacted', 'no chance on a station already contacted');
+  assert.equal(rowChips(dec('CQ DX K9ZZA EN51', 20, { notForMe: 'CQ DX: only DX' }), { action: null, working: null, awards: undefined }).title.includes('CQ DX'), true);
   const gridChip = (have: 'no' | 'other-band', why = [] as typeof advice.why) => rowChips(d, { action: 'answer', working: null, awards: undefined, advice: { ...advice, why, grid: { g: 'EM89', have } }, grid: 'EM89' }).chips[0]!.text;
   assert.deepEqual([gridChip('no'), gridChip('other-band')], ['New grid: EM89', 'New grid 20m: EM89']);
   // the owner's order for the label: DXCC, CQ zone, state, grid, then the unconfirmed
@@ -205,7 +210,7 @@ test('digital: alerts are rate limited', () => {
 test('digital: what the filters let through, which is also what dings', () => {
   const i = inst([], { who: { K9ZZA: { name: '', place: '', state: 'IL' } } } as Partial<WInstance>);
   const awards = { dxcc: { worked: ['291', '230'], confirmed: ['291'] }, states: { worked: ['IL', 'OH'], confirmed: ['OH'] } };
-  const f = { highlight: true, cqOnly: true, needOnly: true, hearMe: false, gridOnly: false, gridBand: false, minSnr: -25 }, ok = (d: WDecode, o = f) => passes(d, o, { inst: i, awards, advice: null });
+  const f: Filters = { cqOnly: true, looking: 'award', longShots: false }, ok = (d: WDecode, o = f) => passes(d, o, { inst: i, awards, advice: null });
   assert.equal(ok(dec('CQ K9ZZA EN51', 20, { dxcc: 291 })), true, 'a state not confirmed');
   assert.equal(ok(dec('CQ W8ZZD EN82', 20, { dxcc: 291 })), false, 'nothing new');
   assert.equal(ok(dec('CQ DL1ZZB JO31', 20, { dxcc: 230 })), true, 'a country not confirmed');
@@ -213,12 +218,34 @@ test('digital: what the filters let through, which is also what dings', () => {
   assert.equal(ok(dec('CQ JA1ZZC PM95', 20, { dxcc: 339, needed: null })), false, 'worked on this band');
   assert.equal(ok(dec('K5ZZQ JA1ZZC -09', 20, { dxcc: 339 })), false, 'not a CQ');
   assert.equal(ok(dec('K5ZZQ JA1ZZC -09', 20, { dxcc: 339 }), { ...f, cqOnly: false }), true);
+  // Callable only lets a tail-end through: a click calls it (2026-12-15 audit)
+  assert.equal(passes(dec('K5ZZQ JA1ZZC RR73', 20, { dxcc: 339 }), f, { inst: i, awards, advice: null, action: 'tail' }), true);
+});
+
+test('digital: the old seven filters are read once into the three (2026-12-15)', () => {
+  const from = (o: Record<string, string>) => storedFilters((k) => o[k] ?? null);
+  assert.deepEqual(from({}), { cqOnly: false, looking: 'any', longShots: true }, 'nothing stored: long shots hidden, as the -17 slider did');
+  assert.deepEqual(from({ 'digital.cqOnly': '1', 'digital.needOnly': '1', 'digital.gridBand': '1', 'digital.minSnr': '-25' }), { cqOnly: true, looking: 'gridband', longShots: false });
+  assert.deepEqual(from({ 'digital.gridOnly': '1', 'digital.minSnr': '-12' }), { cqOnly: false, looking: 'grid', longShots: true });
+  assert.deepEqual(from({ 'digital.looking': 'award', 'digital.longShots': '0', 'digital.gridBand': '1' }), { cqOnly: false, looking: 'award', longShots: false }, 'the new keys win');
+});
+
+test('digital: rows are coloured and ordered by worth (2026-12-15)', () => {
+  const a = (tier: 'must' | 'worth' | 'plain' | 'skip') => ({ hears: null, why: [], worked: null, missed: 0, score: 0, tier });
+  assert.equal(rowTier(dec(`${ME} K9ZZA EN51`, 20), 'answer', a('skip')), 'you');
+  assert.equal(rowTier(dec('CQ K9ZZA EN51', 20, { needed: 'mode' }), 'answer', a('must')), 'skip', 'contacted on this band');
+  assert.equal(rowTier(dec('CQ DX K9ZZA EN51', 20, { notForMe: 'CQ DX' }), null, a('must')), 'skip');
+  assert.equal(rowTier(dec('K5ZZQ K9ZZA -09', 20), null, a('must')), 'busy');
+  assert.equal(rowTier(dec('CQ K9ZZA EN51', 20), 'answer', a('worth')), 'worth');
+  assert.equal(rowTier(dec('CQ JA1ZZC PM95', 20, { needed: 'entity' }), 'answer', undefined), 'must', 'before the server has judged it');
+  assert.deepEqual((['busy', 'skip', 'plain', 'worth', 'must', 'you'] as const).slice().sort((x, y) => TIER_RANK[x] - TIER_RANK[y]), ['you', 'must', 'worth', 'plain', 'skip', 'busy']);
+  assert.equal(rowColor('must', 0), '#E4EEFD'); assert.equal(rowColor('plain', 1), '#F7F7F8'); assert.equal(rowColor('plain', 0), undefined);
 });
 
 test('digital: a new station makes one sound, by what it is and whether it can be called', () => {
   const advice = { calls: Object.fromEntries(([['V31ZZ', 'entity', 'New DXCC: Belize'], ['K5ZZQ', 'state-confirm', 'Unconfirmed state: Texas'], ['W8ZZD', 'call', 'Never contacted'], ['K4ZZG', 'grid-confirm', 'Unconfirmed grid 20m: EM73, no QRZ confirmation yet']] as const)
     .map(([c, kind, text]) => [c, { hears: null, why: [{ kind, text, big: kind === 'entity' }], worked: null, missed: 0, score: 1 }])) } as NewOptions['advice'];
-  const f = { highlight: true, cqOnly: false, needOnly: true, hearMe: false, gridOnly: false, gridBand: false, minSnr: -25 };
+  const f: Filters = { cqOnly: false, looking: 'award', longShots: false };
   const found = (msgs: [string, number, Partial<WDecode>?][], o: Partial<NewOptions> = {}) => {
     const i = inst(msgs.map(([m, s, x]) => dec(m, s, x)));
     return newStations(i, { filters: f, awards: undefined, advice, busy: null, stalled: null, opened: 0, now: NOW, hidden: false, ...o }).map((n) => `${n.call} ${n.kind}`);
@@ -242,10 +269,8 @@ test('digital: a new station makes one sound, by what it is and whether it can b
   assert.deepEqual(found([['CQ V31ZZ EK57', 20]], { opened: NOW }), [], 'there before the page opened');
   assert.deepEqual(found([['CQ JA1ZZC PM95', 20, { dxcc: 339, needed: 'entity' }]]), [], 'the server has not judged it yet');
   assert.deepEqual(found([['CQ JA1ZZC PM95', 20, { dxcc: 339, needed: 'entity' }]], { advice: null }), ['JA1ZZC big'], 'no server advice at all');
-  const none = { filters: { ...f, needOnly: false } };
-  assert.deepEqual(found([['CQ V31ZZ EK57', 20]], none), [], 'no filter on: only one that can hear us');
-  const hears = { calls: { V31ZZ: { ...advice!.calls.V31ZZ!, hears: { kind: 'them' as const, snr: -9, agoMin: 2, text: '', strength: 1 } } } };
-  assert.deepEqual(found([['CQ V31ZZ EK57', 20]], { ...none, advice: hears }), ['V31ZZ big']);
+  const none = { filters: { ...f, looking: 'any' as const } };
+  assert.deepEqual(found([['CQ V31ZZ EK57', 20], ['CQ K5ZZQ EM10', 20]], none), ['V31ZZ big'], 'nothing looked for: a new DXCC still sounds, however unlikely (2026-12-15); an unconfirmed one does not');
   assert.deepEqual(newStations(inst([dec('CQ V31ZZ EK57', 20)], { online: false }), { filters: f, awards: undefined, advice, busy: null, stalled: null, opened: 0, now: NOW, hidden: false }), []);
 });
 
@@ -269,11 +294,12 @@ test('answer next: past a third of our slot a click waits for the next one, as o
   assert.deepEqual(['12:00:28', '12:00:34.9', '12:00:35', '12:00:44', '12:00:46', '12:01:02', '12:01:06'].map(x), [false, false, true, true, false, false, true]);
 });
 
-test('digital: the weakest signal to list', () => {
+test('digital: hide long shots: under a 25% chance, or with none yet weaker than -17', () => {
   const i = inst([], { status: status({ dxCall: 'W8ZZD' }) } as Partial<WInstance>);
-  const f = { highlight: true, cqOnly: false, needOnly: false, hearMe: false, gridOnly: false, gridBand: false, minSnr: -17 };
-  const ok = (m: string, snr: number, minSnr = -17) => passes(dec(m, 20, { snr }), { ...f, minSnr }, { inst: i, awards: undefined, advice: null });
-  assert.deepEqual([ok('CQ K9ZZA EN51', -17), ok('CQ K9ZZA EN51', -18), ok('CQ K9ZZA EN51', -24, -25)], [true, false, true]);
+  const f: Filters = { cqOnly: false, looking: 'any', longShots: true };
+  const ok = (m: string, snr: number, pct?: number, o = f) => passes(dec(m, 20, { snr }), o, { inst: i, awards: undefined, advice: pct === undefined ? null : { calls: { K9ZZA: { hears: null, why: [], worked: null, missed: 0, score: 0, chance: { pct, why: '' } } } } });
+  assert.deepEqual([ok('CQ K9ZZA EN51', -17), ok('CQ K9ZZA EN51', -18), ok('CQ K9ZZA EN51', -24, undefined, { ...f, longShots: false })], [true, false, true]);
+  assert.deepEqual([ok('CQ K9ZZA EN51', -5, 20), ok('CQ K9ZZA EN51', -22, 30)], [false, true], 'the chance decides when there is one');
   assert.equal(ok(`${ME} K9ZZA EN51`, -24), true, 'a call to us always shows');
   assert.equal(ok('CQ W8ZZD EN82', -20), true, 'so does the station being called');
   assert.equal(passes(dec('CQ V31ZZ EK57', 20, { snr: -22, needed: 'entity' }), f, { inst: i, awards: undefined, advice: null }), true, 'and a new country');

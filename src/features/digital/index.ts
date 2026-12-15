@@ -16,11 +16,11 @@ import { isBusy } from '../../dbsafe.js';
 import { offload } from '../../offload.js';
 import { activeRigId, watcher } from '../rigs/index.js';
 import { suggestPower } from './power.js';
-import { pickBest, score, type Candidate } from './rank.js';
+import { pickBest, score, tierOf, type Candidate, type Tier } from './rank.js';
 import { decodeAt, logByHand, qsoStrip, Refused } from './strip.js';
 import { latest, missedOn, odds, SCHEMA as TRIES_SCHEMA, settle } from './tries.js';
 
-interface CallAdvice { grid?: GridHave; hears: Hears | null; why: Why[]; lotw?: { last: string } | null; worked: Worked | null; missed: number; score: number; /** Of an answer, if called now; not for a station calling us. */ chance?: Chance }
+interface CallAdvice { grid?: GridHave; hears: Hears | null; why: Why[]; lotw?: { last: string } | null; worked: Worked | null; missed: number; score: number; tier: Tier; /** Of an answer, if called now; not for a station calling us. */ chance?: Chance }
 
 /** Keep a slow answer for a while. */
 const kept = new WeakMap<Log, Map<string, { at: number; v: unknown }>>();
@@ -96,9 +96,13 @@ export function advice(cfg: Config, log: Log, id?: string, only: Only[] = []) {
     const rep = ev?.them.get(c) ?? ev?.answered.get(c);
     const ch = us || !past || !copied.has(c) ? undefined : chanceOf(log, { snr: copied.get(c)!, heard: !!rep, heardSnr: rep?.snr ?? null, recent: past.recent(c), missed: past.missed(c), others: pile!.get(c)?.size ?? 0, band: past.band(c) });
     // a station already worked on this band is only worth a call when it calls us
-    const pts = !us && workedOnBand(log, c, band) ? 0 : score({ hears: h, why, missed: n, callsUs: us, chance: ch && ch.pct / 100 });
+    const onBand = workedOnBand(log, c, band);
+    const pts = !us && onBand ? 0 : score({ hears: h, why, missed: n, callsUs: us, chance: ch && ch.pct / 100 });
     const grid = gridHave(log, gridOf(c), band);
-    calls[c] = { hears: h, why, ...(grid ? { grid } : {}), ...(lotw !== undefined ? { lotw } : {}), worked: workedOf(log, c), missed: n, score: pts, ...(ch ? { chance: ch } : {}) };
+    // a grid being looked for (the page's Looking for menu) is a reason like any award
+    const sought = !!grid && ((only.includes('grid') || only.includes('gridband')) && grid.have === 'no' || only.includes('gridband') && grid.have === 'other-band');
+    const tier = tierOf({ why: sought ? [...why, { kind: 'grid', text: '', big: true }] : why, chance: ch && ch.pct / 100, missed: n, callsUs: us, workedOnBand: onBand });
+    calls[c] = { hears: h, why, ...(grid ? { grid } : {}), ...(lotw !== undefined ? { lotw } : {}), worked: workedOf(log, c), missed: n, score: pts, tier, ...(ch ? { chance: ch } : {}) };
   }
 
   const best = inst && st && band ? bestNow() : null;

@@ -16,19 +16,27 @@ export function cqText(call: string | undefined, grid = ''): string {
 
 /** Worked this call on this band already (in any mode). An unknown band ('') says nothing. */
 export const workedHere = (d: WDecode) => !!d.call && d.band !== '' && (d.needed === null || d.needed === 'mode');
-/** Needed enough to color the row: a new DXCC entity or grid. */
-export const big = (d: WDecode) => d.needed === 'entity' || d.needed === 'grid';
-
 /**
- * Row colors, softened (the owner's choices): a call to you light red, worked on this band gray, a needed DXCC or grid
- * blue, a DX CQ (outside your DXCC entity) mid green, any other CQ light green; otherwise the periods alternate white
- * and grey so each reads as one block.
+ * What a row is worth, the owner's choice (2026-12-15: rows coloured by worth and sorted by it): to you; must (a new
+ * DXCC, CQ zone or state, or a grid being looked for); worth (an unconfirmed one, or a good chance); plain; skip (worked
+ * on this band, a CQ for others, a long shot); busy (a station in a contact with someone else: nothing to click).
+ * The server's tier when there is one, else what the page knows itself.
  */
-export function rowColor(d: WDecode, hi: boolean, period: number): string | undefined {
-  if (d.toMe) return '#FAD4D4';
-  if (workedHere(d)) return '#E6E7EA';
-  if (hi) return '#E4EEFD';
-  if (d.cq) return d.dx ? '#C9E9D2' : '#E8F5EB';
+export type RowTier = 'you' | 'must' | 'worth' | 'plain' | 'skip' | 'busy';
+export function rowTier(d: WDecode, action: RowAction | null, a: CallAdvice | undefined): RowTier {
+  if (d.toMe) return 'you';
+  if (workedHere(d) || d.notForMe) return 'skip';
+  if (!action) return 'busy';
+  return a?.tier ?? (d.needed === 'entity' ? 'must' : 'plain');
+}
+/** Sort order inside a period: what is for him first, then by worth. */
+export const TIER_RANK: Record<RowTier, number> = { you: 0, must: 1, worth: 2, plain: 3, skip: 4, busy: 5 };
+/** Row colours: to you light red, must blue, worth a try light green, skip grey; the others alternate by period. */
+export function rowColor(t: RowTier, period: number): string | undefined {
+  if (t === 'you') return '#FAD4D4';
+  if (t === 'must') return '#E4EEFD';
+  if (t === 'worth') return '#E8F5EB';
+  if (t === 'skip') return '#EEEFF1';
   return period % 2 ? '#F7F7F8' : undefined;
 }
 
@@ -146,25 +154,45 @@ function needs(d: WDecode, o: { inst: WInstance; awards: WsjtxReply['awards']; a
 }
 /** A new country, zone or state, however weak. */
 const rare = (d: WDecode, o: { advice: { calls: Record<string, CallAdvice> } | null }) => { const a = d.call ? o.advice?.calls[d.call] : undefined; return a ? a.why.some((w) => w.big) : d.needed === 'entity'; };
-export interface Filters { highlight: boolean; cqOnly: boolean; needOnly: boolean; hearMe: boolean; gridOnly: boolean; gridBand: boolean; /** The weakest signal worth listing, dB; ANY_SNR for all. */ minSnr: number }
-/** The signal slider's left end lists everybody. Its start: most stations weaker than that did not answer him. */
-export const ANY_SNR = -25, START_SNR = -17;
-/** Any of the filters that pick out something new. */
-export const seeking = (f: Filters) => f.needOnly || f.gridOnly || f.gridBand;
+/**
+ * The band activity filters (2026-12-15, three in place of seven): callable only (CQs not worked, calls to him,
+ * tail-ends and pick-ups); what he is looking for, each step including the one before; and hide long shots.
+ */
+export type Looking = 'any' | 'award' | 'grid' | 'gridband';
+export interface Filters { cqOnly: boolean; looking: Looking; longShots: boolean }
+/** Without a chance yet, a station copied weaker than this is a long shot: most of those did not answer him. */
+export const LONG_SHOT_SNR = -17, LONG_SHOT_PCT = 25;
+/** A filter that picks out something new is on. */
+export const seeking = (f: Pick<Filters, 'looking'>) => f.looking !== 'any';
 /** The same, as the server's advice takes it. */
-export const suggestOnly = (f: Filters) => [f.needOnly && 'award', f.gridOnly && 'grid', f.gridBand && 'gridband'].filter(Boolean).join();
-/** The grid a station would add, by the grid filter that is on. */
-export function newGrid(a: CallAdvice | undefined, f: Pick<Filters, 'gridOnly' | 'gridBand'>): string | null {
+export const suggestOnly = (f: Pick<Filters, 'looking'>) => f.looking === 'any' ? '' : f.looking === 'award' ? 'award' : `award,${f.looking}`;
+/** The grid a station would add, by what he is looking for. */
+export function newGrid(a: CallAdvice | undefined, f: Pick<Filters, 'looking'>): string | null {
   const g = a?.grid;
-  return g && ((f.gridOnly || f.gridBand) && g.have === 'no' || f.gridBand && g.have === 'other-band') ? g.g : null;
+  return g && ((f.looking === 'grid' || f.looking === 'gridband') && g.have === 'no' || f.looking === 'gridband' && g.have === 'other-band') ? g.g : null;
 }
-/** Whether the band activity filters let a row through. */
-export function passes(d: WDecode, f: Filters, o: { inst: WInstance; awards: WsjtxReply['awards']; advice: { calls: Record<string, CallAdvice> } | null }): boolean {
+export const FILTER_KEYS: Record<keyof Filters, string> = { cqOnly: 'digital.cqOnly', looking: 'digital.looking', longShots: 'digital.longShots' };
+const LOOKING: Looking[] = ['any', 'award', 'grid', 'gridband'];
+/**
+ * Remembered in this browser, so leaving the page and coming back keeps them. The seven filters before 2026-12-15 are
+ * read once into the three: the widest "new" box he had ticked, and long shots hidden unless his slider was at "any".
+ */
+export function storedFilters(get: (k: string) => string | null = (k) => localStorage.getItem(k)): Filters {
+  const l = get(FILTER_KEYS.looking) as Looking | null, ls = get(FILTER_KEYS.longShots), old = get('digital.minSnr');
+  const looking = l && LOOKING.includes(l) ? l : get('digital.gridBand') === '1' ? 'gridband' : get('digital.gridOnly') === '1' ? 'grid' : get('digital.needOnly') === '1' ? 'award' : 'any';
+  return { cqOnly: get(FILTER_KEYS.cqOnly) === '1', looking, longShots: ls !== null ? ls === '1' : !(old !== null && Number(old) <= -25) };
+}
+/** A station unlikely to answer: a chance under 25%, or with none yet, copied weaker than -17. */
+export function longShot(d: WDecode, a: CallAdvice | undefined): boolean {
+  return a?.chance ? a.chance.pct < LONG_SHOT_PCT : d.snr < LONG_SHOT_SNR;
+}
+/** Whether the band activity filters let a row through. `action`: what a click on it does, when known. */
+export function passes(d: WDecode, f: Filters, o: { inst: WInstance; awards: WsjtxReply['awards']; advice: { calls: Record<string, CallAdvice> } | null; action?: RowAction | null }): boolean {
+  const a = d.call ? o.advice?.calls[d.call] : undefined;
   return !!d.toMe || (
-    (f.minSnr <= ANY_SNR || d.snr >= f.minSnr || !!d.wspr || rare(d, o) || (!!d.call && bare(d.call) === bare(o.inst.status?.dxCall)))
-    && (!f.cqOnly || (d.cq && !workedHere(d) && !d.notForMe))
-    && (!seeking(f) || (f.needOnly && needs(d, o)) || !!newGrid(o.advice?.calls[d.call ?? ''], f))
-    && (!f.hearMe || !o.advice || canHear(d.call ? o.advice.calls[d.call]?.hears : null)));
+    (!f.longShots || !longShot(d, a) || !!d.wspr || rare(d, o) || (!!d.call && bare(d.call) === bare(o.inst.status?.dxCall)))
+    && (!f.cqOnly || (d.cq && !workedHere(d) && !d.notForMe) || o.action === 'tail' || o.action === 'rescue')
+    && (!seeking(f) || needs(d, o) || !!newGrid(a, f)));
 }
 
 type Kind = 'call' | 'report' | 'rreport' | 'rr73' | '73';
@@ -241,14 +269,6 @@ export interface RowChip { text: string; cls: string; title?: string; color?: st
 /** Evidence that a station itself can hear us. Receivers near it are no better than chance (measured), so they do not count. */
 export const canHear = (h: Hears | null | undefined): boolean => h?.kind === 'them' || h?.kind === 'neighbor';
 
-/** A short form of "heard you 6 min ago at -12" for a chip; null for a mere guess. */
-export function hearsChip(h: Hears | null | undefined): RowChip | null {
-  if (!h || h.kind === 'weak') return null;
-  const ago = h.agoMin === null ? '' : h.agoMin < 1 ? ', now' : h.agoMin < 90 ? `, ${Math.round(h.agoMin)} min` : `, ${Math.round(h.agoMin / 60)} hr`;
-  const snr = h.snr === null ? '' : ` ${h.snr > 0 ? '+' : ''}${h.snr}`;
-  const text = h.kind === 'them' ? `heard you${snr}${ago}` : h.kind === 'neighbor' ? `hears your area${ago}` : `heard nearby${ago}`;
-  return { text, cls: h.kind === 'them' ? 'chip ok' : 'chip', title: h.text };
-}
 const WHY_SHORT: Record<CallAdvice['why'][number]['kind'], string> = { entity: 'New DXCC', 'entity-band': 'New DXCC on this band', 'entity-confirm': 'Unconfirmed DXCC', state: 'New state', 'state-confirm': 'Unconfirmed state', grid: 'New grid', 'grid-confirm': 'Unconfirmed grid', zone: 'New CQ zone', call: 'Never contacted' };
 
 /**
@@ -262,11 +282,11 @@ export function awardChips(d: WDecode, state: string | undefined, a: WsjtxReply[
   if (d.dxcc) {
     const k = String(d.dxcc);
     if (!a.dxcc.worked.includes(k)) out.push({ text: 'New DXCC', cls: 'chip info', title: 'A DXCC entity you have never worked' });
-    else if (!a.dxcc.confirmed.includes(k)) out.push({ text: 'Unconfirmed DXCC', cls: 'chip', title: 'Worked, but not yet confirmed on both LoTW and QRZ' });
+    else if (!a.dxcc.confirmed.includes(k)) out.push({ text: 'Unconfirmed DXCC', cls: 'chip warn', title: 'Worked, but not yet confirmed on both LoTW and QRZ' });
   }
   if (state) {
     if (!a.states.worked.includes(state)) out.push({ text: `New state: ${state}`, cls: 'chip info', title: `Worked All States: ${state} never worked` });
-    else if (!a.states.confirmed.includes(state)) out.push({ text: `Unconfirmed state: ${state}`, cls: 'chip', title: `Worked All States: ${state} worked, not yet confirmed on both LoTW and QRZ` });
+    else if (!a.states.confirmed.includes(state)) out.push({ text: `Unconfirmed state: ${state}`, cls: 'chip warn', title: `Worked All States: ${state} worked, not yet confirmed on both LoTW and QRZ` });
   }
   return out;
 }
@@ -274,50 +294,46 @@ export function awardChips(d: WDecode, state: string | undefined, a: WsjtxReply[
 /** Which award a row names first, the owner's order: new DXCC, CQ zone, state, grid, then the rest as they come. */
 const labelRank = (t: string) => { const i = [/^New DXCC(?! on )/, /^New CQ zone/, /^New state/, /^New grid/].findIndex((r) => r.test(t)); return i < 0 ? 4 : i; };
 
+/** "CQ DX only", "CQ AS only": a CQ for others, said on the chip. */
+const forOthers = (d: WDecode) => { const w = wordsOf(d.message); return w[0] === 'CQ' && w.length > 2 ? `CQ ${w[1]} only` : 'Not for you'; };
+
 /**
- * The chips of a row: the chance of an answer, then at most two, the most useful first, and everything there is to say as a tooltip. Rows nobody can
- * answer stay quiet: only an award or who they are working.
+ * The chips of a row, two at most (the owner's choice, 2026-12-15): one reason, and the chance of an answer; everything
+ * else is in the tooltip. Only a station's newest row carries them, and a row nobody can click (a station in a contact
+ * with someone else) carries none. The reason, first that applies: who a CQ caller is working now, a CQ for others,
+ * already contacted, the top award (with "no LoTW" when they never upload, as a contact then confirms on LoTW
+ * nothing), else nothing.
  */
-export function rowChips(d: WDecode, o: { action: RowAction | null; working: string | null; state?: string; awards: WsjtxReply['awards']; advice?: CallAdvice; /** A grid being looked for. */ grid?: string | null }): { chips: RowChip[]; title: string } {
-  const all: RowChip[] = [], later: RowChip[] = [], more: string[] = [];
-  const a = o.advice, live = !!o.action || d.toMe, worked = workedHere(d) && !d.toMe;
-  const ch = a?.chance && !d.toMe && o.action ? a.chance : null;
-  if (d.toMe) all.push({ text: 'You', cls: 'chip ok', title: 'A message to you' });
-  if (o.working) all.push({ text: `→ working ${o.working}`, cls: 'chip', color: '#0058B0', bg: '#E6F0FB', title: `${d.call} is now in a QSO with ${o.working}` });
-  if (d.notForMe) all.push({ text: 'not for you', cls: 'chip', color: '#6B7280', title: d.notForMe });
+export function rowChips(d: WDecode, o: { action: RowAction | null; working: string | null; state?: string; awards: WsjtxReply['awards']; advice?: CallAdvice; /** A grid being looked for. */ grid?: string | null; /** This is the station's newest row. */ newest?: boolean }): { chips: RowChip[]; title: string } {
+  const a = o.advice, worked = workedHere(d) && !d.toMe, more: string[] = [];
   const awards = awardChips(d, o.state, o.awards);
   // the server's word when there is one, even when it is "nothing"
-  const tagged = a
-    ? a.why.filter((w) => w.kind !== 'call').map((w): RowChip => ({ text: w.short ?? WHY_SHORT[w.kind], cls: w.big ? 'chip info' : w.weak ? 'chip' : w.kind === 'call' || w.kind === 'entity-band' ? 'chip' : 'chip warn', title: w.text, ...(w.weak ? { color: '#6B7280' } : {}) }))
-    : [...(d.needed && !d.toMe && (big(d) || d.cq) && !worked && !(d.needed === 'entity' && awards.some((x) => x.text === 'New DXCC')) ? [{ text: NEEDED_LABEL[d.needed], cls: big(d) ? 'chip info' : 'chip' }] : []), ...awards];
+  const tagged: RowChip[] = a
+    ? a.why.filter((w) => w.kind !== 'call').map((w) => ({ text: w.short ?? WHY_SHORT[w.kind], cls: w.big ? 'chip info' : w.weak || w.kind === 'entity-band' ? 'chip' : 'chip warn', title: w.text, ...(w.weak ? { color: '#6B7280' } : {}) }))
+    : [...(d.needed === 'entity' && !awards.some((x) => x.text === 'New DXCC') ? [{ text: NEEDED_LABEL.entity, cls: 'chip info' }] : []), ...awards];
   if (o.grid && !worked) {
     for (let i = tagged.length; i--;) if (tagged[i]!.text.startsWith('New grid')) tagged.splice(i, 1);
     tagged.push({ text: `New grid${a?.grid?.have === 'other-band' && d.band ? ` ${d.band.toLowerCase()}` : ''}: ${o.grid}`, cls: 'chip info', title: a?.grid?.have === 'other-band' ? `Grid ${o.grid}: contacted on other bands, not on this one` : `Grid ${o.grid}: never contacted` });
   }
   tagged.sort((x, y) => labelRank(x.text) - labelRank(y.text));
-  if (tagged[0]) all.push(tagged[0]);
-  // a contact they never upload confirms nothing, so it is said beside the award
+  // the tooltip: all there is to say
   const old = a?.lotw && Date.now() - Date.parse(a.lotw.last) > 365 * 86400_000;
-  const lotw: RowChip[] = !a || a.lotw === undefined || !live || worked ? [] : a.lotw === null ? [{ text: 'No LoTW', cls: 'chip', color: '#6B7280', title: 'Not on the list of LoTW users: a contact with them is unlikely to be confirmed there' }]
-    : old ? [{ text: 'LoTW inactive', cls: 'chip', color: '#6B7280', title: `Last sent anything to LoTW on ${a.lotw.last}` }] : [{ text: 'Uses LoTW', cls: 'chip', color: '#1E6B34', title: `Uses LoTW, last upload ${a.lotw.last}` }];
-  if (tagged[0]) all.push(...lotw);
-  const hears = hearsChip(a?.hears);
-  // with a chance shown, what they have heard is part of it
-  if (hears && live && !ch) all.push(hears); else if (a?.hears) more.push(a.hears.text);
-  if (a?.missed && live) (ch ? later : all).push({ text: `missed ${a.missed === 1 ? 'once' : a.missed === 2 ? 'twice' : `${a.missed} times`}`, cls: 'chip', color: '#9A3D00', title: `Your calls to ${d.call} on this band in the last day that got no contact: ${a.missed}` });
-  if (worked && !o.working) all.push({ text: 'Already contacted', cls: 'chip', color: '#6B7280', title: `You have contacted ${d.call} on this band` });
-  else if (live && d.cq && a && !tagged.length) {
-    if (a.worked) all.push({ text: `Contacted on ${a.worked.bands.length ? a.worked.bands.slice(0, 2).join(', ').toLowerCase() : 'another band'}`, cls: 'chip', color: '#6B7280', title: `You have contacted ${d.call} before, not on this band` });
-    else all.push({ text: 'Never contacted', cls: 'chip', title: `You have never contacted ${d.call}. Nothing new for your awards.` });
-  }
-  all.push(...tagged.slice(1));
-  if (!tagged[0]) all.push(...lotw);
-  all.push(...later);
+  if (a?.lotw !== undefined) more.push(a.lotw === null ? 'Not on the list of LoTW users: a contact is unlikely to be confirmed there' : old ? `Last sent anything to LoTW on ${a.lotw.last}` : `Uses LoTW, last upload ${a.lotw.last}`);
+  if (a?.hears) more.push(a.hears.text[0]!.toUpperCase() + a.hears.text.slice(1));
+  if (a?.missed) more.push(`Your calls on this band in the last day that got no contact: ${a.missed}`);
   if (a?.worked) more.push(`Contacted ${a.worked.n} time${a.worked.n === 1 ? '' : 's'}, last ${a.worked.last.slice(0, 10)}${a.worked.bands.length ? ` (${a.worked.bands.join(', ').toLowerCase()})` : ''}`);
-  // the chance of an answer comes first, and is short unless they hear us
+  else if (a && !worked) more.push('Never contacted');
+  const reason: RowChip | null = o.working ? { text: `→ working ${o.working}`, cls: 'chip', color: '#0058B0', bg: '#E6F0FB', title: `${d.call} is now in a QSO with ${o.working}` }
+    : d.notForMe ? { text: forOthers(d), cls: 'chip', color: '#6B7280', title: d.notForMe }
+    : worked ? { text: 'Already contacted', cls: 'chip', color: '#6B7280', title: `You have contacted ${d.call} on this band` }
+    : tagged[0] ? { ...tagged[0], ...(a?.lotw === null && tagged[0].cls !== 'chip' ? { text: `${tagged[0].text} · no LoTW` } : {}) } : null;
+  const ch = a?.chance && !d.toMe && o.action && !worked && !d.notForMe ? a.chance : null;
   const heard = !!ch && a?.hears?.kind === 'them';
-  const odds: RowChip[] = ch ? [{ text: `${ch.pct}%${heard ? ', heard you' : ''}`, cls: 'chip dg-odds', color: ch.pct >= 50 ? '#1E6B34' : ch.pct >= 25 ? '#4A525C' : '#9A3D00', title: ch.why }] : [];
-  return { chips: [...odds, ...all.slice(0, 2)], title: [...odds, ...all].map((c) => c.title ?? c.text).concat(more).join('\n') };
+  const odds: RowChip | null = ch ? { text: `${ch.pct}%${heard ? ', heard you' : ''}`, cls: 'chip dg-odds', color: ch.pct >= 50 ? '#1E6B34' : ch.pct >= 25 ? '#4A525C' : '#9A3D00', title: ch.why } : null;
+  const title = [odds, reason, ...tagged.slice(reason === tagged[0] ? 1 : 0)].filter((c): c is RowChip => !!c).map((c) => c.title ?? c.text).concat(more).join('\n');
+  // nothing to click, or an older row of the same station: no chips (the tooltip stays)
+  const shown = (o.action || d.toMe) && o.newest !== false ? [odds, reason].filter((c): c is RowChip => !!c) : [];
+  return { chips: shown, title };
 }
 
 /** How a try went, with the station named: "DL1ZZB: answered someone else." */

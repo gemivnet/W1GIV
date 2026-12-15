@@ -21,22 +21,48 @@ export const awardWeight = (why: Why[]) => Math.max(0, ...why.map((w) => (w.weak
 export function likelihood(c: Pick<Candidate, 'hears' | 'missed' | 'callsUs' | 'chance'>): number {
   return c.callsUs ? 0.97 : c.chance ?? (c.hears?.strength ?? 0.05) * 0.6 ** Math.min(c.missed / 2, 5);
 }
-const real = (c: Pick<Candidate, 'hears' | 'callsUs'>) => c.callsUs || c.hears?.kind === 'them' || c.hears?.kind === 'neighbor';
+/** A new DXCC entity, CQ zone or state: always worth the try, however unlikely (the owner, 2026-12-15, about a new
+ *  DXCC and state at 20%: "I really need them so I will try"). */
+export const mustWork = (why: Why[]) => why.some((w) => !w.weak && (w.kind === 'entity' || w.kind === 'zone' || w.kind === 'state'));
+// "can probably hear us": a report from them or a neighbour, or a learned chance of 40% or more (the owner, 2026-12-15:
+// calls given 50%+ with no report were answered 52% of the time); a must-work goes first without it
+const real = (c: Pick<Candidate, 'hears' | 'callsUs' | 'chance' | 'why'>) => c.callsUs || c.hears?.kind === 'them' || c.hears?.kind === 'neighbor' || (c.chance ?? 0) >= 0.4 || mustWork(c.why);
 /** 0 to 100, in the order `best` picks: an award with real evidence above anything without. */
 export function score(c: Omit<Candidate, 'call' | 'seq'>): number {
   const w = awardWeight(c.why), p = likelihood(c);
   if (c.callsUs) return 98 + (w ? 2 : 0);
+  // a new DXCC, zone or state above everything but a caller (85 to 95; nothing else reaches 82), the likelier first
+  if (mustWork(c.why)) return Math.round(85 + 10 * p * 0.6 ** (c.missed / 2));
   // calls that led nowhere wear the award down too, or a hopeless one would stay on top for good
   return Math.round(w && real(c) ? 40 * p + (30 + w) * 0.6 ** (c.missed / 2) : 60 * p);
 }
 export function pickBest(cs: Candidate[]): { call: string; seq: number; reason: string } | null {
-  const ok = cs.filter((c) => likelihood(c) >= FLOOR && (real(c) || c.missed === 0) && (c.callsUs || c.missed < GIVE_UP));
+  const ok = cs.filter((c) => (likelihood(c) >= FLOOR || mustWork(c.why)) && (real(c) || c.missed === 0) && (c.callsUs || c.missed < GIVE_UP));
   const top = ok.sort((a, b) => score(b) - score(a) || likelihood(b) - likelihood(a) || b.seq - a.seq)[0];
   return top ? { call: top.call, seq: top.seq, reason: reason(top) } : null;
 }
+/** Why it is the one: the award, and evidence that they hear us only when it is evidence (a report from them or a
+ *  neighbour); receivers near them and our copy of them prove nothing, so they are not quoted (2026-12-15 audit). */
 export function reason(c: Candidate): string {
   const w = c.why.find((x) => WEIGHT[x.kind] > 0 && !x.weak);
-  const how = c.callsUs ? 'calling you' : c.hears?.text ?? '';
-  const s = [w?.text ?? (c.callsUs ? '' : `${c.why.some((x) => x.kind === 'call') ? 'never contacted, ' : ''}nothing new for awards`), how].filter(Boolean).join(', ');
-  return s ? s[0]!.toUpperCase() + s.slice(1) : 'calling CQ';
+  const how = c.callsUs ? 'calling you' : c.hears && (c.hears.kind === 'them' || c.hears.kind === 'neighbor') ? c.hears.text : '';
+  const s = [w?.text ?? '', how].filter(Boolean).join(', ');
+  return s ? s[0]!.toUpperCase() + s.slice(1) : 'Calling CQ';
+}
+
+/**
+ * How much a station is worth calling now, one word the page colours and sorts by (the owner's choice, 2026-12-15):
+ * must (a new DXCC, CQ zone or state, or a grid being looked for), worth (an unconfirmed one, or nothing new but a
+ * good chance), plain, skip (worked on this band, under 25% with nothing big, or missed twice today). Measured on his
+ * calls: 50%+ answered 62%, 25 to 45% 36%, under 25% 10%.
+ */
+export type Tier = 'must' | 'worth' | 'plain' | 'skip';
+export function tierOf(c: { why: Why[]; chance?: number; missed: number; callsUs: boolean; workedOnBand: boolean }): Tier {
+  const big = c.why.some((w) => w.big && !w.weak);
+  if (c.callsUs) return big ? 'must' : 'worth';
+  if (c.workedOnBand) return 'skip';
+  if (big) return 'must';
+  if (c.missed >= 2 || (c.chance !== undefined && c.chance < 0.25)) return 'skip';
+  if (c.why.some((w) => !w.weak && !w.big && w.kind !== 'call')) return 'worth';
+  return c.chance !== undefined && c.chance >= 0.5 ? 'worth' : 'plain';
 }

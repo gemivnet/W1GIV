@@ -6,7 +6,7 @@ import { CallLink, qrzUrl } from '../CallLink';
 import { gridPath } from '../../geo';
 import { answerDeadline, periodStart, waitsForNext, type WDecode, type WInstance, type WsjtxReply } from '../../api/wsjtx';
 import type { DigitalAdvice } from '../../api/digital';
-import { ANY_SNR, START_SNR, bare, big, callerDecode, newGrid, passes, seeking, rowAction, rowChips, rowColor, rowCtx, waitingCallers, workedHere, workingNow, type Filters, type RowAction, type RowChip } from './logic';
+import { FILTER_KEYS, TIER_RANK, bare, storedFilters, callerDecode, newGrid, passes, seeking, rowAction, rowChips, rowColor, rowCtx, rowTier, waitingCallers, workedHere, workingNow, type Filters, type Looking, type RowAction, type RowChip, type RowTier } from './logic';
 import { useNow, useWidth } from './useWsjtx';
 
 /** "050915" -> "05:09:15" */
@@ -21,7 +21,7 @@ function Message({ d, muted, freq, mode, grid }: { d: WDecode; muted?: boolean; 
 }
 
 interface RowProps {
-  d: WDecode; period: number; hi: boolean; action: RowAction | null;
+  d: WDecode; period: number; tier: RowTier; action: RowAction | null;
   /** Seconds left to answer in the next period; 0 once it is too late. */ left: number;
   /** A click now waits for the slot after this one. */ next: boolean;
   /** In a QSO with someone else: a click queues this station for after it. */ queue: boolean;
@@ -48,17 +48,17 @@ function Chips({ json }: { json: string }) {
 }
 
 const Row = memo(function Row(p: RowProps) {
-  const { d } = p, dim = workedHere(d) && !d.toMe, [label, color, why] = answerText(p);
+  const { d } = p, dim = p.tier === 'skip', hi = p.tier === 'must' || p.tier === 'you', [label, color, why] = answerText(p);
   const small: React.CSSProperties = { fontSize: 12, color: dim ? GRAY : 'var(--ink2)' };
   return (
     <tr data-seq={d.seq} data-ans={p.action ?? undefined} className={p.action ? 'click' : undefined} title={p.action === 'answer' ? `Answer ${d.call}` : p.action ? why : undefined}
       onClick={p.action ? () => p.onPick(d.seq) : undefined} tabIndex={p.action ? 0 : undefined}
       onKeyDown={p.action ? (e) => { if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); p.onPick(d.seq, true); } } : undefined}
-      style={{ background: rowColor(d, p.hi, p.period), opacity: p.action || p.period === 0 || d.toMe ? 1 : 0.85, color: dim ? GRAY : undefined }}>
+      style={{ background: rowColor(p.tier, p.period), opacity: p.action || p.period === 0 || d.toMe ? 1 : 0.85, color: dim ? GRAY : undefined }}>
       {p.advanced && <td className="m" style={{ color: 'var(--muted)' }}>{d.utc}</td>}
       <td className="m">{signed(d.snr)}</td>
       {p.advanced && <><td className="m" style={{ color: 'var(--muted)' }}>{d.dt.toFixed(1)}</td><td className="m">{d.df}</td></>}
-      <td className="m" title={d.message} style={{ fontWeight: p.hi ? 600 : 400, color: d.lowConfidence ? 'var(--muted)' : undefined }}><Message d={d} muted={dim} freq={p.freq} mode={p.mode} grid={p.grid} /></td>
+      <td className="m" title={d.message} style={{ fontWeight: hi ? 600 : 400, color: d.lowConfidence ? 'var(--muted)' : undefined }}><Message d={d} muted={dim} freq={p.freq} mode={p.mode} grid={p.grid} /></td>
       {p.showPlace && <td style={small} title={[p.name, p.place].filter(Boolean).join(', ') || undefined}>{p.name}{p.name && p.place ? ' · ' : ''}{p.place}</td>}
       {p.showDist && <td className="m" style={{ ...small, textAlign: 'right' }} title={p.grid || undefined}>{p.dist}</td>}
       <td><Chips json={p.chips} /></td>
@@ -72,15 +72,15 @@ const Row = memo(function Row(p: RowProps) {
 
 /** The same row on a phone: two lines, the whole of it answers, and a small button opens QRZ. */
 const Card = memo(function Card(p: RowProps) {
-  const { d } = p, dim = workedHere(d) && !d.toMe, [label, color, why] = answerText(p);
+  const { d } = p, dim = p.tier === 'skip', hi = p.tier === 'must' || p.tier === 'you', [label, color, why] = answerText(p);
   const { chips } = JSON.parse(p.chips) as { chips: RowChip[] };
-  const quiet = !p.action && !d.toMe && !p.hi && chips.length === 0;
+  const quiet = !p.action && !d.toMe && !hi && chips.length === 0;
   return (
     <div className="dg-card" data-seq={d.seq} data-ans={p.action ?? undefined} role={p.action ? 'button' : undefined} tabIndex={p.action ? 0 : undefined} aria-label={p.action ? `${label}: ${d.message}` : undefined} title={p.action ? why : undefined}
       onClick={p.action ? () => p.onPick(d.seq) : undefined} onKeyDown={p.action ? (e) => { if (e.key === 'Enter' && !e.repeat && e.target === e.currentTarget) { e.preventDefault(); p.onPick(d.seq, true); } } : undefined}
-      style={{ background: rowColor(d, p.hi, p.period), opacity: p.action || p.period === 0 || d.toMe ? 1 : 0.85, color: dim ? GRAY : undefined, cursor: p.action ? 'pointer' : undefined, minHeight: quiet ? undefined : 58, paddingBlock: quiet ? 4 : undefined }}>
+      style={{ background: rowColor(p.tier, p.period), opacity: p.action || p.period === 0 || d.toMe ? 1 : 0.85, color: dim ? GRAY : undefined, cursor: p.action ? 'pointer' : undefined, minHeight: quiet ? undefined : 58, paddingBlock: quiet ? 4 : undefined }}>
       <div style={{ minWidth: 0 }}>
-        <div className="dg-ell m" style={{ fontSize: 13.5 }}><span style={{ display: 'inline-block', width: 34, color: dim ? undefined : 'var(--muted)' }}>{signed(d.snr)}</span><span style={{ fontWeight: p.hi || p.action ? 600 : 400 }}>{d.message}</span></div>
+        <div className="dg-ell m" style={{ fontSize: 13.5 }}><span style={{ display: 'inline-block', width: 34, color: dim ? undefined : 'var(--muted)' }}>{signed(d.snr)}</span><span style={{ fontWeight: hi || p.action ? 600 : 400 }}>{d.message}</span></div>
         {!quiet && <div style={{ display: 'flex', gap: 6, alignItems: 'center', minWidth: 0, marginTop: 3 }}>
           <Chips json={p.chips} />
           {chips.length < 2 && <span className="dg-ell" style={{ fontSize: 12, color: dim ? GRAY : 'var(--ink2)', flex: '1 1 40px' }}>{[p.place || p.name, p.dist].filter(Boolean).join(' · ')}</span>}
@@ -96,17 +96,11 @@ const Card = memo(function Card(p: RowProps) {
   );
 });
 
-const FILTER_KEYS: Record<keyof Filters, string> = { highlight: 'digital.highlight', cqOnly: 'digital.cqOnly', needOnly: 'digital.needOnly', hearMe: 'digital.hearMe', gridOnly: 'digital.gridOnly', gridBand: 'digital.gridBand', minSnr: 'digital.minSnr' };
 /** Set the filters to look for new grids; the Digital page takes them when it opens. */
-export function lookForGrids(thisBand: boolean): void {
-  localStorage.setItem(FILTER_KEYS.gridOnly, thisBand ? '0' : '1'); localStorage.setItem(FILTER_KEYS.gridBand, thisBand ? '1' : '0');
-  localStorage.setItem(FILTER_KEYS.needOnly, '0'); localStorage.setItem(FILTER_KEYS.hearMe, '0');
-}
-const storedSnr = () => { const v = localStorage.getItem(FILTER_KEYS.minSnr), n = Number(v); return v && n >= ANY_SNR && n <= 0 ? n : START_SNR; };
-/** Remembered in this browser, so leaving the page and coming back keeps them. */
-export function useFilters(): [Filters, (k: keyof Filters, v: boolean | number) => void] {
-  const [f, setF] = useState<Filters>(() => ({ highlight: localStorage.getItem(FILTER_KEYS.highlight) !== '0', cqOnly: localStorage.getItem(FILTER_KEYS.cqOnly) === '1', needOnly: localStorage.getItem(FILTER_KEYS.needOnly) === '1', hearMe: localStorage.getItem(FILTER_KEYS.hearMe) === '1', gridOnly: localStorage.getItem(FILTER_KEYS.gridOnly) === '1', gridBand: localStorage.getItem(FILTER_KEYS.gridBand) === '1', minSnr: storedSnr() }));
-  return [f, (k, v) => { localStorage.setItem(FILTER_KEYS[k], typeof v === 'number' ? String(v) : v ? '1' : '0'); setF((x) => ({ ...x, [k]: v })); }];
+export function lookForGrids(thisBand: boolean): void { localStorage.setItem(FILTER_KEYS.looking, thisBand ? 'gridband' : 'grid'); }
+export function useFilters(): [Filters, <K extends keyof Filters>(k: K, v: Filters[K]) => void] {
+  const [f, setF] = useState<Filters>(() => storedFilters());
+  return [f, (k, v) => { localStorage.setItem(FILTER_KEYS[k], typeof v === 'boolean' ? (v ? '1' : '0') : String(v)); setF((x) => ({ ...x, [k]: v })); }];
 }
 
 /** The last four periods on this band, ours (we transmitted, so decoded nothing) included, oldest first. */
@@ -133,13 +127,26 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
   const ctx = useMemo(() => rowCtx(inst, now, stalled), [inst.decodes, inst.logged, inst.online, st?.deCall, now, stalled]); // eslint-disable-line react-hooks/exhaustive-deps
   // the last grid each station sent: reports, RR73 and 73 carry none, so the distance would go blank mid-QSO
   const gridOf = useMemo(() => { const m = new Map<string, string>(); for (const d of inst.decodes) if (d.call && d.grid) m.set(d.call, d.grid); return m; }, [inst.decodes]);
-  const wanted = (d: WDecode) => passes(d, f, { inst, awards, advice });
+  // what a click on each row does, and what it is worth (colour and order follow it)
+  const acts = new Map<number, RowAction | null>(), tiers = new Map<number, RowTier>();
+  const actionOf = (d: WDecode) => {
+    if (acts.has(d.seq)) return acts.get(d.seq)!;
+    // WSJT-X is answering this station by itself: a click could only send the wrong message
+    const running = d.toMe && busy === bare(d.call) && !!(st?.txEnabled || st?.transmitting);
+    const a = running ? null : rowAction(d, ctx);
+    acts.set(d.seq, a);
+    return a;
+  };
+  const tierOf = (d: WDecode) => { let t = tiers.get(d.seq); if (!t) tiers.set(d.seq, (t = rowTier(d, actionOf(d), d.call ? advice?.calls[d.call] : undefined))); return t; };
+  const wanted = (d: WDecode) => passes(d, f, { inst, awards, advice, action: actionOf(d) });
   const newest = [...view.periods].reverse();
   const hidden = view.recent.filter((d) => !wanted(d)).length;
+  const pct = (d: WDecode) => (d.call ? advice?.calls[d.call]?.chance?.pct : undefined) ?? -1;
 
   const groups = newest.map((u, p) => {
     const all = view.recent.filter((d) => d.utc === u);
-    const ds = all.filter(wanted).sort((a, b) => Number(!!b.toMe) - Number(!!a.toMe) || a.df - b.df); // what is for him first, then WSJT-X's own order
+    // what is for him first, then by worth and the chance of an answer (2026-12-15), then WSJT-X's own order
+    const ds = all.filter(wanted).sort((a, b) => TIER_RANK[tierOf(a)] - TIER_RANK[tierOf(b)] || pct(b) - pct(a) || a.df - b.df);
     const mine = view.sent.filter((x) => x.utc === u);
     const age = now - periodStart(u, now);
     // "latest" only when it is: decodes WSJT-X sent again after a restart are old news
@@ -182,36 +189,35 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
   const track = (e: React.PointerEvent) => { pointer.current = { x: e.clientX, y: e.clientY, seq: (e.target as HTMLElement).closest<HTMLElement>('[data-seq]')?.dataset.seq ?? null }; };
 
   const propsOf = (d: WDecode, p: number): RowProps => {
-    // WSJT-X is answering this station by itself: a click could only send the wrong message
-    const running = d.toMe && busy === bare(d.call) && !!(st?.txEnabled || st?.transmitting);
-    const action = running ? null : rowAction(d, ctx), w = d.call ? inst.who?.[d.call] : undefined;
+    const action = actionOf(d), w = d.call ? inst.who?.[d.call] : undefined;
     const grid = d.grid ?? gridOf.get(d.call ?? '') ?? '';
     const arm = armed && armed.target === bare(d.call) && action ? armed.drop : null;
     return {
-      d, period: p, action, hi: d.toMe || (f.highlight && big(d)), left: action === 'answer' ? Math.max(0, Math.ceil((answerDeadline(d.utc, pS, now) - now) / 1000)) : 0,
+      d, period: p, action, tier: tierOf(d), left: action === 'answer' ? Math.max(0, Math.ceil((answerDeadline(d.utc, pS, now) - now) / 1000)) : 0,
       next: action === 'answer' && waitsForNext(d.utc, pS, now), queue: !!busy && busy !== bare(d.call), queued: !!inst.queued && inst.queued.call === bare(d.call), armed: arm,
-      chips: JSON.stringify(rowChips(d, { action, working: workingNow(d, ctx), state: w?.state, awards, advice: d.call ? advice?.calls[d.call] : undefined, grid: newGrid(d.call ? advice?.calls[d.call] : undefined, f) })),
+      chips: JSON.stringify(rowChips(d, { action, working: workingNow(d, ctx), state: w?.state, awards, advice: d.call ? advice?.calls[d.call] : undefined, grid: newGrid(d.call ? advice?.calls[d.call] : undefined, f), newest: !d.call || ctx.latest.get(bare(d.call)) === d.seq })),
       name: w?.name ?? '', place: w?.place ?? '', dist: gridPath(st?.deGrid, grid || null), grid, freq: st?.dialHz ? st.dialHz / 1e6 : undefined, mode: st?.mode, advanced, showPlace, showDist, onPick: onRow,
     };
   };
   const head = (g: (typeof groups)[number]) => `${fmtUtc(g.u)}${g.when ? ` · ${g.when}` : ''} · ${g.mine.length ? 'you transmitted' : `${g.ds.length} decode${g.ds.length === 1 ? '' : 's'}`}`;
   const headStyle = (g: (typeof groups)[number]): React.CSSProperties => ({ background: g.live ? '#EAF2FF' : '#F1F2F4', color: g.live ? '#0058B0' : 'var(--muted)', fontSize: 11, fontWeight: 600, padding: '3px 10px', borderTop: g.p ? '2px solid var(--line)' : undefined });
   const cols = 4 + (advanced ? 3 : 0) + (showPlace ? 1 : 0) + (showDist ? 1 : 0);
-  const check = (k: Exclude<keyof Filters, 'minSnr'>, label: string, title?: string, disabled?: boolean) => (
-    <label title={title} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: disabled ? 'var(--muted)' : 'var(--ink2)' }}><input type="checkbox" checked={f[k]} disabled={disabled} onChange={(e) => setF(k, e.target.checked)} />{label}</label>
+  const box_ = (k: 'cqOnly' | 'longShots', label: string, title: string) => (
+    <label title={title} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}><input type="checkbox" checked={f[k]} onChange={(e) => setF(k, e.target.checked)} />{label}</label>
   );
   const checks = <>
-    {check('cqOnly', 'CQ not worked, and calls to me')}
-    {check('needOnly', 'New or unconfirmed only', 'Only a new DXCC entity or state, one not yet confirmed on LoTW or QRZ, or a grid not yet confirmed on LoTW or QRZ on this band, plus calls to you. It dings when one you can call shows up, except for an unconfirmed grid alone (Sounds turns that off).')}
-    {check('gridOnly', 'New grid', 'Only stations in a grid square you have never contacted, plus calls to you. With "New or unconfirmed only" on too, either one counts. It dings as well.')}
-    {check('gridBand', 'New grid on this band', 'Only stations in a grid square you have not contacted on this band, plus calls to you. It dings as well.')}
-    {check('hearMe', 'Can hear me', advice ? 'Only stations with evidence that they hear you, plus calls to you. Most stations never report who they hear.' : 'No reports of who hears you yet', !advice)}
-    <label title="Hides stations you hear weaker than this, which seldom hear you. Calls to you, the station you are calling, and a new country, zone or state always show. All the way left shows everyone." style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}>Weakest signal
-      <input type="range" min={ANY_SNR} max={0} step={1} aria-label="Weakest signal to list, in dB" aria-valuetext={f.minSnr <= ANY_SNR ? 'any' : `${f.minSnr} dB`} value={f.minSnr} onChange={(e) => setF('minSnr', Number(e.target.value))} style={{ width: 110 }} />
-      <span className="m" style={{ width: 44 }}>{f.minSnr <= ANY_SNR ? 'any' : `${f.minSnr} dB`}</span></label>
+    {box_('cqOnly', 'Callable only', 'Only rows a click calls: CQs from stations not worked on this band (not CQs for others), calls to you, tail-ends and contacts to pick back up.')}
+    <label title="Only stations that would be new or unconfirmed for an award, plus calls to you. Each step includes the one before. It dings when one you can call shows up, except for an unconfirmed grid alone (Sounds turns that off)." style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)', whiteSpace: 'nowrap' }}>Looking for
+      <select className="inp" aria-label="Looking for" value={f.looking} onChange={(e) => setF('looking', e.target.value as Looking)} style={{ fontSize: 12, minHeight: 28, padding: '0 6px', width: 'auto', flex: '0 0 auto' }}>
+        <option value="any">Anyone</option>
+        <option value="award">New or unconfirmed</option>
+        <option value="grid">Plus new grids</option>
+        <option value="gridband">Plus new grids on this band</option>
+      </select></label>
+    {box_('longShots', 'Hide long shots', 'Hides stations under a 25% chance of answering (with no chance yet: heard weaker than -17 dB). Under 25%, 1 call in 10 was answered. Calls to you, the station you are calling, and a new DXCC, zone or state always show.')}
   </>;
-  const active = Number(f.cqOnly) + Number(f.needOnly) + Number(f.gridOnly) + Number(f.gridBand) + Number(f.hearMe && !!advice) + Number(f.minSnr > ANY_SNR);
-  const empty = hidden ? (f.hearMe && advice && !f.cqOnly && !seeking(f) && f.minSnr <= ANY_SNR ? `No station in the last four periods is known to hear you. That is not a no: most never report it.` : `${hidden} decode${hidden === 1 ? '' : 's'} hidden by the filters above.`)
+  const active = Number(f.cqOnly) + Number(seeking(f)) + Number(f.longShots);
+  const empty = hidden ? `${hidden} decode${hidden === 1 ? '' : 's'} hidden by the filters above.`
     : !inst.online ? 'WSJT-X has not been heard for a minute. Its decodes show here when it is back.'
     : radioDown ? 'Nothing to show while the radio is off.'
     : `No decodes yet. They show here at the end of each period (every ${pS} s for ${st?.mode ?? 'FT8'}). Clearing band activity in WSJT-X empties this list too.`;
@@ -225,14 +231,14 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
         {narrow ? (
           <details style={{ flex: filtersOn ? '1 1 100%' : undefined }} onToggle={(e) => setFiltersOn(e.currentTarget.open)}>
             <summary style={{ fontSize: 13, cursor: 'pointer', padding: '6px 0', textAlign: 'right' }}>Filters{active ? ` (${active} on)` : ''}</summary>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{checks}{check('highlight', 'Highlight needed')}</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{checks}</div>
           </details>
         ) : checks}
       </div>
       {!narrow && <div style={{ display: 'flex', gap: 10, fontSize: 11, color: 'var(--muted)', alignItems: 'center', padding: '0 14px 8px' }} aria-label="Colors">
-        {([['#E8F5EB', 'CQ'], ['#C9E9D2', 'DX CQ'], ['#FAD4D4', 'To you'], ['#E4EEFD', 'Needed'], ['#E6E7EA', 'Worked on this band']] as const).map(([c, t]) => (
+        {([['#FAD4D4', 'To you'], ['#E4EEFD', 'New: work it'], ['#E8F5EB', 'Worth a try'], ['#EEEFF1', 'Skip']] as const).map(([c, t]) => (
           <span key={t} style={{ display: 'flex', gap: 4, alignItems: 'center' }}><span style={{ width: 10, height: 10, borderRadius: 3, background: c, border: '1px solid var(--line)' }} />{t}</span>))}
-        <div style={{ flex: 1 }} />{check('highlight', 'Highlight needed')}
+        <span style={{ marginLeft: 4 }}>Best first in each period.</span>
       </div>}
       <Callers inst={inst} busy={busy} armed={armed} now={now} find={(call) => callerDecode(inst, call, ctx)} onPick={onRow} onMoved={onMoved} />
       <div ref={box} className="dg-list" onPointerMove={track} onPointerDown={(e) => { touch.current = e.pointerType === 'touch'; if (!touch.current) track(e); }} onPointerLeave={() => { pointer.current = null; }}>
