@@ -7,7 +7,7 @@
 // with every retune (the operator may have changed it on the radio), and puts the frequency and mode back at the end.
 import type { Log } from '../db.js';
 import { clock } from '../extras.js';
-import { acquireRig, activeRigId, jobLink, readPtt, restoreVfo, RigBusy, rigHooks, snapshotVfo, target, type VfoSnapshot } from './rigs/index.js';
+import { acquireRig, activeRigId, covers, jobLink, readPtt, restoreVfo, RigBusy, rigCoverage, rigHooks, snapshotVfo, target, type VfoSnapshot } from './rigs/index.js';
 import { first, parseAddress, RigctldError, type RigctldClient } from './rigs/rigctld.js';
 import { Reply, type Ctx, type Feature } from './types.js';
 
@@ -25,6 +25,9 @@ export interface ScanState {
   tx?: boolean; note?: string;
   /** how putting the rig back went when the scan ended */
   restore?: { ok: boolean; warnings: string[] };
+  /** Channels left out or locked out because the radio cannot receive them: outside its coverage, or it refused the
+   * frequency or the mode when the scan got there. */
+  untunable?: { name: string; freq: number; why: 'coverage' | 'refused' }[];
 }
 
 export const MIN_DWELL_MS = 150;
@@ -153,10 +156,18 @@ export class Scanner {
           continue;
         }
         const ch = this.nextChannel();
-        if (!ch) { end = 'error'; error = 'every channel is locked out'; break; }
+        if (!ch) { end = 'error'; error = (s.untunable ?? []).filter((u) => u.why === 'refused').length >= s.channels.length ? 'the radio would not tune any of these channels' : 'every channel is locked out'; break; }
         s.current = ch;
-        await c.command(`F ${ch.freq}`);
-        await c.command(`M ${ch.mode} 0`); // every time: the mode may have been changed on the radio
+        try {
+          await c.command(`F ${ch.freq}`);
+          await c.command(`M ${ch.mode} 0`); // every time: the mode may have been changed on the radio
+        } catch (e) {
+          // the radio answered but will not go there (outside its range, or no such mode): lock it out, keep scanning
+          if (!(e instanceof RigctldError) || e.code === undefined) throw e;
+          s.lockouts.push(ch.freq);
+          (s.untunable ??= []).push({ name: ch.name, freq: ch.freq, why: 'refused' });
+          continue;
+        }
         await sleep(s.dwellMs);
         // Keyed up during the dwell: a reading under TX means nothing, so come back to this channel afterwards
         if ((await readPtt(c)) !== '0') { s.index = (s.index - 1 + s.channels.length) % s.channels.length; continue; }
@@ -203,6 +214,13 @@ export function startScan(log: Log, b: Record<string, unknown>, link?: () => Pro
     label = groups.length ? groups.map((g) => g || 'Ungrouped').join(', ') : 'All memories';
     source = 'memories';
   }
+  // channels the radio does not receive (its coverage on the Rigs page) are left out before the scan starts
+  const cov = rigCoverage(log, rig);
+  const untunable = channels.filter((c) => !covers(cov, c.freq)).map((c) => ({ name: c.name, freq: c.freq, why: 'coverage' as const }));
+  if (untunable.length) {
+    channels = channels.filter((c) => covers(cov, c.freq));
+    if (!channels.length) throw new Bad(`this radio does not receive any of those ${untunable.length} channels (its coverage on the Rigs page)`);
+  }
   const clamp = (v: unknown, lo: number, hi: number, d: number) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
   const prev = scans.get(log);
   if (prev && ['scanning', 'holding', 'paused'].includes(prev.state.status)) throw new Bad('a scan is already running; stop it first');
@@ -210,7 +228,7 @@ export function startScan(log: Log, b: Record<string, unknown>, link?: () => Pro
   const own = link ? null : jobLink(log, rig);
   // WSJT-X off transmit first: it must not send its next period on a scanned channel
   const sc = new Scanner(log, link ?? (async () => { await rigHooks.quiet(log, rig); return own!.link(); }), () => { own?.close(); release(); }, {
-    rig, source, label, channels,
+    rig, source, label, channels, ...(untunable.length ? { untunable } : {}),
     threshold: clamp(b.threshold, -60, 60, -30), dwellMs: clamp(b.dwellMs, MIN_DWELL_MS, 5000, 250), hangMs: clamp(b.hangS, 0, 30, 2) * 1000,
   });
   scans.set(log, sc);

@@ -11,6 +11,8 @@ export interface Rig {
   id: number; name: string; maker: string; model: string; kind: RigKind; bands: string[]; modes: string[];
   maxPower: number | null; control: Control; rigctld: string; hamlibModel: number | null; civ: string; notes: string;
   channels: number | null; active: boolean; sort: number;
+  /** Receive coverage in MHz ranges, "0.03-199.999, 400-470"; '' = not known. */
+  coverage: string;
   preset: { antennaId: number | null; antenna: string | null; power: number | null };
   qsos: { count: number; last: string | null };
 }
@@ -99,6 +101,8 @@ export const rigsApi = {
     if (opts.rig) q.set('rig', String(opts.rig));
     return req<ChirpImport>(`/api/rigs/memories/import?${q}`, text(csv));
   },
+  /** Put a whole library group in a radio's channel plan; what it cannot receive, decode or fit is listed. */
+  planGroup: (rig: number, group: string) => req<{ added: number; already: number; outside: string[]; mode: string[]; full: string[] }>('/api/rigs/memories/plan', { method: 'POST', json: { rig, group } }),
   chirpUrl: (rig?: number) => `/api/rigs/memories.csv${rig ? `?rig=${rig}` : ''}`,
 
   sweeps: (antenna?: number) => req<Sweep[]>(`/api/rigs/sweeps${antenna ? `?antenna=${antenna}` : ''}`),

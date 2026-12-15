@@ -14,6 +14,7 @@ import { parseChirp, writeChirp, csvSplit } from '../src/features/rigs/chirp.ts'
 import { parseS1p } from '../src/features/rigs/lab.ts';
 import {
   saveRig, saveAntenna, listRigs, activate, importInventory, importChirp, exportChirp, saveMemory, assignSlot, listMemories,
+  parseCoverage, covers, rigCoverage, planGroup,
   addSweep, stopWatchers, watcher, setRig, setRigWhenClear, sendMorse, rigAddressError, acquireRig, RigBusy, offsetHz,
 } from '../src/features/rigs/index.ts';
 import type { Ctx } from '../src/features/types.ts';
@@ -279,7 +280,7 @@ test('CHIRP CSV parse and write', () => {
   assert.deepEqual(got[0], { name: 'CALLING', freq: 146_520_000, mode: 'FM', offset: 0, toneMode: '', tone: null, group: 'Simplex', notes: 'simplex, national', location: 0 });
   assert.equal(got[1]!.offset, 600_000);
   assert.equal(got[1]!.tone, 107.2);
-  assert.equal(got[1]!.mode, 'FM');
+  assert.equal(got[1]!.mode, 'NFM', 'narrow FM stays narrow: most public safety and rail channels are 12.5 kHz');
   assert.equal(got[2]!.offset, -5_000_000);
   assert.equal(got[2]!.tone, 100, 'TSQL uses cToneFreq');
   assert.equal(got[3]!.offset, 600_000, 'split: offset = TX - RX');
@@ -681,4 +682,52 @@ test('memory jobs: wait for the radio to stop transmitting before each retune; a
   assert.ok(!sent.includes('F 5357000'), 'the illegal channel never reached the radio');
   assert.equal(job.results[1]!.ok, true);
   assert.ok(sent.indexOf('t') < sent.indexOf('F 146520000'), 'PTT read before the retune');
+});
+
+// ---------- scanner library: receive only out of band, coverage, whole groups ----------
+
+test('CHIRP export: nothing outside the amateur bands can transmit; DTCS, D-STAR and C4FM are written the way CHIRP names them', () => {
+  const row = (name: string, freq: number, extra: Partial<Parameters<typeof writeChirp>[0][number]> = {}) =>
+    ({ name, freq, mode: 'FM', offset: 0, toneMode: '', tone: null, group: '', notes: '', location: 1, ...extra });
+  const lines = writeChirp([
+    row('Fire dispatch', 154_190_000, { mode: 'NFM' }),
+    row('Low band', 42_500_000),
+    row('Air', 118_700_000, { mode: 'AM' }),
+    row('GMRS 20', 462_675_000, { offset: 5_000_000 }),
+    row('Ham rpt', 147_060_000, { offset: 600_000, toneMode: 'Tone', tone: 107.2 }),
+    row('Cross out', 146_520_000, { offset: 10_000_000 }),
+    row('DCS rpt', 442_100_000, { offset: 5_000_000, notes: 'CHIRP tone mode DTCS 432 NN' }),
+    row('DV rpt', 145_270_000, { offset: -600_000, mode: 'DSTAR' }),
+    row('Fusion', 444_250_000, { offset: 5_000_000, mode: 'C4FM' }),
+  ]).trim().split('\r\n').slice(1).map(csvSplit);
+  const duplex = lines.map((l) => [l[1], l[3]]);
+  assert.deepEqual(duplex, [['Fire dispatch', 'off'], ['Low band', 'off'], ['Air', 'off'], ['GMRS 20', 'off'], ['Ham rpt', '+'], ['Cross out', 'off'], ['DCS rpt', '+'], ['DV rpt', '-'], ['Fusion', '+']]);
+  assert.equal(lines[0]![12], 'NFM');
+  assert.equal(lines[1]![4], '0.000000', 'an off channel has no offset');
+  assert.deepEqual([lines[6]![5], lines[6]![8], lines[6]![9], lines[6]![10]], ['DTCS', '432', 'NN', '432']);
+  assert.equal(lines[7]![12], 'DV');
+  assert.equal(lines[8]![12], 'DN');
+  const back = parseChirp(lines.length ? writeChirp([row('Fusion', 444_250_000, { offset: 5_000_000, mode: 'C4FM' })]) : '');
+  assert.equal(back[0]!.mode, 'C4FM', 'DN reads back as C4FM');
+});
+
+test('rigs: receive coverage is checked and stored in one spelling; a whole group goes into a plan, minus what the radio cannot use', () => {
+  const log = freshLog();
+  assert.deepEqual(parseCoverage('0.03-199.999, 400 to 470 MHz'), [[30_000, 199_999_000], [400_000_000, 470_000_000]]);
+  assert.throws(() => parseCoverage('144-148, uhf'), /"uhf" is not a range/);
+  assert.throws(() => saveRig(log, { name: 'Bad', coverage: '148-144' }), /not a range/);
+  const ht = saveRig(log, { name: 'HT', kind: 'transceiver', modes: ['FM'], channels: 3, coverage: '136-174 ; 400-520' });
+  assert.equal(ht.coverage, '136-174, 400-520');
+  assert.ok(covers(rigCoverage(log, ht.id), 154_190_000));
+  assert.ok(!covers(rigCoverage(log, ht.id), 118_700_000));
+  assert.ok(covers([], 1), 'no coverage set means nothing is filtered');
+  for (const [name, freq, mode] of [['Air', 118.7, 'AM'], ['Fire', 154.19, 'NFM'], ['P25 ch', 155.0, 'P25'], ['Rail', 160.83, 'NFM'], ['Rail 2', 161.1, 'NFM'], ['Rail 3', 161.4, 'NFM']] as const) {
+    saveMemory(log, { name, freq, mode, group: 'Scan' });
+  }
+  const first = listMemories(log).find((m) => m.name === 'Fire')!;
+  assignSlot(log, first.id, ht.id);
+  const r = planGroup(log, ht.id, 'Scan');
+  assert.deepEqual(r, { added: 2, already: 1, outside: ['Air'], mode: ['P25 ch'], full: ['Rail 3'] });
+  assert.deepEqual(listMemories(log).filter((m) => m.radios.some((s) => s.rig === ht.id)).map((m) => m.name).sort(), ['Fire', 'Rail', 'Rail 2']);
+  assert.throws(() => planGroup(log, ht.id, 'Nothing'), /no entries in the group Nothing/);
 });

@@ -32,17 +32,17 @@ function listState(r: Rig, s?: RigState): { text: string; dot: string } {
 
 const shortDate = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: '2-digit', timeZone: 'UTC' });
 
-interface Draft { name: string; maker: string; model: string; kind: string; control: string; rigctld: string; hamlibModel: string; civ: string; maxPower: string; bands: string; modes: string; channels: string; notes: string }
-const blank: Draft = { name: '', maker: '', model: '', kind: 'transceiver', control: 'manual', rigctld: '', hamlibModel: '', civ: '', maxPower: '', bands: '', modes: '', channels: '', notes: '' };
+interface Draft { name: string; maker: string; model: string; kind: string; control: string; rigctld: string; hamlibModel: string; civ: string; maxPower: string; bands: string; modes: string; channels: string; coverage: string; notes: string }
+const blank: Draft = { name: '', maker: '', model: '', kind: 'transceiver', control: 'manual', rigctld: '', hamlibModel: '', civ: '', maxPower: '', bands: '', modes: '', channels: '', coverage: '', notes: '' };
 const toDraft = (r: Rig): Draft => ({
   name: r.name, maker: r.maker, model: r.model, kind: r.kind, control: r.control, rigctld: r.rigctld, hamlibModel: r.hamlibModel?.toString() ?? '',
-  civ: r.civ, maxPower: r.maxPower?.toString() ?? '', bands: r.bands.join(', '), modes: r.modes.join(', '), channels: r.channels?.toString() ?? '', notes: r.notes,
+  civ: r.civ, maxPower: r.maxPower?.toString() ?? '', bands: r.bands.join(', '), modes: r.modes.join(', '), channels: r.channels?.toString() ?? '', coverage: r.coverage ?? '', notes: r.notes,
 });
 const fromDraft = (d: Draft): RigInput => ({
   name: d.name.trim(), maker: d.maker.trim(), model: d.model.trim(), kind: d.kind as Rig['kind'], control: d.control as Rig['control'], rigctld: d.rigctld.trim(),
   hamlibModel: d.hamlibModel ? Number(d.hamlibModel) : null, civ: d.civ.trim(), maxPower: d.maxPower ? Number(d.maxPower) : null,
   bands: d.bands.split(',').map((s) => s.trim()).filter(Boolean), modes: d.modes.split(',').map((s) => s.trim()).filter(Boolean),
-  channels: d.channels ? Number(d.channels) : null, notes: d.notes,
+  channels: d.channels ? Number(d.channels) : null, coverage: d.coverage.trim(), notes: d.notes,
 });
 
 function RigForm({ title, initial, onCancel, onSave, focus = 'name' }: { title: string; initial: Draft; onCancel: () => void; onSave: (d: Draft) => Promise<void>; focus?: keyof Draft }) {
@@ -84,6 +84,9 @@ function RigForm({ title, initial, onCancel, onSave, focus = 'name' }: { title: 
         {input('bands', 'BANDS', '80m, 40m, 20m')}
         {input('modes', 'MODES', 'SSB, CW')}
         {input('channels', 'MEMORY CHANNELS', '99', { inputMode: 'numeric' })}
+      </div>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+        {input('coverage', 'RECEIVES (MHZ)', '0.03-199.999, 400-470')}
       </div>
       <label style={fld}><span className="lbl">NOTES</span><input className="inp" value={d.notes} onChange={set('notes')} /></label>
       {err && <div role="alert" style={{ fontSize: 12, color: '#B0001A' }}>{err}</div>}
@@ -200,6 +203,7 @@ export default function Rigs() {
     ...(sel.bands.length ? [['Bands', sel.bands.join(' ')] as [string, string]] : []),
     ...(sel.modes.length ? [['Modes', sel.modes.join(' ')] as [string, string]] : []),
     ...(sel.channels ? [['Memories', `${sel.channels} channels`, true] as [string, string, boolean]] : []),
+    ...(sel.coverage ? [['Receives', `${sel.coverage} MHz`, true] as [string, string, boolean]] : []),
   ];
   const desc = sel ? [KIND[sel.kind], sel.maker && sel.model ? `${sel.maker} ${sel.model}` : sel.model, sel.maxPower ? `${sel.maxPower} W` : ''].filter(Boolean).join(' · ') : '';
 

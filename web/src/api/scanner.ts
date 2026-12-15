@@ -6,6 +6,8 @@ export interface ScanState {
   id: number; rig: number; source: 'memories' | 'range'; label: string; channels: Channel[]; threshold: number; dwellMs: number; hangMs: number;
   status: 'scanning' | 'holding' | 'paused' | 'stopped' | 'error'; error?: string; index: number; current: Channel | null; level: number | null;
   since: string | null; peak: number | null; lockouts: number[]; levels: Record<number, { db: number; at: string }>; steps: number; hits: number; startedAt: string;
+  /** Channels left out (outside the radio's coverage) or locked out because the radio refused them. */
+  untunable?: { name: string; freq: number; why: 'coverage' | 'refused' }[];
   /** The rig is transmitting (or PTT cannot be read), so the scan holds and does not retune. */
   tx?: boolean; note?: string;
 }

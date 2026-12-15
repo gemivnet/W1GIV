@@ -166,3 +166,34 @@ test('scanner: available with a rigctld address, memories or not (a range scan n
   const route = scanner.routes!.find((r) => r.path === '/api/scanner/available')!;
   assert.equal(((await route.handle({ log } as never)) as { available: boolean }).available, true);
 });
+
+test('scanner: channels outside the radio coverage are left out, and a channel the radio refuses is locked out, not the end of the scan', async () => {
+  const { log, rig } = setup();
+  saveRig(log, { coverage: '0.03-199.999, 400-470' }, rig.id);
+  saveMemory(log, { name: 'Tower', freq: 118_700_000, mode: 'AM', group: 'air' });
+  saveMemory(log, { name: 'Mil UHF', freq: 269_125_000, mode: 'AM', group: 'air' });
+  saveMemory(log, { name: 'Refused', freq: 135_200_000, mode: 'AM', group: 'air' });
+  const fake = fakeRig(() => -50);
+  const inner = await fake.link();
+  const link = async () => ({ command: async (cmd: string) => { if (cmd === 'F 135200000') throw new RigctldError('Invalid parameter', -1); return inner.command(cmd); } });
+  const s = startScan(log, { rig: rig.id, groups: ['air'], dwellMs: 150 } as Record<string, unknown>, link);
+  assert.deepEqual(s.channels.map((c) => c.name), ['Tower', 'Refused'], 'UHF military air is outside 0.03-199.999 and 400-470');
+  assert.deepEqual(s.untunable, [{ name: 'Mil UHF', freq: 269_125_000, why: 'coverage' }]);
+  await until(() => s.steps >= 2);
+  assert.equal(s.status, 'scanning', 'a refused frequency does not stop the scan');
+  assert.ok(s.lockouts.includes(135_200_000));
+  assert.ok(s.untunable!.some((u) => u.name === 'Refused' && u.why === 'refused'));
+  await currentScan(log)!.stop();
+  saveRig(log, { coverage: '400-470' }, rig.id);
+  assert.throws(() => startScan(log, { rig: rig.id, groups: ['air'] } as Record<string, unknown>, link), /does not receive any of those 3 channels/);
+});
+
+test('scanner: every channel refused ends the scan with the reason', async () => {
+  const { log, rig } = setup();
+  saveMemory(log, { name: 'A', freq: 118_700_000, mode: 'AM', group: 'air' });
+  const inner = await fakeRig(() => -50).link();
+  const link = async () => ({ command: async (cmd: string) => { if (cmd.startsWith('F ')) throw new RigctldError('Invalid parameter', -1); return inner.command(cmd); } });
+  const s = startScan(log, { rig: rig.id, groups: ['air'], dwellMs: 150 } as Record<string, unknown>, link);
+  await until(() => s.status === 'error');
+  assert.equal(s.error, 'the radio would not tune any of these channels');
+});

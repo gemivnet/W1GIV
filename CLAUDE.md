@@ -78,6 +78,11 @@ contact: load it before changing anything that can transmit, and before any push
   Losing `TQSLDIR` without a `.p12` backup means a new certificate request.
 - Nothing the station collects is pruned (the operator, 2026-12-12: "keep all data forever"): decodes, PSK Reporter and WSPR data,
   noise readings. Adding a retention rule needs the operator's OK.
+- CHIRP export (an HT's programming) writes Duplex off for every channel outside the US amateur bands, or whose transmit
+  frequency is (ADIF's 8M, 5M and 4M are not US bands: 40 to 45 MHz is public safety), so a radio that would key anywhere
+  cannot key on police, air, rail, marine or GMRS channels. NFM stays NFM (12.5 kHz channels), it is not folded into FM.
+- A rig's `coverage` (receive ranges in MHz) filters the Scanner and "Add all in group"; empty means not known, nothing is
+  filtered. A frequency or mode the rig refuses during a scan locks that channel out instead of ending the scan.
 - Archive stations never upload and the API refuses new QSOs for them; imports and LoTW downloads may still fill them.
 - Merging never crosses stations: `findMatch` only looks at rows of the station `assignStation` picks. LoTW copies
   match by mode group within 30 minutes; two local logs must share the mode or be within 2 minutes.

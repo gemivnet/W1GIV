@@ -134,6 +134,14 @@ function NowHearing({ v, reload }: { v: ScannerView; reload: () => void }) {
         </div>
       )}
       {(s.tx || s.note) && live && <div role="status" className={s.tx ? 'chip warn' : 'chip'} style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{s.tx ? `Holding while you transmit.${s.note ? ` ${s.note}` : ''}` : s.note}</div>}
+      {(s.untunable?.length ?? 0) > 0 && (() => {
+        const out = s.untunable!.filter((u) => u.why === 'coverage'), ref = s.untunable!.filter((u) => u.why === 'refused');
+        const names = (l: typeof out) => l.slice(0, 6).map((u) => u.name).join(', ') + (l.length > 6 ? ` and ${l.length - 6} more` : '');
+        return <div role="status" style={{ fontSize: 12, color: 'var(--muted)' }}>
+          {out.length > 0 && <div>Left out, outside this radio's coverage: {names(out)}.</div>}
+          {ref.length > 0 && <div>Locked out, the radio would not tune them: {names(ref)}.</div>}
+        </div>;
+      })()}
       {s.error && <div role="alert" className="chip bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{s.error}</div>}
       <div role="img" aria-label={`Signal per channel, ${bars.length} bars`} style={{ display: 'flex', alignItems: 'flex-end', gap: 2, height: 90, borderBottom: '1px solid var(--line2)' }}>
         {bars.map((b, i) => (

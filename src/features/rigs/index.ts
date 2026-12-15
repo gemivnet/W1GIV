@@ -20,6 +20,7 @@
 //   GET    /api/rigs/memories, POST, PUT/DELETE /api/rigs/memories/:id
 //   POST   /api/rigs/memories/:id/radios     { rig, channel? } put the entry in a radio's channel plan
 //   DELETE /api/rigs/memories/:id/radios/:rig
+//   POST   /api/rigs/memories/plan           { rig, group } put a whole group in a radio's channel plan
 //   POST   /api/rigs/memories/import         CHIRP CSV body (?group= ?rig=)
 //   GET    /api/rigs/memories.csv            CHIRP CSV export (?rig= for one radio's channel plan, ?group=)
 //   GET    /api/rigs/sweeps?antenna=         NanoVNA sweeps; POST /api/rigs/antennas/:id/sweeps (.s1p body, ?name=)
@@ -64,6 +65,7 @@ CREATE TABLE IF NOT EXISTS rigs_rigs (
   civ TEXT NOT NULL DEFAULT '',
   notes TEXT NOT NULL DEFAULT '',
   channels INTEGER,
+  coverage TEXT NOT NULL DEFAULT '',
   active INTEGER NOT NULL DEFAULT 0,
   sort INTEGER NOT NULL DEFAULT 0,
   preset_antenna INTEGER REFERENCES rigs_antennas(id) ON DELETE SET NULL,
@@ -129,6 +131,8 @@ export interface RigJson {
   id: number; name: string; maker: string; model: string; kind: string; bands: string[]; modes: string[];
   maxPower: number | null; control: string; rigctld: string; hamlibModel: number | null; civ: string; notes: string;
   channels: number | null; active: boolean; sort: number;
+  /** What the radio receives, in MHz ranges ("0.03-199.999, 400-470"); '' = not known (nothing is filtered). */
+  coverage: string;
   preset: { antennaId: number | null; antenna: string | null; power: number | null };
   qsos: { count: number; last: string | null };
 }
@@ -175,7 +179,38 @@ const hz = (v: unknown, what: string): number => {
 interface RigRow {
   id: number; name: string; maker: string; model: string; kind: string; bands: string; modes: string; max_power: number | null;
   control: string; rigctld: string; hamlib_model: number | null; civ: string; notes: string; channels: number | null; active: number;
-  sort: number; preset_antenna: number | null; preset_power: number | null; antenna_name?: string | null;
+  sort: number; preset_antenna: number | null; preset_power: number | null; antenna_name?: string | null; coverage: string;
+}
+
+/** Adds rigs_rigs.coverage to an older database (safe to call any number of times). */
+const migrated = new WeakSet<object>();
+function ensureRigColumns(log: Log): void {
+  if (migrated.has(log.db)) return;
+  const cols = (log.db.prepare('PRAGMA table_info(rigs_rigs)').all() as { name: string }[]).map((c) => c.name);
+  if (cols.length && !cols.includes('coverage')) log.db.exec("ALTER TABLE rigs_rigs ADD COLUMN coverage TEXT NOT NULL DEFAULT ''");
+  migrated.add(log.db);
+}
+
+/**
+ * A receive coverage as typed ("0.03-199.999, 400-470", MHz) into Hz ranges. Throws on anything else, so a typo is
+ * refused instead of silently filtering everything out.
+ */
+export function parseCoverage(text: string): [number, number][] {
+  const out: [number, number][] = [];
+  for (const part of text.split(/[,;]/).map((p) => p.trim()).filter(Boolean)) {
+    const m = part.replace(/\s*mhz$/i, '').match(/^(\d+(?:\.\d+)?)\s*(?:-|to|–)\s*(\d+(?:\.\d+)?)$/i);
+    const lo = m ? Number(m[1]) : NaN, hi = m ? Number(m[2]) : NaN;
+    if (!(lo >= 0 && hi > lo && hi <= 100_000)) throw new Bad(`coverage: "${part}" is not a range in MHz like 0.03-199.999`);
+    out.push([Math.round(lo * 1e6), Math.round(hi * 1e6)]);
+  }
+  return out;
+}
+/** Whether a radio with this coverage receives `hz`; an empty coverage (not known) receives everything. */
+export const covers = (ranges: [number, number][], hz: number): boolean => !ranges.length || ranges.some(([lo, hi]) => hz >= lo && hz <= hi);
+export function rigCoverage(log: Log, id: number): [number, number][] {
+  ensureRigColumns(log);
+  const r = log.db.prepare('SELECT coverage FROM rigs_rigs WHERE id = ?').get(id) as { coverage: string } | undefined;
+  try { return parseCoverage(r?.coverage ?? ''); } catch { return []; }
 }
 
 /** Why a rigctld address may not be saved, or null when it is fine. The server connects to whatever is saved here, so
@@ -210,6 +245,9 @@ export function rigAddressError(a: string): string | null {
   return `${host} is not a LAN name: ${lan}`;
 }
 
+/** The coverage as it is stored: checked, one canonical spelling ("0.03-199.999, 400-470"). */
+const normCoverage = (t: string) => parseCoverage(t).map(([lo, hi]) => `${lo / 1e6}-${hi / 1e6}`).join(', ');
+
 function rigFields(b: Record<string, unknown>, base?: RigRow, opts: { checkAddress?: boolean } = {}) {
   const has = (k: string) => k in b;
   const preset = obj(b.preset);
@@ -233,6 +271,7 @@ function rigFields(b: Record<string, unknown>, base?: RigRow, opts: { checkAddre
     civ: has('civ') ? str(b.civ, 200) : base?.civ ?? '',
     notes: has('notes') ? str(b.notes, 4000) : base?.notes ?? '',
     channels: has('channels') ? num(b.channels) : base?.channels ?? null,
+    coverage: has('coverage') ? normCoverage(str(b.coverage, 200)) : base?.coverage ?? '',
     sort: has('sort') ? Math.trunc(num(b.sort) ?? 0) : base?.sort ?? 0,
     preset_antenna: 'antennaId' in preset ? num(preset.antennaId) : base?.preset_antenna ?? null,
     preset_power: 'power' in preset ? num(preset.power) : base?.preset_power ?? null,
@@ -242,6 +281,7 @@ function rigFields(b: Record<string, unknown>, base?: RigRow, opts: { checkAddre
 // ---------- store ----------
 
 function rigRows(log: Log, where = '', ...args: (string | number)[]): RigRow[] {
+  ensureRigColumns(log);
   return log.db.prepare(`SELECT r.*, a.name AS antenna_name FROM rigs_rigs r LEFT JOIN rigs_antennas a ON a.id = r.preset_antenna
     ${where} ORDER BY r.sort, r.id`).all(...args) as unknown as RigRow[];
 }
@@ -263,7 +303,7 @@ function rigJson(r: RigRow, counts?: Map<string, { count: number; last: string |
   return {
     id: r.id, name: r.name, maker: r.maker, model: r.model, kind: r.kind, bands: JSON.parse(r.bands), modes: JSON.parse(r.modes),
     maxPower: r.max_power, control: r.control, rigctld: r.rigctld, hamlibModel: r.hamlib_model, civ: r.civ, notes: r.notes,
-    channels: r.channels, active: r.active === 1, sort: r.sort,
+    channels: r.channels, active: r.active === 1, sort: r.sort, coverage: r.coverage ?? '',
     preset: { antennaId: r.preset_antenna, antenna: r.antenna_name ?? null, power: r.preset_power },
     qsos: { count, last },
   };
@@ -285,6 +325,7 @@ function checkAntenna(log: Log, id: number | null) {
 
 /** Save a rig. `checkAddress` (set by the API routes) refuses rigctld addresses outside the shack LAN. */
 export function saveRig(log: Log, b: Record<string, unknown>, id?: number, opts: { checkAddress?: boolean } = {}): RigJson {
+  ensureRigColumns(log);
   const base = id === undefined ? undefined : rigRows(log, 'WHERE r.id = ?', id)[0];
   if (id !== undefined && !base) throw new NotFound();
   const f = rigFields(b, base, opts);
@@ -293,15 +334,15 @@ export function saveRig(log: Log, b: Record<string, unknown>, id?: number, opts:
   let rid = id;
   if (base) {
     log.db.prepare(`UPDATE rigs_rigs SET name=?, maker=?, model=?, kind=?, bands=?, modes=?, max_power=?, control=?, rigctld=?, hamlib_model=?,
-      civ=?, notes=?, channels=?, sort=?, preset_antenna=?, preset_power=?, updated_at=? WHERE id=?`)
+      civ=?, notes=?, channels=?, coverage=?, sort=?, preset_antenna=?, preset_power=?, updated_at=? WHERE id=?`)
       .run(f.name, f.maker, f.model, f.kind, f.bands, f.modes, f.max_power, f.control, f.rigctld, f.hamlib_model, f.civ, f.notes,
-        f.channels, f.sort, f.preset_antenna, f.preset_power, t, id!);
+        f.channels, f.coverage, f.sort, f.preset_antenna, f.preset_power, t, id!);
   } else {
     const sort = 'sort' in b ? f.sort : ((log.db.prepare('SELECT COALESCE(MAX(sort), 0) + 1 AS s FROM rigs_rigs').get() as { s: number }).s);
     rid = Number(log.db.prepare(`INSERT INTO rigs_rigs (name, maker, model, kind, bands, modes, max_power, control, rigctld, hamlib_model, civ, notes,
-      channels, sort, preset_antenna, preset_power, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      channels, coverage, sort, preset_antenna, preset_power, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(f.name, f.maker, f.model, f.kind, f.bands, f.modes, f.max_power, f.control, f.rigctld, f.hamlib_model, f.civ, f.notes,
-        f.channels, sort, f.preset_antenna, f.preset_power, t, t).lastInsertRowid);
+        f.channels, f.coverage, sort, f.preset_antenna, f.preset_power, t, t).lastInsertRowid);
   }
   if (b.active === true) activate(log, rid!);
   return getRig(log, rid!)!;
@@ -438,6 +479,39 @@ export function assignSlot(log: Log, memoryId: number, rigId: number, channel?: 
   log.db.prepare('DELETE FROM rigs_memory_slots WHERE rig_id = ? AND memory_id = ?').run(rigId, memoryId);
   log.db.prepare('INSERT INTO rigs_memory_slots (memory_id, rig_id, channel) VALUES (?, ?, ?)').run(memoryId, rigId, ch);
   return { rig: rigId, channel: ch };
+}
+
+/** The rig mode a memory needs: USB/LSB need SSB, NFM and WFM need FM, D-STAR is DV. */
+const NEEDS: Record<string, string> = { USB: 'SSB', LSB: 'SSB', NFM: 'FM', WFM: 'FM', DSTAR: 'DV', 'D-STAR': 'DV', YSF: 'C4FM' };
+
+/**
+ * Put every entry of a library group in a radio's channel plan, on the next free channels, in library order (by
+ * frequency). Skipped, with the reason: what the radio does not receive (its coverage), modes it does not have
+ * (when its modes are set), and whatever no longer fits in its channels. Entries already planned stay where they are.
+ */
+export function planGroup(log: Log, rigId: number, group: string) {
+  const rig = getRig(log, rigId);
+  if (!rig) throw new NotFound();
+  const cov = rigCoverage(log, rigId);
+  const modes = new Set(rig.modes.map((m) => m.toUpperCase()));
+  const out = { added: 0, already: 0, outside: [] as string[], mode: [] as string[], full: [] as string[] };
+  const entries = listMemories(log).filter((m) => m.group === group);
+  if (!entries.length) throw new Bad(`no entries in the group ${group || 'Ungrouped'}`);
+  log.db.exec('BEGIN');
+  try {
+    for (const m of entries) {
+      if (m.radios.some((s) => s.rig === rigId)) { out.already++; continue; }
+      if (!covers(cov, m.freq)) { out.outside.push(m.name); continue; }
+      const need = NEEDS[m.mode.toUpperCase()] ?? m.mode.toUpperCase();
+      if (modes.size && !modes.has(need)) { out.mode.push(m.name); continue; }
+      const taken = (log.db.prepare('SELECT COUNT(*) n FROM rigs_memory_slots WHERE rig_id = ?').get(rigId) as { n: number }).n;
+      if (rig.channels && taken >= rig.channels) { out.full.push(m.name); continue; }
+      assignSlot(log, m.id, rigId);
+      out.added++;
+    }
+    log.db.exec('COMMIT');
+  } catch (e) { rollback(log.db); throw e; }
+  return out;
 }
 
 /** Import a CHIRP CSV. With a rig, each row keeps its CSV Location as the channel when that is a free channel on the
@@ -1144,6 +1218,12 @@ const routes: Route[] = ([
   { method: 'DELETE', path: R('/memories/(?<id>\\d+)/radios/(?<rig>\\d+)'), handle: (c) => {
     c.log.db.prepare('DELETE FROM rigs_memory_slots WHERE memory_id = ? AND rig_id = ?').run(idOf(c), idOf(c, 'rig'));
     return { ok: true };
+  } },
+  { method: 'POST', path: '/api/rigs/memories/plan', handle: async (c) => {
+    const b = obj(await parseJsonBody(c));
+    const rig = num(b.rig);
+    if (rig === null) throw new Bad('rig is required');
+    return planGroup(c.log, rig, str(b.group, 60));
   } },
   { method: 'POST', path: '/api/rigs/memories/import', handle: async (c) => {
     const b = await c.body();

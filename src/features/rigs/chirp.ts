@@ -6,6 +6,10 @@
 // Two CHIRP settings have no field here and must not be lost silently: Duplex 'off' (transmit inhibited) becomes a
 // receive-only entry marked in its notes, which the memory writer refuses to put in a radio as a normal channel;
 // DTCS and Cross tone modes are kept in the notes and the writer warns about them.
+//
+// Written out, a channel the operator may not transmit on gets Duplex 'off', so a handheld that would key anywhere
+// (most cheap ones) cannot: receive-only entries, and every channel outside the amateur bands (police, air, rail,
+// marine, GMRS) or whose transmit frequency is. A DTCS code kept in the notes is written back as CHIRP's DTCS.
 import { bandFromFreq } from '../../qso.js';
 
 /** Notes prefix of a channel CHIRP had with Duplex 'off' (TX inhibited). */
@@ -17,7 +21,9 @@ export const isRxOnly = (notes: string | undefined): boolean => (notes ?? '').st
 /** The CHIRP tone mode named in the notes ("DTCS 023 NN", "Cross Tone->DTCS"), or null. */
 export const chirpToneNote = (notes: string | undefined): string | null => (notes ?? '').match(new RegExp(`${TONE_NOTE} ([^;]+)`))?.[1]?.trim() ?? null;
 
-const inBand = (hz: number) => !!bandFromFreq(String(hz / 1e6));
+/** ADIF names 8 m, 5 m and 4 m, but they are not US amateur bands (40 to 45 MHz is public safety low band). */
+const NOT_US = new Set(['8M', '5M', '4M']);
+const inBand = (hz: number) => { const b = bandFromFreq(String(hz / 1e6)); return !!b && !NOT_US.has(b); };
 
 export interface MemoryInput {
   name: string;
@@ -82,8 +88,8 @@ export function parseChirp(text: string, rejected: string[] = []): MemoryInput[]
     const toneCol = col('tone');
     const toneMode = toneCol === 'Tone' || toneCol === 'TSQL' ? toneCol : '';
     const toneHz = Number(toneMode === 'TSQL' ? col('ctonefreq') || col('rtonefreq') : col('rtonefreq'));
-    const rawMode = col('mode') || 'FM';
-    const mode = rawMode === 'NFM' ? 'FM' : rawMode;
+    const rawMode = (col('mode') || 'FM').toUpperCase();
+    const mode = FROM_CHIRP[rawMode] ?? rawMode;
     let notes = unq(col('comment'));
     if (toneCol === 'DTCS' && !chirpToneNote(notes)) notes = join(`${TONE_NOTE} DTCS ${col('dtcscode') || '?'} ${col('dtcspolarity')}`.trim(), notes);
     if (toneCol === 'Cross' && !chirpToneNote(notes)) notes = join(`${TONE_NOTE} Cross ${col('crossmode') || '?'}`.trim(), notes);
@@ -102,6 +108,15 @@ export function parseChirp(text: string, rejected: string[] = []): MemoryInput[]
 
 const join = (a: string, b: string) => (b ? `${a}; ${b}` : a);
 
+/** Library modes CHIRP names otherwise; NFM (12.5 kHz) stays NFM: most public safety and rail channels are narrow. */
+const TO_CHIRP: Record<string, string> = { DSTAR: 'DV', 'D-STAR': 'DV', C4FM: 'DN', YSF: 'DN', NXDN: 'DIG' };
+const FROM_CHIRP: Record<string, string> = { DN: 'C4FM' };
+
+/** True when the operator may not transmit on this channel: marked receive only, or outside the amateur bands. */
+export function noTransmit(m: { freq: number; offset: number; notes: string }): boolean {
+  return isRxOnly(m.notes) || !inBand(m.freq) || (m.offset !== 0 && !inBand(m.freq + m.offset));
+}
+
 const HEAD = ['Location', 'Name', 'Frequency', 'Duplex', 'Offset', 'Tone', 'rToneFreq', 'cToneFreq', 'DtcsCode', 'DtcsPolarity',
   'RxDtcsCode', 'CrossMode', 'Mode', 'TStep', 'Skip', 'Power', 'Comment', 'URCALL', 'RPT1CALL', 'RPT2CALL', 'DVCODE'];
 
@@ -113,12 +128,15 @@ const unq = (s: string) => (/^'['=+\-@]/.test(s) ? s.slice(1) : s);
 export function writeChirp(rows: (MemoryInput & { location: number })[]): string {
   const lines = [HEAD.join(',')];
   for (const r of rows) {
-    const duplex = isRxOnly(r.notes) ? 'off' : r.offset > 0 ? '+' : r.offset < 0 ? '-' : '';
-    const tone = r.tone && r.toneMode ? r.toneMode : '';
+    const off = noTransmit(r);
+    const duplex = off ? 'off' : r.offset > 0 ? '+' : r.offset < 0 ? '-' : '';
+    const dtcs = chirpToneNote(r.notes)?.match(/^DTCS (\d{3}) ?([NR]{2})?$/);
+    const tone = dtcs ? 'DTCS' : r.tone && r.toneMode ? r.toneMode : '';
     const toneStr = (r.tone ?? 88.5).toFixed(1);
+    const code = dtcs?.[1] ?? '023';
     lines.push([
-      String(r.location), q(r.name), (r.freq / 1e6).toFixed(6), duplex, (Math.abs(r.offset) / 1e6).toFixed(6), tone,
-      toneStr, toneStr, '023', 'NN', '023', 'Tone->Tone', r.mode, '5.00', '', '', q(r.notes), '', '', '', '',
+      String(r.location), q(r.name), (r.freq / 1e6).toFixed(6), duplex, (off ? 0 : Math.abs(r.offset) / 1e6).toFixed(6), tone,
+      toneStr, toneStr, code, dtcs?.[2] ?? 'NN', code, 'Tone->Tone', TO_CHIRP[r.mode.toUpperCase()] ?? r.mode, '5.00', '', '', q(r.notes), '', '', '', '',
     ].join(','));
   }
   return lines.join('\r\n') + '\r\n';

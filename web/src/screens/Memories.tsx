@@ -6,8 +6,9 @@ import { PageHeader, Seg, Loading, Failed, useConfirm, useNarrow, useNotes } fro
 import { useQueryState } from '../router';
 import { parseMhz, radioApi, rigsApi, rigControlWhy, fmtMhz, fmtOffset, type Memory, type RadioJob, type Rig } from '../api/rigs';
 
-const GROUPS = ['Repeaters', 'Airports', 'Nets', 'Simplex', 'Satellites', 'Weather', 'Broadcast'];
-const MODES = ['FM', 'AM', 'USB', 'LSB', 'CW', 'DV'];
+const GROUPS = ['Repeaters', 'Simplex', 'Public safety', 'Interop', 'Public service', 'Airports', 'Military air', 'Air shows', 'Railroad', 'Marine', 'Weather', 'GMRS/FRS', 'MURS', 'Nets', 'Satellites', 'Broadcast'];
+// NFM is 12.5 kHz FM (most public safety and rail); DV is D-STAR; C4FM, DMR, P25 and NXDN are listen-with-the-right-radio modes
+const MODES = ['FM', 'NFM', 'AM', 'USB', 'LSB', 'CW', 'DV', 'C4FM', 'DMR', 'P25', 'NXDN', 'WFM'];
 interface Draft { n: string; f: string; mode: string; off: string; tone: string; group: string }
 const blank: Draft = { n: '', f: '', mode: 'FM', off: '', tone: '', group: 'Simplex' };
 const toDraft = (m: Memory): Draft => ({ n: m.name, f: fmtMhz(m.freq, m.freq % 1000 ? 4 : 3), mode: m.mode, off: !m.offset ? '' : Math.abs(m.offset) >= 100e6 ? String(m.offset) : String(m.offset / 1e6), tone: m.tone?.toFixed(1) ?? '', group: m.group });
@@ -81,6 +82,7 @@ export default function Memories() {
   const [selId, setSel] = useState<number | null>(null);
   const [form, setForm] = useState<{ id: number | null; d: Draft } | null>(null);
   const [dropping, setDropping] = useState(false);
+  const [q, setQ] = useState('');
   const file = useRef<HTMLInputElement>(null);
   const narrow = useNarrow();
 
@@ -92,7 +94,9 @@ export default function Memories() {
   const r = radios.find((x) => String(x.id) === radio) ?? radios.find((x) => x.active) ?? radios[0];
   const nameOf = (id: number) => { const x = rigs.data!.find((y) => y.id === id); return x ? radioLabel(x) : `#${id}`; };
   const slots = r ? lib.flatMap((m) => m.radios.filter((s) => s.rig === r.id).map((s) => ({ ch: s.channel, m }))).sort((a, b) => a.ch - b.ch) : [];
-  const rows = group === 'All' ? lib : lib.filter((e) => e.group === group);
+  const inGroup = group === 'All' ? lib : lib.filter((e) => e.group === group);
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const rows = words.length ? inGroup.filter((e) => { const t = `${e.name} ${fmtMhz(e.freq, 4)} ${e.mode} ${e.notes}`.toLowerCase(); return words.every((w) => t.includes(w)); }) : inGroup;
   const sel = lib.find((e) => e.id === selId);
   const groups = [...new Set([...GROUPS.filter((g) => lib.some((e) => e.group === g)), ...lib.map((e) => e.group).filter(Boolean)])];
   const inRadios = (e: Memory) => (radios.length > 1 && radios.every((x) => e.radios.some((s) => s.rig === x.id)) ? `All ${radios.length}` : e.radios.map((s) => nameOf(s.rig)).join(', '));
@@ -106,6 +110,19 @@ export default function Memories() {
     const have = e?.radios.find((s) => s.rig === r.id);
     if (have) { say(`${e!.name} is already in ${radioLabel(r)} on channel ${String(have.channel).padStart(3, '0')}.`); return; }
     void act(async () => { const s = await rigsApi.assign(id, r.id); say(`${e?.name} planned for ${radioLabel(r)} channel ${String(s.channel).padStart(3, '0')}.`); });
+  }
+  async function addGroup(radio: Rig) {
+    await act(async () => {
+      const x = await rigsApi.planGroup(radio.id, group);
+      const list = (l: string[]) => l.slice(0, 5).join(', ') + (l.length > 5 ? ` and ${l.length - 5} more` : '');
+      const parts = [
+        `${x.added} ${group} entries planned for ${radioLabel(radio)}${x.already ? `, ${x.already} were already in it` : ''}.`,
+        x.outside.length ? `Outside what it receives: ${list(x.outside)}.` : '',
+        x.mode.length ? `Modes it does not have: ${list(x.mode)}.` : '',
+        x.full.length ? `No channels left for: ${list(x.full)}.` : '',
+      ];
+      say(parts.filter(Boolean).join(' '), { tone: x.outside.length || x.mode.length || x.full.length ? 'warn' : 'ok' });
+    });
   }
   async function save(ev: FormEvent) {
     ev.preventDefault();
@@ -179,6 +196,7 @@ export default function Memories() {
         <section className="card" aria-label="Library entries" style={{ flex: '1 1 480px', minWidth: 0, overflow: 'hidden' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 14px 6px', flexWrap: 'wrap' }}>
             <h2>{group === 'All' ? 'All entries' : group}</h2><div style={{ flex: 1 }} />
+            <input className="inp" type="search" aria-label="Search the library" placeholder="Search name, MHz, notes" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: '0 1 220px', height: 30 }} />
             {r && <span style={{ fontSize: 12, color: 'var(--muted)' }}>{narrow ? `Tap a row, then use Add to ${radioLabel(r)}` : `Drag rows onto a radio, or select a row and use Add to ${radioLabel(r)}`}</span>}
           </div>
           {form && (
@@ -198,15 +216,16 @@ export default function Memories() {
           )}
           {sel && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', margin: '4px 14px 8px', background: '#F3F8FE', border: '1px solid #D6E8FB', borderRadius: 10, padding: '5px 6px 5px 12px', fontSize: 13 }}>
-              <span style={{ fontWeight: 600, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sel.name}</span>
+              <span style={{ fontWeight: 600, flex: narrow ? '1 1 100%' : 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', paddingTop: narrow ? 3 : 0 }}>{sel.name}</span>
               {r && <button className="btn" style={{ height: 26, fontSize: 12, padding: '0 10px' }} onClick={() => assign(sel.id)}>Add to {radioLabel(r)}</button>}
               <button className="btn" style={{ height: 26, fontSize: 12, padding: '0 10px' }} onClick={() => setForm({ id: sel.id, d: toDraft(sel) })}>Edit</button>
               <button className="btn br" style={{ height: 26, fontSize: 12, padding: '0 10px' }} onClick={() => remove(sel)}>Remove</button>
               <button className="btn" style={{ height: 26, fontSize: 12, padding: '0 10px' }} onClick={() => setSel(null)}>Clear</button>
+              {(sel.notes || sel.group) && <div style={{ flex: '1 1 100%', fontSize: 12, color: 'var(--ink2)', paddingBottom: 3, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{[sel.group, sel.notes].filter(Boolean).join(' · ')}</div>}
             </div>
           )}
           <div style={{ overflowX: 'auto' }}>
-            {rows.length === 0 ? <div className="empty">{lib.length ? `No entries in ${group}.` : 'The library is empty. Add an entry or import a CHIRP CSV.'}</div> : (
+            {rows.length === 0 ? <div className="empty">{!lib.length ? 'The library is empty. Add an entry or import a CHIRP CSV.' : words.length ? `Nothing in ${group === 'All' ? 'the library' : group} matches "${q.trim()}".` : `No entries in ${group}.`}</div> : (
               <table>
                 <thead><tr><th>Name</th><th>Freq</th><th>Mode</th><th>Offset</th><th>Tone</th><th>In radios</th></tr></thead>
                 <tbody>
@@ -241,7 +260,7 @@ export default function Memories() {
                   <div key={s.ch} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: narrow ? 50 : 34, borderTop: '1px solid var(--line2)', fontSize: 13 }}>
                     <span className="m" style={{ width: 26, color: 'var(--muted)', fontSize: 12 }}>{String(s.ch).padStart(3, '0')}</span>
                     <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 500 }}>{s.m.name}</span>
-                    <span className="m" style={{ fontSize: 12, color: 'var(--ink2)' }}>{fmtMhz(s.m.freq)}</span>
+                    <span className="m" style={{ fontSize: 12, color: 'var(--ink2)' }}>{fmtMhz(s.m.freq, s.m.freq % 1000 ? 4 : 3)}</span>
                     <button className="btn" aria-label={`Take ${s.m.name} out of ${radioLabel(r)}`} style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => void act(() => rigsApi.unassign(s.m.id, r.id)).then((ok) => { if (ok) say(`${s.m.name} taken out of ${radioLabel(r)}.`, { undo: async () => { await rigsApi.assign(s.m.id, r.id, s.ch); mems.reload(); return `${s.m.name} is back on channel ${String(s.ch).padStart(3, '0')}.`; } }); })}>Remove</button>
                   </div>
                 ))}
@@ -253,6 +272,7 @@ export default function Memories() {
                 )}
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {group !== 'All' && inGroup.length > 0 && <button className="btn" style={{ flex: 1, justifyContent: 'center' }} onClick={() => void addGroup(r)}>Add all {inGroup.length} in {group || 'Ungrouped'}</button>}
                 <a className="btn" href={rigsApi.chirpUrl(r.id)} download style={{ flex: 1, justifyContent: 'center', textDecoration: 'none' }}>Export for CHIRP</a>
               </div>
               <RadioLink r={r} planned={slots.length} onImported={(msg) => { say(msg, { tone: 'ok' }); mems.reload(); }} />
