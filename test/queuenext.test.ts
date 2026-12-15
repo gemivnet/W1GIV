@@ -8,7 +8,8 @@ import { Log } from '../src/db.ts';
 import { parseStations, type Config } from '../src/config.ts';
 import { applySchemas } from '../src/features/index.ts';
 import { encode, Hub, Reader, T, type Instance, type WDecode, type WStatus } from '../src/features/wsjtx.ts';
-import { contactOn, queueNext, workingWith } from '../src/features/queuenext.ts';
+import { contactOn, exchangeWith, queueNext, sendingTo, workingWith } from '../src/features/queuenext.ts';
+import { hubFor, wsjtx } from '../src/features/wsjtx.ts';
 
 const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
 const live = stations.find((s) => !s.archive)!;
@@ -184,4 +185,60 @@ test('queue next: the 2026-12-14 case: answered, then heard working someone befo
   r.hub.queueTick(r.inst());
   await r.settle(30);
   assert.equal(r.replies(), 2, 'free: called');
+});
+
+// 2026-12-15: our tries to a caller ran out, the operator called CQ, and in the next slot both that caller's late
+// R-report and a fresh answer to the CQ came in. The server switched to the late one (Enable Tx on, DX Call box set,
+// WSJT-X's Tx message still the CQ), the page saw no contact and sent his click on the CQ caller 0.1 s into our RR73,
+// and WSJT-X restarted that transmission as a report to the CQ caller. Invented calls; the order is the real one.
+test('queue next: an answer never replaces the rest of a contact under way (2026-12-15)', async (t) => {
+  process.env.W1GIV_FAKE_NOW = '2026-12-09T12:30:28.500Z';
+  t.after(() => { delete process.env.W1GIV_FAKE_NOW; });
+  const r = await rig(t);
+  await r.send(encode.status('WSJT-X', { ...status, txEnabled: true, txMessage: `CQ ${me} EN52` }));
+  await r.settle();
+  const late = await r.decode(`${me} K9AAA R-09`, '12:30:15');
+  const cqCaller = await r.decode(`${me} K1ABC FN42`, '12:30:15');
+  // the server's switch to the late one: Enable Tx on for it, WSJT-X's last message still the CQ
+  await r.send(encode.status('WSJT-X', { ...status, txEnabled: true, dxCall: 'K9AAA', txMessage: `CQ ${me} EN52` }));
+  await r.settle();
+  const now = Date.parse(process.env.W1GIV_FAKE_NOW!);
+  assert.equal(exchangeWith(r.inst(), now), 'K9AAA', 'their R-report is in: our RR73 goes out next');
+  assert.equal(sendingTo(r.inst()), null, 'nothing is going out yet');
+  const before = r.replies();
+  const res = await r.hub.answerClick(r.inst(), cqCaller);
+  assert.deepEqual(res, { next: false, queued: { with: null } }, 'queued, though the page did not ask for it');
+  assert.equal(r.inst().queued?.call, 'K1ABC');
+  await r.settle();
+  assert.equal(r.replies(), before, 'no Reply: it would have replaced our RR73');
+
+  // our RR73 is going out, and a click comes 0.1 s into it
+  process.env.W1GIV_FAKE_NOW = '2026-12-09T12:30:30.100Z';
+  await r.send(encode.status('WSJT-X', { ...status, txEnabled: true, transmitting: true, dxCall: 'K9AAA', txMessage: `K9AAA ${me} RR73` }));
+  await r.settle();
+  assert.equal(sendingTo(r.inst()), 'K9AAA');
+  await r.hub.answerClick(r.inst(), cqCaller);
+  await r.settle();
+  assert.equal(r.replies(), before, 'still no Reply during our RR73');
+  await r.hub.answer(r.inst(), cqCaller);
+  await r.settle();
+  assert.equal(r.replies(), before, 'nor from the server itself');
+  assert.match(r.inst().notice!.text, /Not sent to K1ABC: it would have cut off your contact with K9AAA/);
+  await r.hub.answer(r.inst(), late);
+  await r.settle();
+  assert.ok(r.replies() > before, 'the station of the contact itself can still be answered');
+
+  // Call CQ (free text sent) would replace it too
+  const route = wsjtx.routes!.find((x) => x.path === '/api/wsjtx/freetext')!;
+  const log2 = (r.hub as unknown as { log: Log }).log;
+  const shared = hubFor(log2, cfg); shared.sock = r.hub.sock; shared.instances = r.hub.instances;
+  const bad = await route.handle({ log: log2, cfg, body: async () => ({ text: `CQ ${me} EN52`, send: true }) } as never) as { status: number; error?: string };
+  assert.equal(bad.status, 422);
+
+  // a restart WSJT-X does anyway (a click in WSJT-X itself): the record follows what went out
+  await r.send(encode.status('WSJT-X', { ...status, txEnabled: true, transmitting: true, dxCall: 'K1ABC', txMessage: `K1ABC ${me} -01` }));
+  await r.settle();
+  assert.equal(r.inst().sent?.at(-1)?.message, `K1ABC ${me} -01`);
+  assert.equal(r.inst().txAcc?.msg, `K1ABC ${me} -01`);
+  assert.match(r.inst().notices.map((n) => n.text).join('|'), /WSJT-X changed the message going out from "K9AAA .* RR73" to "K1ABC .* -01"/);
 });

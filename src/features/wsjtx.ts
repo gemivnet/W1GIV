@@ -6,7 +6,7 @@
 // (NetworkMessage.hpp in the WSJT-X source).
 import { answerSpot, cqSpot } from './digital/bands.js';
 import { cqNext, type CqRun } from './cqrun.js';
-import { BUSY_MS, queueNext, workingWith, type Queued } from './queuenext.js';
+import { BUSY_MS, exchangeWith, queueNext, sendingTo, workingWith, type Queued } from './queuenext.js';
 import { createSocket, type Socket } from 'node:dgram';
 import type { Config } from '../config.js';
 import type { Log } from '../db.js';
@@ -764,6 +764,9 @@ export class Hub {
     const ready = !!st?.txEnabled && bare(st.dxCall) === call;
     const theirs73 = d.toMe && /\s73(\s|$)/.test(d.message.trim()); // it ends our own contact: nothing to send
     if (!call) return;
+    // a Reply or Configure now would replace the rest of a contact with someone else (2026-12-15)
+    const mid = exchangeWith(inst, clock().getTime());
+    if (mid && mid !== call) { this.note(inst, `Not sent to ${call}: it would have cut off your contact with ${mid}.`, 'warn'); return; }
     if (theirs73) {
       if (st && bare(st.dxCall) !== call) await this.send(inst, encode.configure(inst.id, { fastMode: st.fastMode, dxCall: d.call!, generate: true }));
       return;
@@ -804,9 +807,11 @@ export class Hub {
     inst.queued = undefined; // the newest click wins
     const call = bare(d.call ?? ''), band = d.band ?? (inst.status?.dialHz ? bandOf(inst.status.dialHz) : '');
     const busy = call && band ? workingWith(inst, call, band, inst.status?.deCall ?? '', clock().getTime()) : null;
-    if (call && band && (opts.queue || busy)) {
+    // the page may not know yet that our contact goes on (its status is up to a second old): the server decides
+    const mid = call ? exchangeWith(inst, clock().getTime()) : null, cut = mid && mid !== call ? mid : null;
+    if (call && band && (opts.queue || busy || cut)) {
       this.queue(inst, d, call, band);
-      this.note(inst, opts.queue ? `${call} is next: called when this contact is over${busy ? ` and ${call} is free (working ${busy} now)` : ''}.` : `${call} is working ${busy}: called when they are free.`);
+      this.note(inst, opts.queue || cut ? `${call} is next: called when ${cut ? `your contact with ${cut}` : 'this contact'} is over${busy ? ` and ${call} is free (working ${busy} now)` : ''}.` : `${call} is working ${busy}: called when they are free.`);
       return { next: false, queued: { with: busy } };
     }
     return this.sendAnswer(inst, d);
@@ -826,6 +831,12 @@ export class Hub {
       if (busy && !other()) {
         this.queue(inst, d, call, band);
         this.note(inst, `${call} is working ${busy}: not called yet. You call them when they are free.`, 'warn');
+        return;
+      }
+      const mid = exchangeWith(inst, clock().getTime());
+      if (mid && mid !== call && call && band && !other()) {
+        this.queue(inst, d, call, band);
+        this.note(inst, `${call} is next: called when your contact with ${mid} is over.`);
         return;
       }
       await this.clearSpot(inst, d, ps);
@@ -1082,6 +1093,14 @@ export class Hub {
           const to = bare(m.status.txMessage.trim().split(/\s+/)[0]), tried = (inst.tried ??= new Map());
           if (tried.size > 300) tried.clear();
           tried.set(`${to}|${bandOf(m.status.dialHz)}`, Date.parse(now));
+        } else if (m.status.transmitting && inst.status?.transmitting && m.status.txMessage.trim() && m.status.txMessage.trim() !== inst.status.txMessage.trim()) {
+          // WSJT-X restarted the transmission under way with another message (a Reply, a Tx click): what went out is
+          // the new one. Our record of the old one would be wrong (an RR73 that never went, 2026-12-15).
+          const was = inst.status.txMessage.trim(), is = m.status.txMessage.trim(), s = inst.sent?.at(-1);
+          if (s) s.message = is;
+          if (inst.txAcc) inst.txAcc.msg = is;
+          (inst.tried ??= new Map()).set(`${bare(is.split(/\s+/)[0]!)}|${bandOf(m.status.dialHz)}`, Date.parse(now));
+          this.note(inst, `WSJT-X changed the message going out from "${was}" to "${is}".`, 'warn');
         }
         if (m.status.dialHz && !inst.status?.dialHz) inst.dialSince = Date.parse(now);
         if (inst.status && bandOf(inst.status.dialHz) !== bandOf(m.status.dialHz)) {
@@ -1199,6 +1218,8 @@ export class Hub {
         if (this.stopAt() >= asked || this.heldReason()) return;
         const s2 = inst.status;
         if (!s2 || !cqNow(s2)) return; // WSJT-X answered, or TX went off
+        const mid = exchangeWith(inst, clock().getTime());
+        if (mid && mid !== bare(call)) return; // the rest of another contact goes out first
         this.answering(inst);
         this.send(inst, encode.reply(inst.id, d, 0)).catch(() => {});
         this.note(inst, `${call} answered your CQ: replying.`);
@@ -1273,7 +1294,8 @@ export class Hub {
     inst.autoReplies = { dx: call, n: auto + 1 };
     inst.wait = undefined; inst.answeredUtc = utc;
     this.answer(inst, inst.decodes.at(-1)!).catch(() => {});
-    this.note(inst, `${from} ${tried ? 'answered your earlier call' : 'is calling you'} (${last}): ${on && dx ? `switched from ${dx}` : 'replying'}.`);
+    const was = free || cur.startsWith('CQ ') ? 'CQ' : dx !== call ? dx : '';
+    this.note(inst, `${from} ${tried ? 'answered your earlier call' : 'is calling you'} (${last}): ${on && was ? `switched from ${was}` : 'replying'}.`);
     return true;
   }
 
@@ -2029,6 +2051,8 @@ export const wsjtx: Feature = {
         const hub = hubFor(c.log, c.cfg);
         const held = hub.heldReason();
         if (b.send === true && held) throw new Bad(`transmitting is held: ${held}`);
+        const mid = b.send === true ? sendingTo(inst) : null;
+        if (mid) throw new Bad(`Not sent: your message to ${mid} is going out now, and this would replace it. Send it once this transmission ends.`);
         if (b.send === true) hub.clicked(inst);
         if (b.send === true && text.startsWith('CQ ')) {
           inst.run = undefined;

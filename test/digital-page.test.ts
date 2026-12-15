@@ -86,6 +86,12 @@ test('digital: who a click would drop', () => {
   const strip = { call: 'K9ZZA', instance: 'X', step: 3, now: '', next: '', tries: 0, triesLimit: 2, sinceMs: 0, hears: null, rescue: null, canLog: false };
   assert.equal(busyWith(inst(), { ...strip, stage: 'reports' }), 'K9ZZA', 'TX paused in the middle of a contact');
   assert.equal(busyWith(inst(), { ...strip, stage: 'stalled' }), null);
+  // 2026-12-15: the server switched from our CQ to a late R-report; WSJT-X's Tx message still said CQ
+  const late = dec(`${ME} K9ZZA R-09`, 20);
+  const cq = status({ txEnabled: true, dxCall: 'K9ZZA', txMessage: 'CQ N0CALL EN52' });
+  assert.equal(busyWith(inst([late], { status: cq }), null, NOW), 'K9ZZA', 'their R-report is in: our RR73 goes next');
+  assert.equal(busyWith(inst([dec(`${ME} K9ZZA EN52`, 20)], { status: cq }), null, NOW), null, 'only their grid: still just a CQ answer');
+  assert.equal(busyWith(inst([dec(`${ME} K9ZZA R-09`, 200)], { status: cq }), null, NOW), null, 'an old one says nothing');
 });
 
 test('digital: a contact is not over until they have our RR73', () => {

@@ -65,7 +65,7 @@ export default function Digital() {
     now: `${unf!.call} still needs your RR73`, next: `They sent ${ask.message.trim().split(/\s+/).at(-1)} again. "Pick it back up" sends it`, rescue: { seq: ask.seq, message: ask.message.trim() } } : picked;
   const qso = shownQso && (shownQso.stage === 'stalled' || shownQso.stage === 'done') && !st?.txEnabled && qsoKey(shownQso) === dismissed ? null : shownQso;
   const left = unf && !unf.movedOn && !(unf.again && `${unf.call}|${unf.again.seq}` === dismissed) ? unf.call : null;
-  const busy = busyWith(inst, qso) ?? left;
+  const busy = busyWith(inst, qso, now) ?? left;
   const stalled = qso?.stage === 'stalled' ? bare(qso.call) : null;
   const ctx = useMemo(() => (inst ? rowCtx(inst, now, stalled) : null), [inst, now, stalled]);
 
@@ -90,7 +90,9 @@ export default function Digital() {
     if (!inst || (lastSent.current.seq === d.seq && Date.now() - lastSent.current.at < 1500)) return; // a double-click is one answer
     lastSent.current = { seq: d.seq, at: Date.now() };
     setDismissed('');
-    void act(wsjtxApi.reply(inst.id, d.seq, d.message), said);
+    // the server queues it when our contact is still going on, which this page may not know yet
+    let q = false;
+    void act(wsjtxApi.reply(inst.id, d.seq, d.message).then((r) => { q = !!r.queued; }), () => q ? `${d.call} is next: called when your contact is over.` : said);
   };
   const answer = (seq: number) => {
     const d = inst?.decodes.find((x) => x.seq === seq);

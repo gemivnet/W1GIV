@@ -55,6 +55,36 @@ export function contactOn(inst: Instance, now: number): boolean {
   return now < slot + 2 * P + 300;
 }
 
+const EXCHANGE = /^(R?[+-]\d{2}|RR73|RRR)$/;
+/**
+ * The station our transmission under way is part of a contact with: a report, R-report, RR73 or RRR to them. Any Reply,
+ * Tx button click or Tx frequency change WSJT-X gets now restarts that transmission with the new message (its source:
+ * `if(m_transmitting) m_restart=true`), so on 2026-12-15 a click 0.1 s into our RR73 sent a report to the clicked
+ * station in its place: the station of the contact never got its RR73, and the other one got a report too early.
+ */
+export function sendingTo(inst: Instance): string | null {
+  const st = inst.status;
+  if (!st?.transmitting) return null;
+  const w = words(st.txMessage);
+  return w.length === 3 && w[0] !== 'CQ' && EXCHANGE.test(w[2]!) ? bare(w[0]!) : null;
+}
+
+/**
+ * The station we are partway through a contact with, which an answer to anybody else would cut off: the one our signal
+ * is sending a report or RR73 to now, or, with Enable Tx on, the one in the DX Call box when it has sent us a report or
+ * R-report in the last two slots (what goes out next is the rest of that contact; the server's own switch to a late
+ * answer leaves WSJT-X so, with its Tx message still the CQ before it).
+ */
+export function exchangeWith(inst: Instance, now: number): string | null {
+  const st = inst.status;
+  if (!st) return null;
+  if (st.transmitting) return sendingTo(inst);
+  const dx = bare(st.dxCall);
+  if (!st.txEnabled || !dx) return null;
+  const theirs = inst.addressed.get(`${dx}|${bandOf(st.dialHz)}`);
+  return theirs && now - theirs.at < 2 * periodS(st) * 1000 && /^R?[+-]\d{2}$/.test(words(theirs.message).at(-1)!) ? dx : null;
+}
+
 /** The message to answer now: their newest CQ (or call to us) on the band, else the one he clicked. */
 function freshest(inst: Instance, q: Queued): DecodeOut {
   for (let i = inst.decodes.length - 1; i >= 0; i--) {

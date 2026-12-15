@@ -107,9 +107,14 @@ export function rowAction(d: WDecode, c: RowCtx): RowAction | null {
 }
 
 /** The station we are in a contact with right now (calling it counts), so a click on another one would drop it. */
-export function busyWith(inst: WInstance | undefined, qso: QsoStrip | null): string | null {
+export function busyWith(inst: WInstance | undefined, qso: QsoStrip | null, now = Date.now()): string | null {
   const st = inst?.status;
   if (st && (st.txEnabled || st.transmitting) && st.dxCall && !/^CQ\b/.test(st.txMessage.trim().toUpperCase())) return bare(st.dxCall);
+  // WSJT-X's Tx message is the last one sent, so after a CQ it still says CQ when the server has switched to a station
+  // whose report just came in: Enable Tx on for them means the rest of that contact goes out next (2026-12-15)
+  const dx = bare(st?.dxCall ?? ''), P = (inst?.periodS ?? 15) * 1000;
+  if (st?.txEnabled && dx && inst!.decodes.some((d) => d.toMe && d.isNew !== false && bare(d.call ?? '') === dx
+    && now - periodStart(d.utc, now) < 3 * P && /^R?[+-]\d{2}$/.test(wordsOf(d.message).at(-1) ?? ''))) return dx;
   // TX paused between our last call and their answer: the contact is still on
   if (qso && (qso.stage === 'answered' || qso.stage === 'reports' || qso.stage === 'rogers')) return bare(qso.call);
   return null;
