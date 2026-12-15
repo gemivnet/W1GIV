@@ -202,7 +202,7 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
   );
   const checks = <>
     {check('cqOnly', 'CQ not worked, and calls to me')}
-    {check('needOnly', 'New or unconfirmed only', 'Only a new or LoTW-unconfirmed DXCC entity or state, plus calls to you. It dings when one you can call shows up (Sounds turns that off).')}
+    {check('needOnly', 'New or unconfirmed only', 'Only a new DXCC entity or state, one not yet confirmed on LoTW or QRZ, or a grid not yet confirmed on LoTW or QRZ on this band, plus calls to you. It dings when one you can call shows up, except for an unconfirmed grid alone (Sounds turns that off).')}
     {check('gridOnly', 'New grid', 'Only stations in a grid square you have never contacted, plus calls to you. With "New or unconfirmed only" on too, either one counts. It dings as well.')}
     {check('gridBand', 'New grid on this band', 'Only stations in a grid square you have not contacted on this band, plus calls to you. It dings as well.')}
     {check('hearMe', 'Can hear me', advice ? 'Only stations with evidence that they hear you, plus calls to you. Most stations never report who they hear.' : 'No reports of who hears you yet', !advice)}

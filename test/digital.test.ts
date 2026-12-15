@@ -14,7 +14,7 @@ import { flush, read, recordMessage, search } from '../src/features/digital/mess
 import { evidence, hearsFor } from '../src/features/digital/hears.ts';
 import { groupTries, latest, missedOn, odds, settle, type TryCtx } from '../src/features/digital/tries.ts';
 import { pickBest, score, type Candidate } from '../src/features/digital/rank.ts';
-import { whyFor, workedOf } from '../src/features/digital/awards.ts';
+import { whyFor, workedOf, type Why } from '../src/features/digital/awards.ts';
 import { answerSpot, bandsNow, cqSpot, quietSpots, review, sessionNow, usualHours } from '../src/features/digital/bands.ts';
 import { lotwOf, parseUsers, refreshUsers } from '../src/features/digital/lotw.ts';
 import { logByHand } from '../src/features/digital/strip.ts';
@@ -261,7 +261,7 @@ test('why: from the live station only, best first', (t) => {
   put('W8ZZD', 'OH'); put('W7ZZD', 'MT');
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 40_000 }); // past the few seconds the log's signature is kept
     assert.deepEqual(whyFor(log, 'W7ZZD', '20M', null).filter((w) => w.big).map((w) => w.text), ['New state: Montana']);
-    assert.ok(whyFor(log, 'W8ZZD', '20M', null).some((w) => w.text === 'Unconfirmed state: Ohio'));
+    assert.ok(whyFor(log, 'W8ZZD', '20M', null).some((w) => w.text === 'Unconfirmed state: Ohio, no LoTW or QRZ confirmation yet'));
     put('K7ZZE', 'MT'); put('W1AW', 'CT');
     assert.ok(!whyFor(log, 'K7ZZE/4', '20M', null).some((w) => w.kind === 'state'), 'a portable call is not in its home state');
     assert.equal(whyFor(log, 'KH6/K7ZZE', '20M', null).find((w) => w.kind === 'state')!.text, 'New state: Hawaii');
@@ -278,9 +278,47 @@ test('why: an unconfirmed state with a station that does not use LoTW is said, b
   for (const c of ['K8ZZI', 'K8ZZU', 'K8ZZN']) log.db.prepare("INSERT INTO lookup_cache (call, source, at, found, data) VALUES (?, 'qrz', ?, 1, ?)").run(c, new Date().toISOString(), JSON.stringify({ fields: { state: 'OH', dxcc: 291 } }));
   const ohio = (c: string) => whyFor(log, c, '40M', null).find((w) => w.kind === 'state-confirm')!;
   assert.deepEqual([ohio('K8ZZI').weak, ohio('K8ZZU').weak, ohio('K8ZZN').weak], ['idle', undefined, 'none']);
-  assert.equal(ohio('K8ZZU').short, 'Unconfirmed state: OH');
-  assert.equal(ohio('K8ZZI').text, 'Unconfirmed state: Ohio, but they have sent LoTW nothing since 2020-01');
+  assert.equal(ohio('K8ZZU').short, 'Unconfirmed state: OH (LoTW, QRZ)');
+  assert.equal(ohio('K8ZZI').text, 'Unconfirmed state: Ohio, no LoTW or QRZ confirmation yet, but they have sent LoTW nothing since 2020-01');
   assert.equal(pickBest([cand('K8ZZI', { hears: h('them', 0.95), why: [ohio('K8ZZI'), { kind: 'call', text: 'Never contacted', big: false }] })])!.reason, 'Never contacted, nothing new for awards, heard you 6 min ago at -12');
+});
+
+test('why: unconfirmed until LoTW and QRZ have both confirmed, naming what is missing; grids per band', () => {
+  const confirm = (log: Log, id: number, by: { lotw?: boolean; qrz?: boolean }) =>
+    log.db.prepare('UPDATE qsos SET lotw_qsl = ?, qrz_confirmed_at = ? WHERE id = ?').run(by.lotw ? 1 : 0, by.qrz ? '2026-06-02T00:00:00Z' : null, id);
+  const lookup = (log: Log, call: string) => log.db.prepare("INSERT INTO lookup_cache (call, source, at, found, data) VALUES (?, 'qrz', ?, 1, ?)").run(call, new Date().toISOString(), JSON.stringify({ fields: { state: 'OH', dxcc: 291 } }));
+  const run = (by: { lotw?: boolean; qrz?: boolean }) => {
+    const log = setup();
+    qso(log, 'W8ZZQ', { DXCC: '291', STATE: 'OH', GRIDSQUARE: 'EN80' });
+    confirm(log, (log.db.prepare("SELECT id FROM qsos WHERE call = 'W8ZZQ'").get() as { id: number }).id, by);
+    lookup(log, 'K8ZZN');
+    log.setState('digital.lotw.at', new Date().toISOString()); // the LoTW user list is loaded, and K8ZZN is not on it
+    return { why: whyFor(log, 'K8ZZN', '20M', 'EN80') };
+  };
+  const pick = (w: Why[], kind: Why['kind']) => w.find((x) => x.kind === kind);
+  // LoTW only: QRZ is missing, and the station's LoTW habits do not matter (K8ZZN has no LoTW upload on record)
+  const l = run({ lotw: true }).why;
+  assert.equal(pick(l, 'state-confirm')!.short, 'Unconfirmed state: OH (QRZ)');
+  assert.equal(pick(l, 'state-confirm')!.text, 'Unconfirmed state: Ohio, no QRZ confirmation yet');
+  assert.equal(pick(l, 'state-confirm')!.weak, undefined);
+  assert.equal(pick(l, 'entity-confirm')!.short, 'Unconfirmed DXCC (QRZ)');
+  assert.equal(pick(l, 'grid-confirm')!.short, 'Unconfirmed grid 20m: EN80 (QRZ)');
+  // QRZ only: LoTW is missing, and a station that does not use LoTW will not bring it
+  const q = run({ qrz: true }).why;
+  assert.equal(pick(q, 'state-confirm')!.short, 'Unconfirmed state: OH (LoTW)');
+  assert.equal(pick(q, 'state-confirm')!.text, 'Unconfirmed state: Ohio, no LoTW confirmation yet, but they do not use LoTW');
+  // both: nothing unconfirmed is said
+  assert.deepEqual(run({ lotw: true, qrz: true }).why.map((w) => w.kind), ['call']);
+  // a grid confirmed on 20 m only is unconfirmed on 40 m, where it was also worked
+  const w40 = (call: string, band: string) => {
+    const log = setup();
+    for (const [c, bd, f] of [['W8ZZQ', '20M', '14.075'], ['W8ZZR', '40M', '7.074']] as const) qso(log, c, { DXCC: '291', STATE: 'OH', GRIDSQUARE: 'EN80', BAND: bd, FREQ: f });
+    log.db.prepare("UPDATE qsos SET lotw_qsl = 1, qrz_confirmed_at = '2026-06-02T00:00:00Z' WHERE call = 'W8ZZQ'").run();
+    lookup(log, call);
+    return whyFor(log, call, band, 'EN80').map((w) => w.short ?? w.text);
+  };
+  assert.ok(w40('K8ZZM', '40M').includes('Unconfirmed grid 40m: EN80 (LoTW, QRZ)'));
+  assert.ok(!w40('K8ZZM', '20M').some((t) => t.startsWith('Unconfirmed')), 'on 20 m the grid and Ohio are confirmed on both');
 });
 
 const cand = (call: string, o: Partial<Candidate> = {}): Candidate => ({ call, seq: 1, hears: null, why: [], missed: 0, callsUs: false, ...o });

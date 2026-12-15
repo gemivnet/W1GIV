@@ -69,8 +69,34 @@ test('maps: contacts by entity, zone, state and province, confirmed only from th
   assert.deepEqual(m.regions.find((r) => r.id === '230')!.at, [10, 51], 'where a dot goes when an entity has no outline');
 });
 
-test('maps: heard here and heard me, summed per day, by span and band, only on the live station', () => {
-  const log = setup(), now = Date.now(), h = 3600_000, d = 24 * h;
+test('maps: confirmed by LoTW, QRZ, either, or both (each by one contact or two)', () => {
+  const log = setup();
+  qso(log, { CALL: 'W8ZZA', GRIDSQUARE: 'EN82', STATE: 'OH', CQZ: '4', ITUZ: '8', DXCC: '291' });
+  qso(log, { CALL: 'W8ZZB', GRIDSQUARE: 'EN82', STATE: 'OH', CQZ: '4', ITUZ: '8', DXCC: '291', TIME_ON: '130000' });
+  qso(log, { CALL: 'W9ZZC', GRIDSQUARE: 'EN70', STATE: 'IN', CQZ: '4', ITUZ: '8', DXCC: '291' });
+  // Ohio: LoTW by one contact, QRZ by the other; Indiana: LoTW only
+  log.db.prepare("UPDATE qsos SET lotw_qsl = 1 WHERE call IN ('W8ZZA', 'W9ZZC')").run();
+  log.db.prepare("UPDATE qsos SET qrz_confirmed_at = '2026-12-02T00:00:00Z' WHERE call = 'W8ZZB'").run();
+  const conf = (via: 'lotw' | 'qrz' | 'both' | 'all') => {
+    const m = mapOf(log, 'state', { via });
+    const by = (id: string) => m.regions.find((r) => r.id === id)!.contacts;
+    // the page's rule: with Both, LoTW and QRZ each have, by any contact; otherwise any contact confirmed
+    const ok = (id: string) => (via === 'all' ? by(id).some((c) => c.lotw) && by(id).some((c) => c.qrz) : by(id).some((c) => c.confirmed));
+    return ['US-OH', 'US-IN'].filter(ok);
+  };
+  assert.deepEqual(conf('lotw'), ['US-OH', 'US-IN']);
+  assert.deepEqual(conf('qrz'), ['US-OH']);
+  assert.deepEqual(conf('both'), ['US-OH', 'US-IN']);
+  assert.deepEqual(conf('all'), ['US-OH']);
+  const oh = mapOf(log, 'state', { via: 'all' }).regions.find((r) => r.id === 'US-OH')!.contacts;
+  assert.deepEqual(oh.map((c) => [c.call, c.lotw, c.qrz, c.confirmed]).sort(), [['W8ZZA', true, false, false], ['W8ZZB', false, true, false]], 'no one contact has both');
+});
+
+test('maps: heard here and heard me, summed per day, by span and band, only on the live station', (t) => {
+  // the clock at noon UTC today: an hour and two hours before it are the same UTC day (from 00:00 to 02:00 UTC they were not)
+  const h = 3600_000, d = 24 * h;
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(`${new Date().toISOString().slice(0, 10)}T12:00:00Z`) });
+  const log = setup(), now = Date.now();
   const rx = log.db.prepare('INSERT INTO perf_rx (at, band, freq, mode, call, grid, snr, dt) VALUES (?, ?, 14074000, ?, ?, ?, ?, 0)');
   rx.run(now - h, '20M', 'FT8', 'JA1ZZA', '', -15); rx.run(now - 2 * h, '20M', 'FT8', 'JA1ZZA', '', -9);
   rx.run(now - 3 * d, '40M', 'FT8', 'VE3ZZB', '', -12);

@@ -210,7 +210,7 @@ test('digital: what the filters let through, which is also what dings', () => {
 });
 
 test('digital: a new station makes one sound, by what it is and whether it can be called', () => {
-  const advice = { calls: Object.fromEntries(([['V31ZZ', 'entity', 'New DXCC: Belize'], ['K5ZZQ', 'state-confirm', 'Unconfirmed state: Texas'], ['W8ZZD', 'call', 'Never contacted']] as const)
+  const advice = { calls: Object.fromEntries(([['V31ZZ', 'entity', 'New DXCC: Belize'], ['K5ZZQ', 'state-confirm', 'Unconfirmed state: Texas'], ['W8ZZD', 'call', 'Never contacted'], ['K4ZZG', 'grid-confirm', 'Unconfirmed grid 20m: EM73, no QRZ confirmation yet']] as const)
     .map(([c, kind, text]) => [c, { hears: null, why: [{ kind, text, big: kind === 'entity' }], worked: null, missed: 0, score: 1 }])) } as NewOptions['advice'];
   const f = { highlight: true, cqOnly: false, needOnly: true, hearMe: false, gridOnly: false, gridBand: false, minSnr: -25 };
   const found = (msgs: [string, number, Partial<WDecode>?][], o: Partial<NewOptions> = {}) => {
@@ -218,6 +218,10 @@ test('digital: a new station makes one sound, by what it is and whether it can b
     return newStations(i, { filters: f, awards: undefined, advice, busy: null, stalled: null, opened: 0, now: NOW, hidden: false, ...o }).map((n) => `${n.call} ${n.kind}`);
   };
   assert.deepEqual(found([['CQ V31ZZ EK57', 20], ['CQ K5ZZQ EM10', 20], ['CQ W8ZZD EN82', 20]]), ['V31ZZ big', 'K5ZZQ small']);
+  // an unconfirmed grid alone passes "New or unconfirmed only" but rings nothing (2026-12-14)
+  assert.deepEqual(found([['CQ K4ZZG EM73', 20]]), []);
+  assert.equal(passes(dec('CQ K4ZZG EM73', 20), f, { inst: inst([]), awards: undefined, advice }), true);
+  assert.equal(passes(dec('CQ W8ZZD EN82', 20), f, { inst: inst([]), awards: undefined, advice }), false, 'never contacted is no award');
   assert.deepEqual(found([['K9ZZA V31ZZ -12', 20], ['K9ZZA K5ZZQ -12', 20]]), [], 'busy with someone else');
   assert.deepEqual(found([['K9ZZA V31ZZ -12', 50], ['K9ZZA V31ZZ RR73', 20]]), ['V31ZZ big'], 'free now');
   assert.deepEqual(found([['CQ V31ZZ EK57', 50], ['K9ZZA V31ZZ -12', 20]]), [], 'taken since');

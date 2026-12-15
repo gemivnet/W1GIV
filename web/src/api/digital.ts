@@ -15,7 +15,7 @@ export interface Hears {
 export interface CallAdvice {
   hears: Hears | null;
   /** Awards this contact would move, best first: "New DXCC: Japan", "Unconfirmed state: Ohio". */
-  why: { kind: 'entity' | 'entity-band' | 'entity-confirm' | 'state' | 'state-confirm' | 'grid' | 'zone' | 'call'; text: string; big: boolean; /** For a chip. */ short?: string; /** They hardly use LoTW. */ weak?: 'none' | 'idle' }[];
+  why: { kind: 'entity' | 'entity-band' | 'entity-confirm' | 'state' | 'state-confirm' | 'grid' | 'grid-confirm' | 'zone' | 'call'; text: string; big: boolean; /** For a chip. */ short?: string; /** They hardly use LoTW, and LoTW is what is missing. */ weak?: 'none' | 'idle' }[];
   /** LoTW: last upload date when they use it, null when they do not, absent while the list has not loaded. */
   lotw?: { last: string } | null;
   worked: { n: number; last: string; bands: string[] } | null;

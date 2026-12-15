@@ -11,7 +11,7 @@ export interface Candidate {
   callsUs: boolean;
   /** The learned chance of an answer (chance.ts), 0 to 1, when there is one. */ chance?: number;
 }
-const WEIGHT: Record<Why['kind'], number> = { entity: 20, state: 16, zone: 15, grid: 14, 'entity-confirm': 11, 'state-confirm': 10, 'entity-band': 7, call: 0 };
+const WEIGHT: Record<Why['kind'], number> = { entity: 20, state: 16, zone: 15, grid: 14, 'entity-confirm': 11, 'state-confirm': 10, 'grid-confirm': 8, 'entity-band': 7, call: 0 };
 /** Below this nobody stands out. */
 const FLOOR = 0.2;
 /** Calls in a day that led nowhere, after which a station is no longer suggested (two runs of two). */

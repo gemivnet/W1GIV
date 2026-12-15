@@ -1499,16 +1499,17 @@ export class Hub {
     inst.swrTimer.unref?.();
   }
 
-  /** DXCC entities and US states worked and confirmed (LoTW) for the live station, for the band activity flags; one minute old at most. */
+  /** DXCC entities and US states worked, and confirmed on both LoTW and QRZ, for the live station's band activity flags; one minute old at most. */
   private awardsAt = 0;
   private awardsSent = 0;
   private awardSets: { dxcc: { worked: string[]; confirmed: string[] }; states: { worked: string[]; confirmed: string[] } } | null = null;
   awardsNow() {
     if (!this.awardSets || Date.now() - this.awardsAt > 60_000) {
-      const a = awards(this.log, liveStation(this.cfg.stations)?.id);
+      const id = liveStation(this.cfg.stations)?.id, a = awards(this.log, id), q = awards(this.log, id, 'qrz');
+      const qd = new Set(q.dxcc.entities.filter((e) => e.confirmed).map((e) => e.dxcc)), qs = new Set(q.was.states.filter((x) => x.confirmed).map((x) => x.state));
       this.awardSets = {
-        dxcc: { worked: a.dxcc.entities.map((e) => e.dxcc), confirmed: a.dxcc.entities.filter((e) => e.confirmed).map((e) => e.dxcc) },
-        states: { worked: a.was.states.map((x) => x.state), confirmed: a.was.states.filter((x) => x.confirmed).map((x) => x.state) },
+        dxcc: { worked: a.dxcc.entities.map((e) => e.dxcc), confirmed: a.dxcc.entities.filter((e) => e.confirmed && qd.has(e.dxcc)).map((e) => e.dxcc) },
+        states: { worked: a.was.states.map((x) => x.state), confirmed: a.was.states.filter((x) => x.confirmed && qs.has(x.state)).map((x) => x.state) },
       };
       this.awardsAt = Date.now();
     }

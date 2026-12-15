@@ -20,7 +20,8 @@ import { Link, useQueryState, useRouter } from '../router';
 
 type Kind = 'grid' | 'dxcc' | 'cq' | 'itu' | 'state';
 type Src = 'rx' | 'tx';
-interface Contact { id: number; call: string; band: string; mode: string; at: string; confirmed: boolean }
+/** `lotw`, `qrz`: confirmed by each, on this map. */
+interface Contact { id: number; call: string; band: string; mode: string; at: string; confirmed: boolean; lotw: boolean; qrz: boolean }
 interface HeardCall { call: string; bands: string[]; last: number; best: number | null; n: number }
 interface Region { id: string; contacts: Contact[]; heard: Partial<Record<Src, { n: number; calls: HeardCall[] }>>; at?: [number, number] }
 interface Reply { kind: Kind; home: string | null; regions: Region[]; names: Record<string, string>; unplaced: number; total: number; heard: Src[]; span: string }
@@ -35,11 +36,17 @@ const KINDS: { value: Kind; label: string; one: string; many: string }[] = [
 ];
 const SPANS = [{ value: '1d', label: '24 h' }, { value: '7d', label: '7 days' }, { value: '90d', label: '90 days' }, { value: 'all', label: 'All' }];
 const BANDS = ['160M', '80M', '60M', '40M', '30M', '20M', '17M', '15M', '12M', '10M', '6M', '2M', '1.25M', '70CM', '33CM', '23CM'];
-/** Whose confirmations count on the map, remembered in this browser (2026-12-14: "select only QRZ or LoTW"). */
-const VIA: { value: Via; label: string }[] = [{ value: 'both', label: 'Either' }, { value: 'lotw', label: 'LoTW' }, { value: 'qrz', label: 'QRZ' }];
+/**
+ * Whose confirmations count on the map, remembered in this browser (2026-12-14: "select only QRZ or LoTW"). Both: LoTW
+ * and QRZ have each confirmed the region, as the Digital page counts it ("unconfirmed if it's unconfirmed on one or the other").
+ */
+type MapVia = Via | 'all';
+const VIA: { value: MapVia; label: string }[] = [{ value: 'both', label: 'Either' }, { value: 'all', label: 'Both' }, { value: 'lotw', label: 'LoTW' }, { value: 'qrz', label: 'QRZ' }];
 const VIA_KEY = 'map.via';
-const VIA_NAME: Record<Via, string> = { both: 'LoTW or QRZ', lotw: 'LoTW', qrz: 'QRZ' };
-const load = async (kind: Kind, station: string, band: string, span: string, heard: string, via: Via): Promise<Reply> => {
+const VIA_NAME: Record<MapVia, string> = { both: 'LoTW or QRZ', all: 'LoTW and QRZ', lotw: 'LoTW', qrz: 'QRZ' };
+/** A region's contacts confirm it: with Both, LoTW and QRZ each have, by one contact or two. */
+const confirms = (cs: Contact[], via: MapVia) => (via === 'all' ? cs.some((c) => c.lotw) && cs.some((c) => c.qrz) : cs.some((c) => c.confirmed));
+const load = async (kind: Kind, station: string, band: string, span: string, heard: string, via: MapVia): Promise<Reply> => {
   const q = new URLSearchParams({ kind, span, heard, via, ...(station ? { station } : {}), ...(band ? { band } : {}) });
   const r = await netFetch(`/api/maps?${q}`), j = await r.json() as Reply & { error?: string };
   if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
@@ -208,8 +215,8 @@ export default function Grids() {
   const layers = heardQ.split(',').filter((s): s is Src => s === 'rx' || s === 'tx');
   const toggle = (s: Src) => setHeard(layers.includes(s) ? layers.filter((x) => x !== s).join(',') : [...layers, s].join(','));
   const band = BANDS.includes(bandQ) ? bandQ : '';
-  const [via, setVia] = useState<Via>(() => VIA.find((x) => x.value === localStorage.getItem(VIA_KEY))?.value ?? 'both');
-  const pickVia = (v: string) => { setVia(v as Via); localStorage.setItem(VIA_KEY, v); };
+  const [via, setVia] = useState<MapVia>(() => VIA.find((x) => x.value === localStorage.getItem(VIA_KEY))?.value ?? 'both');
+  const pickVia = (v: string) => { setVia(v as MapVia); localStorage.setItem(VIA_KEY, v); };
   const q = useLoad(() => load(kind, station, band, span, layers.join(','), via), [kind, station, band, span, layers.join(','), via]);
   const sq = useLoad(() => (kind === 'grid' ? Promise.resolve(null) : outlines(kind)), [kind]);
   // on the air: who WSJT-X hears, from the advice the Digital page uses (for the live station's log only)
@@ -238,12 +245,12 @@ export default function Grids() {
     const rx = r.heard.rx, tx = r.heard.tx;
     const heardText = [rx && `heard here: ${rx.calls.slice(0, 5).map((h) => h.call).join(', ')}${rx.n > 5 ? ` and ${rx.n - 5} more` : ''}`, tx && `heard you: ${tx.calls.slice(0, 5).map((h) => h.call).join(', ')}${tx.n > 5 ? ` and ${tx.n - 5} more` : ''}`].filter(Boolean).join('; ');
     if (kind === 'grid' && now.has(r.id) && !cs.length) continue;
-    if (cs.length) marks.push({ id: r.id, at: r.at, color: cs.some((c) => c.confirmed) ? COLOR.confirmed : COLOR.worked, title: `${name}: ${[...new Set(cs.map((c) => c.call))].slice(0, 6).join(', ')} (${[...new Set(cs.map((c) => bandName(c.band)))].join(', ')})${heardText ? `; ${heardText}` : ''}` });
+    if (cs.length) marks.push({ id: r.id, at: r.at, color: confirms(cs, via) ? COLOR.confirmed : COLOR.worked, title: `${name}: ${[...new Set(cs.map((c) => c.call))].slice(0, 6).join(', ')} (${[...new Set(cs.map((c) => bandName(c.band)))].join(', ')})${heardText ? `; ${heardText}` : ''}` });
     else if (rx || tx) { heardNew++; marks.push({ id: r.id, at: r.at, color: rx ? COLOR.rx : COLOR.tx, title: `${name}: ${band ? `not contacted on ${bandName(band)}` : 'never contacted'}; ${heardText}` }); }
     else if (r.contacts.length) marks.push({ id: r.id, at: r.at, color: COLOR.other, opacity: 0.7, title: `${name}: contacted, but not on ${bandName(band)}` });
   }
   for (const [grid, calls] of now) marks.push({ id: grid, color: COLOR.now, title: `${grid}: new, heard now: ${calls.join(', ')}` });
-  const count = (d?.regions ?? []).filter((r) => on(r).length).length, conf = (d?.regions ?? []).filter((r) => on(r).some((c) => c.confirmed)).length;
+  const count = (d?.regions ?? []).filter((r) => on(r).length).length, conf = (d?.regions ?? []).filter((r) => confirms(on(r), via)).length;
   const selR = picked ? d?.regions.find((r) => r.id === picked) : undefined;
   const sel = picked ? { id: picked, name: regionName(kind, picked, names), contacts: selR?.contacts ?? [], heard: selR?.heard ?? {}, now: now.get(picked) ?? [] } : null;
   const zoom = (k: number) => setView((v) => { const w = Math.min(360, Math.max(12, v.w * k)), h = v.h * (w / v.w); return clamp({ x: v.x + (v.w - w) / 2, y: v.y + (v.h - h) / 2, w, h }); });
@@ -266,7 +273,7 @@ export default function Grids() {
       <section className="card" aria-label="Map" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <Seg label="Map" value={kind} options={KINDS.map(({ value, label }) => ({ value, label }))} onChange={(v) => { setKind(v); setPicked(''); if (v === 'state' && view === FULL) setView(VIEWS[1]!.v); else if (v !== 'state' && view === VIEWS[1]!.v) setView(FULL); }} />
-          <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--muted)' }} title="Whose confirmations count as confirmed on this map. Either: one is enough.">Confirmed by <Seg label="Confirmed by" value={via} options={VIA} onChange={pickVia} /></span>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--muted)' }} title="Whose confirmations count as confirmed on this map. Either: one is enough. Both: LoTW and QRZ have each confirmed it.">Confirmed by <Seg label="Confirmed by" value={via} options={VIA} onChange={pickVia} /></span>
           <div style={{ flex: 1 }} />
           {!station && <>
             <span style={{ fontSize: 13, color: 'var(--muted)' }}>Heard</span>
@@ -291,7 +298,7 @@ export default function Grids() {
             </div>
             <MapSvg kind={kind} shapes={shapes} view={view} setView={setView} marks={marks} home={d.home} picked={picked} onPick={(id) => setPicked(id === picked ? '' : id)} label={`World map of ${meta.many}: ${count} contacted${heardOn ? `, ${heardNew} heard and not contacted` : ''}`} />
             <div style={{ display: 'flex', gap: '6px 16px', flexWrap: 'wrap', fontSize: 12, color: 'var(--ink2)' }}>
-              {key(COLOR.confirmed, `Confirmed (${VIA_NAME[via]})`)}{key(COLOR.worked, 'Contacted, not confirmed')}{band && key(COLOR.other, 'Contacted on other bands only')}
+              {key(COLOR.confirmed, `Confirmed (${VIA_NAME[via]})`)}{key(COLOR.worked, via === 'all' ? 'Contacted, not confirmed on both' : 'Contacted, not confirmed')}{band && key(COLOR.other, 'Contacted on other bands only')}
               {heardOn && layers.includes('rx') && key(COLOR.rx, 'Heard here, not contacted')}{heardOn && layers.includes('tx') && key(COLOR.tx, layers.includes('rx') ? 'Only heard you, not contacted' : 'Heard you, not contacted')}
               {kind === 'grid' && !station && key(COLOR.now, 'New, heard now')}{key('transparent', 'You', { border: '2px solid #D6001C' })}
               {d.unplaced > 0 && <span style={{ color: 'var(--muted)' }}>{n(d.unplaced)} of {n(d.total)} contacts {kind === 'grid' ? 'have no grid in the log' : `could not be placed in a ${meta.one}`}, so they are not on the map.</span>}
@@ -318,7 +325,7 @@ export default function Grids() {
             );
           })}
           <div style={{ maxHeight: 300, overflowY: 'auto', paddingTop: 6 }}>{sel.contacts.map((c) => (
-            <div key={c.id} style={{ display: 'flex', gap: 12, padding: '6px 0', borderTop: '1px solid var(--line2)', fontSize: 13, flexWrap: 'wrap' }}><CallLink call={c.call} /><span>{bandName(c.band)} {c.mode}</span><Link to={`/qso/${c.id}`}>{date(c.at)}</Link><span className={c.confirmed ? 'chip ok' : 'chip'}>{c.confirmed ? 'Confirmed' : 'Not confirmed'}</span></div>
+            <div key={c.id} style={{ display: 'flex', gap: 12, padding: '6px 0', borderTop: '1px solid var(--line2)', fontSize: 13, flexWrap: 'wrap' }}><CallLink call={c.call} /><span>{bandName(c.band)} {c.mode}</span><Link to={`/qso/${c.id}`}>{date(c.at)}</Link><span className={c.confirmed ? 'chip ok' : 'chip'}>{c.lotw || c.qrz ? `Confirmed: ${[c.lotw && 'LoTW', c.qrz && 'QRZ'].filter(Boolean).join(' and ')}` : 'Not confirmed'}</span></div>
           ))}</div>
         </section>
       )}

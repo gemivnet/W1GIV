@@ -244,11 +244,12 @@ export function hearsChip(h: Hears | null | undefined): RowChip | null {
   const text = h.kind === 'them' ? `heard you${snr}${ago}` : h.kind === 'neighbor' ? `hears your area${ago}` : `heard nearby${ago}`;
   return { text, cls: h.kind === 'them' ? 'chip ok' : 'chip', title: h.text };
 }
-const WHY_SHORT: Record<CallAdvice['why'][number]['kind'], string> = { entity: 'New DXCC', 'entity-band': 'New DXCC on this band', 'entity-confirm': 'Unconfirmed DXCC', state: 'New state', 'state-confirm': 'Unconfirmed state', grid: 'New grid', zone: 'New CQ zone', call: 'Never contacted' };
+const WHY_SHORT: Record<CallAdvice['why'][number]['kind'], string> = { entity: 'New DXCC', 'entity-band': 'New DXCC on this band', 'entity-confirm': 'Unconfirmed DXCC', state: 'New state', 'state-confirm': 'Unconfirmed state', grid: 'New grid', 'grid-confirm': 'Unconfirmed grid', zone: 'New CQ zone', call: 'Never contacted' };
 
 /**
  * Award flags from the page's own data: the DXCC entity or US state never worked ("New DXCC", "New state: OH", blue), or
- * worked but not yet confirmed on LoTW ("Unconfirmed DXCC", "Unconfirmed state: OH"). Confirmed ones show nothing.
+ * worked but not yet confirmed on both LoTW and QRZ ("Unconfirmed DXCC", "Unconfirmed state: OH"): the server's
+ * reasons, which name what is missing, take over within seconds. Confirmed ones show nothing.
  */
 export function awardChips(d: WDecode, state: string | undefined, a: WsjtxReply['awards']): RowChip[] {
   if (!a || !d.call) return [];
@@ -256,11 +257,11 @@ export function awardChips(d: WDecode, state: string | undefined, a: WsjtxReply[
   if (d.dxcc) {
     const k = String(d.dxcc);
     if (!a.dxcc.worked.includes(k)) out.push({ text: 'New DXCC', cls: 'chip info', title: 'A DXCC entity you have never worked' });
-    else if (!a.dxcc.confirmed.includes(k)) out.push({ text: 'Unconfirmed DXCC', cls: 'chip', title: 'Worked, but no LoTW confirmation for this entity yet' });
+    else if (!a.dxcc.confirmed.includes(k)) out.push({ text: 'Unconfirmed DXCC', cls: 'chip', title: 'Worked, but not yet confirmed on both LoTW and QRZ' });
   }
   if (state) {
     if (!a.states.worked.includes(state)) out.push({ text: `New state: ${state}`, cls: 'chip info', title: `Worked All States: ${state} never worked` });
-    else if (!a.states.confirmed.includes(state)) out.push({ text: `Unconfirmed state: ${state}`, cls: 'chip', title: `Worked All States: ${state} worked, not confirmed on LoTW` });
+    else if (!a.states.confirmed.includes(state)) out.push({ text: `Unconfirmed state: ${state}`, cls: 'chip', title: `Worked All States: ${state} worked, not yet confirmed on both LoTW and QRZ` });
   }
   return out;
 }

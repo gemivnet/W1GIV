@@ -26,7 +26,7 @@ contact: load it before changing anything that can transmit, and before any push
 | `src/db.ts` | the log (`qsos`: `fields` = what sources said, `defaults` = filled from the station), LoTW's copy (`lotw_records`), watermarks and locks (`state`), `events` |
 | `src/lotw/report.ts` | `lotwreport.adi` download; HTML = auth error, NUMREC mismatch = truncated |
 | `src/lotw/tqsl.ts` | `station_data` from stations.yaml; `tqsl-crq sign` then gzip + POST to LoTW; certs via the helper |
-| `src/qrzlog/` | QRZ Logbook: one book per station (`QRZ_LOGBOOKS=station=key,...`), INSERT/REPLACE/DELETE per QSO, FETCH confirmed; `qrz_*` columns and `qrz_deletes` (trigger on delete or station move). QRZ confirmations never count for awards |
+| `src/qrzlog/` | QRZ Logbook: one book per station (`QRZ_LOGBOOKS=station=key,...`), INSERT/REPLACE/DELETE per QSO, FETCH confirmed; `qrz_*` columns and `qrz_deletes` (trigger on delete or station move). Confirmed means: Awards page LoTW, QRZ or either (its choice); Map the same plus Both; Digital (chips, "New or unconfirmed only", Call next) only when LoTW and QRZ have both confirmed, and the chip names what is missing |
 | `native/tqsl-crq.cpp` | tqsllib helper: `request` (.tq5), `list`, `export` (.p12), `import` (.tq6/.p12) |
 | `src/sync.ts` | pull, upload, confirm pull, stuck-upload check |
 | `src/inbox.ts` | installs `.tq6`/`.p12` dropped in `W1GIV_INBOX`, writes a `.p12` backup |

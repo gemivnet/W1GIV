@@ -7,7 +7,7 @@ import { splitCall } from '../spots.js';
 import { gridContacts } from '../grids.js';
 import { lotwOf, listLoaded } from './lotw.js';
 
-export interface Why { kind: 'entity' | 'entity-band' | 'entity-confirm' | 'state' | 'state-confirm' | 'grid' | 'zone' | 'call'; text: string; big: boolean;
+export interface Why { kind: 'entity' | 'entity-band' | 'entity-confirm' | 'state' | 'state-confirm' | 'grid' | 'grid-confirm' | 'zone' | 'call'; text: string; big: boolean;
   /** The same in a few words, for a chip. */ short?: string;
   /** A confirmation that is not coming: they do not use LoTW, or have sent it nothing for a year. */ weak?: 'none' | 'idle' }
 export interface Worked { n: number; last: string; bands: string[] }
@@ -21,11 +21,13 @@ export const isState = (s: string) => US_STATES.has(s);
 /** W1AW/4, W1AW/7 and the rest are different operations under one call: each is worked on its own. */
 const workedKey = (call: string) => { const b = splitCall(call).base; return b === 'W1AW' ? call.toUpperCase() : b; };
 
+/** Who has confirmed something: on the Digital page it is confirmed only when both have (the owner, 2026-12-14). */
+interface By { lotw: boolean; qrz: boolean }
 interface Need {
   sig: string; checked: number;
-  entities: Map<string, { confirmed: boolean; bands: Set<string> }>; states: Map<string, boolean>; zones: Set<number>; grids: Map<string, Set<string>>;
+  entities: Map<string, By & { bands: Set<string> }>; states: Map<string, By>; zones: Set<number>; grids: Map<string, Set<string>>;
   worked: Map<string, { n: number; last: string; bands: Set<string> }>;
-  /** Every grid contacted, with the bands. */ squares: Map<string, Set<string>>;
+  /** Every grid contacted, with each band and who confirmed it there. */ squares: Map<string, Map<string, By>>;
   memo: Map<string, Why[]>;
 }
 const needs = new WeakMap<Log, Need>();
@@ -34,12 +36,13 @@ function need(log: Log): Need {
   const old = needs.get(log);
   const t = Date.now();
   if (old && t - old.checked < 2000) return old;
-  const s = log.db.prepare('SELECT COUNT(*) AS n, MAX(updated_at) AS u, SUM(lotw_qsl) AS q FROM qsos').get() as { n: number; u: string | null; q: number | null };
+  const s = log.db.prepare("SELECT COUNT(*) AS n, MAX(updated_at) AS u, SUM(lotw_qsl) AS q, SUM(qrz_confirmed_at IS NOT NULL OR qrz_status = 'confirmed') AS z FROM qsos").get() as { n: number; u: string | null; q: number | null; z: number | null };
   const { home, scope } = awardScope(log.stationList);
   const ids = home === null ? null : scope.dxcc.stations;
-  const sig = `${s.n}|${s.u}|${s.q}|${home}|${ids?.join()}|${lookupKey(log)}`;
+  const sig = `${s.n}|${s.u}|${s.q}|${s.z}|${home}|${ids?.join()}|${lookupKey(log)}`;
   if (old?.sig === sig) { old.checked = t; return old; }
-  const a = awards(log);
+  const a = awards(log), q = awards(log, undefined, 'qrz');
+  const qEnt = new Set(q.dxcc.entities.filter((e) => e.confirmed).map((e) => e.dxcc)), qSt = new Set(q.was.states.filter((x) => x.confirmed).map((x) => x.state));
   const worked: Need['worked'] = new Map();
   for (const r of log.db.prepare(`SELECT call, band, ts FROM qsos WHERE coalesce(json_extract(fields, '$.APP_W1GIV_BUSTED'), '') != 'Y'${ids ? ` AND station IN (${ids.map(() => '?').join()})` : ''} ORDER BY ts`).all(...(ids ?? [])) as { call: string; band: string; ts: string }[]) {
     const k = workedKey(r.call);
@@ -48,11 +51,16 @@ function need(log: Log): Need {
     worked.set(k, w);
   }
   const squares: Need['squares'] = new Map();
-  for (const c of gridContacts(log)) if (c.grid) squares.set(c.grid, (squares.get(c.grid) ?? new Set()).add(c.band.toUpperCase()));
+  for (const c of gridContacts(log)) {
+    if (!c.grid) continue;
+    const m = squares.get(c.grid) ?? new Map<string, By>(), B = c.band.toUpperCase(), b = m.get(B) ?? { lotw: false, qrz: false };
+    b.lotw ||= c.lotw; b.qrz ||= c.qrz;
+    squares.set(c.grid, m.set(B, b));
+  }
   const n: Need = {
     squares, sig, checked: t, worked, memo: new Map(),
-    entities: new Map(a.dxcc.entities.map((e) => [String(e.dxcc), { confirmed: e.confirmed, bands: new Set(e.bands.map((b) => b.toUpperCase())) }])),
-    states: new Map(a.was.states.map((x) => [x.state, x.confirmed])),
+    entities: new Map(a.dxcc.entities.map((e) => [String(e.dxcc), { lotw: e.confirmed, qrz: qEnt.has(e.dxcc), bands: new Set(e.bands.map((b) => b.toUpperCase())) }])),
+    states: new Map(a.was.states.map((x) => [x.state, { lotw: x.confirmed, qrz: qSt.has(x.state) }])),
     zones: new Set(a.waz.zones.map((z) => z.zone)),
     grids: new Map(Object.entries(a.vucc).map(([b, v]) => [b.toUpperCase(), new Set(v.grids.map((g) => g.grid))])),
   };
@@ -81,7 +89,15 @@ export function lookedUp(log: Log, call: string): { state: string | null; grid: 
   return { state: stateOf(log, c).state, grid: splitCall(c).base === c ? cachedPlaces(log).get(c)?.grid ?? null : null };
 }
 
-/** What the contact would move, in the owner's order (2026-12-10): DXCC, CQ zone, state, grid; then what is only unconfirmed. */
+/** Which confirmations are missing, for a label: "LoTW", "QRZ", "LoTW, QRZ"; null when both are there. */
+const missing = (b: By | undefined) => (b && (!b.lotw || !b.qrz) ? [!b.lotw && 'LoTW', !b.qrz && 'QRZ'].filter(Boolean).join(', ') : null);
+const noneFrom = (m: string) => `no ${m.replace(', ', ' or ')} confirmation yet`;
+
+/**
+ * What the contact would move, in the owner's order (2026-12-10): DXCC, CQ zone, state, grid; then what is only
+ * unconfirmed. Unconfirmed means LoTW or QRZ has no confirmation yet (2026-12-14: "unconfirmed if it's unconfirmed on
+ * one or the other"); a grid counts per band.
+ */
 export function whyFor(log: Log, call: string, band: string, grid: string | null): Why[] {
   const n = need(log), B = band.toUpperCase();
   const key = `${call}|${B}|${grid ?? ''}|${listLoaded(log) ?? ''}`;
@@ -96,18 +112,26 @@ export function whyFor(log: Log, call: string, band: string, grid: string | null
   const e = r ? n.entities.get(String(r.dxcc)) : undefined;
   // a confirmation only comes from a new contact on LoTW: not with one already worked on this band, and hardly with a
   // station that does not use it (said, but not counted as a reason to call)
+  // the station's LoTW habits matter only where LoTW is what is missing; nothing says who uses QRZ's logbook
   const l = lotwOf(log, call);
-  const weak = l === null ? 'none' as const : l && Date.parse(l.last) < Date.now() - 365 * 86400_000 ? 'idle' as const : undefined;
+  const lotwWeak = l === null ? 'none' as const : l && Date.parse(l.last) < Date.now() - 365 * 86400_000 ? 'idle' as const : undefined;
   const canConfirm = !n.worked.get(workedKey(call))?.bands.has(B);
-  const unsure = weak === 'none' ? ', but they do not use LoTW' : weak ? `, but they have sent LoTW nothing since ${l!.last.slice(0, 7)}` : '';
+  const unconfirmed = (kind: Why['kind'], what: string, short: string, m: string) => {
+    const weak = m.includes('LoTW') ? lotwWeak : undefined;
+    const unsure = weak === 'none' ? ', but they do not use LoTW' : weak ? `, but they have sent LoTW nothing since ${l!.last.slice(0, 7)}` : '';
+    add(kind, `${what}, ${noneFrom(m)}${unsure}`, `${short} (${m})`, false, weak);
+  };
   if (r && !e && arrl) add('entity', `New DXCC: ${r.entity}`, `New DXCC: ${r.entity}`, true);
   const zone = r ? (us ? (state ? usCqZone(state) : undefined) : r.cqz) : undefined;
   if (zone && !n.zones.has(zone)) add('zone', `New CQ zone: ${zone}`, `New CQ zone: ${zone}`, true);
   if (state && arrl && !n.states.has(state)) add('state', `New state: ${NAMES[state]}`, `New state: ${state}`, true);
   const g = grid?.slice(0, 4).toUpperCase();
   if (g && VUCC_GOAL[B] && !n.grids.get(B)?.has(g)) add('grid', `New grid ${B.toLowerCase()}: ${g}`, `New grid ${B.toLowerCase()}: ${g}`, true);
-  if (r && e && arrl && !e.confirmed && canConfirm) add('entity-confirm', `Unconfirmed DXCC: ${r.entity}${unsure}`, 'Unconfirmed DXCC', false, weak);
-  if (state && arrl && n.states.get(state) === false && canConfirm) add('state-confirm', `Unconfirmed state: ${NAMES[state]}${unsure}`, `Unconfirmed state: ${state}`, false, weak);
+  const me = missing(e), ms = state ? missing(n.states.get(state)) : null;
+  if (r && e && arrl && me && canConfirm) unconfirmed('entity-confirm', `Unconfirmed DXCC: ${r.entity}`, 'Unconfirmed DXCC', me);
+  if (state && arrl && ms && canConfirm) unconfirmed('state-confirm', `Unconfirmed state: ${NAMES[state]}`, `Unconfirmed state: ${state}`, ms);
+  const mg = g && /^[A-R]{2}\d{2}$/.test(g) ? missing(n.squares.get(g)?.get(B)) : null;
+  if (g && mg && canConfirm) unconfirmed('grid-confirm', `Unconfirmed grid ${B.toLowerCase()}: ${g}`, `Unconfirmed grid ${B.toLowerCase()}: ${g}`, mg);
   if (r && e && B && arrl && !e.bands.has(B)) add('entity-band', `New DXCC on ${B.toLowerCase()}: ${r.entity}`, `New DXCC on ${B.toLowerCase()}`);
   if (!n.worked.has(workedKey(call))) add('call', 'Never contacted', 'Never contacted');
   out.sort((a, b) => Number(!!a.weak) - Number(!!b.weak) || 0);

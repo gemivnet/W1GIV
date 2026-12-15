@@ -288,7 +288,14 @@ function heardCalls(log: Log, srcs: Src[], since: number, band?: string): Map<Sr
 
 // ── the map ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export interface MapContact { id: number; call: string; band: string; mode: string; at: string; confirmed: boolean }
+/**
+ * Whose confirmations count on the map: LoTW, QRZ, either ('both', the Awards page's word) or 'all': a region counts
+ * as confirmed only when LoTW and QRZ have each confirmed it, by one contact or two (the Digital page's rule, 2026-12-14).
+ */
+export type MapVia = Via | 'all';
+export const mapViaOf = (v: string | null | undefined): MapVia => (v === 'all' ? 'all' : viaOf(v ?? 'both'));
+/** `confirmed` by the map's choice ('all': this one contact has both); `lotw` and `qrz`: placed and confirmed by each. */
+export interface MapContact { id: number; call: string; band: string; mode: string; at: string; confirmed: boolean; lotw: boolean; qrz: boolean }
 export interface MapRegion { id: string; contacts: MapContact[]; heard: Partial<Record<Src, HeardOf>>; at?: [number, number] }
 export interface MapReply {
   kind: Kind; home: string | null; regions: MapRegion[]; names: Record<string, string>;
@@ -308,17 +315,21 @@ function contactsFor(log: Log, kind: Kind, station?: string, via: Via = 'both'):
 /** Counts toward this kind of map at all (the contacts the "unplaced" note is about). */
 const counts = (kind: Kind, c: AwardContact) => (kind === 'grid' ? true : kind === 'dxcc' ? c.use.dxcc : kind === 'state' ? c.use.was && (US_ENTITIES.includes(c.dxcc ?? '') || c.dxcc === '1') : c.use.waz);
 
-export function mapOf(log: Log, kind: Kind, opts: { station?: string; band?: string; span?: string; heard?: Src[]; via?: Via } = {}): MapReply {
-  const cty = ctyFor(log), regions = new Map<string, MapRegion>();
+export function mapOf(log: Log, kind: Kind, opts: { station?: string; band?: string; span?: string; heard?: Src[]; via?: MapVia } = {}): MapReply {
+  const cty = ctyFor(log), regions = new Map<string, MapRegion>(), via = opts.via ?? 'both';
   const reg = (id: string) => { let r = regions.get(id); if (!r) regions.set(id, r = { id, contacts: [], heard: {} }); return r; };
-  const contacts = contactsFor(log, kind, opts.station, opts.via);
+  // read with either one counting, so each one's own answer can be had from it: confirmed by LoTW = confirmed and lotw
+  const contacts = contactsFor(log, kind, opts.station, 'both');
+  const by = (c: AwardContact, who: 'lotw' | 'qrz') => !!placeContact(kind, { ...c, qsl: c[who], zoneQsl: c.zoneQsl && c[who] }, cty)?.confirmed;
   let unplaced = 0, total = 0;
   for (const c of [...contacts].sort((a, b) => b.ts.localeCompare(a.ts))) {
     if (!counts(kind, c)) continue;
     total++;
     const p = placeContact(kind, c, cty);
     if (!p) { unplaced++; continue; }
-    reg(p.id).contacts.push({ id: c.id, call: c.call, band: c.band.toUpperCase(), mode: c.mode, at: c.ts, confirmed: p.confirmed });
+    const lotw = p.confirmed && by(c, 'lotw'), qrz = p.confirmed && by(c, 'qrz');
+    const confirmed = via === 'lotw' ? lotw : via === 'qrz' ? qrz : via === 'all' ? lotw && qrz : p.confirmed;
+    reg(p.id).contacts.push({ id: c.id, call: c.call, band: c.band.toUpperCase(), mode: c.mode, at: c.ts, confirmed, lotw, qrz });
   }
   // what was heard is heard from where the station is now: only on the live station's map
   const span = opts.span && opts.span in SPANS ? opts.span : '7d';
@@ -375,7 +386,7 @@ export const maps: Feature = {
       const q = (k: string) => url.searchParams.get(k) || undefined;
       const kind = (q('kind') ?? 'grid') as Kind;
       if (!KINDS.includes(kind)) return new Reply(400, { error: `kind is one of ${KINDS.join(', ')}` });
-      return mapOf(log, kind, { station: q('station'), band: q('band'), span: q('span'), heard: (q('heard') ?? '').split(',').filter(Boolean) as Src[], via: viaOf(q('via') ?? 'both') });
+      return mapOf(log, kind, { station: q('station'), band: q('band'), span: q('span'), heard: (q('heard') ?? '').split(',').filter(Boolean) as Src[], via: mapViaOf(q('via')) });
     },
   }],
   start: (_cfg, log) => {
