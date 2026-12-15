@@ -474,7 +474,7 @@ export function status(cfg: Config, log: Log) {
   const st = stateOf(log), a = st.agent;
   return {
     agent: { online: a.online(), present: a.present, port: a.port, error: a.error, host: a.host, lastSeen: a.seen ? new Date(a.seen).toISOString() : null },
-    device: st.vna.info ? { board: st.vna.info.board, firmware: st.vna.info.version, maxPoints: st.vna.info.maxPoints } : null,
+    device: st.vna.info ? { board: st.vna.info.board, firmware: st.vna.info.version, maxPoints: st.vna.info.maxPoints, rescans: st.vna.rescans } : null,
     job: st.job, live: st.liveBusy, calibrating: st.cal ? { done: STANDARDS.filter((s) => st.cal!.raw[s]), grids: st.cal.grids.length } : null,
     calibration: calRows(log).map((r) => ({ grid: r.grid, start: r.start / MHZ, stop: r.stop / MHZ, points: r.points, taken: r.taken, ageDays: calAgeDays(r.taken), device: r.device, loadRlDb: r.load_rl })),
     txHeld: hubFor(log, cfg).heldReason(),

@@ -92,8 +92,12 @@ function clean(text: string, cmd: string): string {
 export interface DeviceInfo { version: string; board: string; maxPoints: number; at: number; port: string | null }
 export interface Scan { f: number[]; re: number[]; im: number[] }
 
+/** How many times one short chunk is asked for again before the sweep fails. */
+const RESCANS = 2;
 export class NanoVNA {
   info: DeviceInfo | null = null;
+  /** Chunks asked for again since start (shown by /api/vna/status). */
+  rescans = 0;
   constructor(private agent: Agent, private now: () => number = Date.now) {}
 
   /** Firmware version and the most points one `scan` may ask for ("Version: 1.2.44 [p:401, ...]"). */
@@ -123,12 +127,20 @@ export class NanoVNA {
     const commands: AgentCmd[] = [];
     for (let r = 0; r < reads; r++) for (const c of chunks) commands.push({ cmd: `scan ${c.f0} ${c.f1} ${c.n} ${mask}`, timeoutMs: 20_000 + 150 * c.n });
     const outs = await this.agent.run(commands);
+    const rowsOf = (text: string) => text.split('\n').map((l) => l.trim().split(/\s+/).map(Number)).filter((p) => p.length >= 3 && p.slice(0, 3).every(Number.isFinite));
     const readsOut: Scan[] = [];
     for (let r = 0; r < reads; r++) {
       const s: Scan = { f: [], re: [], im: [] };
       for (let k = 0; k < chunks.length; k++) {
-        const text = outs[r * chunks.length + k] ?? '';
-        const rows = text.split('\n').map((l) => l.trim().split(/\s+/).map(Number)).filter((p) => p.length >= 3 && p.slice(0, 3).every(Number.isFinite));
+        let text = outs[r * chunks.length + k] ?? '';
+        let rows = rowsOf(text);
+        // A chunk now and then comes back a few rows short over the USB serial link (2026-12-15: 359 of 362 in a
+        // calibration, then 16 clean repeats of the same command): ask for that chunk again before giving up.
+        for (let tries = 0; rows.length !== chunks[k]!.n && !/exceeds range/i.test(text) && tries < RESCANS; tries++) {
+          this.rescans++;
+          text = (await this.agent.run([commands[r * chunks.length + k]!]))[0] ?? '';
+          rows = rowsOf(text);
+        }
         if (rows.length !== chunks[k]!.n) {
           const m = /exceeds range\s*(\d+)/i.exec(text);
           if (m && Number(m[1]) >= 2 && Number(m[1]) < info.maxPoints) { info.maxPoints = Number(m[1]); return this.scan(startHz, stopHz, points, o); }

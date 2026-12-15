@@ -85,7 +85,7 @@ test('reads: three are combined by median (a broadcast spike is thrown out), two
 });
 
 /** The shack PC helper, simulated: polls the agent and answers each command from the DUT now "connected". */
-function fakeHelper(agent: Agent, o: { maxPoints?: number; dut: () => string; spikeEvery?: number }) {
+function fakeHelper(agent: Agent, o: { maxPoints?: number; dut: () => string; spikeEvery?: number; dropRows?: (scan: number) => number }) {
   let stop = false, scans = 0;
   const sent: string[] = [];
   void (async () => {
@@ -107,6 +107,8 @@ function fakeHelper(agent: Agent, o: { maxPoints?: number; dut: () => string; sp
           const spike = o.spikeEvery && scans % o.spikeEvery === 0 && i === 3 ? 0.3 : 0;
           return `${f} ${(r.re + spike).toFixed(9)} ${r.im.toFixed(9)}`;
         });
+        const drop = o.dropRows?.(scans) ?? 0;
+        if (drop) rows.splice(n >> 1, drop);
         return [cmd, ...rows, 'ch>'].join('\r\n');
       });
       agent.result(job.id, outs, null);
@@ -114,6 +116,25 @@ function fakeHelper(agent: Agent, o: { maxPoints?: number; dut: () => string; sp
   })();
   return { sent, stop: () => { stop = true; } };
 }
+
+test('scan: a chunk that comes back a few rows short is asked for again; one that stays short fails the sweep', async () => {
+  const agent = new Agent();
+  const h = fakeHelper(agent, { maxPoints: 101, dut: () => 'load', dropRows: (n) => (n === 2 ? 3 : 0) });
+  try {
+    const vna = new NanoVNA(agent);
+    const s = await vna.scan(1e6, 30e6, 251);
+    assert.equal(s.f.length, 251);
+    assert.equal(vna.rescans, 1);
+    assert.equal(h.sent.filter((c) => c.startsWith('scan')).length, 4);
+  } finally { h.stop(); }
+  const agent2 = new Agent();
+  const h2 = fakeHelper(agent2, { maxPoints: 101, dut: () => 'load', dropRows: (n) => (n >= 2 ? 3 : 0) });
+  try {
+    const vna = new NanoVNA(agent2);
+    await assert.rejects(vna.scan(1e6, 30e6, 251), /scan returned 80 of 83 points/);
+    assert.equal(vna.rescans, 2);
+  } finally { h2.stop(); }
+});
 
 test('agent: offline or without the analyser it refuses; a job goes out on the poll and its output comes back without the echo', async () => {
   const agent = new Agent();

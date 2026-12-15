@@ -18,7 +18,7 @@ export interface Profiles {
 export interface Job { id: number; kind: 'calibrate' | 'measure'; label: string; started: string; finished?: string; done: number; total: number; text: string; error?: string; result?: Record<string, unknown> }
 export interface VnaStatus {
   agent: { online: boolean; present: boolean; port: string | null; error: string | null; host: string; lastSeen: string | null };
-  device: { board: string; firmware: string; maxPoints: number } | null;
+  device: { board: string; firmware: string; maxPoints: number; rescans?: number } | null;
   job: Job | null; live: boolean; calibrating: { done: string[]; grids: number } | null;
   calibration: { grid: string; start: number; stop: number; points: number; taken: string; ageDays: number; device: string; loadRlDb: number | null }[];
   txHeld: string | null;
