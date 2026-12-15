@@ -18,6 +18,8 @@ const ago = (days: number) => (days < 1 / 24 ? 'just now' : days < 1 ? `${Math.r
 const zText = (z: { r: number; x: number } | null) => (z ? `${z.r.toFixed(1)} ${z.x >= 0 ? '+' : '-'} j${Math.abs(z.x).toFixed(1)} Ω` : '');
 const fld = { display: 'flex', flexDirection: 'column', gap: 4 } as const;
 
+/** An SWR range; past 20 the top is just "20+" (that far out, small errors swing it to infinity). */
+const rangeSwr = ([a, b]: [number, number]) => (a >= 20 ? 'over 20' : `${fmtSwr(a)} to ${b >= 20 ? '20+' : fmtSwr(b)}`);
 function useWidth(min = 280): [React.RefObject<HTMLDivElement | null>, number] {
   const box = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(600);
@@ -288,7 +290,7 @@ function Calibrate({ st, act, waitJob }: { st: VnaStatus | null; act: (fn: () =>
         </div>
       </>}
       {job && <Progress job={job} />}
-      {result?.ok && <div role="status" style={{ fontSize: 13 }}>Calibrated {result.grids} sweep{result.grids === 1 ? '' : 's'}. With the LOAD still on, the corrected reflection is {result.loadRlDb?.toFixed(0)} dB down{(result.loadRlDb ?? 99) < 30 ? ': that is poor; check the LOAD is screwed on firmly and calibrate again' : ', which is good'}. Put your SMA-to-coax adapter on PORT 1 and use the same one every time.</div>}
+      {result?.ok && <div role="status" style={{ fontSize: 13 }}>Calibrated {result.grids} sweep{result.grids === 1 ? '' : 's'}. Reading the LOAD again on the HF sweep gives {result.loadRlDb?.toFixed(0)} dB{(result.loadRlDb ?? 99) < 30 ? ': something moved between readings; check the LOAD is screwed on firmly and calibrate again' : ', so nothing moved while it was taken'} (a repeat check, not a test of the standards themselves). Put your SMA-to-coax adapter on PORT 1 and use the same one every time.</div>}
       {result && !result.ok && <div role="alert" style={{ fontSize: 13, color: '#B0001A' }}>Not saved: {result.problems.join('; ')}. Start again with the OPEN.</div>}
     </div>
   );
@@ -451,21 +453,21 @@ function ScanView({ an }: { an: Analysis }) {
       {an.bands.length > 0 && (
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead><tr><th>Band</th><th>SWR low / mid / high</th><th>Best</th>{anyAnt && <th title="At the band centre, through the coax">At the antenna end</th>}{anyAnt && <th title="Share of the power leaving the radio (or tuner) that reaches the antenna end of the coax">Reaches it</th>}<th>{kind === 'multiband' ? 'Tuner' : 'Notes'}</th></tr></thead>
+            <thead><tr><th>Band</th><th>SWR low / mid / high</th><th>Best</th>{anyAnt && <th title="At the band centre, at the far end of the coax">At the coax's far end</th>}{anyAnt && <th title="Share of the power leaving the radio (or tuner) that reaches the far end of the coax; tuner, ladder line and choke losses are not in it">Reaches the far end</th>}<th>{kind === 'multiband' ? 'Tuner' : 'Notes'}</th></tr></thead>
             <tbody>{an.bands.map((b) => (
               <tr key={b.band} style={{ borderTop: '1px solid var(--line2)' }}>
                 <td style={{ padding: '6px 12px', fontWeight: 600 }}>{b.band}</td>
                 <td style={{ padding: '6px 12px', fontFamily: 'ui-monospace,monospace' }}>{fmtSwr(b.swrLo)} / {fmtSwr(b.swrMid)} / {fmtSwr(b.swrHi)}</td>
                 <td style={{ padding: '6px 12px', fontFamily: 'ui-monospace,monospace' }} title={zText(b.zBest)}>{fmtSwr(b.swrBest)} @ {fmtMhz(b.fBest)}</td>
-                {anyAnt && <td style={{ padding: '6px 12px', fontFamily: 'ui-monospace,monospace' }}>{b.atAntenna ? `${b.atAntenna.uncertain ? '~' : ''}${fmtSwr(b.atAntenna.swrAntenna)}` : ''}</td>}
-                {anyAnt && <td style={{ padding: '6px 12px', fontFamily: 'ui-monospace,monospace' }}>{b.atAntenna ? `${b.atAntenna.uncertain ? '~' : ''}${b.atAntenna.reachPct.toFixed(0)}%` : ''}</td>}
+                {anyAnt && <td style={{ padding: '6px 12px', fontFamily: 'ui-monospace,monospace' }}>{b.atAntenna ? (b.atAntenna.uncertain ? <span title="Through this much coax loss, or with this big a mismatch, the figure cannot be worked out from the shack">not measurable here</span> : b.atAntenna.swrRange ? <span title={`The far end's own reflection, picked out by its distance, over ${fmtMhz(b.atAntenna.gated!.lo / 1e6)} to ${fmtMhz(b.atAntenna.gated!.hi / 1e6)} MHz; the range is the coax losing 20 % less to 20 % more than its datasheet`}>{rangeSwr(b.atAntenna.swrRange)}</span> : fmtSwr(b.atAntenna.swrAntenna)) : ''}</td>}
+                {anyAnt && <td style={{ padding: '6px 12px', fontFamily: 'ui-monospace,monospace' }}>{b.atAntenna ? (b.atAntenna.uncertain ? '' : b.atAntenna.reachRange ? `${b.atAntenna.reachRange[0].toFixed(0)} to ${b.atAntenna.reachRange[1].toFixed(0)}%` : `${b.atAntenna.reachPct.toFixed(0)}%`) : ''}</td>}
                 <td style={{ padding: '6px 12px', color: 'var(--ink2)' }}>{bandCell(b, kind)}</td>
               </tr>
             ))}</tbody>
           </table>
           {anyAnt && (() => { const a = an.bands.find((b) => b.atAntenna)!.atAntenna!; return (
             <div style={{ fontSize: 12, color: 'var(--muted)', padding: '6px 12px' }}>
-              Through {a.lengthFt.toFixed(0)} ft of {an.profile.coax.type}{a.lengthFrom === 'echo' ? ' (length from the far-end echo)' : ''}, at each band's centre, with typical datasheet loss. {an.scan.location === 'shack' ? 'Worked back from the shack: "~" marks big mismatches or lossy coax, where small errors swing the figure a lot; a scan at the junction or feedpoint measures it directly.' : 'Measured at the antenna end of the coax.'}{kind === 'multiband' ? " The tuner's own loss comes on top." : ''}
+              Through {a.lengthFt.toFixed(0)} ft of {an.profile.coax.type}{a.lengthFrom === 'echo' ? ' (length from the far-end echo)' : ''}, at each band's centre, with typical datasheet loss. {an.scan.location === 'shack' ? "Worked back from the shack. Where the sweep can pick the far end's own reflection out by its distance (VHF and up), that alone is used and the range covers the coax losing 20 % less to 20 % more than its datasheet. Otherwise every reflection on the line counts as the far end's, and where the coax loses more than 2 dB each way or the mismatch is big the figure is not shown: a scan at the junction or feedpoint measures it directly." : 'Measured at the antenna end of the coax.'}{kind === 'multiband' ? " The tuner's own loss comes on top." : ''}
             </div>); })()}
         </div>
       )}

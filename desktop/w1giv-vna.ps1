@@ -35,6 +35,9 @@ function Invoke-Vna([string]$cmd, [int]$ms) {
 function Open-Vna([string]$com) {
   $p = New-Object System.IO.Ports.SerialPort $com, 115200, 'None', 8, 'One'
   $p.Encoding = [System.Text.Encoding]::ASCII; $p.ReadTimeout = 50; $p.WriteTimeout = 3000; $p.DtrEnable = $true; $p.RtsEnable = $true
+  # a 101-point scan answers with about 12 kB in one burst; .NET's default 4 kB buffer may be why a chunk came back a few
+  # rows short now and then (2026-12-15, not proven): a bigger one costs nothing
+  $p.ReadBufferSize = 1048576
   try { $p.Open() } catch {
     $why = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
     throw "can't open $com ($why). Is NanoVNA-Saver or the old tool using it?"

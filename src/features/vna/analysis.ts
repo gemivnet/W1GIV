@@ -55,7 +55,17 @@ export function zAt(run: Run, f: number): rf.Cx | null {
   const sp = spotAt(run, f);
   if (sp) return { re: sp.z[0], im: sp.z[1] };
   const s = finest(run, f, true);
-  return s?.g ? rf.impedance(rf.interp(f, s.f, s.g.re), rf.interp(f, s.f, s.g.im), run.z0) : null;
+  if (!s?.g) return null;
+  // magnitude and phase separately: through a long line the reflection turns 40-60 degrees between points, and a straight
+  // line between them in the complex plane cuts the corner (the 1090 MHz marker read SWR 1.58 beside a curve at 1.62)
+  const i = Math.max(0, Math.min(s.f.length - 2, s.f.findIndex((x) => x > f) - 1));
+  const t = Math.max(0, Math.min(1, (f - s.f[i]!) / (s.f[i + 1]! - s.f[i]!)));
+  const m0 = Math.hypot(s.g.re[i]!, s.g.im[i]!), m1 = Math.hypot(s.g.re[i + 1]!, s.g.im[i + 1]!);
+  const p0 = Math.atan2(s.g.im[i]!, s.g.re[i]!);
+  let dp = Math.atan2(s.g.im[i + 1]!, s.g.re[i + 1]!) - p0;
+  if (dp > Math.PI) dp -= 2 * Math.PI; else if (dp < -Math.PI) dp += 2 * Math.PI;
+  const m = m0 + (m1 - m0) * t, ph = p0 + dp * t;
+  return rf.impedance(m * Math.cos(ph), m * Math.sin(ph), run.z0);
 }
 const zOf = (s: SweepData, i: number, z0: number) => (s.g ? rf.impedance(s.g.re[i]!, s.g.im[i]!, z0) : undefined);
 /** Curves are compared smoothed over 3% of the span, so cable ripple shifting with temperature is not a change. */
@@ -72,7 +82,13 @@ export interface BandSummary extends rf.BandStats {
  * difference in the shack, so small errors in the coax's real loss or the reading swing the result a lot. A scan at
  * the antenna end (junction, feedpoint) measures it directly.
  */
-export interface AtAntenna { at: number; coaxDb: number; swrShack: number; swrAntenna: number; lossDb: number; reachPct: number; lengthFt: number; lengthFrom: 'profile' | 'echo'; uncertain: boolean }
+export interface AtAntenna {
+  at: number; coaxDb: number; swrShack: number; swrAntenna: number; lossDb: number; reachPct: number; lengthFt: number; lengthFrom: 'profile' | 'echo'; uncertain: boolean;
+  /** From the shack: the far end's own reflection, picked out of the sweep by its delay (time gating), over this span (Hz). */
+  gated?: { lo: number; hi: number; magShack: number };
+  /** The same with the coax losing 20 % less and 20 % more than its datasheet: real cable and connectors spread that much. */
+  swrRange?: [number, number]; reachRange?: [number, number];
+}
 export interface Summary {
   bands: BandSummary[];
   dips: Record<string, rf.Dip[]>;
@@ -80,32 +96,109 @@ export interface Summary {
   dtf: { d: number[]; db: number[]; peaks: { d: number; db: number }[]; res: number; farEnd: { d: number; db: number } | null } | null;
 }
 
-/** The most distant strong reflection: normally the antenna at the end of the coax. */
+/**
+ * The end of the coax: the strongest reflection past the first 0.3 m (that part is the adapter on the analyser's port).
+ * Not "the most distant within 10 dB", as before 2026-12-15: an antenna rings past its own feedpoint, and those echoes
+ * sat 0.8 to 1.7 dB from flipping the pick on three of the station's lines (and did flip it on one old scan).
+ */
 export function farEnd(pk: { d: number; db: number }[]): { d: number; db: number } | null {
-  if (!pk.length) return null;
-  const top = Math.max(...pk.map((p) => p.db));
-  return pk.filter((p) => p.db >= top - 10).reduce((a, b) => (b.d > a.d ? b : a));
+  const past = pk.filter((p) => p.d > 0.3);
+  return past.length ? past.reduce((a, b) => (b.db > a.db ? b : a)) : null;
 }
 
 /** Places that are the antenna end of the coax (the rest of the system is past them). */
 export const ANTENNA_END = new Set(['junction', 'feedpoint', 'antenna', 'balun']);
 
 /**
- * SWR at the far end and the share of power that reaches it, at the band centre. From the shack, the coax hides the
+ * SWR at the far end of the coax and the share of power that reaches that point (not the antenna: tuner, ladder line and
+ * choke losses are not in it), at the band centre. From the shack, the coax hides the
  * mismatch (its loss makes the reflection look smaller), so the far-end reflection is the near-end one times the
  * coax loss, one way: |gL| = |gIn| x 10^(A/10).
  */
-export function atAntenna(profile: Profile, location: string, f: number, magHere: number, echoFt: number | null): AtAntenna | null {
+/**
+ * The far end's reflection seen at the shack, on its own: a least-squares fit of the sweep around fc to one constant
+ * (the analyser's port and adapter) plus one term per strong reflection, each turning at its own delay. Needs at least
+ * three turns of the far end's phase inside a span under 15 % of fc (so the antenna's own reflection barely changes
+ * across it): fine on VHF and up, never on HF. Reflections closer together than the span can separate are merged into
+ * the stronger. null when that does not hold.
+ */
+export function gatedFarEnd(run: Run, fc: number, peaks: { d: number; db: number }[], far: { d: number; db: number }, vf: number): { lo: number; hi: number; mag: number } | null {
+  const tau = (d: number) => (2 * d) / (rf.C * vf);
+  const T = tau(far.d);
+  if (!(T > 0)) return null;
+  const W = 3 / T, lo = fc - W / 2, hi = fc + W / 2;
+  if (W > 0.15 * fc) return null;
+  const s = Object.values(run.sweeps).filter((x) => x.g && covers(x, lo) && covers(x, hi)).sort((x, y) => step(x) - step(y))[0];
+  if (!s?.g) return null;
+  const idx = s.f.map((x, i) => (x >= lo && x <= hi ? i : -1)).filter((i) => i >= 0);
+  // terms: 0 = the port; then the reflections, strongest first, each at least a third of the far end's delay from the rest
+  const keep: number[] = [0];
+  for (const p of [far, ...peaks.filter((p) => p !== far && p.db >= far.db - 20).sort((a, b) => b.db - a.db)]) {
+    const t = tau(p.d);
+    if (keep.every((k) => Math.abs(k - t) >= T / 3)) keep.push(t);
+  }
+  if (idx.length < 2 * keep.length + 2) return null;
+  const A = idx.map((i) => keep.map((t) => { const ph = -2 * Math.PI * s.f[i]! * t; return { re: Math.cos(ph), im: Math.sin(ph) }; }));
+  const b = idx.map((i) => ({ re: s.g!.re[i]!, im: s.g!.im[i]! }));
+  const x = lsq(A, b);
+  return x ? { lo, hi, mag: Math.hypot(x[1]!.re, x[1]!.im) } : null;
+}
+
+/** Complex least squares by the normal equations; small systems only. */
+function lsq(A: rf.Cx[][], b: rf.Cx[]): rf.Cx[] | null {
+  const n = A[0]!.length;
+  const mul = (a: rf.Cx, c: rf.Cx): rf.Cx => ({ re: a.re * c.re - a.im * c.im, im: a.re * c.im + a.im * c.re });
+  const conj = (a: rf.Cx): rf.Cx => ({ re: a.re, im: -a.im });
+  const M: rf.Cx[][] = [], v: rf.Cx[] = [];
+  for (let i = 0; i < n; i++) {
+    M.push([]);
+    for (let j = 0; j < n; j++) { let re = 0, im = 0; for (let k = 0; k < A.length; k++) { const p = mul(conj(A[k]![i]!), A[k]![j]!); re += p.re; im += p.im; } M[i]!.push({ re, im }); }
+    let re = 0, im = 0; for (let k = 0; k < A.length; k++) { const p = mul(conj(A[k]![i]!), b[k]!); re += p.re; im += p.im; } v.push({ re, im });
+  }
+  for (let i = 0; i < n; i++) {
+    const piv = M[i]![i]!, d = piv.re * piv.re + piv.im * piv.im;
+    if (d < 1e-12) return null;
+    const inv = { re: piv.re / d, im: -piv.im / d };
+    for (let j = i + 1; j < n; j++) {
+      const r = mul(M[j]![i]!, inv);
+      for (let k = i; k < n; k++) { const p = mul(r, M[i]![k]!); M[j]![k] = { re: M[j]![k]!.re - p.re, im: M[j]![k]!.im - p.im }; }
+      const p = mul(r, v[i]!); v[j] = { re: v[j]!.re - p.re, im: v[j]!.im - p.im };
+    }
+  }
+  const x: rf.Cx[] = new Array(n);
+  for (let i = n - 1; i >= 0; i--) {
+    let re = v[i]!.re, im = v[i]!.im;
+    for (let k = i + 1; k < n; k++) { const p = mul(M[i]![k]!, x[k]!); re -= p.re; im -= p.im; }
+    const piv = M[i]![i]!, d = piv.re * piv.re + piv.im * piv.im;
+    x[i] = mul({ re, im }, { re: piv.re / d, im: -piv.im / d });
+  }
+  return x;
+}
+
+export function atAntenna(profile: Profile, location: string, f: number, magHere: number, echoFt: number | null, gated: { lo: number; hi: number; mag: number } | null = null): AtAntenna | null {
   const where = location.toLowerCase();
   const shack = where === 'shack';
   if (!shack && !ANTENNA_END.has(where)) return null;
   const lengthFt = profile.coax.lengthFt ?? (shack ? echoFt : null);
   if (!lengthFt || !rf.COAX[profile.coax.type]) return null;
   const a = rf.coaxLossDb(profile.coax.type, f / 1e6, lengthFt)!;
-  const gL = shack ? rf.gammaAtLoad(a, magHere) : Math.min(0.999, magHere);
+  // from the shack, the far end's own reflection when the sweep can pick it out; else everything the line reflects,
+  // which also holds the adapter, the arrestor and every connector on the way (2026-12-15: 70 cm read SWR 16.7 at the
+  // antenna on a line whose antenna end was near 1.3 there, because the adapter at the analyser reflected the most)
+  const g = shack && gated ? gated.mag : magHere;
+  const top = (aa: number) => (shack ? rf.gammaAtLoad(aa, g) : Math.min(0.999, magHere));
+  const gL = top(a);
   const loss = rf.lineLossDb(a, gL);
   const gIn = shack ? magHere : gL / 10 ** (a / 10);
-  return { at: f, coaxDb: a, swrShack: rf.swrFromMag(gIn), swrAntenna: rf.swrFromMag(gL), lossDb: loss, reachPct: 100 * 10 ** (-loss / 10), lengthFt, lengthFrom: profile.coax.lengthFt ? 'profile' : 'echo', uncertain: shack && (gL > 0.8 || a > 2) };
+  const out: AtAntenna = { at: f, coaxDb: a, swrShack: rf.swrFromMag(gIn), swrAntenna: rf.swrFromMag(gL), lossDb: loss, reachPct: 100 * 10 ** (-loss / 10), lengthFt, lengthFrom: profile.coax.lengthFt ? 'profile' : 'echo',
+    uncertain: shack && !gated && (gL > 0.8 || a > 2) };
+  if (shack && gated) {
+    const gLo = top(0.8 * a), gHi = top(1.2 * a);
+    out.gated = { lo: gated.lo, hi: gated.hi, magShack: gated.mag };
+    out.swrRange = [rf.swrFromMag(gLo), rf.swrFromMag(gHi)];
+    out.reachRange = [100 * 10 ** (-rf.lineLossDb(1.2 * a, gHi) / 10), 100 * 10 ** (-rf.lineLossDb(0.8 * a, gLo) / 10)];
+  }
+  return out;
 }
 
 export function summarize(run: Run, profile: Profile): Summary {
@@ -141,7 +234,8 @@ export function summarize(run: Run, profile: Profile): Summary {
     const deepest = dips.length ? dips.reduce((a, c) => (c.swr < a.swr ? c : a)) : null;
     out.bands.push({
       ...st, band: b.name, lo: b.lo, hi: b.hi, sweep: s.name, zBest: zOf(s, i, run.z0), bw2: rf.spanBelow(s.f, s.mag, i, 2), dip, deepest,
-      tuner: tunerNeeded(st.swrWorst), atAntenna: atAntenna(profile, run.location, centre, st.magMid, echoFt),
+      tuner: tunerNeeded(st.swrWorst),
+      atAntenna: atAntenna(profile, run.location, centre, st.magMid, echoFt, out.dtf?.farEnd && run.location.toLowerCase() === 'shack' ? gatedFarEnd(run, centre, out.dtf.peaks, out.dtf.farEnd, profile.coax.vf) : null),
     });
   }
   for (const mhz of profile.markers) {
@@ -159,6 +253,12 @@ function nearestIdx(xs: number[], x: number): number {
 
 export function compare(cur: Run, ref: Run, profile: Profile, sCur: Summary, sRef: Summary): Finding[] {
   const th = profile.thresholds, out: Finding[] = [];
+  // A far end that moved by more than one resolution cell means another line (new coax, a jumper, the antenna moved) or a
+  // break: points along the line no longer line up, and neither do the ripple dips and the smoothed curve, which the line's
+  // length sets (2026-12-15: the dual-band's longer coax read as "resonance moved 4.3 %" and "21 dB more loss").
+  const dc = sCur.dtf, dr = sRef.dtf;
+  const cell = dc && dr ? Math.max(dc.res, dr.res) : 0;
+  const lineMoved = !!(dc?.farEnd && dr?.farEnd && Math.abs(dc.farEnd.d - dr.farEnd.d) > cell);
   const levelFor = (dm: number): Level => (Math.abs(dm) >= th.gammaChange ? 'changed' : Math.abs(dm) >= th.gammaWatch ? 'watch' : 'ok');
 
   // 1. single frequencies: the markers, plus exact readings the reference has
@@ -187,7 +287,7 @@ export function compare(cur: Run, ref: Run, profile: Profile, sCur: Summary, sRe
   }
   // 3. resonance dips (single and dual band antennas)
   const specs = sweepsOf(profile);
-  if (profile.kind === 'resonant') {
+  if (profile.kind === 'resonant' && !lineMoved) {
     for (const sw of specs.filter((s) => s.bands.length)) {
       const curDips = sCur.dips[sw.name] ?? [];
       for (const d of (sRef.dips[sw.name] ?? []).filter((x) => x.prominence >= 6)) {
@@ -202,7 +302,7 @@ export function compare(cur: Run, ref: Run, profile: Profile, sCur: Summary, sRe
     }
   }
   // 4. whole curves, smoothed (a multiband antenna's band zooms are already covered by 2)
-  for (const sw of specs) {
+  for (const sw of lineMoved ? [] : specs) {
     if (profile.kind === 'multiband' && sw.bands.length) continue;
     const a = ref.sweeps[sw.name], b = cur.sweeps[sw.name];
     if (!a || !b) continue;
@@ -221,38 +321,38 @@ export function compare(cur: Run, ref: Run, profile: Profile, sCur: Summary, sRe
     out.push(f);
   }
   // 5. distance to fault
-  const dc = sCur.dtf, dr = sRef.dtf;
   if (dc && dr) {
-    const cell = Math.max(dc.res, dr.res), endRef = dr.farEnd, endCur = dc.farEnd;
-    // A far end that moved means another line (new coax, a jumper added or taken out, the antenna moved): points along
-    // it no longer line up, so neither the reflections by position nor the echo strength can be compared (2026-12-15:
-    // the dual-band's end went from 36 to 56 ft and the old code reported 21 dB more loss and five "connector" faults).
-    if (endRef && endCur && Math.abs(endCur.d - endRef.d) > Math.max(2 * cell, 0.05 * endRef.d)) {
+    const endRef = dr.farEnd, endCur = dc.farEnd;
+    const pastHint = profile.kind === 'multiband'
+      ? 'past the end of the coax, so in the antenna system (ladder line, matching section, balun or choke), not a cable connector'
+      : 'past the end of the coax, so at the antenna or its connection at the top, not a cable connector along the run';
+    if (lineMoved && endRef && endCur) {
       const longer = endCur.d > endRef.d;
       out.push({ item: 'Far end of the coax', before: fmtDist(endRef.d), now: fmtDist(endCur.d), change: `${longer ? '+' : '-'}${fmtDist(Math.abs(endCur.d - endRef.d))}`, level: 'changed',
-        hint: `the line to the antenna is ${longer ? 'longer' : 'shorter'} than in that scan: a different coax, a jumper ${longer ? 'added' : 'taken out'}, or the antenna moved. Reflections along the line and the far-end echo are not compared, since the points no longer line up` });
-      return out;
+        hint: longer
+          ? 'the line to the antenna is longer than in that scan: a different coax, a jumper added, or the antenna moved. Points past the old end and the far-end echo are not compared'
+          : 'the line ends sooner than in that scan: the cable may be open or shorted there, or it is a shorter coax or a jumper taken out. Points past the new end and the far-end echo are not compared' });
     }
+    // reflections along the line; with a moved end only the stretch both lines share (before the nearer end) still lines up
+    const limit = lineMoved && endRef && endCur ? Math.min(endRef.d, endCur.d) - cell : Infinity;
     for (const p of dc.peaks) {
+      if (p.d >= limit) continue;
       if (endRef && Math.abs(p.d - endRef.d) <= cell) continue;
+      if (endCur && Math.abs(p.d - 2 * endCur.d) <= 2 * cell) continue; // the far end's echo bouncing a second time
       let before = -60;
       for (let k = 0; k < dr.d.length; k++) if (Math.abs(dr.d[k]! - p.d) <= cell) before = Math.max(before, dr.db[k]!);
       if (p.db - before >= th.dtfNewDb) {
         const past = endRef !== null && p.d > endRef.d + cell;
         out.push({ item: `Reflection at ${fmtDist(p.d)}`, before: `${before.toFixed(0)} dB`, now: `${p.db.toFixed(0)} dB`, change: `+${(p.db - before).toFixed(0)} dB`, level: 'changed',
-          hint: past ? 'past the end of the coax, so in the antenna itself (ladder line, matching section, balun or choke), not a cable connector' : 'new or stronger reflection at this point along the cable: check connectors, splices or damage there' });
+          hint: past ? pastHint : 'new or stronger reflection at this point along the cable: check connectors, splices or damage there' });
       }
     }
-    if (endRef) {
-      let now = -Infinity;
-      for (let k = 0; k < dc.d.length; k++) if (Math.abs(dc.d[k]! - endRef.d) <= cell) now = Math.max(now, dc.db[k]!);
-      if (Number.isFinite(now)) {
-        const delta = now - endRef.db, a = Math.abs(delta);
-        const f: Finding = { item: `Echo from far end (${fmtDist(endRef.d)})`, before: `${endRef.db.toFixed(1)} dB`, now: `${now.toFixed(1)} dB`, change: `${delta >= 0 ? '+' : ''}${delta.toFixed(1)} dB`, level: a >= 3 ? 'changed' : a >= 1.5 ? 'watch' : 'ok' };
-        if (delta <= -1.5) f.hint = `weaker echo from the far end: about ${(a / 2).toFixed(1)} dB more loss each way (coax, connectors, or a wet antenna)`;
-        else if (delta >= 1.5) f.hint = 'stronger echo from the far end: the antenna reflects more than before';
-        out.push(f);
-      }
+    if (endRef && endCur && !lineMoved) {
+      const delta = endCur.db - endRef.db, a = Math.abs(delta);
+      const f: Finding = { item: `Echo from far end (${fmtDist(endCur.d)})`, before: `${endRef.db.toFixed(1)} dB`, now: `${endCur.db.toFixed(1)} dB`, change: `${delta >= 0 ? '+' : ''}${delta.toFixed(1)} dB`, level: a >= 3 ? 'changed' : a >= 1.5 ? 'watch' : 'ok' };
+      if (delta <= -1.5) f.hint = `weaker echo from the far end: about ${(a / 2).toFixed(1)} dB more loss each way (coax, connectors, or a wet antenna)`;
+      else if (delta >= 1.5) f.hint = 'stronger echo from the far end: the antenna reflects more than before';
+      out.push(f);
     }
   }
   return out;

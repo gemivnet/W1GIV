@@ -12,7 +12,7 @@ import { hubFor } from '../src/features/wsjtx.ts';
 import * as rf from '../src/features/vna/rf.ts';
 import { Agent, NanoVNA, VnaError, checkStandards, combine, correct, solveCal, type Scan } from '../src/features/vna/device.ts';
 import { normalize, sweepsOf, TEMPLATES } from '../src/features/vna/profiles.ts';
-import { atAntenna, compare, summarize, sweepData, tunerNeeded, type Run } from '../src/features/vna/analysis.ts';
+import { atAntenna, compare, farEnd, summarize, sweepData, tunerNeeded, zAt, type Run } from '../src/features/vna/analysis.ts';
 import { analyse, calibrate, importScan, inferLocation, listScans, measure, readTouchstone, saveProfile, stateOf, status } from '../src/features/vna/index.ts';
 
 const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
@@ -68,12 +68,49 @@ test('compare: a reflection past the far end is the antenna; a line whose far en
   const end = longer.find((x) => x.item === 'Far end of the coax');
   assert.ok(end && end.level === 'changed' && /longer/.test(end.hint!), JSON.stringify(longer));
   assert.equal(longer.filter((x) => x.item.startsWith('Reflection at') || x.item.startsWith('Echo from far end')).length, 0);
+  // a short jumper or a barrel moves the end too: never read as loss (both did before, at 2 ft and 1 ft)
+  for (const dm of [0.6, 0.3]) {
+    const j = cmp(lineRun(2, [[5, 0.05], [11 + dm, 0.4]]), ref);
+    assert.ok(j.some((x) => x.item === 'Far end of the coax'), `${dm} m: ${JSON.stringify(j)}`);
+    assert.equal(j.filter((x) => x.item.startsWith('Echo from far end') || x.item.startsWith('Reflection at')).length, 0, `${dm} m: ${JSON.stringify(j)}`);
+  }
+  // a line that ends sooner may be broken there
+  const open = cmp(lineRun(2, [[5, 0.05], [6, 0.6]]), ref).find((x) => x.item === 'Far end of the coax');
+  assert.match(open!.hint!, /open or shorted/);
+  // a new bad connector is still found when the line also got longer
+  const both = cmp(lineRun(2, [[5, 0.05], [8, 0.15], [17, 0.4]]), ref);
+  assert.ok(both.some((x) => x.item === 'Far end of the coax'));
+  assert.match(both.find((x) => x.item.startsWith('Reflection at'))!.hint!, /check connectors/);
+  // the far end's echo bouncing a second time (twice its distance) is not a new reflection
+  assert.equal(cmp(lineRun(2, [[5, 0.05], [11, 0.4], [22, 0.04]]), ref).filter((x) => x.item.startsWith('Reflection at')).length, 0);
+});
+
+test('farEnd: the strongest reflection past the port, not the most distant one near it', () => {
+  assert.equal(farEnd([{ d: 0.1, db: -5 }, { d: 5, db: -20 }, { d: 17, db: -11 }, { d: 18.5, db: -12 }])!.d, 17);
+  assert.equal(farEnd([{ d: 0.1, db: -5 }]), null);
+});
+
+test('summarize: from the shack the far end is picked out by its distance, so an adapter at the port does not count against the antenna', () => {
+  const prof = normalize({ ...TEMPLATES.vhfUhf!.profile, markers: [] });
+  // a strong adapter at the port, an arrestor at 5 m, and the antenna end at 17 m reflecting 0.15
+  const run = lineRun(1, [[0.03, 0.19], [5.15, 0.07], [17.07, 0.15]]);
+  const uhf = summarize(run, prof).bands.find((b) => b.band === '70cm')!.atAntenna!;
+  assert.ok(uhf.gated && Math.abs(uhf.gated.magShack - 0.15) < 0.01, JSON.stringify(uhf));
+  assert.ok(uhf.swrRange && uhf.swrRange[0] < uhf.swrAntenna && uhf.swrAntenna < uhf.swrRange[1]);
+  assert.equal(uhf.uncertain, false);
+});
+
+test('zAt: between sweep points on a long line the reflection keeps its size', () => {
+  const run = lineRun(1, [[17, 0.3]]);
+  const z = zAt(run, 146.5e6)!; // halfway between two points 1 MHz apart, about 50 degrees of phase
+  const g = Math.hypot((z.re - 50) ** 2 + z.im ** 2) / Math.hypot((z.re + 50) ** 2 + z.im ** 2);
+  assert.ok(Math.abs(Math.sqrt(g) - 0.3) < 0.003, String(Math.sqrt(g)));
 });
 
 test('rf: coax loss with a mismatch, and the far end worked back from the shack', () => {
   assert.ok(Math.abs(rf.lineLossDb(1, 0) - 1) < 1e-9); // matched: just the coax
   assert.ok(rf.lineLossDb(0.3, 0.9) > 1.5); // SWR 19 on 0.3 dB of coax costs much more
-  assert.ok(Math.abs(rf.coaxLossDb('RG-8X', 10, 100)! - 1.0) < 1e-9);
+  assert.ok(Math.abs(rf.coaxLossDb('RG-8X', 10, 100)! - 0.9) < 1e-9); // Belden 9258
   assert.equal(rf.coaxLossDb('nope', 10, 100), null);
   const p = normalize({ ...TEMPLATES.hfWire!.profile, coax: { type: 'RG-8X', lengthFt: 30, vf: 0.8 } });
   const j = atAntenna(p, 'junction', 7.15e6, rf.magFromSwr(18), null)!;
@@ -112,7 +149,7 @@ test('reads: three are combined by median (a broadcast spike is thrown out), two
 });
 
 /** The shack PC helper, simulated: polls the agent and answers each command from the DUT now "connected". */
-function fakeHelper(agent: Agent, o: { maxPoints?: number; dut: () => string; spikeEvery?: number; dropRows?: (scan: number) => number }) {
+function fakeHelper(agent: Agent, o: { maxPoints?: number; dut: () => string; spikeEvery?: number; dropRows?: (scan: number) => number; garble?: (scan: number) => boolean }) {
   let stop = false, scans = 0;
   const sent: string[] = [];
   void (async () => {
@@ -136,6 +173,8 @@ function fakeHelper(agent: Agent, o: { maxPoints?: number; dut: () => string; sp
         });
         const drop = o.dropRows?.(scans) ?? 0;
         if (drop) rows.splice(n >> 1, drop);
+        // bytes lost inside a line: the row count stays right, the frequency is wrong
+        if (o.garble?.(scans)) rows[5] = rows[5]!.slice(2);
         return [cmd, ...rows, 'ch>'].join('\r\n');
       });
       agent.result(job.id, outs, null);
@@ -160,7 +199,19 @@ test('scan: a chunk that comes back a few rows short is asked for again; one tha
     const vna = new NanoVNA(agent2);
     await assert.rejects(vna.scan(1e6, 30e6, 251), /scan returned 80 of 83 points/);
     assert.equal(vna.rescans, 2);
+    assert.equal(vna.lastBad?.rows, 80);
+    assert.equal(vna.lastBad?.expected, 83);
   } finally { h2.stop(); }
+  // a line cut short keeps the count right but not its frequency: that chunk is asked for again too
+  const agent3 = new Agent();
+  const h3 = fakeHelper(agent3, { maxPoints: 101, dut: () => 'load', garble: (n) => n === 1 });
+  try {
+    const vna = new NanoVNA(agent3);
+    const s = await vna.scan(1e6, 30e6, 251);
+    assert.equal(s.f.length, 251);
+    assert.equal(vna.rescans, 1);
+    assert.ok(s.f.every((f, i) => Math.abs(f - (1e6 + (29e6 * i) / 250)) <= 1), 'every row at its own frequency');
+  } finally { h3.stop(); }
 });
 
 test('agent: offline or without the analyser it refuses; a job goes out on the poll and its output comes back without the echo', async () => {

@@ -96,8 +96,9 @@ export interface Scan { f: number[]; re: number[]; im: number[] }
 const RESCANS = 2;
 export class NanoVNA {
   info: DeviceInfo | null = null;
-  /** Chunks asked for again since start (shown by /api/vna/status). */
+  /** Chunks asked for again since start, and the last one that came back wrong, as it came (shown by /api/vna/status). */
   rescans = 0;
+  lastBad: { at: string; cmd: string; rows: number; expected: number; text: string } | null = null;
   constructor(private agent: Agent, private now: () => number = Date.now) {}
 
   /** Firmware version and the most points one `scan` may ask for ("Version: 1.2.44 [p:401, ...]"). */
@@ -127,19 +128,27 @@ export class NanoVNA {
     const commands: AgentCmd[] = [];
     for (let r = 0; r < reads; r++) for (const c of chunks) commands.push({ cmd: `scan ${c.f0} ${c.f1} ${c.n} ${mask}`, timeoutMs: 20_000 + 150 * c.n });
     const outs = await this.agent.run(commands);
-    const rowsOf = (text: string) => text.split('\n').map((l) => l.trim().split(/\s+/).map(Number)).filter((p) => p.length >= 3 && p.slice(0, 3).every(Number.isFinite));
+    // a row is exactly "frequency re im", at the frequency the chunk asked for: bytes lost on the serial link can cut or
+    // merge lines, and a merged line would otherwise pass as one row with a wrong value
+    const rowsOf = (text: string, c: { f0: number; f1: number; n: number }) => {
+      const half = c.n > 1 ? (c.f1 - c.f0) / (c.n - 1) / 2 : 1;
+      const rows = text.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => l.split(/\s+/).map(Number)).filter((p) => p.length === 3 && p.every(Number.isFinite));
+      // with the count right, a row off its frequency is dropped, so the chunk reads short and is asked for again
+      return rows.length !== c.n ? rows : rows.filter((p, i) => Math.abs(p[0]! - (c.f0 + (c.n > 1 ? ((c.f1 - c.f0) * i) / (c.n - 1) : 0))) <= Math.max(half, 2));
+    };
     const readsOut: Scan[] = [];
     for (let r = 0; r < reads; r++) {
       const s: Scan = { f: [], re: [], im: [] };
       for (let k = 0; k < chunks.length; k++) {
         let text = outs[r * chunks.length + k] ?? '';
-        let rows = rowsOf(text);
-        // A chunk now and then comes back a few rows short over the USB serial link (2026-12-15: 359 of 362 in a
-        // calibration, then 16 clean repeats of the same command): ask for that chunk again before giving up.
+        let rows = rowsOf(text, chunks[k]!);
+        // A chunk now and then comes back short or garbled over the USB serial link (2026-12-15: 359 of 362 rows in a
+        // calibration; four repeats of that command came back whole): keep what came back, then ask for it again.
         for (let tries = 0; rows.length !== chunks[k]!.n && !/exceeds range/i.test(text) && tries < RESCANS; tries++) {
           this.rescans++;
+          this.lastBad = { at: new Date(this.now()).toISOString(), cmd: commands[r * chunks.length + k]!.cmd, rows: rows.length, expected: chunks[k]!.n, text: text.slice(0, 4000) };
           text = (await this.agent.run([commands[r * chunks.length + k]!]))[0] ?? '';
-          rows = rowsOf(text);
+          rows = rowsOf(text, chunks[k]!);
         }
         if (rows.length !== chunks[k]!.n) {
           const m = /exceeds range\s*(\d+)/i.exec(text);

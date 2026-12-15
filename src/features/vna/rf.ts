@@ -196,7 +196,8 @@ export function dtfPeaks(d: number[], db: number[], floorDb = -40, minProminence
 /** Typical matched loss, dB per 100 ft, from makers' datasheets (MHz, dB). Interpolated on log-log axes. */
 export const COAX: Record<string, { label: string; z0: number; vf: number; loss: [number, number][] }> = {
   'RG-58': { label: 'RG-58', z0: 50, vf: 0.66, loss: [[1, 0.4], [10, 1.4], [50, 3.3], [100, 4.9], [400, 11.5], [1000, 21.5]] },
-  'RG-8X': { label: 'RG-8X', z0: 50, vf: 0.8, loss: [[1, 0.5], [10, 1.0], [50, 2.5], [100, 3.7], [400, 8.0], [1000, 13.5]] },
+  // Belden 9258 datasheet (nominal); the figures used until 2026-12-15 were 20 to 60 % higher
+  'RG-8X': { label: 'RG-8X', z0: 50, vf: 0.8, loss: [[1, 0.3], [10, 0.9], [50, 2.1], [100, 3.1], [200, 4.5], [400, 6.6], [700, 9.1], [900, 10.7], [1000, 11.2]] },
   'RG-213': { label: 'RG-213', z0: 50, vf: 0.66, loss: [[1, 0.2], [10, 0.6], [50, 1.6], [100, 2.2], [400, 4.7], [1000, 8.0]] },
   'LMR-240': { label: 'LMR-240', z0: 50, vf: 0.84, loss: [[1, 0.24], [30, 1.3], [50, 1.7], [150, 3.0], [450, 5.3], [900, 7.6], [1500, 9.9]] },
   'LMR-400': { label: 'LMR-400', z0: 50, vf: 0.85, loss: [[1, 0.12], [30, 0.7], [50, 0.9], [150, 1.5], [450, 2.7], [900, 3.9], [1500, 5.1]] },

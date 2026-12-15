@@ -375,7 +375,9 @@ export function calibrate(cfg: Config, log: Log, standard: string, antennas: num
     st.cal = { grids, raw: {}, antennas };
   }
   const cal = st.cal;
-  const reads = 2;
+  // three reads, combined by median: the NanoVNA's own spurs (multiples of its 26 MHz crystal) and an odd spike are
+  // thrown out, which the mean of two did not do (seen at 975 and 1040 MHz in the 2026-12-15 calibration)
+  const reads = 3;
   return startJob(cfg, log, 'calibrate', `calibrating: ${std.toUpperCase()}`, cal.grids.length, async (job) => {
     const got = new Map<string, Scan>();
     for (const g of cal.grids) {
@@ -406,7 +408,9 @@ export function calibrate(cfg: Config, log: Log, standard: string, antennas: num
     const terms = termsFor(log, g0, again.f)!;
     const c = correct(again, terms.terms), ms = rf.mags(c).sort((a, b) => a - b);
     const loadRl = rf.returnLoss(ms[Math.floor(0.95 * (ms.length - 1))]!);
-    log.db.prepare('UPDATE vna_cal SET load_rl = ? WHERE taken = ?').run(loadRl, t);
+    // a repeat reading of the same LOAD on the first grid only: it shows nothing moved, not that the standards are good,
+    // so it is stored on that grid alone (it used to be stamped on all of them, the 900-1200 MHz one included)
+    log.db.prepare('UPDATE vna_cal SET load_rl = ? WHERE grid = ?').run(loadRl, gridKey(g0));
     st.cal = null;
     return { standard: std, ok: true, problems: [], loadRlDb: loadRl, grids: cal.grids.length };
   });
@@ -474,7 +478,7 @@ export function status(cfg: Config, log: Log) {
   const st = stateOf(log), a = st.agent;
   return {
     agent: { online: a.online(), present: a.present, port: a.port, error: a.error, host: a.host, lastSeen: a.seen ? new Date(a.seen).toISOString() : null },
-    device: st.vna.info ? { board: st.vna.info.board, firmware: st.vna.info.version, maxPoints: st.vna.info.maxPoints, rescans: st.vna.rescans } : null,
+    device: st.vna.info ? { board: st.vna.info.board, firmware: st.vna.info.version, maxPoints: st.vna.info.maxPoints, rescans: st.vna.rescans, lastBad: st.vna.lastBad } : null,
     job: st.job, live: st.liveBusy, calibrating: st.cal ? { done: STANDARDS.filter((s) => st.cal!.raw[s]), grids: st.cal.grids.length } : null,
     calibration: calRows(log).map((r) => ({ grid: r.grid, start: r.start / MHZ, stop: r.stop / MHZ, points: r.points, taken: r.taken, ageDays: calAgeDays(r.taken), device: r.device, loadRlDb: r.load_rl })),
     txHeld: hubFor(log, cfg).heldReason(),

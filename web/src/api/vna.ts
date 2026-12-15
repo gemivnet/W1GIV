@@ -18,14 +18,14 @@ export interface Profiles {
 export interface Job { id: number; kind: 'calibrate' | 'measure'; label: string; started: string; finished?: string; done: number; total: number; text: string; error?: string; result?: Record<string, unknown> }
 export interface VnaStatus {
   agent: { online: boolean; present: boolean; port: string | null; error: string | null; host: string; lastSeen: string | null };
-  device: { board: string; firmware: string; maxPoints: number; rescans?: number } | null;
+  device: { board: string; firmware: string; maxPoints: number; rescans?: number; lastBad?: { at: string; cmd: string; rows: number; expected: number; text: string } | null } | null;
   job: Job | null; live: boolean; calibrating: { done: string[]; grids: number } | null;
   calibration: { grid: string; start: number; stop: number; points: number; taken: string; ageDays: number; device: string; loadRlDb: number | null }[];
   txHeld: string | null;
 }
 export interface ScanItem { id: number; antennaId: number; taken: string; location: string; source: string; note: string; baseline: boolean; pinned: boolean; /** Calibrated within a day before the scan, longer ago, or not known. */ cal: 'fresh' | 'old' | 'none'; calTaken: string | null; /** When this antenna's setup last changed after the scan. */ changedSince: string | null }
 export interface Z { r: number; x: number }
-export interface AtAntenna { at: number; coaxDb: number; swrShack: number; swrAntenna: number; lossDb: number; reachPct: number; lengthFt: number; lengthFrom: 'profile' | 'echo'; uncertain: boolean }
+export interface AtAntenna { at: number; coaxDb: number; swrShack: number; swrAntenna: number; lossDb: number; reachPct: number; lengthFt: number; lengthFrom: 'profile' | 'echo'; uncertain: boolean; gated?: { lo: number; hi: number; magShack: number }; swrRange?: [number, number]; reachRange?: [number, number] }
 export interface BandRow {
   band: string; lo: number; hi: number; sweep: string; swrLo: number; swrMid: number; swrHi: number; swrBest: number; fBest: number; swrWorst: number;
   swrMedian: number; pctLe2: number; zBest: Z | null; bw2: [number, number, boolean, boolean] | null; dip: { f: number; swr: number } | null;
