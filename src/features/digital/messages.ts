@@ -118,3 +118,26 @@ export function search(log: Log, q: string, limit: number, now = Date.now(), cap
     out.push(...(st.all(hi - day, hi, like, limit - out.length) as unknown as Row[]));
   return { rows: out, searchedTo: hi > oldest && out.length < limit ? hi : null };
 }
+
+const lastGrids = new WeakMap<Log, Map<string, { g: string | null; t: number }>>();
+/**
+ * The grid a station last sent over the air (a CQ or a call with its grid), from every decode kept; null when it never
+ * did. Grids for awards come only from here, never from a callbook (the owner, 2026-12-15: "confirmed gridsquares
+ * only", a 73 row carries no grid). Asked again after 5 minutes.
+ */
+export function lastGrid(log: Log, call: string, now = Date.now()): string | null {
+  const c = call.toUpperCase();
+  let m = lastGrids.get(log);
+  if (!m) lastGrids.set(log, (m = new Map()));
+  const hit = m.get(c);
+  if (hit && now - hit.t < 300_000) return hit.g;
+  let g: string | null = null;
+  for (const r of log.db.prepare('SELECT message FROM digital_messages WHERE call = ? ORDER BY at DESC LIMIT 300').all(c) as { message: string }[]) {
+    // a CQ, a call or an R with the grid; RR73 has a grid's shape and is none
+    const last = r.message.trim().split(/\s+/).at(-1)!.toUpperCase();
+    if (last !== 'RR73' && /^[A-R]{2}\d{2}$/.test(last)) { g = last; break; }
+  }
+  if (m.size > 5000) m.clear();
+  m.set(c, { g, t: now });
+  return g;
+}

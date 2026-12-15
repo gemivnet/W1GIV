@@ -11,7 +11,7 @@ import { bandsNow, quietSpots, review, sessionNow } from './bands.js';
 import { callers, chanceOf, history, learn, record, SCHEMA as CHANCE_SCHEMA, type Chance } from './chance.js';
 import { evidence, hearsFor, type Hears } from './hears.js';
 import { lotwOf, refreshUsers, SCHEMA as LOTW_SCHEMA } from './lotw.js';
-import { flush, read, SCHEMA as MESSAGES_SCHEMA, search } from './messages.js';
+import { flush, lastGrid, read, SCHEMA as MESSAGES_SCHEMA, search } from './messages.js';
 import { isBusy } from '../../dbsafe.js';
 import { offload } from '../../offload.js';
 import { activeRigId, watcher } from '../rigs/index.js';
@@ -78,8 +78,9 @@ export function advice(cfg: Config, log: Log, id?: string, only: Only[] = []) {
     if (!d.lowConfidence) newest.set(c, d);
     copied.set(c, d.snr);
   }
-  const gridOf = (c: string) => grids.get(c) ?? lookedUp(log, c).grid;
-  const hears = (c: string) => (ev ? hearsFor(ev, c, gridOf(c), copied.get(c) ?? null, now) : null);
+  // grids for awards only as sent over the air (2026-12-15); where they are, for who hears us, may come from a callbook
+  const gridOf = (c: string) => grids.get(c) ?? lastGrid(log, c, now);
+  const hears = (c: string) => (ev ? hearsFor(ev, c, gridOf(c) ?? lookedUp(log, c).grid, copied.get(c) ?? null, now) : null);
   const missed = band ? keep(log, `missed|${band}`, 5000, () => missedOn(log, band, now)) : new Map<string, { n: number; until: number }>();
 
   const qso = inst ? qsoStrip({ log, inst, me, limit: triesLimit(log), first: firstTries(log), now, hears }) : null;

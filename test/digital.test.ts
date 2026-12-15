@@ -10,7 +10,7 @@ import { parseStations, type Config } from '../src/config.ts';
 import { applySchemas } from '../src/features/index.ts';
 import { encode, hubFor, type WDecode, type WStatus } from '../src/features/wsjtx.ts';
 import { advice, digital, forget } from '../src/features/digital/index.ts';
-import { flush, read, recordMessage, search } from '../src/features/digital/messages.ts';
+import { flush, lastGrid, read, recordMessage, search } from '../src/features/digital/messages.ts';
 import { evidence, hearsFor } from '../src/features/digital/hears.ts';
 import { groupTries, latest, missedOn, odds, settle, type TryCtx } from '../src/features/digital/tries.ts';
 import { pickBest, score, tierOf, type Candidate } from '../src/features/digital/rank.ts';
@@ -741,4 +741,16 @@ test('rank: worth tiers and "can probably hear you" (the owner, 2026-12-15)', ()
   assert.equal(pickBest([cand('K8ZZI', { why: [W('entity-confirm')], chance: 0.9, hears: { kind: 'them', snr: -5, agoMin: 1, text: 'heard you', strength: 1 } }), cand('JA1ZZC', { why: japan, chance: 0.3 })])!.call, 'JA1ZZC', 'a new one beats a sure unconfirmed one');
   assert.equal(pickBest([cand('W8ZZD', { callsUs: true }), cand('JA1ZZC', { why: japan, chance: 0.9 })])!.call, 'W8ZZD', 'a caller still comes first');
   assert.equal(pickBest([cand('W8ZZD', { chance: 0.55, hears: { kind: 'area', snr: null, agoMin: 2, text: '33 stations within 250 miles of them heard you', strength: 0.3 } })])!.reason, 'Calling CQ', 'receivers near them are not quoted');
+});
+
+test('grids: only as a station sent them on the air, never from a callbook (the owner, 2026-12-15)', () => {
+  const log = setup(), t = Date.now() - 3_600_000;
+  log.db.prepare("INSERT INTO lookup_cache (call, source, at, found, data) VALUES (?, 'qrz', ?, 1, ?)").run('K9ZZA', new Date().toISOString(), JSON.stringify({ fields: { state: 'IL', dxcc: 291, grid: 'EN51' } }));
+  assert.equal(lastGrid(log, 'K9ZZA', t), null, 'a callbook grid is no grid');
+  msg(log, t, 'CQ K9ZZA EM48'); msg(log, t + P, 'W8ZZD K9ZZA R-05'); msg(log, t + 2 * P, 'W8ZZD K9ZZA RR73');
+  msg(log, t, 'K5ZZQ W8ZZD R EN82'); msg(log, t + P, 'K5ZZQ W8ZZD RR73');
+  flush(log);
+  assert.equal(lastGrid(log, 'K9ZZA', t + 600_000), 'EM48', 'the CQ before its RR73, which only looks like a grid');
+  assert.equal(lastGrid(log, 'W8ZZD', t + 600_000), 'EN82', 'an R with the grid');
+  assert.equal(lastGrid(log, 'K9ZZA', t + 600_000 + 1), 'EM48', 'asked again from memory');
 });
