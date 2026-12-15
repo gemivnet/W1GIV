@@ -202,7 +202,7 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
   const head = (g: (typeof groups)[number]) => `${fmtUtc(g.u)}${g.when ? ` · ${g.when}` : ''} · ${g.mine.length ? 'you transmitted' : `${g.ds.length} decode${g.ds.length === 1 ? '' : 's'}`}`;
   const headStyle = (g: (typeof groups)[number]): React.CSSProperties => ({ background: g.live ? '#EAF2FF' : '#F1F2F4', color: g.live ? '#0058B0' : 'var(--muted)', fontSize: 11, fontWeight: 600, padding: '3px 10px', borderTop: g.p ? '2px solid var(--line)' : undefined });
   const cols = 4 + (advanced ? 3 : 0) + (showPlace ? 1 : 0) + (showDist ? 1 : 0);
-  const box_ = (k: 'cqOnly' | 'longShots', label: string, title: string) => (
+  const box_ = (k: 'cqOnly' | 'longShots' | 'hideTail', label: string, title: string) => (
     <label title={title} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}><input type="checkbox" checked={f[k]} onChange={(e) => setF(k, e.target.checked)} />{label}</label>
   );
   const checks = <>
@@ -214,9 +214,10 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
         <option value="grid">Plus new grids</option>
         <option value="gridband">Plus new grids on this band</option>
       </select></label>
+    {box_('hideTail', 'Hide tailing', 'Hides the 73 and RR73 of contacts between other stations, so you are never offered a station just as it finishes with someone else. Calls to you and the station you are calling always show.')}
     {box_('longShots', 'Hide long shots', 'Hides stations under a 25% chance of answering (with no chance yet: heard weaker than -17 dB). Under 25%, 1 call in 10 was answered. Calls to you, the station you are calling, and a new DXCC, zone or state always show.')}
   </>;
-  const active = Number(f.cqOnly) + Number(seeking(f)) + Number(f.longShots);
+  const active = Number(f.cqOnly) + Number(seeking(f)) + Number(f.longShots) + Number(f.hideTail);
   const empty = hidden ? `${hidden} decode${hidden === 1 ? '' : 's'} hidden by the filters above.`
     : !inst.online ? 'WSJT-X has not been heard for a minute. Its decodes show here when it is back.'
     : radioDown ? 'Nothing to show while the radio is off.'

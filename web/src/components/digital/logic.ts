@@ -159,7 +159,7 @@ const rare = (d: WDecode, o: { advice: { calls: Record<string, CallAdvice> } | n
  * tail-ends and pick-ups); what he is looking for, each step including the one before; and hide long shots.
  */
 export type Looking = 'any' | 'award' | 'grid' | 'gridband';
-export interface Filters { cqOnly: boolean; looking: Looking; longShots: boolean }
+export interface Filters { cqOnly: boolean; looking: Looking; longShots: boolean; /** Hide other contacts' 73 and RR73 (tail-ending). */ hideTail: boolean }
 /** Without a chance yet, a station copied weaker than this is a long shot: most of those did not answer him. */
 export const LONG_SHOT_SNR = -17, LONG_SHOT_PCT = 25;
 /** A filter that picks out something new is on. */
@@ -171,7 +171,7 @@ export function newGrid(a: CallAdvice | undefined, f: Pick<Filters, 'looking'>):
   const g = a?.grid;
   return g && ((f.looking === 'grid' || f.looking === 'gridband') && g.have === 'no' || f.looking === 'gridband' && g.have === 'other-band') ? g.g : null;
 }
-export const FILTER_KEYS: Record<keyof Filters, string> = { cqOnly: 'digital.cqOnly', looking: 'digital.looking', longShots: 'digital.longShots' };
+export const FILTER_KEYS: Record<keyof Filters, string> = { cqOnly: 'digital.cqOnly', looking: 'digital.looking', longShots: 'digital.longShots', hideTail: 'digital.hideTail' };
 const LOOKING: Looking[] = ['any', 'award', 'grid', 'gridband'];
 /**
  * Remembered in this browser, so leaving the page and coming back keeps them. The seven filters before 2026-12-15 are
@@ -180,7 +180,7 @@ const LOOKING: Looking[] = ['any', 'award', 'grid', 'gridband'];
 export function storedFilters(get: (k: string) => string | null = (k) => localStorage.getItem(k)): Filters {
   const l = get(FILTER_KEYS.looking) as Looking | null, ls = get(FILTER_KEYS.longShots), old = get('digital.minSnr');
   const looking = l && LOOKING.includes(l) ? l : get('digital.gridBand') === '1' ? 'gridband' : get('digital.gridOnly') === '1' ? 'grid' : get('digital.needOnly') === '1' ? 'award' : 'any';
-  return { cqOnly: get(FILTER_KEYS.cqOnly) === '1', looking, longShots: ls !== null ? ls === '1' : !(old !== null && Number(old) <= -25) };
+  return { cqOnly: get(FILTER_KEYS.cqOnly) === '1', looking, longShots: ls !== null ? ls === '1' : !(old !== null && Number(old) <= -25), hideTail: get(FILTER_KEYS.hideTail) === '1' };
 }
 /** A station unlikely to answer: a chance under 25%, or with none yet, copied weaker than -17. */
 export function longShot(d: WDecode, a: CallAdvice | undefined): boolean {
@@ -192,7 +192,8 @@ export function passes(d: WDecode, f: Filters, o: { inst: WInstance; awards: Wsj
   if (d.toMe) return true;
   // someone else's 73 or RR73 shows only once the station has sent its own grid on the air (the owner, 2026-12-15:
   // "i dont even want to see 73s unless i have a confirmed CQ grid"); the station being called still shows
-  if (/^(RR73|73)$/.test(wordsOf(d.message).at(-1) ?? '') && !a?.grid && !(d.call && bare(d.call) === bare(o.inst.status?.dxCall))) return false;
+  // with Hide tailing on (2026-12-15), none of them
+  if (/^(RR73|73)$/.test(wordsOf(d.message).at(-1) ?? '') && (!a?.grid || f.hideTail) && !(d.call && bare(d.call) === bare(o.inst.status?.dxCall))) return false;
   return (
     (!f.longShots || !longShot(d, a) || !!d.wspr || rare(d, o) || (!!d.call && bare(d.call) === bare(o.inst.status?.dxCall)))
     && (!f.cqOnly || (d.cq && !workedHere(d) && !d.notForMe) || o.action === 'tail' || o.action === 'rescue')

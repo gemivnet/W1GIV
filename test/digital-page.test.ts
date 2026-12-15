@@ -210,7 +210,7 @@ test('digital: alerts are rate limited', () => {
 test('digital: what the filters let through, which is also what dings', () => {
   const i = inst([], { who: { K9ZZA: { name: '', place: '', state: 'IL' } } } as Partial<WInstance>);
   const awards = { dxcc: { worked: ['291', '230'], confirmed: ['291'] }, states: { worked: ['IL', 'OH'], confirmed: ['OH'] } };
-  const f: Filters = { cqOnly: true, looking: 'award', longShots: false }, ok = (d: WDecode, o = f) => passes(d, o, { inst: i, awards, advice: null });
+  const f: Filters = { cqOnly: true, looking: 'award', longShots: false, hideTail: false }, ok = (d: WDecode, o = f) => passes(d, o, { inst: i, awards, advice: null });
   assert.equal(ok(dec('CQ K9ZZA EN51', 20, { dxcc: 291 })), true, 'a state not confirmed');
   assert.equal(ok(dec('CQ W8ZZD EN82', 20, { dxcc: 291 })), false, 'nothing new');
   assert.equal(ok(dec('CQ DL1ZZB JO31', 20, { dxcc: 230 })), true, 'a country not confirmed');
@@ -224,14 +224,16 @@ test('digital: what the filters let through, which is also what dings', () => {
   assert.equal(passes(dec('K5ZZQ JA1ZZC RR73', 20, { dxcc: 339 }), f, { inst: i, awards, advice: null, action: 'tail' }), false, 'no grid from the station: no 73 row');
   assert.equal(passes(dec('K5ZZQ JA1ZZC 73', 20, { dxcc: 339 }), { ...f, cqOnly: false, looking: 'any' }, { inst: i, awards, advice: null }), false, 'with no filter on too');
   assert.equal(passes(dec(`${ME} JA1ZZC RR73`, 20, { dxcc: 339 }), f, { inst: i, awards, advice: null, action: 'rescue' }), true, 'our own contact always shows');
+  assert.equal(passes(dec('K5ZZQ JA1ZZC RR73', 20, { dxcc: 339 }), { ...f, hideTail: true }, { inst: i, awards, advice: sent, action: 'tail' }), false, 'Hide tailing: not even with its grid');
+  assert.equal(passes(dec('CQ JA1ZZC PM95', 20, { dxcc: 339 }), { ...f, hideTail: true }, { inst: i, awards, advice: sent }), true, 'its CQ still shows');
 });
 
 test('digital: the old seven filters are read once into the three (2026-12-15)', () => {
   const from = (o: Record<string, string>) => storedFilters((k) => o[k] ?? null);
-  assert.deepEqual(from({}), { cqOnly: false, looking: 'any', longShots: true }, 'nothing stored: long shots hidden, as the -17 slider did');
-  assert.deepEqual(from({ 'digital.cqOnly': '1', 'digital.needOnly': '1', 'digital.gridBand': '1', 'digital.minSnr': '-25' }), { cqOnly: true, looking: 'gridband', longShots: false });
-  assert.deepEqual(from({ 'digital.gridOnly': '1', 'digital.minSnr': '-12' }), { cqOnly: false, looking: 'grid', longShots: true });
-  assert.deepEqual(from({ 'digital.looking': 'award', 'digital.longShots': '0', 'digital.gridBand': '1' }), { cqOnly: false, looking: 'award', longShots: false }, 'the new keys win');
+  assert.deepEqual(from({}), { cqOnly: false, looking: 'any', longShots: true, hideTail: false }, 'nothing stored: long shots hidden, as the -17 slider did');
+  assert.deepEqual(from({ 'digital.cqOnly': '1', 'digital.needOnly': '1', 'digital.gridBand': '1', 'digital.minSnr': '-25' }), { cqOnly: true, looking: 'gridband', longShots: false, hideTail: false });
+  assert.deepEqual(from({ 'digital.gridOnly': '1', 'digital.minSnr': '-12' }), { cqOnly: false, looking: 'grid', longShots: true, hideTail: false });
+  assert.deepEqual(from({ 'digital.looking': 'award', 'digital.longShots': '0', 'digital.gridBand': '1' }), { cqOnly: false, looking: 'award', longShots: false, hideTail: false }, 'the new keys win');
 });
 
 test('digital: rows are coloured and ordered by worth (2026-12-15)', () => {
@@ -249,7 +251,7 @@ test('digital: rows are coloured and ordered by worth (2026-12-15)', () => {
 test('digital: a new station makes one sound, by what it is and whether it can be called', () => {
   const advice = { calls: Object.fromEntries(([['V31ZZ', 'entity', 'New DXCC: Belize'], ['K5ZZQ', 'state-confirm', 'Unconfirmed state: Texas'], ['W8ZZD', 'call', 'Never contacted'], ['K4ZZG', 'grid-confirm', 'Unconfirmed grid 20m: EM73, no QRZ confirmation yet']] as const)
     .map(([c, kind, text]) => [c, { hears: null, why: [{ kind, text, big: kind === 'entity' }], worked: null, missed: 0, score: 1, grid: { g: 'EK57', have: 'yes' as const } }])) } as NewOptions['advice'];
-  const f: Filters = { cqOnly: false, looking: 'award', longShots: false };
+  const f: Filters = { cqOnly: false, looking: 'award', longShots: false, hideTail: false };
   const found = (msgs: [string, number, Partial<WDecode>?][], o: Partial<NewOptions> = {}) => {
     const i = inst(msgs.map(([m, s, x]) => dec(m, s, x)));
     return newStations(i, { filters: f, awards: undefined, advice, busy: null, stalled: null, opened: 0, now: NOW, hidden: false, ...o }).map((n) => `${n.call} ${n.kind}`);
@@ -302,7 +304,7 @@ test('answer next: past a third of our slot a click waits for the next one, as o
 
 test('digital: hide long shots: under a 25% chance, or with none yet weaker than -17', () => {
   const i = inst([], { status: status({ dxCall: 'W8ZZD' }) } as Partial<WInstance>);
-  const f: Filters = { cqOnly: false, looking: 'any', longShots: true };
+  const f: Filters = { cqOnly: false, looking: 'any', longShots: true, hideTail: false };
   const ok = (m: string, snr: number, pct?: number, o = f) => passes(dec(m, 20, { snr }), o, { inst: i, awards: undefined, advice: pct === undefined ? null : { calls: { K9ZZA: { hears: null, why: [], worked: null, missed: 0, score: 0, chance: { pct, why: '' } } } } });
   assert.deepEqual([ok('CQ K9ZZA EN51', -17), ok('CQ K9ZZA EN51', -18), ok('CQ K9ZZA EN51', -24, undefined, { ...f, longShots: false })], [true, false, true]);
   assert.deepEqual([ok('CQ K9ZZA EN51', -5, 20), ok('CQ K9ZZA EN51', -22, 30)], [false, true], 'the chance decides when there is one');
