@@ -8,6 +8,7 @@ export interface CqRun {
   /** When the server last had WSJT-X send something: what went out before that says nothing about now. */ askedAt: number;
   /** What that was. WSJT-X's own txMessage will not do: until the next transmission starts it is still the last one's. */ asked: 'cq' | 'answer';
   /** A station that does not get our answer. */ gaveUp?: string; busy?: boolean;
+  /** Callers left for a newer one (newestCaller): not called again while the run lasts. */ dropped?: string[];
 }
 export type CqStep = { do: 'wait' } | { do: 'cq' } | { do: 'answer'; d: DecodeOut } | { do: 'end'; why: string };
 
@@ -44,7 +45,32 @@ export function cqNext(inst: Instance, run: CqRun, now: number, recent: (call: s
   if (phase >= (P < 10_000 ? 0 : 0.12) && phase <= 0.76) return WAIT;
 
   // somebody is calling already (they heard us finish): they come before the next CQ
-  const next = callers.filter((c) => bare(c.call) !== to && now - c.at < 1.5 * P && opensQso(c.message) && !recent(bare(c.call), band)).sort((a, b) => b.snr - a.snr)[0];
+  const next = callers.filter((c) => bare(c.call) !== to && !run.dropped?.includes(bare(c.call)) && now - c.at < 1.5 * P && opensQso(c.message) && !recent(bare(c.call), band)).sort((a, b) => b.snr - a.snr)[0];
   const d = next && [...inst.decodes].reverse().find((x) => x.toMe && x.call === next.call && x.utc === next.utc && !x.lowConfidence);
   return d ? { do: 'answer', d } : { do: 'cq' };
+}
+
+/**
+ * The operator's rule (2026-12-15, "pick newest, don't go back to old ones if I get multiple responses to a CQ"): our
+ * report to a station that answered the CQ went unheard (nothing from them in the slot after it), and somebody else
+ * called us in that slot: answer the newest of those instead of sending the report again. In his log a missed first
+ * report was answered on the repeat 4 times in 15; a first report 20 in 37. Decided once that slot is decoded, before
+ * ours begins, so no transmission is cut. A station that has answered us is never left: only a plain report counts.
+ */
+export function newestCaller(inst: Instance, run: CqRun, now: number, recent: (call: string, band: string) => boolean): { d: DecodeOut; from: string } | null {
+  const st = inst.status, last = inst.lastTx;
+  if (!st || !last || run.asked !== 'answer' || !st.txEnabled || st.transmitting || st.decoding || !/^FT[48]$/.test(st.mode)) return null;
+  const w = last.message.trim().toUpperCase().split(/\s+/);
+  if (w.length !== 3 || !/^[+-]\d{2}$/.test(w[2]!) || last.end < run.askedAt) return null;
+  const from = bare(w[0]!), band = bandOf(st.dialHz);
+  if (bare(st.dxCall) !== from) return null;
+  // after the slot after our report is decoded, and before our next one starts
+  const P = periodS(st) * 1000, slot = Math.floor((last.start + 1000) / P) * P;
+  if (now < slot + 2 * P - (P < 10_000 ? 1500 : 2200) || now > slot + 2 * P - 150) return null;
+  const callers = [...inst.addressed.values()].filter((c) => c.band === band && c.at > last.end);
+  if (callers.some((c) => bare(c.call) === from)) return null; // they did answer
+  const next = callers.filter((c) => opensQso(c.message) && !run.dropped?.includes(bare(c.call)) && !recent(bare(c.call), band))
+    .sort((a, b) => b.at - a.at || b.snr - a.snr)[0];
+  const d = next && [...inst.decodes].reverse().find((x) => x.toMe && x.call === next.call && x.utc === next.utc && !x.lowConfidence);
+  return d ? { d, from } : null;
 }

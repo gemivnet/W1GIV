@@ -1091,6 +1091,56 @@ test('CQ run: after the contact it calls CQ again, until it is stopped', async (
   hub.startRun(inst(), cq); st({ ...k9, txEnabled: true }); await post('/api/wsjtx/stop-cq', {}); assert.ok(sent.includes('HALT(now)'));
 });
 
+// 2026-12-15: two stations answered his CQ in turn; our report to the second went unheard while a third called us, and
+// the report went out again. His rule: pick the newest caller, and do not go back to the one left.
+test('CQ run: a report that went unheard gives way to the newest caller, and that one is not gone back to', async (t) => {
+  clean(t);
+  const r = rig({ txEnabled: false }), { hub, st, sent, inst } = r;
+  const cq = `CQ ${me} EM58`;
+  const up = () => { hub.audioReport(0.5, true); hub.pageAt = Date.parse(process.env.W1GIV_FAKE_NOW!); };
+  const go = async () => { hub.cqTick(inst()); await nap(30); };
+  /** CQ, K9ZZB answers with its grid, our report to it goes out and ends. */
+  const reported = async () => {
+    at('00:00.000'); st(); inst().addressed.clear(); inst().lastTx = undefined; inst().logged.splice(0); inst().answeredUtc = undefined; up();
+    hub.startRun(inst(), cq);
+    at('00:15.200'); st({ transmitting: true, txEnabled: true, txMessage: cq }); at('00:28.100'); st({ txEnabled: true, txMessage: cq });
+    at('00:43.500'); r.dec(`${me} K9ZZB EN52`); await nap(500);
+    at('00:45.200'); st({ dxCall: 'K9ZZB', transmitting: true, txEnabled: true, txMessage: `K9ZZB ${me} -10` });
+    at('00:58.100'); st({ dxCall: 'K9ZZB', txEnabled: true, txMessage: `K9ZZB ${me} -10` });
+    assert.equal(inst().run?.asked, 'answer');
+    sent.length = 0;
+  };
+  const replies = () => sent.filter((x) => x === 'REPLY').length;
+
+  await reported();
+  at('01:13.000'); r.dec(`${me} N0ZZD EN10`); up();
+  at('01:11.000'); await go(); assert.equal(replies(), 0, 'not before their slot is decoded');
+  at('01:13.400'); up(); await go();
+  assert.ok(replies() >= 1, 'answered the newest caller before our slot');
+  assert.match(inst().notice!.text, /K9ZZB did not answer your report and N0ZZD called you: switched to N0ZZD/);
+  assert.deepEqual(inst().run?.dropped, ['K9ZZB']);
+  // K9ZZB comes back during the contact with N0ZZD, or after it: not gone back to
+  sent.length = 0; at('01:28.000'); r.dec(`${me} K9ZZB EN52`); await nap(500);
+  assert.equal(replies(), 0, 'the station left behind is not answered again');
+
+  // they did answer: the contact goes on
+  await reported();
+  at('01:13.000'); r.dec(`${me} K9ZZB R-05`); r.dec(`${me} N0ZZD EN10`); await nap(500); sent.length = 0;
+  at('01:13.400'); up(); await go();
+  assert.doesNotMatch(inst().notice?.text ?? '', /switched to N0ZZD/);
+  assert.equal(inst().run?.dropped, undefined);
+
+  // nobody else called: the report goes again, as before
+  await reported();
+  at('01:13.400'); up(); await go();
+  assert.equal(replies(), 0);
+  // too late: our slot has begun
+  await reported();
+  at('01:13.000'); r.dec(`${me} N0ZZD EN10`);
+  at('01:15.100'); up(); await go();
+  assert.equal(inst().run?.dropped, undefined, 'never once our transmission is due');
+});
+
 test('CQ run: transmit turned off by hand, a retune or a click ends it, whatever it was doing', async (t) => {
   clean(t);
   const cq = `CQ ${me} EM58`, rep = { dxCall: 'K9ZZB', txMessage: `K9ZZB ${me} -10` }, rr = { dxCall: 'K9ZZB', txMessage: `K9ZZB ${me} RR73` };

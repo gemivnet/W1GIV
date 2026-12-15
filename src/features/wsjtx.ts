@@ -5,7 +5,7 @@
 // Messages are Qt QDataStream, big-endian: magic 0xadbccbda, schema, type, id, then the type's fields
 // (NetworkMessage.hpp in the WSJT-X source).
 import { answerSpot, cqSpot } from './digital/bands.js';
-import { cqNext, type CqRun } from './cqrun.js';
+import { cqNext, newestCaller, type CqRun } from './cqrun.js';
 import { BUSY_MS, exchangeWith, queueNext, sendingTo, workingWith, type Queued } from './queuenext.js';
 import { createSocket, type Socket } from 'node:dgram';
 import type { Config } from '../config.js';
@@ -1008,7 +1008,16 @@ export class Hub {
     if (!run || run.busy) return;
     const now = clock().getTime(), held = this.heldReason();
     if (held) return this.endRun(inst, held);
-    const step = cqNext(inst, run, now, (call, band) => inst.logged.some((l) => bare(l.call) === call && l.band.toUpperCase() === band && now - Date.parse(l.at) < CALLED_MS));
+    const recent = (call: string, band: string) => inst.logged.some((l) => bare(l.call) === call && l.band.toUpperCase() === band && now - Date.parse(l.at) < CALLED_MS);
+    const newer = newestCaller(inst, run, now, recent);
+    if (newer && inst.answeredUtc !== newer.d.utc) {
+      run.dropped = [...(run.dropped ?? []), newer.from];
+      inst.answeredUtc = newer.d.utc;
+      this.answer(inst, newer.d).catch(() => {});
+      this.note(inst, `${newer.from} did not answer your report and ${newer.d.call} called you: switched to ${newer.d.call}.`);
+      return;
+    }
+    const step = cqNext(inst, run, now, recent);
     if (step.do === 'wait') return;
     if (step.do === 'end') {
       // the CQ itself must not go on somewhere else, with nothing on the page to stop it
@@ -1216,7 +1225,7 @@ export class Hub {
     // logged on this band in the last 10 minutes. The server waits a moment first: when "Call 1st" is on, WSJT-X has
     // answered by itself and its message no longer starts with CQ, so nothing is sent twice.
     const cqNow = (x: WStatus) => x.txEnabled && (x.txMessage.trim().toUpperCase().startsWith('CQ ') || inst.run?.asked === 'cq');
-    if (cqNow(st) && inst.answeredUtc !== utc && opensQso(d.message)
+    if (cqNow(st) && inst.answeredUtc !== utc && opensQso(d.message) && !inst.run?.dropped?.includes(bare(p.call))
       && !inst.logged.some((l) => l.call.toUpperCase() === p.call && l.band.toUpperCase() === band && nowMs - Date.parse(l.at) < CALLED_MS)) {
       inst.answeredUtc = utc;
       const call = p.call, asked = clock().getTime();
@@ -1284,6 +1293,7 @@ export class Hub {
     if (!(tried && (/^R?[+-]\d{2}$/.test(last) || last === 'RR73' || last === 'RRR' || opensWithGrid(message))) && !cold) return false;
     if ((!inst.run && now - this.repliedAt > 2 * LATE_MS) || this.heldReason() || inst.answeredUtc === utc) return false;
     if (inst.queued && bare(inst.queued.call) !== call) return false; // the station he queued goes first
+    if (inst.run?.dropped?.includes(call)) return false; // left for a newer caller: not gone back to
     if (inst.logged.some((l) => bare(l.call) === call && l.band.toUpperCase() === band && now - Date.parse(l.at) < CALLED_MS)) return false;
     const opening = (m: string) => { const w = m.trim().split(/\s+/); return !m.trim() || w[0] === 'CQ' || w.length === 2 || opensWithGrid(m); };
     const on = st.txEnabled || st.transmitting, cur = st.txMessage.trim().toUpperCase(), dx = bare(st.dxCall);
