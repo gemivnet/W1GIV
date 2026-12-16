@@ -9,7 +9,7 @@ import { seedSpots } from '../src/features/spots.ts';
 import { bandMap, cabrillo, check, createSession, logQso, sessionView, setWindow } from '../src/features/contest.ts';
 import { contestDef, exchangeProblems, modesOf, type Q, type Station } from '../src/features/contest/defs.ts';
 
-const stations = parseStations('callsign: N0CALL\nstations:\n  - id: home\n    grid: EN52\n    dxcc: 291\n    state: IL\n');
+const stations = parseStations('callsign: N0CALL\nstations:\n  - id: home\n    grid: DM79\n    dxcc: 291\n    state: IL\n');
 const cfg = { stations } as unknown as Config;
 const fresh = () => { const log = new Log(':memory:', stations); applySchemas(log); return log; };
 const ten = (log: Log) => createSession(cfg, log, { def: 'ARRL-10', sent: { loc: 'IL' } });
@@ -122,12 +122,12 @@ test('ARRL 160, RTTY Roundup, ARRL Digital, CQ 160, Stew Perry', () => {
   assert.deepEqual(r.mults!(q({ rcvd: { loc: 'HI' }, them: { call: 'KH6ZZ', dxcc: 110 } }), W), ['C:DX110']); assert.deepEqual(r.mults!(q({ rcvd: { loc: 'OH' } }), W), ['S:OH']);
   const c = contestDef('CQ-160')!;
   assert.deepEqual([c.points(q({}), W), c.points(q({ them: VE }), W), c.points(q({ them: DL }), W), c.points(q({ call: 'K1ZZZ/MM' }), W)], [2, 5, 10, 5]);
-  const me = { ...W, grid: 'EN52' };
+  const me = { ...W, grid: 'DM79' };
   const g = contestDef('ARRL-DIGI')!, sp = contestDef('STEW-PERRY')!;
-  assert.equal(g.points(q({ rcvd: { grid: 'EN52' } }), me), 2, 'the same square is one 500 km step');
-  assert.equal(sp.points(q({ rcvd: { grid: 'EN52' } }), me), 1);
-  const far = g.points(q({ rcvd: { grid: 'JN58' } }), me);
-  assert.ok(far >= 15 && far <= 17, `about 7,300 km: ${far}`);
+  assert.equal(g.points(q({ rcvd: { grid: 'DM79' } }), me), 2, 'the same square is one 500 km step');
+  assert.equal(sp.points(q({ rcvd: { grid: 'DM79' } }), me), 1);
+  const far = g.points(q({ rcvd: { grid: 'IO91' } }), me);
+  assert.ok(far >= 15 && far <= 17, `about 7,500 km: ${far}`);
   assert.equal(g.points(q({ rcvd: {} }), me), 0);
   assert.match(contestDef('GENERIC')!.note!, /generic/);
 });

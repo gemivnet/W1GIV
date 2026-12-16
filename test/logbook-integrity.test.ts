@@ -19,7 +19,7 @@ import { writeAdif } from '../src/adif.ts';
 const stations = parseStations(`callsign: N0CALL
 stations:
   - id: home
-    grid: EN52wa
+    grid: DM79wa
     from: 2024-01-01
     dxcc: 291
     state: IL
@@ -32,8 +32,8 @@ stations:
     archive: true
 `);
 const fresh = (path = ':memory:') => { const log = new Log(path, stations); applySchemas(log); return log; };
-const q = (o: Record<string, string> = {}) => ({ CALL: 'K9ZZA', QSO_DATE: '20260301', TIME_ON: '150000', BAND: '20M', MODE: 'FT8', FREQ: '14.074', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'EN52wa', ...o });
-const lotw = (o: Record<string, string> = {}) => ({ CALL: 'K9ZZA', QSO_DATE: '20260301', TIME_ON: '150000', BAND: '20M', MODE: 'FT8', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'EN52wa', QSL_RCVD: 'Y', QSLRDATE: '20260305', ...o });
+const q = (o: Record<string, string> = {}) => ({ CALL: 'K9ZZA', QSO_DATE: '20260301', TIME_ON: '150000', BAND: '20M', MODE: 'FT8', FREQ: '14.074', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'DM79wa', ...o });
+const lotw = (o: Record<string, string> = {}) => ({ CALL: 'K9ZZA', QSO_DATE: '20260301', TIME_ON: '150000', BAND: '20M', MODE: 'FT8', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'DM79wa', QSL_RCVD: 'Y', QSLRDATE: '20260305', ...o });
 const sent = (log: Log, id: number) => log.setLotw(id, { status: 'uploaded', uploadedAt: '2026-03-02T00:00:00Z' });
 
 test('numbers: never used twice, across restarts and on a database from before', () => {

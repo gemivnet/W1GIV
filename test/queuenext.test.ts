@@ -195,12 +195,12 @@ test('queue next: an answer never replaces the rest of a contact under way (2026
   process.env.W1GIV_FAKE_NOW = '2026-12-09T12:30:28.500Z';
   t.after(() => { delete process.env.W1GIV_FAKE_NOW; });
   const r = await rig(t);
-  await r.send(encode.status('WSJT-X', { ...status, txEnabled: true, txMessage: `CQ ${me} EN52` }));
+  await r.send(encode.status('WSJT-X', { ...status, txEnabled: true, txMessage: `CQ ${me} DM79` }));
   await r.settle();
   const late = await r.decode(`${me} K9AAA R-09`, '12:30:15');
   const cqCaller = await r.decode(`${me} K1ABC FN42`, '12:30:15');
   // the server's switch to the late one: Enable Tx on for it, WSJT-X's last message still the CQ
-  await r.send(encode.status('WSJT-X', { ...status, txEnabled: true, dxCall: 'K9AAA', txMessage: `CQ ${me} EN52` }));
+  await r.send(encode.status('WSJT-X', { ...status, txEnabled: true, dxCall: 'K9AAA', txMessage: `CQ ${me} DM79` }));
   await r.settle();
   const now = Date.parse(process.env.W1GIV_FAKE_NOW!);
   assert.equal(exchangeWith(r.inst(), now), 'K9AAA', 'their R-report is in: our RR73 goes out next');
@@ -232,7 +232,7 @@ test('queue next: an answer never replaces the rest of a contact under way (2026
   const route = wsjtx.routes!.find((x) => x.path === '/api/wsjtx/freetext')!;
   const log2 = (r.hub as unknown as { log: Log }).log;
   const shared = hubFor(log2, cfg); shared.sock = r.hub.sock; shared.instances = r.hub.instances;
-  const bad = await route.handle({ log: log2, cfg, body: async () => ({ text: `CQ ${me} EN52`, send: true }) } as never) as { status: number; error?: string };
+  const bad = await route.handle({ log: log2, cfg, body: async () => ({ text: `CQ ${me} DM79`, send: true }) } as never) as { status: number; error?: string };
   assert.equal(bad.status, 422);
 
   // a restart WSJT-X does anyway (a click in WSJT-X itself): the record follows what went out

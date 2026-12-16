@@ -1,0 +1,410 @@
+# W1GIV station app: the Windows host. The station app (w1giv-station.exe) starts one of these per job and talks to it
+# in JSON lines over stdin/stdout: {"id":1,"cmd":"volume.get","args":{...}} -> {"id":1,"ok":true,"result":...}.
+# It holds the Windows-only parts, each kept as it was proven on the air in the scripts it replaces (legacy/):
+#   volume.get/set      the radio sound card's playback level (Core Audio, W1Vol)
+#   uia.haltTx          press Halt Tx (when the app has lost the server for over a minute)
+#   uia.enableTx        press WSJT-X's Enable Tx (UI Automation Invoke; Toggle only ticks the box and leaves Tx off)
+#   uia.hold            read, and with tick press, Hold Tx Freq
+#   uia.txdf            set the Tx frequency box (audio Hz)
+#   every press first starts W1Focus: WSJT-X takes the foreground ~20 ms after a UI Automation change; a 1 ms watcher
+#   hands it back to the window that had it (WSJT-X is in front 1 to 2 ms, under one screen refresh)
+#   wsjtx.close         WM_CLOSE to the main "WSJT-X  v..." window (CloseMainWindow can pick the Wide Graph), kill after 20 s
+#   noise.start/drain   receive audio meter: 50 ms blocks, median 300-2700 Hz power, RMS, peak (winmm waveIn, W1Noise)
+#   vna.find/run/close  the NanoVNA's USB serial shell (STM32 VCP 0483:5740)
+#   devices             serial ports with USB ids, playback and capture device names
+#   processes           running processes by name, with command lines
+#   radio.present       the radio's serial port and sound card both present
+# Nothing here transmits by itself: Enable Tx is pressed only when the server asks, right after a Call CQ.
+param([switch]$SelfTest)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+[Console]::InputEncoding = New-Object Text.UTF8Encoding $false
+
+Add-Type -TypeDefinition @"
+using System; using System.Runtime.InteropServices;
+[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioEndpointVolume {
+  int RegisterControlChangeNotify(IntPtr p); int UnregisterControlChangeNotify(IntPtr p);
+  int GetChannelCount(out uint n); int SetMasterVolumeLevel(float db, Guid ctx); int SetMasterVolumeLevelScalar(float v, Guid ctx);
+  int GetMasterVolumeLevel(out float db); int GetMasterVolumeLevelScalar(out float v);
+}
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice { int Activate(ref Guid iid, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); int OpenPropertyStore(int a, out IPropertyStore s); int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id); int GetState(out int s); }
+[Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceCollection { int GetCount(out uint n); int Item(uint i, out IMMDevice d); }
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator { int EnumAudioEndpoints(int flow, int mask, out IMMDeviceCollection c); }
+[Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IPropertyStore { int GetCount(out int n); int GetAt(int i, out PROPERTYKEY k); int GetValue(ref PROPERTYKEY k, out PROPVARIANT v); }
+[StructLayout(LayoutKind.Sequential)] struct PROPERTYKEY { public Guid fmtid; public int pid; }
+[StructLayout(LayoutKind.Explicit)] struct PROPVARIANT { [FieldOffset(0)] public short vt; [FieldOffset(8)] public IntPtr p; }
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator {}
+public static class W1Vol {
+  static IAudioEndpointVolume Find(string name) {
+    var e = (IMMDeviceEnumerator)new MMDeviceEnumerator(); IMMDeviceCollection c; e.EnumAudioEndpoints(0, 1, out c);
+    uint n; c.GetCount(out n);
+    var key = new PROPERTYKEY { fmtid = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), pid = 14 };
+    for (uint i = 0; i < n; i++) {
+      IMMDevice d; c.Item(i, out d); IPropertyStore s; d.OpenPropertyStore(0, out s); PROPVARIANT v; s.GetValue(ref key, out v);
+      string fn = Marshal.PtrToStringUni(v.p) ?? "";
+      if (fn.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0) {
+        var iid = typeof(IAudioEndpointVolume).GUID; object o; d.Activate(ref iid, 23, IntPtr.Zero, out o); return (IAudioEndpointVolume)o;
+      }
+    }
+    return null;
+  }
+  public static float Get(string name) { var v = Find(name); if (v == null) return -1; float x; v.GetMasterVolumeLevelScalar(out x); return x; }
+  public static bool Set(string name, float x) { var v = Find(name); if (v == null) return false; v.SetMasterVolumeLevelScalar(x, Guid.Empty); return true; }
+  /** Friendly names of the active endpoints: flow 0 = playback, 1 = capture. */
+  public static string[] Names(int flow) {
+    var e = (IMMDeviceEnumerator)new MMDeviceEnumerator(); IMMDeviceCollection c; e.EnumAudioEndpoints(flow, 1, out c);
+    uint n; c.GetCount(out n); var key = new PROPERTYKEY { fmtid = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), pid = 14 };
+    var list = new System.Collections.Generic.List<string>();
+    for (uint i = 0; i < n; i++) { IMMDevice d; c.Item(i, out d); IPropertyStore s; d.OpenPropertyStore(0, out s); PROPVARIANT v; s.GetValue(ref key, out v); list.Add(Marshal.PtrToStringUni(v.p) ?? ""); }
+    return list.ToArray();
+  }
+}
+"@
+
+Add-Type -TypeDefinition @"
+using System; using System.Threading; using System.Runtime.InteropServices;
+public static class W1Focus {
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool f);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("winmm.dll")] static extern uint timeBeginPeriod(uint p);
+  [DllImport("winmm.dll")] static extern uint timeEndPeriod(uint p);
+  static uint Pid(IntPtr h, out uint thread) { uint p; thread = GetWindowThreadProcessId(h, out p); return p; }
+  public static void Keep(int wsjtxPid) {
+    IntPtr prev = GetForegroundWindow(); uint t0;
+    if (prev == IntPtr.Zero || Pid(prev, out t0) == (uint)wsjtxPid) return;
+    var th = new Thread(() => {
+      timeBeginPeriod(1); // Sleep(1) is otherwise 15.6 ms
+      try {
+        var end = DateTime.UtcNow.AddMilliseconds(2000);
+        while (DateTime.UtcNow < end) {
+          Thread.Sleep(1);
+          IntPtr fg = GetForegroundWindow(); uint t;
+          if (fg == prev || fg == IntPtr.Zero || Pid(fg, out t) != (uint)wsjtxPid) continue;
+          if (!IsWindow(prev)) return;
+          // a background process may only set the foreground while attached to the thread that holds it
+          uint me = GetCurrentThreadId(); bool a = t != 0 && t != me && AttachThreadInput(me, t, true);
+          SetForegroundWindow(prev); if (a) AttachThreadInput(me, t, false);
+        }
+      } finally { timeEndPeriod(1); }
+    });
+    th.IsBackground = true; th.Start();
+  }
+}
+"@
+
+Add-Type -TypeDefinition @"
+using System; using System.Collections.Generic; using System.Globalization; using System.Runtime.InteropServices; using System.Text; using System.Threading;
+public static class W1Noise {
+  [StructLayout(LayoutKind.Sequential)] struct WAVEFORMATEX { public ushort wFormatTag, nChannels; public uint nSamplesPerSec, nAvgBytesPerSec; public ushort nBlockAlign, wBitsPerSample, cbSize; }
+  [StructLayout(LayoutKind.Sequential)] struct WAVEHDR { public IntPtr lpData; public uint dwBufferLength, dwBytesRecorded; public IntPtr dwUser; public uint dwFlags, dwLoops; public IntPtr lpNext, reserved; }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct WAVEINCAPS { public ushort wMid, wPid; public uint vDriverVersion; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string szPname; public uint dwFormats; public ushort wChannels, wReserved1; }
+  [DllImport("winmm.dll")] static extern uint waveInGetNumDevs();
+  [DllImport("winmm.dll", CharSet = CharSet.Unicode, EntryPoint = "waveInGetDevCapsW")] static extern uint waveInGetDevCaps(UIntPtr id, ref WAVEINCAPS c, uint size);
+  [DllImport("winmm.dll")] static extern uint waveInOpen(out IntPtr h, uint id, ref WAVEFORMATEX f, IntPtr cb, IntPtr inst, uint flags);
+  [DllImport("winmm.dll")] static extern uint waveInPrepareHeader(IntPtr h, IntPtr hdr, uint size);
+  [DllImport("winmm.dll")] static extern uint waveInUnprepareHeader(IntPtr h, IntPtr hdr, uint size);
+  [DllImport("winmm.dll")] static extern uint waveInAddBuffer(IntPtr h, IntPtr hdr, uint size);
+  [DllImport("winmm.dll")] static extern uint waveInStart(IntPtr h);
+  [DllImport("winmm.dll")] static extern uint waveInReset(IntPtr h);
+  [DllImport("winmm.dll")] static extern uint waveInClose(IntPtr h);
+
+  const int RATE = 48000, BLOCK = 2400, NFFT = 2048, NBUF = 16;
+  static readonly object gate = new object();
+  static List<string> outq = new List<string>();
+  static Thread worker; static volatile bool running; static volatile string err = "";
+  static long lastBlock;
+  public static string DeviceName = "";
+
+  public static string Error { get { return err; } }
+  /** Milliseconds since the last block came in (a stalled device stops sending them). */
+  public static long Idle { get { return Environment.TickCount - Interlocked.Read(ref lastBlock); } }
+
+  public static string Start(string name) {
+    Stop();
+    uint n = waveInGetNumDevs(); int found = -1; var names = new List<string>();
+    for (uint i = 0; i < n; i++) {
+      var c = new WAVEINCAPS(); waveInGetDevCaps((UIntPtr)i, ref c, (uint)Marshal.SizeOf(typeof(WAVEINCAPS)));
+      names.Add(c.szPname);
+      if (found < 0 && c.szPname.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0) { found = (int)i; DeviceName = c.szPname; }
+    }
+    if (found < 0) { err = "no recording device named like '" + name + "' (have: " + string.Join(", ", names) + ")"; return err; }
+    err = ""; running = true; Interlocked.Exchange(ref lastBlock, Environment.TickCount);
+    worker = new Thread(() => Run((uint)found)) { IsBackground = true }; worker.Start();
+    return "";
+  }
+  public static void Stop() { running = false; if (worker != null) { worker.Join(2000); worker = null; } }
+
+  /** The blocks since the last call, as JSON arrays [t, med, rms, peak], joined by commas. */
+  public static string Drain() { lock (gate) { var s = string.Join(",", outq); outq.Clear(); return s; } }
+
+  static void Run(uint id) {
+    var f = new WAVEFORMATEX { wFormatTag = 1, nChannels = 1, nSamplesPerSec = RATE, wBitsPerSample = 16, nBlockAlign = 2, nAvgBytesPerSec = RATE * 2, cbSize = 0 };
+    IntPtr h; uint r = waveInOpen(out h, id, ref f, IntPtr.Zero, IntPtr.Zero, 0);
+    if (r != 0) { err = "waveInOpen failed: " + r; running = false; return; }
+    int hs = Marshal.SizeOf(typeof(WAVEHDR)); int flagsAt = (int)Marshal.OffsetOf(typeof(WAVEHDR), "dwFlags"); int recAt = (int)Marshal.OffsetOf(typeof(WAVEHDR), "dwBytesRecorded");
+    var hdrs = new IntPtr[NBUF];
+    for (int i = 0; i < NBUF; i++) {
+      var w = new WAVEHDR { lpData = Marshal.AllocHGlobal(BLOCK * 2), dwBufferLength = BLOCK * 2 };
+      hdrs[i] = Marshal.AllocHGlobal(hs); Marshal.StructureToPtr(w, hdrs[i], false);
+      waveInPrepareHeader(h, hdrs[i], (uint)hs); waveInAddBuffer(h, hdrs[i], (uint)hs);
+    }
+    waveInStart(h);
+    var pcm = new short[BLOCK]; var re = new double[NFFT]; var im = new double[NFFT]; var pw = new List<double>();
+    var win = new double[NFFT]; double wsum = 0; for (int i = 0; i < NFFT; i++) { win[i] = 0.5 - 0.5 * Math.Cos(2 * Math.PI * i / (NFFT - 1)); wsum += win[i] * win[i]; }
+    int lo = (int)Math.Ceiling(300.0 * NFFT / RATE), hi = (int)Math.Floor(2700.0 * NFFT / RATE);
+    int k = 0;
+    try {
+      while (running) {
+        IntPtr hd = hdrs[k];
+        if ((Marshal.ReadInt32(hd, flagsAt) & 1) == 0) { Thread.Sleep(5); continue; } // WHDR_DONE
+        long end = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+        int got = Marshal.ReadInt32(hd, recAt) / 2;
+        IntPtr data = Marshal.ReadIntPtr(hd);
+        if (got >= NFFT) {
+          Marshal.Copy(data, pcm, 0, got);
+          double sq = 0, pk = 0;
+          for (int i = 0; i < got; i++) { double v = pcm[i] / 32768.0; sq += v * v; if (Math.Abs(v) > pk) pk = Math.Abs(v); }
+          for (int i = 0; i < NFFT; i++) { re[i] = pcm[got - NFFT + i] / 32768.0 * win[i]; im[i] = 0; }
+          Fft(re, im);
+          pw.Clear(); for (int b = lo; b <= hi; b++) pw.Add(re[b] * re[b] + im[b] * im[b]);
+          pw.Sort(); double med = pw[pw.Count / 2] / (NFFT * wsum);
+          Func<double, string> fmt = x => x.ToString("0.0", CultureInfo.InvariantCulture);
+          string line = "[" + (end - got * 1000L / RATE) + "," + fmt(10 * Math.Log10(Math.Max(med, 1e-20))) + "," + fmt(10 * Math.Log10(Math.Max(sq / got, 1e-20))) + "," + fmt(20 * Math.Log10(Math.Max(pk, 1e-10))) + "]";
+          lock (gate) { outq.Add(line); if (outq.Count > 1200) outq.RemoveRange(0, outq.Count - 1200); }
+          Interlocked.Exchange(ref lastBlock, Environment.TickCount);
+        }
+        Marshal.WriteInt32(hd, flagsAt, Marshal.ReadInt32(hd, flagsAt) & ~1);
+        waveInAddBuffer(h, hd, (uint)hs);
+        k = (k + 1) % NBUF;
+      }
+    } catch (Exception e) { err = e.Message; }
+    finally {
+      waveInReset(h);
+      foreach (var hd in hdrs) { waveInUnprepareHeader(h, hd, (uint)hs); Marshal.FreeHGlobal(Marshal.ReadIntPtr(hd)); Marshal.FreeHGlobal(hd); }
+      waveInClose(h); running = false;
+    }
+  }
+
+  static void Fft(double[] re, double[] im) {
+    int n = re.Length;
+    for (int i = 1, j = 0; i < n; i++) {
+      int bit = n >> 1; for (; (j & bit) != 0; bit >>= 1) j ^= bit; j ^= bit;
+      if (i < j) { double t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+    }
+    for (int len = 2; len <= n; len <<= 1) {
+      double a = -2 * Math.PI / len, wr = Math.Cos(a), wi = Math.Sin(a);
+      for (int i = 0; i < n; i += len) {
+        double cr = 1, ci = 0;
+        for (int j = 0; j < len / 2; j++) {
+          int u = i + j, v = i + j + len / 2;
+          double xr = re[v] * cr - im[v] * ci, xi = re[v] * ci + im[v] * cr;
+          re[v] = re[u] - xr; im[v] = im[u] - xi; re[u] += xr; im[u] += xi;
+          double t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+        }
+      }
+    }
+  }
+}
+"@
+
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -TypeDefinition @"
+using System; using System.Text; using System.Runtime.InteropServices;
+public class W1Win { public delegate bool P(IntPtr h, IntPtr l);
+[DllImport("user32.dll")] public static extern bool EnumWindows(P p, IntPtr l);
+[DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); }
+"@
+
+$Ids = @{
+  enable = 'MainWindow.centralWidget.lower_panel_widget.autoButton'
+  hold   = 'MainWindow.centralWidget.lower_panel_widget.controls_stack_widget.page.QSO_controls_widget.cbHoldTxFreq'
+  txdf   = 'MainWindow.centralWidget.lower_panel_widget.controls_stack_widget.page.QSO_controls_widget.TxFreqSpinBox'
+  halt   = 'MainWindow.centralWidget.lower_panel_widget.stopTxButton'
+}
+
+function Find-Control([string]$automationId) {
+  $p = Get-Process wsjtx -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $p) { return $null }
+  $pc = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ProcessIdProperty, $p.Id)
+  $ac = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, $automationId)
+  foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $pc)) {
+    $b = $w.FindFirst([Windows.Automation.TreeScope]::Descendants, $ac)
+    if ($b) { return @{ el = $b; pid = $p.Id } }
+  }
+  return $null
+}
+
+function Invoke-EnableTx {
+  $c = Find-Control $Ids.enable
+  if (-not $c) { return 'no WSJT-X window' }
+  $t = $c.el.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+  if ($t.Current.ToggleState -eq [Windows.Automation.ToggleState]::On) { return 'already on' }
+  [W1Focus]::Keep($c.pid); $c.el.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+  return 'pressed'
+}
+
+# Halt Tx (WSJT-X's stopTxButton): Enable Tx off, Tune off, the CQ dropped. Pressed when the app loses the server.
+function Invoke-HaltTx {
+  $c = Find-Control $Ids.halt
+  if (-not $c) { return 'no WSJT-X window' }
+  [W1Focus]::Keep($c.pid); $c.el.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+  return 'pressed'
+}
+
+function Get-Hold([bool]$tick) {
+  $c = Find-Control $Ids.hold
+  if (-not $c) { return $null }
+  $t = $c.el.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+  if ($tick -and $t.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) {
+    [W1Focus]::Keep($c.pid); $c.el.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep -Milliseconds 200
+  }
+  return ($t.Current.ToggleState -eq [Windows.Automation.ToggleState]::On)
+}
+
+function Set-TxDf([int]$hz) {
+  if ($hz -lt 200 -or $hz -gt 3000) { return 'out of range' }
+  $c = Find-Control $Ids.txdf
+  if (-not $c) { return 'no WSJT-X window' }
+  [W1Focus]::Keep($c.pid); $c.el.GetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern).SetValue($hz)
+  return 'set'
+}
+
+function Close-Wsjtx([int]$waitMs) {
+  $ps = @(Get-Process wsjtx -ErrorAction SilentlyContinue)
+  if (-not $ps.Count) { return 'not running' }
+  foreach ($p in $ps) {
+    $id = $p.Id
+    [W1Win]::EnumWindows({ param($h, $l) $q = 0; [void][W1Win]::GetWindowThreadProcessId($h, [ref]$q)
+      if ($q -eq $id) { $sb = New-Object Text.StringBuilder 256; [void][W1Win]::GetWindowText($h, $sb, 256)
+        if ($sb.ToString() -match '^WSJT-X\s+v') { [void][W1Win]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) } }
+      $true }, [IntPtr]::Zero) | Out-Null
+  }
+  foreach ($p in $ps) { [void]$p.WaitForExit($waitMs) }
+  $left = @(Get-Process wsjtx -ErrorAction SilentlyContinue)
+  if ($left.Count) { $left | Stop-Process -Force; return 'killed after waiting' }
+  return 'closed'
+}
+
+function Get-Devices {
+  $serial = @()
+  foreach ($d in @(Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\((COM\d+)\)' })) {
+    $null = $d.Name -match '\((COM\d+)\)'; $com = $Matches[1]
+    $vid = $null; $pid2 = $null
+    if ($d.PNPDeviceID -match 'VID_([0-9A-F]{4})') { $vid = $Matches[1] }
+    if ($d.PNPDeviceID -match 'PID_([0-9A-F]{4})') { $pid2 = $Matches[1] }
+    $serial += @{ path = $com; name = $d.Name; vid = $vid; pid = $pid2 }
+  }
+  return @{ serial = $serial; playback = @([W1Vol]::Names(0)); capture = @([W1Vol]::Names(1)) }
+}
+
+function Test-Radio([string]$port, [string]$capture) {
+  if ([IO.Ports.SerialPort]::GetPortNames() -notcontains $port) { return $false }
+  if (-not $capture) { return $true }
+  return (@([W1Vol]::Names(1)) -contains $capture)
+}
+
+# ── NanoVNA (same steps as legacy/w1giv-vna.ps1) ─────────────────────────────────────────────────────────────
+$script:sp = $null; $script:buf = ''; $script:homeSweep = $null
+function Find-NanoVna {
+  $d = Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object { $_.PNPDeviceID -match 'VID_0483&PID_5740' -and $_.Name -match '\((COM\d+)\)' } | Select-Object -First 1
+  if ($d -and $d.Name -match '\((COM\d+)\)') { return $Matches[1] }
+  return $null
+}
+function Read-Until([string]$term, [int]$ms) {
+  $deadline = [DateTime]::Now.AddMilliseconds($ms)
+  while (($i = $script:buf.IndexOf($term)) -lt 0) {
+    if ([DateTime]::Now -gt $deadline) { throw "no answer within $([math]::Round($ms / 1000)) s" }
+    if ($script:sp.BytesToRead -gt 0) { $script:buf += $script:sp.ReadExisting() } else { Start-Sleep -Milliseconds 5 }
+  }
+  $out = $script:buf.Substring(0, $i); $script:buf = $script:buf.Substring($i + $term.Length)
+  return $out
+}
+function Clear-Input { $script:sp.DiscardInBuffer(); $script:buf = '' }
+function Invoke-Vna([string]$cmd, [int]$ms) { Clear-Input; $script:sp.Write("$cmd`r"); return Read-Until 'ch>' $ms }
+function Open-Vna([string]$com) {
+  $p = New-Object System.IO.Ports.SerialPort $com, 115200, 'None', 8, 'One'
+  $p.Encoding = [System.Text.Encoding]::ASCII; $p.ReadTimeout = 50; $p.WriteTimeout = 3000; $p.DtrEnable = $true; $p.RtsEnable = $true
+  $p.ReadBufferSize = 1048576
+  try { $p.Open() } catch {
+    $why = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
+    throw "can't open $com ($why). Is NanoVNA-Saver or another program using it?"
+  }
+  $script:sp = $p; $script:buf = ''
+  $ok = $false
+  for ($k = 0; $k -lt 3 -and -not $ok; $k++) { Clear-Input; $p.Write("`r"); try { [void](Read-Until 'ch>' 1500); $ok = $true } catch { } }
+  if (-not $ok) { Close-Vna; throw "$com opened, but the NanoVNA shell did not answer" }
+  Start-Sleep -Milliseconds 150
+  try { $s = (Invoke-Vna 'sweep' 5000) -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^\d' } | Select-Object -First 1; $script:homeSweep = $s } catch { $script:homeSweep = $null }
+}
+function Close-Vna {
+  if (-not $script:sp) { return }
+  try { if ($script:sp.IsOpen) { if ($script:homeSweep) { [void](Invoke-Vna "sweep $($script:homeSweep)" 5000) }; [void](Invoke-Vna 'resume' 5000) } } catch { }
+  try { $script:sp.Close() } catch { }
+  $script:sp = $null; $script:homeSweep = $null
+}
+function Invoke-VnaJob($commands) {
+  $com = Find-NanoVna
+  if (-not $script:sp -or -not $script:sp.IsOpen) { if (-not $com) { throw 'the NanoVNA was unplugged' }; Open-Vna $com }
+  $outs = @()
+  try { foreach ($c in @($commands)) { $outs += (Invoke-Vna ([string]$c.cmd) ([int]$c.timeoutMs)) } }
+  catch { Close-Vna; throw }
+  return ,$outs
+}
+
+function Invoke-Command1($cmd, $a) {
+  switch ($cmd) {
+    'ping' { return 'pong' }
+    'devices' { return (Get-Devices) }
+    'processes' { return @(Get-CimInstance Win32_Process -Filter ("Name='{0}'" -f ([string]$a.name -replace "'", '')) -ErrorAction SilentlyContinue | ForEach-Object { @{ pid = $_.ProcessId; cmd = $_.CommandLine } }) }
+    'radio.present' { return (Test-Radio ([string]$a.port) ([string]$a.capture)) }
+    'volume.get' { return [W1Vol]::Get([string]$a.device) }
+    'volume.set' { return [W1Vol]::Set([string]$a.device, [float]$a.value) }
+    'uia.enableTx' { return (Invoke-EnableTx) }
+    'uia.haltTx' { return (Invoke-HaltTx) }
+    'uia.hold' { return (Get-Hold ([bool]$a.tick)) }
+    'uia.txdf' { return (Set-TxDf ([int]$a.hz)) }
+    'wsjtx.close' { return (Close-Wsjtx ([int]$(if ($a.waitMs) { $a.waitMs } else { 20000 }))) }
+    'noise.start' { return [W1Noise]::Start([string]$a.device) }
+    'noise.drain' { return @{ blocks = [W1Noise]::Drain(); device = [W1Noise]::DeviceName; error = [W1Noise]::Error; idle = [W1Noise]::Idle } }
+    'noise.stop' { [W1Noise]::Stop(); return $true }
+    'vna.find' { return (Find-NanoVna) }
+    'vna.run' { return (Invoke-VnaJob $a.commands) }
+    'vna.close' { Close-Vna; return $true }
+    default { throw "unknown command $cmd" }
+  }
+}
+
+if ($SelfTest) {
+  $d = Get-Devices
+  [Console]::Out.WriteLine((ConvertTo-Json -Compress -Depth 6 -InputObject @{ ok = $true; serial = @($d.serial).Count; playback = @($d.playback).Count; capture = @($d.capture).Count }))
+  exit 0
+}
+
+while ($true) {
+  $line = [Console]::In.ReadLine()
+  if ($null -eq $line) { break }
+  if (-not $line.Trim()) { continue }
+  $id = $null
+  try {
+    $m = ConvertFrom-Json $line
+    $id = $m.id
+    $r = Invoke-Command1 ([string]$m.cmd) $m.args
+    $out = @{ id = $id; ok = $true; result = $r }
+  } catch {
+    $out = @{ id = $id; ok = $false; error = $_.Exception.Message }
+  }
+  [Console]::Out.WriteLine((ConvertTo-Json -Compress -Depth 8 -InputObject $out))
+  [Console]::Out.Flush()
+}

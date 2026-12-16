@@ -130,8 +130,18 @@ export class PskUploader {
 
 // ---- wiring ---------------------------------------------------------------------------------------------------------
 
-/** On unless switched off on the page. */
-export const pskUploadOn = (log: Log) => log.getState('psk.upload') !== 'off';
+/**
+ * Off until the operator turns it on (setup wizard or the Digital page): it publishes the station's call, grid and
+ * antenna on pskreporter.info. A log that already had QSOs before this rule (it uploaded by default then) keeps
+ * uploading: settled once at start, in settleDefault.
+ */
+export const pskUploadOn = (log: Log) => log.getState('psk.upload') === 'on';
+
+export function settleDefault(log: Log): void {
+  if (log.getState('psk.upload') !== undefined && log.getState('psk.upload') !== null) return;
+  const existing = (log.db.prepare('SELECT EXISTS (SELECT 1 FROM qsos) AS e').get() as { e: number }).e === 1;
+  log.setState('psk.upload', existing ? 'on' : 'off');
+}
 
 let socket: Socket | null = null;
 const udpSend: Send = (b) => new Promise((ok, fail) => {
@@ -171,5 +181,5 @@ export const pskUpload: Feature = {
       },
     },
   ],
-  start: (_cfg, log) => uploaderFor(log).start(),
+  start: (_cfg, log) => { settleDefault(log); return uploaderFor(log).start(); },
 };

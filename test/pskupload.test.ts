@@ -94,3 +94,17 @@ test('psk upload: nothing is sent without a receiver (WSJT-X not heard yet)', as
   assert.equal(n, 0);
   assert.equal(u.queue.length, 1);
 });
+
+test('psk upload: off on a new log, kept on for a log that already had QSOs (it uploaded by default before)', async () => {
+  const { Log } = await import('../src/db.ts');
+  const { settleDefault, pskUploadOn } = await import('../src/features/pskupload.ts');
+  const fresh = new Log(':memory:');
+  settleDefault(fresh);
+  assert.equal(pskUploadOn(fresh), false);
+  const old = new Log(':memory:');
+  old.db.exec("INSERT INTO qsos (station, call, band, mode, mode_group, ts, source, fields, created_at, updated_at) VALUES ('home', 'K1ABC', '20M', 'FT8', 'DATA', '2026-12-01T12:00:00Z', 'test', '{}', '2026-12-01', '2026-12-01')");
+  settleDefault(old);
+  assert.equal(pskUploadOn(old), true);
+  old.setState('psk.upload', 'off'); settleDefault(old);
+  assert.equal(pskUploadOn(old), false, 'a choice made stays');
+});

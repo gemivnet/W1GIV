@@ -4,6 +4,7 @@
 // a watchdog timer, whatever fails in between. Refuses while the radio is already transmitting, and stops WSJT-X
 // auto TX first so it does not start sending in the middle.
 import { recordTune } from './perf.js';
+import { licenseClass } from '../privileges.js';
 import { LicenseStore } from './lookup.js';
 import type { Log } from '../db.js';
 import type { Config } from '../config.js';
@@ -189,6 +190,9 @@ export function sweepFreqs(lo: number, hi: number, n: number): number[] {
 let fccStore: LicenseStore | null = null;
 /** The operator's license class from the FCC build on disk; undefined when there is none. */
 function classOf(cfg: Config): string | undefined {
+  // the class set in Settings wins; without one, the FCC license data says
+  const set = licenseClass();
+  if (set) return ({ technician: 'Technician', general: 'General', advanced: 'Advanced', extra: 'Amateur Extra', other: undefined } as const)[set];
   const dir = process.env.W1GIV_LICENSES_DIR?.trim(), call = cfg.stations[0]?.callsign.split('/')[0];
   if (!dir || !call) return undefined;
   try { return (fccStore ??= new LicenseStore(dir)).lookup(call)?.fields.licenseClass; } catch { return undefined; }

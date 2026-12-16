@@ -1,6 +1,6 @@
 // Keeps FT8 audio drive clean without anyone touching a slider. While WSJT-X transmits, the server reads the radio's
 // ALC and forward power every second (wsjtx.ts watchSwr). A helper on the computer running WSJT-X
-// (desktop/w1giv-tx-audio.ps1) reports the Windows playback level of the radio's USB audio every second and sets
+// (the station app, station/) reports the Windows playback level of the radio's USB audio every second and sets
 // whatever level the server answers with. Digital modes want ALC at or near zero: ALC action means the radio is
 // squeezing the audio, which distorts the signal and spreads it onto neighbours.
 

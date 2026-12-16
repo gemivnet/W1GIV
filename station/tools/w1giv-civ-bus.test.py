@@ -1,6 +1,6 @@
 """Tests for w1giv-civ-bus.py on a simulated CI-V bus (no radio, no serial port).
 
-    python3 -I desktop/w1giv-civ-bus.test.py
+    python3 -I station/tools/w1giv-civ-bus.test.py
 
 The fake bus behaves like a CT-17's one wire: every frame written comes back as an echo, then the radio whose address
 it names answers (FB, FA or data). Radios with invented state; nothing here is anyone's real setup.

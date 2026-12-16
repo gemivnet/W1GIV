@@ -1,0 +1,20 @@
+# Updates wait 7 days after they are published (cooldown) before a pull request is opened: a bad or hijacked release
+# is usually pulled upstream within days. Minor and patch updates then merge on their own once every check passes
+# (workflows/dependabot.yml); majors wait for a maintainer.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+  - package-ecosystem: docker
+    directories: [/, /station/linux]
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }

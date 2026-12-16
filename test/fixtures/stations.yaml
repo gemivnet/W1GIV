@@ -3,17 +3,17 @@ callsign: N0CALL
 stations:
   - id: home
     name: New home
-    grid: EN52wa
+    grid: DM79wa
     from: 2024-01-01
     dxcc: 291
-    state: IL
-    county: Lake
+    state: CO
+    county: Denver
     cq_zone: 4
-    itu_zone: 8
+    itu_zone: 7
     rig: Example 100
     antenna: Dipole
     upload: true
-    tqsl_location: Home EN52wa
+    tqsl_location: Home DM79wa
   - id: oldqth
     name: Old QTH (archive)
     grid: FN42aa

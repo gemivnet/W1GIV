@@ -16,13 +16,16 @@ export interface InboxResult {
 }
 
 export async function processInbox(cfg: Config, log: Log, opts: { p12Password?: string; backupDir?: string } = {}): Promise<InboxResult[]> {
-  const dir = cfg.inboxDir;
-  if (!dir) return [];
-  let names: string[];
-  try { names = readdirSync(dir); } catch { return []; }
+  // the watched folder (often a read-only share) and the data folder's own inbox, where the setup page puts uploads
+  const files: { name: string; path: string }[] = [];
+  for (const dir of [cfg.inboxDir, join(cfg.dataDir, 'inbox')]) {
+    if (!dir) continue;
+    let names: string[];
+    try { names = readdirSync(dir); } catch { continue; }
+    for (const name of names.filter((n) => /\.(tq6|p12)$/i.test(n)).sort()) files.push({ name, path: join(dir, name) });
+  }
   const out: InboxResult[] = [];
-  for (const name of names.filter((n) => /\.(tq6|p12)$/i.test(n)).sort()) {
-    const path = join(dir, name);
+  for (const { name, path } of files) {
     if (!statSync(path).isFile()) continue;
     const sha = createHash('sha256').update(readFileSync(path)).digest('hex');
     const key = `inbox.${sha}`;

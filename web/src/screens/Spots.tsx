@@ -92,7 +92,7 @@ export default function Spots() {
             <div style={{ fontSize: 12, color: 'var(--muted)' }}>
               {[solar.data.geomagField && `Geomagnetic field ${solar.data.geomagField.toLowerCase().replace(/^vr /, 'very ')}`, solar.data.signalNoise && `noise ${solar.data.signalNoise}`].filter(Boolean).join(', ')}
               {solar.data.geomagField || solar.data.signalNoise ? '. ' : ''}
-              Updated {solar.data.updated ? `${solarWhen(solar.data.updated)} UTC, ${ago(solar.data.updated)}` : solar.data.updatedText} by {solar.data.source}.
+              Updated {solar.data.updated ? `${solarWhen(solar.data.updated)} UTC, ${ago(solar.data.updated)}` : solar.data.updatedText} by <a href="https://www.hamqsl.com/solar.html" target="_blank" rel="noreferrer">N0NBH, hamqsl.com</a>.
             </div>
             {(solar.data.stale || solar.data.error) && <div className="chip warn" role="status" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{[solar.data.stale, solar.data.error && `The last fetch failed: ${solar.data.error}`].filter(Boolean).join('. ')}.</div>}
           </>

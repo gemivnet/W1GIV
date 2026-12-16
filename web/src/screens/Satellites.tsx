@@ -25,7 +25,6 @@ const SHOWS: Record<string, (p: SatPass) => boolean> = {
 };
 const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const dir = (az: number) => DIRS[Math.round(az / 45) % 8];
-const pad = (n: number) => String(n).padStart(2, '0');
 const hhmm = (iso: string) => iso.slice(11, 16);
 
 /** How long ago an ISO time was, in words. */
@@ -277,7 +276,7 @@ export default function Satellites() {
               <LinkCard label="Downlink" l={lk?.downlink} p={drawn ?? sel} now={now} up={false} />
             </div>
 
-            <div style={{ fontSize: 12, color: 'var(--muted)' }}>{lk && lk !== voice[0] && `Log a pass uses ${voice[0]!.description}. `}Frequencies from the SatNOGS DB, updated {ago(satsQ.data?.txUpdated ?? null, now)}.</div>
+            <div style={{ fontSize: 12, color: 'var(--muted)' }}>{lk && lk !== voice[0] && `Log a pass uses ${voice[0]!.description}. `}Frequencies from the <a href="https://db.satnogs.org/" target="_blank" rel="noreferrer">SatNOGS DB</a> (CC BY-SA 4.0), updated {ago(satsQ.data?.txUpdated ?? null, now)}.</div>
           </div>
         )}
       </div>

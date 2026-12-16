@@ -43,7 +43,7 @@ export function LogPass({ sats, start }: { sats: SatInfo[]; start?: SatInfo }) {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(110px,100%),1fr))', gap: 10 }}>
         {f('SATELLITE', <select className="inp" value={norad} onChange={(e) => setNorad(Number(e.target.value))}>{sats.map((s) => <option key={s.norad} value={s.norad}>{s.sat}</option>)}</select>)}
         {f('CALL', <input className="inp m" value={call} autoComplete="off" spellCheck={false} onChange={(e) => { setCall(e.target.value.toUpperCase().replace(/\s/g, '')); setNorad(norad); }} required />)}
-        {f('THEIR GRID', <input className="inp m" value={grid} maxLength={8} autoComplete="off" onChange={(e) => setGrid(e.target.value.toUpperCase().trim())} placeholder="EN52" />)}
+        {f('THEIR GRID', <input className="inp m" value={grid} maxLength={8} autoComplete="off" onChange={(e) => setGrid(e.target.value.toUpperCase().trim())} placeholder="DM79" />)}
         {f('MODE', <select className="inp" value={md} onChange={(e) => setMode(e.target.value)}>{modes.map((m) => <option key={m}>{m}</option>)}</select>)}
         {f('SENT', <input className="inp m" value={sent} onChange={(e) => setSent(e.target.value)} />)}
         {f('RCVD', <input className="inp m" value={rcvd} onChange={(e) => setRcvd(e.target.value)} />)}

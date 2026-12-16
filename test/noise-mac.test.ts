@@ -1,4 +1,4 @@
-// The Mac noise sweep (desktop/w1giv-noise-mac.py) reads the IC-7100 over its own USB; its tests run here on a
+// The Mac noise sweep (station/tools/w1giv-noise-mac.py) reads the IC-7100 over its own USB; its tests run here on a
 // simulated radio whenever a python3 is on the path, and its plan must be the site's, step for step.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,13 +10,13 @@ import { importScan, scanPlan } from '../src/features/noise.ts';
 const py = ['python3', 'python'].find((p) => spawnSync(p, ['--version']).status === 0);
 
 test('noise from the Mac: simulated radio tests', { skip: py ? false : 'no python on the path' }, () => {
-  const r = spawnSync(py!, ['-I', 'desktop/w1giv-noise-mac.test.py'], { encoding: 'utf8', timeout: 90_000 });
+  const r = spawnSync(py!, ['-I', 'station/tools/w1giv-noise-mac.test.py'], { encoding: 'utf8', timeout: 90_000 });
   assert.equal(r.status, 0, r.stderr || r.stdout);
   assert.match(r.stderr, /\nOK\s*$/);
 });
 
 test('noise from the Mac: the same steps as the site', { skip: py ? false : 'no python on the path' }, () => {
-  const code = "import importlib.util,json;s=importlib.util.spec_from_file_location('m','desktop/w1giv-noise-mac.py');m=importlib.util.module_from_spec(s);s.loader.exec_module(m);print(json.dumps(m.scan_plan()))";
+  const code = "import importlib.util,json;s=importlib.util.spec_from_file_location('m','station/tools/w1giv-noise-mac.py');m=importlib.util.module_from_spec(s);s.loader.exec_module(m);print(json.dumps(m.scan_plan()))";
   const r = spawnSync(py!, ['-I', '-c', code], { encoding: 'utf8' });
   assert.deepEqual(JSON.parse(r.stdout), scanPlan());
 });

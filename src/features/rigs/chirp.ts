@@ -64,7 +64,7 @@ const MHZ = (s: string) => Math.round(Number(s) * 1e6);
  * whose TX frequency is outside the amateur bands) are skipped with a reason pushed onto `rejected`.
  */
 export function parseChirp(text: string, rejected: string[] = []): MemoryInput[] {
-  const lines = text.replace(/^﻿/, '').split(/\r?\n/).filter((l) => l.trim());
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim());
   if (lines.length < 2) return [];
   const head = csvSplit(lines[0]!).map((h) => h.toLowerCase());
   if (!head.includes('frequency')) return [];

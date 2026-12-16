@@ -2,8 +2,9 @@
 // alone and reads the band activity list, so what matters sits right above it: the contact under way, or who to call
 // next. Clicking a CQ or a call to you answers it, as a double-click in WSJT-X would. Nothing here transmits without a
 // click. The pieces are in components/digital/; what they decide is in components/digital/logic.ts.
+import { CQ_ACK_KEY, CQ_PROMISE } from '../legal/texts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Seg, useNarrow } from '../components/ui';
+import { confirmAsk, Seg, useNarrow } from '../components/ui';
 import { HeardCard } from '../components/HeardCard';
 import { ModeCard, WsjtxStatus } from '../components/WsjtxPanel';
 import { useGateRig, useRadioDown } from '../components/RadioGate';
@@ -116,9 +117,14 @@ export default function Digital() {
     setArmed(null);
     void wsjtxApi.halt(inst?.id ?? '').then(() => toasts.push('Halt TX sent to WSJT-X.'), (e: Error) => toasts.push(`Halt TX did not go through (${e instanceof TypeError ? 'the server cannot be reached' : e.message}). Stop it in WSJT-X or at the radio.`, 'bad'));
   };
-  const callCq = () => {
+  const callCq = async () => {
     const cq = cqText(st?.deCall, st?.deGrid);
     if (!inst?.online || !cq || rig?.status === 'offline' || !guarded('CQ')) return;
+    // the first CQ from this browser: calling CQ again is automatic control, so the operator promises to stay
+    if (localStorage.getItem(CQ_ACK_KEY) !== '1') {
+      if (!(await confirmAsk({ title: 'Before you call CQ', body: <>{CQ_PROMISE} W1GIV stops calling CQ when no page has been used for 10 minutes.</>, action: 'I will stay' }))) return;
+      localStorage.setItem(CQ_ACK_KEY, '1');
+    }
     let how: string | undefined, df: number | undefined;
     void act(wsjtxApi.freeText(inst.id, cq, true).then((r) => { how = r.enableTx; df = r.txDf; }), () => how === 'click' ? `${cq} is set, but Enable Tx is off in WSJT-X and the PC helper is not running: click Enable Tx there.`
       : `Calling ${cq}${df ? ` on a clear spot (${df.toLocaleString('en-US')} Hz)` : ''}${how === 'helper' ? ' (Enable Tx turned on in WSJT-X)' : ''}. The first station to answer gets a report, and after the contact it calls CQ again. Stop CQ ends it.`);

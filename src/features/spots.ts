@@ -9,13 +9,13 @@ import { recordRbn } from './perf.js';
 import { liveStation } from '../stations.js';
 import { Socket } from 'node:net';
 import { Reply, type Feature } from './types.js';
-import type { Config, Station } from '../config.js';
+import type { Config } from '../config.js';
 import type { Log } from '../db.js';
 import { bandFromFreq, modeGroup } from '../qso.js';
 import { ctyFor, resolveCall, usCqZone } from './dxcc.js';
 import { gridToLatLon, pathTo } from '../geo.js';
 import { awardBehind, awardContacts, awardMissing, awards, awardScope, clock, lookupKey, noArrlCredit, stateOf, US_ENTITIES, viaOf, VUCC_GOAL, type AwardKind } from '../extras.js';
-import { AwardNeeds, isNeeded, parkState, type SpotNeed } from './spots/needs.js';
+import { AwardNeeds, isNeeded, type SpotNeed } from './spots/needs.js';
 
 export type SpotSource = 'cluster' | 'rbn' | 'pota';
 export type Needed = 'entity' | 'grid' | 'call' | 'band' | 'mode' | null;
@@ -327,7 +327,7 @@ export function entityOf(call: string): { entity: string; dxcc?: number } | null
   return c ? { entity: c.entity } : null;
 }
 
-/** The DX station's 4-character grid from a spot comment ("EN52<ES>FN20": the last one is the DX end). */
+/** The DX station's 4-character grid from a spot comment ("DM79<ES>FN20": the last one is the DX end). */
 export function commentGrid(comment: string): string | undefined {
   const all = [...comment.toUpperCase().matchAll(/(?<![A-Z0-9])([A-R]{2}\d{2})(?:[A-X]{2})?(?![0-9])/g)].map((m) => m[1]!).filter((g) => g !== 'RR73');
   return all.at(-1);

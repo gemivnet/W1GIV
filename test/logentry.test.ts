@@ -19,12 +19,12 @@ import { changes } from '../web/src/components/log/EditQso.tsx';
 import { listParams, listSearch, qsoUrl } from '../web/src/components/log/list.ts';
 import { keptWords } from '../web/src/components/log/Imports.tsx';
 
-process.env.TZ = 'America/Chicago';
+process.env.TZ = 'America/Denver';
 const YAML = `callsign: N0CALL
 stations:
   - id: home
     name: Home
-    grid: EN52wa
+    grid: DM79wa
     from: 2024-01-01
     dxcc: 291
     state: IL
@@ -44,7 +44,7 @@ stations:
     kind: mobile
     name: Car
     callsign: N0CALL/M
-    grid: EN52
+    grid: DM79
     from: 2024-01-01
     dxcc: 291
     upload: true
@@ -66,7 +66,7 @@ function setup() {
   return { log, cfg, stations, check };
 }
 const bad = (c: { problems: string[] }, re: RegExp) => assert.match(c.problems.join(' | '), re);
-const adi = (o: AdifRecord): AdifRecord => ({ CALL: 'K9ZZA', QSO_DATE: '20250701', TIME_ON: '143200', BAND: '20M', MODE: 'FT8', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'EN52wa', ...o });
+const adi = (o: AdifRecord): AdifRecord => ({ CALL: 'K9ZZA', QSO_DATE: '20250701', TIME_ON: '143200', BAND: '20M', MODE: 'FT8', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'DM79wa', ...o });
 
 test('entry: a past QSO becomes proper ADIF on the station its date picks, with that station\'s grid', () => {
   const { check, log } = setup();
@@ -76,7 +76,7 @@ test('entry: a past QSO becomes proper ADIF on the station its date picks, with 
   assert.deepEqual(r.rec, { CALL: 'K9ZZA', QSO_DATE: '20250701', TIME_ON: '143200', BAND: '20M', FREQ: '14.080000', MODE: 'MFSK', SUBMODE: 'FT4', RST_SENT: '-10',
     STATE: 'WI', TX_PWR: '100', MY_RIG: 'DB-1', MY_ANTENNA: 'Beam' });
   const row = log.qso(log.addQso(r.rec, 'manual')!.id)!;
-  assert.deepEqual([row.station, Log.fullFields(row).MY_GRIDSQUARE, Log.fullFields(row).STATION_CALLSIGN], ['home', 'EN52wa', 'N0CALL']);
+  assert.deepEqual([row.station, Log.fullFields(row).MY_GRIDSQUARE, Log.fullFields(row).STATION_CALLSIGN], ['home', 'DM79wa', 'N0CALL']);
   log.deleteQso(row.id);
   assert.equal(log.qsos().length, 0, 'checking saves nothing');
   assert.equal(check({ freq: undefined, band: '40m', mode: 'CW' }).rec.BAND, '40M', 'a band alone is enough');
@@ -91,13 +91,13 @@ test('entry: modes as ADIF has them', () => {
 
 test('entry: the local day decides the station, not the UTC one', () => {
   const { check } = setup();
-  // the outing's last day is Sunday the 29th: 19:30 local that evening is already Monday in UTC
+  // the outing's last day is Sunday the 29th: 18:30 local that evening is already Monday in UTC
   assert.equal(check({ when: '2025-06-30T00:30' }).station!.id, 'park');
-  assert.equal(check({ when: '2025-06-30T04:59' }).station!.id, 'park');
-  assert.equal(check({ when: '2025-06-30T05:00' }).station!.id, 'home');
+  assert.equal(check({ when: '2025-06-30T05:59' }).station!.id, 'park');
+  assert.equal(check({ when: '2025-06-30T06:00' }).station!.id, 'home');
   // and its first day starts at local midnight
-  assert.equal(check({ when: '2025-06-27T04:59' }).station!.id, 'home');
-  assert.equal(check({ when: '2025-06-27T05:00' }).station!.id, 'park');
+  assert.equal(check({ when: '2025-06-27T05:59' }).station!.id, 'home');
+  assert.equal(check({ when: '2025-06-27T06:00' }).station!.id, 'park');
   // a QSO logged now, that same Sunday evening, goes to the outing too
   const now = check({ when: 'now' }, new Date('2025-06-30T00:30:15Z'));
   assert.equal(now.station!.id, 'park');
@@ -129,7 +129,7 @@ test('entry: an archived station refuses, and a station picked against its dates
   bad(check({ profile: 'park' }), /dated 2025-06-27 to 2025-06-29/);
   bad(check({ profile: 'home', when: '2023-05-01T12:00' }), /dated 2024-01-01/);
   assert.deepEqual(check({ profile: 'home', when: '2025-06-28T12:00' }).problems, [], 'at home on a day the outing also covers');
-  assert.equal(check({ profile: 'home', when: '2025-06-28T12:00' }).rec.MY_GRIDSQUARE, 'EN52wa');
+  assert.equal(check({ profile: 'home', when: '2025-06-28T12:00' }).rec.MY_GRIDSQUARE, 'DM79wa');
   bad(check({ profile: 'nope' }), /does not exist/);
 });
 
@@ -142,7 +142,7 @@ test('entry: a mobile station needs to know where it was', () => {
   assert.equal(log.addQso(r.rec, 't')!.station, 'car');
   assert.match(check({ profile: 'car', myGrid: 'EM79' }).warnings.join(), /state/);
   // a QSO placed in the home square would be sorted onto the home station: say so instead of logging it there
-  bad(check({ profile: 'car', myGrid: 'EN52' , when: '2025-07-01T12:00' }).problems.length ? check({ profile: 'car', myGrid: 'EN53' , when: '2025-06-28T12:00' }) : check({ profile: 'car', myGrid: '' }), /do not put this QSO on|Give the grid/);
+  bad(check({ profile: 'car', myGrid: 'DM79' , when: '2025-07-01T12:00' }).problems.length ? check({ profile: 'car', myGrid: 'EN53' , when: '2025-06-28T12:00' }) : check({ profile: 'car', myGrid: '' }), /do not put this QSO on|Give the grid/);
 });
 
 test('entry: odd calls, and things that are not calls', () => {
@@ -399,7 +399,7 @@ test('import: twin records in one file are one QSO, and undo takes it out; the e
 test('work this station: the link, with its frequency in MHz', () => {
   assert.deepEqual(['14.205', '14.2055', '146.52', '5.357', '10489.55', '', 'x', '-3'].map(linkKhz), [14205, 14205.5, 146520, 5357, 10489550, null, null, null]);
   assert.equal(targetFrom('view=x'), null);
-  assert.deepEqual(targetFrom('call=w1aw/m&freq=14.205&mode=SSB&grid=EN52'), { call: 'W1AW/M', grid: 'EN52', tune: { mhz: 14.205, mode: 'USB', label: '14.205 USB' } });
+  assert.deepEqual(targetFrom('call=w1aw/m&freq=14.205&mode=SSB&grid=DM79'), { call: 'W1AW/M', grid: 'DM79', tune: { mhz: 14.205, mode: 'USB', label: '14.205 USB' } });
   assert.deepEqual(targetFrom('call=K9ZZA&freq=14.0752&mode=FT8'), { call: 'K9ZZA', grid: '', data: 'FT8', tune: { mhz: 14.074, mode: 'DATA', label: '14.074 FT8' } });
   assert.equal(targetFrom('call=K9ZZA&freq=7.2&mode=SSB')!.tune!.mode, 'LSB');
   assert.equal(targetFrom('call=K9ZZA&freq=14.3&mode=LSB')!.tune!.mode, 'LSB', 'a sideband named in the link is meant');

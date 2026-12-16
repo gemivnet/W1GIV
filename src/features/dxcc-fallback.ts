@@ -1,5 +1,5 @@
 // Built-in fallback for the DXCC resolver, used only until the first cty.csv download succeeds. Derived from AD1C's
-// cty.csv (https://www.country-files.com, free to use and redistribute): one line per entity, prefixes only (a few
+// cty.csv (Jim Reisert AD1C, https://www.country-files.com; see notices/data.txt): one line per entity, prefixes only (a few
 // exact calls for entities that have no prefix), zone overrides for Canada only. The weekly download replaces it with the full file.
 export const CTY_FALLBACK = `
 1A,Sov Mil Order of Malta,246,EU,15,28,41.90,-12.43,-1.0,1A;

@@ -1,3 +1,4 @@
+// License: GNU AGPL v3 (LICENSE), with the additional permission in LICENSE-EXCEPTION.txt to link with tqsllib.
 // tqsl-crq: headless helper around tqsllib for the jobs TQSL only offers in its GUI.
 //
 //   tqsl-crq request <out.tq5>      create a callsign certificate request (new key pair)

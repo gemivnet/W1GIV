@@ -1,62 +1,221 @@
+# Checks every pull request must pass before it can merge (the ruleset on main requires each job by name).
+# Releases are release.yml, run when a pull request has merged.
 name: CI
 
 on:
+  pull_request:
   push:
     branches: [main]
-  pull_request:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
-  test:
+  quality:
+    name: quality
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: corepack enable
       - run: yarn install --immutable
+      - run: yarn lint
+      - name: ruff (Python helpers)
+        run: uvx ruff@0.14 check station
       - run: yarn typecheck
-      - run: yarn test
-      - run: yarn build:web
+      - name: tests (the Python helpers' tests included)
+        run: yarn test
+      - run: node web/build.mjs
+      - run: node station/build.mjs
+      - name: no known high or critical vulnerability in production dependencies
+        run: yarn npm audit --environment production --severity high --recursive
+      - name: every page opens without an error (invented demo log)
+        run: |
+          npx playwright install --with-deps chromium
+          yarn screenshots
 
-  docker:
+  changeset:
+    name: changeset
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: docker build -t w1giv:ci .
-      - name: helper links against tqsllib
-        run: docker run --rm -e TQSLDIR=/tmp/tq w1giv:ci tqsl-crq list
-
-  screenshots:
-    # Keeps docs/screenshots in step with the code: regenerate on every push to main, commit only if they changed.
-    if: github.event_name == 'push'
-    needs: test
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false
       - run: corepack enable
       - run: yarn install --immutable
-      - run: npx playwright install --with-deps chromium
-      - run: yarn screenshots
-      - name: commit if changed
+      - name: the pull request carries a changeset (yarn changeset)
         run: |
-          if git diff --quiet -- docs/screenshots; then echo "screenshots unchanged"; exit 0; fi
-          # a newer push while this ran: its own run makes the screenshots of the newer code, so this one stands down
-          # (pushing would be refused, and rebasing would put older screenshots over newer code)
-          git fetch -q origin "$GITHUB_REF_NAME"
-          if [ "$(git rev-parse FETCH_HEAD)" != "$GITHUB_SHA" ]; then echo "main moved on since $GITHUB_SHA: the newer run commits the screenshots"; exit 0; fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/screenshots
-          git commit -m "docs: refresh screenshots [skip ci]"
-          git push
+          git fetch -q origin "${{ github.base_ref }}"
+          added=$(git diff --name-only --diff-filter=A "origin/${{ github.base_ref }}...HEAD" -- '.changeset/*.md' | grep -v README.md || true)
+          if [ -z "$added" ]; then
+            echo "::error::No changeset. Run 'yarn changeset' (or 'yarn changeset --empty' for a change users never see) and commit the file."
+            exit 1
+          fi
+          echo "$added"
+          yarn changeset status --since="origin/${{ github.base_ref }}"
+
+  personal-data:
+    name: personal-data
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: no e-mail addresses, private network addresses or private files in what the pull request adds
+        run: |
+          git fetch -q origin "${{ github.base_ref }}"
+          base="origin/${{ github.base_ref }}"
+          bad=0
+          if git diff --name-only "$base...HEAD" | grep -E '^(VNA|research)/|qrz-bio|^stations\.yaml$|\.sqlite$|\.p12$|\.tq[568]$'; then
+            echo "::error::A private file is in the pull request"; bad=1
+          fi
+          # added lines only; example.com, the RFC 5737 documentation addresses and bot addresses are fine
+          hits=$(git diff -U0 "$base...HEAD" -- . ':!yarn.lock' | grep -a '^+[^+]' \
+            | grep -aoiE '[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|\b(10\.[0-9]+|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]+\.[0-9]+\b' \
+            | grep -viE '@(example\.(com|org|net)|users\.noreply\.github\.com|noreply\.anthropic\.com|arrl\.org)$|^noreply@|^git@github\.com$' \
+            | grep -vE '^(10\.0\.0\.[0-9]+|192\.168\.1\.[0-9]+|172\.17\.0\.1)$' | sort -u || true)
+          if [ -n "$hits" ]; then echo "::error::Looks like personal data: $hits"; bad=1; fi
+          exit $bad
+
+  server-image:
+    name: server-image
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: "Docker Hub: pull anonymously if the runner's own login is refused"
+        run: docker pull -q moby/buildkit:buildx-stable-1 >/dev/null 2>&1 || { echo "Docker Hub refused the runner's login, logging out"; docker logout; }
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: w1giv:ci
+          build-args: W1GIV_COMMIT=${{ github.sha }}
+          cache-from: type=gha,scope=server
+          cache-to: type=gha,mode=max,scope=server
+      - name: smoke test
+        run: |
+          docker run -d --name w1giv -v w1giv-ci:/data -p 127.0.0.1:8080:8080 w1giv:ci
+          for i in $(seq 1 40); do curl -sf http://127.0.0.1:8080/healthz && break; sleep 1; done
+          curl -sf http://127.0.0.1:8080/healthz
+          curl -sf http://127.0.0.1:8080/api/version | tee /dev/stderr | grep -q '"commit":"${{ github.sha }}"'
+          curl -sf http://127.0.0.1:8080/licenses | grep -q 'TrustedQSL'
+          curl -sf http://127.0.0.1:8080/licenses/w1giv | grep -q 'GNU AFFERO'
+          curl -sf http://127.0.0.1:8080/ | grep -q '<div id="root">'
+          curl -sfI http://127.0.0.1:8080/fonts.css | grep -qi 'text/css'
+          curl -sf http://127.0.0.1:8080/api/setup | grep -q '"needed":true'
+          docker exec w1giv tqsl-crq list
+          docker logs w1giv
+      - name: no fixable high or critical vulnerability in the image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: w1giv:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: 1
+
+  station-image:
+    name: station-image
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: "Docker Hub: pull anonymously if the runner's own login is refused"
+        run: docker pull -q moby/buildkit:buildx-stable-1 >/dev/null 2>&1 || { echo "Docker Hub refused the runner's login, logging out"; docker logout; }
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: station/linux/Dockerfile
+          load: true
+          tags: w1giv-station:ci
+          cache-from: type=gha,scope=station
+          cache-to: type=gha,mode=max,scope=station
+      - name: headless WSJT-X decodes FT8, reports over UDP and takes the AT-SPI presses (Rig None, nothing keys)
+        run: station/linux/smoke/run.sh w1giv-station:ci
+      - name: installer and updater script
+        run: sh -n station/linux/install-station.sh
+
+  # The release builds both images for arm64 too: built and tried here first, on an arm64 runner (no emulation), so
+  # an arm64-only failure (the WSJT-X aarch64 build, a native module) shows on the pull request, not in a release.
+  arm64:
+    name: arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: "Docker Hub: pull anonymously if the runner's own login is refused"
+        run: docker pull -q moby/buildkit:buildx-stable-1 >/dev/null 2>&1 || { echo "Docker Hub refused the runner's login, logging out"; docker logout; }
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: w1giv:arm64
+          cache-from: type=gha,scope=server-arm64
+          cache-to: type=gha,mode=max,scope=server-arm64
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: station/linux/Dockerfile
+          load: true
+          tags: w1giv-station:arm64
+          cache-from: type=gha,scope=station-arm64
+          cache-to: type=gha,mode=max,scope=station-arm64
+      - name: the server starts and answers
+        run: |
+          docker run -d --name w1giv -p 127.0.0.1:8080:8080 w1giv:arm64
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8080/healthz && break; sleep 1; done
+          curl -sf http://127.0.0.1:8080/healthz
+          docker exec w1giv tqsl-crq list
+      - name: headless WSJT-X (aarch64 build) decodes FT8 and takes the AT-SPI presses (Rig None, nothing keys)
+        run: station/linux/smoke/run.sh w1giv-station:arm64
+
+  windows:
+    name: windows
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: corepack enable
+      - run: yarn install --immutable
+      - name: PSScriptAnalyzer (errors)
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          $r = Invoke-ScriptAnalyzer -Path station/windows/host.ps1 -Severity Error
+          $r | Format-Table -AutoSize
+          if ($r) { exit 1 }
+      - name: build w1giv-station.exe and the installer
+        shell: pwsh
+        run: ./station/windows/build.ps1
+      - name: silent install, self-test, silent uninstall
+        shell: pwsh
+        run: ./station/windows/check-install.ps1 -Installer (Get-ChildItem station/dist/W1GIV-Station-Setup-*.exe).FullName
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer
+          path: station/dist/W1GIV-Station-Setup-*.exe
+          retention-days: 7

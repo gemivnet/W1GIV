@@ -25,13 +25,13 @@ function setup() {
   log.db.prepare('INSERT INTO dxcc_cty (id, text, url, fetched_at, checked_at, last_modified) VALUES (1, ?, ?, ?, ?, NULL)').run(CTY, 'test', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z');
   return log;
 }
-const qso = (log: Log, f: Record<string, string>) => log.addQso({ QSO_DATE: '20261201', TIME_ON: '120000', BAND: '20M', MODE: 'FT8', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'EN52wa', ...f }, 'test');
+const qso = (log: Log, f: Record<string, string>) => log.addQso({ QSO_DATE: '20261201', TIME_ON: '120000', BAND: '20M', MODE: 'FT8', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'DM79wa', ...f }, 'test');
 
 test('maps: the outlines place known spots in the right zone, state and entity', () => {
-  // grid centres: Chicago-area EN52, Boston FN42, Berlin JO62, Anchorage BP51, Honolulu BL11, Fiji RH91 (over 180 degrees)
-  assert.deepEqual(['EN52', 'FN42', 'JO62', 'BP51', 'BL11', 'RH91'].map((g) => gridRegion('cq', g)), ['4', '5', '14', '1', '31', '32']);
-  assert.deepEqual(['EN52', 'FN42', 'JO62', 'BP51', 'BL11'].map((g) => gridRegion('itu', g)), ['8', '8', '28', '1', '61']);
-  assert.deepEqual(['EN52', 'FN42', 'CN87', 'FN25', 'DO21'].map((g) => gridRegion('state', g)), ['US-IL', 'US-MA', 'US-WA', 'CA-ON', 'CA-AB']);
+  // grid centres: Denver-area DM79, Boston FN42, Berlin JO62, Anchorage BP51, Honolulu BL11, Fiji RH91 (over 180 degrees)
+  assert.deepEqual(['DM79', 'FN42', 'JO62', 'BP51', 'BL11', 'RH91'].map((g) => gridRegion('cq', g)), ['4', '5', '14', '1', '31', '32']);
+  assert.deepEqual(['DM79', 'FN42', 'JO62', 'BP51', 'BL11'].map((g) => gridRegion('itu', g)), ['7', '8', '28', '1', '61']);
+  assert.deepEqual(['DM79', 'FN42', 'CN87', 'FN25', 'DO21'].map((g) => gridRegion('state', g)), ['US-CO', 'US-MA', 'US-WA', 'CA-ON', 'CA-AB']);
   assert.equal(gridRegion('state', 'JO62'), null, 'no state outside the US and Canada');
   // DXCC outlines: islands that are entities of their own are split off their country
   const dxcc = shape('dxcc');

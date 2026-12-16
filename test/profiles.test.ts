@@ -19,12 +19,12 @@ callsign: N0CALL
 stations:
   - id: home
     name: Home
-    grid: EN52wa   # the shack
+    grid: DM79wa   # the shack
     from: 2024-01-01
     dxcc: 291
     state: IL
     upload: true
-    tqsl_location: Home EN52wa
+    tqsl_location: Home DM79wa
 `;
 
 function setup() {
@@ -42,12 +42,12 @@ const rec = (date: string, grid?: string, call = 'N0CALL') => ({ CALL: 'K1ZZZ', 
 test('profiles: create keeps comments, fills zones and a TQSL location, reloads in place', () => {
   const t = setup();
   try {
-    const fd = createProfile(t.cfg, t.log, { kind: 'portable', name: 'Field Day', grid: 'EN52xb', from: '2025-06-28', to: '2025-06-29', state: 'IL' });
+    const fd = createProfile(t.cfg, t.log, { kind: 'portable', name: 'Field Day', grid: 'DM79xb', from: '2025-06-28', to: '2025-06-29', state: 'CO' });
     assert.equal(fd.id, 'field-day');
     assert.equal(fd.kind, 'portable');
     assert.equal(fd.cqZone, 4);
-    assert.equal(fd.ituZone, 8);
-    assert.equal(fd.tqslLocation, 'N0CALL EN52xb 2025-06-28');
+    assert.equal(fd.ituZone, 7);
+    assert.equal(fd.tqslLocation, 'N0CALL DM79xb 2025-06-28');
     assert.equal(t.cfg.stations.length, 2, 'the shared array now has both');
     const text = readFileSync(t.path, 'utf8');
     assert.match(text, /# the shack/);
@@ -55,9 +55,9 @@ test('profiles: create keeps comments, fills zones and a TQSL location, reloads 
     assert.doesNotMatch(text, /callsign: N0CALL\n\s+grid/, 'the default call is not repeated');
     assert.equal(readFileSync(`${t.path}.prev`, 'utf8'), YAML_TEXT);
     // a second one with the same name gets its own id
-    assert.equal(createProfile(t.cfg, t.log, { kind: 'portable', name: 'Field Day', grid: 'EN52xb', from: '2026-06-27' }).id, 'field-day-2');
+    assert.equal(createProfile(t.cfg, t.log, { kind: 'portable', name: 'Field Day', grid: 'DM79xb', from: '2026-06-27' }).id, 'field-day-2');
     assert.throws(() => createProfile(t.cfg, t.log, { name: 'x', grid: 'ZZ99' }), /locator/);
-    assert.throws(() => createProfile(t.cfg, t.log, { name: 'x', grid: 'EN52', from: '2025-02-01', to: '2025-01-01' }), /before/);
+    assert.throws(() => createProfile(t.cfg, t.log, { name: 'x', grid: 'DM79', from: '2025-02-01', to: '2025-01-01' }), /before/);
   } finally { t.done(); }
 });
 
@@ -82,12 +82,12 @@ test('assignment: an outing in the home square wins on its dates, and goes live 
   const stations = parseStations(`${YAML_TEXT}  - id: fd
     kind: portable
     name: Field Day
-    grid: EN52xb
+    grid: DM79xb
     from: 2025-06-28
     to: 2025-06-29
 `);
-  assert.equal(assignStation(rec('20250628', 'EN52'), stations), 'fd');
-  assert.equal(assignStation(rec('20250701', 'EN52'), stations), 'home');
+  assert.equal(assignStation(rec('20250628', 'DM79'), stations), 'fd');
+  assert.equal(assignStation(rec('20250701', 'DM79'), stations), 'home');
   assert.equal(assignStation(rec('20250628'), stations), 'fd', 'no grid: the dated outing');
   assert.equal(liveStation(stations, '2025-06-28')?.id, 'fd');
   assert.equal(liveStation(stations, '2025-07-01')?.id, 'home');
@@ -96,14 +96,14 @@ test('assignment: an outing in the home square wins on its dates, and goes live 
 test('mobile: any grid on its dates, position stamps QSOs, LoTW locations per grid', () => {
   const t = setup();
   try {
-    const m = createProfile(t.cfg, t.log, { kind: 'mobile', name: 'Car', callsign: 'N0CALL/M', grid: 'EN52' });
+    const m = createProfile(t.cfg, t.log, { kind: 'mobile', name: 'Car', callsign: 'N0CALL/M', grid: 'DM79' });
     assert.equal(m.tqslLocation, 'N0CALL/M mobile');
     assert.equal(stationDefaults(m).MY_GRIDSQUARE, undefined, 'a mobile profile does not stamp its own grid');
     assert.equal(assignStation(rec('20250801', 'EM48', 'N0CALL/M'), t.cfg.stations), m.id);
-    assert.equal(positionOf(t.log, m).grid, 'EN52');
+    assert.equal(positionOf(t.log, m).grid, 'DM79');
     setPosition(t.cfg, t.log, m.id, { grid: 'em48sp', state: 'mo', county: 'Example', source: 'gps' });
     assert.deepEqual({ ...positionOf(t.log, m), at: undefined }, { grid: 'EM48sp', state: 'MO', county: 'Example', at: undefined, source: 'gps' });
-    assert.throws(() => setPosition(t.cfg, t.log, 'home', { grid: 'EN52' }), /only a mobile/);
+    assert.throws(() => setPosition(t.cfg, t.log, 'home', { grid: 'DM79' }), /only a mobile/);
     for (const [i, [g, st]] of ([['EM48', 'MO'], ['EM48', 'MO'], ['EM58', 'IL'], ['', '']] as const).entries()) {
       t.log.addQso({ ...rec('20250801', g || undefined, 'N0CALL/M'), CALL: `K${i}ZZZ`, TIME_ON: `1${i}00`, ...(st ? { MY_STATE: st } : {}) }, 'test');
     }
@@ -127,7 +127,7 @@ test('profiles: zones follow a move unless typed by hand ("" re-derives)', () =>
     // a typed zone stays through a move
     const typed = updateProfile(t.cfg, t.log, p.id, { cqZone: 3 });
     assert.equal(typed.cqZone, 3);
-    assert.equal(updateProfile(t.cfg, t.log, p.id, { grid: 'EN52wa', state: 'IL', cqZone: 3 }).cqZone, 3);
+    assert.equal(updateProfile(t.cfg, t.log, p.id, { grid: 'DM79wa', state: 'IL', cqZone: 3 }).cqZone, 3);
     assert.equal(updateProfile(t.cfg, t.log, p.id, { cqZone: '' }).cqZone, 4);
   } finally { t.done(); }
 });

@@ -67,7 +67,7 @@ export function useAlerts(o: { inst: WInstance | undefined; boot?: string; advic
     if (i.notice?.level === 'bad' && now.notice !== was.notice) fire('problem', i.notice.text, 'TX stopped', i.notice.text);
     if (now.watchdog && !was.watchdog) fire('problem', 'watchdog', 'TX stopped', "WSJT-X's TX watchdog stopped transmitting.");
     if (now.down && !was.down && o.busy) fire('problem', 'radio', 'The radio stopped answering', `The contact with ${o.busy} is cut off.`);
-  }); // eslint-disable-line react-hooks/exhaustive-deps
+  });
 
   // new stations: those that come in together make one sound, the most important one's
   useEffect(() => {

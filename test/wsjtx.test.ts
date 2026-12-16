@@ -127,14 +127,14 @@ test('wsjtx: a QSO no profile takes is held, not lost, and logs on retry once a 
   const log = new Log(':memory:', stations);
   applySchemas(log);
   const c = { stations: [...stations] } as Config;
-  logOrHold(c, log, { CALL: 'K2XYZ', QSO_DATE: '20261208', TIME_ON: '123300', BAND: '20m', MODE: 'FT8', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'DM79lr' }, 'WSJT-X');
+  logOrHold(c, log, { CALL: 'K2XYZ', QSO_DATE: '20261208', TIME_ON: '123300', BAND: '20m', MODE: 'FT8', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'DN70lr' }, 'WSJT-X');
   const held = pendingList(log);
   assert.equal(held.length, 1);
   assert.equal(held[0]!.call, 'K2XYZ');
   assert.equal(held[0]!.kind, 'profile');
   assert.equal(retryPending(c, log).logged, 0, 'still no profile');
   // a profile for that square appears (as Station Profiles would add it)
-  c.stations.push({ ...live, id: 'trip', grid: 'DM79lr', archive: false, from: undefined, to: undefined } as never);
+  c.stations.push({ ...live, id: 'trip', grid: 'DN70lr', archive: false, from: undefined, to: undefined } as never);
   assert.deepEqual(retryPending(c, log), { logged: 1, still: 0 });
   assert.equal(pendingList(log).length, 0);
 });
@@ -145,10 +145,10 @@ test('wsjtx: a mobile station stamps its reported state and county on WSJT-X QSO
   applySchemas(log);
   const mobile = { ...live, id: 'mobile', kind: 'mobile', archive: false } as never as typeof live;
   const c = { stations: [mobile] } as Config;
-  log.setState('station.mobile.position', JSON.stringify({ grid: 'EN52xb', state: 'IL', county: 'Lake' }));
-  const a: Record<string, string> = { CALL: 'K1ABC', MY_GRIDSQUARE: 'EN52' };
+  log.setState('station.mobile.position', JSON.stringify({ grid: 'DM79xb', state: 'IL', county: 'Lake' }));
+  const a: Record<string, string> = { CALL: 'K1ABC', MY_GRIDSQUARE: 'DM79' };
   stampMobile(c, log, a);
-  assert.deepEqual([a.MY_GRIDSQUARE, a.MY_STATE, a.MY_CNTY], ['EN52xb', 'IL', 'IL,Lake']);
+  assert.deepEqual([a.MY_GRIDSQUARE, a.MY_STATE, a.MY_CNTY], ['DM79xb', 'IL', 'IL,Lake']);
   const b: Record<string, string> = { CALL: 'K1ABC', MY_GRIDSQUARE: 'EM48aa' };
   stampMobile(c, log, b);
   assert.equal(b.MY_STATE, undefined, 'WSJT-X says somewhere else: left alone');
@@ -574,7 +574,7 @@ test('wsjtx: Call CQ with Enable Tx off asks the helper once to tick it, and onl
   assert.equal(hub.audioReport(0.5).enableTx, undefined, 'a request over 10 s old is dropped');
 });
 
-test('wsjtx: the helper\'s idle poll is held open, so Enable Tx is pressed at once after a click (N2FBV)', async (t) => {
+test('wsjtx: the helper\'s idle poll is held open, so Enable Tx is pressed at once after a click', async (t) => {
   clean(t);
   const { st, hub, inst } = rig({ txEnabled: false });
   at('00:00.000'); st({ txEnabled: false });
@@ -878,7 +878,7 @@ test('answer: a message that is not a CQ turns transmit on through the station\'
   (hub as unknown as { send: (i: unknown, b: Buffer) => Promise<void> }).send = async (_i, b) => { if (b.readUInt32BE(8) === T.Reply) out.push(/(CQ|[A-Z0-9]+) [A-Z0-9]+ [A-Z0-9+-]+ ?(?=\0)/.exec(b.toString('latin1'))?.[0] ?? '?'); };
   const last = () => inst().decodes.at(-1)!;
   at('00:30.000'); dec('CQ CO8ZZ FL20');
-  at('01:00.500'); dec('CQ K9ZZB EN52');
+  at('01:00.500'); dec('CQ K9ZZB DM79');
   at('01:00.600'); dec(`${me} CO8ZZ -20`);
   await hub.answer(inst(), last());
   assert.deepEqual(out, ['CQ CO8ZZ FL20', `${me} CO8ZZ -20`], 'its own CQ, never another station\'s');
@@ -913,7 +913,7 @@ test('wsjtx: a click 5 s or more into our slot waits for the next one; a Halt, a
   clean(t);
   const run = async (click: string, then?: (r: ReturnType<typeof rig>) => unknown, o: Partial<WStatus> = {}) => {
     const r = rig({ txEnabled: false, ...o });
-    at('00:31.000'); r.st(); r.dec('CQ K9ZZB EN52'); r.dec('CQ K9ZZC EN53');
+    at('00:31.000'); r.st(); r.dec('CQ K9ZZB DM79'); r.dec('CQ K9ZZC EN53');
     const ds = r.inst().decodes;
     at(click); r.st();
     const { next } = await r.hub.answerClick(r.inst(), ds.at(-2)!);
@@ -960,9 +960,9 @@ test('wsjtx: an answer goes out on a clear spot, when Hold Tx Freq keeps it ther
   const go = async (hold: boolean | null, o: { tx?: number; first?: string; halt?: boolean; when?: string; on?: boolean } = {}) => {
     const r = rig({ txEnabled: false, txDf: o.tx ?? 620 });
     at('00:31.000'); r.st();
-    for (let k = 0; k < 10; k++) r.dec(`CQ K9ZZ${'ABCDEFGHIJ'[k]} EN52`, { df: 600 + k * 60 });
+    for (let k = 0; k < 10; k++) r.dec(`CQ K9ZZ${'ABCDEFGHIJ'[k]} DM79`, { df: 600 + k * 60 });
     r.hub.audioReport(0.5, hold); r.hub.audioReport(0.5, hold);
-    if (o.first) r.st({ transmitting: true, txEnabled: true, dxCall: 'K9ZZA', txMessage: o.first }), r.st();
+    if (o.first) { r.st({ transmitting: true, txEnabled: true, dxCall: 'K9ZZA', txMessage: o.first }); r.st(); }
     if (o.when) at(o.when);
     if (o.when || o.on) r.st({ txEnabled: !!o.on, dxCall: 'W5ZZC' });
     r.hub.audioReport(0.5, hold); r.sent.length = 0;
@@ -985,7 +985,7 @@ test('wsjtx: an answer goes out on a clear spot, when Hold Tx Freq keeps it ther
   assert.deepEqual((await go(true, { when: '00:59.700' })).before, [], 'it is not: moved first');
   // a helper that does nothing holds it up for under a second
   const r = rig({ txEnabled: false, txDf: 620 });
-  at('00:31.000'); r.st(); for (let k = 0; k < 10; k++) r.dec(`CQ K9ZZ${'ABCDEFGHIJ'[k]} EN52`, { df: 600 + k * 60 });
+  at('00:31.000'); r.st(); for (let k = 0; k < 10; k++) r.dec(`CQ K9ZZ${'ABCDEFGHIJ'[k]} DM79`, { df: 600 + k * 60 });
   r.hub.audioReport(0.5, true);
   const t0 = Date.now(); await r.hub.answerClick(r.inst(), r.inst().decodes[0]!);
   assert.ok(Date.now() - t0 < 1000); assert.ok(r.sent.includes('REPLY')); assert.equal(r.hub.audioReport(0.5, true).txDf, undefined, 'and it never moves mid-transmission');
@@ -1036,7 +1036,7 @@ test('CQ run: after the contact it calls CQ again, until it is stopped', async (
     at('00:00.000'); inst()?.logged.splice(0); st(); if (inst()) { inst().addressed.clear(); inst().lastTx = undefined; inst().stops = 0; inst().stoppedAt = inst().haltSent = inst().noColdAt = undefined; } up(); sent.length = 0;
     hub.startRun(inst(), text);
     at('00:15.200'); st({ transmitting: true, txEnabled: true, txMessage: cq }); at('00:28.100'); st({ txEnabled: true, txMessage: cq });
-    at('00:43.500'); r.dec(`${me} K9ZZB EN52`, { timeMs: (12 * 3600 + 30) * 1000 }); await nap(500);
+    at('00:43.500'); r.dec(`${me} K9ZZB DM79`, { timeMs: (12 * 3600 + 30) * 1000 }); await nap(500);
     for (const [s, m] of [['00:45', '-10'], ['01:15', 'RR73']] as const) {
       at(`${s}.200`); st({ dxCall: 'K9ZZB', transmitting: true, txEnabled: m !== 'RR73', txMessage: `K9ZZB ${me} ${m}` });
       at(s === '00:45' ? '00:58.100' : '01:28.100'); st({ dxCall: 'K9ZZB', txEnabled: m !== 'RR73', txMessage: `K9ZZB ${me} ${m}` });
@@ -1104,7 +1104,7 @@ test('CQ run: a report that went unheard gives way to the newest caller, and tha
     at('00:00.000'); st(); inst().addressed.clear(); inst().lastTx = undefined; inst().logged.splice(0); inst().answeredUtc = undefined; up();
     hub.startRun(inst(), cq);
     at('00:15.200'); st({ transmitting: true, txEnabled: true, txMessage: cq }); at('00:28.100'); st({ txEnabled: true, txMessage: cq });
-    at('00:43.500'); r.dec(`${me} K9ZZB EN52`); await nap(500);
+    at('00:43.500'); r.dec(`${me} K9ZZB DM79`); await nap(500);
     at('00:45.200'); st({ dxCall: 'K9ZZB', transmitting: true, txEnabled: true, txMessage: `K9ZZB ${me} -10` });
     at('00:58.100'); st({ dxCall: 'K9ZZB', txEnabled: true, txMessage: `K9ZZB ${me} -10` });
     assert.equal(inst().run?.asked, 'answer');
@@ -1120,7 +1120,7 @@ test('CQ run: a report that went unheard gives way to the newest caller, and tha
   assert.match(inst().notice!.text, /K9ZZB did not answer your report and N0ZZD called you: switched to N0ZZD/);
   assert.deepEqual(inst().run?.dropped, ['K9ZZB']);
   // K9ZZB comes back during the contact with N0ZZD, or after it: not gone back to
-  sent.length = 0; at('01:28.000'); r.dec(`${me} K9ZZB EN52`); await nap(500);
+  sent.length = 0; at('01:28.000'); r.dec(`${me} K9ZZB DM79`); await nap(500);
   assert.equal(replies(), 0, 'the station left behind is not answered again');
 
   // they did answer: the contact goes on
@@ -1153,7 +1153,7 @@ test('CQ run: transmit turned off by hand, a retune or a click ends it, whatever
     at('00:00.000'); st(); up(); hub.startRun(inst(), cq);
     at('00:15.200'); st({ transmitting: true, txEnabled: true, txMessage: cq }); at('00:28.100'); st({ txEnabled: true, txMessage: cq }); sent.length = 0;
     /** K9ZZB answers and our report begins. */
-    const report = async () => { hear('00:43.500', `${me} K9ZZB EN52`, '00:30'); await nap(450); at('00:45.200'); st({ ...rep, transmitting: true, txEnabled: true }); };
+    const report = async () => { hear('00:43.500', `${me} K9ZZB DM79`, '00:30'); await nap(450); at('00:45.200'); st({ ...rep, transmitting: true, txEnabled: true }); };
     /** And our RR73 is done. */
     const rr73 = async () => { await report(); at('00:58.100'); st({ ...rep, txEnabled: true }); hear('01:13.500', `${me} K9ZZB R-05`, '01:00'); await nap(30); at('01:15.200'); st({ ...rr, transmitting: true, txEnabled: true }); at('01:15.250'); st({ ...rr, transmitting: true }); };
     const did = () => [sent.filter((x) => x === 'REPLY').length, sent.filter((x) => x === String(T.FreeText)).length];
@@ -1203,7 +1203,7 @@ test('CQ run: after a stop nobody is answered, however lately something was clic
     const hear = async (s: string, m: string, period: string) => { at(s); hub.audioReport(0.5, true); hub.pageAt = Date.parse(process.env.W1GIV_FAKE_NOW!); r.dec(m, { timeMs: ms(period) }); await nap(450); };
     at('00:00.000'); st(); hub.audioReport(0.5, true); hub.clicked(inst()); hub.startRun(inst(), cq);
     at('00:15.200'); st({ transmitting: true, txEnabled: true, txMessage: cq });
-    const report = async () => { at('00:28.100'); st({ txEnabled: true, txMessage: cq }); await hear('00:43.500', `${me} K9ZZB EN52`, '00:30'); at('00:45.200'); st({ ...rep, transmitting: true, txEnabled: true }); };
+    const report = async () => { at('00:28.100'); st({ txEnabled: true, txMessage: cq }); await hear('00:43.500', `${me} K9ZZB DM79`, '00:30'); at('00:45.200'); st({ ...rep, transmitting: true, txEnabled: true }); };
     const rr73 = async () => { await report(); at('00:58.100'); st({ ...rep, txEnabled: true }); at('00:58.300'); st(rep); await hear('01:13.500', `${me} K9ZZB R-05`, '01:00'); at('01:15.200'); st({ ...rr, transmitting: true }); };
     return { ...r, hear, report, rr73, keyed: () => sent.filter((x) => x === 'REPLY' || x === String(T.FreeText)).length };
   };
@@ -1212,7 +1212,7 @@ test('CQ run: after a stop nobody is answered, however lately something was clic
     'Halt in WSJT-X': (x) => { at('00:20.000'); x.st({ txMessage: cq }); },
     'SWR stop': async (x) => { at('00:20.000'); await x.hub.stop(x.inst()); x.st({ txMessage: cq }); },
     'Stop CQ': async (x) => { at('00:20.000'); await x.hub.stopCq(x.inst()); x.st({ txMessage: cq }); },
-  })) { const x = await mk(); await f(x); x.sent.length = 0; await x.hear('00:43.500', `${me} K9ZZB EN52`, '00:30'); assert.equal(x.keyed(), 0, what); }
+  })) { const x = await mk(); await f(x); x.sent.length = 0; await x.hear('00:43.500', `${me} K9ZZB DM79`, '00:30'); assert.equal(x.keyed(), 0, what); }
   // in the middle of the contact: their answer is not taken up either
   let x = await mk(); await x.report(); at('00:50.000'); x.st(rep); x.sent.length = 0; await x.hear('01:13.500', `${me} K9ZZB R-05`, '01:00'); assert.equal(x.keyed(), 0);
   x = await mk(); await x.rr73(); at('01:20.000'); x.st(rr); x.sent.length = 0; await x.hear('02:13.500', `${me} N0ZZD EN10`, '02:00'); assert.equal(x.keyed(), 0, 'our RR73 cut short');
@@ -1222,7 +1222,7 @@ test('CQ run: after a stop nobody is answered, however lately something was clic
   // the transmit lock: not the one that was being waited for either
   x = await mk(); await x.report(); at('00:58.100'); x.st({ ...rep, txEnabled: true }); at('00:58.300'); x.st(rep); x.hub.holdTx('the NanoVNA', 60_000); x.sent.length = 0; await x.hear('01:13.500', `${me} K9ZZB R-05`, '01:00'); assert.equal(x.keyed(), 0, 'transmit lock');
   // and the next click starts over
-  x = await mk(); at('00:20.000'); x.st({ txMessage: cq }); at('00:25.000'); x.hub.clicked(x.inst()); x.sent.length = 0; await x.hear('00:43.500', `${me} K9ZZB EN52`, '00:30'); assert.equal(x.keyed(), 1);
+  x = await mk(); at('00:20.000'); x.st({ txMessage: cq }); at('00:25.000'); x.hub.clicked(x.inst()); x.sent.length = 0; await x.hear('00:43.500', `${me} K9ZZB DM79`, '00:30'); assert.equal(x.keyed(), 1);
   // WSJT-X sends RR73 again by itself while the next CQ waits: Enable Tx going off then is no stop
   x = await mk(); await x.rr73(); at('01:28.100'); x.st(rr); x.inst().run!.asked = 'cq'; x.inst().run!.askedAt = Date.parse(process.env.W1GIV_FAKE_NOW!); at('01:59.000'); x.st({ ...rr, txEnabled: true });
   x.inst().addressed.set('K9ZZB|20M', { call: 'K9ZZB', band: '20M', at: Date.parse('2026-12-08T12:02:13.500Z'), utc: '120200', snr: -10, message: `${me} K9ZZB R-05` }); at('02:15.200'); x.st(rr); assert.ok(x.inst().run);
@@ -1276,4 +1276,36 @@ test('a scan or other job moving the dial is no band change: not while it has th
   acquireRig(log, r.id, 'the tuner')();
   at('10:50.000'); st({ dialHz: 10_136_000 });
   assert.deepEqual(heard, ['40M', '20M', '40M', '20M', '30M']);
+});
+
+// Legal audit 2026-12-16: calling CQ again is automatic control, lawful only with the operator at the control point.
+// A CQ already enabled when nobody has used a page for 10 minutes (or none is visible) is halted, and the run ends.
+test('CQ run: a CQ under way is halted when nobody is at a page any more', async (t) => {
+  clean(t);
+  const r = rig({ txEnabled: false }), { hub, st, sent, inst } = r;
+  const cq = `CQ ${me} EM58`;
+  at('00:00.000'); st(); hub.audioReport(0.5, true); hub.pageAt = Date.parse(process.env.W1GIV_FAKE_NOW!);
+  hub.startRun(inst(), cq);
+  at('00:15.200'); st({ transmitting: true, txEnabled: true, txMessage: cq }); sent.length = 0;
+  at('00:20.000'); hub.cqTick(inst()); await nap(30);
+  assert.ok(inst().run, 'someone was there 20 s ago: the run goes on');
+  assert.ok(!sent.some((x) => x.startsWith('HALT')));
+  at('02:40.000'); hub.cqTick(inst()); await nap(30);
+  assert.equal(inst().run, undefined, 'no page for 160 s: the run ends');
+  assert.ok(sent.some((x) => x.startsWith('HALT')), 'and the CQ is halted');
+});
+
+test('wsjtx: Restart radio is refused while WSJT-X transmits or has Enable Tx on', async () => {
+  const log = new Log(':memory:', stations);
+  applySchemas(log);
+  const hub = hubFor(log, cfg);
+  hub.audio.at = new Date().toISOString();   // the station helper is there
+  const route = wsjtx.routes!.find((x) => x.path === '/api/wsjtx/restart-rig')!;
+  const call = () => route.handle({ log, cfg, body: async () => ({}) } as never) as Promise<{ status?: number; ok?: boolean }>;
+  hub.instances.set('WSJT-X', { id: 'WSJT-X', lastSeen: new Date().toISOString(), status: { transmitting: true, txEnabled: true } } as never);
+  assert.equal((await call()).status, 422, 'transmitting');
+  hub.instances.set('WSJT-X', { id: 'WSJT-X', lastSeen: new Date().toISOString(), status: { transmitting: false, txEnabled: true } } as never);
+  assert.equal((await call()).status, 422, 'Enable Tx on');
+  hub.instances.set('WSJT-X', { id: 'WSJT-X', lastSeen: new Date().toISOString(), status: { transmitting: false, txEnabled: false } } as never);
+  assert.equal((await call()).ok, true, 'quiet: restarted');
 });

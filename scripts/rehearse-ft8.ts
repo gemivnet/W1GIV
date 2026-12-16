@@ -31,7 +31,7 @@ ok(st, 'rig tuned to 14.074 USB through rigctld');
 const now = new Date(); const ms = (now.getUTCHours() * 3600 + now.getUTCMinutes() * 60 + now.getUTCSeconds()) * 1000;
 await send(encode.heartbeat(ID));
 await send(encode.status(ID, { dialHz: 14074000, mode: 'FT8', dxCall: '', report: '', txMode: 'FT8', txEnabled: false, transmitting: false, decoding: true, rxDf: 1500, txDf: 1500, deCall: 'N0CALL', deGrid: '', dxGrid: '', txWatchdog: false, subMode: '', fastMode: false, config: 'Default', txMessage: '' } as any));
-await send(encode.decode(ID, { isNew: true, timeMs: ms, snr: -9, dt: 0.2, df: 1234, mode: '~', message: 'CQ K9TST EN52', lowConfidence: false, offAir: false } as any));
+await send(encode.decode(ID, { isNew: true, timeMs: ms, snr: -9, dt: 0.2, df: 1234, mode: '~', message: 'CQ K9TST DM79', lowConfidence: false, offAir: false } as any));
 const w = await wait(async () => { const j = await get('/api/wsjtx'); const i = (j.instances ?? [])[0]; return i?.decodes?.length ? j : null; }, 10000, 'decode on the page');
 const inst = (w as any).instances[0]; const dec = inst.decodes.find((d: any) => d.call === 'K9TST');
 ok(dec && dec.cq, `decode shown: ${dec.message} (needed: ${dec.needed ?? 'no'})`);
@@ -44,7 +44,7 @@ ok(true, 'Reply packet sent back to WSJT-X (as a double-click)');
 // 4. WSJT-X logs the QSO, from the active home profile's grid and call
 const sts = await get('/api/stations'); const home = (Array.isArray(sts) ? sts : sts.stations).find((x: any) => x.here) ?? (Array.isArray(sts) ? sts : sts.stations).find((x: any) => !x.archive);
 const d = now.toISOString().slice(0, 10).replace(/-/g, ''); const t = now.toISOString().slice(11, 19).replace(/:/g, '');
-const adif = `<call:5>K9TST <gridsquare:4>EN52 <mode:3>FT8 <rst_sent:3>-09 <rst_rcvd:3>-12 <qso_date:8>${d} <time_on:6>${t} <qso_date_off:8>${d} <time_off:6>${t} <band:3>20m <freq:9>14.075234 <station_callsign:${home.callsign.length}>${home.callsign} <my_gridsquare:${home.grid.length}>${home.grid} <tx_pwr:3>100 <eor>`;
+const adif = `<call:5>K9TST <gridsquare:4>DM79 <mode:3>FT8 <rst_sent:3>-09 <rst_rcvd:3>-12 <qso_date:8>${d} <time_on:6>${t} <qso_date_off:8>${d} <time_off:6>${t} <band:3>20m <freq:9>14.075234 <station_callsign:${home.callsign.length}>${home.callsign} <my_gridsquare:${home.grid.length}>${home.grid} <tx_pwr:3>100 <eor>`;
 const list = async () => { const r = await get('/api/qsos?call=K9TST'); return (Array.isArray(r) ? r : r.items) as any[]; };
 const before = (await list()).length;
 await send(encode.adif(ID, adif));

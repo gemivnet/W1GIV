@@ -1,0 +1,105 @@
+#!/bin/sh
+# Installs the W1GIV headless station on a Debian or Ubuntu computer beside the radio (amd64 or arm64):
+# Docker if missing, the station container, and the host updater that moves it to the server's version when the
+# station app asks (it does so only while the station is idle). Not yet proven on a radio.
+#
+#   curl -fsSLO https://github.com/gemivnet/W1GIV/releases/download/vX.Y.Z/install-station.sh
+#   sudo sh install-station.sh --server http://192.0.2.10:8080 --code ABCD-EFGH --version X.Y.Z
+#
+# The pairing code comes from the server's Setup page (Station computer). Run it again to repair or re-pair.
+set -eu
+
+SERVER="" CODE="" VERSION=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --server) SERVER="$2"; shift 2 ;;
+    --code) CODE="$2"; shift 2 ;;
+    --version) VERSION="$2"; shift 2 ;;
+    *) echo "unknown option $1"; exit 2 ;;
+  esac
+done
+[ "$(id -u)" = 0 ] || { echo "run it with sudo"; exit 2; }
+[ -n "$SERVER" ] && [ -n "$VERSION" ] || { echo "usage: sudo sh install-station.sh --server URL --code CODE --version X.Y.Z"; exit 2; }
+echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "--version must look like 1.2.3"; exit 2; }
+
+DIR=/opt/w1giv-station HOME_DIR=/var/lib/w1giv-station
+REPO=https://github.com/gemivnet/W1GIV/releases/download
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "Installing Docker from Docker's apt repository"
+  apt-get update -q && apt-get install -yq ca-certificates curl
+  . /etc/os-release
+  install -m 0755 -d /etc/apt/keyrings
+  curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o /etc/apt/keyrings/docker.asc
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/$ID $VERSION_CODENAME stable" > /etc/apt/sources.list.d/docker.list
+  apt-get update -q && apt-get install -yq docker-ce docker-ce-cli containerd.io docker-compose-plugin
+fi
+
+mkdir -p "$DIR" "$HOME_DIR"
+chown 1001:1001 "$HOME_DIR"   # the container's station user
+curl -fsSL -o "$DIR/compose.yaml" "$REPO/v$VERSION/station-compose.yaml"
+[ -f "$DIR/.env" ] || printf 'W1GIV_VERSION=%s\nW1GIV_SERVER=%s\n' "$VERSION" "$SERVER" > "$DIR/.env"
+sed -i "s/^W1GIV_VERSION=.*/W1GIV_VERSION=$VERSION/; s#^W1GIV_SERVER=.*#W1GIV_SERVER=$SERVER#" "$DIR/.env"
+chmod 600 "$DIR/.env"
+
+# The updater: the station app writes the version it wants to $HOME_DIR/desired-version; this pulls that release
+# and recreates the container. Nothing but a plain version number is accepted.
+cat > /usr/local/sbin/w1giv-station-update <<'UPD'
+#!/bin/sh
+set -eu
+DIR=/opt/w1giv-station
+want=$(head -c 32 /var/lib/w1giv-station/desired-version 2>/dev/null | tr -d '\r\n ')
+echo "$want" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "ignoring desired-version '$want'"; exit 0; }
+have=$(sed -n 's/^W1GIV_VERSION=//p' "$DIR/.env")
+[ "$want" = "$have" ] && exit 0
+# a version that failed here once is not tried again (the old app would otherwise ask for it at every idle moment)
+if [ "$want" = "$(cat /var/lib/w1giv-station/failed-version 2>/dev/null)" ]; then echo "$want failed before: not tried again"; exit 0; fi
+echo "updating the station from $have to $want"
+sed -i "s/^W1GIV_VERSION=.*/W1GIV_VERSION=$want/" "$DIR/.env"
+cd "$DIR"
+# up: the new container is running, and still running without a restart 30 s later
+up() {
+  sleep 30
+  c=$(docker compose ps -q station) && [ -n "$c" ] &&
+    [ "$(docker inspect -f '{{.State.Status}} {{.RestartCount}}' "$c")" = "running 0" ]
+}
+if docker compose pull && docker compose up -d && up; then
+  rm -f /var/lib/w1giv-station/desired-version
+else
+  echo "update to $want failed, back to $have"
+  echo "$want" > /var/lib/w1giv-station/failed-version
+  sed -i "s/^W1GIV_VERSION=.*/W1GIV_VERSION=$have/" "$DIR/.env"
+  docker compose up -d
+  exit 1
+fi
+UPD
+chmod 755 /usr/local/sbin/w1giv-station-update
+cat > /etc/systemd/system/w1giv-station-update.service <<'UNIT'
+[Unit]
+Description=Move the W1GIV station to the version its app asked for
+After=docker.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/w1giv-station-update
+UNIT
+cat > /etc/systemd/system/w1giv-station-update.path <<'UNIT'
+[Unit]
+Description=Watch for a W1GIV station update request
+[Path]
+PathChanged=/var/lib/w1giv-station/desired-version
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now w1giv-station-update.path
+
+cd "$DIR"
+docker compose pull
+if [ -n "$CODE" ]; then
+  docker compose run --rm station pair --server "$SERVER" --code "$CODE"
+  # the running app read its old pairing at start: a new container reads the new one
+  docker compose up -d --force-recreate
+else
+  docker compose up -d
+fi
+echo "W1GIV station $VERSION is running. Its log: docker compose -f $DIR/compose.yaml logs -f"

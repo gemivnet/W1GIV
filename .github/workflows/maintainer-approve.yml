@@ -1,0 +1,23 @@
+# Pull requests need one approving review (ruleset on main). GitHub does not let authors approve their own, so a
+# maintainer's pull request from a branch of this repository is approved here; it still merges only when every
+# required check passes. Anyone else's waits for a maintainer. Nothing from the pull request is checked out or run.
+name: maintainer-approve
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  approve:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["gemivnet"]'), github.event.pull_request.user.login)
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr review --approve --body "Approved for auto-merge, once every check passes."  "$URL"

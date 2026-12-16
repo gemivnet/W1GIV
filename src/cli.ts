@@ -2,7 +2,8 @@
 // w1giv command line. Every command reads the same data directory and environment as the server.
 
 import { Command } from 'commander';
-import { loadConfig, noStations } from './config.js';
+import { dataDirOf, loadConfig, noStations } from './config.js';
+import { applyStoredSettings, registerStore, SettingsStore } from './settings.js';
 import { Log } from './db.js';
 import { importAdif } from './importer.js';
 import { readFileSync } from 'node:fs';
@@ -15,18 +16,27 @@ import { pull, upload } from './sync.js';
 import { applySchemas, startFeatures } from './features/index.js';
 import { createApp, schedule, runSync, statusReport, watchInbox, withLock } from './server.js';
 import { processInbox } from './inbox.js';
-import { writeAdif, type AdifRecord } from './adif.js';
+import { writeAdif } from './adif.js';
 import { createCertRequest, importCertificate, listCertificates, exportBackup, writeStationData } from './lotw/tqsl.js';
 import { renderStatus, renderQsos } from './render.js';
 import { qrzStatus, qrzSync } from './qrzlog/sync.js';
 import { kickUploads } from './kick.js';
 import { clublogStatus, clublogSync } from './clublog/sync.js';
+import { checkSchema, markSchema, SCHEMA_VERSION } from './schema.js';
+import { VERSION } from './version.js';
 
+// settings made in the web app go into the environment first, under anything the environment itself sets
+applyStoredSettings(registerStore(new SettingsStore(dataDirOf())));
 const cfg = loadConfig();
-const open = () => { const l = new Log(cfg.dbPath, cfg.stations); applySchemas(l); return l; };
+const open = () => {
+  // a log from a newer W1GIV is refused; one from an older W1GIV is copied aside before this version changes it
+  const was = checkSchema(cfg.dbPath, VERSION);
+  if (was.backup) console.log(`upgrading the log from schema ${was.found} to ${SCHEMA_VERSION}; the copy from before is ${was.backup}`);
+  const l = new Log(cfg.dbPath, cfg.stations); applySchemas(l); markSchema(l.db); return l;
+};
 /** The log, for a command that may file, delete or upload QSOs by their station. */
 const openToChange = () => { const l = open(), why = noStations(cfg, l); if (why) { l.close(); throw new Error(why); } return l; };
-const program = new Command('w1giv').description('Ham station manager backend: local log, LoTW sync, API');
+const program = new Command('w1giv').description('Ham station manager backend: local log, LoTW sync, API').version(VERSION);
 
 program.command('serve').description('run the API and the nightly LoTW sync').action(() => {
   process.env.W1GIV_SERVING = '1'; // live jobs (the QRZ upload after a new QSO) run only under serve

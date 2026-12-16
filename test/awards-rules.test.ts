@@ -28,7 +28,7 @@ let sec = 0;
 function open(...recs: Record<string, string>[]): Log {
   const log = new Log(':memory:', parseStations(YAML));
   applySchemas(log);
-  if (recs.length) importAdifText(log, writeAdif(recs.map((r) => ({ QSO_DATE: '20250101', TIME_ON: `12${String(sec++ % 60).padStart(2, '0')}`, BAND: '20M', MODE: 'SSB', MY_GRIDSQUARE: 'EN52wa', ...r }))), 't');
+  if (recs.length) importAdifText(log, writeAdif(recs.map((r) => ({ QSO_DATE: '20250101', TIME_ON: `12${String(sec++ % 60).padStart(2, '0')}`, BAND: '20M', MODE: 'SSB', MY_GRIDSQUARE: 'DM79wa', ...r }))), 't');
   return log;
 }
 let stamp = 0;
@@ -81,7 +81,7 @@ test('state: one answer for every page', async () => {
   looked(log, 'W3ZZC', { state: 'DC', dxcc: 291 });
   assert.equal(stateOf(log, 'K3ABX/4').state, null, 'portable: not at home');
   assert.equal(stateOf(log, 'K9ZZA').state, 'IL');
-  assert.equal(stateOf(log, 'K9ZZA', { grid: 'DM79' }).state, null, 'sent from far away');
+  assert.equal(stateOf(log, 'K9ZZA', { grid: 'DN70' }).state, null, 'sent from far away');
   assert.equal(stateOf(log, 'W3ZZC').state, 'MD', 'DC counts for Maryland');
   assert.equal(usState('dc'), 'MD');
   assert.equal(stateOf(log, 'KL7ZZ').state, 'AK');
@@ -153,7 +153,7 @@ test('spots: one that says QRT takes the station off; RR73 is no grid', () => {
   b.add(spot('K9ZZB', { comment: 'QRT soon' }));
   assert.equal(b.size, 2);
   assert.equal(commentGrid('N0CALL K9ZZA RR73'), undefined);
-  assert.equal(commentGrid('RR73 EN52'), 'EN52');
+  assert.equal(commentGrid('RR73 DM79'), 'DM79');
 });
 
 test('dxcc: Canadian zones, Lord Howe and Macquarie when the file leaves them out', () => {

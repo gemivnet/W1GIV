@@ -80,7 +80,7 @@ test('Cabrillo: CQ WW on RTTY-free CW stays CW; a typed name is kept and checked
   const s = createSession(cfg, log, { def: 'CQ-WW', sent: { zone: '4' } });
   logQso(cfg, log, s, { call: 'JA1ZZZ', freq: 14025, mode: 'CW', rcvd: {}, ts: at(1) });
   assert.equal(header(cabrillo(log, s, stations[0]), 'CONTEST'), 'CQ-WW-CW');
-  assert.equal(header(cabrillo(log, s, stations[0]), 'LOCATION'), 'IL', 'the station state when no section is sent');
+  assert.equal(header(cabrillo(log, s, stations[0]), 'LOCATION'), 'CO', 'the station state when no section is sent');
   const party = createSession(cfg, log, { def: 'QSO-PARTY', cabrillo: 'oh-qso-party', sent: { loc: 'IL' } });
   assert.equal(party.cabrillo, 'OH-QSO-PARTY');
   assert.throws(() => createSession(cfg, log, { def: 'QSO-PARTY', cabrillo: 'A'.repeat(33) }), /at most 32/);
@@ -195,16 +195,16 @@ test('profiles: real days only, the last day not before the first', () => {
   assert.ok(realDay('2024-02-29'));
   assert.ok(!realDay('2026-02-30'));
   assert.ok(!realDay('2026-2-3'));
-  const y = (extra: string) => `callsign: N0CALL\nstations:\n  - id: a\n    grid: EN52wa\n${extra}`;
+  const y = (extra: string) => `callsign: N0CALL\nstations:\n  - id: a\n    grid: DM79wa\n${extra}`;
   assert.throws(() => parseStations(y('    from: 2026-02-30\n')), /real day/);
   assert.throws(() => parseStations(y('    from: 2026-05-02\n    to: 2026-05-01\n')), /before it starts/);
 });
 
 test('profiles: overlapping profiles the assignment rules cannot settle are warned about', () => {
-  const st = (o: Partial<Station>): Station => ({ id: 'x', kind: 'fixed', name: o.id ?? 'x', callsign: 'N0CALL', grid: 'EN52wa', dxcc: 291, upload: true, archive: false, ...o });
+  const st = (o: Partial<Station>): Station => ({ id: 'x', kind: 'fixed', name: o.id ?? 'x', callsign: 'N0CALL', grid: 'DM79wa', dxcc: 291, upload: true, archive: false, ...o });
   // the fixture: old home ends the day before the new one starts
   assert.deepEqual(profileWarnings(stations), []);
-  const two = profileWarnings([st({ id: 'old', grid: 'FN42aa' }), st({ id: 'new', grid: 'EN52wa', from: '2026-01-01' })]);
+  const two = profileWarnings([st({ id: 'old', grid: 'FN42aa' }), st({ id: 'new', grid: 'DM79wa', from: '2026-01-01' })]);
   assert.equal(two.length, 1);
   assert.match(two[0]!.text, /fixed stations on the same days/);
   assert.match(two[0]!.text, /^old \(all dates\) and new \(2026-01-01 to open\)/);

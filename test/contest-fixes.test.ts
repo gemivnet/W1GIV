@@ -13,7 +13,7 @@ import { setPosition } from '../src/features/profiles.ts';
 const YAML_TEXT = `callsign: N0CALL
 stations:
   - id: home
-    grid: EN52wa
+    grid: DM79wa
     from: 2024-01-01
     dxcc: 291
     state: IL
@@ -30,7 +30,7 @@ test('L3: deleting a contest QSO keeps a main-log row another log or contest row
   const s = createSession(cfg, log, { def: 'GENERIC' });
   const q1 = logQso(cfg, log, s, { call: 'K9AAA', band: '20M', mode: 'FT8', ts: '2025-03-01T15:00:00Z', rcvd: { exch: 'IL' } });
   // the same QSO arrives from a logger and merges into the contest's row
-  log.addQso({ CALL: 'K9AAA', QSO_DATE: '20250301', TIME_ON: '150015', BAND: '20M', MODE: 'FT8', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'EN52wa' }, 'wsjtx');
+  log.addQso({ CALL: 'K9AAA', QSO_DATE: '20250301', TIME_ON: '150015', BAND: '20M', MODE: 'FT8', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'DM79wa' }, 'wsjtx');
   assert.equal(count(log, 'K9AAA'), 1);
   deleteQso(log, s, q1.id);
   assert.equal(count(log, 'K9AAA'), 1, 'the logger\'s QSO stays');
@@ -62,7 +62,7 @@ test('L4: a busted call corrected after upload is added as a new QSO and the old
 });
 
 test('L6: an edit keeps where the QSO was made; a back-dated mobile QSO takes the profile grid and says so', () => {
-  const st = parseStations(`${YAML_TEXT}  - id: car\n    kind: mobile\n    callsign: N0CALL/M\n    grid: EN52\n    dxcc: 291\n    state: IL\n    upload: true\n    tqsl_location: Car\n`);
+  const st = parseStations(`${YAML_TEXT}  - id: car\n    kind: mobile\n    callsign: N0CALL/M\n    grid: DM79\n    dxcc: 291\n    state: IL\n    upload: true\n    tqsl_location: Car\n`);
   const c = { stations: st } as unknown as Config;
   const log = fresh(st);
   const s = { ...createSession(c, log, { def: 'GENERIC' }) };
@@ -81,7 +81,7 @@ test('L6: an edit keeps where the QSO was made; a back-dated mobile QSO takes th
   // logged an hour late: not the current position
   const late = logQso(c, log, ses, { call: 'K2ZZZ', band: '20M', mode: 'CW', rcvd: { exch: '1' }, ts: new Date(Date.now() - 3600_000).toISOString() });
   assert.match(late.note!, /more than 15 minutes back/);
-  assert.equal((JSON.parse(log.qso(late.qsoId!)!.fields) as Record<string, string>).MY_GRIDSQUARE, 'EN52');
+  assert.equal((JSON.parse(log.qso(late.qsoId!)!.fields) as Record<string, string>).MY_GRIDSQUARE, 'DM79');
 });
 
 const st = (o: Partial<Station>): Station => ({ call: 'X', ...o });
@@ -116,7 +116,7 @@ test('L12: IARU HF: HQ stations and officials are one point', () => {
 
 test('L12: a VHF rover is a new QSO from each new grid; the ARRL VHF name follows the month', () => {
   const log = fresh();
-  const s = createSession(cfg, log, { def: 'ARRL-VHF', sent: { grid: 'EN52' } });
+  const s = createSession(cfg, log, { def: 'ARRL-VHF', sent: { grid: 'DM79' } });
   logQso(cfg, log, s, { call: 'K1ZZZ/R', band: '2M', mode: 'FM', ts: '2025-06-14T19:00:00Z', rcvd: { grid: 'EN51' } });
   logQso(cfg, log, s, { call: 'K1ZZZ/R', band: '2M', mode: 'FM', ts: '2025-06-14T21:00:00Z', rcvd: { grid: 'EM58' } });
   logQso(cfg, log, s, { call: 'K1ZZZ/R', band: '2M', mode: 'FM', ts: '2025-06-14T22:00:00Z', rcvd: { grid: 'EM58' } });
@@ -128,7 +128,7 @@ test('L12: a VHF rover is a new QSO from each new grid; the ARRL VHF name follow
   assert.equal(cabrilloName(d, 'CW', undefined, new Date('2026-01-17T19:00:00Z')), 'ARRL-VHF-JAN');
   assert.equal(cabrilloName(d, 'CW', undefined, new Date('2026-06-13T19:00:00Z')), 'ARRL-VHF-JUN');
   assert.equal(cabrilloName(d, 'CW', undefined, new Date('2026-09-12T19:00:00Z')), 'ARRL-VHF-SEP');
-  assert.equal(contestDef('CQ-VHF')!.dupeExtra!({ grid: 'EN52' }, { grid: 'EM58aa' }).join('|'), 'EN52|EM58');
+  assert.equal(contestDef('CQ-VHF')!.dupeExtra!({ grid: 'DM79' }, { grid: 'EM58aa' }).join('|'), 'DM79|EM58');
 });
 
 test('L12: CQ WW RTTY scores 1/2/3 with W/VE QTH multipliers', () => {
@@ -195,7 +195,7 @@ test('L14: ADIF modes: JS8 and FT4 are MFSK, PSK31 is PSK, DIGI is refused', () 
 
 test('L15: a contest time without a zone is UTC whatever the server zone', () => {
   const tz = process.env.TZ;
-  process.env.TZ = 'America/Chicago';
+  process.env.TZ = 'America/Denver';
   try {
     assert.equal(utcTime('2026-12-08 18:30').toISOString(), '2026-12-08T18:30:00.000Z');
     assert.equal(utcTime('2026-12-08T18:30:15').toISOString(), '2026-12-08T18:30:15.000Z');

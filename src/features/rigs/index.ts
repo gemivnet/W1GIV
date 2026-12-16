@@ -31,7 +31,6 @@ import { check60, is60m, radioWatts, RULE_60, SEGMENT_60, spanOf, where60 } from
 import type { Feature, Route, Ctx } from '../types.js';
 import { Reply } from '../types.js';
 import type { Log } from '../../db.js';
-import type { Config } from '../../config.js';
 import { RigWatcher, RigctldClient, RigctldError, first, parseAddress, type Reply as RigReply, type RigState, type RigTarget } from './rigctld.js';
 import { isRxOnly, parseChirp, writeChirp, type MemoryInput } from './chirp.js';
 import { bandFromFreq } from '../../qso.js';
@@ -218,12 +217,12 @@ export function rigCoverage(log: Log, id: number): [number, number][] {
 export function rigAddressError(a: string): string | null {
   const s = a.trim();
   const v6 = s.match(/^\[([^\]]+)\]:(\d+)$/);
-  const v4 = s.match(/^([^:\s\[\]]+):(\d+)$/);
+  const v4 = s.match(/^([^:\s[\]]+):(\d+)$/);
   const m = v6 ?? v4;
   if (!m) return 'rigctld address must be host:port, like pi.lan:4532';
   const host = m[1]!.toLowerCase(), port = Number(m[2]);
   if (!(Number.isInteger(port) && port >= 1 && port <= 65535)) return 'the rigctld port must be 1 to 65535';
-  const lan = 'use the shack Pi\'s LAN address (10.x, 192.168.x, or a .lan / .local name)';
+  const lan = 'use the station computer\'s or shack Pi\'s LAN address (10.x, 192.168.x, or a .lan, .local, .home.arpa or .internal name)';
   if (v6) {
     if (host === '::1' || host === '::' || /^fe[89ab]/.test(host) || host.startsWith('::ffff:')) return `${host} is not a LAN address: ${lan}`;
     if (/^f[cd][0-9a-f]{2}:/.test(host)) return null; // unique local (fc00::/7)
@@ -241,7 +240,8 @@ export function rigAddressError(a: string): string | null {
     return `${host} is not a private LAN address: ${lan}`;
   }
   if (host === 'localhost' || host.endsWith('.localhost')) return `${host} is loopback (this server itself): ${lan}`;
-  if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.(lan|local)$/.test(host)) return null;
+  // .home.arpa (RFC 8375) and .internal (ICANN, 2024) are the standard private names, like .lan and .local
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.(lan|local|home\.arpa|internal)$/.test(host)) return null;
   return `${host} is not a LAN name: ${lan}`;
 }
 

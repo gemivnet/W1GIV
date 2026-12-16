@@ -1,0 +1,17 @@
+# W1GIV
+
+> W1GIV is a free, open-source (AGPL-3.0), self-hosted station manager for amateur radio operators. One web app for
+> logging (kept in step with ARRL Logbook of The World, QRZ Logbook and Club Log), FT8 and FT4 operating through
+> WSJT-X from the browser, awards (DXCC, WAS, WAZ, VUCC), rigs through hamlib rigctld, antennas with a NanoVNA,
+> spots, satellites, nets and contests. The server runs in Docker; a station app runs on the Windows or Linux
+> computer beside the radio.
+
+- [Quick start](https://w1giv.com/getting-started/quick-start/): install the server with Docker Compose and the setup wizard
+- [How it works](https://w1giv.com/getting-started/how-it-works/): server, station app, WSJT-X, rigctld and the radio
+- [Windows station computer](https://w1giv.com/station/windows/)
+- [Headless Linux station](https://w1giv.com/station/linux/)
+- [Operating safely](https://w1giv.com/operating/safety/): the control operator's duties and what W1GIV does about them
+- [Configuration](https://w1giv.com/configuration/)
+- [HTTP API](https://w1giv.com/reference/api/)
+- [Source code](https://github.com/gemivnet/W1GIV)
+- [Releases](https://github.com/gemivnet/W1GIV/releases)

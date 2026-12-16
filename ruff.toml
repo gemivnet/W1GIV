@@ -1,0 +1,8 @@
+# Python helpers (station/tools, scripts): correctness checks only, the code keeps its own style.
+target-version = "py39"
+line-length = 160
+exclude = ["research", "VNA", "node_modules", "analysis"]
+
+[lint]
+select = ["E9", "F", "B"]
+ignore = ["E701", "E702", "B905"]

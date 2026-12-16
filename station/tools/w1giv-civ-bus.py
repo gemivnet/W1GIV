@@ -21,7 +21,7 @@ PTT command on these radios' CI-V, and T answers -11.
 CI-V framing: FE FE <to> <from> <cmd> [data] FD; the controller is E0. On a one-wire bus the controller hears its own
 frames back (the echo), which is skipped. FB = ok, FA = refused, FC = a collision (sent again).
 """
-import json, os, random, socket, socketserver, sys, threading, time
+import json, random, socketserver, sys, threading, time
 
 CONTROLLER = 0xE0
 
@@ -131,7 +131,7 @@ class Bus:
         frame = bytes([0xFE, 0xFE, address, CONTROLLER]) + bytes(payload) + b'\xfd'
         with self.lock:
             last = 'no answer'
-            for attempt in range(self.retries + 1):
+            for _attempt in range(self.retries + 1):
                 try:
                     p = self._port()
                     p.reset_input_buffer(); self.buf.clear()

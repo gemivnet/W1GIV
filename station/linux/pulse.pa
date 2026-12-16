@@ -1,0 +1,7 @@
+# PulseAudio for the headless station: the radio's USB sound card found through ALSA (no udev in a container), a
+# control socket for pactl/parec, and a null sink kept as a fallback so WSJT-X always has a device to open.
+load-module module-detect
+load-module module-native-protocol-unix
+load-module module-null-sink sink_name=w1giv_null sink_properties=device.description=No_radio_audio
+load-module module-always-sink
+load-module module-stream-restore restore_device=false

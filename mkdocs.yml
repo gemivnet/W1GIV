@@ -1,0 +1,77 @@
+site_name: W1GIV
+site_url: https://w1giv.com/
+site_description: >-
+  W1GIV is a free, self-hosted station manager for amateur radio: one log kept in step with LoTW, QRZ and Club Log,
+  FT8 through WSJT-X from the browser, awards, rigs, antennas, spots, satellites and nets.
+repo_url: https://github.com/gemivnet/W1GIV
+repo_name: gemivnet/W1GIV
+edit_uri: edit/main/docs/
+copyright: W1GIV is free software under the GNU AGPL v3. Screenshots show invented demo data.
+docs_dir: docs
+exclude_docs: |
+  screenshots/*.svg
+
+theme:
+  name: material
+  custom_dir: overrides
+  font: false
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: red
+      toggle: { icon: material/weather-night, name: Dark }
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: red
+      toggle: { icon: material/weather-sunny, name: Light }
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - search.suggest
+
+hooks:
+  - overrides/hooks/home_title.py
+
+plugins:
+  - search
+  - social
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc: { permalink: true }
+  - pymdownx.superfences:
+      custom_fences:
+        - { name: mermaid, class: mermaid, format: !!python/name:pymdownx.superfences.fence_code_format }
+  - pymdownx.details
+
+extra_javascript:
+  - path: assets/javascripts/analytics.js
+    type: module
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Quick start: getting-started/quick-start.md
+      - How it works: getting-started/how-it-works.md
+  - Station computer:
+      - Windows: station/windows.md
+      - Linux, headless: station/linux.md
+      - Radios: station/radios.md
+      - What it sets in WSJT-X: station/wsjtx.md
+      - Remote rigs (rigctld on a Pi): station/remote-rigs.md
+  - Operating:
+      - Operating safely: operating/safety.md
+      - What the web app does: operating/features.md
+  - Running it:
+      - Configuration: configuration.md
+      - Upgrading and backups: upgrading.md
+      - Security: security.md
+      - Troubleshooting: troubleshooting.md
+  - Reference:
+      - HTTP API: reference/api.md
+      - Command line: reference/cli.md
+  - Developing and releasing: developing.md
+  - Licences and credits: legal.md

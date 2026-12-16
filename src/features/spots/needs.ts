@@ -7,7 +7,7 @@ export interface SpotNeed {
   award: 'DXCC' | 'WAS' | 'WAZ' | 'VUCC';
   /** Entity number, state, CQ zone or 4-character grid. */
   key: string;
-  /** In words: "Mauritius", "OH", "zone 39", "EN52". */
+  /** In words: "Mauritius", "OH", "zone 39", "DM79". */
   name: string;
   status: 'new' | 'unconfirmed';
   /** Only for this band: a DXCC entity already worked elsewhere, or a VUCC grid. */

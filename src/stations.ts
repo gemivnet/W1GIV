@@ -4,8 +4,8 @@
 // 6-character match winning). Only a QSO with no grid at all falls back to the date ranges. A QSO that names a
 // grid no station has, or matches nothing, stays unassigned, and unassigned QSOs are never uploaded.
 //
-// Profile dates (from/to) are local days in the server's time zone (TZ, America/Chicago in production): a Field
-// Day QSO at 19:30 CDT on Sunday is 00:30 UTC Monday, and still belongs to the outing that ends on Sunday.
+// Profile dates (from/to) are local days in the server's time zone (TZ): a Field
+// Day QSO at 18:30 MDT on Sunday is 00:30 UTC Monday, and still belongs to the outing that ends on Sunday.
 //
 // The callsign is STATION_CALLSIGN only (OPERATOR is the person at the key, a guest op, never the station). A
 // profile of that exact call is tried first; failing that, one whose call is the same after dropping a portable

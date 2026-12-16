@@ -53,7 +53,7 @@ function seeded() {
     const L = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
     recs.push({ home, busted, qsl: rnd() < 0.5, f: {
       CALL: `${pfx}${/\d$/.test(pfx!) ? '' : '5'}${L[i % 26]}${L[Math.floor(i / 26)]}Z`, QSO_DATE: t.toISOString().slice(0, 10).replace(/-/g, ''), TIME_ON: t.toISOString().slice(11, 19).replace(/:/g, ''),
-      BAND: pick(['40M', '20M', '6M']), MODE: pick(['CW', 'SSB', 'FT8']), DXCC: dxcc!, CQZ: zone!, STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: home ? 'EN52wa' : 'FN42aa',
+      BAND: pick(['40M', '20M', '6M']), MODE: pick(['CW', 'SSB', 'FT8']), DXCC: dxcc!, CQZ: zone!, STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: home ? 'DM79wa' : 'FN42aa',
       GRIDSQUARE: pick(['EN53', 'EM12', 'FN42', 'CM87']), ...(us ? { STATE: st } : {}), ...(busted ? { APP_W1GIV_BUSTED: 'Y' } : {}),
     } });
   }
@@ -261,7 +261,7 @@ test('nets: a frequency in words becomes one the radio can be set to', () => {
 test('log a pass: what LoTW needs to match a satellite contact', () => {
   const iss: SatInfo = { norad: 25544, sat: 'ISS', name: 'ISS', epoch: '', kind: 'FM', mode: 'FM', transmitters: 1, active: true, primary: { description: '', invert: false, uplink: { hz: 145_990_000, mode: 'FM' }, downlink: { hz: 437_800_000, mode: 'FM' } } };
   const now = new Date('2026-12-08T00:05:00Z');
-  const base = { sat: iss, call: 'k9zza', grid: 'EN52', mode: 'FM', time: '', sent: '59', rcvd: '59', now };
+  const base = { sat: iss, call: 'k9zza', grid: 'DM79', mode: 'FM', time: '', sent: '59', rcvd: '59', now };
   const r = passRecord(base);
   assert.ok('rec' in r);
   assert.deepEqual([r.rec.CALL, r.rec.BAND, r.rec.BAND_RX, r.rec.FREQ, r.rec.FREQ_RX, r.rec.PROP_MODE, r.rec.SAT_NAME], ['K9ZZA', '2M', '70CM', '145.990000', '437.800000', 'SAT', 'ARISS']);

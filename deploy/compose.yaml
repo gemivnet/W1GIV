@@ -1,0 +1,25 @@
+# W1GIV server. Put this file and .env (from .env.example) in one folder, then: docker compose up -d
+# Open http://<this computer>:8080 and the setup wizard takes it from there.
+#
+# Upgrading: set W1GIV_VERSION in .env to the new release and run docker compose up -d again. Going back works the
+# same way, unless the newer version changed the database: then the server refuses to start and names the backup it
+# made before the change (docs: Upgrading).
+name: w1giv
+services:
+  w1giv:
+    image: ghcr.io/gemivnet/w1giv:${W1GIV_VERSION:?set W1GIV_VERSION in .env}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TZ: ${TZ:-UTC}
+    ports:
+      # The web app and API. There is no login: anyone who can reach this port can make your station transmit.
+      # Keep it on your own network; never forward it from your router.
+      - "${W1GIV_PORT:-8080}:8080"
+      # WSJT-X's UDP link from the station computer: the same port outside and inside, because the server tells the
+      # station app this number. With W1GIV_WSJTX_PORT=off, delete this line.
+      - "${W1GIV_WSJTX_PORT:-2237}:${W1GIV_WSJTX_PORT:-2237}/udp"
+    volumes:
+      - w1giv-data:/data
+volumes:
+  w1giv-data:

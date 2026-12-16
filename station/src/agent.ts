@@ -1,0 +1,522 @@
+// The station app's jobs. Each is a step that returns how long until it runs again, so the tests can drive them one
+// step at a time against a fake computer and a fake server. Behaviour kept from the scripts this replaces
+// (station/windows/legacy/), each rule there learned on the air:
+//   radio watch   radio connected (its serial port and sound card, two polls in a row): rigctld, WSJT-X, drive and
+//                 noise start; radio gone: drive and noise stop first, then WSJT-X is closed (so it saves its settings,
+//                 forced after 20 s), then rigctld. Nothing restarts while the radio is off.
+//   rigctld       every 30 s: 'ok' clears the trouble, 'radio' (connected, the radio does not answer) waits and
+//                 restarts nothing, 'dead' twice in a row restarts rigctld with a backoff of 30 s doubling to 10 min.
+//                 When the radio answers again WSJT-X is restarted once (at most every 2 min) to clear its rig errors.
+//   drive         the radio sound card's playback level as the server says (ALC); Hold Tx Freq, the Tx frequency
+//                 box and Enable Tx pressed only when the server asks; Restart radio from the site.
+//   noise         the receive audio, every block, to the Noise page. Receive only.
+//   vna           the NanoVNA's shell commands from the server, port open only while there is work.
+//   update        to the server's version, only when the server says the station is idle; never while transmitting.
+//   link          the server out of reach for over 60 s while WSJT-X runs: Halt Tx pressed once. Nothing else stops a
+//                 transmission when the operator's control link (the web page, through the server) is gone; 47 CFR
+//                 97.213(b) asks for no more than 3 minutes. Nothing is started again when the server comes back.
+import { createHash } from 'node:crypto';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, createWriteStream } from 'node:fs';
+import { hostname, networkInterfaces, tmpdir, arch } from 'node:os';
+import { dirname, join } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { Client } from './client.js';
+import { editIni, wantedSettings } from './ini.js';
+import { log, logChange } from './log.js';
+import { parseModels, powerOn, rigHealth, syncRadioClock, type RigModel } from './rigctl.js';
+import type { Devices, Platform } from './platform/types.js';
+import { RELEASE_PUBLIC_KEY, releaseSigned } from './release-key.js';
+
+export const REPO = 'gemivnet/W1GIV';
+
+export interface RadioConfig { model: number; port: string; baud?: number; civ?: string; rigctldPort?: number; extra?: string }
+export interface StationConfig {
+  radio?: RadioConfig; audio?: { playback?: string; capture?: string }; wsjtx?: { path?: string; manage?: boolean };
+  jobs?: { drive?: boolean; noise?: boolean; vna?: boolean; clock?: boolean }; udp?: string; autoUpdate?: boolean;
+}
+export interface HelloAnswer {
+  id: number; name: string; config: StationConfig; server: { version: string };
+  update: { version: string } | null; idle: { idle: boolean; reason: string };
+  station?: { callsign?: string; grid?: string } | null; udp?: { host?: string | null; port?: number | null } | null;
+}
+type JobState = { state: string; detail?: string };
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const RELEASE = /^\d+\.\d+\.\d+(-[\w.]+)?$/;
+
+export class Agent {
+  config: StationConfig = {};
+  hello: HelloAnswer | null = null;
+  jobs: Record<string, JobState> = {};
+  problems = new Set<string>();
+  devices: Devices | null = null;
+  models: RigModel[] | null = null;
+  wsjtxExe: string | null = null;
+  wsjtxVersion: string | undefined;
+  rigctldExe: string | null = null;
+  /** The station (rigctld, WSJT-X, drive, noise) is meant to run: the radio is connected, or WSJT-X is not managed here. */
+  stationOn = false;
+  // radio watch
+  private seen: boolean | null = null;
+  private seenCount = 0;
+  radioPresent = false;
+  // rigctld
+  private rigChild: ChildProcess | null = null;
+  private rigWanted = false;
+  rigBad = 0;
+  rigBackoff = 30_000;
+  radioDown = false;
+  needWsjtx = false;
+  private settingsTried = '';
+  nextRig = 0;
+  nextClock = 0;
+  lastWsjtxRestart = 0;
+  rigState: 'ok' | 'radio' | 'dead' | 'gone' | null = null;
+  // drive
+  private hold: boolean | null = null;
+  private nextHold = 0;
+  // noise
+  private noiseStarted = false;
+  private nextNoiseStart = 0;
+  // vna
+  private vnaLastUse = 0;
+  private vnaOpen = false;
+  private vnaErr: string | null = null;
+  // update
+  updateState: JobState = { state: 'current' };
+  private updateTried = new Map<string, number>();
+  private fullReportAt = 0;
+  // link
+  lastServerOk: number;
+  private haltedForOutage = false;
+
+  /** The key SHA256SUMS must be signed with (tests swap it). */
+  releaseKey = RELEASE_PUBLIC_KEY;
+
+  constructor(readonly p: Platform, readonly client: Client, readonly version: string, readonly home: string, private now = () => Date.now()) {
+    this.lastServerOk = now();
+  }
+
+  private serverOk(): void {
+    if (this.haltedForOutage) log('link', 'the server answers again (Enable Tx stays off until the operator turns it on)');
+    this.lastServerOk = this.now(); this.haltedForOutage = false;
+  }
+
+  // ── what the app reports ────────────────────────────────────────────────────────────────────────────────────
+  private manage = () => this.config.wsjtx?.manage !== false;
+  private rigPort = () => this.config.radio?.rigctldPort ?? 4532;
+  private on = (k: keyof NonNullable<StationConfig['jobs']>) => this.config.jobs?.[k] !== false;
+  private set(job: string, state: string, detail?: string) {
+    const was = this.jobs[job];
+    this.jobs[job] = { state, detail };
+    if (!was || was.state !== state || was.detail !== detail) log(job, detail ? `${state}: ${detail}` : state);
+  }
+
+  lanAddresses(): string[] {
+    return Object.values(networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i!.address);
+  }
+
+  async report(full: boolean): Promise<Record<string, unknown>> {
+    this.problems.clear();
+    const r = this.config.radio;
+    if (this.manage() && (!r?.model || !r.port)) this.problems.add('Choose the radio (model and serial port) on the Station Computer page.');
+    if (this.on('drive') && !this.config.audio?.playback) this.problems.add('Choose the sound device toward the radio (transmit).');
+    if (this.on('noise') && !this.config.audio?.capture) this.problems.add('Choose the sound device from the radio (receive).');
+    if (!this.wsjtxExe) this.problems.add('WSJT-X is not installed on this computer.');
+    if (this.manage() && !this.rigctldExe) this.problems.add('rigctld (hamlib) was not found: it comes with WSJT-X.');
+    const out: Record<string, unknown> = {
+      version: this.version, platform: this.p.name, host: hostname(), arch: arch(),
+      wsjtx: { found: !!this.wsjtxExe, path: this.wsjtxExe ?? undefined, version: this.wsjtxVersion, running: this.wsjtxExe ? (await this.p.processes(this.p.wsjtxImage).catch(() => [])).length > 0 : false },
+      hamlib: { found: !!this.rigctldExe, path: this.rigctldExe ?? undefined },
+      radio: { present: this.radioPresent, answering: this.rigState === 'ok', detail: this.rigState === 'radio' ? 'rigctld runs, the radio does not answer' : undefined },
+      rigctld: { port: this.rigPort(), addresses: this.lanAddresses() },
+      jobs: this.jobs, problems: [...this.problems], update: this.updateState,
+    };
+    if (full) { out.devices = this.devices; if (this.models) out.models = this.models; }
+    return out;
+  }
+
+  // ── hello: config in, report out, update when idle ──────────────────────────────────────────────────────────
+  async discover(): Promise<void> {
+    const w = await this.p.findWsjtx(this.config.wsjtx?.path);
+    this.wsjtxExe = w?.exe ?? null; this.wsjtxVersion = w?.version;
+    this.rigctldExe = await this.p.findRigctld(this.wsjtxExe ?? undefined);
+    this.devices = await this.p.devices().catch((e: Error) => { log('devices', e.message); return this.devices; });
+    if (!this.models && this.rigctldExe) this.models = await listModels(this.rigctldExe).catch(() => null);
+  }
+
+  async helloStep(): Promise<number> {
+    const full = this.now() >= this.fullReportAt;
+    if (full) { await this.discover(); this.fullReportAt = this.now() + 10 * 60_000; }
+    try {
+      const a = await this.client.call<HelloAnswer>('/api/station/hello', await this.report(full), 20_000);
+      const radioChanged = JSON.stringify(a.config.radio ?? null) !== JSON.stringify(this.config.radio ?? null);
+      this.hello = a; this.config = a.config ?? {};
+      this.serverOk();
+      this.set('server', 'ok', `${this.client.server}, version ${a.server.version}`);
+      if (radioChanged && this.rigWanted) { log('rigctld', 'the radio settings changed: starting rigctld again'); await this.haltBeforeRigStop(); await this.stopRigctld(); await this.startRigctld(); }
+      await this.settingsStep(a);
+      await this.updateStep(a);
+    } catch (e) {
+      const m = (e as Error).message;
+      this.set('server', 'error', m);
+      if ((e as { status?: number }).status === 401) this.problems.add(m);
+      return 30_000;
+    }
+    return 60_000;
+  }
+
+  // ── radio watch ─────────────────────────────────────────────────────────────────────────────────────────────
+  async watchStep(): Promise<number> {
+    if (!this.hello) return 5000; // nothing until the server has said what the radio is
+    if (!this.manage()) {
+      // WSJT-X and rigctld are run by hand: the helpers run whenever their sound device is there
+      if (!this.stationOn) { this.stationOn = true; this.set('radio-watch', 'off', 'WSJT-X and rigctld are not started by the station app'); }
+      return 5000;
+    }
+    const r = this.config.radio;
+    if (!r?.port) { this.set('radio-watch', 'waiting', 'no radio chosen yet'); return 5000; }
+    let now: boolean;
+    try { now = await this.p.radioPresent(r.port, this.config.audio?.capture); } catch (e) { this.set('radio-watch', 'error', (e as Error).message); return 5000; }
+    if (now === this.seen) this.seenCount++; else { this.seen = now; this.seenCount = 1; }
+    if (this.seenCount >= 2 && now !== this.radioPresent) {
+      this.radioPresent = now;
+      if (now) { log('radio-watch', `radio connected (${r.port}): starting rigctld, WSJT-X and the helpers`); await this.startStation(); }
+      else { log('radio-watch', `radio disconnected (${r.port} gone): stopping the helpers, WSJT-X and rigctld`); await this.stopStation(); }
+    }
+    this.set('radio-watch', 'ok', this.radioPresent ? 'radio connected' : 'radio not connected');
+    return 5000;
+  }
+
+  async startStation(): Promise<void> {
+    if (!this.rigWanted) await this.startRigctld();
+    await sleep(3000);
+    if (this.wsjtxExe && !(await this.p.processes(this.p.wsjtxImage)).length) await this.startWsjtx();
+    this.stationOn = true;
+    this.nextRig = this.now() + 30_000;
+  }
+
+  async stopStation(): Promise<void> {
+    // the helpers first: the drive job would otherwise start rigctld again
+    this.stationOn = false;
+    await this.p.noiseStop(); this.noiseStarted = false;
+    if (this.wsjtxExe) log('wsjtx', `close: ${await this.p.closeWsjtx(20_000).catch((e: Error) => e.message)}`);
+    await this.stopRigctld();
+    this.rigState = null; this.radioDown = false; this.rigBad = 0; this.needWsjtx = false;
+  }
+
+  // ── rigctld ─────────────────────────────────────────────────────────────────────────────────────────────────
+  rigArgs(): string[] {
+    const r = this.config.radio!;
+    const a = ['-m', String(r.model), '-r', r.port, '-s', String(r.baud ?? 19200)];
+    if (r.civ) a.push('-c', r.civ.startsWith('0x') ? r.civ : `0x${r.civ}`);
+    if (r.extra) a.push('-C', r.extra);
+    // the server reaches it over the LAN; the computer's firewall decides from where (docs/station.md)
+    a.push('-T', '0.0.0.0', '-t', String(this.rigPort()));
+    return a;
+  }
+
+  async rigctldPids(): Promise<number[]> {
+    const port = String(this.rigPort());
+    const all = (await Promise.all(this.p.rigctldImages.map((i) => this.p.processes(i).catch(() => [])))).flat();
+    return all.filter((x) => new RegExp(`(-t|--port)[ =]?${port}(\\s|$)`).test(x.cmd) || !/-t\s/.test(x.cmd)).map((x) => x.pid);
+  }
+
+  async startRigctld(): Promise<void> {
+    this.rigWanted = true;
+    if (!this.rigctldExe || !this.config.radio?.model) { this.set('rigctld', 'waiting', !this.rigctldExe ? 'rigctld not found' : 'no radio chosen'); return; }
+    if ((await this.rigctldPids()).length) { this.set('rigctld', 'ok', 'already running'); return; }
+    this.spawnRigctld();
+  }
+
+  private spawnRigctld(): void {
+    const exe = this.rigctldExe!, args = this.rigArgs();
+    const c = spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: true, cwd: dirname(exe) });
+    this.rigChild = c;
+    this.set('rigctld', 'ok', `started: ${args.join(' ')}`);
+    c.on('exit', (code) => {
+      if (this.rigChild !== c) return;
+      this.rigChild = null;
+      log('rigctld', `exited with code ${code}`);
+      // like the old .cmd loop: started again after 2 s while it is wanted
+      if (this.rigWanted) setTimeout(() => { if (this.rigWanted && !this.rigChild) void this.rigctldPids().then((p) => { if (!p.length && this.rigWanted) this.spawnRigctld(); }); }, 2000);
+    });
+    c.on('error', (e) => { log('rigctld', `could not start ${exe}: ${e.message}`); if (this.rigChild === c) this.rigChild = null; });
+  }
+
+  /** Before rigctld is stopped under a running WSJT-X: Halt Tx, and a moment for WSJT-X to unkey through rigctld,
+   *  so the radio is never left keyed with nothing left to unkey it. */
+  async haltBeforeRigStop(): Promise<void> {
+    if (!this.wsjtxExe || !(await this.p.processes(this.p.wsjtxImage).catch(() => [])).length) return;
+    log('rigctld', `Halt Tx first: ${await this.p.pressHaltTx().catch((e: Error) => e.message)}`);
+    await sleep(1500);
+  }
+
+  async stopRigctld(): Promise<void> {
+    this.rigWanted = false;
+    const c = this.rigChild; this.rigChild = null;
+    c?.kill();
+    for (const pid of await this.rigctldPids()) this.p.kill(pid);
+    this.set('rigctld', 'off');
+  }
+
+  async restartWsjtx(why: string, force = false): Promise<void> {
+    if (!this.wsjtxExe || !this.manage()) return;
+    if (!force && this.now() - this.lastWsjtxRestart < 120_000) return;
+    this.lastWsjtxRestart = this.now();
+    log('wsjtx', `restarting WSJT-X: ${why}`);
+    await this.p.closeWsjtx(20_000).catch(() => '');
+    await sleep(2000);
+    await this.startWsjtx();
+  }
+
+  async rigStep(): Promise<number> {
+    if (!this.stationOn || !this.manage() || !this.rigWanted) return 5000;
+    if (this.now() < this.nextRig) return Math.min(5000, this.nextRig - this.now());
+    this.nextRig = this.now() + 30_000;
+    const running = (await this.rigctldPids()).length > 0;
+    const state = running ? await rigHealth(this.rigPort()) : 'gone';
+    this.rigState = state;
+    if (state === 'ok') {
+      this.rigBad = 0; this.rigBackoff = 30_000;
+      if (this.radioDown) log('rigctld', 'radio answering again');
+      if (this.radioDown || this.needWsjtx) await this.restartWsjtx('rig back');
+      if (this.on('clock') && (this.radioDown || this.now() >= this.nextClock)) {
+        this.nextClock = this.now() + 3600_000;
+        const m = await syncRadioClock(this.rigPort()).catch(() => null);
+        if (m) log('rigctld', m);
+      }
+      this.radioDown = false; this.needWsjtx = false;
+      this.set('rigctld', 'ok', 'radio answering');
+    } else if (state === 'radio') {
+      this.rigBad = 0;
+      if (!this.radioDown) log('rigctld', 'radio not answering (off or unplugged?): waiting, nothing restarted');
+      this.radioDown = true;
+      this.set('rigctld', 'waiting', 'the radio does not answer');
+    } else {
+      this.rigBad++;
+      if (this.rigBad >= 2) {
+        log('rigctld', `rigctld ${state}: restarting it`);
+        await this.haltBeforeRigStop(); await this.stopRigctld(); await this.startRigctld();
+        // a rigctld that keeps failing waits longer each time instead of a restart storm
+        this.rigBad = 0; this.needWsjtx = true; this.nextRig = this.now() + this.rigBackoff; this.rigBackoff = Math.min(this.rigBackoff * 2, 600_000);
+      }
+    }
+    return 5000;
+  }
+
+  /** "Restart radio" from the site: rigctld fresh, a CAT power-on, WSJT-X fresh, past the watchdog's limits. */
+  async restartRadioLink(): Promise<void> {
+    log('rigctld', 'restart asked from the site: rigctld, power on, WSJT-X');
+    await this.haltBeforeRigStop(); await this.stopRigctld(); await this.startRigctld();
+    await sleep(5000);
+    try { log('rigctld', `power on: ${(await powerOn(this.rigPort())).trim()}`); } catch { log('rigctld', 'power on: no answer'); }
+    await sleep(3000);
+    await this.restartWsjtx('restart asked from the site', true);
+    this.rigBad = 0; this.radioDown = false; this.needWsjtx = false; this.rigBackoff = 30_000;
+    this.nextRig = this.now() + 40_000;
+  }
+
+  // ── WSJT-X settings and start ───────────────────────────────────────────────────────────────────────────────
+  /** What WSJT-X.ini needs changed for this station (nothing is written). */
+  wsjtxSettingsEdit(): { ini: string; text: string; next: string; changed: string[] } {
+    const ini = this.p.wsjtxIni();
+    const text = existsSync(ini) ? readFileSync(ini, 'utf8') : '';
+    const st = this.hello?.station ?? {};
+    const udpHost = this.hello?.udp?.host ?? new URL(this.client.server).hostname;
+    const { text: next, changed } = editIni(text, wantedSettings({
+      call: st.callsign, grid: st.grid, rigctldPort: this.rigPort(), udpHost, udpPort: this.hello?.udp?.port ?? 2237,
+      soundIn: this.config.audio?.capture, soundOut: this.config.audio?.playback,
+    }));
+    return { ini, text, next, changed };
+  }
+
+  /** WSJT-X already running with settings the station needs changed (it was open before the app, or the server's
+   *  settings changed): WSJT-X reads its ini only at start, so it is closed and started again, but only while the
+   *  station is idle (no transmission for 30 min, or the radio off). Until then the Station page says it waits. */
+  async settingsStep(a: HelloAnswer): Promise<void> {
+    if (!this.stationOn || !this.wsjtxExe || !this.manage()) return;
+    if (!(await this.p.processes(this.p.wsjtxImage).catch(() => [])).length) return;
+    let changed: string[];
+    try { changed = this.wsjtxSettingsEdit().changed; } catch { return; }
+    if (!changed.length) return;
+    const key = changed.join(', ');
+    if (key === this.settingsTried) { this.set('wsjtx', 'error', `WSJT-X did not keep these settings after a restart: ${key}`); return; }
+    if (!a.idle.idle) { this.set('wsjtx', 'waiting', `settings to change (${key}) wait until the station is idle: ${a.idle.reason}`); return; }
+    this.settingsTried = key;   // one try per set of settings: never a restart loop
+    await this.restartWsjtx(`its settings need changing (${key})`, true);
+  }
+
+  /** Write what the station needs into WSJT-X.ini, only while WSJT-X is closed. Returns the keys changed. */
+  async applyWsjtxSettings(): Promise<string[]> {
+    if ((await this.p.processes(this.p.wsjtxImage)).length) return [];
+    const { ini, text, next, changed } = this.wsjtxSettingsEdit();
+    if (!changed.length) return [];
+    mkdirSync(dirname(ini), { recursive: true });
+    if (text && !existsSync(`${ini}.before-w1giv-station`)) copyFileSync(ini, `${ini}.before-w1giv-station`);
+    writeFileSync(ini, next);
+    log('wsjtx', `settings written: ${changed.join(', ')}`);
+    return changed;
+  }
+
+  async startWsjtx(): Promise<void> {
+    if (!this.wsjtxExe) return;
+    await this.applyWsjtxSettings().catch((e: Error) => log('wsjtx', `settings not written: ${e.message}`));
+    this.p.startWsjtx(this.wsjtxExe);
+    this.set('wsjtx', 'ok', 'started');
+  }
+
+  // ── drive: the radio's transmit level, and the presses the server asks for ────────────────────────────────────
+  async driveStep(): Promise<number> {
+    const device = this.config.audio?.playback;
+    if (!this.stationOn || !this.on('drive') || !device) { this.set('drive', 'off'); return 5000; }
+    try {
+      const vol = await this.p.volumeGet(device);
+      if (vol < 0) { this.set('drive', 'waiting', `no playback device named like ${device}`); return 30_000; }
+      if (this.now() >= this.nextHold) { this.nextHold = this.now() + 5000; this.hold = await this.p.hold(false).catch(() => null); }
+      const r = await this.client.call<{ volume?: number | null; pollMs?: number; tickHold?: boolean; txDf?: number; enableTx?: boolean; restartRig?: boolean; restartWsjtx?: boolean }>(
+        '/api/wsjtx/audio', { volume: Math.round(vol * 1000) / 1000, hold: this.hold }, 5000);
+      if (r.volume !== null && r.volume !== undefined) await this.p.volumeSet(device, r.volume);
+      if (r.tickHold) this.hold = await this.p.hold(true).catch(() => null);
+      if (r.txDf) logChange('drive.txdf', `Tx frequency ${r.txDf} Hz: ${await this.p.setTxDf(r.txDf).catch((e: Error) => e.message)}`);
+      if (r.enableTx) log('drive', `Enable Tx asked by the server: ${await this.p.pressEnableTx().catch((e: Error) => e.message)}`);
+      if (r.restartRig && this.manage()) await this.restartRadioLink();
+      if (r.restartWsjtx) await this.restartWsjtx('keyed with 0 W out: no audio reaching the radio');
+      this.serverOk();
+      this.set('drive', 'ok', `level ${Math.round(vol * 100)}%`);
+      return r.pollMs && r.pollMs > 0 ? r.pollMs : 5000;
+    } catch (e) {
+      this.set('drive', 'error', (e as Error).message);
+      return 10_000;
+    }
+  }
+
+  // ── noise: the receive audio meter ───────────────────────────────────────────────────────────────────────────
+  async noiseStep(): Promise<number> {
+    const device = this.config.audio?.capture;
+    if (!this.stationOn || !this.on('noise') || !device) { if (this.noiseStarted) { await this.p.noiseStop(); this.noiseStarted = false; } this.set('noise', 'off'); return 5000; }
+    let d = await this.p.noiseDrain().catch(() => null);
+    if ((!this.noiseStarted || (d && d.idleMs > 10_000)) && this.now() >= this.nextNoiseStart) {
+      const e = await this.p.noiseStart(device).catch((x: Error) => x.message);
+      this.noiseStarted = e === ''; this.nextNoiseStart = this.now() + 30_000;
+      logChange('noise.device', this.noiseStarted ? `listening to ${device}` : `could not listen: ${e}`);
+      d = await this.p.noiseDrain().catch(() => null);
+    }
+    const body = `{"sent":${this.now()},"device":${JSON.stringify(d?.device ?? '')},"error":${JSON.stringify(d?.error ?? '')},"blocks":${JSON.stringify(d?.blocks ?? [])}}`;
+    try {
+      const r = await this.client.call<{ pollMs?: number }>('/api/noise/audio', body, 5000);
+      this.serverOk();
+      this.set('noise', this.noiseStarted ? 'ok' : 'waiting', this.noiseStarted ? undefined : d?.error || 'the device is not there');
+      return r.pollMs && r.pollMs > 0 ? r.pollMs : 1000;
+    } catch (e) { this.set('noise', 'error', (e as Error).message); return 5000; }
+  }
+
+  // ── control link ─────────────────────────────────────────────────────────────────────────────────────────────
+  // Its own check of the server every 15 s (the other jobs may all be off, and hello waits on a device scan), so a
+  // Halt comes only from 60 s without any answer. The Halt is pressed again every 5 s until it works.
+  async linkStep(): Promise<number> {
+    if (this.now() - this.lastServerOk >= 15_000) {
+      try { await this.client.call('/api/station/beat', {}, 5000); this.serverOk(); } catch { /* counted below */ }
+    }
+    if (this.haltedForOutage || this.now() - this.lastServerOk < 60_000) return 5000;
+    if (!this.wsjtxExe || !(await this.p.processes(this.p.wsjtxImage).catch(() => [])).length) return 5000;
+    const secs = Math.round((this.now() - this.lastServerOk) / 1000);
+    try {
+      const r = await this.p.pressHaltTx();
+      this.haltedForOutage = true;
+      log('link', `no answer from the server for ${secs} s: Halt Tx in WSJT-X (${r})`);
+    } catch (e) {
+      log('link', `no answer from the server for ${secs} s: Halt Tx did not work (${(e as Error).message}), trying again`);
+    }
+    return 5000;
+  }
+
+  // ── NanoVNA ──────────────────────────────────────────────────────────────────────────────────────────────────
+  async vnaStep(): Promise<number> {
+    if (!this.on('vna')) { this.set('vna', 'off'); return 30_000; }
+    const port = await this.p.vnaFind().catch(() => null);
+    if (!port && this.vnaOpen) { await this.p.vnaClose(); this.vnaOpen = false; }
+    let r: { job?: { id: number; commands: { cmd: string; timeoutMs: number }[] } | null };
+    try { r = await this.client.call('/api/vna/agent', { present: !!port, port, host: hostname(), error: this.vnaErr }, 40_000); } catch { return 10_000; }
+    if (r.job) {
+      let outputs: string[] = [], error: string | null = null;
+      try { outputs = await this.p.vnaRun(r.job.commands); this.vnaOpen = true; this.vnaErr = null; } catch (e) { error = (e as Error).message; this.vnaErr = error; this.vnaOpen = false; }
+      this.vnaLastUse = this.now();
+      await this.client.call('/api/vna/agent/result', { id: r.job.id, outputs, error }, 30_000).catch(() => {});
+    }
+    if (this.vnaOpen && this.now() - this.vnaLastUse > 15_000) { await this.p.vnaClose(); this.vnaOpen = false; }
+    this.set('vna', port ? 'ok' : 'waiting', port ? `NanoVNA on ${port}` : 'no NanoVNA plugged in');
+    return 0;
+  }
+
+  // ── update ───────────────────────────────────────────────────────────────────────────────────────────────────
+  async updateStep(a: HelloAnswer): Promise<void> {
+    const want = a.update?.version;
+    if (!want || !RELEASE.test(want) || want === this.version) { this.updateState = { state: 'current' }; return; }
+    if (!a.idle.idle) { this.updateState = { state: 'waiting', detail: `version ${want} waits until the station is idle (${a.idle.reason})` }; return; }
+    const last = this.updateTried.get(want);
+    if (last !== undefined && this.now() - last < 3600_000) return; // one try an hour per version
+    this.updateTried.set(want, this.now());
+    try {
+      this.updateState = { state: 'installing', detail: `version ${want}` };
+      log('update', `updating ${this.version} -> ${want} (the station is idle: ${a.idle.reason})`);
+      if (this.p.name === 'win32') await this.updateWindows(want);
+      else this.updateLinux(want);
+    } catch (e) {
+      this.updateState = { state: 'failed', detail: (e as Error).message };
+      log('update', `failed: ${(e as Error).message}`);
+    }
+  }
+
+  /** Download the release's installer and its checksums from GitHub (never from the server), check, run it silently. */
+  async updateWindows(version: string, fetchImpl: typeof fetch = fetch): Promise<string> {
+    const base = `https://github.com/${REPO}/releases/download/v${version}`;
+    const file = `W1GIV-Station-Setup-${version}.exe`;
+    const sums = await (await fetchImpl(`${base}/SHA256SUMS`, { signal: AbortSignal.timeout(60_000) })).text();
+    const sig = await (await fetchImpl(`${base}/SHA256SUMS.sig`, { signal: AbortSignal.timeout(60_000) })).text();
+    if (!releaseSigned(sums, sig, this.releaseKey)) throw new Error(`SHA256SUMS of ${version} is not signed by the W1GIV release key: not installed`);
+    const line = sums.split(/\r?\n/).find((l) => l.trim().endsWith(` ${file}`) || l.trim().endsWith(`*${file}`));
+    const want = line?.trim().split(/\s+/)[0]?.toLowerCase();
+    if (!want || !/^[0-9a-f]{64}$/.test(want)) throw new Error(`SHA256SUMS of ${version} does not list ${file}`);
+    const target = join(tmpdir(), file);
+    const res = await fetchImpl(`${base}/${file}`, { signal: AbortSignal.timeout(10 * 60_000) });
+    if (!res.ok || !res.body) throw new Error(`download of ${file}: HTTP ${res.status}`);
+    await pipeline(Readable.fromWeb(res.body as never), createWriteStream(target));
+    const got = createHash('sha256').update(readFileSync(target)).digest('hex');
+    if (got !== want) throw new Error(`${file} does not match its checksum: not installed`);
+    // the installer stops this app, replaces it and starts it again; WSJT-X and rigctld keep running
+    spawn(target, ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/UPDATE'], { detached: true, stdio: 'ignore' }).unref();
+    return target;
+  }
+
+  /** The image cannot replace itself: the host's updater (installed by install-station.sh) pulls this tag. */
+  updateLinux(version: string): void {
+    writeFileSync(join(this.home, 'desired-version'), `${version}\n`);
+    this.updateState = { state: 'waiting', detail: `the host updater pulls version ${version}` };
+  }
+}
+
+/** `rigctld -l`: every radio model this hamlib knows. */
+export function listModels(exe: string): Promise<RigModel[]> {
+  return new Promise((resolve, reject) => {
+    const c = spawn(exe, ['-l'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    let out = '';
+    c.stdout!.on('data', (d) => { out += d.toString(); });
+    const t = setTimeout(() => c.kill(), 15_000);
+    c.on('exit', () => { clearTimeout(t); resolve(parseModels(out)); });
+    c.on('error', (e) => { clearTimeout(t); reject(e); });
+  });
+}
+
+/** Run a step function forever: it returns the wait before its next run. A throw is logged and retried in 10 s. */
+export function loop(name: string, step: () => Promise<number>, stop: { stopped: boolean }): void {
+  void (async () => {
+    while (!stop.stopped) {
+      let wait = 10_000;
+      try { wait = await step(); } catch (e) { log(name, `step failed: ${(e as Error).message}`); }
+      if (wait > 0) await sleep(wait);
+    }
+  })();
+}

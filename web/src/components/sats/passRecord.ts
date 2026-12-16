@@ -26,7 +26,7 @@ export function passRecord(x: PassEntry): { rec: Record<string, string> } | { er
     t.setUTCHours(+m[1]!, +m[2]!, 0, 0);
     if (t.getTime() > x.now.getTime() + 60_000) t.setUTCDate(t.getUTCDate() - 1);
   }
-  if (x.grid && !/^[A-R]{2}\d{2}([A-X]{2}(\d{2})?)?$/i.test(x.grid)) return { error: 'That grid does not look right. It is two letters and two digits, like EN52.' };
+  if (x.grid && !/^[A-R]{2}\d{2}([A-X]{2}(\d{2})?)?$/i.test(x.grid)) return { error: 'That grid does not look right. It is two letters and two digits, like DM79.' };
   const bandRx = down && bandOf(down.hz), fm = x.sat.kind === 'FM';
   const rec: Record<string, string> = {
     CALL: call, QSO_DATE: `${t.getUTCFullYear()}${pad(t.getUTCMonth() + 1)}${pad(t.getUTCDate())}`, TIME_ON: `${pad(t.getUTCHours())}${pad(t.getUTCMinutes())}${pad(t.getUTCSeconds())}`,

@@ -163,6 +163,7 @@ export default function Rules() {
         <div style={{ fontSize: 12, color: 'var(--muted)' }}>
           Current as of {d.asOf} (eCFR), fetched {when(d.fetchedAt)}.
           {d.error && <> The last refresh failed ({d.error}), so this is the earlier copy.</>}
+          {' '}Text from the eCFR, which may lag the official Code of Federal Regulations and the Federal Register. The station notes are plain-language readings, not legal advice.
         </div>
       )}
     </section>

@@ -1,5 +1,5 @@
 """Tests for w1giv-noise-mac.py on a simulated IC-7100 (a pseudo-terminal answering CI-V). Run: python3 -I this file."""
-import importlib.util, json, os, pty, sys, tempfile, threading, time, tty, unittest
+import importlib.util, json, os, pty, tempfile, threading, time, tty, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location('mac', os.path.join(HERE, 'w1giv-noise-mac.py'))

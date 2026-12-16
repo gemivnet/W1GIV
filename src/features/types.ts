@@ -14,6 +14,8 @@ export interface Ctx {
   params: Record<string, string>;
   /** Request body: JSON-parsed when the client sent JSON, else the raw text. */
   body: () => Promise<unknown>;
+  /** The request body as bytes (an uploaded file), at most `max` bytes (413 past it). */
+  raw: (max?: number) => Promise<Buffer>;
 }
 
 export interface Route {

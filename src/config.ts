@@ -60,8 +60,25 @@ export interface Config {
   clublogToken?: string;
 }
 
+/** The data folder: W1GIV_DATA, else ./data. */
+export const dataDirOf = (env: NodeJS.ProcessEnv = process.env) => env.W1GIV_DATA ?? join(process.cwd(), 'data');
+
+/**
+ * After a setting changed on the page (src/settings.ts): take the credentials and times from the environment again,
+ * in place, so every part of the server holding this Config sees them. Station profiles are not touched here.
+ */
+export function refreshSecrets(cfg: Config, env: NodeJS.ProcessEnv = process.env): void {
+  cfg.lotw = { username: env.LOTW_USERNAME, password: env.LOTW_PASSWORD, baseUrl: env.LOTW_BASE_URL ?? 'https://lotw.arrl.org' };
+  cfg.tqsl = { ...cfg.tqsl, keyPassword: env.TQSL_KEY_PASSWORD };
+  cfg.p12Password = env.P12_PASSWORD || undefined;
+  cfg.syncAt = env.SYNC_AT ?? '03:30';
+  cfg.kumaPushUrl = env.KUMA_PUSH_URL || undefined;
+  cfg.qrzLogbooks = parseQrzLogbooks(env.QRZ_LOGBOOKS);
+  cfg.clublogToken = env.CLUBLOG_TOKEN?.trim() || undefined;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const dataDir = env.W1GIV_DATA ?? join(process.cwd(), 'data');
+  const dataDir = dataDirOf(env);
   const stationsPath = env.W1GIV_STATIONS ?? join(dataDir, 'stations.yaml');
   return {
     dataDir,
