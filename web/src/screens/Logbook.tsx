@@ -1,5 +1,5 @@
 // Logbook: every QSO from every station, live from /api/qsos. Archive stations show dimmed and read-only.
-// LoTW and QRZ Logbook state side by side (QRZ only for stations with a QRZ logbook; it never counts for awards). The
+// LoTW, QRZ Logbook and Club Log state side by side (QRZ only for stations with a QRZ logbook; QRZ and Club Log never count for awards). The
 // status card (server, LoTW, QRZ, Club Log, feeds) sits under the header; the header's buttons push the log out.
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { api, useLoad, type ApiError, type Qso } from '../api';
@@ -12,7 +12,7 @@ import { CallLink } from '../components/CallLink';
 import { Link } from '../router';
 import { gridPath } from '../geo';
 import { qrzApi, qrzChip, runLine } from '../api/qrz';
-import { clublogApi, clublogLine } from '../api/clublog';
+import { clublogApi, clublogChip, clublogLine } from '../api/clublog';
 import { StatusCard } from '../components/StatusCard';
 import { download } from '../adif';
 import { AddQso } from '../components/log/AddQso';
@@ -36,6 +36,9 @@ const QRZ_F: { value: string; label: string }[] = [
   { value: '', label: 'QRZ: Any' }, { value: 'confirmed', label: 'QRZ confirmed' }, { value: 'uploaded', label: 'QRZ uploaded' },
   { value: 'new', label: 'QRZ to upload' }, { value: 'error', label: 'QRZ error' }, { value: 'skip', label: 'QRZ skipped' },
 ];
+const CL_F: { value: string; label: string }[] = [
+  { value: '', label: 'Club Log: Any' }, { value: 'matched', label: 'Club Log matched' }, { value: 'unmatched', label: 'Club Log, no match yet' }, { value: 'error', label: 'Club Log refused' },
+];
 type View = 'all' | 'month' | 'unconfirmed' | 'upload';
 const VIEWS: { value: View; label: string }[] = [
   { value: 'all', label: 'All' }, { value: 'month', label: 'This month' }, { value: 'unconfirmed', label: 'Unconfirmed' }, { value: 'upload', label: 'To upload' },
@@ -51,6 +54,7 @@ export default function Logbook() {
   const [modeF, setModeQ] = useQueryState('mode', '');
   const [confirmed, setConfirmedQ] = useQueryState('confirmed', '');
   const [qrzF, setQrzQ] = useQueryState('qrz', '');
+  const [clF, setClQ] = useQueryState('clublog', '');
   const [archiveF, setArchiveQ] = useQueryState('archive', '1');
   const [q, setQQ] = useQueryState('q', '');
   const [pageQ, setPageQ] = useQueryState('page', '1');
@@ -124,6 +128,8 @@ export default function Logbook() {
   const lastUp = status?.lastUpload;
   // QRZ beside LoTW once any profile has a QRZ logbook
   const qrzOn = !!qrzState.data?.stations.some((s) => s.linked) || rows.some((r) => r.qrz?.linked);
+  // Club Log beside them once it is linked (a match is shown, never counted)
+  const clOn = !!clState.data?.linked || rows.some((r) => r.clublog?.linked);
   const waiting = status?.stations.reduce((a, s) => a + s.to_upload, 0) ?? 0;
   const matches = list.data?.total ?? 0;
   const open = (id: number) => go(qsoUrl(id, search));
@@ -262,6 +268,9 @@ export default function Logbook() {
         {qrzOn && <select className="flt" aria-label="QRZ logbook" value={qrzF} onChange={(e) => filter(setQrzQ)(e.target.value)}>
           {QRZ_F.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>}
+        {clOn && <select className="flt" aria-label="Club Log" value={clF} onChange={(e) => filter(setClQ)(e.target.value)}>
+          {CL_F.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>}
         <div style={{ flex: 1 }} />
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}>
           <input type="checkbox" checked={archive} onChange={(e) => filter(setArchiveQ)(e.target.checked ? '1' : '0')} />Show archive stations
@@ -292,7 +301,7 @@ export default function Logbook() {
             <table className="lb-t">
               <thead><tr>
                 <th style={{ width: 20 }}><input type="checkbox" aria-label="Select all on this page" checked={allOn} onChange={() => setSel(allOn ? new Set() : new Set(rows.map((r) => r.id)))} /></th>
-                <th>{wide ? 'Date' : 'UTC'}</th>{wide && <th>UTC</th>}<th>Call</th>{wide && <><th style={{ width: '34%' }}>Name · place</th><th className="lb2" style={{ textAlign: 'right' }}>Distance</th></>}{wide ? <><th>Band</th><th>Mode</th><th className="lb2">RST</th>{showRig && <th className="lb3">Rig</th>}{showAnt && <th className="lb3">Antenna</th>}</> : <th>Band</th>}{showPwr && <th className="lb3">Power</th>}{showStation && <th className="lb2">Station</th>}<th>{!wide && qrzOn ? 'LoTW · QRZ' : 'LoTW'}</th>{wide && qrzOn && <th>QRZ</th>}
+                <th>{wide ? 'Date' : 'UTC'}</th>{wide && <th>UTC</th>}<th>Call</th>{wide && <><th style={{ width: '34%' }}>Name · place</th><th className="lb2" style={{ textAlign: 'right' }}>Distance</th></>}{wide ? <><th>Band</th><th>Mode</th><th className="lb2">RST</th>{showRig && <th className="lb3">Rig</th>}{showAnt && <th className="lb3">Antenna</th>}</> : <th>Band</th>}{showPwr && <th className="lb3">Power</th>}{showStation && <th className="lb2">Station</th>}<th>{!wide && (qrzOn || clOn) ? ['LoTW', qrzOn && 'QRZ', clOn && 'Club Log'].filter(Boolean).join(' · ') : 'LoTW'}</th>{wide && qrzOn && <th>QRZ</th>}{wide && clOn && <th>Club Log</th>}
               </tr></thead>
               <tbody>
                 {rows.map((r: Qso) => {
@@ -300,6 +309,7 @@ export default function Logbook() {
                   const dim = old ? 'var(--muted)' : undefined;
                   const l = lotw(r);
                   const z = qrzOn ? qrzChip(r) : null;
+                  const k = clOn ? clublogChip(r) : null;
                   const st = stName(r.station);
                   const w = wide ? whoOf(r) : null;
                   const bust = r.fields.APP_W1GIV_BUSTED === 'Y';
@@ -320,13 +330,15 @@ export default function Logbook() {
                       {showPwr && <td className="m lb3" style={{ color: dim }}>{r.fields.TX_PWR ? `${Math.round(Number(r.fields.TX_PWR))} W` : ''}</td>}
                       {showStation && <td className="lb2" style={{ whiteSpace: 'nowrap' }}><span className={old ? 'chip' : 'chip info'}>{st ? `${st.grid}${old ? ' · archive' : ''}` : r.station}</span></td>}
                       {wide ? <td style={{ whiteSpace: 'nowrap' }}><span className={l.cls}>{l.label}</span></td> : (
-                        // phone: the LoTW chip, with a small QRZ chip under it (its color is the state; hover or long-press for words)
+                        // phone: the LoTW chip, with small QRZ and Club Log chips under it (its color is the state; hover or long-press for words)
                         <td><span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start', gap: 3 }}>
                           <span className={l.cls}>{l.label}</span>
                           {z && <span className={z.cls} title={z.title} aria-label={`QRZ: ${z.label}`} style={{ height: 18, fontSize: 11, padding: '0 6px' }}>{z.short}{z.label === 'Confirmed' ? ' ✓' : z.label === 'Error' ? ' !' : ''}</span>}
+                          {k && <span className={k.cls} title={k.title} aria-label={`Club Log: ${k.label}`} style={{ height: 18, fontSize: 11, padding: '0 6px' }}>{k.short}{k.label === 'Matched' ? ' ✓' : k.label === 'Refused' ? ' !' : ''}</span>}
                         </span></td>
                       )}
                       {wide && qrzOn && <td style={{ whiteSpace: 'nowrap' }}>{z && <span className={z.cls} title={z.title}>{z.label}</span>}</td>}
+                      {wide && clOn && <td style={{ whiteSpace: 'nowrap' }}>{k && <span className={k.cls} title={k.title}>{k.label}</span>}</td>}
                     </tr>
                   );
                 })}

@@ -45,7 +45,7 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
     { panel: 'Band map (assisted only)', real: '/api/contest/sessions/:id/bandmap (live spots)' },
     { panel: 'F-keys (CW)', real: 'POST /api/rigs/active/morse (rigctld send_morse)' },
   ] },
-  logbook: { file: 'Logbook.tsx', route: '/logbook', panels: [{ panel: 'Everything', real: '/api/qsos, /api/facets, /api/logentry (add, imports and undo), POST /api/sync, POST /api/qrz/sync, POST /api/clublog/sync; status card: /api/status, /api/health, /api/qrz, /api/clublog' }] },
+  logbook: { file: 'Logbook.tsx', route: '/logbook', panels: [{ panel: 'Everything', real: '/api/qsos, /api/facets, /api/logentry (add, imports and undo), POST /api/sync, POST /api/qrz/sync, POST /api/clublog/sync (list rows carry the Club Log state, ?clublog= filters); status card: /api/status, /api/health, /api/qrz, /api/clublog' }] },
   qso: { file: 'QsoDetail.tsx', route: '/qso/:id', panels: [
     { panel: 'Contact, station, confirmations, fields', real: '/api/qsos/:id, /api/qsos?call=, PUT /api/logentry/:id, /api/logentry/neighbors/:id' },
     { panel: 'Lookup, resolved DXCC entity', real: '/api/lookup/:call (QRZ, FCC license data, callook, cty)' },

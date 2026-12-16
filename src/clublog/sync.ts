@@ -73,7 +73,7 @@ export interface RunOpts {
 }
 
 interface Item { id: number; call: string; adif: string; hash: string; prev: Prev | undefined }
-interface Prev { qso_id: number; call: string; qsoid: string | null; hash: string; status: ClublogStatus; uploaded_at: string | null; matched_at: string | null }
+interface Prev { qso_id: number; call: string; qsoid: string | null; hash: string; status: ClublogStatus; uploaded_at: string | null; matched_at: string | null; error?: string | null; warning?: string | null }
 
 type Row = QsoRow & { sent_at?: string | null; rcvd_at?: string | null };
 
@@ -348,17 +348,26 @@ export interface ClublogQso {
 
 /** One QSO's Club Log state, for the QSO page. */
 export function clublogFor(cfg: Config, log: Log, id: number): ClublogQso | undefined {
-  const r = rows(log, [id])[0];
-  if (!r) return undefined;
-  const p = prevMap(log).get(id);
-  const base = { linked: !!cfg.clublogToken, qsoid: p?.qsoid ?? undefined, uploadedAt: p?.uploaded_at ?? undefined, matchedAt: p?.matched_at ?? undefined };
-  const off = offReason(cfg, r);
-  if (off) return { ...base, status: 'skip', why: off };
-  const rec = record(cfg, r);
-  const row = log.db.prepare('SELECT error, warning FROM clublog_qsos WHERE qso_id = ?').get(id) as { error: string | null; warning: string | null } | undefined;
-  if (!p) return { ...base, status: 'new' };
-  if (p.hash !== rec.hash || p.call !== rec.call) return { ...base, status: 'changed', error: row?.error ?? undefined };
-  return { ...base, status: p.status, error: row?.error ?? undefined, warning: row?.warning ?? undefined };
+  return clublogForRows(cfg, log, [id]).get(id);
+}
+
+/** The Club Log state of a page of QSOs (the Logbook list), read in one go. */
+export function clublogForRows(cfg: Config, log: Log, ids: number[]): Map<number, ClublogQso> {
+  const out = new Map<number, ClublogQso>();
+  if (!ids.length) return out;
+  const marks = ids.map(() => '?').join(',');
+  const prev = new Map((log.db.prepare(`SELECT * FROM clublog_qsos WHERE qso_id IN (${marks})`).all(...ids) as unknown as Prev[]).map((p) => [p.qso_id, p]));
+  for (const r of rows(log, ids)) {
+    const p = prev.get(r.id);
+    const base = { linked: !!cfg.clublogToken, qsoid: p?.qsoid ?? undefined, uploadedAt: p?.uploaded_at ?? undefined, matchedAt: p?.matched_at ?? undefined };
+    const off = offReason(cfg, r);
+    if (off) { out.set(r.id, { ...base, status: 'skip', why: off }); continue; }
+    if (!p) { out.set(r.id, { ...base, status: 'new' }); continue; }
+    const rec = record(cfg, r);
+    const extra = { error: p.error ?? undefined, warning: p.warning ?? undefined };
+    out.set(r.id, p.hash !== rec.hash || p.call !== rec.call ? { ...base, status: 'changed', error: extra.error } : { ...base, status: p.status as ClublogQso['status'], ...extra });
+  }
+  return out;
 }
 
 /** GET /api/clublog and `w1giv clublog status`: never the token itself. */

@@ -29,6 +29,8 @@ export type QrzStatus = 'new' | 'uploaded' | 'confirmed' | 'error' | 'skip';
 export interface QsoFilter {
   station?: string; since?: string; until?: string; lotwStatus?: string; call?: string; notStations?: string[];
   qrzStatus?: string;
+  /** Club Log: matched (the other station's Club Log log has it), unmatched (uploaded, no match yet) or error (refused). */
+  clublog?: string;
   /** Free text: matches the call, or the grid, name, QTH, comment or notes fields. */
   q?: string; band?: string; mode?: string; confirmed?: boolean; sort?: 'time' | 'qsl';
   /** Only these rows (an export of a selection). */
@@ -43,7 +45,7 @@ const orderOf = (f: QsoFilter): string => (f.sort === 'qsl' ? 'lotw_qsl_date DES
 export function qsoFilter(q: URLSearchParams, cfg: { stations: Station[]; qrzLogbooks?: Record<string, string> }): QsoFilter {
   const get = (k: string) => q.get(k) || undefined;
   const f: QsoFilter = {
-    station: get('station'), since: get('since'), until: get('until'), call: get('call'), lotwStatus: get('lotw'), qrzStatus: get('qrz'),
+    station: get('station'), since: get('since'), until: get('until'), call: get('call'), lotwStatus: get('lotw'), qrzStatus: get('qrz'), clublog: get('clublog'),
     q: get('q'), band: get('band'), mode: get('mode'),
     confirmed: q.get('confirmed') === null ? undefined : q.get('confirmed') === 'true' || q.get('confirmed') === '1',
     sort: q.get('sort') === 'qsl' ? 'qsl' : 'time',
@@ -65,6 +67,8 @@ function qsoWhere(f: QsoFilter): { where: string[]; args: (string | number)[] } 
   if (f.until) { where.push('ts <= ?'); args.push(f.until); }
   if (f.lotwStatus) { where.push('lotw_status = ?'); args.push(f.lotwStatus); }
   if (f.qrzStatus) { where.push('qrz_status = ?'); args.push(f.qrzStatus); }
+  const cl = { matched: 'matched_at IS NOT NULL', unmatched: "status = 'uploaded' AND matched_at IS NULL", error: "status = 'error'" }[f.clublog ?? ''];
+  if (cl) where.push(`id IN (SELECT qso_id FROM clublog_qsos WHERE ${cl})`);
   if (f.call) { where.push('call = ?'); args.push(f.call.toUpperCase()); }
   if (f.band) { where.push('band = ?'); args.push(f.band.toUpperCase()); }
   if (f.mode) { where.push('(mode = ? OR submode = ?)'); args.push(f.mode.toUpperCase(), f.mode.toUpperCase()); }

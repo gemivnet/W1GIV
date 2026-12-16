@@ -34,6 +34,22 @@ export function clublogLine(r: ClublogRun): string {
   return `Club Log sync ${r.ok ? 'finished' : 'had a problem'}: ${parts.join(', ')}.${r.error ? ` ${r.error}.` : ''}`;
 }
 
+/** The Logbook's Club Log chip. null: Club Log is not linked. A match is the other station's Club Log log holding the
+ *  same QSO: shown like QRZ's confirmations, never counted for awards. */
+export function clublogChip(q: Qso): { label: string; short: string; cls: string; title: string } | null {
+  const c = q.clublog;
+  if (!c || !c.linked) return null;
+  switch (c.status) {
+    case 'uploaded': return c.matchedAt
+      ? { label: 'Matched', short: 'CL', cls: 'chip ok', title: `${q.call} has this QSO in their Club Log log too (shown only: awards count LoTW)` }
+      : { label: 'Uploaded', short: 'CL', cls: 'chip info', title: `In the Club Log log, no match yet: ${q.call} has not put it in a Club Log log` };
+    case 'error': return { label: 'Refused', short: 'CL', cls: 'chip bad', title: `Club Log refused it: ${c.error ?? 'no reason given'}` };
+    case 'skip': return { label: 'Not sent', short: 'CL', cls: 'chip', title: `Stays off Club Log: ${c.why ?? ''}`.replace(/: $/, '') };
+    case 'changed': return { label: 'To upload', short: 'CL', cls: 'chip warn', title: 'Changed since it went up: Club Log gets the new version with its next sync' };
+    default: return { label: 'To upload', short: 'CL', cls: 'chip warn', title: 'Goes to Club Log with the next sync' };
+  }
+}
+
 /** The Club Log line for a QSO. null: Club Log is not linked (or the server is older). */
 export function clublogText(q: Qso): { label: string; title: string } | null {
   const c = q.clublog;

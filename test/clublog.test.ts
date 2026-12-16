@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { Log } from '../src/db.ts';
 import { parseStations, type Config } from '../src/config.ts';
 import { clublogFields } from '../src/clublog/record.ts';
-import { clublogFor, clublogStatus, clublogSync, logBand, plan } from '../src/clublog/sync.ts';
+import { clublogFor, clublogForRows, clublogStatus, clublogSync, logBand, plan } from '../src/clublog/sync.ts';
 import { sync } from '../src/sync.ts';
 import type { AdifRecord } from '../src/adif.ts';
 
@@ -246,6 +246,25 @@ test('matches: by call, band and time within 15 minutes, on the callsign\'s stat
   const f2 = fakeClublog();
   await clublogSync(cfg, log, { ...fast, fetchImpl: f2.impl, now: () => new Date('2026-01-03T00:00:00Z') });
   assert.ok(f2.calls.some((c) => c.path.includes('/logs/N0CALL/matches') && c.path.includes('since=2026-01-01T00%3A00%3A00Z')));
+});
+
+test('the Logbook list: each row\'s Club Log state in one read, and the matched / no match yet / refused filter', async () => {
+  const { cfg, log } = setup();
+  const a = log.addQso(rec({}), 'import')!;
+  const b = log.addQso(rec({ CALL: 'K2YYY', TIME_ON: '1600' }), 'import')!;
+  const c = log.addQso(rec({ CALL: 'K4BAD', TIME_ON: '1700' }), 'import')!;
+  await clublogSync(cfg, log, { ...fast, fetchImpl: fakeClublog({ status: { K4BAD: 'rejected' }, matches: [{ dxcall: 'K1ZZZ', qsodate: '2025-03-01T15:00:00Z', band: '20', mode: 'CW' }] }).impl });
+  const d = log.addQso(rec({ CALL: 'K5NEW', TIME_ON: '1800' }), 'import')!;
+  const m = clublogForRows(cfg, log, [a.id, b.id, c.id, d.id]);
+  assert.deepEqual([a, b, c, d].map((q) => m.get(q.id)!.status), ['uploaded', 'uploaded', 'error', 'new']);
+  assert.ok(m.get(a.id)!.matchedAt);
+  assert.equal(m.get(b.id)!.matchedAt, undefined);
+  assert.deepEqual(m.get(a.id), clublogFor(cfg, log, a.id), 'the list and the QSO page say the same');
+  const ids = (clublog: string) => log.qsos({ clublog }).map((q) => q.id).sort();
+  assert.deepEqual(ids('matched'), [a.id]);
+  assert.deepEqual(ids('unmatched'), [b.id]);
+  assert.deepEqual(ids('error'), [c.id]);
+  assert.equal(log.countQsos({ clublog: 'matched' }), 1);
 });
 
 test('the record: LoTW confirmation as LOTW_QSL_RCVD, LoTW\'s own QSL_RCVD never as a card, bands lower case', () => {

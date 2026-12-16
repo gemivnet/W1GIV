@@ -16,6 +16,7 @@ export function listParams(search: string): QueryParams {
     confirmed: view === 'unconfirmed' ? false : get('confirmed') === '' ? undefined : get('confirmed') === 'yes',
     lotw: view === 'upload' ? 'new' : undefined,
     qrz: get('qrz') || undefined,
+    clublog: get('clublog') || undefined,
     since: view === 'month' ? month.toISOString() : undefined,
     archive: get('archive') === '0' ? false : undefined,
   };

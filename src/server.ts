@@ -41,7 +41,7 @@ import { listCertificates, type CertInfo } from './lotw/tqsl.js';
 import { processInbox } from './inbox.js';
 import { qrzStatus, qrzSync, type QrzRunSummary } from './qrzlog/sync.js';
 import { kickUploads } from './kick.js';
-import { clublogFor, clublogStatus, clublogSync, type ClublogRun } from './clublog/sync.js';
+import { clublogFor, clublogForRows, clublogStatus, clublogSync, type ClublogRun } from './clublog/sync.js';
 
 /** `linked`: station ids with a QRZ logbook (QRZ_LOGBOOKS); omitted, QRZ state is shown without it. */
 export function qsoJson(r: QsoRow, linked?: Record<string, string>) {
@@ -452,7 +452,7 @@ export function createApp(cfg: Config, log: Log) {
         const q = url.searchParams;
         const get = (k: string) => q.get(k) || undefined;
         const filter: QsoFilter = {
-          station: get('station'), since: get('since'), until: get('until'), call: get('call'), lotwStatus: get('lotw'), qrzStatus: get('qrz'),
+          station: get('station'), since: get('since'), until: get('until'), call: get('call'), lotwStatus: get('lotw'), qrzStatus: get('qrz'), clublog: get('clublog'),
           q: get('q'), band: get('band'), mode: get('mode'),
           confirmed: q.get('confirmed') === null ? undefined : q.get('confirmed') === 'true' || q.get('confirmed') === '1',
           sort: q.get('sort') === 'qsl' ? 'qsl' : 'time',
@@ -474,7 +474,8 @@ export function createApp(cfg: Config, log: Log) {
           return send(res, 200, writeAdif(exportRecords(log, rows, { internal: q.get('internal') === '1' })), 'text/plain');
         }
         res.setHeader('X-Total-Count', String(log.countQsos(filter)));
-        return send(res, 200, rows.map((r) => qsoJson(r, cfg.qrzLogbooks)));
+        const cl = cfg.clublogToken ? clublogForRows(cfg, log, rows.map((r) => r.id)) : null;
+        return send(res, 200, rows.map((r) => ({ ...qsoJson(r, cfg.qrzLogbooks), ...(cl ? { clublog: cl.get(r.id) } : {}) })));
       }
       const one = p.match(/^\/api\/qsos\/(\d+)$/);
       if (method === 'GET' && one) {
