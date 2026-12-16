@@ -29,6 +29,7 @@ sudo sh install-station.sh --server http://192.0.2.10:8080 --code ABCD-EFGH --ve
 
 It installs Docker if it is missing (from Docker's apt repository), puts `compose.yaml` and `.env` in
 `/opt/w1giv-station`, pairs, and starts the container. Run it again to repair, or with a new `--code` to pair again.
+The server lists the station under this computer's name (`W1GIV_STATION_NAME` in `.env`, read when it pairs).
 
 Then, on the server's **Rigs** page, give the radio this computer's address with port 4532 (for example
 `shack-pc.lan:4532`): the container publishes rigctld there so the server can reach the radio. See

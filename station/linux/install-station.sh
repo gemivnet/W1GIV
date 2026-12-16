@@ -39,6 +39,8 @@ mkdir -p "$DIR" "$HOME_DIR"
 chown 1001:1001 "$HOME_DIR"   # the container's station user
 curl -fsSL -o "$DIR/compose.yaml" "$REPO/v$VERSION/station-compose.yaml"
 [ -f "$DIR/.env" ] || printf 'W1GIV_VERSION=%s\nW1GIV_SERVER=%s\n' "$VERSION" "$SERVER" > "$DIR/.env"
+# the name the server lists this station under (inside the container the hostname is a container id)
+grep -q '^W1GIV_STATION_NAME=' "$DIR/.env" || printf 'W1GIV_STATION_NAME=%s\n' "$(hostname)" >> "$DIR/.env"
 sed -i "s/^W1GIV_VERSION=.*/W1GIV_VERSION=$VERSION/; s#^W1GIV_SERVER=.*#W1GIV_SERVER=$SERVER#" "$DIR/.env"
 chmod 600 "$DIR/.env"
 

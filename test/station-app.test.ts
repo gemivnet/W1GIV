@@ -13,7 +13,7 @@ import { Client } from '../station/src/client.js';
 import { readPairing } from '../station/src/home.js';
 import { editIni, iniValue, VARIANTS, wantedSettings } from '../station/src/ini.js';
 import { analyse, BLOCK, NoiseMeter, RATE } from '../station/src/noise.js';
-import { pair } from '../station/src/pair.js';
+import { pair, stationName } from '../station/src/pair.js';
 import { parseModels } from '../station/src/rigctl.js';
 import type { Devices, Platform, Proc } from '../station/src/platform/types.js';
 
@@ -323,6 +323,22 @@ test('agent: a Windows installer is run only from SHA256SUMS signed by the relea
 test('release key: the pinned key is a valid Ed25519 public key', () => {
   assert.equal(createPublicKey(RELEASE_PUBLIC_KEY).asymmetricKeyType, 'ed25519');
   assert.equal(releaseSigned('x', 'AAAA'), false);
+});
+
+test('pair: a folder it cannot write stops it before the code is used; the name comes from W1GIV_STATION_NAME', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'w1giv-pair-'));
+  writeFileSync(join(dir, 'a-file'), '');
+  let called = 0;
+  const srv = fakeServer(() => { called++; return { id: 1, token: 't', name: 'x' }; });
+  await assert.rejects(pair('http://192.0.2.1:8080/', 'ABCD-EFGH', join(dir, 'a-file', 'home'), '1.0.0', 'shack', srv.f));
+  assert.equal(called, 0, 'the server never saw the code');
+  const saved = process.env.W1GIV_STATION_NAME;
+  process.env.W1GIV_STATION_NAME = 'shack-pi';
+  try {
+    assert.equal(stationName(), 'shack-pi');
+    assert.equal(stationName('  '), 'shack-pi');
+    assert.equal(stationName('Attic'), 'Attic', '--name wins');
+  } finally { if (saved === undefined) delete process.env.W1GIV_STATION_NAME; else process.env.W1GIV_STATION_NAME = saved; }
 });
 
 test('pair: stores the server and the token', async () => {

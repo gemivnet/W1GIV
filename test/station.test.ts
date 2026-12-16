@@ -13,6 +13,7 @@ test('a pairing code works once and gives a token that identifies the computer',
   assert.match(code, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
   const p = pair(log, { code: code.toLowerCase(), name: 'Shack PC', platform: 'win32', host: 'SHACK', version: '1.0.0' });
   assert.ok(p.token.length >= 40);
+  assert.equal(p.name, 'Shack PC', 'the name goes back, so the station app can say what it was paired as');
   assert.throws(() => pair(log, { code }), PairError, 'used up');
   assert.equal(agentOf(log, `Bearer ${p.token}`)!.id, p.id);
   assert.equal(agentOf(log, `Bearer ${p.token}x`), null);

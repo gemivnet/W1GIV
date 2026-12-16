@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process';
 import { Agent, loop } from './agent.js';
 import { Client, ServerError } from './client.js';
 import { homeDir, readPairing } from './home.js';
-import { pair } from './pair.js';
+import { pair, stationName } from './pair.js';
 import { VERSION } from './version.js';
 import { log, logTo } from './log.js';
 import type { Platform } from './platform/types.js';
@@ -37,7 +37,7 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === 'pair') {
     const server = arg(rest, 'server') ?? process.env.W1GIV_SERVER, code = arg(rest, 'code') ?? process.env.W1GIV_PAIR_CODE;
     if (!server || !code) { console.error('usage: w1giv-station pair --server http://host:8080 --code ABCD-EFGH'); return 2; }
-    try { console.log(await pair(server, code, home, VERSION, arg(rest, 'name'))); return 0; } catch (e) {
+    try { console.log(await pair(server, code, home, VERSION, stationName(arg(rest, 'name')))); return 0; } catch (e) {
       console.error(e instanceof ServerError && e.status === 403 ? `the server refused the code: ${e.message}` : `could not pair: ${(e as Error).message}`);
       return 1;
     }
