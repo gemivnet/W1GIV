@@ -14,7 +14,7 @@ import { assignStation, baseCall, liveStation, localDay } from '../src/stations.
 const BASE = `callsign: N0CALL
 stations:
   - id: home
-    grid: EN52wa
+    grid: DM79wa
     from: 2024-01-01
     dxcc: 291
     state: IL
@@ -31,7 +31,7 @@ stations:
 const MOBILE = `  - id: car
     kind: mobile
     callsign: N0CALL/M
-    grid: EN52
+    grid: DM79
     dxcc: 291
     upload: true
     tqsl_location: Car
@@ -57,28 +57,28 @@ test('L1: an undated mobile profile never takes the no-grid date fallback', () =
 
 test('L1: a fixed profile wins over an undated outing in its square; portable needs from', () => {
   // An undated outing written by hand (older files): the home square still belongs to home.
-  const st = parseStations(BASE).concat([{ ...parseStations(BASE)[0]!, id: 'park', kind: 'portable', grid: 'EN52aa', from: undefined, tqslLocation: undefined }]);
-  assert.equal(assignStation(rec({ MY_GRIDSQUARE: 'EN52' }), st), 'home');
-  assert.equal(assignStation(rec({ MY_GRIDSQUARE: 'EN52zz' }), st), 'home');
-  assert.equal(assignStation(rec({ MY_GRIDSQUARE: 'EN52aa' }), st), 'park', 'its exact grid is still its own');
+  const st = parseStations(BASE).concat([{ ...parseStations(BASE)[0]!, id: 'park', kind: 'portable', grid: 'DM79aa', from: undefined, tqslLocation: undefined }]);
+  assert.equal(assignStation(rec({ MY_GRIDSQUARE: 'DM79' }), st), 'home');
+  assert.equal(assignStation(rec({ MY_GRIDSQUARE: 'DM79zz' }), st), 'home');
+  assert.equal(assignStation(rec({ MY_GRIDSQUARE: 'DM79aa' }), st), 'park', 'its exact grid is still its own');
   // a dated outing in the square wins on its dates
-  const fd = parseStations(`${BASE}  - id: fd\n    kind: portable\n    grid: EN52aa\n    from: 2025-06-28\n    to: 2025-06-29\n`);
-  assert.equal(assignStation(rec({ MY_GRIDSQUARE: 'EN52', QSO_DATE: '20250628' }), fd), 'fd');
-  assert.throws(() => parseStations(`${BASE}  - id: park\n    kind: portable\n    grid: EN52aa\n`), /portable and needs from/);
+  const fd = parseStations(`${BASE}  - id: fd\n    kind: portable\n    grid: DM79aa\n    from: 2025-06-28\n    to: 2025-06-29\n`);
+  assert.equal(assignStation(rec({ MY_GRIDSQUARE: 'DM79', QSO_DATE: '20250628' }), fd), 'fd');
+  assert.throws(() => parseStations(`${BASE}  - id: park\n    kind: portable\n    grid: DM79aa\n`), /portable and needs from/);
   const t = setup();
   try {
-    assert.throws(() => createProfile(t.cfg, t.log, { kind: 'portable', name: 'Park', grid: 'EN52aa' }), /needs its first day/);
+    assert.throws(() => createProfile(t.cfg, t.log, { kind: 'portable', name: 'Park', grid: 'DM79aa' }), /needs its first day/);
   } finally { t.done(); }
 });
 
 test('L1: reassign never moves a QSO already in LoTW to another station, and says how many it held', () => {
   const t = setup();
   try {
-    const a = t.log.addQso(rec({ MY_GRIDSQUARE: 'EN52wa', QSO_DATE: '20250301' }), 'lotw', { lotwStatus: 'in_lotw' })!;
-    const b = t.log.addQso(rec({ MY_GRIDSQUARE: 'EN52wa', QSO_DATE: '20250302', CALL: 'K2ZZZ' }), 'logger')!;
+    const a = t.log.addQso(rec({ MY_GRIDSQUARE: 'DM79wa', QSO_DATE: '20250301' }), 'lotw', { lotwStatus: 'in_lotw' })!;
+    const b = t.log.addQso(rec({ MY_GRIDSQUARE: 'DM79wa', QSO_DATE: '20250302', CALL: 'K2ZZZ' }), 'logger')!;
     assert.equal(a.station, 'home');
     // a new profile at the same exact grid, dated over those days
-    createProfile(t.cfg, t.log, { kind: 'portable', name: 'Trip', grid: 'EN52wa', from: '2025-03-01', to: '2025-03-05', upload: false, tqslLocation: 'Trip' });
+    createProfile(t.cfg, t.log, { kind: 'portable', name: 'Trip', grid: 'DM79wa', from: '2025-03-01', to: '2025-03-05', upload: false, tqslLocation: 'Trip' });
     assert.equal(t.log.qso(a.id)!.station, 'home', 'the LoTW copy stays where it was sent from');
     assert.equal(t.log.qso(b.id)!.station, 'trip', 'an unsent QSO follows the profiles');
     assert.equal(t.log.lastReassign.held, 1);
@@ -93,16 +93,16 @@ test('L2b: a base-call record lands on a /M or /P profile, an exact call still f
   assert.equal(baseCall('N0CALL/MM'), 'N0CALL/MM');
   assert.equal(assignStation(rec({ MY_GRIDSQUARE: 'EM48' }), st), 'car', 'WSJT-X stamps N0CALL while mobile');
   assert.equal(assignStation(rec({ MY_GRIDSQUARE: 'EM10aa', QSO_DATE: '20250628' }), st), 'fdp');
-  assert.equal(assignStation(rec({ MY_GRIDSQUARE: 'EN52wa' }), st), 'home', 'the exact call wins where it fits');
+  assert.equal(assignStation(rec({ MY_GRIDSQUARE: 'DM79wa' }), st), 'home', 'the exact call wins where it fits');
   assert.equal(assignStation(rec({ MY_GRIDSQUARE: 'EM48', STATION_CALLSIGN: 'N0CALL/M' }), st), 'car');
 });
 
 test('L5: reassign keeps defaults of sent QSOs; archiving holds only QSOs after the profile\'s to', () => {
   const t = setup();
   try {
-    const sent = t.log.addQso(rec({ QSO_DATE: '20250301', MY_GRIDSQUARE: 'EN52wa' }), 'lotw', { lotwStatus: 'in_lotw' })!;
-    const early = t.log.addQso(rec({ QSO_DATE: '20250301', MY_GRIDSQUARE: 'EN52wa', CALL: 'K2ZZZ' }), 'logger')!;
-    const late = t.log.addQso(rec({ QSO_DATE: '20250401', MY_GRIDSQUARE: 'EN52wa', CALL: 'K3ZZZ' }), 'logger')!;
+    const sent = t.log.addQso(rec({ QSO_DATE: '20250301', MY_GRIDSQUARE: 'DM79wa' }), 'lotw', { lotwStatus: 'in_lotw' })!;
+    const early = t.log.addQso(rec({ QSO_DATE: '20250301', MY_GRIDSQUARE: 'DM79wa', CALL: 'K2ZZZ' }), 'logger')!;
+    const late = t.log.addQso(rec({ QSO_DATE: '20250401', MY_GRIDSQUARE: 'DM79wa', CALL: 'K3ZZZ' }), 'logger')!;
     const before = t.log.qso(sent.id)!.defaults;
     assert.match(before, /Lake/);
     updateProfile(t.cfg, t.log, 'home', { county: 'Oakvale' });
@@ -117,14 +117,14 @@ test('L5: reassign keeps defaults of sent QSOs; archiving holds only QSOs after 
 
 test('L7: profile dates are local days in TZ, for assignment and the live station', () => {
   const tz = process.env.TZ;
-  process.env.TZ = 'America/Chicago';
+  process.env.TZ = 'America/Denver';
   try {
-    const st = parseStations(`${BASE}  - id: fd\n    kind: portable\n    grid: EN52aa\n    from: 2026-06-27\n    to: 2026-06-28\n`);
-    // Sunday 19:30 CDT is Monday 00:30 UTC: still Field Day
-    assert.equal(assignStation(rec({ MY_GRIDSQUARE: 'EN52', QSO_DATE: '20260629', TIME_ON: '0030' }), st), 'fd');
-    assert.equal(assignStation(rec({ MY_GRIDSQUARE: 'EN52', QSO_DATE: '20260629', TIME_ON: '0600' }), st), 'home');
-    // Friday 19:00 CDT is Saturday 00:00 UTC: not Field Day yet
-    assert.equal(assignStation(rec({ MY_GRIDSQUARE: 'EN52', QSO_DATE: '20260627', TIME_ON: '0000' }), st), 'home');
+    const st = parseStations(`${BASE}  - id: fd\n    kind: portable\n    grid: DM79aa\n    from: 2026-06-27\n    to: 2026-06-28\n`);
+    // Sunday 18:30 MDT is Monday 00:30 UTC: still Field Day
+    assert.equal(assignStation(rec({ MY_GRIDSQUARE: 'DM79', QSO_DATE: '20260629', TIME_ON: '0030' }), st), 'fd');
+    assert.equal(assignStation(rec({ MY_GRIDSQUARE: 'DM79', QSO_DATE: '20260629', TIME_ON: '0600' }), st), 'home');
+    // Friday 18:00 MDT is Saturday 00:00 UTC: not Field Day yet
+    assert.equal(assignStation(rec({ MY_GRIDSQUARE: 'DM79', QSO_DATE: '20260627', TIME_ON: '0000' }), st), 'home');
     assert.equal(localDay('2026-06-29T00:30:00Z'), '2026-06-28');
     assert.equal(liveStation(st, localDay(new Date('2026-06-29T00:30:00Z')))?.id, 'fd');
     assert.equal(liveStation(st, localDay(new Date('2026-06-29T06:00:00Z')))?.id, 'home');
@@ -135,7 +135,7 @@ test('L7: profile dates are local days in TZ, for assignment and the live statio
 
 test('L16: OPERATOR is never the station callsign', () => {
   const st = parseStations(BASE);
-  assert.equal(assignStation({ ...rec({ MY_GRIDSQUARE: 'EN52wa' }), STATION_CALLSIGN: undefined as never, OPERATOR: 'K9GST' }, st), 'home');
+  assert.equal(assignStation({ ...rec({ MY_GRIDSQUARE: 'DM79wa' }), STATION_CALLSIGN: undefined as never, OPERATOR: 'K9GST' }, st), 'home');
 });
 
 test('L17: yes/no booleans, uppercase state, one TQSL location per profile', () => {
@@ -151,8 +151,8 @@ test('L17: yes/no booleans, uppercase state, one TQSL location per profile', () 
 
 test('L18: SSB and USB from two loggers are one QSO; a conflicting value keeps the first', () => {
   const log = new Log(':memory:', parseStations(BASE));
-  const a = log.addQso(rec({ MODE: 'SSB', SUBMODE: 'USB', MY_GRIDSQUARE: 'EN52wa', RST_RCVD: '59' }), 'one')!;
-  const b = log.addQso(rec({ MODE: 'USB', TIME_ON: '1510', MY_GRIDSQUARE: 'EN52wa', RST_RCVD: '57', NAME: 'Pat' }), 'two')!;
+  const a = log.addQso(rec({ MODE: 'SSB', SUBMODE: 'USB', MY_GRIDSQUARE: 'DM79wa', RST_RCVD: '59' }), 'one')!;
+  const b = log.addQso(rec({ MODE: 'USB', TIME_ON: '1510', MY_GRIDSQUARE: 'DM79wa', RST_RCVD: '57', NAME: 'Pat' }), 'two')!;
   assert.equal(b.id, a.id);
   const f = JSON.parse(log.qso(a.id)!.fields) as Record<string, string>;
   assert.equal(f.RST_RCVD, '59');
@@ -176,9 +176,9 @@ test('L19: a failed re-sort puts the previous stations.yaml and profiles back; t
 
 test('a mobile profile does not stamp its typed zones on QSOs (they come from the position)', async () => {
   const { stationDefaults } = await import('../src/stations.ts');
-  const out = stationDefaults({ id: 'm', kind: 'mobile', callsign: 'N0CALL', dxcc: 291, grid: 'EN52', cqZone: 4, ituZone: 8 } as never);
+  const out = stationDefaults({ id: 'm', kind: 'mobile', callsign: 'N0CALL', dxcc: 291, grid: 'DM79', cqZone: 4, ituZone: 8 } as never);
   assert.equal(out.MY_ITU_ZONE, undefined);
   assert.equal(out.MY_CQ_ZONE, undefined);
-  const home = stationDefaults({ id: 'h', kind: 'fixed', callsign: 'N0CALL', dxcc: 291, grid: 'EN52wa', cqZone: 4, ituZone: 8 } as never);
+  const home = stationDefaults({ id: 'h', kind: 'fixed', callsign: 'N0CALL', dxcc: 291, grid: 'DM79wa', cqZone: 4, ituZone: 8 } as never);
   assert.equal(home.MY_ITU_ZONE, '8');
 });

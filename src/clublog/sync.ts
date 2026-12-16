@@ -1,5 +1,5 @@
 // Club Log sync: every QSO of every station profile goes to the Club Log log of the profile's callsign (the owner
-// chose "everything", 2026-12-16: Connecticut and Chicago both, one W1GIV log there, still kept apart here).
+// chose "everything", 2026-12-16: every profile, one log per callsign there, still kept apart here).
 //
 // A run works out what Club Log should hold, from the log itself, so no edit path needs to remember it:
 //   - a QSO not sent yet, or whose record changed since (an edit, a LoTW confirmation, a card), goes up in batches of

@@ -1,5 +1,5 @@
 // Which of the stations on the band are worth a sound, and which sound. Kept free of React so it can be tested.
-import { periodStart, type WDecode, type WInstance, type WsjtxReply } from '../../api/wsjtx';
+import { periodStart, type WInstance, type WsjtxReply } from '../../api/wsjtx';
 import type { CallAdvice } from '../../api/digital';
 import { awardChips, bare, newGrid, passes, rowAction, rowCtx, seeking, workedHere, type Filters } from './logic';
 

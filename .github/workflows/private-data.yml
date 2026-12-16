@@ -1,0 +1,32 @@
+# The owner's own identifiers (call-free: names, places, grids, hosts), kept in the PII_PATTERNS secret, one
+# extended regex per line, must not appear in what a pull request adds. pull_request_target, so it has the secret on
+# pull requests from forks too: it never checks out or runs the pull request's code, it only reads its diff through
+# the API, and it never prints a matching line (that could reveal a pattern), only the file names.
+name: private-data
+
+on:
+  pull_request_target:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  private-data:
+    name: private-data
+    runs-on: ubuntu-latest
+    steps:
+      - name: no line the pull request adds matches the owner's private patterns
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PII_PATTERNS: ${{ secrets.PII_PATTERNS }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ -z "$PII_PATTERNS" ]; then echo "::error::the PII_PATTERNS secret is not set"; exit 1; fi
+          printf '%s\n' "$PII_PATTERNS" | grep -v '^\s*$' > "$RUNNER_TEMP/patterns"
+          gh api -H 'Accept: application/vnd.github.v3.diff' "repos/$REPO/pulls/$PR" > "$RUNNER_TEMP/diff"
+          awk '/^\+\+\+ b\//{f=substr($0,7)} /^\+[^+]/{print f "\t" substr($0,2)}' "$RUNNER_TEMP/diff" > "$RUNNER_TEMP/added"
+          files=$(grep -aiEf "$RUNNER_TEMP/patterns" "$RUNNER_TEMP/added" | cut -f1 | sort -u || true)
+          if [ -n "$files" ]; then echo "::error::Private data in: $(echo $files)"; exit 1; fi
+          echo "clean: $(wc -l < "$RUNNER_TEMP/added") added lines checked"

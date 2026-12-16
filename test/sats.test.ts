@@ -1,5 +1,5 @@
 // Satellite passes, transmitters and Doppler. No network: elements and SatNOGS rows are fixture text below, the
-// observer is the invented sample grid EN52wa.
+// observer is the invented sample grid DM79wa.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -34,7 +34,7 @@ const TX = [
   { uuid: 'f', alive: true, status: 'inactive', norad_cat_id: 27607, type: 'Transceiver', service: 'Amateur', description: 'off', uplink_low: 1, downlink_low: 2, mode: 'FM' },
 ];
 
-const obs = gridToLatLon('EN52wa')!;
+const obs = gridToLatLon('DM79wa')!;
 const T0 = Date.parse('2026-12-08T12:00:00Z');
 
 test('TLE text parses into element sets, skipping junk', () => {
@@ -130,7 +130,7 @@ test('refresh stores elements and transmitters, then waits 12 h and a day', asyn
   process.env.W1GIV_FAKE_NOW = new Date(T0).toISOString();
   try {
     const list = (await route('/api/sats').handle({ log, cfg, url: new URL('http://x/api/sats') } as never)) as { grid: string; sats: { sat: string; kind: string; primary?: { uplink?: { hz: number } } }[] };
-    assert.equal(list.grid, 'EN52wa');
+    assert.equal(list.grid, 'DM79wa');
     const iss = list.sats.find((s) => s.sat === 'ISS')!;
     assert.equal(iss.kind, 'FM');
     assert.equal(iss.primary?.uplink?.hz, 145_990_000);
@@ -227,7 +227,7 @@ test('Doppler tracking: waits for AOS, aims ahead, never retunes under PTT, puts
     assert.equal(s.split, true);
     // keyed up: no retune
     ptt = '1';
-    let n = tunes().length;
+    const n = tunes().length;
     process.env.W1GIV_FAKE_NOW = new Date(Date.parse(pass.tca) + 60_000).toISOString();
     await wait(1200);
     assert.equal(tunes().length, n);

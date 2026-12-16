@@ -16,7 +16,7 @@ const { createApp } = await import('../src/server.ts');
 const { encode, hubFor } = await import('../src/features/wsjtx.ts');
 
 const tmp = mkdtempSync(join(tmpdir(), 'w1giv-bench-'));
-const stations = parseStations('callsign: N0CALL\nstations:\n  - id: home\n    grid: EN52aa\n    dxcc: 291\n    from: 2020-01-01\n');
+const stations = parseStations('callsign: N0CALL\nstations:\n  - id: home\n    grid: DM79aa\n    dxcc: 291\n    from: 2020-01-01\n');
 const cfg = { stations, qrzLogbooks: {}, dataDir: tmp, lotw: { baseUrl: '' }, tqsl: { helper: 'true' }, tqslDir: tmp } as never;
 const log = new Log(join(tmp, 'bench.sqlite'), stations);
 applySchemas(log); ensureRefColumns(log); log.setState('psk.upload', 'off');
@@ -41,11 +41,11 @@ for (let i = 0; i < N; i++) {
   if (i % 2 === 0) msg.run(at, band, 14_074_000, f - 14_074_000, 'FT8', -10, `CQ ${c} FN42 ${i}`, c, null);
   if (i % Math.max(1, Math.floor(N / REF)) === 0) {
     const s = Math.floor(at / 1000) + 5;
-    ref.run(s, band, c, any(nbrs), 'EN52aa', -Math.floor(rnd() * 24), 'FT8', f);
-    rtx.run(s, band, c, 'FN42', any(nbrs), 'EN52aa', -Math.floor(rnd() * 24), 'FT8', f);
+    ref.run(s, band, c, any(nbrs), 'DM79aa', -Math.floor(rnd() * 24), 'FT8', f);
+    rtx.run(s, band, c, 'FN42', any(nbrs), 'DM79aa', -Math.floor(rnd() * 24), 'FT8', f);
     rep.run('N0CALL', c, any(GRIDS), f, band, 'FT8', -Math.floor(rnd() * 24), s);
   }
-  if (i % 50 === 0) tx.run(at, at + 12_600, band, f, 'FT8', `${c} N0CALL EN52`, 100, 90, 1.2, 0);
+  if (i % 50 === 0) tx.run(at, at + 12_600, band, f, 'FT8', `${c} N0CALL DM79`, 100, 90, 1.2, 0);
   if (i % 400 === 0) log.db.prepare("INSERT INTO psk_ref_cov (kind, band, via, from_s, to_s, rows, at) VALUES ('rx', ?, '', ?, ?, 1, ?)").run(band, Math.floor(at / 1000) - 1500, Math.floor(at / 1000), Math.floor(at / 1000));
 }
 log.db.prepare("INSERT INTO perf_variants (station, name, bands, effective, created_at) VALUES ('home', 'Dipole', '', ?, '')").run(new Date(t0 + 45 * 86400_000).toISOString());
@@ -58,7 +58,7 @@ await new Promise((r) => server.on('listening', r));
 const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 const hub = hubFor(log, cfg);
 hub.send = async () => {};
-hub.handle(encode.status('WSJT-X', { dialHz: 14_074_000, mode: 'FT8', dxCall: '', report: '', txMode: 'FT8', txEnabled: false, transmitting: false, decoding: false, rxDf: 1500, txDf: 1500, deCall: 'N0CALL', deGrid: 'EN52', dxGrid: '', txWatchdog: false, subMode: '', fastMode: false, trPeriod: 15, config: '', txMessage: '' }), { address: '127.0.0.1', port: 9 });
+hub.handle(encode.status('WSJT-X', { dialHz: 14_074_000, mode: 'FT8', dxCall: '', report: '', txMode: 'FT8', txEnabled: false, transmitting: false, decoding: false, rxDf: 1500, txDf: 1500, deCall: 'N0CALL', deGrid: 'DM79', dxGrid: '', txWatchdog: false, subMode: '', fastMode: false, trPeriod: 15, config: '', txMessage: '' }), { address: '127.0.0.1', port: 9 });
 const iso = (d: number) => new Date(Date.now() - d * 86400_000).toISOString();
 const paths = ['/api/wsjtx', '/api/digital/advice', '/api/psk?minutes=60', '/api/psk?minutes=10080', '/api/health', '/healthz', '/api/perf/variants', '/api/perf/status', `/api/perf/score?p=r:${iso(7)},${iso(0)}`, '/api/perf/score?p=v:1',
   '/api/perf/compare?a=v:2&b=v:1', '/api/perf/daily?band=20M&days=60', '/api/digital/review?days=30', '/api/digital/messages?q=NOSUCHTEXT', '/api/digital/messages?q=K0AAA'];

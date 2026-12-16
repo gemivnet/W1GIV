@@ -537,7 +537,7 @@ export function hotSpots(log: Log, quiet: number, loud: number, n = 8): { hz: nu
 }
 
 /**
- * A full sweep made away from the server: the Mac script (desktop/w1giv-noise-mac.py) reads the radio over its own USB
+ * A full sweep made away from the server: the Mac script (station/tools/w1giv-noise-mac.py) reads the radio over its own USB
  * so the PC and router can be off too (the owner, 2026-12-15), and posts its readings once the network is back. The
  * same sweep sent twice (same start) is kept once.
  */

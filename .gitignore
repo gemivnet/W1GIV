@@ -16,3 +16,6 @@ dist/
 # the desktop NanoVNA tool folder and its scans (owner data)
 /VNA/
 __pycache__/
+THIRD_PARTY_NOTICES.txt
+site/
+.cache/

@@ -448,9 +448,9 @@ test('morse: only in CW inside an amateur band, one send at a time per rig, stop
 
 test('rigctld addresses saved through the API must be on the shack LAN', async () => {
   const bad = ['127.0.0.1:4532', '127.8.9.1:4532', 'localhost:4532', '[::1]:4532', '0.0.0.0:4532', '172.17.0.1:4532', '172.31.255.1:4532',
-    '169.254.1.1:4532', '192.168.1.20:0', '192.168.1.20:70000', '192.168.1.20', 'pi.example.com:4532', '8.8.8.8:4532', 'rigctld:4532', '[fe80::1]:4532', '172.32.0.1:4532'];
+    '169.254.1.1:4532', '192.168.1.20:0', '192.168.1.20:70000', '192.168.1.20', 'pi.example.com:4532', '8.8.8.8:4532', 'rigctld:4532', '[fe80::1]:4532', '172.32.0.1:4532', 'evil.arpa:4532', 'home.arpa.example.com:4532'];
   for (const a of bad) assert.ok(rigAddressError(a), `${a} should be refused`);
-  const good = ['192.168.1.20:4532', '10.0.0.5:4533', 'shackpi.lan:4532', 'shack-pi.local:4532', '[fd00::7]:4534'];
+  const good = ['192.168.1.20:4532', '10.0.0.5:4533', 'shackpi.lan:4532', 'shack-pi.local:4532', '[fd00::7]:4534', 'shack-pc.home.arpa:4532', 'radio.internal:4532'];
   for (const a of good) assert.equal(rigAddressError(a), null, `${a} should be fine`);
   const log = freshLog();
   const post = await call(log, 'POST', '/api/rigs', { name: 'Example HF-100', control: 'rigctld', rigctld: '127.0.0.1:4532' });

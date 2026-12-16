@@ -23,10 +23,10 @@ import { clearDead, releaseOwn } from '../src/locks.js';
 import { offload, BadQuestion, stopThreads } from '../src/offload.js';
 import { createApp, guard } from '../src/server.js';
 
-const stations = parseStations('callsign: N0CALL\nstations:\n  - id: home\n    grid: EN52aa\n    dxcc: 291\n    from: 2020-01-01\n');
+const stations = parseStations('callsign: N0CALL\nstations:\n  - id: home\n    grid: DM79aa\n    dxcc: 291\n    from: 2020-01-01\n');
 /** Logged, or kept for review (the server did not hear the contact). */
 const kept = (log: Log) => log.qsos({}).length + (log.db.prepare('SELECT COUNT(*) n FROM wsjtx_pending').get() as { n: number }).n;
-const status = { dialHz: 14_074_000, mode: 'FT8', dxCall: '', report: '', txMode: 'FT8', txEnabled: false, transmitting: false, decoding: false, rxDf: 1500, txDf: 1500, deCall: 'N0CALL', deGrid: 'EN52', dxGrid: '', txWatchdog: false, subMode: '', fastMode: false, trPeriod: 15, config: '', txMessage: '' };
+const status = { dialHz: 14_074_000, mode: 'FT8', dxCall: '', report: '', txMode: 'FT8', txEnabled: false, transmitting: false, decoding: false, rxDf: 1500, txDf: 1500, deCall: 'N0CALL', deGrid: 'DM79', dxGrid: '', txWatchdog: false, subMode: '', fastMode: false, trPeriod: 15, config: '', txMessage: '' };
 const sleep = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
 const until = async (f: () => boolean, ms = 5000) => { const t = Date.now(); while (!f()) { assert.ok(Date.now() - t < ms, 'in time'); await sleep(20); } };
 
@@ -47,7 +47,7 @@ function hubOf(cfg: Config, log: Log) {
 }
 const from = { address: '127.0.0.1', port: 50000 };
 const hms = () => new Date().toISOString();
-const adif = (call: string) => `<CALL:${call.length}>${call} <QSO_DATE:8>${hms().slice(0, 10).replace(/-/g, '')} <TIME_ON:6>${hms().slice(11, 19).replace(/:/g, '')} <BAND:3>20m <MODE:3>FT8 <FREQ:9>14.075200 <RST_SENT:3>-05 <RST_RCVD:3>-12 <STATION_CALLSIGN:6>N0CALL <MY_GRIDSQUARE:6>EN52aa <EOR>`;
+const adif = (call: string) => `<CALL:${call.length}>${call} <QSO_DATE:8>${hms().slice(0, 10).replace(/-/g, '')} <TIME_ON:6>${hms().slice(11, 19).replace(/:/g, '')} <BAND:3>20m <MODE:3>FT8 <FREQ:9>14.075200 <RST_SENT:3>-05 <RST_RCVD:3>-12 <STATION_CALLSIGN:6>N0CALL <MY_GRIDSQUARE:6>DM79aa <EOR>`;
 async function serve(t: { after: (f: () => void) => void }, cfg: Config, log: Log) {
   const s = createApp(cfg, log).listen(0, '127.0.0.1');
   await new Promise((r) => s.on('listening', r));
@@ -177,7 +177,7 @@ test('safety: a stopped run\'s sync lock does not outlive it; a running one\'s d
 test('safety: no profiles and a full log: refused', (t) => {
   const { dir, file, log } = onDisk(t);
   assert.equal(noStations({ stations: [], stationsPath: 'x' }, log), null, 'a new, empty log is fine');
-  log.addQso({ CALL: 'K9ZZA', QSO_DATE: '20260105', TIME_ON: '0100', BAND: '20M', MODE: 'FT8', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'EN52aa' }, 't');
+  log.addQso({ CALL: 'K9ZZA', QSO_DATE: '20260105', TIME_ON: '0100', BAND: '20M', MODE: 'FT8', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'DM79aa' }, 't');
   assert.match(noStations({ stations: [], stationsPath: 'x' }, log)!, /1 QSOs/);
   const r = spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'reassign'], { encoding: 'utf8', env: { PATH: process.env.PATH, W1GIV_DB: file, W1GIV_DATA: dir } });
   assert.equal(r.status, 1, r.stdout);
@@ -239,9 +239,9 @@ test('safety: a formula in a memory name is only text in the CSV, and reads back
 
 test('safety: a message search that ran out of time says how far it got', () => {
   const log = new Log(':memory:', stations); applySchemas(log);
-  recordMessage(log, { at: Date.now() - 20 * 86400_000, band: '20M', dial: 14_074_000, df: 1, mode: 'FT8', snr: 0, message: 'CQ K9ZZA EN52', call: 'K9ZZA' });
-  assert.equal(search(log, 'EN52', 10, Date.now(), -1).searchedTo !== null, true);
-  const all = search(log, 'EN52', 10);
+  recordMessage(log, { at: Date.now() - 20 * 86400_000, band: '20M', dial: 14_074_000, df: 1, mode: 'FT8', snr: 0, message: 'CQ K9ZZA DM79', call: 'K9ZZA' });
+  assert.equal(search(log, 'DM79', 10, Date.now(), -1).searchedTo !== null, true);
+  const all = search(log, 'DM79', 10);
   assert.equal(all.rows.length, 1); assert.equal(all.searchedTo, null);
 });
 
@@ -260,7 +260,7 @@ test('safety: the Performance page is worked out in another thread, from the sam
   for (let i = 0; i < 40; i++) {
     const at = now - 3600_000 - i * 15_000;
     recordRx(log, { at, band: '20m', freq: 14_075_000, mode: 'FT8', call: `K${i % 5}ZZA`, grid: 'FN42', snr: -5, dt: 0 });
-    log.db.prepare("INSERT INTO psk_ref_rx (at, band, sender, rx_call, rx_grid, snr, mode) VALUES (?, '20M', ?, ?, 'EN52', -8, 'FT8')").run(Math.floor(at / 1000) + 4, `K${i % 5}ZZA`, `N${i % 7}NBR`);
+    log.db.prepare("INSERT INTO psk_ref_rx (at, band, sender, rx_call, rx_grid, snr, mode) VALUES (?, '20M', ?, ?, 'DM79', -8, 'FT8')").run(Math.floor(at / 1000) + 4, `K${i % 5}ZZA`, `N${i % 7}NBR`);
   }
   flushDeferred(log, true);
   const { url } = await serve(t, cfg, log);
@@ -297,7 +297,7 @@ test('Halt goes out at once while another program holds the log; a change to the
 
 test('a busted QSO read again from a file stays busted; a later contact is its own', (t) => {
   const { log } = onDisk(t);
-  const rec = { CALL: 'K1ABC', QSO_DATE: '20260108', TIME_ON: '120000', BAND: '20m', MODE: 'FT8', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'EN52aa' };
+  const rec = { CALL: 'K1ABC', QSO_DATE: '20260108', TIME_ON: '120000', BAND: '20m', MODE: 'FT8', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'DM79aa' };
   const a = log.addQso(rec, 'one.adi')!;
   log.setLotw(a.id, { status: 'uploaded', uploadedAt: '2026-01-09T00:00:00Z' });
   log.deleteQso(a.id);

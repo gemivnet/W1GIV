@@ -1,0 +1,359 @@
+// The station app (station/src): its WSJT-X.ini editor, the noise meter's numbers, the rigctld model list, and the
+// agent's rules (radio watch, the drive presses, the control-link Halt, updates only when idle) against a fake
+// computer and a fake server. Invented data only.
+import { strict as assert } from 'node:assert';
+import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { createHash, createPublicKey, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
+import { RELEASE_PUBLIC_KEY, releaseSigned } from '../station/src/release-key.js';
+import { Agent, type HelloAnswer } from '../station/src/agent.js';
+import { Client } from '../station/src/client.js';
+import { readPairing } from '../station/src/home.js';
+import { editIni, iniValue, VARIANTS, wantedSettings } from '../station/src/ini.js';
+import { analyse, BLOCK, NoiseMeter, RATE } from '../station/src/noise.js';
+import { pair } from '../station/src/pair.js';
+import { parseModels } from '../station/src/rigctl.js';
+import type { Devices, Platform, Proc } from '../station/src/platform/types.js';
+
+// ── WSJT-X.ini ─────────────────────────────────────────────────────────────────────────────────────────────────
+const INI = '[Configuration]\r\nMyCall=N0CALL\r\nRig=None\r\nMacros=TNX 73 GL, RR73\r\n\r\n[Common]\r\nMode=FT8\r\nHoldTxFreq=false\r\n\r\n[MainWindow]\r\ngeometry=@ByteArray(\\x1\\xd9\\xd0\\xcb)\r\n';
+
+test('ini: changes only the keys asked for, keeps every other line and the CRLF endings', () => {
+  const { text, changed } = editIni(INI, { Configuration: { Rig: 'Hamlib NET rigctl', CATNetworkPort: '127.0.0.1:4532' }, Common: { HoldTxFreq: 'true' } });
+  assert.deepEqual(changed, ['Configuration/Rig', 'Configuration/CATNetworkPort', 'Common/HoldTxFreq']);
+  assert.ok(text.includes('Macros=TNX 73 GL, RR73\r\n'));
+  assert.ok(text.includes('geometry=@ByteArray(\\x1\\xd9\\xd0\\xcb)\r\n'));
+  assert.equal(iniValue(text, 'Configuration', 'Rig'), 'Hamlib NET rigctl');
+  assert.equal(iniValue(text, 'Configuration', 'CATNetworkPort'), '127.0.0.1:4532');
+  assert.equal(iniValue(text, 'Common', 'HoldTxFreq'), 'true');
+  assert.ok(!/[^\r]\n/.test(text), 'no bare LF');
+  // the new key sits inside its section, before the blank line
+  assert.ok(text.indexOf('CATNetworkPort') < text.indexOf('[Common]'));
+});
+
+test('ini: nothing to change gives the same text and no changes; a missing file gets both sections', () => {
+  const once = editIni(INI, wantedSettings({ rigctldPort: 4532, call: 'N0CALL' })).text;
+  const again = editIni(once, wantedSettings({ rigctldPort: 4532, call: 'N0CALL' }));
+  assert.deepEqual(again.changed, []);
+  assert.equal(again.text, once);
+  const fresh = editIni('', wantedSettings({ rigctldPort: 4600, udpHost: '192.0.2.10', udpPort: 2237 })).text;
+  assert.equal(iniValue(fresh, 'Configuration', 'CATNetworkPort'), '127.0.0.1:4600');
+  assert.equal(iniValue(fresh, 'Configuration', 'UDPServer'), '192.0.2.10');
+  assert.equal(iniValue(fresh, 'Common', 'AutoSeq'), 'true');
+});
+
+test('ini: the station sets what the server relies on, PSK Reporter off (the server spots)', () => {
+  const w = wantedSettings({ rigctldPort: 4532 });
+  assert.equal(w.Configuration!.AcceptUDPRequests, 'true');
+  assert.equal(w.Configuration!.PSKReporter, 'false');
+  assert.equal(w.Configuration!.PTTMethod, VARIANTS.pttCat);
+  assert.equal(w.Common!.HoldTxFreq, 'true');
+  // Qt's encoding as WSJT-X 3.0 writes it itself (checked byte for byte against a real WSJT-X.ini)
+  assert.equal(VARIANTS.pttCat, '@Variant(\\0\\0\\0\\x7f\\0\\0\\0\\x1eTransceiverFactory::PTTMethod\\0\\0\\0\\0\\xfPTT_method_CAT\\0)');
+});
+
+// ── noise meter ────────────────────────────────────────────────────────────────────────────────────────────────
+test('noise: a full-scale 1 kHz tone reads -3 dBFS RMS and 0 dBFS peak; silence reads the floor', () => {
+  const tone = new Int16Array(BLOCK).map((_, i) => Math.round(32767 * Math.sin((2 * Math.PI * 1000 * i) / RATE)));
+  const [start, med, rms, peak] = analyse(tone, 10_050);
+  assert.equal(start, 10_000);
+  assert.ok(Math.abs(rms - -3) < 0.2, `rms ${rms}`);
+  assert.ok(Math.abs(peak) < 0.1, `peak ${peak}`);
+  assert.ok(med < -40, 'one tone is not the median of the passband');
+  const quiet = analyse(new Int16Array(BLOCK), 0);
+  assert.ok(quiet[1] < -150 && quiet[2] < -150);
+});
+
+test('noise: the meter cuts a byte stream into 50 ms blocks and keeps at most 1200', () => {
+  const m = new NoiseMeter();
+  m.push(Buffer.alloc(BLOCK * 2 * 20 + 100), 5_000); // one second and a bit
+  const out = m.drain();
+  assert.equal(out.length, 20);
+  assert.equal(out[19]![0], 5_000 - 50);
+  assert.equal(m.drain().length, 0);
+  m.push(Buffer.alloc(BLOCK * 2 * 1300), 9_000);
+  assert.equal(m.drain().length, 1200);
+});
+
+// ── rigctld -l ─────────────────────────────────────────────────────────────────────────────────────────────────
+test('models: reads hamlib 4.7 rigctld -l', () => {
+  const text = [
+    ' Rig #  Mfg                    Model                   Version         Status      Macro',
+    '     1  Hamlib                 Dummy                   20240709.0      Stable      RIG_MODEL_DUMMY',
+    '     5  TRXManager             TRXManager 5.7.630+     20210613.0      Stable      RIG_MODEL_TRXMANAGER_RIG',
+    '  3070  Icom                   IC-7100                 20250517.8      Stable      RIG_MODEL_IC7100',
+    '  3094  Icom                   IC-7300MK2              20250517.14     Beta        RIG_MODEL_IC7300MK2',
+  ].join('\n');
+  assert.deepEqual(parseModels(text), [
+    { model: 1, maker: 'Hamlib', name: 'Dummy' },
+    { model: 5, maker: 'TRXManager', name: 'TRXManager 5.7.630+' },
+    { model: 3070, maker: 'Icom', name: 'IC-7100' },
+    { model: 3094, maker: 'Icom', name: 'IC-7300MK2' },
+  ]);
+  assert.deepEqual(parseModels('garbage'), []);
+});
+
+// ── the agent against a fake computer and a fake server ────────────────────────────────────────────────────────
+class FakePlatform implements Platform {
+  readonly name = 'linux' as const;
+  readonly wsjtxImage = 'wsjtx';
+  readonly rigctldImages = ['rigctld'];
+  calls: string[] = [];
+  present = false;
+  wsjtxRunning = false;
+  volume = 0.4;
+  async devices(): Promise<Devices> { return { serial: [{ path: '/dev/ttyUSB0', vid: '10C4', pid: 'EA60' }], playback: ['radio-out'], capture: ['radio-in'] }; }
+  async radioPresent() { return this.present; }
+  async processes(image: string): Promise<Proc[]> { return image === 'wsjtx' && this.wsjtxRunning ? [{ pid: 4242, cmd: 'wsjtx' }] : []; }
+  kill(pid: number) { this.calls.push(`kill ${pid}`); }
+  async findWsjtx() { return null; }
+  async findRigctld() { return null; }
+  startWsjtx() { this.calls.push('startWsjtx'); }
+  async closeWsjtx() { this.calls.push('closeWsjtx'); return 'closed'; }
+  wsjtxIni() { return '/nonexistent/WSJT-X.ini'; }
+  async volumeGet() { return this.volume; }
+  async volumeSet(_d: string, v: number) { this.calls.push(`volume ${v}`); this.volume = v; return true; }
+  async pressEnableTx() { this.calls.push('enableTx'); return 'pressed'; }
+  async pressHaltTx() { this.calls.push('haltTx'); return 'pressed'; }
+  async hold(tick: boolean) { if (tick) this.calls.push('tickHold'); return true; }
+  async setTxDf(hz: number) { this.calls.push(`txdf ${hz}`); return 'set'; }
+  async noiseStart() { this.calls.push('noiseStart'); return ''; }
+  async noiseDrain() { return { blocks: [], device: 'radio-in', error: '', idleMs: 0 }; }
+  async noiseStop() { this.calls.push('noiseStop'); }
+  async vnaFind() { return null; }
+  async vnaRun() { return []; }
+  async vnaClose() {}
+  close() {}
+}
+
+type Handler = (path: string, body: unknown) => unknown;
+function fakeServer(handle: Handler) {
+  const seen: { path: string; body: unknown; headers: Record<string, string> }[] = [];
+  const f = (async (url: string, init: RequestInit) => {
+    const path = new URL(url).pathname;
+    const body = init.body ? JSON.parse(String(init.body)) : undefined;
+    seen.push({ path, body, headers: init.headers as Record<string, string> });
+    const out = handle(path, body);
+    if (out instanceof Error) return new Response(JSON.stringify({ error: out.message }), { status: Number((out as { status?: number }).status ?? 500) });
+    return new Response(JSON.stringify(out ?? {}), { status: 200 });
+  }) as unknown as typeof fetch;
+  return { f, seen };
+}
+
+const HELLO = (over: Partial<HelloAnswer> = {}): HelloAnswer => ({
+  id: 1, name: 'shack', server: { version: '1.2.0' }, update: null, idle: { idle: false, reason: 'transmitted 2 min ago' },
+  config: { radio: { model: 3070, port: '/dev/ttyUSB0' }, audio: { playback: 'radio-out', capture: 'radio-in' } }, ...over,
+});
+
+function agentWith(handle: Handler, version = '1.2.0') {
+  const p = new FakePlatform();
+  const srv = fakeServer(handle);
+  let clock = 1_000_000;
+  const home = mkdtempSync(join(tmpdir(), 'w1giv-station-'));
+  const a = new Agent(p, new Client('http://192.0.2.1:8080/', 'tok', srv.f), version, home, () => clock);
+  return { a, p, srv, home, tick: (ms: number) => { clock += ms; } };
+}
+
+test('agent: every call carries the write header and the station token', async () => {
+  const { a, srv } = agentWith(() => HELLO());
+  await a.helloStep();
+  assert.equal(srv.seen[0]!.path, '/api/station/hello');
+  assert.equal(srv.seen[0]!.headers['X-W1GIV'], '1');
+  assert.equal(srv.seen[0]!.headers.Authorization, 'Bearer tok');
+  assert.equal(a.config.radio?.model, 3070);
+});
+
+test('agent: the radio counts as connected only after two polls in a row; disconnect stops the helpers before WSJT-X', async () => {
+  const { a, p } = agentWith(() => HELLO());
+  await a.helloStep();
+  a.wsjtxExe = '/usr/bin/wsjtx';
+  p.present = true;
+  await a.watchStep();
+  assert.equal(a.radioPresent, false, 'one poll is not enough');
+  // startStation waits 3 s for rigctld before WSJT-X; skip the wait by stubbing it
+  a.startStation = async () => { a.stationOn = true; };
+  await a.watchStep();
+  assert.equal(a.radioPresent, true);
+  assert.equal(a.stationOn, true);
+  p.present = false;
+  await a.watchStep();
+  await a.watchStep();
+  assert.equal(a.radioPresent, false);
+  assert.equal(a.stationOn, false);
+  assert.deepEqual(p.calls.filter((c) => c === 'noiseStop' || c === 'closeWsjtx'), ['noiseStop', 'closeWsjtx']);
+});
+
+test('agent: drive sets the level and presses only what the server asks for', async () => {
+  let reply: Record<string, unknown> = { volume: null, pollMs: 2000 };
+  const { a, p } = agentWith((path) => (path === '/api/station/hello' ? HELLO() : reply));
+  await a.helloStep();
+  a.stationOn = true;
+  assert.equal(await a.driveStep(), 2000);
+  assert.deepEqual(p.calls, [], 'nothing asked, nothing pressed');
+  reply = { volume: 0.55, tickHold: true, txDf: 1234, enableTx: true };
+  await a.driveStep();
+  assert.deepEqual(p.calls, ['volume 0.55', 'tickHold', 'txdf 1234', 'enableTx']);
+});
+
+test('agent: drive does nothing while the radio is off', async () => {
+  const { a, p, srv } = agentWith(() => HELLO());
+  await a.helloStep();
+  a.stationOn = false;
+  await a.driveStep();
+  assert.equal(srv.seen.filter((s) => s.path === '/api/wsjtx/audio').length, 0);
+  assert.deepEqual(p.calls, []);
+});
+
+test('agent: with the server gone for over 60 s while WSJT-X runs, Halt Tx is pressed once', async () => {
+  let up = true;
+  const { a, p, tick } = agentWith(() => (up ? HELLO() : Object.assign(new Error('down'), { status: 502 })));
+  await a.helloStep();
+  a.wsjtxExe = '/usr/bin/wsjtx';
+  p.wsjtxRunning = true;
+  up = false;
+  tick(30_000);
+  await a.helloStep();
+  await a.linkStep();
+  assert.deepEqual(p.calls, [], '30 s is a restart, not a lost link');
+  tick(31_000);
+  await a.linkStep();
+  await a.linkStep();
+  assert.deepEqual(p.calls, ['haltTx'], 'pressed once');
+  up = true;
+  await a.helloStep();
+  tick(120_000);
+  assert.deepEqual(p.calls, ['haltTx'], 'nothing pressed again when the server is back');
+});
+
+test('agent: a quiet station (drive and noise off) keeps its link by the beat, so no Halt while the server answers', async () => {
+  const { a, p, srv, tick } = agentWith(() => HELLO());
+  await a.helloStep();
+  a.wsjtxExe = '/usr/bin/wsjtx';
+  p.wsjtxRunning = true;
+  for (let i = 0; i < 40; i++) { tick(5000); await a.linkStep(); }   // 200 s with no hello, drive or noise call
+  assert.deepEqual(p.calls, [], 'no Halt while the server answers');
+  assert.ok(srv.seen.filter((x) => x.path === '/api/station/beat').length >= 10, 'the beat went out');
+});
+
+test('agent: a Halt that fails during an outage is pressed again until it works', async () => {
+  let up = true;
+  const { a, p, tick } = agentWith(() => (up ? HELLO() : Object.assign(new Error('down'), { status: 502 })));
+  await a.helloStep();
+  a.wsjtxExe = '/usr/bin/wsjtx';
+  p.wsjtxRunning = true;
+  up = false;
+  let fails = 2;
+  p.pressHaltTx = async () => { p.calls.push('haltTx'); if (fails-- > 0) throw new Error('no WSJT-X window'); return 'pressed'; };
+  tick(61_000);
+  for (let i = 0; i < 5; i++) { await a.linkStep(); tick(5000); }
+  assert.deepEqual(p.calls, ['haltTx', 'haltTx', 'haltTx'], 'two failures, then it worked, then no more');
+});
+
+test('agent: WSJT-X open with settings to change is restarted once, only while the station is idle', async () => {
+  let idle = false;
+  const { a, p } = agentWith(() => HELLO({ idle: { idle, reason: idle ? 'no transmission for 45 min' : 'transmitted 1 min ago' } }));
+  p.findWsjtx = async () => ({ exe: '/usr/bin/wsjtx', version: '3.0.2' });
+  p.wsjtxRunning = true;
+  a.stationOn = true;
+  await a.helloStep();
+  assert.deepEqual(p.calls, [], 'not idle: WSJT-X is left alone');
+  assert.match(JSON.stringify(a.jobs.wsjtx), /wait until the station is idle/);
+  idle = true;
+  await a.helloStep();
+  assert.deepEqual(p.calls, ['closeWsjtx', 'startWsjtx'], 'idle: closed and started again with its settings');
+  await a.helloStep();
+  assert.deepEqual(p.calls, ['closeWsjtx', 'startWsjtx'], 'the same settings are never tried twice');
+});
+
+test('agent: no Halt when WSJT-X is not running', async () => {
+  const { a, p, tick } = agentWith(() => HELLO());
+  a.wsjtxExe = '/usr/bin/wsjtx';
+  tick(120_000);
+  await a.linkStep();
+  assert.deepEqual(p.calls, []);
+});
+
+test('agent: an update waits while the station is not idle; on Linux it hands the version to the host updater', async () => {
+  let idle = false;
+  const { a, home } = agentWith(() => HELLO({ server: { version: '1.3.0' }, update: { version: '1.3.0' }, idle: { idle, reason: idle ? 'no transmission for 45 min' : 'transmitted 1 min ago' } }));
+  await a.helloStep();
+  assert.equal(a.updateState.state, 'waiting');
+  assert.match(a.updateState.detail!, /until the station is idle/);
+  assert.equal(existsSync(join(home, 'desired-version')), false);
+  idle = true;
+  await a.helloStep();
+  assert.equal(readFileSync(join(home, 'desired-version'), 'utf8').trim(), '1.3.0');
+});
+
+test('agent: never updates to a version that is not a release', async () => {
+  const { a, home } = agentWith(() => HELLO({ update: { version: '1.3.0-dev; rm -rf /' }, idle: { idle: true, reason: 'radio off' } }));
+  await a.helloStep();
+  assert.equal(a.updateState.state, 'current');
+  assert.equal(existsSync(join(home, 'desired-version')), false);
+});
+
+test('agent: a Windows installer is run only from SHA256SUMS signed by the release key, with a matching checksum', async () => {
+  const { a } = agentWith(() => HELLO());
+  // a throwaway key stands in for the release key; the real private key never leaves the Actions secret and the vault
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  a.releaseKey = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const signed = (text: string) => cryptoSign(null, Buffer.from(text), privateKey).toString('base64');
+  const P = '/gemivnet/W1GIV/releases/download/v1.3.0/';
+  const files: Record<string, string> = { [`${P}W1GIV-Station-Setup-1.3.0.exe`]: 'not the real installer' };
+  const sums = (text: string, sig = signed(text)) => { files[`${P}SHA256SUMS`] = text; files[`${P}SHA256SUMS.sig`] = sig; };
+  const f = (async (url: string) => new Response(files[new URL(url).pathname] ?? 'missing', { status: files[new URL(url).pathname] ? 200 : 404 })) as unknown as typeof fetch;
+
+  sums(`${'0'.repeat(64)}  W1GIV-Station-Setup-1.3.0.exe\n`);
+  await assert.rejects(a.updateWindows('1.3.0', f), /does not match its checksum/);
+  sums('abc  other.exe\n');
+  await assert.rejects(a.updateWindows('1.3.0', f), /does not list/);
+  // the right checksum, but the file was changed after signing, or signed by another key, or not signed at all
+  const real = createHash('sha256').update('not the real installer').digest('hex');
+  sums(`${real}  W1GIV-Station-Setup-1.3.0.exe\n`, signed(`${'1'.repeat(64)}  W1GIV-Station-Setup-1.3.0.exe\n`));
+  await assert.rejects(a.updateWindows('1.3.0', f), /not signed by the W1GIV release key/);
+  const other = generateKeyPairSync('ed25519').privateKey;
+  sums(`${real}  W1GIV-Station-Setup-1.3.0.exe\n`, cryptoSign(null, Buffer.from(`${real}  W1GIV-Station-Setup-1.3.0.exe\n`), other).toString('base64'));
+  await assert.rejects(a.updateWindows('1.3.0', f), /not signed/);
+  delete files[`${P}SHA256SUMS.sig`];
+  await assert.rejects(a.updateWindows('1.3.0', f), /not signed/);
+});
+
+test('release key: the pinned key is a valid Ed25519 public key', () => {
+  assert.equal(createPublicKey(RELEASE_PUBLIC_KEY).asymmetricKeyType, 'ed25519');
+  assert.equal(releaseSigned('x', 'AAAA'), false);
+});
+
+test('pair: stores the server and the token', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'w1giv-pair-'));
+  const srv = fakeServer((path, body) => {
+    assert.equal(path, '/api/station/pair');
+    assert.equal((body as { code: string }).code, 'ABCD-EFGH');
+    return { id: 7, token: 'secret-token', name: 'shack' };
+  });
+  assert.match(await pair('http://192.0.2.1:8080/', 'ABCD-EFGH', home, '1.0.0', 'shack', srv.f), /paired with http:\/\/192\.0\.2\.1:8080 as "shack"/);
+  const p = readPairing(home)!;
+  assert.equal(p.token, 'secret-token');
+  assert.equal(p.server, 'http://192.0.2.1:8080');
+  writeFileSync(join(home, 'pairing.json'), '{"server":""}');
+  assert.equal(readPairing(home), null);
+});
+
+// ── rigctld health ─────────────────────────────────────────────────────────────────────────────────────────────
+test('rigHealth: a frequency is ok, an error answer is the radio, no listener is dead', async () => {
+  const { createServer } = await import('node:net');
+  const { rigHealth } = await import('../station/src/rigctl.js');
+  const serve = (answer: string) => new Promise<{ port: number; close: () => void }>((resolve) => {
+    const srv = createServer((c) => c.once('data', () => c.write(answer))).listen(0, '127.0.0.1', () => {
+      resolve({ port: (srv.address() as { port: number }).port, close: () => srv.close() });
+    });
+  });
+  const ok = await serve('14074000\n');
+  assert.equal(await rigHealth(ok.port), 'ok');
+  ok.close();
+  const bad = await serve('RPRT -5\n');
+  assert.equal(await rigHealth(bad.port), 'radio');
+  bad.close();
+  assert.equal(await rigHealth(1), 'dead');
+});

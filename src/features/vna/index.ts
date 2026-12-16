@@ -1,5 +1,5 @@
 // NanoVNA antenna tester, run from the site. The analyser sits on the shack PC's USB; the helper there
-// (desktop/w1giv-vna.ps1) long-polls /api/vna/agent and runs the shell commands it is handed (device.ts). Here:
+// (the station app) long-polls /api/vna/agent and runs the shell commands it is handed (device.ts). Here:
 // one profile per antenna (what to sweep and judge), open/short/load calibration per frequency grid, measurements
 // saved per antenna and place, the comparison with that place's baseline and the previous scan, a live SWR view,
 // and imports (.s1p, the desktop tool's saved scans, the Mac field kit's captures).

@@ -160,7 +160,7 @@ function ProfileForm({ s, kind, qsos, onDone }: { s?: Station; kind: StationKind
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
         {field('NAME', 'name', { ph: k === 'portable' ? 'Field Day 2027' : '', w: 200 })}
         {field('CALLSIGN', 'callsign', { mono: true, ph: k === 'mobile' ? 'with /M if you sign it' : '' })}
-        {field(k === 'mobile' ? 'STARTING GRID' : 'GRID', 'grid', { mono: true, ph: 'EN52wa', w: 110 })}
+        {field(k === 'mobile' ? 'STARTING GRID' : 'GRID', 'grid', { mono: true, ph: 'DM79wa', w: 110 })}
         {field('FIRST DAY', 'from', { type: 'date', w: 150 })}
         {field('LAST DAY', 'to', { type: 'date', w: 150 })}
       </div>

@@ -8,7 +8,7 @@ import {
 } from '../src/features/nets/parse.ts';
 import { nets, calendar, checkIn, directory, due, hamfests, mineValues, refresh, storeDirectory, storeHamfests, upNext } from '../src/features/nets.ts';
 
-const Z = 'America/Chicago';
+const Z = 'America/Denver';
 
 const DIRECTORY = readFileSync(new URL('./fixtures/net-directory.csv', import.meta.url), 'utf8');
 
@@ -63,11 +63,11 @@ test('nth weekdays, last weekdays, month windows', () => {
   assert.deepEqual(expand(parseRule('?'), '20:00', '2026-01-01', '2026-12-31', Z), []);
 });
 
-test('Central time across DST', () => {
-  assert.equal(zonedInstant('2026-07-07', '20:00', Z).toISOString(), '2026-07-08T01:00:00.000Z'); // CDT
-  assert.equal(zonedInstant('2026-12-08', '20:00', Z).toISOString(), '2026-12-09T02:00:00.000Z'); // CST
+test('Mountain time across DST', () => {
+  assert.equal(zonedInstant('2026-07-07', '20:00', Z).toISOString(), '2026-07-08T02:00:00.000Z'); // MDT
+  assert.equal(zonedInstant('2026-12-08', '20:00', Z).toISOString(), '2026-12-09T03:00:00.000Z'); // MST
   const [o] = expand(parseRule('Sunday'), '02:30', '2026-03-08', '2026-03-08', Z); // skipped hour moves forward
-  assert.equal(o!.start, '2026-03-08T08:30:00.000Z');
+  assert.equal(o!.start, '2026-03-08T09:30:00.000Z');
   assert.equal(expand(parseRule('Daily'), null, '2026-01-01', '2026-01-01', Z)[0]!.start, null);
 });
 
@@ -166,7 +166,7 @@ test('calendar: followed nets, own nets and skeds, hamfests, contests; check-ins
   const log = freshLog();
   storeDirectory(log, DIRECTORY);
   storeHamfests(log, HAMFESTS);
-  process.env.W1GIV_FAKE_NOW = '2026-07-28T17:00:00Z'; // Tuesday noon in Chicago
+  process.env.W1GIV_FAKE_NOW = '2026-07-28T17:00:00Z'; // Tuesday 11:00 Mountain
   const savedTz = process.env.TZ;
   process.env.TZ = Z;
   try {
@@ -188,24 +188,24 @@ test('calendar: followed nets, own nets and skeds, hamfests, contests; check-ins
     assert.equal(cal.events.some((e) => e.title === 'Tiny Weekly Test'), false); // small contests stay off the calendar
     const sat = cal.events.find((e) => e.kind === 'sat');
     assert.equal(sat?.title, 'XO-1 pass');
-    assert.equal(sat?.time, '10:00');
+    assert.equal(sat?.time, '09:00');
     assert.equal(cal.from, '2026-07-27');
     assert.equal(cal.to, '2026-08-02');
     assert.equal(cal.today, '2026-07-28');
     const kinds = cal.events.map((e) => `${e.date} ${e.time ?? '-'} ${e.kind} ${e.title}`);
     assert.ok(kinds.includes('2026-07-28 20:00 net Club net'));
     assert.ok(kinds.includes('2026-07-30 21:00 sked K1ABC'));
-    assert.ok(kinds.includes('2026-07-29 19:00 contest Example Sprint'), 'contest in local time');
+    assert.ok(kinds.includes('2026-07-29 18:00 contest Example Sprint'), 'contest in local time');
     assert.ok(kinds.includes('2026-07-31 15:00 hamfest Radiofest'));
     assert.equal(cal.events.filter((e) => e.title === 'Lunch Net').length, 5);
     assert.ok(!kinds.some((k) => k.includes('Hidden net')));
     assert.equal(cal.events.find((e) => e.title === 'Radiofest')!.endDate, '2026-08-01');
 
     const club = cal.events.find((e) => e.title === 'Club net')!;
-    assert.equal(club.start, '2026-07-29T01:00:00.000Z');
-    const c1 = checkIn(log, { source: 'mine', ref: club.ref, occurrence: '2026-07-22T01:00:00.000Z' });
+    assert.equal(club.start, '2026-07-29T02:00:00.000Z');
+    const c1 = checkIn(log, { source: 'mine', ref: club.ref, occurrence: '2026-07-22T02:00:00.000Z' });
     assert.ok(!('problems' in c1));
-    const c2 = checkIn(log, { source: 'mine', ref: club.ref, occurrence: '2026-07-22T01:00:00.000Z', heard: 'N0CALL K1ABC W1AW' });
+    const c2 = checkIn(log, { source: 'mine', ref: club.ref, occurrence: '2026-07-22T02:00:00.000Z', heard: 'N0CALL K1ABC W1AW' });
     assert.ok(!('problems' in c2) && c2.id === c1.id && c2.heard === 'N0CALL K1ABC W1AW');
     assert.deepEqual(checkIn(log, { source: 'directory', ref: 'nope' }), { problems: ['no such directory net'] });
     const again = await calendar(log, { contestFeed });

@@ -16,7 +16,7 @@ const YAML = `callsign: N0CALL
 stations:
   - id: home
     name: Home
-    grid: EN52wa
+    grid: DM79wa
     from: 2024-01-01
     dxcc: 291
     state: IL
@@ -27,7 +27,7 @@ stations:
   - id: park
     kind: portable
     name: Park
-    grid: EN52xb
+    grid: DM79xb
     from: 2024-06-01
     to: 2024-06-02
     dxcc: 291
@@ -50,13 +50,13 @@ function setup() {
   const cfg = { stations, qrzLogbooks: {}, lotw: { baseUrl: 'https://lotw.invalid' }, tqsl: { helper: '/bin/false' }, dataDir: '/nonexistent' } as unknown as Config;
   return { log, cfg, stations };
 }
-const q = (o: Record<string, string>) => ({ QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20M', MODE: 'FT8', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'EN52wa', ...o });
+const q = (o: Record<string, string>) => ({ QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20M', MODE: 'FT8', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'DM79wa', ...o });
 const lotwQsl = (o: Record<string, string>) => ({ APP_LOTW_OWNCALL: 'N0CALL', STATION_CALLSIGN: 'N0CALL', MODE: 'FT8', APP_LOTW_MODEGROUP: 'DATA', QSL_RCVD: 'Y', QSLRDATE: '20250105', ...o });
 
 test('awards: each award counts the profiles its rules allow; no station means the live one', () => {
   const { log, stations } = setup();
   log.addQso(q({ CALL: 'K1AAA', DXCC: '291', STATE: 'CT' }), 't');
-  log.addQso(q({ CALL: 'K2AAA', DXCC: '291', STATE: 'NY', QSO_DATE: '20240601', MY_GRIDSQUARE: 'EN52xb' }), 't');
+  log.addQso(q({ CALL: 'K2AAA', DXCC: '291', STATE: 'NY', QSO_DATE: '20240601', MY_GRIDSQUARE: 'DM79xb' }), 't');
   log.addQso(q({ CALL: 'G3AAA', DXCC: '223', STATE: '', QSO_DATE: '20200101', MY_GRIDSQUARE: 'FN42aa' }), 't');
   log.addQso(q({ CALL: 'K3AAA', DXCC: '291', STATE: 'PA', QSO_DATE: '20200101', MY_GRIDSQUARE: 'FN42aa' }), 't');
   const s = awardScope(stations, 'home').scope;
@@ -76,7 +76,7 @@ test('awards: each award counts the profiles its rules allow; no station means t
 test('awards: a US QSO without STATE takes it from the lookup cache, worked only', () => {
   const { log } = setup();
   log.addQso(q({ CALL: 'W9AAA', DXCC: '291' }), 't');
-  applyLotwRecord(log, lotwQsl({ CALL: 'W9AAA', BAND: '20M', QSO_DATE: '20250101', TIME_ON: '120000', DXCC: '291', MY_GRIDSQUARE: 'EN52WA' }));
+  applyLotwRecord(log, lotwQsl({ CALL: 'W9AAA', BAND: '20M', QSO_DATE: '20250101', TIME_ON: '120000', DXCC: '291', MY_GRIDSQUARE: 'DM79WA' }));
   log.addQso(q({ CALL: 'W8AAA', DXCC: '291', TIME_ON: '1300' }), 't');
   const put = log.db.prepare("INSERT INTO lookup_cache (call, source, at, found, data) VALUES (?, 'qrz', '2025-01-01T00:00:00Z', 1, ?)");
   put.run('W9AAA', JSON.stringify({ fields: { state: 'WI', dxcc: 291 } }));
@@ -90,7 +90,7 @@ test('awards: a US QSO without STATE takes it from the lookup cache, worked only
 test('a LoTW confirmation decides the entity, state and zone over what a logger wrote first', () => {
   const { log } = setup();
   log.addQso(q({ CALL: 'VE3AAA', CQZ: '5', GRIDSQUARE: 'FN03' }), 'import:x.adi');
-  applyLotwRecord(log, lotwQsl({ CALL: 'VE3AAA', BAND: '20M', QSO_DATE: '20250101', TIME_ON: '120000', DXCC: '1', CQZ: '4', GRIDSQUARE: 'EN93AB', MY_GRIDSQUARE: 'EN52WA' }));
+  applyLotwRecord(log, lotwQsl({ CALL: 'VE3AAA', BAND: '20M', QSO_DATE: '20250101', TIME_ON: '120000', DXCC: '1', CQZ: '4', GRIDSQUARE: 'EN93AB', MY_GRIDSQUARE: 'DM79WA' }));
   const f = JSON.parse(log.qsos()[0]!.fields) as Record<string, string>;
   assert.equal(f.CQZ, '4');
   assert.equal(f.GRIDSQUARE, 'EN93AB', 'another square: LoTW wins');
@@ -174,7 +174,7 @@ test('ADIF export: LoTW in LOTW_ fields, paper cards in QSL_, no internal fields
   const { log } = setup();
   const a = log.addQso(q({ CALL: 'G4AAA', QSL_RCVD: 'N' }), 'import:x.adi')!;
   log.setLotw(a.id, { status: 'uploaded', uploadedAt: '2025-01-02T00:00:00Z' });
-  applyLotwRecord(log, lotwQsl({ CALL: 'G4AAA', BAND: '20M', QSO_DATE: '20250101', TIME_ON: '120000', DXCC: '223', MY_GRIDSQUARE: 'EN52WA' }));
+  applyLotwRecord(log, lotwQsl({ CALL: 'G4AAA', BAND: '20M', QSO_DATE: '20250101', TIME_ON: '120000', DXCC: '223', MY_GRIDSQUARE: 'DM79WA' }));
   const b = log.addQso(q({ CALL: 'G4BBB', TIME_ON: '1300' }), 't')!;
   receiveCard(log, b.id, { at: '2025-02-01', route: 'bureau', reply: false });
   log.markBusted(b.id);
@@ -193,7 +193,7 @@ test('ADIF export: LoTW in LOTW_ fields, paper cards in QSL_, no internal fields
 test('card warnings: entity already confirmed, no paper cards, busted', () => {
   const { log } = setup();
   const a = log.addQso(q({ CALL: 'G4CCC', DXCC: '223' }), 't')!;
-  applyLotwRecord(log, lotwQsl({ CALL: 'G4CCC', BAND: '20M', QSO_DATE: '20250101', TIME_ON: '120000', DXCC: '223', COUNTRY: 'ENGLAND', MY_GRIDSQUARE: 'EN52WA' }));
+  applyLotwRecord(log, lotwQsl({ CALL: 'G4CCC', BAND: '20M', QSO_DATE: '20250101', TIME_ON: '120000', DXCC: '223', COUNTRY: 'ENGLAND', MY_GRIDSQUARE: 'DM79WA' }));
   const b = log.addQso(q({ CALL: 'G4DDD', DXCC: '223', COUNTRY: 'ENGLAND', BAND: '40M' }), 't')!;
   log.db.prepare("INSERT INTO lookup_cache (call, source, at, found, data) VALUES ('G4DDD', 'qrz', '2025-01-01T00:00:00Z', 1, ?)").run(JSON.stringify({ fields: { qslPaper: false } }));
   assert.match(cardWarnings(log, a.id).join(' '), /already confirmed on LoTW/);

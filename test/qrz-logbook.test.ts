@@ -20,7 +20,7 @@ const KEY_OLD = 'CCCC-3333-DDDD-4444';
 const YAML_TEXT = `callsign: N0CALL
 stations:
   - id: home
-    grid: EN52wa
+    grid: DM79wa
     from: 2024-01-01
     dxcc: 291
     state: IL
@@ -53,7 +53,7 @@ function setup(keys = `home=${KEY_HOME},old=${KEY_OLD}`) {
 }
 
 const rec = (o: Record<string, string> = {}): AdifRecord => ({
-  CALL: 'K1ZZZ', QSO_DATE: '20250301', TIME_ON: '1500', BAND: '20M', MODE: 'CW', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'EN52wa', ...o,
+  CALL: 'K1ZZZ', QSO_DATE: '20250301', TIME_ON: '1500', BAND: '20M', MODE: 'CW', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'DM79wa', ...o,
 });
 
 interface FakeOpts {
@@ -382,8 +382,8 @@ test('awards never count a QRZ confirmation', async () => {
 });
 
 test('the QRZ record: standard fields only, the station call, band from the row', () => {
-  const f = qrzFields({ fields: JSON.stringify({ CALL: 'K1ZZZ', FREQ: '14.025', MODE: 'CW', APP_W1GIV_BUSTED: 'N', EQSL_QSL_RCVD: 'Y', STATION_CALLSIGN: 'N0CALL/M' }), defaults: JSON.stringify({ MY_GRIDSQUARE: 'EN52wa' }), band: '20M', mode: 'CW', call: 'K1ZZZ' }, 'n0call');
-  assert.deepEqual(f, { BAND: '20M', CALL: 'K1ZZZ', FREQ: '14.025', MODE: 'CW', MY_GRIDSQUARE: 'EN52wa', STATION_CALLSIGN: 'N0CALL' });
+  const f = qrzFields({ fields: JSON.stringify({ CALL: 'K1ZZZ', FREQ: '14.025', MODE: 'CW', APP_W1GIV_BUSTED: 'N', EQSL_QSL_RCVD: 'Y', STATION_CALLSIGN: 'N0CALL/M' }), defaults: JSON.stringify({ MY_GRIDSQUARE: 'DM79wa' }), band: '20M', mode: 'CW', call: 'K1ZZZ' }, 'n0call');
+  assert.deepEqual(f, { BAND: '20M', CALL: 'K1ZZZ', FREQ: '14.025', MODE: 'CW', MY_GRIDSQUARE: 'DM79wa', STATION_CALLSIGN: 'N0CALL' });
 });
 
 test('a deleted QSO, or one moved to another station, comes off its old QRZ book', async () => {

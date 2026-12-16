@@ -36,12 +36,12 @@ test('chance: it follows his own calls once there are enough of them', () => {
 test('chance: learns a call once it is over, from what was known when it began', () => {
   const log = setup(), now = Date.now(), t = now - 3600_000;
   rx(log, t - 20_000, 'K9ZZA', -5); rx(log, t + 30_000, 'K9ZZA', 9);
-  tx(log, t, `K9ZZA ${ME} EN52`); tx(log, t + 30_000, `K9ZZA ${ME} R-05`); tx(log, t + 60_000, `K9ZZA ${ME} 73`);
-  tx(log, t + 300_000, `W8ZZD ${ME} EN52`);
-  tx(log, t + 600_000, `W8ZZD ${ME} EN52`, 0); // no power: no evidence
+  tx(log, t, `K9ZZA ${ME} DM79`); tx(log, t + 30_000, `K9ZZA ${ME} R-05`); tx(log, t + 60_000, `K9ZZA ${ME} 73`);
+  tx(log, t + 300_000, `W8ZZD ${ME} DM79`);
+  tx(log, t + 600_000, `W8ZZD ${ME} DM79`, 0); // no power: no evidence
   tx(log, t + 900_000, `G4ZZF ${ME} -10`); // they called us
-  tx(log, t + 1200_000, `W8ZZD ${ME} EN52`); // called again
-  tx(log, now - 30_000, `N0ZZQ ${ME} EN52`); // still on
+  tx(log, t + 1200_000, `W8ZZD ${ME} DM79`); // called again
+  tx(log, now - 30_000, `N0ZZQ ${ME} DM79`); // still on
   learn(log, ME, now); learn(log, ME, now);
   const r = all(log);
   assert.deepEqual(r.map((x) => [x.call, x.ans]), [['K9ZZA', 1], ['W8ZZD', 0], ['W8ZZD', 0]]);
@@ -63,7 +63,7 @@ test('chance: how all earlier calls on the band went counts', () => {
 
 test('chance: counts the others calling a station, not its own contact nor us', () => {
   const log = setup(), now = Date.now();
-  for (const m of ['K9ZZA W8ZZD EN82', 'K9ZZA N0ZZQ EN10', 'K9ZZA W1ZZK -10', `K9ZZA ${ME} EN52`]) recordMessage(log, { at: now - 15_000, band: '20M', dial: 14_074_000, df: 900, mode: 'FT8', snr: -9, message: m, call: read(m).from });
+  for (const m of ['K9ZZA W8ZZD EN82', 'K9ZZA N0ZZQ EN10', 'K9ZZA W1ZZK -10', `K9ZZA ${ME} DM79`]) recordMessage(log, { at: now - 15_000, band: '20M', dial: 14_074_000, df: 900, mode: 'FT8', snr: -9, message: m, call: read(m).from });
   recordMessage(log, { at: now - 300_000, band: '20M', dial: 14_074_000, df: 900, mode: 'FT8', snr: -9, message: 'K9ZZA W5ZZC EM10', call: 'W5ZZC' });
   flush(log);
   assert.equal(callers(log, '20M', ME, now).get('K9ZZA')!.size, 2);

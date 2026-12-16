@@ -1,6 +1,8 @@
 // HTTP API for front ends (and anything else on the LAN) plus the nightly scheduler.
 //
 //   GET  /healthz                    liveness
+//   GET  /api/version                this W1GIV's version, commit, database schema and where its source is
+//   GET  /licenses                   third-party notices (THIRD_PARTY_NOTICES.txt, written by the image build); /licenses/w1giv: the AGPL
 //   GET  /api/status                 per-station counts, certificate state, last sync, recent events
 //   GET  /api/stations               station profiles
 //   GET  /api/qsos                   QSOs as JSON. ?station= &since= &until= &call= &lotw= &limit= &offset=
@@ -42,6 +44,9 @@ import { processInbox } from './inbox.js';
 import { qrzStatus, qrzSync, type QrzRunSummary } from './qrzlog/sync.js';
 import { kickUploads } from './kick.js';
 import { clublogFor, clublogForRows, clublogStatus, clublogSync, type ClublogRun } from './clublog/sync.js';
+import { COMMIT, LICENSE_FILE, NOTICES_FILE, SOURCE_URL, VERSION } from './version.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { SCHEMA_VERSION } from './schema.js';
 
 /** `linked`: station ids with a QRZ logbook (QRZ_LOGBOOKS); omitted, QRZ state is shown without it. */
 export function qsoJson(r: QsoRow, linked?: Record<string, string>) {
@@ -225,8 +230,8 @@ export function msUntil(hhmm: string, now = new Date()): number {
 }
 
 /** Every 5 minutes: install a certificate dropped in the inbox, then upload what was waiting for it. */
+/** The inbox folder and <data>/inbox (uploads from the setup page): a certificate found there is installed. */
 export function watchInbox(cfg: Config, log: Log): void {
-  if (!cfg.inboxDir) return;
   const tick = async () => {
     try {
       const res = await processInbox(cfg, log, { p12Password: cfg.p12Password });
@@ -344,8 +349,8 @@ export const SECURITY_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'Content-Security-Policy': [
-    "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src 'self' https://fonts.gstatic.com", "img-src 'self' data: blob: https:", "connect-src 'self'", "object-src 'none'",
+    "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
+    "font-src 'self'", "img-src 'self' data: blob: https:", "connect-src 'self'", "object-src 'none'",
     "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
   ].join('; '),
 };
@@ -443,6 +448,11 @@ export function createApp(cfg: Config, log: Log) {
       }
       // another program writing the log (an import on the command line): wait for it here, without holding up the server
       if (method !== 'GET' && p.startsWith('/api/') && !NO_WAIT.test(p) && !await writable(log, BUSY_WAIT_MS)) return send(res, 503, { error: BUSY });
+      if (method === 'GET' && p === '/api/version') return send(res, 200, { version: VERSION, commit: COMMIT, schema: SCHEMA_VERSION, source: SOURCE_URL });
+      if (method === 'GET' && (p === '/licenses' || p === '/licenses/w1giv')) {
+        const f = p === '/licenses' ? NOTICES_FILE : LICENSE_FILE;
+        return existsSync(f) ? send(res, 200, readFileSync(f, 'utf8'), 'text/plain; charset=utf-8') : send(res, 404, { error: 'not in this build: see the source repository' });
+      }
       if (method === 'GET' && p === '/api/status') return send(res, 200, await statusReport(cfg, log));
       if (method === 'GET' && p === '/api/stations') return send(res, 200, stationsJson(cfg, log));
       if (method === 'GET' && p === '/api/facets') return send(res, 200, log.facets());
@@ -566,6 +576,7 @@ export function createApp(cfg: Config, log: Log) {
             if (!NO_WAIT.test(p) && !await writable(log, BUSY_WAIT_MS)) throw new HttpError(503, BUSY);
             return b;
           },
+          raw: (max?: number) => readBytes(req, max),
         };
         const out = await r.handle(ctx);
         if (req.method === 'HEAD' && res.headersSent && !res.writableEnded) res.end(); // a stream: only its headers

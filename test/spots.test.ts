@@ -40,7 +40,7 @@ test('spots: DX cluster lines', () => {
   assert.equal(s.spotter, 'K1ABC');
   assert.equal(s.entity, 'Mauritius');
   assert.equal(s.time, '2025-03-03T15:03:00.000Z');
-  const ft8 = parseDxLine('DX de N0CALL-2:  21074.5  VK6ABC       -12 dB                     1459Z EN52', 'cluster', NOW)!;
+  const ft8 = parseDxLine('DX de N0CALL-2:  21074.5  VK6ABC       -12 dB                     1459Z DM79', 'cluster', NOW)!;
   assert.equal(ft8.mode, 'FT8');
   assert.equal(ft8.entity, 'Australia');
   // A spot from just before midnight read just after it belongs to yesterday.
@@ -56,7 +56,7 @@ test('spots: RBN lines and the 2000 km filter', () => {
   assert.equal(s.snr, 24);
   assert.equal(s.wpm, 25);
   assert.equal(s.spotter, 'W9XX-#');
-  const home = { lat: 42, lon: -88 }; // EN52-ish
+  const home = { lat: 42, lon: -88 }; // DM79-ish
   assert.equal(rbnFilter(s, home, 'N0CALL'), 'near');
   assert.equal(rbnFilter({ ...s, spotter: 'DL1AA-#' }, home, 'N0CALL'), null);
   assert.equal(rbnFilter({ ...s, spotter: 'W6XX-#' }, home, 'N0CALL'), null); // California is too far
@@ -124,8 +124,8 @@ test('spots: buffer dedupes, caps and prunes', () => {
 test('spots: needed against the log', () => {
   const log = new Log(':memory:', parseStations(fx('stations.yaml')));
   importAdifText(log, writeAdif([
-    { CALL: 'K2AA', QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20m', MODE: 'CW', MY_GRIDSQUARE: 'EN52wa' },
-    { CALL: 'DL1AA', QSO_DATE: '20250101', TIME_ON: '1300', BAND: '40m', MODE: 'SSB', MY_GRIDSQUARE: 'EN52wa' },
+    { CALL: 'K2AA', QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20m', MODE: 'CW', MY_GRIDSQUARE: 'DM79wa' },
+    { CALL: 'DL1AA', QSO_DATE: '20250101', TIME_ON: '1300', BAND: '40m', MODE: 'SSB', MY_GRIDSQUARE: 'DM79wa' },
   ]), 'test');
   const w = new Worked();
   w.refresh(log, true);
@@ -175,7 +175,7 @@ test('spots: WSPR, beacons, and AM or FM only as a mode word', () => {
   assert.equal(guessMode(14250, 'I am qrt, thanks'), 'SSB');
   assert.equal(guessMode(14250, 'tnx QSO 73 AM'), 'AM');
   assert.equal(guessMode(29000, 'AM 5/9'), 'AM');
-  assert.equal(guessMode(14250, 'FM18 to EN52'), 'SSB');
+  assert.equal(guessMode(14250, 'FM18 to DM79'), 'SSB');
   assert.equal(guessMode(7090), 'SSB', 'DX phone above 7.060');
   assert.equal(guessMode(7035), 'CW');
   assert.equal(isBeacon({ call: 'KR4XX/B', comment: '', mode: 'CW' }), true);
@@ -188,17 +188,17 @@ test('spots: new grid, and entities through the DXCC resolver', async () => {
   const log = new Log(':memory:', parseStations(fx('stations.yaml')));
   log.db.exec(dxcc.schema!);
   importAdifText(log, writeAdif([
-    { CALL: 'K2AA', QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20m', MODE: 'CW', MY_GRIDSQUARE: 'EN52wa' },
-    { CALL: 'K2AB', QSO_DATE: '20250101', TIME_ON: '1210', BAND: '6m', MODE: 'FT8', GRIDSQUARE: 'FN20', MY_GRIDSQUARE: 'EN52wa' },
-    { CALL: 'IT9AA', QSO_DATE: '20250101', TIME_ON: '1220', BAND: '20m', MODE: 'SSB', MY_GRIDSQUARE: 'EN52wa' },
+    { CALL: 'K2AA', QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20m', MODE: 'CW', MY_GRIDSQUARE: 'DM79wa' },
+    { CALL: 'K2AB', QSO_DATE: '20250101', TIME_ON: '1210', BAND: '6m', MODE: 'FT8', GRIDSQUARE: 'FN20', MY_GRIDSQUARE: 'DM79wa' },
+    { CALL: 'IT9AA', QSO_DATE: '20250101', TIME_ON: '1220', BAND: '20m', MODE: 'SSB', MY_GRIDSQUARE: 'DM79wa' },
   ]), 'test');
   useResolver(log);
   try {
     const w = new Worked();
     w.refresh(log, true);
     assert.equal(w.needed({ ...spot('K2AA', '20M'), mode: 'SSB' }), null, 'a new mode moves no award here');
-    assert.equal(w.needed({ ...spot('K2AB', '6M'), mode: 'FT8', comment: 'EN52<ES>FN20' }), null);
-    assert.equal(w.needed({ ...spot('K2AB', '6M'), mode: 'FT8', comment: 'EN52<ES>FN42 tnx' }), 'grid');
+    assert.equal(w.needed({ ...spot('K2AB', '6M'), mode: 'FT8', comment: 'DM79<ES>FN20' }), null);
+    assert.equal(w.needed({ ...spot('K2AB', '6M'), mode: 'FT8', comment: 'DM79<ES>FN42 tnx' }), 'grid');
     // Sicily counts as Italy: an I call is not a new one after IT9
     assert.equal(w.needed({ ...spot('I1ZZ', '20M'), mode: 'SSB' }), null);
     assert.equal(w.newCall({ ...spot('I1ZZ', '20M'), mode: 'SSB' }), true);

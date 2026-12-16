@@ -1,12 +1,13 @@
 # CLAUDE.md
 
-Backend of a self-hosted ham station manager. Node 24 + TypeScript, `node:sqlite`, ARRL TQSL in Docker.
+Self-hosted ham station manager: server (Node 24 + TypeScript, `node:sqlite`, tqsllib), web app, and a station app for
+the computer beside the radio (Windows installer, headless Linux image). Released on every merge.
 
 ## PUBLIC REPO: no personal data, ever
 
 This repository is public. Never commit the operator's real name, address, email, grid squares, counties, log
 contents, QSO counts, passwords, certificate files, or anything from the live database or `stations.yaml`.
-Tests, fixtures, examples and screenshots use invented data only (`N0CALL`, `EN52wa`, `K1ABC`...). Commit
+Tests, fixtures, examples and screenshots use invented data only (`N0CALL`, `DM79wa`, `K1ABC`...). Commit
 messages and PR text follow the same rule. Before every push: `git log origin/main..HEAD -p | grep -iE '<real
 call-free identifiers you know from memory>'` must be empty. The project name and the callsign in it are fine.
 
@@ -14,6 +15,15 @@ call-free identifiers you know from memory>'` must be empty. The project name an
 
 The owner's private `w1giv` skill holds the publish and deploy scripts, the on-air safety rules and how to look into a
 contact: load it before changing anything that can transmit, and before any push (local `main` is never pushed).
+
+Every change reaches `main` through a pull request (rulesets: all checks green, one approval; `maintainer-approve.yml`
+approves the maintainer's own, guests wait), carrying a changeset (`yarn changeset`). The merge is released at once by
+`release.yml`: version and CHANGELOG, screenshots, tag `vX.Y.Z` (pushed with the `RELEASE_DEPLOY_KEY` deploy key, the
+only actor that may push to main, loaded only in the `version` job, which installs nothing and pushes only what the secret-free
+`prepare` job's patch may touch), GHCR images `w1giv` and `w1giv-station` (amd64, arm64), the Windows installer,
+`SHA256SUMS` signed with the Ed25519 key in `RELEASE_SIGNING_KEY` (public half pinned in `station/src/release-key.ts`),
+and the docs site while the repo variable `DOCS_LIVE` is `true`. Release tags are never deleted or moved: servers link
+to the source of the version they run. Private-pattern check: the `PII_PATTERNS` secret, `private-data.yml`.
 
 ## Map
 
@@ -40,11 +50,18 @@ contact: load it before changing anything that can transmit, and before any push
 | `src/features/part97.ts`, `part97-notes.ts` | the Part 97 page (`/rules`): 47 CFR 97 from the eCFR API (needs `Accept-Encoding: gzip`), cached in `part97_*`, refreshed weekly; station notes per section, checked against the rule text |
 | `src/features/rxwidth.ts` | keeps the radio's receive filter at 3 kHz while WSJT-X runs FT8 or FT4 |
 | `src/features/digital/` | Digital page advice: who hears us (`hears`), award reasons (`awards`), chance of an answer (`chance`), who to call (`rank`), a power to try (`power`), the contact under way (`strip`), how tries went (`tries`). Advice only |
-| `src/features/noise.ts`, `noiseaudio.ts` | Noise page: an HF scan on request (receive only, tuner in bypass, all put back), the FT8-gap log, and the receive audio from `desktop/w1giv-noise-audio.ps1` as a second meter |
+| `src/features/noise.ts`, `noiseaudio.ts` | Noise page: an HF scan on request (receive only, tuner in bypass, all put back), the FT8-gap log, and the receive audio from the station app as a second meter |
 | `src/features/boost.ts`, `perf.ts`, `grids.ts` | double power for a repeated report; station performance; the grid squares for the Map page and Digital |
 | `src/features/maps.ts` | the Map page (`/grids`): contacts and heard stations by grid, DXCC, CQ zone, ITU zone, state and province; `heard_daily` sums what we decoded (perf_rx) and who heard us (PSK Reporter, WSPRnet) per day |
 | `scripts/build-maps.ts` | writes the outlines in `web/public/maps/` (Natural Earth, HB9HIL zones under MIT: keep `LICENSE-zones.txt`); its DXCC table was checked entity by entity, so re-check after changing it |
-| `desktop/` | PowerShell helpers for the PC beside the radio (audio level, Enable Tx, restarts, NanoVNA, receive-audio noise). `w1giv-radio-watch.ps1` starts rigctld, WSJT-X and the radio helpers when the radio's USB appears and stops them when it goes; every task runs under `conhost.exe --headless`, so no console window exists to close (on 2026-12-11 every helper died with the closed-window exit code). `w1giv-civ-bus.py` (Python, pyserial) owns one CI-V bus (CT-17) shared by the old Icoms and serves each as its own rigctld port; receive and memory commands only, nothing keys; tests on a simulated bus in `w1giv-civ-bus.test.py` (run by `test/civ-bus.test.ts`). `w1giv-noise-mac.py` (stdlib Python, run on a Mac on the radio's own USB) does the site's full noise sweep with the PC and router off and posts it to `/api/noise/import`; receive only; tests on a simulated IC-7100 in `w1giv-noise-mac.test.py` (run by `test/noise-mac.test.ts`, which also checks its steps equal `scanPlan()`) |
+| `station/` | the station app (`station/src`, one TypeScript program): pairs with the server, takes its settings from it, starts rigctld and WSJT-X when the radio's USB appears and stops them when it goes, writes WSJT-X.ini only while WSJT-X is closed, presses Enable Tx, Hold Tx Freq, Halt and the Tx frequency, drive level, noise meter, NanoVNA, presses Halt after 60 s without the server, updates itself only when idle and only from a signed SHA256SUMS. `station/windows/`: `host.ps1` (JSON-lines PowerShell host with the C# for volume, UI Automation, focus guard, waveIn, NanoVNA), `sea.mjs` (Node single executable), `installer.iss` (Inno Setup, per user, no admin, so silent updates never prompt), `legacy/` (the old scripts). `station/linux/`: the headless image (official WSJT-X 3.0.2 deb, Xvfb, PulseAudio, AT-SPI via `atspi.py`), `install-station.sh` (host updater: systemd path unit on `desired-version`), `smoke/` (CI: decode a simulated FT8 CQ and every press, Rig None). `station/tools/`: `w1giv-civ-bus.py` (one CI-V bus shared by the old Icoms, each served as its own rigctld port; receive and memory only; not wired into the station app yet) and `w1giv-noise-mac.py` (the site's noise sweep from a Mac on the radio's USB, posts to `/api/noise/import`), with their simulated-radio tests run by `test/civ-bus.test.ts` and `test/noise-mac.test.ts` |
+| `src/privileges.ts` | US data segments by license class (97.301, 97.305(c)); `W1GIV_LICENSE_CLASS`. wsjtx.ts turns Enable Tx off outside them and halts a transmission starting outside; Tune uses the same class |
+| `src/settings.ts`, `src/features/setup.ts`, `src/features/station.ts` | settings store (env wins; secrets AES-256-GCM with `data/secret.key`), the setup wizard's state and the operator warning acceptance (`operator.ack`), station pairing and hello |
+| `src/schema.ts` | `PRAGMA user_version`: an older log is copied to `backups/` before a newer W1GIV changes it; a newer log is refused |
+| `docs/`, `mkdocs.yml`, `overrides/` | the w1giv.com docs site (MkDocs Material); analytics only on the live host, never with GPC (`docs/assets/javascripts/analytics.js`) |
+| `deploy/` | `compose.yaml` and `.env.example` for users (release assets) |
+| `scripts/notices.mjs`, `notices/` | THIRD_PARTY_NOTICES.txt (served at `/licenses`); `sign-sums.mjs`, `release-sources*.sh` for releases |
+| `web/src/legal/texts.ts` | the control operator, no-login, non-US and CQ texts, shared by the wizard, Digital, README, docs and installer |
 | `scripts/dev.ts` | a simulated station (WSJT-X and radio) to try the page on; build `web/dist` first |
 | `src/geo.ts` | Maidenhead to lat/lon, great-circle distance and bearing |
 | `pi/` | shack Pi kit: `setup.sh` writes one rigctld systemd unit per radio in `rigs.conf` |
@@ -99,6 +116,14 @@ contact: load it before changing anything that can transmit, and before any push
 - Sync, pull and upload hold a lock row in `state` (`lock.sync`, stale after 2 h), shared by CLI and server.
 - The scheduler only arms the next `SYNC_AT`, so `serve` catches up at start (`missedSync` in server.ts): no `sync.last` started since the last slot = the nightly run (with QRZ) 2 minutes later; else a `sync.retry` left by the old process runs at its time.
 - Known limit: TQSL only takes the key passphrase as `-p`, so it is visible in the process list inside the host.
+- Calling CQ again needs a person at a page: `pageAt` is set only by `/api/wsjtx/watching`, which the web app sends
+  while the page is visible and used in the last 10 minutes; after 150 s without it the run ends and a CQ already
+  enabled is halted (legal audit 2026-12-16, 97.109/97.221).
+- Headless WSJT-X (Qt 5.15) joins AT-SPI only with `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`, the `AT_SPI_BUS` root property
+  set on the display before it starts, and `Xvfb -noreset` (without it the server resets when the last client leaves
+  and the property is gone). `station/linux/entrypoint.sh`.
+- WSJT-X 3.0.2 links Hamlib 4.7.1 (commit d042479) statically and its source tarball lacks Hamlib: both are kept on the
+  `sources-wsjtx-3.0.2` release (GPL). A new WSJT-X version means a new sources release (`scripts/release-sources.sh`).
 
 ## Web app rules
 

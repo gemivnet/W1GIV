@@ -2,7 +2,7 @@
 // owner's own nets and skeds, follows, check-ins, and a calendar that expands every schedule into occurrences.
 //
 // Env: W1GIV_NET_DIRECTORY_CSV and W1GIV_HAMFEST_CSV (a URL, or a file path for offline use). Sheet times are
-// read in W1GIV_DIRECTORY_TZ (default America/Chicago); the calendar and your own nets use TZ (same default).
+// read in W1GIV_DIRECTORY_TZ (default: the server's TZ); the calendar and your own nets use TZ (default UTC).
 import { rollback } from '../dbsafe.js';
 import { readFileSync } from 'node:fs';
 import type { Log } from '../db.js';
@@ -18,11 +18,11 @@ import {
 const DAY_MS = 86400000;
 const UA = 'w1giv-station-manager';
 
-const zoneFrom = (v: string | undefined) => (v && validZone(v) ? v : 'America/Chicago');
-/** Zone of the calendar and of the owner's own nets. */
+const zoneFrom = (v: string | undefined, fallback = 'Etc/UTC') => (v && validZone(v) ? v : fallback);
+/** Zone of the calendar and of the owner's own nets: the server's TZ, else UTC. */
 export const calendarZone = () => zoneFrom(process.env.TZ);
-/** Zone the directory and hamfest sheets are written in. */
-export const directoryZone = () => zoneFrom(process.env.W1GIV_DIRECTORY_TZ);
+/** Zone the directory and hamfest sheets are written in: W1GIV_DIRECTORY_TZ, else the server's own zone. */
+export const directoryZone = () => zoneFrom(process.env.W1GIV_DIRECTORY_TZ, calendarZone());
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS nets_directory (

@@ -12,7 +12,7 @@ import { addScan, labels, listCards, markSent, matchScan, queueCard, receiveCard
 const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
 const fresh = () => { const log = new Log(':memory:', stations); applySchemas(log); return log; };
 const add = (log: Log, call: string, date: string, extra: Record<string, string> = {}) =>
-  log.addQso({ CALL: call, QSO_DATE: date, TIME_ON: '120000', BAND: '20M', MODE: 'CW', FREQ: '14.025', RST_SENT: '599', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'EN52wa', ...extra }, 'test')!.id;
+  log.addQso({ CALL: call, QSO_DATE: date, TIME_ON: '120000', BAND: '20M', MODE: 'CW', FREQ: '14.025', RST_SENT: '599', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'DM79wa', ...extra }, 'test')!.id;
 
 test('qsl: queue, mail with postage by destination, receive, tabs and totals', () => {
   const log = fresh();

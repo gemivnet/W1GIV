@@ -1,0 +1,55 @@
+# The documentation site (w1giv.com) on GitHub Pages. Called by release.yml after each release, only while the repo
+# variable DOCS_LIVE is 'true' (the owner turns it on after looking at the preview); can also be run by hand.
+# Every pull request builds it in strict mode (docs-build, a required check), so a broken link cannot merge.
+name: docs
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: the release tag to build from
+        type: string
+        required: true
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: docs-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: social card libraries
+        run: sudo apt-get update -q && sudo apt-get install -yq libcairo2 libfreetype6 libjpeg-turbo8 libpng16-16
+      - run: uvx --from mkdocs --with-requirements requirements-docs.txt mkdocs build --strict
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        if: github.event_name != 'pull_request'
+        with:
+          path: site
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: tell search engines (IndexNow); never fails the run
+        run: |
+          sleep 30
+          urls=$(curl -fsSL https://w1giv.com/sitemap.xml | grep -o '<loc>[^<]*</loc>' | sed 's#</\?loc>##g' | jq -R . | jq -sc . || echo '[]')
+          body=$(jq -nc --argjson u "$urls" '{host:"w1giv.com",key:"19883bfbe47ae37bbee8b1b3ebbf7d28",keyLocation:"https://w1giv.com/19883bfbe47ae37bbee8b1b3ebbf7d28.txt",urlList:$u}')
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://api.indexnow.org/indexnow -H 'Content-Type: application/json; charset=utf-8' -d "$body" || true)
+          echo "IndexNow answered $code for $(echo "$urls" | jq length) pages"

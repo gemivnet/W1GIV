@@ -587,7 +587,7 @@ export default function Operate() {
 
           <section className="card" aria-label="Conditions" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><h2>Conditions</h2><div style={{ flex: 1 }} />
-              {solar.data && <span style={{ fontSize: 11, color: 'var(--muted)' }}>N0NBH · {solar.data.updatedText}</span>}</div>
+              {solar.data && <span style={{ fontSize: 11, color: 'var(--muted)' }}><a href="https://www.hamqsl.com/solar.html" target="_blank" rel="noreferrer" style={{ color: 'inherit' }}>N0NBH, hamqsl.com</a> · {solar.data.updatedText}</span>}</div>
             {!solar.data ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>{solar.error ? 'No solar data yet.' : 'Loading…'}</div> : (
               <>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 8 }}>

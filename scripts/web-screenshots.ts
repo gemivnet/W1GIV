@@ -33,7 +33,7 @@ Object.assign(process.env, {
   W1GIV_DATA: tmp, W1GIV_STATIONS: new URL('../test/fixtures/stations.yaml', import.meta.url).pathname,
   TQSLDIR: join(tmp, 'tqsl'), TQSL_CRQ_BIN: helper, W1GIV_CONTESTS_FILE: join(tmp, 'contests.rss'), W1GIV_FAKE_NOW: NOW,
   W1GIV_NET_DIRECTORY_CSV: new URL('../test/fixtures/net-directory.csv', import.meta.url).pathname,
-  W1GIV_HAMFEST_CSV: new URL('../test/fixtures/hamfests.csv', import.meta.url).pathname, TZ: 'America/Chicago',
+  W1GIV_HAMFEST_CSV: new URL('../test/fixtures/hamfests.csv', import.meta.url).pathname, TZ: 'America/Denver',
 });
 
 const { loadConfig } = await import('../src/config.ts');
@@ -105,7 +105,7 @@ const MODES: (readonly [string, string])[] = [['FT8', ''], ['FT8', ''], ['SSB', 
 const L = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
 function demo(station: 'home' | 'oldqth', count: number, from: number, to: number) {
-  const grid = station === 'home' ? 'EN52wa' : 'FN42aa';
+  const grid = station === 'home' ? 'DM79wa' : 'FN42aa';
   const recs: Record<string, string>[] = [];
   for (let i = 0; i < count; i++) {
     const t = new Date(from + rnd() * (to - from));
@@ -136,6 +136,8 @@ function demo(station: 'home' | 'oldqth', count: number, from: number, to: numbe
 }
 demo('oldqth', 260, Date.parse('2019-03-01'), Date.parse('2023-11-30'));
 demo('home', 240, Date.parse('2024-02-01'), Date.parse('2025-06-14T18:00:00Z'));
+// The control operator warning, accepted once by the (invented) operator: without it every page goes to /setup.
+log.setState('operator.ack', '2025-06-01T12:00:00.000Z');
 log.setState('sync.last', JSON.stringify({ started: '2025-06-14T08:30:00Z', finished: '2025-06-14T08:31:12Z', ok: true }));
 log.setState('lotw.qsos.since', '2025-06-14 08:30:40');
 log.setState('lotw.qsls.since', '2025-06-14 08:30:55');
@@ -148,14 +150,14 @@ log.setState('lotw.qsls.since', '2025-06-14 08:30:55');
   hub.handle(encode.heartbeat('WSJT-X', '2.7.0'), from);
   hub.handle(encode.status('WSJT-X', {
     dialHz: 14_074_000, mode: 'FT8', dxCall: 'CT1ZZE', report: '-14', txMode: 'FT8', txEnabled: true, transmitting: false, decoding: true,
-    rxDf: 1412, txDf: 1690, deCall: 'N0CALL', deGrid: 'EN52', dxGrid: 'IM58', txWatchdog: false, subMode: '', fastMode: false,
+    rxDf: 1412, txDf: 1690, deCall: 'N0CALL', deGrid: 'DM79', dxGrid: 'IM58', txWatchdog: false, subMode: '', fastMode: false,
     trPeriod: 15, config: 'Default', txMessage: 'CT1ZZE N0CALL R-09',
   }), from);
   const t0 = (Date.parse(NOW) % 86400_000) - 60_000;
   const periods: [number, string, number, number][][] = [
-    [[-14, 'CQ CT1ZZE IM58', 1412, 0.2], [-3, 'CQ K9ZZQ EN52', 612, 0.1], [-19, 'JA1ZZQ VK2ZZX R-11', 1890, 0.4], [-8, 'CQ DX EA7ZZH IM76', 2240, 0.0], [-21, 'CQ ZL1ZZY RF73', 330, 0.3]],
+    [[-14, 'CQ CT1ZZE IM58', 1412, 0.2], [-3, 'CQ K0ZZQ DM78', 612, 0.1], [-19, 'JA1ZZQ VK2ZZX R-11', 1890, 0.4], [-8, 'CQ DX EA7ZZH IM76', 2240, 0.0], [-21, 'CQ ZL1ZZY RF73', 330, 0.3]],
     [[-12, 'N0CALL CT1ZZE -14', 1690, 0.2], [-6, 'N0ZZX W4ZZG EM73', 980, 0.1], [-17, 'CQ PJ4ZZM FK52', 2510, 0.5], [-10, 'KD8ZZT VE7ZZC RR73', 1130, 0.2]],
-    [[-2, 'CQ K9ZZQ EN52', 612, 0.1], [-15, 'CQ OH8ZZX KP34', 2780, 0.3], [-9, 'W5ZZK HK3ZZW -07', 1505, 0.1], [-13, 'CQ POTA KI5ZZQ EM10', 420, 0.2]],
+    [[-2, 'CQ K0ZZQ DM78', 612, 0.1], [-15, 'CQ OH8ZZX KP34', 2780, 0.3], [-9, 'W5ZZK HK3ZZW -07', 1505, 0.1], [-13, 'CQ POTA KI5ZZQ EM10', 420, 0.2]],
     [[-11, 'N0CALL CT1ZZE RR73', 1690, 0.2], [-7, 'CQ W4ZZG EM73', 980, 0.1], [-16, 'VK2ZZX JA1ZZQ RR73', 1890, 0.3]],
   ];
   periods.forEach((list, i) => list.forEach(([snr, message, df, dt]) => hub.handle(encode.decode('WSJT-X', {
@@ -167,7 +169,7 @@ log.setState('lotw.qsls.since', '2025-06-14 08:30:55');
 {
   const { hubFor } = await import('../src/features/wsjtx.ts');
   const who = (hubFor(log, cfg) as unknown as { who: Map<string, { name: string; place: string; state?: string }> }).who;
-  for (const [c, name, place, state] of [['CT1ZZE', 'Rui', 'Lisbon, Portugal'], ['K9ZZQ', 'Jim', 'Peoria, IL', 'IL'], ['W4ZZG', 'Gail', 'Asheville, NC', 'NC'],
+  for (const [c, name, place, state] of [['CT1ZZE', 'Rui', 'Lisbon, Portugal'], ['K0ZZQ', 'Jim', 'Pueblo, CO', 'CO'], ['W4ZZG', 'Gail', 'Asheville, NC', 'NC'],
     ['KI5ZZQ', 'Ann', 'Tyler, TX', 'TX'], ['HK3ZZW', 'Luis', 'Bogota, Colombia'], ['PJ4ZZM', 'Mia', 'Bonaire'], ['OH8ZZX', '', 'Finland'], ['ZL1ZZY', 'Bob', 'Auckland, New Zealand'],
     ['VE7ZZC', 'Lee', 'Surrey, BC'], ['EA7ZZH', 'Paco', 'Seville, Spain'], ['JA1ZZQ', 'Ken', 'Tokyo, Japan'], ['VK2ZZX', 'Sam', 'Sydney, Australia']] as [string, string, string, string?][])
     who.set(c, { name, place, ...(state ? { state } : {}) });
@@ -182,7 +184,7 @@ log.setState('lotw.qsls.since', '2025-06-14 08:30:55');
     ['W6ZZE', 'CM87', 'United States', -21], ['K7ZZF', 'CN87', 'United States', -19], ['W0ZZG', 'DM79', 'United States', -11], ['VE3ZZH', 'FN03', 'Canada', -6],
     ['VE6ZZI', 'DO21', 'Canada', -17], ['XE2ZZJ', 'DL44', 'Mexico', -20], ['KP4ZZK', 'FK68', 'Puerto Rico', -14], ['G4ZZL', 'IO91', 'England', -16],
     ['DL1ZZM', 'JO62', 'Germany', -18], ['EA4ZZN', 'IN80', 'Spain', -22], ['PY2ZZO', 'GG66', 'Brazil', -19], ['KH6ZZP', 'BL11', 'Hawaii', -23],
-    ['N9ZZQ', 'EN62', 'United States', 2], ['W8ZZR', 'EN80', 'United States', -4], ['K4ZZS', 'EM95', 'United States', -9], ['W5ZZT', 'EM20', 'United States', -13],
+    ['N0ZZQ', 'DN70', 'United States', 2], ['W8ZZR', 'EN80', 'United States', -4], ['K4ZZS', 'EM95', 'United States', -9], ['W5ZZT', 'EM20', 'United States', -13],
   ];
   RX.forEach(([c, g, dx, snr], i) => {
     ins.run('N0CALL', c, g, 14_075_000 + i * 37, '20M', 'FT8', snr, now - 60 - i * 70, dx);
@@ -224,12 +226,12 @@ if (!gr.ok) throw new Error(`rig import: ${gr.status} ${await gr.text()}`);
 
 // A VHF contest under way: invented calls and grids, logged through the API like the Contest screen does.
 const post = (path: string, body: unknown) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-w1giv': '1' }, body: JSON.stringify(body) }).then((r) => r.json() as Promise<{ id: number }>);
-const cs = await post('/api/contest/sessions', { def: 'ARRL-VHF', title: 'ARRL June VHF Contest', sent: { grid: 'EN52' }, category: { operator: 'SINGLE-OP', power: 'LOW', mode: 'MIXED' } });
+const cs = await post('/api/contest/sessions', { def: 'ARRL-VHF', title: 'ARRL June VHF Contest', sent: { grid: 'DM79' }, category: { operator: 'SINGLE-OP', power: 'LOW', mode: 'MIXED' } });
 const VQ: [string, number, string, string][] = [
-  ['K9ZZA', 50313, 'FT8', 'EN51'], ['N9ZZB', 50125, 'USB', 'EM69'], ['W8ZZC', 50313, 'FT8', 'EN82'], ['K0ZZD', 144174, 'FT8', 'EN34'],
-  ['N9ZZB', 144200, 'USB', 'EM69'], ['W9ZZE', 50125, 'USB', 'EN52'], ['K4ZZF', 50313, 'FT8', 'EM66'], ['VE3ZZG', 50313, 'FT8', 'FN03'],
-  ['W5ZZH', 50313, 'FT8', 'EM12'], ['K9ZZA', 144200, 'USB', 'EN51'], ['N8ZZJ', 50313, 'FT8', 'EN91'], ['W1ZZK', 50313, 'FT8', 'FN42'],
-  ['K9ZZL', 432100, 'USB', 'EN52'], ['N0ZZM', 50313, 'FT8', 'EN35'], ['W9ZZE', 50126, 'USB', 'EN52'],
+  ['K0ZZA', 50313, 'FT8', 'DM78'], ['N0ZZB', 50125, 'USB', 'DN70'], ['W7ZZC', 50313, 'FT8', 'DN61'], ['K0ZZD', 144174, 'FT8', 'DN80'],
+  ['N0ZZB', 144200, 'USB', 'DN70'], ['W0ZZE', 50125, 'USB', 'DM79'], ['K4ZZF', 50313, 'FT8', 'EM66'], ['VE3ZZG', 50313, 'FT8', 'FN03'],
+  ['W5ZZH', 50313, 'FT8', 'EM12'], ['K0ZZA', 144200, 'USB', 'DM78'], ['N8ZZJ', 50313, 'FT8', 'EN91'], ['W1ZZK', 50313, 'FT8', 'FN42'],
+  ['K0ZZL', 432100, 'USB', 'DM79'], ['N0ZZM', 50313, 'FT8', 'EN35'], ['W0ZZE', 50126, 'USB', 'DM79'],
 ];
 for (const [i, [call, freq, mode, grid]] of VQ.entries())
   await post(`/api/contest/sessions/${cs.id}/qsos`, { call, freq, mode, rcvd: { grid }, ts: new Date(Date.parse(NOW) - (VQ.length - i) * 4 * 60_000).toISOString() });

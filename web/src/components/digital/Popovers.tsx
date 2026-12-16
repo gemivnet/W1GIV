@@ -1,5 +1,5 @@
 // The two small panels in the page's header: which events make a sound, and the keyboard shortcuts.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { ALERT_KINDS, ALERT_LABEL, ALERT_SOUND, playTone, unlockAudio, type AlertSettings, type AudioReady } from '../../alerts';
 import { useNotifyPermission } from '../../api/reminders';
 import type { Said } from './useAlerts';

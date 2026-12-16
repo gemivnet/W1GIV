@@ -1,4 +1,4 @@
-// The radio's receive audio as a second noise meter, beside the S-meter. The PC helper (desktop/w1giv-noise-audio.ps1)
+// The radio's receive audio as a second noise meter, beside the S-meter. The PC helper (the station app, station/)
 // listens to the radio's USB audio next to WSJT-X and sends, for every 50 ms, the median power of the spectrum between
 // 300 and 2700 Hz (signals fill only a few of those bins, so the median is the noise under them), the RMS and the peak,
 // in dB of full scale. The S-meter moves in steps of about 6 dB and shows nothing below S0; the audio is finer and keeps

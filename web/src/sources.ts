@@ -72,13 +72,13 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
   scanner: { file: 'Scanner.tsx', route: '/scanner', panels: [{ panel: 'Scan setup, now hearing, activity log', real: '/api/scanner (steps a rig over rigctld)' }] },
   noise: { file: 'Noise.tsx', route: '/noise', panels: [
     { panel: 'Quick check: the hot spots of the house noise, per thing switched', real: '/api/noise (quick), POST /api/noise/quick (the hot spots from two full scans, receive only)' },
-    { panel: 'Listening now: receive audio noise, a value a second', real: '/api/noise/audio (the radio\'s receive audio, from desktop/w1giv-noise-audio.ps1)' },
+    { panel: 'Listening now: receive audio noise, a value a second', real: '/api/noise/audio (the radio\'s receive audio, from the station app)' },
     { panel: 'Across HF: scan, chart, floor per band', real: '/api/noise, /api/noise/scans/:id, POST /api/noise/scan (steps the active rig over rigctld, receive only; S-meter and receive audio)' },
     { panel: 'While you operate: floor per band and antenna setup, over time', real: '/api/noise (S-meter read in the quiet end of FT8 / FT4 periods)' },
   ] },
   lab: { file: 'AntennaLab.tsx', route: '/antenna-lab', panels: [
     { panel: 'Antennas (add / edit / delete)', real: '/api/rigs/antennas' },
-    { panel: 'NanoVNA: calibrate, measure, live SWR, scans and comparisons', real: '/api/vna/* (the NanoVNA on the shack PC, through desktop/w1giv-vna.ps1)' },
+    { panel: 'NanoVNA: calibrate, measure, live SWR, scans and comparisons', real: '/api/vna/* (the NanoVNA on the shack PC, through the station app)' },
   ] },
   perf: { file: 'Performance.tsx', route: '/performance', panels: [
     { panel: 'Compare, trend (against the neighbors)', real: '/api/perf/compare, /api/perf/daily (PSK Reporter, wspr.live, WSJT-X decodes, transmissions)' },
@@ -117,6 +117,24 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
     { panel: 'Browse directory', real: '/api/nets/directory, POST/DELETE /api/nets/directory/:key/follow' },
     { panel: 'Upcoming hamfests', real: '/api/hamfests?upcoming=1 (hamfest sheet)' },
     { panel: 'Reminders (your nets, followed nets)', real: '/api/reminders (browser notification)' },
+  ] },
+  setup: { file: 'Setup.tsx', route: '/setup', panels: [
+    { panel: 'Steps done and left', real: '/api/setup' },
+    { panel: 'Station profile', real: 'POST /api/stations' },
+    { panel: 'LoTW, QRZ and Club Log logins, LoTW login test', real: '/api/settings, POST /api/settings/test/lotw' },
+    { panel: 'Certificate: install a .p12 or .tq6, request a .tq5', real: 'POST /api/setup/certificate/upload, POST /api/setup/certificate/request' },
+    { panel: 'Pair the station computer', real: 'POST /api/station/pair-code' },
+  ] },
+  settings: { file: 'Settings.tsx', route: '/settings', panels: [
+    { panel: 'Settings by group, environment values locked', real: '/api/settings (GET, PUT)' },
+    { panel: 'QRZ Logbook key per profile', real: 'PUT /api/settings (QRZ_LOGBOOK:<station>), /api/setup' },
+    { panel: 'Restart to apply', real: 'POST /api/restart' },
+    { panel: 'Version, release notes, source', real: '/api/version' },
+  ] },
+  station: { file: 'Station.tsx', route: '/station', panels: [
+    { panel: 'Paired station computers, what each found, job states, version', real: '/api/station/agents (from each station app\'s report)' },
+    { panel: 'Radio, sound devices, jobs, updates', real: 'PUT /api/station/agents/:id' },
+    { panel: 'Pair a station computer', real: 'POST /api/station/pair-code' },
   ] },
 };
 

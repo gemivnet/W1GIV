@@ -18,6 +18,8 @@ import { positionOf } from './profiles.js';
 import { kickUploads } from '../kick.js';
 import { activeRigId, DIAL_JOBS, getRig, jobLink, readPtt, RigBusy, rigFreedAt, rigHolder, rigHooks, setRig, watcher, type CommandLink } from './rigs/index.js';
 import { check60, is60m, where60 } from '../rules60.js';
+import { checkPrivileges, licenseClass } from '../privileges.js';
+import { VERSION } from '../version.js';
 import { recordRx, recordTx } from './perf.js';
 import { reportDecode, setReceiverSource } from './pskupload.js';
 import { gridSent, recordMessage } from './digital/messages.js';
@@ -308,6 +310,8 @@ export interface Instance {
   power60?: { rid: number | null; watts: number | null; at: number };
   power60Busy?: boolean;
   last60?: number;
+  /** When Enable Tx was last turned off for being outside the license class's privileges. */
+  lastPriv?: number;
 }
 
 /** SWR that earns a warning, and SWR that stops transmitting (state wsjtx.swr = "warn,stop"). */
@@ -567,7 +571,7 @@ export class Hub {
 
   /**
    * The helper's poll, held open while idle: pressing Enable Tx is wanted within a moment of the click, and a helper
-   * asleep for 5 s cost N2FBV's answer most of its slot (2026-12-10). Shorter than the helper's own 5 s timeout.
+   * asleep for 5 s cost one answer most of its slot (2026-12-10). Shorter than the helper's own 5 s timeout.
    */
   async audioPoll(volume: number, holdMs = 3500, hold: boolean | null = null): Promise<ReturnType<Hub['audioReport']>> {
     const now = () => Date.now(), end = now() + holdMs;
@@ -757,7 +761,7 @@ export class Hub {
   /**
    * Answer a decode. WSJT-X selects the station for any Reply, but turns Enable Tx on only when the message starts
    * with CQ or QRZ or holds "73 " (replyToCQ in its source): a report sent to us only fills in the boxes, and nothing
-   * keys (CO8LY, 2026-12-10). So with Tx off, or on for someone else, their last CQ is answered first, which turns it
+   * keys (2026-12-10). So with Tx off, or on for someone else, their last CQ is answered first, which turns it
    * on, and then their message itself, which picks the right reply; both land long before anything is sent. A 73
    * matches with the space WSJT-X pads its line with. If Tx is still off after that, the PC helper presses the button.
    * With Hold Tx Freq ticked any Reply turns it on, and one to a 73 that ends our contact leaves WSJT-X ready to key on
@@ -787,7 +791,7 @@ export class Hub {
     // other it starts over with a plain report (processMessage in its source; N6YYZ got one for an R-report, 2026-12-10).
     // The call goes in the box without "Generate Std Msgs": in 3.0 that button also queues a click on Tx1 for after the
     // current event, which can land after our Reply has picked the R-report, so a station tail-ending with a report got
-    // our grid (KA0BOJ, 2026-12-12). processMessage writes the messages for the new call itself.
+    // our grid (2026-12-12). processMessage writes the messages for the new call itself.
     else if (st && d.toMe && bare(st.dxCall) !== call && !opensWithGrid(d.message)) await this.send(inst, encode.configure(inst.id, { fastMode: st.fastMode, dxCall: d.call! }));
     await this.send(inst, encode.reply(inst.id, d, 0));
     if (/\s(RR)?73$/.test(d.message.trim())) await this.send(inst, encode.reply(inst.id, { ...d, message: `${d.message.trim()} ` }, 0));
@@ -1000,7 +1004,11 @@ export class Hub {
     // whoever answers our CQ gets a report: a call with our grid is to a station the operator picked himself
     if (run.asked === 'answer' && opensWithGrid(msg)) this.endRun(inst, `you called ${bare(msg.split(/\s+/)[0])}`, false);
   }
-  /** When a page last asked how things are: with none open, nobody is watching, and CQ does not begin again. */
+  /**
+   * When a page last said someone is at it: visible, and used in the last 10 minutes (web/src/app.tsx). Calling CQ
+   * again is automatic control, lawful only with the control operator at the control point (47 CFR 97.109, 97.221),
+   * so without that the run ends, and a CQ already enabled is halted. A page merely left open does not count.
+   */
   pageAt = -Infinity;
   /** Twice a second: the next CQ, when the contact is over. */
   cqTick(inst: Instance): void {
@@ -1008,6 +1016,10 @@ export class Hub {
     if (!run || run.busy) return;
     const now = clock().getTime(), held = this.heldReason();
     if (held) return this.endRun(inst, held);
+    if (now - this.pageAt > 150_000) {
+      if (run.asked === 'cq' && (inst.status?.txEnabled || inst.status?.transmitting)) this.stop(inst).catch(() => {});
+      return this.endRun(inst, 'nobody is at a W1GIV page (none open, or none used for 10 minutes)');
+    }
     const recent = (call: string, band: string) => inst.logged.some((l) => bare(l.call) === call && l.band.toUpperCase() === band && now - Date.parse(l.at) < CALLED_MS);
     const newer = newestCaller(inst, run, now, recent);
     if (newer && inst.answeredUtc !== newer.d.utc) {
@@ -1025,7 +1037,6 @@ export class Hub {
       return this.endRun(inst, step.why);
     }
     if (!this.helperOn()) return this.endRun(inst, 'the PC helper is not running');
-    if (now - this.pageAt > 150_000) return this.endRun(inst, 'no W1GIV page is open');
     run.askedAt = now; run.gaveUp = undefined;
     if (step.do === 'answer') {
       inst.answeredUtc = step.d.utc;
@@ -1135,7 +1146,7 @@ export class Hub {
           if (was && band && !job && !back && Date.parse(now) - (inst.dialSince ?? Infinity) > 60_000) for (const f of this.bandListeners) try { f(inst, band, mode); } catch { /* a listener never breaks the link */ }
         }
         if ((m.status.txEnabled || m.status.transmitting) && this.heldReason()) this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
-        this.watch60(inst, m.status); this.watchStale(inst, m.status); this.watchTx(inst, m.status); this.watchTries(inst, m.status); this.watchSwr(inst, m.status);
+        this.watch60(inst, m.status); this.watchPrivileges(inst, m.status); this.watchStale(inst, m.status); this.watchTx(inst, m.status); this.watchTries(inst, m.status); this.watchSwr(inst, m.status);
         const before = inst.status;
         inst.status = m.status;
         try { this.boost?.onStatus(inst, before, m.status); } catch { /* it never breaks the link */ }
@@ -1281,9 +1292,9 @@ export class Hub {
   }
 
   /**
-   * A station called in the last few minutes answers after we gave up on it or went on to call another (VE3FLK,
-   * 2026-12-10): switch to it, unless we are in the middle of a contact, or the operator has pressed Halt since
-   * calling it. One that calls us out of the blue (K3RH, the same day) is answered too when nothing is being sent and the
+   * A station called in the last few minutes answers after we gave up on it or went on to call another
+   * (2026-12-10): switch to it, unless we are in the middle of a contact, or the operator has pressed Halt since
+   * calling it. One that calls us out of the blue (the same day) is answered too when nothing is being sent and the
    * operator has called somebody in the last few minutes, so a site left alone goes quiet. A CQ has its own answer.
    */
   private lateAnswer(inst: Instance, message: string, from: string, band: string, now: number, utc: string): boolean {
@@ -1400,6 +1411,27 @@ export class Hub {
       return;
     }
     this.idle60(inst, next, where, pw);
+  }
+  /**
+   * The control operator's license class (W1GIV_LICENSE_CLASS, src/privileges.ts): a data signal outside the class's
+   * privileges turns Enable Tx off before WSJT-X keys, and a transmission that starts outside them is halted at once.
+   * Unset or not a US license: nothing is checked.
+   */
+  private watchPrivileges(inst: Instance, next: WStatus): void {
+    const cls = licenseClass();
+    if (!cls || !next.dialHz) return;
+    const [lo, hi] = txSpan(next);
+    const why = checkPrivileges(cls, lo, hi);
+    if (!why) return;
+    if (next.transmitting && !inst.status?.transmitting) {
+      this.stop(inst, false).catch(() => {});
+      this.note(inst, `Transmit stopped: ${why}`, 'bad');
+      return;
+    }
+    if (next.transmitting || !next.txEnabled || Date.now() - (inst.lastPriv ?? 0) < 20_000) return;
+    inst.lastPriv = Date.now();
+    this.stop(inst, true).catch(() => {});
+    this.note(inst, `Enable Tx turned off: ${why} Change the license class in Settings if it is wrong.`, 'bad');
   }
   /** 60 m while not transmitting: turn Enable Tx off, or the power down, before WSJT-X keys. */
   private idle60(inst: Instance, next: WStatus, where: string | null, pw: Instance['power60'] | null): void {
@@ -1862,7 +1894,7 @@ setReceiverSource((log) => {
   if (!st) return null;
   let antenna: string | undefined;
   try { antenna = (() => { const id = activeRigId(log); return id === undefined ? undefined : getRig(log, id)?.preset?.antenna; })() || undefined; } catch { antenna = undefined; }
-  return { call: st.deCall, grid: st.deGrid, software: 'W1GIV 0.1 (WSJT-X decodes)', ...(antenna ? { antenna } : {}) };
+  return { call: st.deCall, grid: st.deGrid, software: `W1GIV ${VERSION} (WSJT-X decodes)`, ...(antenna ? { antenna } : {}) };
 });
 
 export const hubFor = (log: Log, cfg: Config) => { let h = hubs.get(log); if (!h) { h = new Hub(log, cfg); hubs.set(log, h); } return h; };
@@ -1902,11 +1934,10 @@ export const wsjtx: Feature = {
   routes: [
     { method: 'GET', path: '/api/wsjtx', handle: ({ log, cfg, url }) => {
       const hub = hubFor(log, cfg), since = url.searchParams.get('since');
-      if (since) hub.pageAt = clock().getTime(); // a page asks only for what is new
       return hub.json(Number(since ?? 0) || 0);
     } },
     {
-      // any page of the site is open: somebody is there
+      // a page of the site is visible and was used in the last 10 minutes: somebody is there
       method: 'GET', path: '/api/wsjtx/watching', handle: ({ log, cfg }) => { hubFor(log, cfg).pageAt = clock().getTime(); return { ok: true }; },
     },
     {
@@ -1940,6 +1971,10 @@ export const wsjtx: Feature = {
         const hub = hubFor(c.log, c.cfg);
         const helper = !!hub.audio.at && clock().getTime() - Date.parse(hub.audio.at) < 40_000;
         if (!helper) throw new Bad('the PC helper is not running, so the radio link cannot be restarted from here');
+        // stopping rigctld under a transmission could leave the radio keyed with nothing left to unkey it
+        if ([...hub.instances.values()].some((i) => i.status?.transmitting || i.status?.txEnabled)) {
+          throw new Bad('WSJT-X is transmitting or has Enable Tx on: press Halt Tx first, then restart the radio link');
+        }
         hub.requestRestartRig();
         return { ok: true, ...hub.restartRig };
       }),
@@ -2074,7 +2109,7 @@ export const wsjtx: Feature = {
         const b = await obj(c);
         const inst = target(c, b);
         const text = String(b.text ?? '').toUpperCase().trim();
-        // cut short, "CQ N0CALL EN52" goes out with a wrong grid
+        // cut short, "CQ N0CALL DM79" goes out with a wrong grid
         if (text.length > 13) throw new Bad(`Free text is 13 characters at most, and that is ${text.length}.`);
         if (!text.trim()) throw new Bad('free text is empty');
         const hub = hubFor(c.log, c.cfg);

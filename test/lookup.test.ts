@@ -148,12 +148,12 @@ test('QRZ client: logs in once, renews an expired session, not found is null, ba
 
 test('merge: QRZ over FCC over callook over cty, each field labelled', () => {
   const r = merge('K0TST', {
-    qrz: { fields: { grid: 'EN52xx', name: 'From Qrz' } },
+    qrz: { fields: { grid: 'DM79xx', name: 'From Qrz' } },
     fcc: { fields: { name: 'From Fcc', city: 'Fcc City', licenseClass: 'General' } },
     callook: { fields: { city: 'Callook City', zip: '00009', lat: 1, lon: 2 } },
     cty: { fields: { country: 'United States', dxcc: 291 } },
   }, []);
-  assert.deepEqual([r.name, r.city, r.zip, r.grid, r.dxcc], ['From Qrz', 'Fcc City', '00009', 'EN52xx', 291]);
+  assert.deepEqual([r.name, r.city, r.zip, r.grid, r.dxcc], ['From Qrz', 'Fcc City', '00009', 'DM79xx', 291]);
   assert.deepEqual(r.from, { grid: 'qrz', name: 'qrz', city: 'fcc', licenseClass: 'fcc', zip: 'callook', country: 'cty', dxcc: 'cty' });
   assert.equal(r.lat, undefined, 'coordinates from another provider than the grid are dropped');
   assert.equal(r.found, true);

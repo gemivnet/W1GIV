@@ -2,7 +2,7 @@
 //
 // Fields are length-delimited (<NAME:LEN[:TYPE]>value), so anything between a value's last byte and the next
 // tag is ignored. That matters for LoTW, which appends human comments after the value
-// ("<MY_STATE:2>CT // Connecticut").
+// ("<MY_STATE:2>CO // Colorado").
 
 export type AdifRecord = Record<string, string>;
 

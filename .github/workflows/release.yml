@@ -1,0 +1,273 @@
+# Every merged pull request is a release. On a push to main with changesets waiting: version and CHANGELOG
+# (changesets), fresh screenshots, a release commit and tag (pushed with the deploy key, the one actor the main
+# ruleset lets push), both images to GHCR for amd64 and arm64 with SBOM and provenance, the Windows installer, and a
+# GitHub Release with the compose files, the checksums and their signature. One release at a time, in merge order.
+name: release
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Two jobs, so that no dependency's code ever runs where the push key is. "prepare" installs the dependencies (their
+  # install scripts run there), versions the changesets and takes the screenshots, with no secret at all, and hands
+  # over a patch. "version" installs nothing: it applies that patch to a fresh checkout, refuses it unless it touches
+  # only the version, changelog, changesets and screenshots, and pushes main and the tag together (atomic: both or
+  # neither, so a merge landing meanwhile cannot leave a tag without a release).
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      base: ${{ steps.v.outputs.base }}
+      changed: ${{ steps.v.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: corepack enable
+      - run: yarn install --immutable
+      - id: v
+        name: version from the changesets
+        run: |
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          pending=$(ls .changeset/*.md 2>/dev/null | grep -v README.md || true)
+          if [ -z "$pending" ]; then echo "no changesets waiting: nothing to release"; exit 0; fi
+          before=$(node -p "require('./package.json').version")
+          yarn changeset version
+          after=$(node -p "require('./package.json').version")
+          echo "changed=1" >> "$GITHUB_OUTPUT"
+          # only empty changesets (changes users never see): they are used up, nothing is released
+          [ "$before" = "$after" ] || echo "version=$after" >> "$GITHUB_OUTPUT"
+      - name: screenshots of this version (invented demo log)
+        if: steps.v.outputs.version
+        run: |
+          npx playwright install --with-deps chromium
+          yarn screenshots
+      - name: the patch
+        if: steps.v.outputs.changed
+        run: |
+          git add -A package.json CHANGELOG.md .changeset docs/screenshots
+          git diff --cached --binary > "$RUNNER_TEMP/release.patch"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.v.outputs.changed
+        with:
+          name: release-patch
+          path: ${{ runner.temp }}/release.patch
+
+  version:
+    needs: prepare
+    if: needs.prepare.outputs.changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ needs.prepare.outputs.version }}
+      sha: ${{ steps.push.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.base }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-patch
+          path: ${{ runner.temp }}/patch
+      - name: apply, check, commit, tag, push
+        id: push
+        env:
+          V: ${{ needs.prepare.outputs.version }}
+          KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          git apply --index --binary "$RUNNER_TEMP/patch/release.patch"
+          bad=$(git diff --cached --name-only | grep -vE '^(package\.json|CHANGELOG\.md|\.changeset/[^/]+|docs/screenshots/.+)$' || true)
+          [ -z "$bad" ] || { echo "the release patch touches other files: $bad"; exit 1; }
+          if git diff --cached --name-only | grep -qx package.json; then
+            git show HEAD:package.json > "$RUNNER_TEMP/old.json"
+            node -e '
+              const [a, b] = [require(process.argv[1]), require(process.argv[2])];
+              delete a.version; delete b.version;
+              if (JSON.stringify(a) !== JSON.stringify(b)) { console.error("package.json changed beyond its version"); process.exit(1); }
+            ' "$RUNNER_TEMP/old.json" "$PWD/package.json"
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -n "$V" ]; then
+            git commit -q -m "chore(release): v$V [skip ci]"
+            git tag -a "v$V" -m "W1GIV $V"
+            refs="HEAD:refs/heads/main refs/tags/v$V"
+          else
+            git commit -q -m "chore: changesets used [skip ci]"
+            refs="HEAD:refs/heads/main"
+          fi
+          # the key exists only for this push, with GitHub's published host keys
+          umask 077
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/key"
+          curl -fsS https://api.github.com/meta | jq -r '.ssh_keys[] | "github.com " + .' > "$RUNNER_TEMP/known_hosts"
+          GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts" \
+            git -c core.hooksPath=/dev/null push --atomic "git@github.com:$REPO.git" $refs
+          rm -f "$RUNNER_TEMP/key"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  images:
+    needs: version
+    if: needs.version.outputs.version
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      matrix:
+        include:
+          - name: w1giv
+            file: Dockerfile
+          - name: w1giv-station
+            file: station/linux/Dockerfile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v${{ needs.version.outputs.version }}
+      - name: "Docker Hub: pull anonymously if the runner's own login is refused"
+        run: docker pull -q moby/buildkit:buildx-stable-1 >/dev/null 2>&1 || { echo "Docker Hub refused the runner's login, logging out"; docker logout; }
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: tags
+        env:
+          V: ${{ needs.version.outputs.version }}
+          IMG: ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}
+        run: |
+          IMG=$(echo "$IMG" | tr 'A-Z' 'a-z')
+          echo "tags=$IMG:$V,$IMG:${V%.*},$IMG:${V%%.*},$IMG:latest" >> "$GITHUB_OUTPUT"
+          echo "image=$IMG" >> "$GITHUB_OUTPUT"
+      - id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            W1GIV_VERSION=${{ needs.version.outputs.version }}
+            W1GIV_COMMIT=${{ needs.version.outputs.sha }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=release-${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=release-${{ matrix.name }}
+
+  windows:
+    needs: version
+    if: needs.version.outputs.version
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v${{ needs.version.outputs.version }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: corepack enable
+      - run: yarn install --immutable
+      - name: build
+        shell: pwsh
+        env:
+          W1GIV_VERSION: ${{ needs.version.outputs.version }}
+        run: ./station/windows/build.ps1
+      - name: silent install, self-test, silent uninstall
+        shell: pwsh
+        run: ./station/windows/check-install.ps1 -Installer (Get-ChildItem station/dist/W1GIV-Station-Setup-*.exe).FullName
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer
+          path: station/dist/W1GIV-Station-Setup-*.exe
+
+  publish:
+    needs: [version, images, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: read
+    env:
+      V: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v${{ needs.version.outputs.version }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-installer
+          path: out
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: WSJT-X and Hamlib source, once per WSJT-X version (GPL), on a release of their own
+        run: ./scripts/release-sources.sh
+      - name: assets
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          owner=$(echo "${{ github.repository_owner }}" | tr 'A-Z' 'a-z')
+          cp deploy/compose.yaml out/compose.yaml
+          sed "s/^W1GIV_VERSION=.*/W1GIV_VERSION=$V/" deploy/.env.example > out/env.example
+          cp station/linux/station-compose.yaml station/linux/install-station.sh out/
+          c=$(docker create "ghcr.io/$owner/w1giv:$V")
+          docker cp "$c:/app/THIRD_PARTY_NOTICES.txt" out/THIRD_PARTY_NOTICES.txt
+          docker rm "$c" >/dev/null
+          ./scripts/release-sources-md.sh "$V" "ghcr.io/$owner" > out/SOURCES.md
+          (cd out && sha256sum -- * > SHA256SUMS)
+          node scripts/sign-sums.mjs out/SHA256SUMS
+          ls -l out
+      - name: GitHub Release
+        run: |
+          awk -v v="## $V" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.md
+          cat >> notes.md <<EOF
+
+          ### Install or upgrade
+          - Server: \`compose.yaml\` and \`env.example\` (as \`.env\`), then \`docker compose up -d\`. Images: \`ghcr.io/${{ github.repository_owner }}/w1giv:$V\` and \`w1giv-station:$V\` (amd64, arm64).
+          - Windows station computer: \`W1GIV-Station-Setup-$V.exe\` (not code-signed: check it against \`SHA256SUMS\`, which is signed, \`SHA256SUMS.sig\`).
+          - Linux station computer: \`install-station.sh\` (not yet proven on a radio).
+          - Source of this version: https://github.com/${{ github.repository }}/tree/v$V. Third-party source: \`SOURCES.md\`.
+          EOF
+          gh release create "v$V" out/* --title "W1GIV $V" --notes-file notes.md --verify-tag
+
+  docs:
+    needs: [version, publish]
+    if: needs.version.outputs.version && vars.DOCS_LIVE == 'true'
+    uses: ./.github/workflows/docs.yml
+    with:
+      ref: v${{ needs.version.outputs.version }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write

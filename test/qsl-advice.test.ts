@@ -11,7 +11,7 @@ import { adviseCard, cardAdvice, labels, queueCard, queueCardAdvised, suggestion
 const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
 const fresh = () => { const log = new Log(':memory:', stations); applySchemas(log); return log; };
 const add = (log: Log, call: string, date: string, extra: Record<string, string> = {}) =>
-  log.addQso({ CALL: call, QSO_DATE: date, TIME_ON: '120000', BAND: '20M', MODE: 'CW', FREQ: '14.025', RST_SENT: '599', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'EN52wa', ...extra }, 'test')!.id;
+  log.addQso({ CALL: call, QSO_DATE: date, TIME_ON: '120000', BAND: '20M', MODE: 'CW', FREQ: '14.025', RST_SENT: '599', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'DM79wa', ...extra }, 'test')!.id;
 
 const LOGIN = `<?xml version="1.0" ?><QRZDatabase version="1.34"><Session><Key>k3y</Key></Session></QRZDatabase>`;
 const NOTFOUND = (c: string) => `<?xml version="1.0" ?><QRZDatabase version="1.34"><Session><Error>Not found: ${c}</Error><Key>k3y</Key></Session></QRZDatabase>`;

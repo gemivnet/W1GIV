@@ -1,0 +1,25 @@
+# W1GIV headless station: WSJT-X on a virtual display, rigctld and the station app, on a Linux computer beside the
+# radio. Installed by install-station.sh into /opt/w1giv-station with an .env beside it. Not yet proven on a radio.
+name: w1giv-station
+services:
+  station:
+    image: ghcr.io/gemivnet/w1giv-station:${W1GIV_VERSION:?set W1GIV_VERSION in .env}
+    restart: unless-stopped
+    env_file: .env
+    # the radio's USB comes and goes with its power: the whole /dev is shared, and only sound (116) and USB serial
+    # (188 ttyUSB, 166 ttyACM) devices may be opened
+    volumes:
+      - /dev:/dev
+      - /var/lib/w1giv-station:/var/lib/w1giv-station
+      - w1giv-station-home:/home/station
+    device_cgroup_rules:
+      - "c 116:* rmw"
+      - "c 188:* rmw"
+      - "c 166:* rmw"
+    # WSJT-X sends its UDP to the server. rigctld is published so the server reaches the radio (Tune, meters, the
+    # drive level, the SWR guard): add this computer's address with :4532 on the server's Rigs page. No login guards
+    # it, so keep this computer on your own network. W1GIV_VNC=1 also needs "5900:5900" here.
+    ports:
+      - "4532:4532"
+volumes:
+  w1giv-station-home:

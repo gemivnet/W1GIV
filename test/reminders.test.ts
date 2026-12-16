@@ -8,8 +8,8 @@ import { reminders, upcoming } from '../src/features/reminders.ts';
 
 test('reminders: own nets, followed directory nets and chosen passes in the window', async () => {
   const prev = { now: process.env.W1GIV_FAKE_NOW, tz: process.env.TZ };
-  process.env.W1GIV_FAKE_NOW = '2026-07-28T11:00:00Z'; // Tuesday 06:00 Central
-  process.env.TZ = 'America/Chicago';
+  process.env.W1GIV_FAKE_NOW = '2026-07-28T12:00:00Z'; // Tuesday 06:00 Mountain
+  process.env.TZ = 'America/Denver';
   try {
     const log = new Log(':memory:', []);
     log.db.exec(nets.schema!);
@@ -27,8 +27,8 @@ test('reminders: own nets, followed directory nets and chosen passes in the wind
 
     const list = await upcoming(log, 24);
     assert.deepEqual(list.map((r) => [r.kind, r.title, r.at, r.leadMin]), [
-      ['net', 'Morning Coffee Net', '2026-07-28T12:00:00.000Z', 10],
-      ['sked', 'Sked with a friend', '2026-07-29T00:00:00.000Z', 15],
+      ['net', 'Morning Coffee Net', '2026-07-28T13:00:00.000Z', 10],
+      ['sked', 'Sked with a friend', '2026-07-29T01:00:00.000Z', 15],
       ['sat', 'XO-1 pass', '2026-07-28T20:00:00.000Z', 5],
     ].sort((a, b) => String(a[2]).localeCompare(String(b[2]))));
     assert.ok(!list.some((r) => r.title === 'Lunch Net'));

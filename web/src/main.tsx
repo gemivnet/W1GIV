@@ -47,6 +47,10 @@ import { SyncBanner } from './components/SyncBanner';
 import { RadioGate, RadioPart } from './components/RadioGate';
 import Nets from './screens/Nets';
 import Rules from './screens/Rules';
+import Setup from './screens/Setup';
+import Settings from './screens/Settings';
+import Station from './screens/Station';
+import { setupApi } from './api/setup';
 
 /** Pages that show the LoTW failure banner: where new QSOs are made and where their upload state is read. */
 const SYNC_BANNER = new Set(['/', '/logbook']);
@@ -56,7 +60,7 @@ const RADIO_PAGES = new Set(['/', '/digital', '/tune', '/scanner']);
 const ROUTES: Record<string, ComponentType> = {
   '/': Operate, '/digital': Digital, '/tune': Tune, '/contest': Contest, '/logbook': Logbook, '/qsl': Qsl, '/awards': Awards, '/grids': Grids,
   '/rigs': Rigs, '/memories': Memories, '/scanner': Scanner, '/noise': Noise, '/antenna-lab': AntennaLab, '/performance': Performance, '/stations': Stations,
-  '/spots': Spots, '/satellites': Satellites, '/nets': Nets, '/rules': Rules,
+  '/spots': Spots, '/satellites': Satellites, '/nets': Nets, '/rules': Rules, '/setup': Setup, '/settings': Settings, '/station': Station,
 };
 
 function Page() {
@@ -80,7 +84,10 @@ function Shell() {
   useReminderScheduler(go);
   const current = NAV.flatMap((g) => g.items).find((i) => i.key === activeKey(path));
   const route = path.split('?')[0]!.replace(/\/+$/, '') || '/';
-  const name = route.startsWith('/qso/') ? 'Contact' : current?.label ?? 'Not found';
+  const name = route.startsWith('/qso/') ? 'Contact' : route === '/setup' ? 'Setup' : current?.label ?? 'Not found';
+  // a server with no station profile at all has not been set up: open the setup steps once
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { setupApi.state().then((s) => { if (s.needed && location.pathname !== '/setup') go('/setup'); }, () => {}); }, []);
   // before the page's own effects, so a page that puts something in the title (Digital's callers) has the last word
   useLayoutEffect(() => { document.title = `${name} · W1GIV`; }, [route, name]);
   // Escape closes the phone menu and puts the focus back on its button

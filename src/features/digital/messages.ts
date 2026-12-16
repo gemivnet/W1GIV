@@ -144,7 +144,7 @@ export function lastGrid(log: Log, call: string, now = Date.now()): string | nul
 
 /**
  * The grid a station sent over the air on this band in the hour up to `at` (ms), or null. Fills a logged contact that
- * WSJT-X sent without one: a tail-end skips the grid exchange (2026-12-15, K5XI was logged with no grid though it had
+ * WSJT-X sent without one: a tail-end skips the grid exchange (2026-12-15, a station was logged with no grid though it had
  * sent DM52 two minutes earlier).
  */
 export function gridSent(log: Log, call: string, band: string, at: number): string | null {

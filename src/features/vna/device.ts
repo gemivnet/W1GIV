@@ -1,4 +1,4 @@
-// The NanoVNA, driven from the server. It is plugged into the shack PC, where a small helper (desktop/w1giv-vna.ps1)
+// The NanoVNA, driven from the server. It is plugged into the shack PC, where a small helper (the station app)
 // long-polls POST /api/vna/agent: the server hands it a job (shell commands for the NanoVNA's USB serial port), the
 // helper runs them and posts the text back. All the sweep logic, calibration and analysis live here, so the helper
 // stays dumb and the PC needs no Python. The shell protocol is the DiSlord / hugen firmware's (NanoVNA-H, H4).

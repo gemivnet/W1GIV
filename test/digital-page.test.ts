@@ -17,7 +17,7 @@ const dec = (message: string, s: number, o: Partial<WDecode> = {}): WDecode => {
   return { seq: ++seq, isNew: true, utc: t.toISOString().slice(11, 19).replace(/:/g, ''), at: new Date(t.getTime() + 14_000).toISOString(), snr: -10, dt: 0.1, df: 1000, mode: '~', message, lowConfidence: false,
     cq, call: cq ? w.find((x, i) => i > 0 && /\d/.test(x))! : w[1]!, grid: null, toMe: w[0] === ME, needed: 'call', band: '20M', ...o };
 };
-const status = (o: Partial<WStatus> = {}): WStatus => ({ dialHz: 14_074_000, mode: 'FT8', dxCall: '', report: '', txMode: 'FT8', txEnabled: false, transmitting: false, decoding: false, rxDf: 1500, txDf: 1500, deCall: ME, deGrid: 'EN52', dxGrid: '', txWatchdog: false, subMode: '', fastMode: false, trPeriod: 15, config: '', txMessage: '', ...o });
+const status = (o: Partial<WStatus> = {}): WStatus => ({ dialHz: 14_074_000, mode: 'FT8', dxCall: '', report: '', txMode: 'FT8', txEnabled: false, transmitting: false, decoding: false, rxDf: 1500, txDf: 1500, deCall: ME, deGrid: 'DM79', dxGrid: '', txWatchdog: false, subMode: '', fastMode: false, trPeriod: 15, config: '', txMessage: '', ...o });
 const inst = (decodes: WDecode[] = [], o: Partial<WInstance> = {}): WInstance => ({ id: 'X', address: '', version: '', lastSeen: '', online: true, status: status(), band: '20M', decodes, lastSeq: seq, logged: [], tries: null, notice: null, meter: null, periodS: 15, ...o });
 const act = (d: WDecode, i: WInstance, stalled: string | null = null) => rowAction(d, rowCtx(i, NOW, stalled));
 
@@ -80,17 +80,17 @@ test('digital: a message from before the contact was logged is finished business
 });
 
 test('digital: who a click would drop', () => {
-  assert.equal(busyWith(inst([], { status: status({ txEnabled: true, dxCall: '<K9ZZA>', txMessage: 'K9ZZA N0CALL EN52' }) }), null), 'K9ZZA');
-  assert.equal(busyWith(inst([], { status: status({ txEnabled: true, dxCall: 'K9ZZA', txMessage: 'CQ N0CALL EN52' }) }), null), null, 'calling CQ drops nobody');
-  assert.equal(busyWith(inst([], { status: status({ dxCall: 'K9ZZA', txMessage: 'K9ZZA N0CALL EN52' }) }), null), null, 'TX off: a leftover call');
+  assert.equal(busyWith(inst([], { status: status({ txEnabled: true, dxCall: '<K9ZZA>', txMessage: 'K9ZZA N0CALL DM79' }) }), null), 'K9ZZA');
+  assert.equal(busyWith(inst([], { status: status({ txEnabled: true, dxCall: 'K9ZZA', txMessage: 'CQ N0CALL DM79' }) }), null), null, 'calling CQ drops nobody');
+  assert.equal(busyWith(inst([], { status: status({ dxCall: 'K9ZZA', txMessage: 'K9ZZA N0CALL DM79' }) }), null), null, 'TX off: a leftover call');
   const strip = { call: 'K9ZZA', instance: 'X', step: 3, now: '', next: '', tries: 0, triesLimit: 2, sinceMs: 0, hears: null, rescue: null, canLog: false };
   assert.equal(busyWith(inst(), { ...strip, stage: 'reports' }), 'K9ZZA', 'TX paused in the middle of a contact');
   assert.equal(busyWith(inst(), { ...strip, stage: 'stalled' }), null);
   // 2026-12-15: the server switched from our CQ to a late R-report; WSJT-X's Tx message still said CQ
   const late = dec(`${ME} K9ZZA R-09`, 20);
-  const cq = status({ txEnabled: true, dxCall: 'K9ZZA', txMessage: 'CQ N0CALL EN52' });
+  const cq = status({ txEnabled: true, dxCall: 'K9ZZA', txMessage: 'CQ N0CALL DM79' });
   assert.equal(busyWith(inst([late], { status: cq }), null, NOW), 'K9ZZA', 'their R-report is in: our RR73 goes next');
-  assert.equal(busyWith(inst([dec(`${ME} K9ZZA EN52`, 20)], { status: cq }), null, NOW), null, 'only their grid: still just a CQ answer');
+  assert.equal(busyWith(inst([dec(`${ME} K9ZZA DM79`, 20)], { status: cq }), null, NOW), null, 'only their grid: still just a CQ answer');
   assert.equal(busyWith(inst([dec(`${ME} K9ZZA R-09`, 200)], { status: cq }), null, NOW), null, 'an old one says nothing');
 });
 
@@ -111,11 +111,11 @@ test('digital: a contact is not over until they have our RR73', () => {
 test('digital: the contact from WSJT-X alone: calling, waiting, stalled with a way back, done', () => {
   const sent = (m: string, s: number) => ({ utc: '000000', message: m, df: 1500, at: iso(-s) });
   const on = (msg: string, o: Partial<WStatus> = {}) => status({ txEnabled: true, dxCall: 'W8ZZD', txMessage: msg, ...o });
-  const a = localQso(inst([], { status: on(`W8ZZD ${ME} EN52`, { transmitting: true }), tries: { call: 'W8ZZD', n: 1, stopped: false } }), 2, NOW)!;
+  const a = localQso(inst([], { status: on(`W8ZZD ${ME} DM79`, { transmitting: true }), tries: { call: 'W8ZZD', n: 1, stopped: false } }), 2, NOW)!;
   assert.deepEqual([a.stage, a.step, a.now, a.tries, a.triesLimit], ['calling', 0, 'Calling', 1, 2]);
   const b = localQso(inst([], { status: on(`W8ZZD ${ME} R-09`), sent: [sent(`W8ZZD ${ME} R-09`, 8)] }), 2, NOW)!;
   assert.deepEqual([b.stage, b.step, b.now], ['reports', 3, 'Waiting for their RR73']);
-  const c = localQso(inst([], { status: status({ txEnabled: true, txMessage: `CQ ${ME} EN52` }) }), 2, NOW)!;
+  const c = localQso(inst([], { status: status({ txEnabled: true, txMessage: `CQ ${ME} DM79` }) }), 2, NOW)!;
   assert.equal(c.stage, 'cq');
   const theirs = dec(`${ME} W8ZZD -11`, 120);
   const s = localQso(inst([theirs], { status: status({ dxCall: 'W8ZZD', txMessage: `W8ZZD ${ME} R-09` }), sent: [sent(`W8ZZD ${ME} R-09`, 80)] }), 2, NOW)!;
@@ -124,7 +124,7 @@ test('digital: the contact from WSJT-X alone: calling, waiting, stalled with a w
   const r = localQso(inst([late], { status: status({ dxCall: 'W8ZZD', txMessage: `W8ZZD ${ME} R-09` }), sent: [sent(`W8ZZD ${ME} R-09`, 80)] }), 2, NOW)!;
   assert.deepEqual([r.stage, r.now, r.rescue?.seq], ['stalled', 'W8ZZD came back', late.seq], 'they came back while TX is off: pick up at once, not after the wait');
   assert.deepEqual(s.rescue, { seq: theirs.seq, message: theirs.message });
-  assert.equal(localQso(inst([], { status: status({ dxCall: 'JA1ZZC' }), sent: [sent(`JA1ZZC ${ME} EN52`, 80)] }), 2, NOW), null, 'never answered: a failed try, nothing to pick up');
+  assert.equal(localQso(inst([], { status: status({ dxCall: 'JA1ZZC' }), sent: [sent(`JA1ZZC ${ME} DM79`, 80)] }), 2, NOW), null, 'never answered: a failed try, nothing to pick up');
   const done = { at: iso(-30), call: 'W8ZZD', band: '20M', mode: 'FT8', id: 4 };
   assert.equal(localQso(inst([theirs], { status: status({ dxCall: 'W8ZZD' }), sent: [sent(`W8ZZD ${ME} R-09`, 80)], logged: [done] }), 2, NOW), null, 'logged');
   assert.equal(localQso(inst([], { online: false }), 2, NOW), null);
@@ -183,9 +183,9 @@ test('digital: at most two chips, the useful ones first, the rest in the tooltip
 });
 
 test('digital: a CQ that does not fit 13 characters goes without the grid, not with half of it', () => {
-  assert.equal(cqText('K9ZZ', 'EN52wa'), 'CQ K9ZZ EN52');
-  assert.equal(cqText('K9ZZA', 'EN52'), 'CQ K9ZZA EN52');
-  assert.equal(cqText('N0CALL', 'EN52'), 'CQ N0CALL');
+  assert.equal(cqText('K9ZZ', 'DM79wa'), 'CQ K9ZZ DM79');
+  assert.equal(cqText('K9ZZA', 'DM79'), 'CQ K9ZZA DM79');
+  assert.equal(cqText('N0CALL', 'DM79'), 'CQ N0CALL');
   assert.equal(cqText(undefined), '');
 });
 

@@ -10,7 +10,7 @@ callsign: N0CALL            # default for every station below
 stations:
   - id: home                # short id used in the database and API
     name: Home station
-    grid: EN52wa
+    grid: DM79wa
     from: 2024-06-01        # first day at this location (inclusive)
     dxcc: 291               # 291 = United States
     state: IL
@@ -20,7 +20,7 @@ stations:
     rig: Example 100        # filled into MY_RIG / MY_ANTENNA when a logger leaves them out
     antenna: Dipole
     upload: true
-    tqsl_location: Home EN52wa
+    tqsl_location: Home DM79wa
 
   - id: oldqth
     name: Previous QTH (archive)
@@ -38,7 +38,7 @@ stations:
   - id: field-day
     kind: portable
     name: Field Day
-    grid: EN52xb
+    grid: DM79xb
     from: 2025-06-28
     to: 2025-06-29
     dxcc: 291
@@ -46,7 +46,7 @@ stations:
     cq_zone: 4
     itu_zone: 8
     upload: true
-    tqsl_location: N0CALL EN52xb 2025-06-28
+    tqsl_location: N0CALL DM79xb 2025-06-28
 
   # kind: mobile takes each QSO's grid from where you were (the page sets it, typed or from GPS). At upload every
   # grid, state and county gets its own TQSL location, named from tqsl_location plus the grid.
@@ -54,7 +54,7 @@ stations:
     kind: mobile
     name: Mobile
     callsign: N0CALL/M
-    grid: EN52              # starting grid only
+    grid: DM79              # starting grid only
     from: 2025-08-01
     to: 2025-08-03
     dxcc: 291

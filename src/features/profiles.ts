@@ -95,6 +95,8 @@ function readDoc(cfg: Config): YAML.Document {
   const doc = YAML.parseDocument(text);
   if (doc.errors.length) throw new Bad(`stations.yaml does not parse: ${doc.errors[0]!.message}`);
   if (!isSeq(doc.get('stations'))) doc.set('stations', new YAMLSeq());
+  // an empty list is written [] ; the profiles added to it are written one per block, like a hand-made file
+  (doc.get('stations') as YAMLSeq).flow = false;
   return doc;
 }
 

@@ -126,20 +126,20 @@ test('awards: entity from the DXCC field, else the resolver; confirmed only from
   const log = new Log(':memory:', stations);
   applySchemas(log);
   importAdifText(log, writeAdif([
-    { CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20M', MODE: 'FT8', MY_GRIDSQUARE: 'EN52wa', DXCC: '291', STATE: 'CT', MY_RIG: 'Rig A' },
+    { CALL: 'K1ABC', QSO_DATE: '20250101', TIME_ON: '1200', BAND: '20M', MODE: 'FT8', MY_GRIDSQUARE: 'DM79wa', DXCC: '291', STATE: 'CT', MY_RIG: 'Rig A' },
     // No DXCC field: resolved from the call. The paper QSL does not make it confirmed.
-    { CALL: 'G3ABC', QSO_DATE: '20250101', TIME_ON: '1300', BAND: '20M', MODE: 'SSB', MY_GRIDSQUARE: 'EN52wa', QSL_RCVD: 'Y', MY_RIG: 'Rig A' },
-    { CALL: 'VE3ABC', QSO_DATE: '20250101', TIME_ON: '1400', BAND: '40M', MODE: 'SSB', MY_GRIDSQUARE: 'EN52wa', STATE: 'ON', MY_RIG: 'Rig B' },
+    { CALL: 'G3ABC', QSO_DATE: '20250101', TIME_ON: '1300', BAND: '20M', MODE: 'SSB', MY_GRIDSQUARE: 'DM79wa', QSL_RCVD: 'Y', MY_RIG: 'Rig A' },
+    { CALL: 'VE3ABC', QSO_DATE: '20250101', TIME_ON: '1400', BAND: '40M', MODE: 'SSB', MY_GRIDSQUARE: 'DM79wa', STATE: 'ON', MY_RIG: 'Rig B' },
     // The ADIF field wins over the call.
-    { CALL: 'K9ABC', QSO_DATE: '20250101', TIME_ON: '1500', BAND: '20M', MODE: 'CW', MY_GRIDSQUARE: 'EN52wa', DXCC: '6', CQZ: '1' },
-    { CALL: 'K1ABC/MM', QSO_DATE: '20250101', TIME_ON: '1600', BAND: '20M', MODE: 'CW', MY_GRIDSQUARE: 'EN52wa' },
+    { CALL: 'K9ABC', QSO_DATE: '20250101', TIME_ON: '1500', BAND: '20M', MODE: 'CW', MY_GRIDSQUARE: 'DM79wa', DXCC: '6', CQZ: '1' },
+    { CALL: 'K1ABC/MM', QSO_DATE: '20250101', TIME_ON: '1600', BAND: '20M', MODE: 'CW', MY_GRIDSQUARE: 'DM79wa' },
     // VUCC: 6 m grids, 4 characters.
-    { CALL: 'W9ABC', QSO_DATE: '20250102', TIME_ON: '1200', BAND: '6M', MODE: 'FT8', MY_GRIDSQUARE: 'EN52wa', GRIDSQUARE: 'EN50ab', STATE: 'IL' },
-    { CALL: 'W8ABC', QSO_DATE: '20250102', TIME_ON: '1300', BAND: '6M', MODE: 'FT8', MY_GRIDSQUARE: 'EN52wa', GRIDSQUARE: 'EN50' },
-    { CALL: 'W7ABC', QSO_DATE: '20250102', TIME_ON: '1400', BAND: '6M', MODE: 'FT8', MY_GRIDSQUARE: 'EN52wa', GRIDSQUARE: 'DN13' },
-    { CALL: 'W6ABC', QSO_DATE: '20250102', TIME_ON: '1500', BAND: '20M', MODE: 'FT8', MY_GRIDSQUARE: 'EN52wa', GRIDSQUARE: 'CM87' },
+    { CALL: 'W9ABC', QSO_DATE: '20250102', TIME_ON: '1200', BAND: '6M', MODE: 'FT8', MY_GRIDSQUARE: 'DM79wa', GRIDSQUARE: 'EN50ab', STATE: 'IL' },
+    { CALL: 'W8ABC', QSO_DATE: '20250102', TIME_ON: '1300', BAND: '6M', MODE: 'FT8', MY_GRIDSQUARE: 'DM79wa', GRIDSQUARE: 'EN50' },
+    { CALL: 'W7ABC', QSO_DATE: '20250102', TIME_ON: '1400', BAND: '6M', MODE: 'FT8', MY_GRIDSQUARE: 'DM79wa', GRIDSQUARE: 'DN13' },
+    { CALL: 'W6ABC', QSO_DATE: '20250102', TIME_ON: '1500', BAND: '20M', MODE: 'FT8', MY_GRIDSQUARE: 'DM79wa', GRIDSQUARE: 'CM87' },
   ]), 't');
-  applyLotwRecord(log, { APP_LOTW_OWNCALL: 'N0CALL', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'EN52WA', CALL: 'W9ABC', BAND: '6M', MODE: 'FT8', APP_LOTW_MODEGROUP: 'DATA', QSO_DATE: '20250102', TIME_ON: '120000', QSL_RCVD: 'Y', QSLRDATE: '20250105', GRIDSQUARE: 'EN50AB' });
+  applyLotwRecord(log, { APP_LOTW_OWNCALL: 'N0CALL', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'DM79WA', CALL: 'W9ABC', BAND: '6M', MODE: 'FT8', APP_LOTW_MODEGROUP: 'DATA', QSO_DATE: '20250102', TIME_ON: '120000', QSL_RCVD: 'Y', QSLRDATE: '20250105', GRIDSQUARE: 'EN50AB' });
   const a = awards(log, 'home');
   const ids = a.dxcc.entities.map((e) => e.dxcc).sort();
   assert.deepEqual(ids, ['1', '223', '291', '6']);

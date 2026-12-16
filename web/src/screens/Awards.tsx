@@ -52,7 +52,7 @@ export default function Awards() {
   const live = liveStation(stations);
   // the live station until another is picked: each award then counts the profiles its own rules allow
   const [station, setStation] = useQueryState('station', '');
-  // what is open: "state:OH", "dxcc:291", "zone:4", "grid:EN52:6M"
+  // what is open: "state:OH", "dxcc:291", "zone:4", "grid:DM79:6M"
   const [pick, setPick] = useQueryState('pick', '');
   const [dxShow, setDxShow] = useQueryState('dxcc', 'worked');
   const [find, setFind] = useState('');

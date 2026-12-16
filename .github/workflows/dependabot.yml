@@ -1,0 +1,50 @@
+# Dependabot's pull requests (opened only 7 days after an update is published: cooldown in ../dependabot.yml): add
+# the changeset every pull request needs, and let minor and patch updates merge on their own once every check passes.
+# Major updates wait for a maintainer.
+# The changeset is pushed with the release deploy key (a Dependabot secret too): a push made with the workflow's own
+# token would not start CI on the new commit, and the required checks would never report.
+name: dependabot
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  changeset-and-automerge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - id: meta
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
+      - name: "add a patch changeset (only a file is written, no code from the pull request runs)"
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          f=".changeset/dependabot-$NUMBER.md"
+          [ -f "$f" ] && exit 0
+          printf -- '---\n"w1giv": patch\n---\n\n%s\n' "$(printf '%s' "$TITLE" | tr -d '\r\n' | cut -c1-200)" > "$f"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$f" && git commit -m "changeset for #$NUMBER" && git push
+      - name: auto-merge minor and patch updates
+        if: steps.meta.outputs.update-type != 'version-update:semver-major'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          # approve the commit that is the pull request's head now (the changeset push above), not the one before it:
+          # a push after an approval dismisses it
+          want=$(git rev-parse HEAD)
+          for i in $(seq 1 30); do [ "$(gh pr view "$URL" --json headRefOid --jq .headRefOid)" = "$want" ] && break; sleep 2; done
+          gh pr review --approve "$URL"
+          gh pr merge --auto --squash "$URL"

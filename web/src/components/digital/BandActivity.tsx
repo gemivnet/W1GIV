@@ -6,7 +6,7 @@ import { CallLink, qrzUrl } from '../CallLink';
 import { gridPath } from '../../geo';
 import { answerDeadline, periodStart, waitsForNext, type WDecode, type WInstance, type WsjtxReply } from '../../api/wsjtx';
 import type { DigitalAdvice } from '../../api/digital';
-import { FILTER_KEYS, TAIL_COLOR, TIER_RANK, bare, storedFilters, callerDecode, newGrid, passes, seeking, rowAction, rowChips, rowColor, rowCtx, rowTier, waitingCallers, workedHere, workingNow, type Filters, type Looking, type RowAction, type RowChip, type RowTier } from './logic';
+import { FILTER_KEYS, TAIL_COLOR, TIER_RANK, bare, storedFilters, callerDecode, newGrid, passes, seeking, rowAction, rowChips, rowColor, rowCtx, rowTier, waitingCallers, workingNow, type Filters, type Looking, type RowAction, type RowChip, type RowTier } from './logic';
 import { useNow, useWidth } from './useWsjtx';
 
 /** "050915" -> "05:09:15" */

@@ -15,7 +15,7 @@ const TOKEN = 'cl_0000111122223333444455556666777788889999aaaabbbb';
 const YAML_TEXT = `callsign: N0CALL
 stations:
   - id: home
-    grid: EN52wa
+    grid: DM79wa
     from: 2024-01-01
     dxcc: 291
     upload: true
@@ -34,7 +34,7 @@ function setup(token: string | undefined = TOKEN) {
 }
 
 const rec = (o: Record<string, string> = {}): AdifRecord => ({
-  CALL: 'K1ZZZ', QSO_DATE: '20250301', TIME_ON: '1500', BAND: '20M', MODE: 'CW', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'EN52wa', ...o,
+  CALL: 'K1ZZZ', QSO_DATE: '20250301', TIME_ON: '1500', BAND: '20M', MODE: 'CW', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'DM79wa', ...o,
 });
 
 interface Fake {

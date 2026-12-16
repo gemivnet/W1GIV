@@ -1,0 +1,36 @@
+Data that W1GIV ships
+
+Country data (src/features/dxcc-fallback.ts, a fallback used until the first cty.csv download)
+Derived from the country files by Jim Reisert, AD1C, https://www.country-files.com. Debian's packaging of WSJT-X
+records cty.dat as "Copyright Jim Reisert AD1C", MIT licence. The live file is downloaded from country-files.com.
+
+Natural Earth (web/dist/maps/dxcc.json, states.json)
+Public domain, https://www.naturalearthdata.com.
+
+CQ and ITU zone outlines (web/dist/maps/cq.json, itu.json)
+Simplified from https://github.com/HB9HIL/hamradio-zones-geojson, MIT License, Copyright (c) 2024 HB9HIL. The full
+licence text is in web/dist/maps/LICENSE-zones.txt and below.
+
+Part 97 text (fetched at run time from the eCFR)
+A work of the US Government, not subject to copyright (17 U.S.C. 105).
+MIT License
+
+Copyright (c) 2024 HB9HIL
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

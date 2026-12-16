@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+
+{# The home page's title is the whole name, without Material's " - W1GIV" suffix. #}
+{% block htmltitle %}
+  {% if page and page.is_homepage %}
+    <title>{{ page.meta.title }}</title>
+  {% else %}
+    {{ super() }}
+  {% endif %}
+{% endblock %}
+
+{% block extrahead %}
+  {{ super() }}
+  {% if page and page.is_homepage %}
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "W1GIV",
+    "description": "{{ config.site_description | trim }}",
+    "applicationCategory": "UtilitiesApplication",
+    "operatingSystem": "Linux (Docker), Windows",
+    "license": "https://www.gnu.org/licenses/agpl-3.0.html",
+    "url": "https://w1giv.com/",
+    "downloadUrl": "https://github.com/gemivnet/W1GIV/releases/latest",
+    "codeRepository": "https://github.com/gemivnet/W1GIV",
+    "isAccessibleForFree": true,
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+  }
+  </script>
+  {% endif %}
+{% endblock %}
+
+{% block footer %}
+  {{ super() }}
+  <div id="optout" class="md-typeset" hidden style="max-width: 61rem; margin: 0 auto; padding: 0.6rem 1.2rem 1rem; font-size: 0.64rem; color: var(--md-default-fg-color--light);">
+    This site counts page views, scrolling, file downloads and clicks on links to other sites with Google Analytics,
+    which sets a cookie. It is not used for ads, and browsers that send Global Privacy Control are never counted.
+    Counting: <span id="optout-state"></span>.
+    <button id="optout-btn" type="button" class="md-button" style="font-size: 0.6rem; padding: 0.1rem 0.6rem; margin-left: 0.4rem;"></button>
+  </div>
+{% endblock %}

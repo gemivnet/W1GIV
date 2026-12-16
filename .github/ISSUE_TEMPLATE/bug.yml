@@ -1,0 +1,23 @@
+name: Something does not work
+description: A bug in the server, the web app or the station app
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Settings, About (or `w1giv-station version` on the station computer)
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: Leave out your call sign, grid and log contents if you do not want them public.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The server's output, or station.log from the station computer
+      render: text

@@ -115,7 +115,7 @@ test('hears: the best evidence wins, on the same band only; nothing known is nul
   heardBy(log, 'DL9ZZR', 'JO30', 9, -19);
   heardBy(log, 'F5ZZX', 'JN18', 9, -8, '40M');
   heardBy(log, 'W3OLD', 'FM19', 200, -8);
-  log.db.prepare('INSERT INTO psk_ref_tx (at, band, rx_call, rx_grid, ref_call, ref_grid, snr) VALUES (?, ?, ?, ?, ?, ?, ?)').run(Math.floor(now / 1000) - 240, '20M', 'JA1ZZC', 'PM95', 'K9NBR', 'EN52', -15);
+  log.db.prepare('INSERT INTO psk_ref_tx (at, band, rx_call, rx_grid, ref_call, ref_grid, snr) VALUES (?, ?, ?, ?, ?, ?, ?)').run(Math.floor(now / 1000) - 240, '20M', 'JA1ZZC', 'PM95', 'K9NBR', 'DM79', -15);
   msg(log, now - 120_000, `${ME} G4ZZF -07`);
   msg(log, now - 120_000, `${ME} W5ZZQ EM12`);
   const ev = evidence(log, ME, '20M', now);
@@ -140,7 +140,7 @@ const ctx: TryCtx = { me: ME, swrStop: 3, notices: [], active: null };
 /** One try ten minutes ago: two calls to K9ZZA unless given others, then the messages heard (offsets in periods). */
 function tryOf(o: { txs?: [number, string, { fwd?: number | null; swr?: number; len?: number }?][]; heard?: [number, string][]; ctx?: Partial<TryCtx>; more?: (log: Log, t0: number) => void }) {
   const log = setup(), t0 = Math.floor((Date.now() - 600_000) / P) * P;
-  for (const [n, m, x] of o.txs ?? [[0, `K9ZZA ${ME} EN52`], [2, `K9ZZA ${ME} EN52`]] as [number, string][]) tx(log, t0 + n * P + 500, m, x);
+  for (const [n, m, x] of o.txs ?? [[0, `K9ZZA ${ME} DM79`], [2, `K9ZZA ${ME} DM79`]] as [number, string][]) tx(log, t0 + n * P + 500, m, x);
   // messages were being saved before it
   msg(log, t0 - 40 * P, 'CQ W0ZZZ DM79');
   for (const [n, m] of o.heard ?? []) msg(log, t0 + n * P, m);
@@ -148,7 +148,7 @@ function tryOf(o: { txs?: [number, string, { fwd?: number | null; swr?: number; 
   settle(log, { ...ctx, ...o.ctx });
   return latest(log)[0];
 }
-const call2 = [[0, `K9ZZA ${ME} EN52`], [2, `K9ZZA ${ME} EN52`]] as [number, string][];
+const call2 = [[0, `K9ZZA ${ME} DM79`], [2, `K9ZZA ${ME} DM79`]] as [number, string][];
 
 test('tries: they worked somebody else', () => {
   const r = tryOf({ heard: [[-1, 'CQ K9ZZA EN51'], [1, 'K5ZZQ K9ZZA -09']] })!;
@@ -184,24 +184,24 @@ test('tries: our own fault: no power, high SWR, stopped by a problem, cut short'
   const t = Math.floor((Date.now() - 600_000) / P) * P;
   assert.equal(tryOf({ ctx: { notices: [{ at: new Date(t + 5000).toISOString(), level: 'bad', text: 'SWR 3.4 on 20m: transmit stopped. Check the antenna.' }] } })!.text, 'SWR 3.4 on 20m.');
   // one bad reading among good ones, or no meter at all, proves nothing
-  assert.equal(tryOf({ txs: [[0, `K9ZZA ${ME} EN52`, { fwd: 0 }], [2, `K9ZZA ${ME} EN52`, { fwd: 40 }]], heard: cq })!.cause, 'not-copied');
+  assert.equal(tryOf({ txs: [[0, `K9ZZA ${ME} DM79`, { fwd: 0 }], [2, `K9ZZA ${ME} DM79`, { fwd: 40 }]], heard: cq })!.cause, 'not-copied');
   assert.equal(tryOf({ txs: two({ fwd: null }), heard: cq })!.cause, 'not-copied');
 });
 
 test('tries: answered, then lost', () => {
-  const rr: [number, string][] = [[0, `K9ZZA ${ME} EN52`], [2, `K9ZZA ${ME} R-10`], [4, `K9ZZA ${ME} R-10`]];
+  const rr: [number, string][] = [[0, `K9ZZA ${ME} DM79`], [2, `K9ZZA ${ME} R-10`], [4, `K9ZZA ${ME} R-10`]];
   const lost = (heard: [number, string][], txs = rr) => { const r = tryOf({ txs, heard: [[1, `${ME} K9ZZA -12`], ...heard] })!; return [r.outcome, r.cause, r.confidence, r.tries]; };
   assert.deepEqual(lost([[5, 'CQ W8ZZD EN82']]), ['lost', 'faded', 'likely', 1]);
   assert.deepEqual(lost([]), ['lost', 'unknown', 'unknown', 1], 'the whole band went quiet: that is not them');
   assert.deepEqual(lost([[3, 'K5ZZQ K9ZZA -09']]), ['lost', 'busy', 'likely', 1]);
   assert.deepEqual(lost([[3, 'CQ K9ZZA EN51']]), ['lost', 'not-copied', 'maybe', 1]);
-  assert.deepEqual(lost([], [[0, `K9ZZA ${ME} EN52`]]), ['lost', 'you', 'likely', 1], 'they answered and nothing was sent back');
+  assert.deepEqual(lost([], [[0, `K9ZZA ${ME} DM79`]]), ['lost', 'you', 'likely', 1], 'they answered and nothing was sent back');
 });
 
 test('tries: worked when it is in the log, or both reports went across', () => {
   const r = tryOf({ heard: [[3, `${ME} K9ZZA -12`]], more: (log, t0) => { const d = new Date(t0).toISOString(); qso(log, 'K9ZZA', { QSO_DATE: d.slice(0, 10).replace(/-/g, ''), TIME_ON: d.slice(11, 19).replace(/:/g, '') }); } })!;
   assert.deepEqual([r.outcome, r.tries], ['worked', 2]);
-  const r2 = tryOf({ txs: [[0, `K9ZZA ${ME} EN52`], [2, `K9ZZA ${ME} R-10`]], heard: [[1, `${ME} K9ZZA -12`], [3, `${ME} K9ZZA RR73`]] })!;
+  const r2 = tryOf({ txs: [[0, `K9ZZA ${ME} DM79`], [2, `K9ZZA ${ME} R-10`]], heard: [[1, `${ME} K9ZZA -12`], [3, `${ME} K9ZZA RR73`]] })!;
   assert.deepEqual([r2.outcome, r2.text], ['worked', 'Both reports went across, but it is not in the log.']);
 });
 
@@ -212,13 +212,13 @@ test('tries: a later contact does not turn an earlier failed try into a success'
 
 test('tries: grouped, counted, and not judged before they end or before messages were saved', () => {
   const t = (start: number, m: string) => ({ start, end: start + 12_000, band: '20M', mode: 'FT8', msg: m, fwd: null, swr: null });
-  const g = groupTries([t(0, `K9ZZA ${ME} EN52`), t(30_000, `K9ZZA ${ME} EN52`), t(60_000, `CQ ${ME} EN52`), t(90_000, `K9ZZA ${ME} EN52`), t(900_000, `K9ZZA ${ME} EN52`)], ME);
+  const g = groupTries([t(0, `K9ZZA ${ME} DM79`), t(30_000, `K9ZZA ${ME} DM79`), t(60_000, `CQ ${ME} DM79`), t(90_000, `K9ZZA ${ME} DM79`), t(900_000, `K9ZZA ${ME} DM79`)], ME);
   assert.deepEqual(g.map((x) => x.txs.length), [2, 1, 1]);
   const log = setup(), now = Date.now();
   msg(log, now - 3600_000, 'CQ W0ZZZ DM79');
-  tx(log, now - 20_000, `K9ZZA ${ME} EN52`);
+  tx(log, now - 20_000, `K9ZZA ${ME} DM79`);
   settle(log, ctx); assert.equal(latest(log).length, 0, 'not over yet');
-  tx(log, now - 300_000, `W8ZZD ${ME} EN52`);
+  tx(log, now - 300_000, `W8ZZD ${ME} DM79`);
   settle(log, ctx);
   assert.deepEqual(latest(log).map((r) => r.call), ['W8ZZD']);
   settle(log, ctx); assert.equal(latest(log).length, 1, 'again changes nothing');
@@ -226,7 +226,7 @@ test('tries: grouped, counted, and not judged before they end or before messages
   assert.equal(missedOn(log, '40M').size, 0);
   assert.deepEqual(odds(log), { tries: 1, answered: 0, percentReady: false, calibration: null, tails: { n: 0, worked: 0 } });
   const early = setup();
-  tx(early, now - 300_000, `W8ZZD ${ME} EN52`); msg(early, now - 100_000, 'CQ W0ZZZ DM79');
+  tx(early, now - 300_000, `W8ZZD ${ME} DM79`); msg(early, now - 100_000, 'CQ W0ZZZ DM79');
   settle(early, ctx); assert.equal(latest(early).length, 0);
 });
 
@@ -383,9 +383,9 @@ test('best: only a decode that can be answered, never during a contact', () => {
   assert.equal(a.calls.JA1ZZC!.missed, 2);
   log.db.exec('DELETE FROM digital_tries');
   assert.equal(s.ask().best!.call, 'JA1ZZC');
-  s.status({ txEnabled: true, txMessage: `CQ ${ME} EN52` });
+  s.status({ txEnabled: true, txMessage: `CQ ${ME} DM79` });
   assert.equal(s.ask().best!.call, 'JA1ZZC', 'a CQ can be dropped for it');
-  s.status({ txEnabled: true, dxCall: 'W8ZZD', txMessage: `W8ZZD ${ME} EN52` });
+  s.status({ txEnabled: true, dxCall: 'W8ZZD', txMessage: `W8ZZD ${ME} DM79` });
   assert.equal(s.ask().best, null, 'a contact is on');
 });
 
@@ -422,9 +422,9 @@ function onAir(log: Log, t: TestContext) {
 test('strip: a contact from the first call to the log', (t) => {
   const log = setup(), o = onAir(log, t);
   assert.equal(o.q(), null);
-  o.status({ txEnabled: true, dxCall: 'K9ZZA', txMessage: `K9ZZA ${ME} EN52` });
+  o.status({ txEnabled: true, dxCall: 'K9ZZA', txMessage: `K9ZZA ${ME} DM79` });
   assert.deepEqual([o.q()!.stage, o.q()!.step, o.q()!.now], ['calling', 0, 'Your call goes out next']);
-  o.say(0, `K9ZZA ${ME} EN52`);
+  o.say(0, `K9ZZA ${ME} DM79`);
   let q = o.q()!;
   assert.deepEqual([q.call, q.stage, q.step, q.now, q.next, q.tries, q.triesLimit], ['K9ZZA', 'calling', 1, 'Waiting for their answer', '2 more calls, then transmit stops', 1, 3]);
   o.hear(1, `${ME} K9ZZA -12`);
@@ -453,7 +453,7 @@ test('strip: a contact from the first call to the log', (t) => {
 
 test('strip: CQ, then a station that answers it', (t) => {
   const log = setup(), o = onAir(log, t);
-  o.say(0, `CQ ${ME} EN52`);
+  o.say(0, `CQ ${ME} DM79`);
   assert.deepEqual([o.q()!.stage, o.q()!.call, o.q()!.tries], ['cq', '', 1]);
   o.hear(1, `${ME} G4ZZF IO91`);
   o.status({ txMessage: `G4ZZF ${ME} -08`, dxCall: 'G4ZZF' });
@@ -467,7 +467,7 @@ test('strip: CQ, then a station that answers it', (t) => {
 
 test('strip: a call nobody answers is no stall, and goes when transmit stops', (t) => {
   const log = setup(), o = onAir(log, t);
-  o.say(0, `JA1ZZC ${ME} EN52`); o.say(2, `JA1ZZC ${ME} EN52`);
+  o.say(0, `JA1ZZC ${ME} DM79`); o.say(2, `JA1ZZC ${ME} DM79`);
   assert.deepEqual([o.q()!.stage, o.q()!.tries, o.q()!.rescue], ['calling', 2, null]);
   o.status({ txEnabled: false }); o.at(8);
   assert.equal(o.q(), null);
@@ -475,7 +475,7 @@ test('strip: a call nobody answers is no stall, and goes when transmit stops', (
 
 test('strip: stalled when transmit goes off or they go quiet, with their last message to resume from', (t) => {
   const log = setup(), o = onAir(log, t);
-  o.say(0, `EA5ZZE ${ME} EN52`);
+  o.say(0, `EA5ZZE ${ME} DM79`);
   o.hear(1, `${ME} EA5ZZE -15`);
   const seq = o.inst.decodes.at(-1)!.seq;
   o.say(2, `EA5ZZE ${ME} R-15`);
@@ -496,7 +496,7 @@ test('strip: stalled when transmit goes off or they go quiet, with their last me
 
 test('strip: an answer after we gave up can be picked up; on another band or after ten minutes it cannot', (t) => {
   const log = setup(), o = onAir(log, t);
-  o.say(0, `W8ZZD ${ME} EN52`); o.status({ txEnabled: false });
+  o.say(0, `W8ZZD ${ME} DM79`); o.status({ txEnabled: false });
   o.at(6); assert.equal(o.q(), null);
   o.hear(7, `${ME} W8ZZD -09`);
   o.at(8, 4000);
@@ -510,7 +510,7 @@ test('log by hand: what was exchanged, once', async (t) => {
   const send = (call: unknown) => post.handle({ cfg, log, url: new URL('http://x/'), params: {}, body: async () => ({ call }) } as unknown as Ctx) as Promise<{ id?: number; status?: number; body?: { error: string } }>;
   assert.match((await send('K9ZZA')).body!.error, /no contact with K9ZZA/);
   assert.equal((await send('x')).status, 422);
-  o.say(0, `K9ZZA ${ME} EN52`);
+  o.say(0, `K9ZZA ${ME} DM79`);
   o.hear(1, `${ME} K9ZZA -12`);
   o.say(2, `K9ZZA ${ME} R-10`);
   assert.match((await send('K9ZZA')).body!.error, /not exchanged both ways/, 'they may not have our report');
@@ -543,7 +543,7 @@ test('log by hand: refused when no station profile takes it, and nothing is left
 
 test('nothing here transmits: asking for advice sends WSJT-X nothing', (t) => {
   const log = setup(), o = onAir(log, t);
-  o.say(0, `EA5ZZE ${ME} EN52`); o.hear(1, `${ME} EA5ZZE -15`);
+  o.say(0, `EA5ZZE ${ME} DM79`); o.hear(1, `${ME} EA5ZZE -15`);
   o.status({ txEnabled: false }); o.at(9);
   o.toWsjtx.length = 0;
   for (let i = 0; i < 5; i++) o.ask();
@@ -559,7 +559,7 @@ test('bands: the last hour, in miles', () => {
   for (const [c, m] of [['K9ZZA', 5], ['W8ZZD', 6], ['W8ZZD', 7], ['W1ZZK', 90]] as const) log.db.prepare('INSERT INTO perf_rx (at, band, freq, mode, call, snr) VALUES (?, ?, ?, ?, ?, ?)').run(now - m * 60_000, '20M', 14_075_000, 'FT8', c, -9);
   const b = bandsNow(cfg, log, ME);
   assert.deepEqual(b.map((x) => [x.band, x.hearYou, x.youHear]), [['40M', 1, 0], ['20M', 2, 2]]);
-  assert.match(b[1]!.far!, /^3,\d{3} miles \(G4ZZF\)$/);
+  assert.match(b[1]!.far!, /^4,\d{3} miles \(G4ZZF\)$/);
 });
 
 test('quiet offsets: the widest gaps, and from our own periods when there are enough', () => {
@@ -606,7 +606,7 @@ test('quiet offsets: never above what we can hear', () => {
 test('session: since the last two hours of nothing', () => {
   const log = setup(), now = Date.now();
   assert.equal(sessionNow(log), null);
-  tx(log, now - 5 * 3600_000, `K9ZZA ${ME} EN52`); tx(log, now - 3600_000, `W8ZZD ${ME} EN52`); tx(log, now - 60_000, `K9ZZA ${ME} EN52`);
+  tx(log, now - 5 * 3600_000, `K9ZZA ${ME} DM79`); tx(log, now - 3600_000, `W8ZZD ${ME} DM79`); tx(log, now - 60_000, `K9ZZA ${ME} DM79`);
   const d = new Date(now - 1800_000).toISOString();
   qso(log, 'F5ZZX'); // long ago: France is not new
   for (const c of ['F6ZZB', 'JA1ZZC']) qso(log, c, { QSO_DATE: d.slice(0, 10).replace(/-/g, ''), TIME_ON: d.slice(11, 19).replace(/:/g, '') });
@@ -666,8 +666,8 @@ test('mqtt: packets survive being cut anywhere, long ones too; nonsense is refus
   assert.equal(publish(0, Buffer.from([0, 9, 1])), null);
   assert.deepEqual([...connectPacket('x').subarray(0, 12)], [0x10, 13, 0, 4, 0x4d, 0x51, 0x54, 0x54, 4, 2, 0, 60]);
   assert.deepEqual([...subscribePacket(['a/#'])], [0x82, 8, 0, 1, 0, 3, 0x61, 0x2f, 0x23, 0]);
-  assert.deepEqual(liveTopics('N0CALL/P', 'EN52wa'), ['pskr/filter/v2/+/+/N0CALL.P/#', 'pskr/filter/v2/+/FT8/+/+/EN52/#', 'pskr/filter/v2/+/FT4/+/+/EN52/#']);
-  assert.deepEqual(liveTopics('', 'EN52'), [], 'never the whole feed');
+  assert.deepEqual(liveTopics('N0CALL/P', 'DM79wa'), ['pskr/filter/v2/+/+/N0CALL.P/#', 'pskr/filter/v2/+/FT8/+/+/DM79/#', 'pskr/filter/v2/+/FT4/+/+/DM79/#']);
+  assert.deepEqual(liveTopics('', 'DM79'), [], 'never the whole feed');
 });
 
 test('mqtt: subscribes, takes messages, and comes back after the broker drops it', async (t) => {
@@ -713,7 +713,7 @@ test('live feed: our reports and our neighbours land in the same tables; everyth
   assert.equal(storeSpot(log, ME, live.grid, spot()), 'own');
   const own = log.db.prepare('SELECT rx_call, rx_grid, freq, band, mode, snr, dxcc FROM psk_reports').all() as Record<string, unknown>[];
   assert.deepEqual(own.map((r) => ({ ...r })), [{ rx_call: 'K9ZZA', rx_grid: 'EN51', freq: 14_075_528, band: '20M', mode: 'FT8', snr: -7, dxcc: 'United States' }], 'stored once');
-  const near = { sc: 'K9NBR', sl: 'EN52xx', rc: 'JA1ZZC', rl: 'PM95' };
+  const near = { sc: 'K9NBR', sl: 'DM79xx', rc: 'JA1ZZC', rl: 'PM95' };
   assert.equal(storeSpot(log, ME, live.grid, spot(near)), null, 'we are not on that band');
   log.db.prepare('INSERT INTO perf_rx (at, band, freq, mode, call, snr) VALUES (?, ?, ?, ?, ?, ?)').run(Date.now(), '20M', 14_075_000, 'FT8', 'W8ZZD', -9);
   assert.equal(storeSpot(log, ME, live.grid, spot(near), Date.now() + 60_000), 'neighbour');
@@ -765,7 +765,7 @@ test('tries: a tail-end is marked, said plainly, and counted apart (the owner, 2
   assert.match(tryOf({ heard: [] })!.text, /not known why/i, 'not a tail: as before');
   const log = setup(), t0 = Math.floor((Date.now() - 600_000) / P) * P;
   msg(log, t0 - 40 * P, 'CQ W0ZZZ DM79'); msg(log, t0 - P, 'K5ZZQ K9ZZA RR73');
-  tx(log, t0 + 500, `K9ZZA ${ME} EN52`); tx(log, t0 + P + 500, `K9ZZA ${ME} -10`);
+  tx(log, t0 + 500, `K9ZZA ${ME} DM79`); tx(log, t0 + P + 500, `K9ZZA ${ME} -10`);
   msg(log, t0 + P / 2, `${ME} K9ZZA -06`); msg(log, t0 + 2 * P, `${ME} K9ZZA RR73`);
   qso(log, 'K9ZZA', { QSO_DATE: new Date(t0).toISOString().slice(0, 10).replace(/-/g, ''), TIME_ON: new Date(t0).toISOString().slice(11, 19).replace(/:/g, '') });
   settle(log, ctx);

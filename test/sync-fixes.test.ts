@@ -13,7 +13,7 @@ import { certificateFor, mobileGroups, sync, upload } from '../src/sync.ts';
 const YAML_TEXT = `callsign: N0CALL
 stations:
   - id: home
-    grid: EN52wa
+    grid: DM79wa
     from: 2024-01-01
     dxcc: 291
     state: IL
@@ -22,7 +22,7 @@ stations:
   - id: car
     kind: mobile
     callsign: N0CALL/M
-    grid: EN52
+    grid: DM79
     dxcc: 291
     upload: true
     tqsl_location: Car
@@ -54,7 +54,7 @@ function setup(text = YAML_TEXT, certs = 'N0CALL\tdxcc=291\tstatus=active\tqso_f
   return { dir, tq, cfg, log, w, lotw, posted, read: (f: string) => readFileSync(join(tq, f), 'utf8'), done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
-const rec = (o: Record<string, string>) => ({ CALL: 'K1ZZZ', QSO_DATE: '20250301', TIME_ON: '1500', BAND: '20M', MODE: 'CW', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'EN52wa', ...o });
+const rec = (o: Record<string, string>) => ({ CALL: 'K1ZZZ', QSO_DATE: '20250301', TIME_ON: '1500', BAND: '20M', MODE: 'CW', STATION_CALLSIGN: 'N0CALL', MY_GRIDSQUARE: 'DM79wa', ...o });
 
 test('L8: mobile groups take CQ zone from the state, ITU from the grid; a US QSO without a state waits', () => {
   const t = setup();

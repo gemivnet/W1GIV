@@ -19,6 +19,8 @@ export const ICONS = {
   sats: 'M10 8l6 6-3 3-6-6z M13 5l6 6 M5 13l6 6 M16 2l6 6 M2 16l6 6',
   nets: 'M4 5h16v15H4z M4 10h16 M8 3v4 M16 3v4',
   rules: 'M6 3h9l4 4v14H6z M14 3v5h5 M9 12h7 M9 16h7',
+  computer: 'M3 4h18v12H3z M8 20h8 M12 16v4',
+  settings: 'M4 6h9 M17 6h3 M4 12h3 M11 12h9 M4 18h11 M19 18h1 M15 4v4 M9 10v4 M17 16v4',
   search: 'M10 4a6 6 0 1 0 0.01 0 M15 15l5 5',
   chevron: 'M6 9l6 6 6-6',
   menu: 'M4 6h16 M4 12h16 M4 18h16',

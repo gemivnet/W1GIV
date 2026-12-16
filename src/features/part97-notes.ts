@@ -26,7 +26,8 @@ export const PART97_NOTES: Record<string, string> = {
     'The usual FT8 frequencies (3.573, 7.074, 10.136, 14.074, 18.100, 21.074, 24.915 and 28.074 MHz) are all outside them. ' +
     'Elsewhere on HF, (c) allows it only while responding to a station under local or remote control, with no transmission over 500 Hz wide.',
   '97.301':
-    'As an Amateur Extra your bands are in table (b). The continental US is in ITU Region 2.',
+    'Your bands are in the table for your license class: (b) Amateur Extra, (c) Advanced, (d) General, (e) Technician and Novice; (a) adds 6 m and up for every class. ' +
+    'The continental US is in ITU Region 2. Set your class in Settings and the site keeps WSJT-X inside it.',
   '97.305':
     'FT8 is a data emission. On HF it may go out in the RTTY and data segments of (c): for example all of 80 m and 30 m, ' +
     '7.000 to 7.125 MHz on 40 m, 14.00 to 14.15 MHz on 20 m, and on 60 m only 5.332, 5.348, 5.373, 5.405 MHz and 5.3515 to 5.3665 MHz.',

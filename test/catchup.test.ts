@@ -9,7 +9,7 @@ import { CATCH_UP_DELAY_MS, lastSlot, missedSync, schedule } from '../src/server
 const stations = parseStations(`callsign: N0CALL
 stations:
   - id: home
-    grid: EN52wa
+    grid: DM79wa
     from: 2024-01-01
     dxcc: 291
     upload: true
