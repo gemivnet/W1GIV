@@ -134,6 +134,7 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
   station: { file: 'Station.tsx', route: '/station', panels: [
     { panel: 'Paired station computers, what each found, job states, version', real: '/api/station/agents (from each station app\'s report)' },
     { panel: 'Radio, sound devices, jobs, updates', real: 'PUT /api/station/agents/:id' },
+    { panel: 'CI-V bus: its port, its radios and whether each answers', real: 'PUT /api/station/agents/:id (each station app\'s report: civ)' },
     { panel: 'Pair a station computer', real: 'POST /api/station/pair-code' },
   ] },
 };

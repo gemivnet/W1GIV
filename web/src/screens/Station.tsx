@@ -26,6 +26,72 @@ function JobLine({ a }: { a: Agent }) {
   );
 }
 
+// the radios the station app's CI-V bus knows (station/src/civ.ts), with their usual addresses
+const CIV_MODELS: { model: string; label: string; address: string }[] = [
+  { model: 'IC-735', label: 'IC-735', address: '04' }, { model: 'IC-275', label: 'IC-275A/E/H', address: '10' },
+  { model: 'IC-375', label: 'IC-375A', address: '12' }, { model: 'IC-475', label: 'IC-475A/E/H', address: '14' },
+  { model: 'IC-575', label: 'IC-575A/H', address: '16' }, { model: 'IC-1275', label: 'IC-1275A/E', address: '18' },
+  { model: 'IC-R7000', label: 'IC-R7000', address: '08' }, { model: 'IC-R7100', label: 'IC-R7100', address: '34' },
+];
+
+/** A CI-V bus (CT-17) with old Icoms on one serial port; each radio gets a rigctld port the Rigs page can use. */
+function CivFields({ a, c, setC }: { a: Agent; c: StationConfig; setC: (c: StationConfig) => void }) {
+  const civ = c.civ;
+  const serial = a.devices?.serial ?? [];
+  const set = (v: Partial<NonNullable<StationConfig['civ']>>) => setC({ ...c, civ: { port: civ?.port ?? '', radios: civ?.radios ?? [], ...civ, ...v } });
+  const radios = civ?.radios ?? [];
+  const nextPort = () => { let p = 4533; while (radios.some((r) => r.tcp === p) || p === (c.radio?.rigctldPort ?? 4532)) p++; return p; };
+  const host = a.addresses[0] ?? a.host ?? 'this computer';
+  return (
+    <fieldset style={{ border: 0, padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <legend className="lbl" style={{ marginBottom: 6 }}>CI-V BUS (old Icoms on one interface, such as a CT-17)</legend>
+      {!civ ? (
+        <div><button className="btn" type="button" onClick={() => set({ port: '', radios: [] })}>Add a CI-V bus</button></div>
+      ) : (
+        <>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 200px' }}><span className="lbl">Serial port</span>
+              <input className="inp m" list={`civports-${a.id}`} value={civ.port} onChange={(e) => set({ port: e.target.value })} placeholder={serial.length ? 'Choose or type' : 'COM9 or /dev/serial/by-id/...'} />
+              <datalist id={`civports-${a.id}`}>{serial.map((s) => <option key={s.path} value={s.path}>{s.name ?? ''}</option>)}</datalist>
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '0 1 110px' }}><span className="lbl">Baud</span>
+              <select className="inp" value={civ.baud ?? 1200} onChange={(e) => set({ baud: Number(e.target.value) })}>{[300, 1200, 4800, 9600, 19200].map((b) => <option key={b} value={b}>{b}</option>)}</select>
+            </label>
+            <button className="btn" type="button" onClick={() => setC({ ...c, civ: undefined })}>Remove the bus</button>
+          </div>
+          {radios.map((r, i) => {
+            const st = a.civ?.radios.find((x) => x.tcp === r.tcp && x.model === r.model);
+            const setR = (v: Partial<typeof r>) => set({ radios: radios.map((x, j) => (j === i ? { ...x, ...v } : x)) });
+            return (
+              <div key={i} style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 160px' }}><span className="lbl">Radio</span>
+                  <select className="inp" value={r.model} onChange={(e) => setR({ model: e.target.value })}>{CIV_MODELS.map((m) => <option key={m.model} value={m.model}>{m.label}</option>)}</select>
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '0 1 110px' }}><span className="lbl">CI-V address</span>
+                  <input className="inp m" value={r.address ?? ''} placeholder={CIV_MODELS.find((m) => m.model === r.model)?.address} onChange={(e) => setR({ address: e.target.value || undefined })} />
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '0 1 110px' }}><span className="lbl">rigctld port</span>
+                  <input className="inp m" type="number" value={r.tcp} onChange={(e) => setR({ tcp: Number(e.target.value) })} />
+                </label>
+                <span style={{ flex: '2 1 220px', fontSize: 13, paddingBottom: 8 }}>
+                  {!st ? <span className="dim">Saved settings reach the station app within a minute</span>
+                    : st.answering ? <span className="chip ok">Answering</span>
+                    : st.answering === false ? <span style={{ color: '#B25000' }}>Not answering{st.detail ? `: ${st.detail}` : ''}</span>
+                    : <span className="dim">Not asked yet</span>}
+                  <span className="dim"> · Rigs page address {host}:{r.tcp}</span>
+                </span>
+                <button className="btn" type="button" aria-label={`Remove ${r.model}`} onClick={() => set({ radios: radios.filter((_, j) => j !== i) })}>Remove</button>
+              </div>
+            );
+          })}
+          <div><button className="btn" type="button" onClick={() => set({ radios: [...radios, { model: 'IC-R7100', tcp: nextPort() }] })}>Add a radio on this bus</button></div>
+          <span className="dim" style={{ fontSize: 12 }}>Frequency, mode, memories and the S-meter (where the radio has one) over CI-V. Nothing on this bus can transmit. Turn CI-V transceive off on each radio and give every radio its own address.</span>
+        </>
+      )}
+    </fieldset>
+  );
+}
+
 function AgentCard({ a, server, onChange }: { a: Agent; server: string; onChange: () => void }) {
   const say = useNotes();
   const confirm = useConfirm();
@@ -89,6 +155,7 @@ function AgentCard({ a, server, onChange }: { a: Agent; server: string; onChange
           </label>
         </div>
       </fieldset>
+      <CivFields a={a} c={c} setC={setC} />
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
         {(['playback', 'capture'] as const).map((k) => (
           <label key={k} style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 260px' }}><span className="lbl">{k === 'playback' ? 'Sound to the radio (transmit)' : 'Sound from the radio (receive)'}</span>

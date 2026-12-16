@@ -36,5 +36,9 @@ export interface Platform {
   vnaFind(): Promise<string | null>;
   vnaRun(commands: { cmd: string; timeoutMs: number }[]): Promise<string[]>;
   vnaClose(): Promise<void>;
+  /** A serial port for the CI-V bus: write `data`, then read for up to waitMs or until the bytes read hold a frame
+   * starting with `until` through its FD. The port stays open between calls; serialClose lets it go. */
+  serialXfer(port: string, baud: number, data: Buffer, waitMs: number, until: Buffer): Promise<Buffer>;
+  serialClose(port: string): Promise<void>;
   close(): void;
 }

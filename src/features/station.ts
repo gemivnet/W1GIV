@@ -26,9 +26,14 @@ const CODE_MS = 30 * 60_000;
 const ONLINE_MS = 120_000;
 
 export interface RadioConfig { model: number; port: string; baud?: number; civ?: string; rigctldPort?: number; extra?: string }
+/** The CI-V radios the station app knows (station/src/civ.ts CIV_MODELS; test/civ.test.ts keeps the two equal). */
+export const CIV_MODEL_NAMES = ['IC-735', 'IC-275', 'IC-375', 'IC-475', 'IC-575', 'IC-1275', 'IC-R7000', 'IC-R7100'];
+export interface CivConfig { port: string; baud?: number; radios: { model: string; address?: string; tcp: number }[] }
 export interface StationConfig {
   /** The radio WSJT-X and the server control through rigctld on this computer. */
   radio?: RadioConfig;
+  /** A CI-V bus (CT-17) with old Icoms on one serial port, each served as its own rigctld port. Receive and memory only. */
+  civ?: CivConfig;
   /** Playback device toward the radio (transmit audio) and capture device from it (receive audio), by name. */
   audio?: { playback?: string; capture?: string };
   /** WSJT-X: where it is (found by the app when empty) and whether the app starts and stops it with the radio. */
@@ -170,6 +175,7 @@ export function agentsJson(log: Log) {
       config: JSON.parse(r.config || '{}') as StationConfig,
       devices: (report?.devices ?? null) as Devices | null,
       wsjtx: report?.wsjtx ?? null, hamlib: report?.hamlib ?? null, radio: report?.radio ?? null, jobs: report?.jobs ?? null,
+      civ: report?.civ ?? null, addresses: (report?.rigctld as { addresses?: string[] } | undefined)?.addresses ?? [],
       models: report?.models ?? null, problems: report?.problems ?? [], update: report?.update ?? null,
     };
   });
@@ -187,6 +193,25 @@ export function configProblem(c: unknown): string | null {
     if (x.radio.civ !== undefined && !/^(0x)?[0-9a-f]{2}$/i.test(x.radio.civ)) return 'radio.civ is a CI-V address such as 0x88';
     if (x.radio.rigctldPort !== undefined && (!Number.isInteger(x.radio.rigctldPort) || x.radio.rigctldPort < 1024 || x.radio.rigctldPort > 65535)) return 'radio.rigctldPort is 1024 to 65535';
     if (x.radio.extra !== undefined && (typeof x.radio.extra !== 'string' || !/^[\w=,.:/ -]{0,200}$/.test(x.radio.extra))) return 'radio.extra holds rigctld -C options (key=value,...)';
+  }
+  if (x.civ !== undefined) {
+    const v = x.civ;
+    if (!v || typeof v !== 'object') return 'civ is an object';
+    if (typeof v.port !== 'string' || !v.port.trim() || v.port.length > 200 || /[\r\n"]/.test(v.port)) return 'civ.port is a serial port (COM9, /dev/serial/by-id/...)';
+    if (v.baud !== undefined && ![300, 1200, 4800, 9600, 19200].includes(v.baud)) return 'civ.baud is 300, 1200, 4800, 9600 or 19200';
+    if (!Array.isArray(v.radios) || v.radios.length > 16) return 'civ.radios is a list of up to 16 radios';
+    const tcps = new Set<number>(), addrs = new Set<string>();
+    for (const r of v.radios) {
+      if (!r || typeof r !== 'object') return 'each CI-V radio is an object';
+      if (!CIV_MODEL_NAMES.includes(r.model)) return `civ radio model is one of ${CIV_MODEL_NAMES.join(', ')}`;
+      if (r.address !== undefined && !/^(0x)?[0-9a-f]{2}$/i.test(r.address)) return 'civ radio address is a CI-V address such as 34';
+      if (!Number.isInteger(r.tcp) || r.tcp < 1024 || r.tcp > 65535) return 'civ radio tcp is a port from 1024 to 65535';
+      if (tcps.has(r.tcp) || r.tcp === (x.radio?.rigctldPort ?? 4532)) return `port ${r.tcp} is used twice`;
+      tcps.add(r.tcp);
+      const a = (r.address ?? r.model).toLowerCase().replace(/^0x/, '');
+      if (addrs.has(a)) return `two radios on the bus with the same address (${r.address ?? r.model}): give one its own address`;
+      addrs.add(a);
+    }
   }
   for (const k of ['playback', 'capture'] as const) {
     const v = x.audio?.[k];

@@ -11,6 +11,7 @@
 #   wsjtx.close         WM_CLOSE to the main "WSJT-X  v..." window (CloseMainWindow can pick the Wide Graph), kill after 20 s
 #   noise.start/drain   receive audio meter: 50 ms blocks, median 300-2700 Hz power, RMS, peak (winmm waveIn, W1Noise)
 #   vna.find/run/close  the NanoVNA's USB serial shell (STM32 VCP 0483:5740)
+#   serial.xfer/close   the CI-V bus: write bytes, read until the radio's answer is in (framing in civ.ts)
 #   devices             serial ports with USB ids, playback and capture device names
 #   processes           running processes by name, with command lines
 #   radio.present       the radio's serial port and sound card both present
@@ -363,6 +364,45 @@ function Invoke-VnaJob($commands) {
   return ,$outs
 }
 
+# ── CI-V bus (the station app's civ.ts does the framing; this only moves bytes) ──────────────────────────────────
+$script:SerialPorts = @{}
+function Close-Serial([string]$port) {
+  $p = $script:SerialPorts[$port]
+  if ($p) { try { $p.Close(); $p.Dispose() } catch { } }
+  $script:SerialPorts.Remove($port)
+}
+function Invoke-SerialXfer([string]$port, [int]$baud, [string]$data, [int]$waitMs, [string]$until) {
+  $p = $script:SerialPorts[$port]
+  if ($p -and (-not $p.IsOpen -or $p.BaudRate -ne $baud)) { Close-Serial $port; $p = $null }
+  if (-not $p) {
+    $p = New-Object System.IO.Ports.SerialPort $port, $baud, 'None', 8, 'One'
+    $p.Handshake = 'None'; $p.ReadTimeout = 50; $p.WriteTimeout = 3000
+    # the CT-17 draws nothing from these, but some CI-V cables power their level shifter from them
+    $p.DtrEnable = $true; $p.RtsEnable = $true
+    $p.Open()
+    $script:SerialPorts[$port] = $p
+  }
+  try {
+    $p.DiscardInBuffer()
+    $out = New-Object byte[] ($data.Length / 2)
+    for ($i = 0; $i -lt $out.Length; $i++) { $out[$i] = [Convert]::ToByte($data.Substring(2 * $i, 2), 16) }
+    $p.Write($out, 0, $out.Length)
+    $sb = New-Object System.Text.StringBuilder
+    $done = '^(?:..)*?' + $until.ToLower() + '(?:..)*?fd'
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while ($sw.ElapsedMilliseconds -lt $waitMs) {
+      $n = $p.BytesToRead
+      if ($n -gt 0) {
+        $buf = New-Object byte[] $n
+        $got = $p.Read($buf, 0, $n)
+        for ($i = 0; $i -lt $got; $i++) { [void]$sb.Append($buf[$i].ToString('x2')) }
+        if ($sb.ToString() -match $done) { break }
+      } else { Start-Sleep -Milliseconds 5 }
+    }
+    return $sb.ToString()
+  } catch { Close-Serial $port; throw }
+}
+
 function Invoke-Command1($cmd, $a) {
   switch ($cmd) {
     'ping' { return 'pong' }
@@ -382,6 +422,8 @@ function Invoke-Command1($cmd, $a) {
     'vna.find' { return (Find-NanoVna) }
     'vna.run' { return (Invoke-VnaJob $a.commands) }
     'vna.close' { Close-Vna; return $true }
+    'serial.xfer' { return (Invoke-SerialXfer ([string]$a.port) ([int]$a.baud) ([string]$a.data) ([int]$a.waitMs) ([string]$a.until)) }
+    'serial.close' { Close-Serial ([string]$a.port); return $true }
     default { throw "unknown command $cmd" }
   }
 }

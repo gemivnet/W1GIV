@@ -7,6 +7,7 @@ import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { LineHost } from './host.js';
 import { NoiseMeter, RATE } from '../noise.js';
+import { civReplyIn } from '../civ.js';
 import type { Devices, NoiseDrain, Platform, Proc, SerialDevice } from './types.js';
 
 const run = promisify(execFile);
@@ -174,5 +175,34 @@ export class LinuxPlatform implements Platform {
   }
   async vnaClose() { if (this.vnaFd !== null) { try { closeSync(this.vnaFd); } catch { /* gone */ } this.vnaFd = null; } }
 
-  close(): void { this.atspi?.close(); this.atspiHalt?.close(); void this.noiseStop(); void this.vnaClose(); }
+  // the CI-V bus: `min 0 time 0` makes every read return at once (0 bytes when nothing is in), so waiting for a radio
+  // never blocks the app's other jobs
+  private serial = new Map<string, { fd: number; baud: number }>();
+  async serialXfer(port: string, baud: number, data: Buffer, waitMs: number, until: Buffer): Promise<Buffer> {
+    let s = this.serial.get(port);
+    if (s && s.baud !== baud) { await this.serialClose(port); s = undefined; }
+    if (!s) {
+      await run('stty', ['-F', port, String(baud), 'raw', '-echo', 'cs8', '-cstopb', '-parenb', 'clocal', '-crtscts', 'min', '0', 'time', '0'], { timeout: 5000 });
+      s = { fd: openSync(port, 'r+'), baud };
+      this.serial.set(port, s);
+    }
+    const fd = s.fd, buf = Buffer.alloc(256), got: Buffer[] = [];
+    try {
+      while (readSync(fd, buf, 0, buf.length, null) > 0) { /* drop what came in before */ }
+      writeSync(fd, data);
+      const end = Date.now() + waitMs;
+      while (Date.now() < end) {
+        const n = readSync(fd, buf, 0, buf.length, null);
+        if (n > 0) { got.push(Buffer.from(buf.subarray(0, n))); if (civReplyIn(Buffer.concat(got), until)) break; } else await new Promise((r) => setTimeout(r, 5));
+      }
+    } catch (e) { await this.serialClose(port); throw e; }
+    return Buffer.concat(got);
+  }
+  async serialClose(port: string) {
+    const s = this.serial.get(port);
+    this.serial.delete(port);
+    if (s) { try { closeSync(s.fd); } catch { /* gone */ } }
+  }
+
+  close(): void { this.atspi?.close(); this.atspiHalt?.close(); void this.noiseStop(); void this.vnaClose(); for (const p of [...this.serial.keys()]) void this.serialClose(p); }
 }
