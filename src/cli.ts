@@ -18,7 +18,9 @@ import { processInbox } from './inbox.js';
 import { writeAdif, type AdifRecord } from './adif.js';
 import { createCertRequest, importCertificate, listCertificates, exportBackup, writeStationData } from './lotw/tqsl.js';
 import { renderStatus, renderQsos } from './render.js';
-import { kickQrz, qrzStatus, qrzSync } from './qrzlog/sync.js';
+import { qrzStatus, qrzSync } from './qrzlog/sync.js';
+import { kickUploads } from './kick.js';
+import { clublogStatus, clublogSync } from './clublog/sync.js';
 
 const cfg = loadConfig();
 const open = () => { const l = new Log(cfg.dbPath, cfg.stations); applySchemas(l); return l; };
@@ -36,7 +38,7 @@ program.command('serve').description('run the API and the nightly LoTW sync').ac
   if (dead.length) console.log(`released what a stopped run held: ${dead.join(', ')}`);
   shortWaits(log); // from here on this thread also runs the radio's safety rules
   const stop = startFeatures(cfg, log);
-  kickQrz(cfg, log, 60_000); // a QSO logged just before a restart lost its timer: upload what is pending
+  kickUploads(cfg, log, 60_000); // a QSO logged just before a restart lost its timer: upload what is pending
   const server = createApp(cfg, log).listen(cfg.port, cfg.host, () => {
     console.log(`w1giv listening on ${cfg.host}:${cfg.port}, nightly sync at ${cfg.syncAt} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`);
   });
@@ -149,6 +151,28 @@ qrz.command('status').description('per station: linked or not, QSOs uploaded, co
         : 'not linked: add its API key to QRZ_LOGBOOKS';
       console.log(`${b.station.padEnd(10)} ${line}${b.lastRun ? `  last run ${b.lastRun.at.slice(0, 16).replace('T', ' ')}${b.lastError ? `: ${b.lastError}` : ''}` : ''}`);
     }
+  });
+
+const clublog = program.command('clublog').description('Club Log: every QSO to the log of its profile\'s callsign (token in CLUBLOG_TOKEN)');
+clublog.command('sync').description('upload what Club Log is missing or has an old version of, take off what left the log, read matches')
+  .option('--retry-errors', 'send QSOs Club Log refused before again')
+  .option('--allow-deletes', 'take many QSOs off Club Log in one run (more than 25 or 5% are held, in case a profile was dropped by mistake)')
+  .action(async (o: { retryErrors?: boolean; allowDeletes?: boolean }) => {
+    if (!cfg.clublogToken) throw new Error('Club Log is not linked: set CLUBLOG_TOKEN');
+    const r = await clublogSync(cfg, openToChange(), { retryErrors: o.retryErrors, allowDeletes: o.allowDeletes, manual: true });
+    console.log(JSON.stringify(r, null, 2));
+    process.exitCode = r.ok ? 0 : 1;
+  });
+clublog.command('status').description('linked or not, QSOs uploaded, waiting, refused, matched').option('--json')
+  .action((o: { json?: boolean }) => {
+    const s = clublogStatus(cfg, open());
+    if (o.json) { console.log(JSON.stringify(s, null, 2)); return; }
+    if (!s.linked) { console.log('not linked: set CLUBLOG_TOKEN'); return; }
+    const c = s.counts;
+    console.log(`linked (${s.tokenHint}) ${s.calls.join(', ')}  ${c.uploaded} uploaded, ${c.waiting} to upload, ${c.error} refused, ${c.matched} matched${s.pendingDeletes ? `, ${s.pendingDeletes} to delete` : ''}`);
+    if (s.tokenRefused) console.log('Club Log refused the token: automatic runs are stopped until it changes');
+    if (s.holdUntil) console.log(`Club Log asked to wait until ${s.holdUntil}`);
+    if (s.lastRun) console.log(`last run ${s.lastRun.finished.slice(0, 16).replace('T', ' ')}${s.lastRun.error ? `: ${s.lastRun.error}` : ''}`);
   });
 
 const cert = program.command('cert').description('LoTW callsign certificate');

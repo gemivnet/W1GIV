@@ -1,6 +1,7 @@
 // The words on the status card (components/StatusCard.tsx). No React: tests import it.
 import type { Status } from './api';
 import type { QrzState } from './api/qrz';
+import type { ClublogState } from './api/clublog';
 
 export interface Feed { id: string; label: string; enabled: boolean; okAt: string | null; error: string | null; stale: boolean }
 export interface Words { tone: 'ok' | 'warn' | 'bad' | 'off'; text: string }
@@ -43,9 +44,20 @@ export function qrzWords(z: QrzState, now = Date.now()): Words & { linked: boole
   return { tone: refused ? 'warn' : 'ok', text: `QRZ: ${parts.length ? parts.join(', ') : z.lastRun ? 'all sent' : ''}${parts.length || z.lastRun ? ', ' : ''}${last}`, linked: true };
 }
 
-/** One line per feed that stopped; LoTW and QRZ have their own lines. */
+export function clublogWords(c: ClublogState, now = Date.now()): Words & { linked: boolean } {
+  if (!c.linked) return { tone: 'off', text: 'Club Log: not linked', linked: false };
+  if (c.running) return { tone: 'ok', text: 'Club Log: syncing now', linked: true };
+  if (c.tokenRefused) return { tone: 'bad', text: 'Club Log: the token was refused', linked: true };
+  if (c.holdUntil) return { tone: 'warn', text: `Club Log: asked to wait until ${c.holdUntil.slice(11, 16)} UTC`, linked: true };
+  const last = c.lastRun ? `synced ${since(c.lastRun.finished, now)}` : 'not synced yet';
+  if (c.lastRun && !c.lastRun.ok && c.lastRun.error) return { tone: 'bad', text: `Club Log: ${c.lastRun.error}`, linked: true };
+  const parts = [c.counts.waiting ? `${qsos(c.counts.waiting)} waiting` : '', c.counts.error ? `${c.counts.error} refused` : ''].filter(Boolean);
+  return { tone: c.counts.error ? 'warn' : 'ok', text: `Club Log: ${parts.length ? parts.join(', ') : c.lastRun ? 'all sent' : ''}${parts.length || c.lastRun ? ', ' : ''}${last}`, linked: true };
+}
+
+/** One line per feed that stopped; LoTW, QRZ and Club Log have their own lines. */
 export function staleWords(feeds: Feed[], now = Date.now()): string[] {
-  return feeds.filter((f) => f.enabled && f.stale && f.id !== 'lotw' && f.id !== 'qrz').map((f) => {
+  return feeds.filter((f) => f.enabled && f.stale && f.id !== 'lotw' && f.id !== 'qrz' && f.id !== 'clublog').map((f) => {
     if (f.id === 'wsjtx') return `WSJT-X link: ${f.error ?? 'not listening'}`;
     if (f.id === 'licenses') return 'FCC license data is missing';
     return f.okAt ? `${f.label}: last data ${since(f.okAt, now)}` : `${f.label}: no data yet`;

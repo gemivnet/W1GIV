@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { callClick, callPanel, closeCall, logbookUrl, looksLikeCall, needsFor, openCall, settle, SETTLE_MS, swallows, swallowsKey, workUrl } from '../web/src/callpanel.ts';
-import { lotwWords, qrzWords, staleWords, syncLine, type Feed } from '../web/src/status.ts';
+import { clublogWords, lotwWords, qrzWords, staleWords, syncLine, type Feed } from '../web/src/status.ts';
 import { loadTune, sameBand, tuneWords } from '../web/src/tunechecks.ts';
 
 /** A click on a call link inside a row, as React delivers it. */
@@ -88,6 +88,17 @@ test('status card: QRZ and stopped feeds', () => {
   const f = (id: string, label: string, stale: boolean, okAt: string | null, error: string | null = null): Feed => ({ id, label, enabled: true, okAt, error, stale });
   assert.deepEqual(staleWords([f('solar', 'Solar (HamQSL)', true, '2026-12-10T07:00:00Z'), f('pota', 'POTA spots', false, null), f('lotw', 'LoTW sync', true, null), f('rbn', 'Reverse Beacon Network', true, null)], now),
     ['Solar (HamQSL): last data 5 h ago', 'Reverse Beacon Network: no data yet']);
+});
+
+test('status card: Club Log', () => {
+  const run = { ok: true, started: '', finished: '2026-12-10T11:00:00Z', uploaded: 0, duplicates: 0, refused: 0, left: 0, deleted: 0, matched: 0, unmatched: 0 };
+  const cl = (c: object = {}, more: object = {}) => ({ linked: true, tokenHint: '…abcd', running: false, calls: ['N0CALL'], lastRun: run, counts: { total: 9, uploaded: 9, waiting: 0, error: 0, matched: 0, ...c }, pendingDeletes: 0, holdUntil: null, tokenRefused: false, ...more });
+  assert.deepEqual(clublogWords(cl(), now), { tone: 'ok', text: 'Club Log: all sent, synced 1 h ago', linked: true });
+  assert.deepEqual(clublogWords(cl({ waiting: 1, error: 2 }), now), { tone: 'warn', text: 'Club Log: 1 new QSO waiting, 2 refused, synced 1 h ago', linked: true });
+  assert.equal(clublogWords(cl({}, { tokenRefused: true }), now).tone, 'bad');
+  assert.equal(clublogWords(cl({}, { lastRun: { ...run, ok: false, error: 'N0CALL: not on the account' } }), now).text, 'Club Log: N0CALL: not on the account');
+  assert.equal(clublogWords(cl({}, { holdUntil: '2026-12-10T12:05:00Z' }), now).text, 'Club Log: asked to wait until 12:05 UTC');
+  assert.equal(clublogWords(cl({}, { linked: false }), now).linked, false);
 });
 
 test('status card: what an upload did', () => {

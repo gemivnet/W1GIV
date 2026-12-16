@@ -56,6 +56,8 @@ export interface Config {
   kumaPushUrl?: string;
   /** QRZ Logbook API keys by station id (QRZ_LOGBOOKS). Secrets: never logged, never served. */
   qrzLogbooks: Record<string, string>;
+  /** Club Log REST API token (CLUBLOG_TOKEN, `cl_...`). A secret: never logged, never served. */
+  clublogToken?: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -83,6 +85,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     host: env.HOST ?? '0.0.0.0',
     kumaPushUrl: env.KUMA_PUSH_URL || undefined,
     qrzLogbooks: parseQrzLogbooks(env.QRZ_LOGBOOKS),
+    clublogToken: env.CLUBLOG_TOKEN?.trim() || undefined,
   };
 }
 

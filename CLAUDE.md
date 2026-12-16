@@ -27,6 +27,7 @@ contact: load it before changing anything that can transmit, and before any push
 | `src/lotw/report.ts` | `lotwreport.adi` download; HTML = auth error, NUMREC mismatch = truncated |
 | `src/lotw/tqsl.ts` | `station_data` from stations.yaml; `tqsl-crq sign` then gzip + POST to LoTW; certs via the helper |
 | `src/qrzlog/` | QRZ Logbook: one book per station (`QRZ_LOGBOOKS=station=key,...`), INSERT/REPLACE/DELETE per QSO, FETCH confirmed; `qrz_*` columns and `qrz_deletes` (trigger on delete or station move). Confirmed means: Awards page LoTW, QRZ or either (its choice); Map the same plus Both; Digital (chips, Looking for "New or unconfirmed", Call next) only when LoTW and QRZ have both confirmed, and the chip names what is missing |
+| `src/clublog/` | Club Log REST API (`CLUBLOG_TOKEN`, Bearer): every QSO of every profile to the log of the profile's callsign, batches of 100 (`/qso/batch`), state in `clublog_qsos` (kept after a QSO is deleted so its qsoid can come off) and `clublog_deletes`; each run diffs the log against it by record hash, so no edit path has to tell it. Matches are shown on the QSO, never counted. 401 stops automatic runs until the token changes; more than 25 or 5% gone at once are held |
 | `native/tqsl-crq.cpp` | tqsllib helper: `request` (.tq5), `list`, `export` (.p12), `import` (.tq6/.p12) |
 | `src/sync.ts` | pull, upload, confirm pull, stuck-upload check |
 | `src/inbox.ts` | installs `.tq6`/`.p12` dropped in `W1GIV_INBOX`, writes a `.p12` backup |
@@ -118,6 +119,11 @@ contact: load it before changing anything that can transmit, and before any push
 `yarn test`, `yarn typecheck`, `yarn screenshots`. Changing what the CLI prints changes the screenshots: run it.
 Deploying an image with an unchanged tag: remove the old container before redeploying, or compose keeps it.
 
+- Club Log REST API (clublog.org/api/v1, read 2026-12-16 from the support knowledge base; the OpenAPI page needs a login):
+  60 requests a minute, 500 general a UTC day, 10,000 QSO uploads a day. `/qso/batch` answers `{ results: [{ status:
+  created|updated|duplicate|rejected, qsoid, message, warning }] }`, one per QSO in the order sent (seen on a probe of two). Bands it takes: 160 to 2 m, 70, 23, 13 cm
+  (no 220 MHz, 33 cm or 2200/630 m: those are refused and kept as errors). The legacy realtime.php/putlogs.php API is
+  closed to new projects.
 - QRZ Logbook API (logbook.qrz.com/api, form POST KEY/ACTION/ADIF/OPTION, URL-encoded replies, ADIF HTML-escaped in
   FETCH): QRZ's doc page refuses automated fetches; the protocol was confirmed from the Wavelog and KLog clients.
   STATION_CALLSIGN must be the book's own call (from STATUS), or QRZ answers "wrong station_callsign".

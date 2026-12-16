@@ -134,6 +134,12 @@ Web code: `web/src` (React, bundled by esbuild with `yarn build:web`; `yarn dev:
   never), an edited QSO replaces QRZ's copy, and QRZ confirmations are pulled and matched (QRZ log id, else call,
   band, mode group and 15 minutes). They show next to LoTW and never count for awards; a QRZ record the log lacks
   is only counted. At most 1000 uploads a run, the rest the next night; a refused key stops that book.
+- **Club Log.** Every QSO of every profile goes to the Club Log log of the profile's callsign through Club Log's
+  REST API (batches of 100, a minute after logging and after the nightly sync), with its LoTW confirmation as
+  `LOTW_QSL_RCVD` and paper cards from the QSL table. An edit sends the QSO again; a deleted or busted QSO, or an old
+  copy Club Log kept as a separate contact, comes off by its qsoid. More than 25 (or 5%) gone at once are held until
+  `w1giv clublog sync --allow-deletes`, in case a profile went missing. Club Log log matches show on the QSO and never
+  count for awards. A refused token stops automatic runs until it changes; a 429 waits for its Retry-After.
 
 ## Run it
 
@@ -159,6 +165,7 @@ The web app and API have no login: publish them on localhost or a private networ
 | `SYNC_AT` | nightly sync time, `HH:MM` in `TZ` (default `03:30`). A server that was down at that time runs the missed sync two minutes after it starts, and a retry it was waiting on at its own time |
 | `KUMA_PUSH_URL` | push-monitor URL, called with `status=up/down` after each sync |
 | `QRZ_LOGBOOKS` | QRZ Logbook API keys, one per station profile: `home=XXXX-XXXX-XXXX-XXXX,field=YYYY-...` (comma list of `stationId=APIKEY`). A profile without one is not linked. Keys are never logged or served, the API shows only the last four characters |
+| `CLUBLOG_TOKEN` | Club Log REST API token (`cl_...`, Settings, API tab on Club Log). Never logged or served; the API shows only the last four characters. Unset: Club Log is off |
 | `W1GIV_DATA` | data directory (default `/data` in the image): `w1giv.sqlite`, `stations.yaml`, `tqsl/` |
 | `SATS_TLE_URL` | satellite elements, TLE format (default: CelesTrak's amateur group), fetched at most every 12 h |
 | `SATS_ACTIVE` | comma-separated satellite names treated as active (default: a curated list of working voice and FM birds) |
@@ -215,6 +222,8 @@ radio or write the log. Requests from a foreign `Origin` are refused too, and `W
 | `POST /api/sync` | run the LoTW sync now (`?upload=false` to only pull) |
 | `GET /api/qrz` | QRZ Logbook per station profile: `linked`, `keyHint` (last four characters), counts (`new` to upload, `uploaded`, `confirmed`, `error`, `skip`), the book's call and size from QRZ, the pull watermark, the last run and its error; `running` |
 | `POST /api/qrz/sync` | run the QRZ Logbook sync now (`?station=` one book, `?retry=errors` sends refused QSOs again): the result, or 202 `{ running: true }` when it takes longer than 20 s (poll `GET /api/qrz`); 409 while one runs |
+| `GET /api/clublog` | Club Log: `linked`, `tokenHint`, the callsigns, counts (`uploaded`, `waiting`, `error`, `matched`), deletes still to send, `holdUntil` (a 429), `tokenRefused`, the last run; `running`. `GET /api/qsos/:id` carries the QSO's `clublog` state |
+| `POST /api/clublog/sync` | run the Club Log sync now (`?retry=errors` sends refused QSOs again): the result, or 202 `{ running: true }` after 20 s; 409 while one runs |
 | `GET /api/sats` | tracked amateur satellites: elements epoch, kind (FM, linear, other), main uplink and downlink from SatNOGS |
 | `GET /api/sats/passes` | passes over the first non-archive station's grid: `?hours=24 &minEl=0 &norad=`; AOS, LOS, peak, azimuths and an az/el/range-rate track every 15 s; `track=0` leaves the path out, `active=1` and `kinds=` narrow the list |
 | `GET /api/sats/next`, `GET /api/sats/passes/track` | the next pass; the path of one pass |
@@ -254,7 +263,7 @@ radio or write the log. Requests from a foreign `Origin` are refused too, and `W
 | `GET /api/who?calls=A,B` | First name and place for each call, from the lookup cache (30 days); missing ones are looked up in the background, one at a time |
 | `GET /api/psk` | PSK Reporter reception reports of the live station's call (polled every 5 minutes, kept 7 days): receivers with distance and bearing, per band, an SNR trend. `?minutes= &band= &mode=`. `W1GIV_PSK=off` stops the polling and the live feed; `W1GIV_PSK_MQTT=off` (or host:port) only the live feed; `W1GIV_LOTW_USERS=off` the weekly LoTW user list |
 | `POST /api/tune`, `GET /api/tune` | Key a carrier on the active rig and read SWR, forward power and ALC: `{ mode: RTTY\|FM\|AM, watts (1 to 25), seconds (1 to 10) }`, or a sweep with `{ lo, hi, points }` (Hz, one band). Refused while transmitting; WSJT-X auto TX is stopped first; frequency, mode and power are put back. GET: the last result per band |
-| `GET /api/health` | every outside feed (solar, cluster, RBN, POTA, satellite elements and transmitters, cty.csv, the net and hamfest sheets, the FCC build, the WSJT-X listener, LoTW, QRZ Logbook, contests) with its last success and whether it is stale. `summary` is `ok` or `stale: <feeds>` for feeds that alert (Uptime Kuma reads it); `?strict=1` answers 503 instead when one is stale |
+| `GET /api/health` | every outside feed (solar, cluster, RBN, POTA, satellite elements and transmitters, cty.csv, the net and hamfest sheets, the FCC build, the WSJT-X listener, LoTW, QRZ Logbook, Club Log, contests) with its last success and whether it is stale. `summary` is `ok` or `stale: <feeds>` for feeds that alert (Uptime Kuma reads it); `?strict=1` answers 503 instead when one is stale |
 | `GET /api/reminders/settings`, `PUT /api/reminders/nets/:key`, `POST /api/reminders/sats`, `DELETE /api/reminders/sats/:id` | reminder choices: a followed directory net's `leadMin` (or null), a chosen pass (`norad`, `sat`, `aos`, `los`, `leadMin`); your own nets keep theirs in `reminderMin` |
 | `GET`/`POST /api/rigs`, `PUT`/`DELETE /api/rigs/:id` | rig inventory: `name`, `maker`, `model`, `kind` (transceiver, receiver, accessory), `bands`, `modes`, `maxPower`, `control` (rigctld, manual, none), `rigctld` (`host:port` of hamlib's rigctld, see `pi/`), `hamlibModel`, `civ`, `notes`, `channels`, `sort`, `preset: { antennaId, power }`; QSO counts from `MY_RIG` |
 | `POST /api/rigs/:id/activate`, `GET /api/rigs/active` | the active rig (one at a time) |
@@ -279,7 +288,8 @@ radio or write the log. Requests from a foreign `Origin` are refused too, and `W
 
 `w1giv serve | sync [--no-upload] | pull | upload [--dry-run] | requeue | import <files...> | status [--json] |
 qsos [-s station] [-n N] | export [-s station] | stations | reassign | inbox | cert list|request|import|backup |
-qrz sync [-s station] [--retry-errors] | qrz status [--json]`
+qrz sync [-s station] [--retry-errors] | qrz status [--json] | clublog sync [--retry-errors] [--allow-deletes] |
+clublog status [--json]`
 
 ## Develop
 

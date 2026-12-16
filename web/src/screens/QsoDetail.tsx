@@ -10,6 +10,7 @@ import { confirmAsk, Failed, Loading, say } from '../components/ui';
 import { date, freq, lotw, mode, n, utc } from '../format';
 import { CallLink } from '../components/CallLink';
 import { qrzChip } from '../api/qrz';
+import { clublogText } from '../api/clublog';
 import { gridToLatLon, miles, pathTo } from '../geo';
 import { EditQso, sentToLotw } from '../components/log/EditQso';
 import { bandName as band, listParams, qsoUrl } from '../components/log/list';
@@ -53,6 +54,12 @@ function timeline(q: Qso): Ev[] {
     if (z.status === 'error') out.push({ title: 'QRZ refused it', sub: z.error ?? 'No reason given', d: '', c: '#B0001A' });
     if (z.status === 'skip') out.push({ title: 'Not sent to QRZ', sub: f.APP_W1GIV_BUSTED === 'Y' ? 'A busted call' : 'Made before QRZ logging began', d: '', c: N });
     if (z.confirmedOn) out.push({ title: 'Confirmed on QRZ', sub: 'Shown only: awards count LoTW confirmations', d: z.confirmedOn, c: G });
+  }
+  const c = q.clublog;
+  if (c?.linked) {
+    if (c.uploadedAt) out.push({ title: 'Club Log uploaded', sub: c.qsoid ? `In the Club Log log, QSO id ${c.qsoid}` : 'In the Club Log log', d: adifDate(c.uploadedAt), c: B });
+    if (c.matchedAt) out.push({ title: 'Matched in Club Log', sub: `${q.call} logged it there too. Shown only: awards count LoTW confirmations`, d: adifDate(c.matchedAt), c: G });
+    if (c.status === 'error') out.push({ title: 'Club Log refused it', sub: c.error ?? 'No reason given', d: '', c: '#B0001A' });
   }
   if (f.QSL_SENT === 'Y') out.push({ title: 'QSL sent', sub: f.QSL_SENT_VIA ? `Via ${f.QSL_SENT_VIA}` : 'Marked sent in the log', d: adifDate(f.QSLSDATE), c: B });
   if (f.APP_W1GIV_BUSTED === 'Y') out.push({ title: 'Busted call', sub: f.APP_W1GIV_CORRECTED_BY ? `Corrected as QSO ${f.APP_W1GIV_CORRECTED_BY}; this one no longer counts` : 'It no longer counts for awards', d: '', c: '#B0001A' });
@@ -157,6 +164,7 @@ function Detail({ q, crumb, list, onChanged }: { q: Qso; crumb: React.ReactNode;
     ['Zones', [cq && `CQ ${Number(cq)}`, itu && `ITU ${Number(itu)}`].filter(Boolean).join(' · ')],
   ];
   const pwr = v('TX_PWR');
+  const cl = clublogText(q);
   const mine: Row[] = [
     ['Profile', st ? <>{st.name} · {st.grid}{st.archive && <> <span className="chip">Archive</span></>}</> : q.station],
     ['Rig', v('MY_RIG') || st?.rig || ''],
@@ -167,6 +175,8 @@ function Detail({ q, crumb, list, onChanged }: { q: Qso; crumb: React.ReactNode;
     ['Logged via', source(q.source)],
     ['QRZ logbook', z ? <span title={z.title}>{z.label}{q.qrz?.status === 'error' && q.qrz.error ? `: ${q.qrz.error}` : ''}</span> : q.qrz?.linked === false ? 'This profile has no QRZ logbook' : ''],
     ['QRZ log id', q.qrz?.logid ?? '', true],
+    ['Club Log', cl ? <span title={cl.title}>{cl.label}</span> : ''],
+    ['Club Log QSO id', q.clublog?.qsoid ?? '', true],
   ];
   const notes = [v('COMMENT'), v('NOTES')].filter(Boolean);
   const rest = Object.keys(f).filter((k) => !used.has(k)).sort((a, b) => Number(a.startsWith('APP_')) - Number(b.startsWith('APP_')) || a.localeCompare(b));

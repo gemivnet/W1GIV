@@ -15,7 +15,7 @@ import { clock } from '../extras.js';
 import { bandFromFreq } from '../qso.js';
 import { liveStation, newQsoProblems } from '../stations.js';
 import { positionOf } from './profiles.js';
-import { kickQrz } from '../qrzlog/sync.js';
+import { kickUploads } from '../kick.js';
 import { activeRigId, DIAL_JOBS, getRig, jobLink, readPtt, RigBusy, rigFreedAt, rigHolder, rigHooks, setRig, watcher, type CommandLink } from './rigs/index.js';
 import { check60, is60m, where60 } from '../rules60.js';
 import { recordRx, recordTx } from './perf.js';
@@ -1801,7 +1801,7 @@ export function logOrHold(cfg: Config, log: Log, rec: Record<string, string>, in
     return { id: null, error: reason, pending: Number(r.lastInsertRowid) };
   }
   const added = log.addQso(rec, 'wsjtx');
-  if (added?.created) kickQrz(cfg, log);
+  if (added?.created) kickUploads(cfg, log);
   return { id: added?.id ?? null };
 }
 
@@ -1849,7 +1849,7 @@ export function retryPending(cfg: Config, log: Log, id?: number, force = false):
     log.db.prepare('DELETE FROM wsjtx_pending WHERE id = ?').run(r.id);
     logged++;
   }
-  if (logged) kickQrz(cfg, log);
+  if (logged) kickUploads(cfg, log);
   const still = (log.db.prepare('SELECT COUNT(*) AS n FROM wsjtx_pending').get() as { n: number }).n;
   return { logged, still };
 }

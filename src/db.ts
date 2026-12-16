@@ -249,6 +249,11 @@ export class Log {
         UPDATE qsos SET qrz_logid = NULL, qrz_status = CASE WHEN qrz_status = 'skip' THEN 'skip' ELSE 'new' END,
           qrz_uploaded_at = NULL, qrz_confirmed_at = NULL, qrz_hash = NULL, qrz_error = NULL WHERE id = NEW.id;
       END;`);
+    // Club Log (src/clublog): what each QSO's copy there is (kept after the QSO is deleted, so it can come off), and the
+    // copies still to delete
+    this.db.exec(`CREATE TABLE IF NOT EXISTS clublog_qsos (qso_id INTEGER PRIMARY KEY, call TEXT NOT NULL, qsoid TEXT, hash TEXT NOT NULL,
+        status TEXT NOT NULL, uploaded_at TEXT, error TEXT, warning TEXT, matched_at TEXT, at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS clublog_deletes (id INTEGER PRIMARY KEY, qsoid TEXT NOT NULL UNIQUE, call TEXT NOT NULL, at TEXT NOT NULL);`);
     if (!this.getState('migrate.lotw_wins')) { this.lotwWins(); this.setState('migrate.lotw_wins', new Date().toISOString()); }
   }
 

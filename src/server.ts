@@ -15,6 +15,8 @@
 //   POST /api/sync                   run the LoTW sync now (?upload=false to only pull)
 //   GET  /api/qrz                    QRZ Logbook per station: linked (key hint only), counts, last run, last error
 //   POST /api/qrz/sync               run the QRZ Logbook sync now (?station= ?retry=errors); 202 while it runs on
+//   GET  /api/clublog                Club Log: linked (token hint only), counts, last run, held deletes, a wait asked for
+//   POST /api/clublog/sync           run the Club Log sync now (?retry=errors); 202 while it runs on
 //
 // No login: it binds to the LAN/docker bridge only.
 
@@ -37,7 +39,9 @@ export { newQsoProblems };
 import { sync, transientFailure } from './sync.js';
 import { listCertificates, type CertInfo } from './lotw/tqsl.js';
 import { processInbox } from './inbox.js';
-import { kickQrz, qrzStatus, qrzSync, type QrzRunSummary } from './qrzlog/sync.js';
+import { qrzStatus, qrzSync, type QrzRunSummary } from './qrzlog/sync.js';
+import { kickUploads } from './kick.js';
+import { clublogFor, clublogStatus, clublogSync, type ClublogRun } from './clublog/sync.js';
 
 /** `linked`: station ids with a QRZ logbook (QRZ_LOGBOOKS); omitted, QRZ state is shown without it. */
 export function qsoJson(r: QsoRow, linked?: Record<string, string>) {
@@ -182,6 +186,33 @@ async function startQrz(cfg: Config, log: Log, opts: { station?: string; retryEr
   } finally { clearTimeout(timer); }
 }
 
+let clublogRunning: Promise<ClublogRun> | null = null;
+
+function clublogBusy(log: Log): boolean {
+  if (clublogRunning) return true;
+  const v = log.getState('lock.clublog');
+  if (!v) return false;
+  try { return Date.now() - Date.parse((JSON.parse(v) as { at: string }).at) < 120 * 60_000; } catch { return false; }
+}
+
+/** POST /api/clublog/sync: as startQrz. A first run of a large log takes about a minute (batches of 100). */
+async function startClublog(cfg: Config, log: Log, opts: { retryErrors?: boolean }, waitMs = 20_000): Promise<{ status: number; body: unknown }> {
+  if (!cfg.clublogToken) return { status: 400, body: { error: 'Club Log is not linked: set CLUBLOG_TOKEN' } };
+  if (clublogBusy(log)) return { status: 409, body: { error: 'a Club Log sync is already running' } };
+  await writable(log);
+  const p = clublogSync(cfg, log, { ...opts, manual: true, fetchImpl: patientFetch(log) });
+  clublogRunning = p;
+  p.catch((e: Error) => log.event('clublog', false, `Club Log sync: ${e.message}`)).finally(() => { clublogRunning = null; });
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<'late'>((r) => { timer = setTimeout(() => r('late'), waitMs); });
+  try {
+    const r = await Promise.race([p, late]);
+    return r === 'late' ? { status: 202, body: { running: true } } : { status: 200, body: r };
+  } catch (e) {
+    return { status: 409, body: { error: (e as Error).message } };
+  } finally { clearTimeout(timer); }
+}
+
 /** Milliseconds until the next HH:MM local time. */
 export function msUntil(hhmm: string, now = new Date()): number {
   const [h, m] = hhmm.split(':').map(Number);
@@ -271,7 +302,7 @@ function stateJson(log: Log, k: string): Record<string, unknown> | null {
 export function schedule(cfg: Config, log: Log): void {
   const arm = () => {
     setTimeout(async () => {
-      // the QRZ logbooks follow LoTW every night (src/sync.ts), even when LoTW failed
+      // the QRZ logbooks and Club Log follow LoTW every night (src/sync.ts), even when LoTW failed
       let r: unknown;
       try { r = await runSync(cfg, log, { qrz: true }); } catch (e) { r = e; console.error('nightly sync failed:', (e as Error).message); }
       retryLater(cfg, log, r, 0);
@@ -284,7 +315,7 @@ export function schedule(cfg: Config, log: Log): void {
 
 /** At start: run the nightly sync this server missed, or the retry a restart dropped (see missedSync). */
 function catchUp(cfg: Config, log: Log): void {
-  if (!cfg.lotw?.username && !Object.keys(cfg.qrzLogbooks ?? {}).length) return;
+  if (!cfg.lotw?.username && !Object.keys(cfg.qrzLogbooks ?? {}).length && !cfg.clublogToken) return;
   const retryAtStart = log.getState('sync.retry') ?? null;
   const due = missedSync(cfg.syncAt, stateJson(log, 'sync.last'), stateJson(log, 'sync.retry'));
   if (!due) return;
@@ -448,21 +479,21 @@ export function createApp(cfg: Config, log: Log) {
       const one = p.match(/^\/api\/qsos\/(\d+)$/);
       if (method === 'GET' && one) {
         const r = log.qso(Number(one[1]));
-        return r ? send(res, 200, qsoJson(r, cfg.qrzLogbooks)) : send(res, 404, { error: 'not found' });
+        return r ? send(res, 200, { ...qsoJson(r, cfg.qrzLogbooks), clublog: clublogFor(cfg, log, r.id) }) : send(res, 404, { error: 'not found' });
       }
       const undo = /^\/api\/qsos\/restore\/(\d+)$/.exec(p);
       if (req.method === 'POST' && undo) {
-        try { const id = log.restoreQso(Number(undo[1])); kickQrz(cfg, log); return send(res, 200, { id }); } catch (e) { return send(res, e instanceof Conflict ? 409 : 422, { error: (e as Error).message }); }
+        try { const id = log.restoreQso(Number(undo[1])); kickUploads(cfg, log); return send(res, 200, { id }); } catch (e) { return send(res, e instanceof Conflict ? 409 : 422, { error: (e as Error).message }); }
       }
       const unbust = /^\/api\/qsos\/(\d+)\/unbust$/.exec(p);
       if (req.method === 'POST' && unbust) {
-        try { log.unbust(Number(unbust[1])); kickQrz(cfg, log); return send(res, 200, { id: Number(unbust[1]) }); } catch (e) { return send(res, e instanceof Conflict ? 409 : 422, { error: (e as Error).message }); }
+        try { log.unbust(Number(unbust[1])); kickUploads(cfg, log); return send(res, 200, { id: Number(unbust[1]) }); } catch (e) { return send(res, e instanceof Conflict ? 409 : 422, { error: (e as Error).message }); }
       }
       if ((req.method === 'PUT' || req.method === 'DELETE') && one) {
         const id = Number(one[1]);
         if (!log.qso(id)) return send(res, 404, { error: 'not found' });
         try {
-          if (req.method === 'DELETE') { log.expect(id, { call: url.searchParams.get('call'), updated: url.searchParams.get('updated') }); const r = log.deleteQso(id); kickQrz(cfg, log); return send(res, 200, r); }
+          if (req.method === 'DELETE') { log.expect(id, { call: url.searchParams.get('call'), updated: url.searchParams.get('updated') }); const r = log.deleteQso(id); kickUploads(cfg, log); return send(res, 200, r); }
           const body = JSON.parse((await readBody(req)) || '{}') as Record<string, unknown>;
           const edit: QsoEdit = {};
           for (const k of ['call', 'band', 'mode', 'submode', 'freq', 'time', 'rstSent', 'rstRcvd', 'grid', 'name', 'qth', 'comment', 'notes'] as const) {
@@ -471,7 +502,7 @@ export function createApp(cfg: Config, log: Log) {
           if (body.loseConfirmation === true) edit.loseConfirmation = true;
           log.expect(id, body.expect as { call?: string; updated?: string } | undefined);
           const r = log.editQso(id, edit);
-          kickQrz(cfg, log);
+          kickUploads(cfg, log);
           return send(res, 200, { ...r, qso: qsoJson(log.qso(r.id)!, cfg.qrzLogbooks) });
         } catch (e) {
           if (e instanceof SyntaxError) return send(res, 400, { error: 'send JSON' });
@@ -482,7 +513,7 @@ export function createApp(cfg: Config, log: Log) {
         // A whole file, history included: archive stations may be filled, nothing is refused for its station
         const name = (url.searchParams.get('name') ?? 'upload.adi').replace(/[^\w.\- ]/g, '').slice(0, 80) || 'upload.adi';
         const imported = await importAdif(log, await readBytes(req), `import:${name}`);
-        kickQrz(cfg, log);
+        kickUploads(cfg, log);
         return send(res, 200, imported);
       }
       if (req.method === 'POST' && p === '/api/qsos') {
@@ -504,7 +535,7 @@ export function createApp(cfg: Config, log: Log) {
         });
         if (refused.length) return send(res, 422, { error: 'nothing was logged', refused });
         const imported = await importAdif(log, adif, 'api');
-        kickQrz(cfg, log);
+        kickUploads(cfg, log);
         return send(res, 200, imported);
       }
       if (req.method === 'POST' && p === '/api/sync') {
@@ -515,6 +546,11 @@ export function createApp(cfg: Config, log: Log) {
       if (method === 'GET' && p === '/api/qrz') return send(res, 200, qrzStatus(cfg, log, qrzBusy(log)));
       if (req.method === 'POST' && p === '/api/qrz/sync') {
         const r = await startQrz(cfg, log, { station: url.searchParams.get('station') || undefined, retryErrors: url.searchParams.get('retry') === 'errors' });
+        return send(res, r.status, r.body);
+      }
+      if (method === 'GET' && p === '/api/clublog') return send(res, 200, clublogStatus(cfg, log, clublogBusy(log)));
+      if (req.method === 'POST' && p === '/api/clublog/sync') {
+        const r = await startClublog(cfg, log, { retryErrors: url.searchParams.get('retry') === 'errors' });
         return send(res, r.status, r.body);
       }
       for (const f of FEATURES) for (const r of f.routes ?? []) {

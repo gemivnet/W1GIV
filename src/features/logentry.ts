@@ -20,7 +20,7 @@ import { Conflict, FUTURE_MS, isCall, LosesConfirmation, qsoFilter, watts, type 
 import { clock } from '../extras.js';
 import { imports, undoImport, UndoBusy } from '../importer.js';
 import { adifMode, bandEdges, bandFromFreq, core } from '../qso.js';
-import { kickQrz } from '../qrzlog/sync.js';
+import { kickUploads } from '../kick.js';
 import { assignStation, liveStation, localDay } from '../stations.js';
 import { positionOf } from './profiles.js';
 import { Reply, type Ctx, type Feature } from './types.js';
@@ -204,7 +204,7 @@ export const logEntry: Feature = {
         // never merged silently: a likely duplicate was just refused or confirmed as a second contact
         const a = c.log.addQso(r.rec, t(e.when) === 'now' ? 'operate' : 'manual', { noMerge: true });
         if (!a || a.station !== r.station!.id) throw new Error('the QSO could not be saved');
-        kickQrz(c.cfg, c.log);
+        kickUploads(c.cfg, c.log);
         const { station, fate } = await body();
         return { id: a.id, qso: (await server()).qsoJson(c.log.qso(a.id)!, c.cfg.qrzLogbooks), station, fate };
       },
@@ -233,7 +233,7 @@ export const logEntry: Feature = {
       handle: (c) => {
         try {
           const r = undoImport(c.log, Number(c.params.id));
-          kickQrz(c.cfg, c.log);
+          kickUploads(c.cfg, c.log);
           return r;
         } catch (e) { return new Reply(e instanceof UndoBusy ? 409 : 422, { error: (e as Error).message }); }
       },
@@ -249,7 +249,7 @@ export const logEntry: Feature = {
         try {
           c.log.expect(id, b.expect as { call?: string; updated?: string } | undefined);
           const r = c.log.editQso(id, edit);
-          kickQrz(c.cfg, c.log);
+          kickUploads(c.cfg, c.log);
           return { ...r, qso: (await server()).qsoJson(c.log.qso(r.id)!, c.cfg.qrzLogbooks) };
         } catch (e) { return new Reply(e instanceof Conflict ? 409 : 422, { error: (e as Error).message, ...(e instanceof LosesConfirmation ? { losesConfirmation: true } : {}) }); }
       },

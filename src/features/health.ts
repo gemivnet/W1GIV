@@ -52,6 +52,10 @@ export function feeds(cfg: Config, log: Log, now = clock().getTime()): FeedHealt
   const qrz = qrzLast ? JSON.parse(qrzLast) as { finished?: string; ok?: boolean; books?: { station: string; error?: string }[] } : null;
   const qrzErr = qrz && !qrz.ok ? qrz.books?.filter((b) => b.error).map((b) => `${b.station}: ${b.error}`).join('; ') || 'last run failed' : null;
   add({ id: 'qrz', label: 'QRZ Logbook sync', enabled: Object.keys(cfg.qrzLogbooks ?? {}).length > 0, okAt: qrz?.ok ? qrz.finished ?? null : null, error: qrzErr, maxAgeH: 30, alert: false });
+  // Club Log runs after QRZ; reported, never alerting
+  const clLast = log.getState('clublog.last');
+  const cl = clLast ? JSON.parse(clLast) as { finished?: string; ok?: boolean; error?: string } : null;
+  add({ id: 'clublog', label: 'Club Log sync', enabled: !!cfg.clublogToken, okAt: cl?.ok ? cl.finished ?? null : null, error: cl && !cl.ok ? cl.error ?? 'last run failed' : null, maxAgeH: 30, alert: false });
 
   const sol = solarHealth();
   add({ id: 'solar', label: 'Solar (HamQSL)', enabled: true, okAt: sol.okAt, error: sol.error, maxAgeH: 4, alert: true });

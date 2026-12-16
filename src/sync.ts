@@ -11,6 +11,7 @@ import { signAndUpload, listCertificates, type CertInfo } from './lotw/tqsl.js';
 import { baseCall, localDay } from './stations.js';
 import type { AdifRecord } from './adif.js';
 import { linkedStations, qrzSync, type QrzRunSummary } from './qrzlog/sync.js';
+import { clublogSync, type ClublogRun } from './clublog/sync.js';
 
 export interface PullSummary {
   qsos: number;
@@ -225,9 +226,11 @@ export interface SyncSummary {
   ok: boolean;
   /** The QRZ Logbook run chained after it (opts.qrz). It never changes `ok`, which is LoTW's. */
   qrz?: QrzRunSummary | { error: string };
+  /** The Club Log run chained after QRZ (opts.qrz, the nightly run). It never changes `ok` either. */
+  clublog?: ClublogRun | { error: string };
 }
 
-/** LoTW, then (opts.qrz, the nightly run) the QRZ logbooks, whether or not LoTW worked. */
+/** LoTW, then (opts.qrz, the nightly run) the QRZ logbooks and Club Log, whether or not LoTW worked. */
 export async function sync(cfg: Config, log: Log, opts: { upload?: boolean; fetchImpl?: typeof fetch; qrz?: boolean } = {}): Promise<SyncSummary> {
   let res: SyncSummary | undefined, failed: unknown;
   try { res = await lotwSync(cfg, log, opts); } catch (e) { failed = e; }
@@ -238,8 +241,15 @@ export async function sync(cfg: Config, log: Log, opts: { upload?: boolean; fetc
       log.event('qrz', false, `QRZ sync: ${(e as Error).message}`);
     }
   }
+  let clublog: SyncSummary['clublog'];
+  if (opts.qrz && cfg.clublogToken) {
+    try { clublog = await clublogSync(cfg, log, { fetchImpl: opts.fetchImpl }); } catch (e) {
+      clublog = { error: (e as Error).message };
+      log.event('clublog', false, `Club Log sync: ${(e as Error).message}`);
+    }
+  }
   if (failed) throw failed;
-  return { ...res!, ...(qrz ? { qrz } : {}) };
+  return { ...res!, ...(qrz ? { qrz } : {}), ...(clublog ? { clublog } : {}) };
 }
 
 async function lotwSync(cfg: Config, log: Log, opts: { upload?: boolean; fetchImpl?: typeof fetch }): Promise<SyncSummary> {
