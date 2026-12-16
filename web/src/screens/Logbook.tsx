@@ -1,5 +1,6 @@
 // Logbook: every QSO from every station, live from /api/qsos. Archive stations show dimmed and read-only.
-// LoTW and QRZ Logbook state side by side (QRZ only for stations with a QRZ logbook; it never counts for awards).
+// LoTW and QRZ Logbook state side by side (QRZ only for stations with a QRZ logbook; it never counts for awards). The
+// status card (server, LoTW, QRZ, Club Log, feeds) sits under the header; the header's buttons push the log out.
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { api, useLoad, type ApiError, type Qso } from '../api';
 import { useApp } from '../app';
@@ -11,6 +12,8 @@ import { CallLink } from '../components/CallLink';
 import { Link } from '../router';
 import { gridPath } from '../geo';
 import { qrzApi, qrzChip, runLine } from '../api/qrz';
+import { clublogApi, clublogLine } from '../api/clublog';
+import { StatusCard } from '../components/StatusCard';
 import { download } from '../adif';
 import { AddQso } from '../components/log/AddQso';
 import { Imports } from '../components/log/Imports';
@@ -18,6 +21,17 @@ import { bandName as band, listParams, listSearch, qsoUrl } from '../components/
 import { syncLine } from '../status';
 
 const PAGE = 50;
+
+/** A sync the server goes on with after answering: look every 3 s (10 minutes at most), then its last run. */
+async function whenDone<R>(state: () => Promise<{ running: boolean; lastRun: R | null }>, tick: () => void): Promise<R | null> {
+  for (let i = 0; i < 200; i++) {
+    await new Promise((ok) => setTimeout(ok, 3000));
+    const s = await state().catch(() => null);
+    tick();
+    if (s && !s.running) return s.lastRun;
+  }
+  return null;
+}
 const QRZ_F: { value: string; label: string }[] = [
   { value: '', label: 'QRZ: Any' }, { value: 'confirmed', label: 'QRZ confirmed' }, { value: 'uploaded', label: 'QRZ uploaded' },
   { value: 'new', label: 'QRZ to upload' }, { value: 'error', label: 'QRZ error' }, { value: 'skip', label: 'QRZ skipped' },
@@ -67,6 +81,8 @@ export default function Logbook() {
 
   const facets = useLoad(() => api.facets());
   const qrzState = useLoad(() => qrzApi.state().catch(() => null));
+  const clState = useLoad(() => clublogApi.state().catch(() => null));
+  const [cardStamp, setCardStamp] = useState(0);
   const search = listSearch(here.split('?')[1] ?? '');
   const params = { ...listParams(search), limit: PAGE, offset: page * PAGE };
   const list = useLoad(() => api.qsos(params), [JSON.stringify(params)]);
@@ -111,7 +127,7 @@ export default function Logbook() {
   const waiting = status?.stations.reduce((a, s) => a + s.to_upload, 0) ?? 0;
   const matches = list.data?.total ?? 0;
   const open = (id: number) => go(qsoUrl(id, search));
-  const reload = () => { list.reload(); refresh(); };
+  const reload = () => { list.reload(); refresh(); setCardStamp((x) => x + 1); };
   const allOn = rows.length > 0 && rows.every((r) => sel.has(r.id));
   const toggle = (id: number) => setSel((s) => { const x = new Set(s); if (x.has(id)) x.delete(id); else x.add(id); return x; });
 
@@ -147,9 +163,28 @@ export default function Logbook() {
     setBusy('qrz'); setNote('');
     try {
       const r = (await qrzApi.sync()).body;
-      if ('books' in r) say(runLine(r), { tone: r.ok ? 'ok' : 'warn' }); else say('QRZ sync running. A long queue takes a few minutes.');
+      if ('books' in r) say(runLine(r), { tone: r.ok ? 'ok' : 'warn' });
+      else {
+        say('QRZ sync running. A long queue takes a few minutes.');
+        const last = await whenDone(qrzApi.state, () => { setCardStamp((x) => x + 1); });
+        if (last) say(runLine(last), { tone: last.ok ? 'ok' : 'warn' });
+      }
     } catch (e) { setNote(`QRZ sync failed: ${(e as Error).message}`); }
     finally { setBusy(''); qrzState.reload(); reload(); }
+  }
+  async function syncClublog() {
+    setBusy('clublog'); setNote('');
+    try {
+      // also sends again what Club Log refused before
+      const r = (await clublogApi.sync({ retryErrors: true })).body;
+      if ('uploaded' in r) say(clublogLine(r), { tone: r.ok ? 'ok' : 'warn' });
+      else {
+        say('Club Log sync running. A long queue takes a minute or two.');
+        const last = await whenDone(clublogApi.state, () => { setCardStamp((x) => x + 1); });
+        if (last) say(clublogLine(last), { tone: last.ok ? 'ok' : 'warn' });
+      }
+    } catch (e) { setNote(`Club Log sync failed: ${(e as Error).message}`); }
+    finally { setBusy(''); clState.reload(); reload(); }
   }
   async function selectAll() {
     setBusy('select');
@@ -183,8 +218,11 @@ export default function Logbook() {
         <button className="btn" disabled={!!busy} onClick={pull}>{busy === 'pull' ? 'Pulling…' : 'Pull from LoTW'}</button>
         <button className="btn" disabled={!!busy || !waiting} title={waiting ? 'Sign and send what is waiting to LoTW' : 'Nothing is waiting for LoTW'} onClick={() => void upload()}>{busy === 'upload' ? 'Uploading…' : waiting ? `Upload ${n(waiting)} now` : 'Upload now'}</button>
         {qrzOn && <button className="btn" disabled={!!busy || qrzState.data?.running} onClick={() => void syncQrz()}>{busy === 'qrz' ? 'Syncing…' : 'Sync QRZ'}</button>}
+        {clState.data?.linked && <button className="btn" disabled={!!busy || clState.data.running} title="Send what Club Log is missing, including QSOs it refused before" onClick={() => void syncClublog()}>{busy === 'clublog' ? 'Syncing…' : 'Sync Club Log'}</button>}
         </div>
       </PageHeader>
+
+      <StatusCard stamp={cardStamp} />
 
       {add && <section className="card" aria-label="Add a QSO" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
         <h2>Add a QSO</h2><AddQso draft="logbook.add" onSaved={reload} />

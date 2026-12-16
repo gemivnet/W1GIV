@@ -1,9 +1,9 @@
-// Left navigation from the canvas's Sidebar component, with live log counts, search and the status card.
+// Left navigation from the canvas's Sidebar component, with live log counts and search. The status card is on the Logbook
+// page; here only a line when the server stops answering, since every page needs to know that.
 import { useEffect, useState } from 'react';
 import { rigsApi } from '../api/rigs';
 import { Link, useRouter } from '../router';
 import { Icon, type IconName } from './Icon';
-import { StatusCard } from './StatusCard';
 import { UtcClock } from './UtcClock';
 import { TxMeter } from './TxMeter';
 import { n } from '../format';
@@ -57,7 +57,7 @@ export function Sidebar({ status, open, onNavigate, onSearch }: { status?: Statu
   const active = activeKey(path);
   const hidden = useHidden(path);
   // the live stations' contacts: an archived station never counts
-  const { stations } = useApp();
+  const { stations, down } = useApp();
   const total = stations.length ? status?.stations.filter((s) => !stations.some((x) => x.id === s.station && x.archive)).reduce((a, s) => a + s.total, 0) : undefined;
   return (
     <nav aria-label="Main" className={open ? 'side open' : 'side'}>
@@ -96,7 +96,7 @@ export function Sidebar({ status, open, onNavigate, onSearch }: { status?: Statu
         </div>
       ))}
       <div style={{ flex: 1 }} />
-      <div className="side-status"><StatusCard status={status} onNavigate={onNavigate} /></div>
+      {down && <div className="side-status" role="status"><div style={{ background: '#fff', border: '1px solid var(--line)', borderRadius: 10, padding: '8px 10px', fontSize: 12, fontWeight: 600, display: 'flex', gap: 7, alignItems: 'baseline' }}><span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: '50%', flex: 'none', background: '#C8102E' }} />Server not answering</div></div>}
     </nav>
   );
 }
