@@ -51,6 +51,10 @@ jobs:
       - name: commit if changed
         run: |
           if git diff --quiet -- docs/screenshots; then echo "screenshots unchanged"; exit 0; fi
+          # a newer push while this ran: its own run makes the screenshots of the newer code, so this one stands down
+          # (pushing would be refused, and rebasing would put older screenshots over newer code)
+          git fetch -q origin "$GITHUB_REF_NAME"
+          if [ "$(git rev-parse FETCH_HEAD)" != "$GITHUB_SHA" ]; then echo "main moved on since $GITHUB_SHA: the newer run commits the screenshots"; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs/screenshots
