@@ -59,7 +59,7 @@ function timeline(q: Qso): Ev[] {
   if (c?.linked) {
     if (c.uploadedAt) out.push({ title: 'Club Log uploaded', sub: c.qsoid ? `In the Club Log log, QSO id ${c.qsoid}` : 'In the Club Log log', d: adifDate(c.uploadedAt), c: B });
     if (c.matchedAt) out.push({ title: 'Matched in Club Log', sub: `${q.call} logged it there too. Shown only: awards count LoTW confirmations`, d: adifDate(c.matchedAt), c: G });
-    if (c.status === 'error') out.push({ title: 'Club Log refused it', sub: c.error ?? 'No reason given', d: '', c: '#B0001A' });
+    if (c.status === 'error') out.push(/^Not sent/.test(c.error ?? '') ? { title: 'Not sent to Club Log', sub: c.error!.replace(/^Not sent: /, ''), d: '', c: '#B0001A' } : { title: 'Club Log refused it', sub: c.error ?? 'No reason given', d: '', c: '#B0001A' });
   }
   if (f.QSL_SENT === 'Y') out.push({ title: 'QSL sent', sub: f.QSL_SENT_VIA ? `Via ${f.QSL_SENT_VIA}` : 'Marked sent in the log', d: adifDate(f.QSLSDATE), c: B });
   if (f.APP_W1GIV_BUSTED === 'Y') out.push({ title: 'Busted call', sub: f.APP_W1GIV_CORRECTED_BY ? `Corrected as QSO ${f.APP_W1GIV_CORRECTED_BY}; this one no longer counts` : 'It no longer counts for awards', d: '', c: '#B0001A' });

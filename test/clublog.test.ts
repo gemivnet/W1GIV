@@ -265,6 +265,10 @@ test('the Logbook list: each row\'s Club Log state in one read, and the matched 
   assert.deepEqual(ids('unmatched'), [b.id]);
   assert.deepEqual(ids('error'), [c.id]);
   assert.equal(log.countQsos({ clublog: 'matched' }), 1);
+  // a QSO kept off Club Log that another station's log matches stays under "not on Club Log", not "matched"
+  log.db.prepare('UPDATE clublog_qsos SET matched_at = ? WHERE qso_id = ?').run('2026-01-01T00:00:00Z', c.id);
+  assert.deepEqual(ids('matched'), [a.id]);
+  assert.deepEqual(ids('error'), [c.id]);
 });
 
 test('the record: LoTW confirmation as LOTW_QSL_RCVD, LoTW\'s own QSL_RCVD never as a card, bands lower case', () => {

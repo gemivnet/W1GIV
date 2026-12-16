@@ -37,7 +37,7 @@ const QRZ_F: { value: string; label: string }[] = [
   { value: 'new', label: 'QRZ to upload' }, { value: 'error', label: 'QRZ error' }, { value: 'skip', label: 'QRZ skipped' },
 ];
 const CL_F: { value: string; label: string }[] = [
-  { value: '', label: 'Club Log: Any' }, { value: 'matched', label: 'Club Log matched' }, { value: 'unmatched', label: 'Club Log, no match yet' }, { value: 'error', label: 'Club Log refused' },
+  { value: '', label: 'Club Log: Any' }, { value: 'matched', label: 'Club Log matched' }, { value: 'unmatched', label: 'Club Log, no match yet' }, { value: 'error', label: 'Not on Club Log' },
 ];
 type View = 'all' | 'month' | 'unconfirmed' | 'upload';
 const VIEWS: { value: View; label: string }[] = [
@@ -334,7 +334,7 @@ export default function Logbook() {
                         <td><span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start', gap: 3 }}>
                           <span className={l.cls}>{l.label}</span>
                           {z && <span className={z.cls} title={z.title} aria-label={`QRZ: ${z.label}`} style={{ height: 18, fontSize: 11, padding: '0 6px' }}>{z.short}{z.label === 'Confirmed' ? ' ✓' : z.label === 'Error' ? ' !' : ''}</span>}
-                          {k && <span className={k.cls} title={k.title} aria-label={`Club Log: ${k.label}`} style={{ height: 18, fontSize: 11, padding: '0 6px' }}>{k.short}{k.label === 'Matched' ? ' ✓' : k.label === 'Refused' ? ' !' : ''}</span>}
+                          {k && <span className={k.cls} title={k.title} aria-label={`Club Log: ${k.label}`} style={{ height: 18, fontSize: 11, padding: '0 6px' }}>{k.short}{k.label === 'Matched' ? ' ✓' : k.label === 'Refused' || k.label === 'Not sent' ? ' !' : ''}</span>}
                         </span></td>
                       )}
                       {wide && qrzOn && <td style={{ whiteSpace: 'nowrap' }}>{z && <span className={z.cls} title={z.title}>{z.label}</span>}</td>}

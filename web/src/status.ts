@@ -53,7 +53,7 @@ export function clublogWords(c: ClublogState, now = Date.now()): Words & { linke
   if (c.holdUntil) return { tone: 'warn', text: `Club Log: asked to wait until ${c.holdUntil.slice(11, 16)} UTC`, linked: true };
   const last = c.lastRun ? `synced ${since(c.lastRun.finished, now)}` : 'not synced yet';
   if (c.lastRun && !c.lastRun.ok && c.lastRun.error) return { tone: 'bad', text: `Club Log: ${c.lastRun.error}`, linked: true };
-  const parts = [c.counts.waiting ? toSend(c.counts.waiting) : '', c.counts.error ? `${c.counts.error} refused` : ''].filter(Boolean);
+  const parts = [c.counts.waiting ? toSend(c.counts.waiting) : '', c.counts.error ? `${c.counts.error} not on Club Log` : ''].filter(Boolean);
   return { tone: c.counts.error ? 'warn' : 'ok', text: `Club Log: ${parts.length ? parts.join(', ') : c.lastRun ? 'all sent' : ''}${parts.length || c.lastRun ? ', ' : ''}${last}`, linked: true };
 }
 

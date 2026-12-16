@@ -94,7 +94,7 @@ test('status card: Club Log', () => {
   const run = { ok: true, started: '', finished: '2026-12-10T11:00:00Z', uploaded: 0, duplicates: 0, refused: 0, left: 0, deleted: 0, matched: 0, unmatched: 0 };
   const cl = (c: object = {}, more: object = {}) => ({ linked: true, tokenHint: '…abcd', running: false, calls: ['N0CALL'], lastRun: run, counts: { total: 9, uploaded: 9, waiting: 0, error: 0, matched: 0, ...c }, pendingDeletes: 0, holdUntil: null, tokenRefused: false, ...more });
   assert.deepEqual(clublogWords(cl(), now), { tone: 'ok', text: 'Club Log: all sent, synced 1 h ago', linked: true });
-  assert.deepEqual(clublogWords(cl({ waiting: 1, error: 2 }), now), { tone: 'warn', text: 'Club Log: 1 QSO to send, 2 refused, synced 1 h ago', linked: true });
+  assert.deepEqual(clublogWords(cl({ waiting: 1, error: 2 }), now), { tone: 'warn', text: 'Club Log: 1 QSO to send, 2 not on Club Log, synced 1 h ago', linked: true });
   assert.equal(clublogWords(cl({}, { tokenRefused: true }), now).tone, 'bad');
   assert.equal(clublogWords(cl({}, { lastRun: { ...run, ok: false, error: 'N0CALL: not on the account' } }), now).text, 'Club Log: N0CALL: not on the account');
   assert.equal(clublogWords(cl({}, { holdUntil: '2026-12-10T12:05:00Z' }), now).text, 'Club Log: asked to wait until 12:05 UTC');
