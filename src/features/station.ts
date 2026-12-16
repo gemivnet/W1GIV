@@ -70,7 +70,7 @@ export function newPairCode(log: Log): { code: string; expiresAt: string } {
 export class PairError extends Error {}
 
 /** Trade a pairing code for a token. The code works once; the token is shown only here. */
-export function pair(log: Log, b: { code?: unknown; name?: unknown; platform?: unknown; host?: unknown; version?: unknown }): { id: number; token: string } {
+export function pair(log: Log, b: { code?: unknown; name?: unknown; platform?: unknown; host?: unknown; version?: unknown }): { id: number; token: string; name: string } {
   const code = String(b.code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const row = log.db.prepare('SELECT code FROM station_pair_codes WHERE code = ? AND expires_at >= ?').get(code, now()) as { code: string } | undefined;
   if (!row) throw new PairError('that pairing code is wrong or has expired: make a new one on the Station page');
@@ -81,7 +81,7 @@ export function pair(log: Log, b: { code?: unknown; name?: unknown; platform?: u
   const r = log.db.prepare('INSERT INTO station_agents (name, token_hash, created_at, platform, host, version) VALUES (?, ?, ?, ?, ?, ?)')
     .run(name, hash(token), now(), String(b.platform ?? '').slice(0, 20), host, String(b.version ?? '').slice(0, 40));
   log.event('station', true, `station computer paired: ${name}`);
-  return { id: Number(r.lastInsertRowid), token };
+  return { id: Number(r.lastInsertRowid), token, name };
 }
 
 interface AgentRow { id: number; name: string; token_hash: string; created_at: string; last_seen: string | null; version: string | null; platform: string | null; host: string | null; report: string | null; config: string }
