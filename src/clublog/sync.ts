@@ -105,12 +105,12 @@ function prevMap(log: Log): Map<number, Prev> {
   return new Map((log.db.prepare('SELECT * FROM clublog_qsos').all() as unknown as Prev[]).map((p) => [p.qso_id, p]));
 }
 
-interface Plan { send: Item[]; problems: (Item & { why: string })[]; gone: Prev[]; current: number }
+interface Plan { send: Item[]; problems: (Item & { why: string })[]; gone: Prev[]; current: number; /** Problems already recorded. */ held: number }
 
 /** What Club Log should get, and what should come off it. */
 export function plan(cfg: Config, log: Log, opts: { retryErrors?: boolean } = {}): Plan {
   const prev = prevMap(log);
-  const out: Plan = { send: [], problems: [], gone: [], current: 0 };
+  const out: Plan = { send: [], problems: [], gone: [], current: 0, held: 0 };
   const seen = new Set<number>();
   for (const r of rows(log)) {
     if (offReason(cfg, r)) continue;
@@ -118,7 +118,7 @@ export function plan(cfg: Config, log: Log, opts: { retryErrors?: boolean } = {}
     const rec = record(cfg, r), p = prev.get(r.id);
     const item: Item = { id: r.id, ...rec, prev: p };
     const bad = uploadProblem(Log.fullFields(r));
-    if (bad) { if (!(p && p.hash === rec.hash && p.status === 'error')) out.problems.push({ ...item, why: bad }); continue; }
+    if (bad) { if (p && p.hash === rec.hash && p.status === 'error') out.held++; else out.problems.push({ ...item, why: bad }); continue; }
     if (p && p.hash === rec.hash && p.call === rec.call && (p.status === 'uploaded' || !opts.retryErrors)) { out.current++; continue; }
     out.send.push(item);
   }
@@ -299,7 +299,7 @@ export function logBand(b: string): string {
 /** The QSO a Club Log match is about: same callsign's stations, call, band, mode group, within 15 minutes. */
 export function matchRow(cfg: Config, log: Log, ownCall: string, m: Record<string, unknown>): QsoRow | undefined {
   const call = pick(m, 'dxcall', 'call', 'callsign', 'worked').toUpperCase();
-  const when = pick(m, 'datetime', 'qso_datetime', 'time', 'date');
+  const when = pick(m, 'qsodate', 'datetime', 'qso_datetime', 'time', 'date');
   const t = Date.parse(when);
   if (!call || !Number.isFinite(t)) return undefined;
   const iso = new Date(t).toISOString();
@@ -383,6 +383,6 @@ export function clublogStatus(cfg: Config, log: Log, running = false) {
   out.counts.error = (st.find((s) => s.status === 'error')?.n ?? 0);
   out.counts.uploaded = (st.find((s) => s.status === 'uploaded')?.n ?? 0);
   out.counts.matched = st.reduce((a, s) => a + s.m, 0);
-  out.counts.total = p.current + p.send.length + p.problems.length;
+  out.counts.total = p.current + p.send.length + p.problems.length + p.held;
   return out;
 }

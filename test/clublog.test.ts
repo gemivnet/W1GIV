@@ -192,6 +192,7 @@ test('a QSO that cannot go (not a callsign) is said once and never sent', async 
   assert.match(row(log, q.id)!.error!, /^Not sent: .*own call/);
   const r2 = await clublogSync(cfg, log, { ...fast, fetchImpl: fakeClublog().impl });
   assert.equal(r2.refused, 0, 'counted once');
+  assert.equal(clublogStatus(cfg, log).counts.total, 1, 'still counted in the total');
 });
 
 test('a refused token stops automatic runs until it changes; a run by hand tries again', async () => {
@@ -230,7 +231,7 @@ test('matches: by call, band and time within 15 minutes, on the callsign\'s stat
   const b = log.addQso(rec({ CALL: 'K2YYY', TIME_ON: '1600', BAND: '70CM', FREQ: '432.100', MODE: 'SSB' }), 'import')!;
   await clublogSync(cfg, log, { ...fast, fetchImpl: fakeClublog().impl });
   const f = fakeClublog({ matches: [
-    { dxcall: 'K1ZZZ', datetime: '2025-03-01T15:10:00Z', band: '20', mode: 'CW' },
+    { dxcall: 'K1ZZZ', dxcc: 291, qsodate: '2025-03-01T15:10:00Z', band: '20', mode: 'CW' },
     { dxcall: 'K2YYY', datetime: '2025-03-01T16:00:00Z', band: 70, mode: 'SSB' },
     { dxcall: 'K9NOT', datetime: '2025-03-01T16:00:00Z', band: '20', mode: 'CW' },
     { dxcall: 'K1ZZZ', datetime: '2025-03-01T15:00:00Z', band: '40', mode: 'CW' },
