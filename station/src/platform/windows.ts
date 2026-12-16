@@ -1,6 +1,6 @@
 // Windows: the PowerShell host (station/windows/host.ps1) does the Windows-only work, one host per lane so a slow
 // device query never holds up an Enable Tx press: ui (volume, presses), watch (devices, processes, closing WSJT-X),
-// noise (receive audio), vna (the NanoVNA's serial port).
+// noise (receive audio), vna (the NanoVNA's serial port), civ (the CI-V bus's serial port).
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -76,6 +76,13 @@ export class WindowsPlatform implements Platform {
     return asList<string>(await this.lane('vna').call('vna.run', { commands }, total));
   }
   async vnaClose() { await this.lane('vna').call('vna.close', {}, 30_000).catch(() => {}); }
+
+  // the CI-V bus has a lane of its own: a slow radio never holds up a press or the NanoVNA
+  async serialXfer(port: string, baud: number, data: Buffer, waitMs: number, until: Buffer) {
+    const r = await this.lane('civ').call<string>('serial.xfer', { port, baud, data: data.toString('hex'), waitMs, until: until.toString('hex') }, waitMs + 10_000);
+    return Buffer.from(String(r ?? ''), 'hex');
+  }
+  async serialClose(port: string) { await this.lane('civ').call('serial.close', { port }, 10_000).catch(() => {}); }
 
   close(): void { for (const h of this.lanes.values()) h.close(); this.lanes.clear(); }
 }

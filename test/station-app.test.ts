@@ -125,6 +125,15 @@ class FakePlatform implements Platform {
   async vnaFind() { return null; }
   async vnaRun() { return []; }
   async vnaClose() {}
+  /** A one-wire CI-V bus with one IC-R7100 (34h) on 162.55 MHz: the echo, then its answer to a frequency read. */
+  civUp = true;
+  async serialXfer(port: string, _baud: number, data: Buffer) {
+    this.calls.push(`serial ${port} ${data.toString('hex')}`);
+    if (!this.civUp) throw new Error(`could not open ${port}`);
+    if (data[2] === 0x34 && data[4] === 0x03) return Buffer.concat([data, Buffer.from('fefee034030000551601fd', 'hex')]);
+    return Buffer.from(data);
+  }
+  async serialClose(port: string) { this.calls.push(`serialClose ${port}`); }
   close() {}
 }
 
@@ -372,4 +381,31 @@ test('rigHealth: a frequency is ok, an error answer is the radio, no listener is
   assert.equal(await rigHealth(bad.port), 'radio');
   bad.close();
   assert.equal(await rigHealth(1), 'dead');
+});
+
+test('agent: the CI-V bus serves each radio on its own port, says which answer, and lets the port go when removed', async () => {
+  const civ = { port: '/dev/ttyUSB1', radios: [{ model: 'IC-R7100', tcp: 0 }, { model: 'IC-735', tcp: 0 }] };
+  let config: HelloAnswer['config'] = { civ };
+  const { a, p } = agentWith(() => HELLO({ config }));
+  await a.civStep();
+  assert.equal(a.jobs.civ?.state, 'off', 'nothing before the server has said what to run');
+  await a.helloStep();
+  await a.civStep();
+  assert.equal(a.civRadios.length, 2);
+  assert.equal(a.civRadios[0]!.radio.state.answering, true);
+  assert.equal(a.civRadios[1]!.radio.state.answering, false);
+  assert.equal(a.jobs.civ?.state, 'warn');
+  assert.match(a.jobs.civ!.detail!, /^1 of 2 answering on \/dev\/ttyUSB1; IC-735: radio 04h: no answer$/);
+  const r = await a.report(false) as { civ: { radios: { model: string; address: string; answering: boolean }[] } };
+  assert.deepEqual(r.civ.radios.map((x) => [x.model, x.address, x.answering]), [['IC-R7100', '34', true], ['IC-735', '04', false]]);
+  // nothing asked again within a minute
+  const n = p.calls.filter((c) => c.startsWith('serial ')).length;
+  await a.civStep();
+  assert.equal(p.calls.filter((c) => c.startsWith('serial ')).length, n);
+  config = {};
+  await a.helloStep();
+  await a.civStep();
+  assert.equal(a.jobs.civ?.state, 'off');
+  assert.ok(p.calls.includes('serialClose /dev/ttyUSB1'));
+  assert.equal(a.civRadios.length, 0);
 });

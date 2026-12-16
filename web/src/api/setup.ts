@@ -29,8 +29,9 @@ export type SettingSource = 'environment' | 'app' | 'unset' | 'unreadable';
 export interface Setting { key: string; group: 'operator' | 'lotw' | 'qrz' | 'clublog' | 'server' | 'feeds'; label: string; help: string; secret: boolean; restart: boolean; choices?: { value: string; label: string }[]; source: SettingSource; value?: string; hint?: string }
 
 export interface RadioConfig { model: number; port: string; baud?: number; civ?: string; rigctldPort?: number; extra?: string }
+export interface CivConfig { port: string; baud?: number; radios: { model: string; address?: string; tcp: number }[] }
 export interface StationConfig {
-  radio?: RadioConfig; audio?: { playback?: string; capture?: string }; wsjtx?: { path?: string; manage?: boolean };
+  radio?: RadioConfig; civ?: CivConfig; audio?: { playback?: string; capture?: string }; wsjtx?: { path?: string; manage?: boolean };
   jobs?: { drive?: boolean; noise?: boolean; vna?: boolean; clock?: boolean }; udp?: string; autoUpdate?: boolean;
 }
 export interface Agent {
@@ -40,6 +41,8 @@ export interface Agent {
   wsjtx: { found?: boolean; path?: string; version?: string; running?: boolean } | null;
   hamlib: { found?: boolean; path?: string; version?: string } | null;
   radio: { present?: boolean; answering?: boolean; detail?: string } | null;
+  civ: { port: string; radios: { model: string; address: string; tcp: number; answering: boolean | null; detail?: string }[] } | null;
+  addresses: string[];
   jobs: Record<string, { state: string; detail?: string }> | null;
   models: { model: number; maker: string; name: string }[] | null;
   problems: string[];

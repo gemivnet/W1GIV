@@ -94,6 +94,7 @@ async function main(argv: string[]): Promise<number> {
   loop('drive', () => a.driveStep(), stop);
   loop('noise', () => a.noiseStep(), stop);
   loop('vna', () => a.vnaStep(), stop);
+  loop('civ', () => a.civStep(), stop);
   loop('link', () => a.linkStep(), stop);
   return -1; // keep running
 }

@@ -208,6 +208,14 @@ jobs:
           $r = Invoke-ScriptAnalyzer -Path station/windows/host.ps1 -Severity Error
           $r | Format-Table -AutoSize
           if ($r) { exit 1 }
+      - name: the host's CI-V serial calls fail cleanly on a port that is not there
+        shell: pwsh
+        run: |
+          $in = '{"id":1,"cmd":"serial.xfer","args":{"port":"COM250","baud":1200,"data":"fefe34e003fd","waitMs":300,"until":"fefee034"}}' + "`n" + '{"id":2,"cmd":"serial.close","args":{"port":"COM250"}}'
+          $out = $in | powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File station/windows/host.ps1
+          $out
+          $r = @($out | ForEach-Object { $_ | ConvertFrom-Json })
+          if ($r.Count -ne 2 -or $r[0].id -ne 1 -or $r[0].ok -ne $false -or $r[1].id -ne 2 -or $r[1].ok -ne $true) { exit 1 }
       - name: build w1giv-station.exe and the installer
         shell: pwsh
         run: ./station/windows/build.ps1

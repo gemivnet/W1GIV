@@ -11,6 +11,9 @@
 //                 box and Enable Tx pressed only when the server asks; Restart radio from the site.
 //   noise         the receive audio, every block, to the Noise page. Receive only.
 //   vna           the NanoVNA's shell commands from the server, port open only while there is work.
+//   civ           a CI-V bus (CT-17) with several old Icoms: each served as its own rigctld port (civ.ts), receive and
+//                 memory control only (nothing on it can transmit). A radio not used for a minute is asked its frequency,
+//                 so the page can say whether it answers.
 //   update        to the server's version, only when the server says the station is idle; never while transmitting.
 //   link          the server out of reach for over 60 s while WSJT-X runs: Halt Tx pressed once. Nothing else stops a
 //                 transmission when the operator's control link (the web page, through the server) is gone; 47 CFR
@@ -28,12 +31,15 @@ import { log, logChange } from './log.js';
 import { parseModels, powerOn, rigHealth, syncRadioClock, type RigModel } from './rigctl.js';
 import type { Devices, Platform } from './platform/types.js';
 import { RELEASE_PUBLIC_KEY, releaseSigned } from './release-key.js';
+import { CivBus, CivRadio, serveRadio } from './civ.js';
+import type { Server } from 'node:net';
 
 export const REPO = 'gemivnet/W1GIV';
 
 export interface RadioConfig { model: number; port: string; baud?: number; civ?: string; rigctldPort?: number; extra?: string }
+export interface CivConfig { port: string; baud?: number; radios: { model: string; address?: string; tcp: number }[] }
 export interface StationConfig {
-  radio?: RadioConfig; audio?: { playback?: string; capture?: string }; wsjtx?: { path?: string; manage?: boolean };
+  radio?: RadioConfig; civ?: CivConfig; audio?: { playback?: string; capture?: string }; wsjtx?: { path?: string; manage?: boolean };
   jobs?: { drive?: boolean; noise?: boolean; vna?: boolean; clock?: boolean }; udp?: string; autoUpdate?: boolean;
 }
 export interface HelloAnswer {
@@ -84,6 +90,9 @@ export class Agent {
   private vnaLastUse = 0;
   private vnaOpen = false;
   private vnaErr: string | null = null;
+  // civ
+  private civKey = 'null';
+  civRadios: { radio: CivRadio; tcp: number; server: Server | null; listening: string | null }[] = [];
   // update
   updateState: JobState = { state: 'current' };
   private updateTried = new Map<string, number>();
@@ -132,6 +141,10 @@ export class Agent {
       hamlib: { found: !!this.rigctldExe, path: this.rigctldExe ?? undefined },
       radio: { present: this.radioPresent, answering: this.rigState === 'ok', detail: this.rigState === 'radio' ? 'rigctld runs, the radio does not answer' : undefined },
       rigctld: { port: this.rigPort(), addresses: this.lanAddresses() },
+      civ: this.config.civ ? {
+        port: this.config.civ.port,
+        radios: this.civRadios.map((r) => ({ model: r.radio.model, address: r.radio.address.toString(16).toUpperCase().padStart(2, '0'), tcp: r.tcp, answering: r.radio.state.answering, detail: r.listening ?? r.radio.state.detail })),
+      } : undefined,
       jobs: this.jobs, problems: [...this.problems], update: this.updateState,
     };
     if (full) { out.devices = this.devices; if (this.models) out.models = this.models; }
@@ -431,6 +444,45 @@ export class Agent {
       log('link', `no answer from the server for ${secs} s: Halt Tx did not work (${(e as Error).message}), trying again`);
     }
     return 5000;
+  }
+
+  // ── CI-V bus ─────────────────────────────────────────────────────────────────────────────────────────────────
+  async civStep(): Promise<number> {
+    const c = this.config.civ;
+    const key = JSON.stringify(c ?? null);
+    if (key !== this.civKey) {
+      await this.stopCiv();
+      this.civKey = key;
+      if (c?.port && c.radios?.length) {
+        const port = c.port, baud = c.baud ?? 1200;
+        const bus = new CivBus((data, waitMs, until) => this.p.serialXfer(port, baud, data, waitMs, until), () => this.p.serialClose(port));
+        for (const r of c.radios) {
+          try { this.civRadios.push({ radio: new CivRadio(bus, r.model, r.address, this.now), tcp: r.tcp, server: null, listening: null }); } catch (e) { log('civ', (e as Error).message); }
+        }
+        log('civ', `CI-V bus on ${port} at ${baud} baud: ${this.civRadios.map((r) => `${r.radio.model} on port ${r.tcp}`).join(', ')}`);
+      }
+    }
+    if (!this.civRadios.length) { this.set('civ', 'off'); return 10_000; }
+    for (const r of this.civRadios) {
+      if (r.server) continue;
+      try { r.server = await serveRadio(r.radio, '0.0.0.0', r.tcp); r.listening = null; } catch (e) { r.listening = `port ${r.tcp} is taken: ${(e as Error).message}`; }
+    }
+    for (const r of this.civRadios) {
+      if (this.now() - r.radio.state.at < 60_000) continue;
+      await r.radio.getFreq().catch(() => {});
+    }
+    const ok = this.civRadios.filter((r) => r.radio.state.answering).length;
+    const first = this.civRadios.find((r) => !r.radio.state.answering);
+    this.set('civ', ok === this.civRadios.length ? 'ok' : ok ? 'warn' : 'error',
+      `${ok} of ${this.civRadios.length} answering on ${this.config.civ!.port}${first ? `; ${first.radio.model}: ${first.listening ?? first.radio.state.detail ?? 'not asked yet'}` : ''}`);
+    return 15_000;
+  }
+
+  async stopCiv(): Promise<void> {
+    for (const r of this.civRadios) r.server?.close();
+    const port = JSON.parse(this.civKey)?.port as string | undefined;
+    if (port) await this.p.serialClose(port).catch(() => {});
+    this.civRadios = [];
   }
 
   // ── NanoVNA ──────────────────────────────────────────────────────────────────────────────────────────────────
