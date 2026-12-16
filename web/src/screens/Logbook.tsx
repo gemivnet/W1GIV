@@ -301,7 +301,7 @@ export default function Logbook() {
             <table className="lb-t">
               <thead><tr>
                 <th style={{ width: 20 }}><input type="checkbox" aria-label="Select all on this page" checked={allOn} onChange={() => setSel(allOn ? new Set() : new Set(rows.map((r) => r.id)))} /></th>
-                <th>{wide ? 'Date' : 'UTC'}</th>{wide && <th>UTC</th>}<th>Call</th>{wide && <><th style={{ width: '34%' }}>Name · place</th><th className="lb2" style={{ textAlign: 'right' }}>Distance</th></>}{wide ? <><th>Band</th><th>Mode</th><th className="lb2">RST</th>{showRig && <th className="lb3">Rig</th>}{showAnt && <th className="lb3">Antenna</th>}</> : <th>Band</th>}{showPwr && <th className="lb3">Power</th>}{showStation && <th className="lb2">Station</th>}<th>{!wide && (qrzOn || clOn) ? ['LoTW', qrzOn && 'QRZ', clOn && 'Club Log'].filter(Boolean).join(' · ') : 'LoTW'}</th>{wide && qrzOn && <th>QRZ</th>}{wide && clOn && <th>Club Log</th>}
+                <th>{wide ? 'Date' : 'UTC'}</th>{wide && <th>UTC</th>}<th>Call</th>{wide && <><th style={{ width: '34%' }}>Name · place</th><th className="lb2" style={{ textAlign: 'right' }}>Distance</th></>}{wide ? <><th>Band</th><th>Mode</th><th className="lb2">RST</th>{showRig && <th className="lb3">Rig</th>}{showAnt && <th className="lb3">Antenna</th>}</> : <th>Band</th>}{showPwr && <th className="lb3">Power</th>}{showStation && <th className="lb2">Station</th>}<th>{!wide && (qrzOn || clOn) ? ['LoTW', qrzOn && 'QRZ', clOn && 'CL'].filter(Boolean).join(' · ') : 'LoTW'}</th>{wide && qrzOn && <th>QRZ</th>}{wide && clOn && <th>Club Log</th>}
               </tr></thead>
               <tbody>
                 {rows.map((r: Qso) => {
