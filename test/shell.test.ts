@@ -82,7 +82,7 @@ test('status card: LoTW in plain words', () => {
 test('status card: QRZ and stopped feeds', () => {
   const book = (c: object, more: object = {}) => ({ running: false, lastRun: { ok: true, books: [], started: '', finished: '2026-12-10T11:00:00Z' }, stations: [{ linked: true, lastError: null, counts: { total: 9, new: 0, uploaded: 9, confirmed: 0, error: 0, skip: 0, ...c }, ...more }] }) as never;
   assert.equal(qrzWords(book({}), now).text, 'QRZ: all sent, synced 1 h ago');
-  assert.equal(qrzWords(book({ new: 2, error: 1 }), now).text, 'QRZ: 2 new QSOs waiting, 1 refused, synced 1 h ago');
+  assert.equal(qrzWords(book({ new: 2, error: 1 }), now).text, 'QRZ: 2 QSOs to send, 1 refused, synced 1 h ago');
   assert.equal(qrzWords(book({}, { lastError: 'invalid api key' }), now).tone, 'bad');
   assert.equal(qrzWords({ running: false, lastRun: null, stations: [] }, now).linked, false);
   const f = (id: string, label: string, stale: boolean, okAt: string | null, error: string | null = null): Feed => ({ id, label, enabled: true, okAt, error, stale });
@@ -94,7 +94,7 @@ test('status card: Club Log', () => {
   const run = { ok: true, started: '', finished: '2026-12-10T11:00:00Z', uploaded: 0, duplicates: 0, refused: 0, left: 0, deleted: 0, matched: 0, unmatched: 0 };
   const cl = (c: object = {}, more: object = {}) => ({ linked: true, tokenHint: '…abcd', running: false, calls: ['N0CALL'], lastRun: run, counts: { total: 9, uploaded: 9, waiting: 0, error: 0, matched: 0, ...c }, pendingDeletes: 0, holdUntil: null, tokenRefused: false, ...more });
   assert.deepEqual(clublogWords(cl(), now), { tone: 'ok', text: 'Club Log: all sent, synced 1 h ago', linked: true });
-  assert.deepEqual(clublogWords(cl({ waiting: 1, error: 2 }), now), { tone: 'warn', text: 'Club Log: 1 new QSO waiting, 2 refused, synced 1 h ago', linked: true });
+  assert.deepEqual(clublogWords(cl({ waiting: 1, error: 2 }), now), { tone: 'warn', text: 'Club Log: 1 QSO to send, 2 refused, synced 1 h ago', linked: true });
   assert.equal(clublogWords(cl({}, { tokenRefused: true }), now).tone, 'bad');
   assert.equal(clublogWords(cl({}, { lastRun: { ...run, ok: false, error: 'N0CALL: not on the account' } }), now).text, 'Club Log: N0CALL: not on the account');
   assert.equal(clublogWords(cl({}, { holdUntil: '2026-12-10T12:05:00Z' }), now).text, 'Club Log: asked to wait until 12:05 UTC');

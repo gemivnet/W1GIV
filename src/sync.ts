@@ -11,7 +11,8 @@ import { signAndUpload, listCertificates, type CertInfo } from './lotw/tqsl.js';
 import { baseCall, localDay } from './stations.js';
 import type { AdifRecord } from './adif.js';
 import { linkedStations, qrzSync, type QrzRunSummary } from './qrzlog/sync.js';
-import { clublogSync, type ClublogRun } from './clublog/sync.js';
+import { clublogSync, kickClublog, type ClublogRun } from './clublog/sync.js';
+import { kickUploads } from './kick.js';
 
 export interface PullSummary {
   qsos: number;
@@ -247,6 +248,13 @@ export async function sync(cfg: Config, log: Log, opts: { upload?: boolean; fetc
       clublog = { error: (e as Error).message };
       log.event('clublog', false, `Club Log sync: ${(e as Error).message}`);
     }
+  }
+  // a daytime pull (a button, a retry): a QSO new to the log goes to QRZ and Club Log, a new confirmation to Club Log
+  // (its record carries LoTW's), within a minute instead of at the nightly run. Only while serving.
+  if (res && !opts.qrz) {
+    const got = [res.pull, res.confirm].filter((p): p is PullSummary => !!p);
+    if (got.some((p) => p.newToLog > 0)) kickUploads(cfg, log);
+    else if (got.some((p) => p.newQsls > 0)) kickClublog(cfg, log);
   }
   if (failed) throw failed;
   return { ...res!, ...(qrz ? { qrz } : {}), ...(clublog ? { clublog } : {}) };

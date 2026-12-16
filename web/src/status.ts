@@ -18,6 +18,8 @@ function since(iso: string, now: number): string {
   return s < 90 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 129_600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86_400)} days ago`;
 }
 const qsos = (x: number) => `${x.toLocaleString('en-US')} new QSO${x === 1 ? '' : 's'}`;
+/** QRZ and Club Log also send a QSO again after an edit or a new confirmation, so theirs are not all new. */
+const toSend = (x: number) => `${x.toLocaleString('en-US')} QSO${x === 1 ? '' : 's'} to send`;
 
 export function lotwWords(st: Pick<Status, 'stations' | 'lastSync' | 'retry'>, feeds: Feed[], now = Date.now()): Words {
   const waiting = st.stations.reduce((a, s) => a + s.to_upload, 0), w = waiting ? `, ${qsos(waiting)} waiting` : '';
@@ -40,7 +42,7 @@ export function qrzWords(z: QrzState, now = Date.now()): Words & { linked: boole
   if (z.running) return { tone: 'ok', text: 'QRZ: syncing now', linked: true };
   const failed = books.find((b) => b.lastError);
   if (failed) return { tone: 'bad', text: `QRZ: ${failed.lastError}`, linked: true };
-  const parts = [waiting ? `${qsos(waiting)} waiting` : '', refused ? `${refused} refused` : ''].filter(Boolean);
+  const parts = [waiting ? toSend(waiting) : '', refused ? `${refused} refused` : ''].filter(Boolean);
   return { tone: refused ? 'warn' : 'ok', text: `QRZ: ${parts.length ? parts.join(', ') : z.lastRun ? 'all sent' : ''}${parts.length || z.lastRun ? ', ' : ''}${last}`, linked: true };
 }
 
@@ -51,7 +53,7 @@ export function clublogWords(c: ClublogState, now = Date.now()): Words & { linke
   if (c.holdUntil) return { tone: 'warn', text: `Club Log: asked to wait until ${c.holdUntil.slice(11, 16)} UTC`, linked: true };
   const last = c.lastRun ? `synced ${since(c.lastRun.finished, now)}` : 'not synced yet';
   if (c.lastRun && !c.lastRun.ok && c.lastRun.error) return { tone: 'bad', text: `Club Log: ${c.lastRun.error}`, linked: true };
-  const parts = [c.counts.waiting ? `${qsos(c.counts.waiting)} waiting` : '', c.counts.error ? `${c.counts.error} refused` : ''].filter(Boolean);
+  const parts = [c.counts.waiting ? toSend(c.counts.waiting) : '', c.counts.error ? `${c.counts.error} refused` : ''].filter(Boolean);
   return { tone: c.counts.error ? 'warn' : 'ok', text: `Club Log: ${parts.length ? parts.join(', ') : c.lastRun ? 'all sent' : ''}${parts.length || c.lastRun ? ', ' : ''}${last}`, linked: true };
 }
 
