@@ -2,7 +2,6 @@
 title: "W1GIV: self-hosted ham radio station manager"
 description: One web app for the whole station. Logging kept in step with LoTW, QRZ and Club Log, FT8 through WSJT-X from the browser, awards, rigs, antennas, spots, satellites and nets. Open source, self-hosted.
 hide:
-  - navigation
   - toc
 ---
 

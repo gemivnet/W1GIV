@@ -1,11 +1,14 @@
-# The owner's own identifiers (call-free: names, places, grids, hosts), kept in the PII_PATTERNS secret, one
-# extended regex per line, must not appear in what a pull request adds. pull_request_target, so it has the secret on
-# pull requests from forks too: it never checks out or runs the pull request's code, it only reads its diff through
-# the API, and it never prints a matching line (that could reveal a pattern), only the file names.
+# The owner's own identifiers (call-free: names, places, grids, hosts), kept in the PII_PATTERNS secret (Actions and
+# Dependabot secrets), one extended regex per line, must not appear in what a pull request adds. It never checks out or
+# runs the pull request's code, it only reads its diff through the API, and it never prints a matching line (that could
+# reveal a pattern), only the file names. pull_request, not pull_request_target: GitHub's default policy blocks
+# pull_request_target on public repositories (startup_failure, 2026-12-16). So a pull request from a fork runs without
+# the secret: it is skipped there (a fork cannot hold the owner's private data; the generic personal-data check in CI
+# still runs), and a missing secret fails any pull request from this repository.
 name: private-data
 
 on:
-  pull_request_target:
+  pull_request:
 
 permissions:
   contents: read
@@ -22,8 +25,12 @@ jobs:
           PII_PATTERNS: ${{ secrets.PII_PATTERNS }}
           PR: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          if [ -z "$PII_PATTERNS" ]; then echo "::error::the PII_PATTERNS secret is not set"; exit 1; fi
+          if [ -z "$PII_PATTERNS" ]; then
+            if [ "$HEAD_REPO" != "$REPO" ]; then echo "::notice::a pull request from a fork: no secret, the owner's patterns are not checked"; exit 0; fi
+            echo "::error::the PII_PATTERNS secret is not set"; exit 1
+          fi
           printf '%s\n' "$PII_PATTERNS" | grep -v '^\s*$' > "$RUNNER_TEMP/patterns"
           gh api -H 'Accept: application/vnd.github.v3.diff' "repos/$REPO/pulls/$PR" > "$RUNNER_TEMP/diff"
           awk '/^\+\+\+ b\//{f=substr($0,7)} /^\+[^+]/{print f "\t" substr($0,2)}' "$RUNNER_TEMP/diff" > "$RUNNER_TEMP/added"
