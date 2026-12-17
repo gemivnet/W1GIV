@@ -173,7 +173,7 @@ test('radio memories: receive-only CHIRP channels are refused, DTCS and Cross wa
   applySchemas(log);
   const rig = saveRig(log, { name: 'Test rig', control: 'rigctld', rigctld: '127.0.0.1:1', channels: 10 });
   const wx = saveMemory(log, { name: 'WX', freq: 162.55, mode: 'FM', notes: 'RX only (CHIRP Duplex off); weather' });
-  const dtcs = saveMemory(log, { name: 'DTCS rpt', freq: 442.1, mode: 'FM', offset: 5, notes: 'CHIRP tone mode DTCS 047 NR' });
+  const dtcs = saveMemory(log, { name: 'DTCS rpt', freq: 442.1, mode: 'FM', offset: 5, toneMode: 'DTCS', dtcs: '047', dtcsPolarity: 'NR' });
   assignSlot(log, wx.id, rig.id, 1);
   assignSlot(log, dtcs.id, rig.id, 2);
   const r = fakeRig();
@@ -184,5 +184,5 @@ test('radio memories: receive-only CHIRP channels are refused, DTCS and Cross wa
   assert.match(job.results[0]!.error!, /receive only.*program it with CHIRP/);
   assert.equal(r.mem.has(1), false, 'nothing was written to channel 1');
   assert.equal(job.results[1]!.ok, true);
-  assert.ok(job.results[1]!.warnings.some((w) => /CHIRP had DTCS 047 NR/.test(w)));
+  assert.ok(job.results[1]!.warnings.some((w) => /DCS 047 NR, which is not written/.test(w)));
 });

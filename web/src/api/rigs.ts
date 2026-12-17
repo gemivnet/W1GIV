@@ -13,8 +13,20 @@ export interface Rig {
   channels: number | null; active: boolean; sort: number;
   /** Receive coverage in MHz ranges, "0.03-199.999, 400-470"; '' = not known. */
   coverage: string;
+  /** What its memory channels can hold; empty fields = not known (nothing is refused for them). */
+  profile: RigProfile;
+  /** For reference only: board, firmware and when flashed, bootloader, serial, programming cable and port, service notes. */
+  hardware: string; firmware: string; firmwareDate: string; bootloader: string; serial: string; cable: string; serviceNotes: string;
   preset: { antennaId: number | null; antenna: string | null; power: number | null };
   qsos: { count: number; last: string | null };
+}
+/** A radio's profile (src/features/rigs/fit.ts). Terms: a channel is one numbered memory place; banks are fixed blocks
+ * of channels the radio numbers itself (A-E of 99: channel 23 shows as A23); scan lists are sets a channel is tagged
+ * into; channel settings are per-radio options on one channel. */
+export interface RigProfile {
+  nameLen: number | null; tx: string; memModes: string[]; ctcss: boolean | null; dcs: boolean | null; /** CTCSS tones it has when not all 50 */ tones: number[]; split: boolean | null;
+  maxOffsetMhz: number | null; steps: number[]; scanLists: number | null; powers: string; programming: string;
+  banks: string; bankSize: number | null; bankWord: string; settings: Record<string, string[]>;
 }
 export type RigInput = Partial<Omit<Rig, 'id' | 'active' | 'preset' | 'qsos'>> & { preset?: { antennaId?: number | null; power?: number | null }; active?: boolean };
 
@@ -32,11 +44,47 @@ export interface RigState {
 }
 
 export interface Antenna { id: number; name: string; type: string; bands: string[]; status: AntStatus; notes: string; sort: number; sweeps: number }
+/** One entry's place in one radio. */
+export interface Channel {
+  rig: number; channel: number; /** as the radio shows it: "A23" with banks, else "023" */ label: string;
+  /** the stored channel name ('' = made from the entry's name) */ name: string; /** what the radio shows */ shown: string;
+  settings: Record<string, string>; rxOnly: boolean; /** stored without its tone or DCS */ noTone: boolean; /** why it no longer fits the radio's profile */ misfit: string | null; warnings: string[];
+}
+export type VerifiedState = 'rx' | 'txrx';
+/** A library entry: one frequency with everything a radio memory holds, its position, and the operator's mark. */
 export interface Memory {
   id: number; name: string; /** Hz */ freq: number; mode: string; /** Hz, TX = freq + offset */ offset: number;
-  toneMode: '' | 'Tone' | 'TSQL'; tone: number | null; group: string; notes: string; radios: { rig: number; channel: number }[];
+  toneMode: '' | 'Tone' | 'TSQL' | 'DTCS' | 'Cross'; tone: number | null; ctone: number | null;
+  dtcs: number | null; rxDtcs: number | null; dtcsPolarity: string; crossMode: string;
+  duplex: '' | '+' | '-' | 'split' | 'off'; dataMode: boolean; filter: number | null; tstep: number | null; skip: '' | 'S' | 'P';
+  dvCode: number | null; urcall: string; rpt1call: string; rpt2call: string;
+  /** the Category; `group` is the older name of the same field */ group: string; category: string; notes: string;
+  lat: number | null; lon: number | null; site: string; distanceMi: number | null; bearing: number | null;
+  verified: { state: VerifiedState; rig: number | null; at: string } | null;
+  heard: { at: string; rig: number; seconds: number; peakDb: number | null } | null;
+  radios: Channel[];
 }
-export type MemoryInput = Partial<Omit<Memory, 'id' | 'radios'>>;
+export type MemoryInput = Partial<Omit<Memory, 'id' | 'radios' | 'verified' | 'heard' | 'distanceMi' | 'bearing' | 'category' | 'dtcs' | 'rxDtcs'>> & { txFreq?: number; dtcs?: number | string | null; rxDtcs?: number | string | null };
+export const CROSS_MODES = ['Tone->Tone', 'Tone->DTCS', 'DTCS->Tone', '->Tone', '->DTCS', 'DTCS->', 'DTCS->DTCS'];
+/** How a radio shows a channel: "A23" with banks (A-E of 99), else "023". */
+export function channelLabel(p: Pick<RigProfile, 'banks' | 'bankSize'>, ch: number): string {
+  const names = p.banks ? p.banks.split(',') : [];
+  if (!names.length || !p.bankSize) return String(ch).padStart(3, '0');
+  const b = Math.floor((ch - 1) / p.bankSize), i = ((ch - 1) % p.bankSize) + 1;
+  return b < names.length ? `${names[b]}${String(i).padStart(String(p.bankSize).length, '0')}` : String(ch);
+}
+/** "023" for DCS 23. */
+export const dcs3 = (n: number | null | undefined) => (n === null || n === undefined ? '' : String(n).padStart(3, '0'));
+/** The tone column in a few characters: "100.0", "T 100.0 / R 88.5", "D023N", "Cross". */
+export function toneText(m: Pick<Memory, 'toneMode' | 'tone' | 'ctone' | 'dtcs' | 'rxDtcs' | 'dtcsPolarity' | 'crossMode'>): string {
+  if (m.toneMode === 'DTCS') return `D${dcs3(m.dtcs)}${(m.dtcsPolarity || 'NN')[0] === 'R' ? 'I' : 'N'}${m.rxDtcs !== null && m.rxDtcs !== m.dtcs ? ` / D${dcs3(m.rxDtcs)}` : ''}`;
+  if (m.toneMode === 'Cross') return `Cross ${m.crossMode}`;
+  if (m.toneMode === 'TSQL') return `${m.tone?.toFixed(1) ?? ''} sq${m.ctone && m.ctone !== m.tone ? ` / ${m.ctone.toFixed(1)}` : ''}`;
+  return m.tone?.toFixed(1) ?? '';
+}
+const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+/** "12.3 mi NE" */
+export const distText = (m: Pick<Memory, 'distanceMi' | 'bearing'>) => (m.distanceMi === null ? '' : `${m.distanceMi < 10 ? m.distanceMi.toFixed(1) : Math.round(m.distanceMi)} mi${m.bearing === null ? '' : ` ${DIRS[Math.round(m.bearing / 45) % 8]}`}`);
 export interface Sweep { id: number; antennaId: number; taken: string; label: string; filename: string; points: [number, number][] }
 
 /** A rig the server can steer: control is rigctld and it has a rigctld address. */
@@ -93,7 +141,11 @@ export const rigsApi = {
   createMemory: (m: MemoryInput) => req<Memory>('/api/rigs/memories', { method: 'POST', json: m }),
   updateMemory: (id: number, m: MemoryInput) => req<Memory>(`/api/rigs/memories/${id}`, { method: 'PUT', json: m }),
   removeMemory: (id: number) => req<{ ok: true }>(`/api/rigs/memories/${id}`, { method: 'DELETE' }),
-  assign: (id: number, rig: number, channel?: number) => req<{ rig: number; channel: number }>(`/api/rigs/memories/${id}/radios`, { method: 'POST', json: { rig, channel } }),
+  assign: (id: number, rig: number, channel?: number | string, extra: { name?: string; settings?: Record<string, string> } = {}) => req<Channel>(`/api/rigs/memories/${id}/radios`, { method: 'POST', json: { rig, channel, ...extra } }),
+  /** Move an entry to another channel, rename its channel name, or change its channel settings on one radio. */
+  updateChannel: (id: number, rig: number, v: { channel?: number | string; name?: string; settings?: Record<string, string> }) => req<Channel>(`/api/rigs/memories/${id}/radios/${rig}`, { method: 'PUT', json: v }),
+  /** The operator's own mark: heard it (rx), worked through it (txrx), or not checked (''). */
+  setVerified: (id: number, state: '' | VerifiedState, rig?: number | null) => req<Memory>(`/api/rigs/memories/${id}/verified`, { method: 'PUT', json: { state, rig: rig ?? null } }),
   unassign: (id: number, rig: number) => req<{ ok: true }>(`/api/rigs/memories/${id}/radios/${rig}`, { method: 'DELETE' }),
   importChirp: (csv: string, opts: { group?: string; rig?: number } = {}) => {
     const q = new URLSearchParams();

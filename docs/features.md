@@ -564,6 +564,10 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
 - **CW** through the radio's keyer (hamlib send_morse), from the Contest page's F-keys: up to 200 characters, only in
   CW mode inside an amateur band and within the 60 m rules, stoppable at any time.
 - **Receive coverage** per rig (for example `0.03-199.999, 400-470`), used by the scanner and channel planning.
+- **A memory profile per rig**: transmit ranges, channel name length, banks and their size, the modes, tones, steps,
+  power levels and per-channel settings its memories hold, and how channels get in (CHIRP, CI-V, front panel).
+- **Reference fields per rig**: hardware revision, firmware and when it was flashed, bootloader, serial number,
+  programming cable and port, service notes.
 - **rigctld addresses on the private network only**.
 - **One job per radio at a time**: scanner, noise scan, Doppler tracking, memory jobs, tune carrier and manual tuning each
   take a lease on the rig, and a second job is told who has it.
@@ -576,23 +580,42 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
 
 ## Memories and CHIRP
 
-- **A shared channel library**: name, frequency, mode, repeater offset, tone mode (Tone or TSQL) and tone, group, notes;
-  search by name, MHz or notes.
-- **A channel plan per radio**: drag channels onto a radio or use "Add to", within the radio's channel count; "Add all in
-  group" skips what the radio cannot receive or do and says why.
+- **One frequency library**: each entry holds everything a radio memory can: frequency, mode (FM, NFM, AM, NAM, USB,
+  LSB, CW, CWR, RTTY, DV, C4FM, DMR, P25, NXDN, WFM, DATA, ATSC), duplex (+, -, split with its own transmit frequency,
+  or receive only), CTCSS sent and decoded, DCS sent and decoded with polarity, CHIRP's cross tone modes, tuning step,
+  Icom data mode and filter, skip or priority, D-STAR code and UR, RPT1, RPT2 calls, Category and notes.
+    - Search by name, MHz, place or notes; sort by Category, nearest, frequency or name.
+- **Where it is**: an entry can carry the transmitter's position and what that point is; the page shows distance and
+  compass direction from home (the Home position setting, else the centre of the home station's grid square).
+- **Verified**: the operator marks an entry Heard or Worked, with the radio and the date. Worked is refused where the
+  operator may not transmit or on a receiver. The Scanner's last stop with a signal on that frequency shows as a
+  suggestion, never as a mark.
+- **A profile per radio**: channel count, banks (blocks of channels the radio numbers itself, so channel 23 of A-E x 99
+  shows as A23), channel name length, receive and transmit ranges, the modes a channel stores, CTCSS, DCS, split,
+  largest offset, steps, scan lists, power levels, and the channel settings it keeps per channel with their values.
+- **Channels per radio**: drag entries onto a radio or use "Add to"; an entry the radio cannot hold (a frequency it
+  does not receive, a mode its memories lack) is refused with the reason, and what only transmitting needs (a tone it
+  lacks, a split, a longer offset, a frequency outside its transmit ranges) keeps the channel receive only on that
+  radio, stored without the tone it lacks. A name too long for the radio's display gets a short channel
+  name, unique on that radio and editable. Channel settings (power, scan lists and whatever the radio keeps) are set
+  per channel from the values its profile lists. "Add all in Category" skips what does not fit and says why.
 - **CHIRP CSV import and export**
+    - Every CHIRP column in and out: Duplex (including split and off), Tone, rToneFreq, cToneFreq, DtcsCode,
+      RxDtcsCode, DtcsPolarity, CrossMode, Mode, TStep, Skip, Power, URCALL, RPT1CALL, RPT2CALL, DVCODE.
     - Import into the library, skipping duplicates; imported for a radio, the file's channel numbers are kept where
-      they are free.
-    - Export the whole library or one radio's plan; a radio's plan carries its power so CHIRP takes every row.
+      they are free, and its Power column goes to the channel settings.
+    - Export the whole library, one Category or one radio's channels, with that radio's channel names and power.
     - D-STAR as DV, C4FM and YSF as DN, NXDN as DIG; NFM stays NFM (12.5 kHz).
-    - DTCS codes and polarity kept; Cross tone modes kept in the channel's notes.
-    - **Transmit-safe**: any channel outside the US amateur bands, or whose transmit frequency is, or marked receive-only,
-      is written with Duplex off, so a handheld cannot key on police, air, rail, marine or GMRS channels.
+    - **Transmit-safe**: any channel outside the US amateur bands, or whose transmit frequency is, marked receive only,
+      or outside the radio's own transmit ranges, is written with Duplex off, so a handheld cannot key on police, air,
+      rail, marine or GMRS channels.
     - Cells that a spreadsheet could run as a formula are written safely.
 - **Write memories into a radio** over rigctld: frequency, mode, repeater shift and offset, tone or tone squelch, each
   channel read back and reported verified, with its previous contents kept. Names are not written (hamlib has no
-  portable way), channels go into the bank selected on the radio, and receive-only channels are left to CHIRP.
-- **Read memories from a radio**, up to 1000 channels at a time, into the library and the radio's plan.
+  portable way), channels go into the bank selected on the radio, and receive-only, split, DCS and cross tone channels
+  are left to CHIRP, each named in the job's report. A radio whose profile lacks the tone gets the channel without
+  it.
+- **Read memories from a radio**, up to 1000 channels at a time, into the library and the radio's channels.
 - **Memory jobs run on the server**, one per radio, with WSJT-X taken off transmit first and a wait for the radio to
   stop transmitting before each channel.
 - **Safety check per channel**: a memory whose transmit frequency leaves the amateur bands, or breaks the 60 m rules, is

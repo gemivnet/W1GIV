@@ -61,11 +61,14 @@ export async function waitRx(c: ScanLink, wait: (ms: number) => Promise<void> = 
   }
 }
 
-export interface PlanEntry { channel: number; name: string; freq: number; mode: string; offset: number; toneMode: string; tone: number | null; notes?: string }
+export interface PlanEntry { channel: number; name: string; freq: number; mode: string; offset: number; toneMode: string; tone: number | null; notes?: string; duplex?: string; dtcs?: number | null; dtcsPolarity?: string; crossMode?: string; rxOnly?: boolean }
 
 export function planFor(log: Log, rig: number): PlanEntry[] {
   return listMemories(log).flatMap((m) => m.radios.filter((r) => r.rig === rig).map((r) => ({
-    channel: r.channel, name: m.name, freq: m.freq!, mode: m.mode ?? 'FM', offset: m.offset ?? 0, toneMode: m.toneMode ?? '', tone: m.tone ?? null, notes: m.notes ?? '',
+    channel: r.channel, name: r.shown, freq: m.freq!, mode: m.mode ?? 'FM', offset: m.offset ?? 0, toneMode: m.toneMode ?? '', tone: m.tone ?? null, notes: m.notes ?? '',
+    duplex: m.duplex ?? '', dtcs: m.dtcs ?? null, dtcsPolarity: m.dtcsPolarity ?? '', crossMode: m.crossMode ?? '', rxOnly: r.rxOnly,
+    // a radio whose memories hold no tone (or not this one) gets the channel without it
+    ...(r.noTone ? { toneMode: '', tone: null, dtcs: null, crossMode: '' } : {}),
   }))).sort((a, b) => a.channel - b.channel);
 }
 
@@ -93,9 +96,12 @@ export async function writePlan(job: Job, c: ScanLink, plan: PlanEntry[], wait?:
       if (why) throw new Bad(why);
       await waitRx(c, wait);
       // A CHIRP channel with Duplex off is receive only; written here it would become a normal simplex channel
-      if (isRxOnly(p.notes)) throw new Bad('this channel is receive only (CHIRP Duplex off), which hamlib cannot set: program it with CHIRP');
-      const toneNote = chirpToneNote(p.notes);
-      if (toneNote) warn.push(`CHIRP had ${toneNote}, which is not written: set that tone on the radio or with CHIRP`);
+      // (a channel receive only on this radio alone, outside its transmit ranges or without the tone, is safe to write:
+      // the radio itself does not transmit there, or only on an amateur frequency the entry allows)
+      if (isRxOnly(p.notes, p.duplex)) throw new Bad('this channel is receive only (duplex off), which hamlib cannot set: program it with CHIRP');
+      if (p.duplex === 'split') throw new Bad('this channel has its own transmit frequency (split), which hamlib cannot set: program it with CHIRP');
+      const toneNote = p.toneMode === 'DTCS' ? `DCS ${String(p.dtcs ?? '').padStart(3, '0')} ${p.dtcsPolarity || 'NN'}` : p.toneMode === 'Cross' ? `Cross ${p.crossMode}` : chirpToneNote(p.notes);
+      if (toneNote) warn.push(`it has ${toneNote}, which is not written: set that tone on the radio or with CHIRP`);
       await c.command('V VFOA');
       const prev = await readChannel(c, p.channel);
       if (prev !== undefined) res.previous = prev;
