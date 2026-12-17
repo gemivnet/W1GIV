@@ -1,6 +1,6 @@
 {
   "name": "w1giv",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "description": "Catch-all ham radio station manager: one log per station location, LoTW download and TQSL upload, API for your own tools",
   "type": "module",
   "license": "AGPL-3.0-only",
