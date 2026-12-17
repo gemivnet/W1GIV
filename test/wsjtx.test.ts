@@ -463,6 +463,37 @@ test('wsjtx 60 m: placement, unknown power and power over the limit turn Enable 
   assert.match(off.hub.json().instances[0]!.notice!.text, /centred on the channel centre/);
 });
 
+test('wsjtx: a repeater shift left on the radio turns Enable Tx off and is cleared; a transmission starting with it is halted', async () => {
+  // a repeater or memory channel left DUP+ on: FT8 on 20 m would go out 600 kHz up
+  const dup = rig({ mode: 'FT8', dialHz: 14_074_000, txEnabled: true });
+  let cleared = 0;
+  dup.hub.readShift = async () => ({ rid: 1, shift: '+' });
+  dup.hub.clearShift = async () => { cleared++; };
+  dup.st({ txDf: 1500 }); await tick();
+  assert.deepEqual(dup.sent, ['halt(auto-only)'], 'Enable Tx off');
+  assert.match(dup.hub.json().instances[0]!.notice!.text, /repeater shift \(DUP\+\) set.*simplex/);
+  assert.equal(cleared, 1, 'and the radio set to simplex');
+
+  const simplex = rig({ mode: 'FT8', dialHz: 14_074_000, txEnabled: true });
+  simplex.hub.readShift = async () => ({ rid: 1, shift: 'None' });
+  simplex.st({ txDf: 1500 }); await tick(); simplex.st({ txDf: 1500, transmitting: true });
+  assert.deepEqual(simplex.sent, [], 'simplex: nothing happens');
+
+  const unknown = rig({ mode: 'FT8', dialHz: 14_074_000, txEnabled: true });
+  unknown.hub.readShift = async () => ({ rid: null, shift: null });
+  unknown.st({ txDf: 1500 }); await tick();
+  assert.deepEqual(unknown.sent, [], 'no rig to ask: nothing is stopped');
+
+  // the shift could not be cleared yet and WSJT-X keys anyway: halted at once
+  const keyed = rig({ mode: 'FT8', dialHz: 14_074_000, txEnabled: true });
+  keyed.hub.readShift = async () => ({ rid: 1, shift: '-' });
+  keyed.hub.clearShift = () => new Promise<void>(() => {});
+  keyed.st({ txDf: 1500 }); await tick();
+  keyed.st({ txDf: 1500, transmitting: true });
+  assert.deepEqual(keyed.sent, ['halt(auto-only)', 'HALT(now)']);
+  assert.match(keyed.hub.json().instances[0]!.notice!.text, /Transmit stopped: the radio has a repeater shift \(DUP-\)/);
+});
+
 test('wsjtx: signal widths by submode, the MSK144 span, and FT4 periods from the mode', () => {
   assert.equal(signalHz('JT65', 'C'), 712);
   assert.equal(signalHz('Q65', 'C', 30), 868);

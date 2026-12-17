@@ -214,6 +214,15 @@ test('calendar: followed nets, own nets and skeds, hamfests, contests; check-ins
     assert.equal(stats.of, 4); // Jun 30, Jul 7, 14, 21: the Tuesdays since the net was added (Jun 30 local), not tonight's
     const next = upNext(log, 2);
     assert.deepEqual(next.map((e) => e.title), ['Lunch Net', 'Club net']);
+    // the Nets page's Up next: every directory net with a time in the next two days, followed or not, marked
+    const all = upNext(log, 50, true);
+    assert.ok(all.length > 2 && all.some((e) => e.source === 'directory' && !e.following), 'unfollowed directory nets come too');
+    assert.equal(all.find((e) => e.title === 'Lunch Net')!.following, true);
+    assert.equal(all.find((e) => e.title === 'Club net')!.following, true, 'your own nets count as followed');
+    assert.ok(!all.some((e) => e.title === 'Hidden net'), 'an own net you stopped following stays off');
+    assert.ok(all.every((e) => e.date <= '2026-07-30'), 'two days ahead');
+    assert.deepEqual(all.map((e) => e.start), [...all.map((e) => e.start)].sort(), 'soonest first');
+    assert.equal(new Set(all.map((e) => `${e.source}:${e.ref}`)).size, all.length, 'each net once, at its next time');
 
     assert.deepEqual(hamfests(log, { upcoming: true }).map((h) => h.name), ['Radiofest', 'Superfest']);
     const failing = await calendar(log, { contestFeed: async () => { throw new Error('feed down'); } });

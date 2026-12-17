@@ -478,6 +478,50 @@ function Hamfests({ list, source }: { list: Hamfest[]; source: SourceState }) {
   );
 }
 
+// ─── Up next ─────────────────────────────────────────────────────────────────
+
+/** "On now", "In 25 min", "In 2 h 10 min", else the day and time. */
+function whenText(e: CalEvent, now: number, today: string): string {
+  const t = e.start ? Date.parse(e.start) : NaN;
+  if (!Number.isFinite(t)) return e.date === today ? 'Today' : short(e.date);
+  const min = Math.round((t - now) / 60000);
+  if (min <= 0) return 'On now';
+  if (min < 60) return `In ${min} min`;
+  if (min < 180) return `In ${Math.floor(min / 60)} h ${min % 60} min`;
+  const day = e.date === today ? 'Today' : e.date === addDays(today, 1) ? 'Tomorrow' : DAY_NAMES[wday(e.date)]!;
+  return `${day} ${e.time ?? ''}`.trim();
+}
+
+function UpNext({ now, today, note }: { now: number; today: string; note: (s: string) => void }) {
+  const tick = Math.floor(now / 60000);
+  const next = useLoad(() => netsApi.nextAll(5), [tick]);
+  const list = next.data;
+  return (
+    <section className="card" aria-label="Up next" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: '2px 8px', flexWrap: 'wrap' }}>
+        <h2 style={{ margin: 0, fontSize: 17, whiteSpace: 'nowrap' }}>Up next</h2>
+        <span style={{ fontSize: 12, color: 'var(--muted)' }}>The next nets in the directory and your own, each at its next time</span>
+      </div>
+      {next.error && !list ? <Failed error={next.error} retry={next.reload} /> : !list ? <Loading what="Loading the next nets" /> : list.length === 0 ? (
+        <div style={{ fontSize: 13, color: 'var(--muted)' }}>No nets in the next two days.</div>
+      ) : list.map((e) => (
+        <div key={e.id} style={{ ...box, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 13, fontWeight: 600, color: whenText(e, now, today) === 'On now' ? 'var(--green)' : '#0058B0', minWidth: 84 }}>{whenText(e, now, today)}</span>
+              <span style={{ fontSize: 15, fontWeight: 600 }}>{e.kind === 'sked' ? `Sked · ${e.title}` : e.title}</span>
+              {e.following && <span className="chip ok">Following</span>}
+              {e.cancelled && <span className="chip bad">Canceled</span>}
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--ink2)', marginTop: 2 }}>{[e.freq, e.mode, e.sponsor].filter(Boolean).join(' · ')}</div>
+          </div>
+          <TuneLog freqs={e.freqs?.length ? e.freqs : e.freq ? [e.freq] : []} mode={e.mode} name={e.title} note={note} />
+        </div>
+      ))}
+    </section>
+  );
+}
+
 // ─── Screen ──────────────────────────────────────────────────────────────────
 
 export default function Nets() {
@@ -564,6 +608,8 @@ export default function Nets() {
           <button type="button" className="btn bp" onClick={() => { setBrowsing(true); setForm(null); }}>Choose nets to follow</button>
         </section>
       )}
+
+      {!form && <UpNext now={now} today={c?.today ?? ''} note={setMsg} />}
 
       {deciding ? <Loading what="Loading the nets" /> : browsing ? (
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>

@@ -16,7 +16,7 @@ import { bandFromFreq } from '../qso.js';
 import { liveStation, newQsoProblems } from '../stations.js';
 import { positionOf } from './profiles.js';
 import { kickUploads } from '../kick.js';
-import { activeRigId, DIAL_JOBS, getRig, jobLink, readPtt, RigBusy, rigFreedAt, rigHolder, rigHooks, setRig, watcher, type CommandLink } from './rigs/index.js';
+import { activeRigId, DIAL_JOBS, getRig, jobLink, readPtt, readShift, RigBusy, rigFreedAt, rigHolder, rigHooks, setRig, setSimplex, watcher, type CommandLink } from './rigs/index.js';
 import { check60, is60m, where60 } from '../rules60.js';
 import { checkPrivileges, licenseClass } from '../privileges.js';
 import { VERSION } from '../version.js';
@@ -309,6 +309,8 @@ export interface Instance {
   /** The radio's power as last read for the 60 m rules. */
   power60?: { rid: number | null; watts: number | null; at: number };
   power60Busy?: boolean;
+  /** The radio's repeater shift as last read ('+', '-', 'None'), when, and whether a read is under way. */
+  shift?: string | null; shiftAt?: number; shiftBusy?: boolean;
   last60?: number;
   /** When Enable Tx was last turned off for being outside the license class's privileges. */
   lastPriv?: number;
@@ -718,6 +720,15 @@ export class Hub {
   /** When the operator last clicked something that transmits. */
   private repliedAt = -Infinity;
   clicked(inst: Instance): void { this.repliedAt = clock().getTime(); inst.autoReplies = { dx: '', n: 0 }; }
+
+  /** The active rig's repeater shift ('+', '-', 'None' or null). Tests replace it. */
+  readShift = async (): Promise<{ rid: number | null; shift: string | null }> => {
+    const rid = activeRigId(this.log);
+    if (!rid) return { rid: null, shift: null };
+    try { return { rid, shift: await readShift(await watcher(this.log, rid).link()) }; } catch { return { rid, shift: null }; }
+  };
+  /** Repeater shift off on the rig. Tests replace it. */
+  clearShift = (rid: number): Promise<void> => setSimplex(this.log, rid);
 
   readPower = async (): Promise<{ rid: number | null; watts: number | null }> => {
     const rid = activeRigId(this.log);
@@ -1149,7 +1160,7 @@ export class Hub {
           if (was && band && !job && !back && Date.parse(now) - (inst.dialSince ?? Infinity) > 60_000) for (const f of this.bandListeners) try { f(inst, band, mode); } catch { /* a listener never breaks the link */ }
         }
         if ((m.status.txEnabled || m.status.transmitting) && this.heldReason()) this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
-        this.watch60(inst, m.status); this.watchPrivileges(inst, m.status); this.watchStale(inst, m.status); this.watchTx(inst, m.status); this.watchTries(inst, m.status); this.watchSwr(inst, m.status);
+        this.watch60(inst, m.status); this.watchPrivileges(inst, m.status); this.watchShift(inst, m.status); this.watchStale(inst, m.status); this.watchTx(inst, m.status); this.watchTries(inst, m.status); this.watchSwr(inst, m.status);
         const before = inst.status;
         inst.status = m.status;
         try { this.boost?.onStatus(inst, before, m.status); } catch { /* it never breaks the link */ }
@@ -1435,6 +1446,38 @@ export class Hub {
     inst.lastPriv = Date.now();
     this.stop(inst, true).catch(() => {});
     this.note(inst, `Enable Tx turned off: ${why} Change the license class in Settings if it is wrong.`, 'bad');
+  }
+  /**
+   * A repeater shift (DUP+ or DUP-) left on the radio, from a repeater or a memory channel: FT8 would go out offset by
+   * it (the IC-7100's [DUP] key has no mode limit, unlike TONE). While Enable Tx is on the shift is read at most every
+   * 15 s; one found turns Enable Tx off (or halts a transmission that just started) and sets the radio to simplex.
+   */
+  private watchShift(inst: Instance, next: WStatus): void {
+    if (!next.txEnabled && !next.transmitting) return;
+    const set = (x: string | null | undefined) => x === '+' || x === '-';
+    if (next.transmitting && !inst.status?.transmitting && set(inst.shift) && Date.now() - (inst.shiftAt ?? 0) < 30_000) {
+      this.stop(inst, false).catch(() => {});
+      this.note(inst, `Transmit stopped: the radio has a repeater shift (DUP${inst.shift}) set, which moves the transmit frequency.`, 'bad');
+      return;
+    }
+    if (inst.shiftBusy || Date.now() - (inst.shiftAt ?? 0) < 15_000) return;
+    inst.shiftBusy = true;
+    this.readShift().catch(() => ({ rid: null, shift: null })).then(({ rid, shift }) => {
+      inst.shiftBusy = false;
+      inst.shiftAt = Date.now();
+      inst.shift = shift;
+      if (!rid || !set(shift)) return;
+      const on = inst.status?.transmitting;
+      this.stop(inst, !on).catch(() => {});
+      this.note(inst, `${on ? 'Transmit stopped' : 'Enable Tx turned off'}: the radio had a repeater shift (DUP${shift}) set, which moves the transmit frequency. W1GIV is setting it to simplex: press Enable Tx again.`, 'bad');
+      const clear = (n: number): void => {
+        this.clearShift(rid).then(() => { inst.shift = 'None'; }, () => {
+          if (n > 0) setTimeout(() => clear(n - 1), 3_000);
+          else this.note(inst, 'The repeater shift could not be cleared: set DUP off on the radio.', 'bad');
+        });
+      };
+      clear(5);
+    });
   }
   /** 60 m while not transmitting: turn Enable Tx off, or the power down, before WSJT-X keys. */
   private idle60(inst: Instance, next: WStatus, where: string | null, pw: Instance['power60'] | null): void {

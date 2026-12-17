@@ -264,6 +264,8 @@ export const useActiveRigState = () => useRigState('active');
 
 /** Tune the active rig. */
 export const setActiveRig = (v: { freq?: number; mode?: string; passband?: number }) => rigsApi.set('active', v);
+/** Select one of the active rig's memory channels (by its label, like "A23"): its shift and tones come with it. */
+export const tuneActiveMemory = (channel: string) => req<RigState>('/api/rigs/active/memory', { method: 'POST', json: { channel } });
 
 /** Every rig's live state keyed by id, from one stream. */
 export function useAllRigStates(): Record<number, RigState> {

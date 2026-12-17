@@ -12,6 +12,7 @@ export interface CalEvent {
   freq?: string; freqs?: string[]; mode?: string; tone?: string; ncs?: string; reminderMin?: number | null; notes?: string;
   status?: string; sponsor?: string; location?: string; address?: string; type?: string; info?: string; links?: string[];
   price?: string; timeText?: string; cancelled?: boolean; schedule?: string;
+  /** a directory net you follow, or one of your own */ following?: boolean;
   checkins?: { count: number; of: number; last: string | null };
   checkedIn?: Checkin | null;
 }
@@ -55,6 +56,8 @@ export const netsApi = {
   calendar: (p: { from?: string; to?: string; view?: 'week' | 'month' } = {}) => req<Calendar>(`/api/nets/calendar${qs(p)}`),
   /** The next followed nets and skeds (yours and followed directory nets), soonest first. */
   next: (limit = 3) => req<CalEvent[]>(`/api/nets/next?limit=${limit}`),
+  /** The next nets from the whole directory and your own (two days ahead), followed or not, soonest first. */
+  nextAll: (limit = 5) => req<CalEvent[]>(`/api/nets/next?limit=${limit}&all=1`),
   directory: (p: { q?: string; day?: string; band?: string } = {}) => req<{ nets: DirectoryNet[]; source: SourceState }>(`/api/nets/directory${qs(p)}`),
   follow: (key: string, on: boolean) => req<{ key: string; following: boolean }>(`/api/nets/directory/${encodeURIComponent(key)}/follow`, { method: on ? 'POST' : 'DELETE' }),
   mine: () => req<MyNet[]>('/api/nets/mine'),

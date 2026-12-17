@@ -184,6 +184,9 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
 - **License class privileges** (set in the setup wizard, Settings or `W1GIV_LICENSE_CLASS`: US Technician, General,
   Advanced or Extra; nothing is checked while it is unset): Enable Tx is turned off outside your class's data segments
   (47 CFR 97.301, 97.305(c)), and a transmission starting outside them is halted.
+- **No repeater shift on a data transmission**: while Enable Tx is on, the radio's repeater shift is read (every 15 s);
+  a DUP+ or DUP- left from a repeater or memory channel turns Enable Tx off, halts a transmission that starts with it,
+  and is set back to simplex.
 - **60 m rules**: outside the 5351.5 to 5366.5 kHz segment and the 5332, 5348, 5373 and 5405 kHz channels, or with a
   power that cannot be read, Enable Tx is turned off; a radio set over the 9.15 W ERP limit is turned down; a
   transmission whose forward power reads over 1.1 times the limit twice is halted; antenna gain set with
@@ -562,6 +565,9 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
 - **US 60 m rules on every change**: frequencies, modes and powers the rules do not allow are refused, the power is
   lowered to the limit when none was asked for, and a half-done change is put back to a legal state.
 - **WSJT-X taken off transmit** before the active radio is moved more than 3 kHz or to another mode.
+- **Memory channels**: select a channel on the active rig (`POST /api/rigs/active/memory`, by label like A23), with the
+  same transmit guards as a tune; on an Icom with banks the bank goes out as CI-V `08 A0 0n`. The next tune puts the
+  radio back on its VFO, and a tune to any mode but FM clears a repeater shift.
 - **CW** through the radio's keyer (hamlib send_morse), from the Contest page's F-keys: up to 200 characters, only in
   CW mode inside an amateur band and within the 60 m rules, stoppable at any time.
 - **Receive coverage** per rig (for example `0.03-199.999, 400-470`), used by the scanner and channel planning.
@@ -854,13 +860,17 @@ The station app runs on the computer beside the radio. It links WSJT-X, rigctld 
     - Several frequencies per net, each with offset, PL tone, link and location.
     - Schedules read in plain words: "Weekdays", "1st 3rd 5th Saturday", "1st Thurs (Oct to Feb) @ 7:00PM", "Tue except
       2nd", one-off dates; anything not understood is flagged.
+- **Up next** at the top of the Nets page: the next five nets (each once, at its next time, up to two days ahead) from the whole directory and your own
+  nets and skeds, followed or not, with how soon each starts ("In 25 min", "On now"), the followed ones marked, and Tune.
 - **Follow nets** to put them on your calendar.
 - **Your own nets and skeds**: frequency, mode, tone, schedule, time, length, net control, reminder, notes and status
   (proposed, confirmed, cancelled).
 - **Week and month calendar** with followed nets, your nets and skeds, hamfests and the satellite passes you picked.
 - **Check-ins**: check in from 30 minutes before a net, save the stations heard, and see your count over recent nets.
-- **Tune and log from a net**: Tune sets the radio's frequency and mode (a repeater's offset and tone are shown to set
-  by hand); Log opens the log form.
+- **Tune and log from a net**: when a memory channel on the active rig holds the net (the same frequency within 500 Hz,
+  the same mode family, and the net's CTCSS tone when it lists one, so two repeaters sharing a frequency are told
+  apart), Tune selects that channel ("Tune A23 · 147.120") and its offset and tone come with it; otherwise Tune sets
+  the frequency and mode, and a repeater's offset and tone are set by hand. Log opens the log form.
 - **Hamfests** from a sheet, with dates, place, price and website, cancelled ones marked.
 - **Reminders** for nets and skeds, 0 to 1440 minutes ahead.
 

@@ -37,7 +37,7 @@ import { Reply } from '../types.js';
 import type { Log } from '../../db.js';
 import { RigWatcher, RigctldClient, RigctldError, first, parseAddress, type Reply as RigReply, type RigState, type RigTarget } from './rigctld.js';
 import { isRxOnly, noTransmit, parseChirp, writeChirp, RX_ONLY_NOTE, TONE_MODES, DUPLEXES, POLARITIES, CROSS_MODES, SKIPS, DTCS_CODES, type MemoryInput } from './chirp.js';
-import { readProfile, parseStoredProfile, ProfileError, fitFor, shortName, channelLabel, channelFromLabel, readChannelSettings, levelWatts, wattsLevel, homePoint, fromHome, type RigProfile } from './fit.js';
+import { readProfile, parseStoredProfile, ProfileError, fitFor, shortName, channelLabel, channelFromLabel, bankIndex, readChannelSettings, levelWatts, wattsLevel, homePoint, fromHome, type RigProfile } from './fit.js';
 import { bandFromFreq } from '../../qso.js';
 import { parseS1p } from './lab.js';
 import { clock } from '../../extras.js';
@@ -1370,6 +1370,15 @@ export async function setRig(log: Log, id: number, b: Record<string, unknown>, o
       // 60 m the dial and mode move first and the power goes up last, so a failure halfway never leaves the radio
       // on 60 m above its limit or in a mode 60 m does not allow.
       const steps: string[] = [];
+      // A radio W1GIV put on a memory channel goes back to its VFO first; and a repeater shift never follows the dial
+      // into a mode that is not FM: with DUP set the IC-7100 would transmit FT8 offset by it (its [DUP] key has no
+      // mode limit in the manual, unlike TONE, which is FM only).
+      const leaveMem = freq !== undefined && inMemory(log).has(id);
+      if (leaveMem) steps.push('V VFO');
+      if (!m || !/^(FM|FMN|WFM|PKTFM|PKTFMN|C4FM|DSTAR)$/.test(m)) {
+        const sh = await readShift(c);
+        if (sh === '+' || sh === '-') steps.push('\\set_rptr_shift None');
+      }
       const pw = level !== undefined && level !== live.level ? `L RFPOWER ${level.toFixed(3)}` : null;
       const fq = freq !== undefined ? `F ${freq}` : null, md = mode !== undefined ? `M ${mode} ${pb}` : null;
       if (in60) steps.push(...[pw, md, fq].filter((x): x is string => !!x));
@@ -1377,6 +1386,7 @@ export async function setRig(log: Log, id: number, b: Record<string, unknown>, o
       else steps.push(...[pw, fq, md].filter((x): x is string => !!x));
       try {
         for (const s of steps) await c.command(s);
+        if (leaveMem) inMemory(log).delete(id);
       } catch (e) {
         const fix = await rescue60(c, t.maxPower, live);
         if (fix && e instanceof Error) e.message = `${e.message}; ${fix}`;
@@ -1388,6 +1398,91 @@ export async function setRig(log: Log, id: number, b: Record<string, unknown>, o
   await w.refresh();
   const out = await w.touch();
   return result ? { ...out, notice: result } : out;
+}
+
+/** Rigs W1GIV put on a memory channel (tuneMemory): their next frequency change selects the VFO first. */
+const memoryRigs = new WeakMap<Log, Set<number>>();
+export function inMemory(log: Log): Set<number> {
+  let x = memoryRigs.get(log);
+  if (!x) memoryRigs.set(log, (x = new Set()));
+  return x;
+}
+
+/** The CI-V address in a rig's CI-V note ("CI-V 0x88, 19200 baud", or just "88"), or null. */
+export function civAddress(note: string): number | null {
+  const m = /0x([0-9a-f]{2})\b/i.exec(note) ?? /^\s*([0-9a-f]{2})\s*$/i.exec(note);
+  return m ? parseInt(m[1]!, 16) : null;
+}
+
+/** The rig's repeater shift: '+', '-', 'None', or null when it cannot say. */
+export async function readShift(c: CommandLink): Promise<string | null> {
+  try {
+    const r = await c.command('\\get_rptr_shift');
+    const v = (r.values['Repeater Shift'] ?? r.lines[0] ?? '').trim();
+    return v === '+' || v === '-' || v === 'None' ? v : null;
+  } catch { return null; }
+}
+
+/**
+ * Select one of the rig's memory channels (the Nets page's Tune, when the net's frequency is on the radio), so its
+ * shift, offset and tones come with it. Like a tune: WSJT-X comes off transmit first and nothing changes while the
+ * radio transmits. On a radio with banks (the IC-7100's A-E of 99) the bank is selected first: CI-V 08 A0 01-05,
+ * then 08 0001-0099 (IC-7100 manual, command table). The bank goes out raw: Hamlib 4.7.1's set_bank sends it as two
+ * BCD bytes (08 A0 00 02, icom.c BANK_NB_LEN 2), not the one byte the manual gives; its set_mem and V MEM match it.
+ */
+export async function tuneMemory(log: Log, id: number, b: Record<string, unknown>): Promise<RigState> {
+  const t = target(log, id);
+  if (!t) throw new NotFound();
+  if (t.control !== 'rigctld') throw new Bad('this rig is not computer controlled');
+  if (!parseAddress(t.address)) throw new Bad('set the rigctld address (the shack Pi) for this rig first');
+  const r = rigRows(log, 'WHERE r.id = ?', id)[0];
+  const p = parseStoredProfile(r?.profile);
+  const ch = typeof b.channel === 'string' && !/^\d+$/.test(b.channel) ? channelFromLabel(p, b.channel) : Number(b.channel);
+  if (!ch || !Number.isInteger(ch) || ch < 1 || (r?.channels && ch > r.channels)) throw new Bad('send the channel to select (its number or its label, like A23)');
+  // a radio that numbers straight through (the IC-R7100's 000-899) is sent its plain number
+  const bank = p.bankInLabel === false ? null : bankIndex(p, ch);
+  const num = bank === null ? ch - 1 + (p.numberFrom ?? 1) : ((ch - 1) % p.bankSize!) + (p.numberFrom ?? 1);
+  const civ = civAddress(r?.civ ?? '');
+  const icom = (r?.hamlib_model ?? 0) >= 3000 && (r?.hamlib_model ?? 0) < 4000;
+  if (bank !== null && !(icom && civ !== null)) throw new Bad(icom ? 'set the radio\'s CI-V address (like CI-V 0x88) on the rig first: the bank is selected by CI-V' : 'selecting a bank is only known for Icom radios so far');
+  checkBusy(log, id);
+  await rigHooks.quiet(log, id);
+  const w = watcher(log, id);
+  await withRigLock(log, id, async () => {
+    const release = acquireRig(log, id, 'a manual tune');
+    try {
+      const c = await w.link();
+      const live = await readLive(c);
+      const ptt = live.ptt ?? await readPtt(c);
+      if (ptt === null) throw new Bad('could not tell whether the radio is transmitting, so nothing was changed: try again');
+      if (ptt !== '0') throw new OnAir('the radio is transmitting: wait until it stops, then change it');
+      try { await c.command('V MEM'); } catch (e) {
+        if (rigSaidNo(e)) throw new Bad(`the radio did not take memory mode through rigctld (${e.message}), so Tune cannot select a channel on it`);
+        throw e;
+      }
+      inMemory(log).add(id);
+      if (bank !== null) {
+        const frame = [0xfe, 0xfe, civ!, 0xe0, 0x08, 0xa0, bank + 1, 0xfd];
+        const r = await c.command(`\\send_raw ${frame.length + 6} ${frame.map((x) => `x${x.toString(16).toUpperCase().padStart(2, '0')}`).join(';')}`);
+        const ans = (r.values['Send raw answer'] ?? r.lines.join(' ')).trim().split(/\s+/).slice(-2).join(' ').toUpperCase();
+        if (ans !== 'FB FD') throw new Bad(`the radio did not take bank ${channelLabel(p, ch).replace(/\d+$/, '')} (it answered ${ans || 'nothing'})`);
+      }
+      await c.command(`\\set_mem ${num}`);
+    } finally { release(); }
+  });
+  await w.refresh();
+  return { ...(await w.touch()), notice: `On channel ${channelLabel(p, ch)}.` };
+}
+
+/** Repeater shift off (simplex), and the VFO again if W1GIV left the rig on a memory channel. Not while it transmits. */
+export async function setSimplex(log: Log, id: number): Promise<void> {
+  await withRigLock(log, id, async () => {
+    const c = await watcher(log, id).link();
+    const ptt = await readPtt(c);
+    if (ptt !== '0') throw new OnAir('the radio is transmitting');
+    if (inMemory(log).has(id)) { await c.command('V VFO'); inMemory(log).delete(id); }
+    await c.command('\\set_rptr_shift None');
+  });
 }
 
 // The newest power asked for, per rig: an older one still waiting for a transmission to end gives way to it.
@@ -1612,6 +1707,7 @@ const routes: Route[] = ([
   } },
   { method: 'POST', path: R('/(?<id>\\d+|active)/morse'), handle: async (c) => sendMorse(c.log, resolveId(c.log, c.params.id!), obj(await parseJsonBody(c))) },
   { method: 'POST', path: R('/(?<id>\\d+|active)/set'), handle: async (c) => setRigWhenClear(c.log, resolveId(c.log, c.params.id!), obj(await parseJsonBody(c))) },
+  { method: 'POST', path: R('/(?<id>\\d+|active)/memory'), handle: async (c) => tuneMemory(c.log, resolveId(c.log, c.params.id!), obj(await parseJsonBody(c))) },
 ] as Route[]).map((r) => ({ ...r, handle: wrap(r.handle) }));
 
 export const rigs: Feature = {

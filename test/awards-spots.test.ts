@@ -21,7 +21,7 @@ import { neededAlerts, ALERT_EVERY_MS } from '../web/src/components/spots/alerts
 import { needLabel } from '../web/src/components/spots/needs.ts';
 import { logFormUrl, spotLogUrl } from '../web/src/components/spots/links.ts';
 import { unassisted } from '../web/src/components/spots/contestGuard.ts';
-import { parseNetFreq } from '../web/src/components/nets/netFreq.ts';
+import { netChannel, netTone, parseNetFreq } from '../web/src/components/nets/netFreq.ts';
 import { passRecord } from '../web/src/components/sats/passRecord.ts';
 import type { Spot as WebSpot } from '../web/src/api/spots.ts';
 import type { SatInfo } from '../web/src/api/sats.ts';
@@ -271,4 +271,21 @@ test('log a pass: what LoTW needs to match a satellite contact', () => {
   assert.ok('rec' in lin && lin.rec.FREQ === undefined && lin.rec.SAT_NAME === 'RS-44', 'no invented exact frequency');
   assert.ok('error' in passRecord({ ...base, call: '' }) && 'error' in passRecord({ ...base, time: '25:00' }) && 'error' in passRecord({ ...base, grid: 'ZZ' }));
   assert.ok('error' in passRecord({ ...base, sat: { ...iss, primary: undefined } }));
+});
+
+test('a net tunes to the channel that holds it: frequency, FM, and the tone when the net lists one', () => {
+  assert.equal(netTone('147.120+ · 123.0 Hz'), 123);
+  assert.equal(netTone('146.940 - PL 103.5'), 103.5);
+  assert.equal(netTone('3.860 LSB'), null);
+  const mem = (freq: number, mode: string, tone: number | null, label: string, rig = 1) => ({ freq, mode, tone, toneMode: tone ? 'Tone' : '', radios: [{ rig, label }] });
+  const mems = [mem(147_120_000, 'FM', 100, 'A03'), mem(147_120_000, 'FM', 123, 'A40'), mem(147_000_000, 'FM', 100, 'A10'), mem(7_258_000, 'LSB', null, 'C01'), mem(147_000_000, 'FM', 100, '007', 2)];
+  const ch = (text: string, rig = 1) => netChannel(parseNetFreq(text)!, mems, rig);
+  assert.equal(ch('147.120+ · 123.0 Hz'), 'A40', 'the tone picks the repeater');
+  assert.equal(ch('147.120+ · 100.0 Hz'), 'A03');
+  assert.equal(ch('147.120+'), null, 'two repeaters on the frequency and no tone: neither');
+  assert.equal(ch('147.120+ · 88.5 Hz'), null, 'a tone no channel holds: another repeater');
+  assert.equal(ch('147.000+'), 'A10', 'one channel, no tone listed');
+  assert.equal(ch('147.000+', 2), '007', 'on the active rig only');
+  assert.equal(ch('7.258'), 'C01');
+  assert.equal(ch('7.258 · AM'), null, 'an AM net is not the LSB channel');
 });
