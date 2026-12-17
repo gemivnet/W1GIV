@@ -38,6 +38,7 @@ const hosts = (v: string) => (v.split(',').every((h) => /^[\w.-]+$/.test(h.trim(
 const nets = (v: string) => (v.split(',').every((x) => /^!?[\d.]+(\/\d{1,2})?$/.test(x.trim())) ? null : 'addresses or ranges such as 192.0.2.0/24, separated by commas; ! in front refuses one');
 const books = (v: string) => (v.split(',').every((x) => /^[\w-]+=\S+$/.test(x.trim())) ? null : 'station=KEY pairs separated by commas');
 const lineText = (v: string) => (/[\r\n]/.test(v) ? 'one line' : null);
+const latLon = (v: string) => (/^-?\d{1,2}(\.\d+)?\s*[, ]\s*-?\d{1,3}(\.\d+)?$/.test(v.trim()) && Math.abs(Number(v.split(/[, ]+/)[0])) <= 90 && Math.abs(Number(v.split(/[, ]+/).pop())) <= 180 ? null : 'latitude, longitude in degrees, like 39.70, -105.00');
 
 /** Everything the web app can set. Anything else stays an environment variable (see docs/configuration.md). */
 export const SETTINGS: SettingDef[] = [
@@ -46,6 +47,7 @@ export const SETTINGS: SettingDef[] = [
     help: 'With a US class set, Enable Tx is turned off before WSJT-X sends data outside that class\'s privileges (47 CFR 97.301, 97.305). Not a US license, or not set: nothing is checked, and your own license and country\'s rules apply.',
     choices: LICENSE_CLASSES, check: (v) => (parseLicenseClass(v) ? null : 'one of the listed classes'),
   },
+  { key: 'W1GIV_HOME_LATLON', group: 'operator', label: 'Home position', help: 'Latitude, longitude of the station, used only for the distance and bearing of each Memories entry. Empty: the centre of the home station\'s grid square.', check: latLon },
   { key: 'LOTW_USERNAME', group: 'lotw', label: 'LoTW username', help: 'Your Logbook of The World website login, usually your callsign.', check: lineText },
   { key: 'LOTW_PASSWORD', group: 'lotw', label: 'LoTW password', help: 'The LoTW website password, used to download your QSOs and QSLs.', secret: true, check: lineText },
   { key: 'TQSL_KEY_PASSWORD', group: 'lotw', label: 'Certificate key passphrase', help: 'Protects the private key of your LoTW certificate on this server. Made for you when you request a certificate here.', secret: true, check: lineText },

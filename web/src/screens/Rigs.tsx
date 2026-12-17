@@ -32,17 +32,44 @@ function listState(r: Rig, s?: RigState): { text: string; dot: string } {
 
 const shortDate = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: '2-digit', timeZone: 'UTC' });
 
-interface Draft { name: string; maker: string; model: string; kind: string; control: string; rigctld: string; hamlibModel: string; civ: string; maxPower: string; bands: string; modes: string; channels: string; coverage: string; notes: string }
-const blank: Draft = { name: '', maker: '', model: '', kind: 'transceiver', control: 'manual', rigctld: '', hamlibModel: '', civ: '', maxPower: '', bands: '', modes: '', channels: '', coverage: '', notes: '' };
+interface Draft {
+  name: string; maker: string; model: string; kind: string; control: string; rigctld: string; hamlibModel: string; civ: string; maxPower: string; bands: string; modes: string; channels: string; coverage: string; notes: string;
+  hardware: string; firmware: string; firmwareDate: string; bootloader: string; serial: string; cable: string; serviceNotes: string;
+  // the profile: what its memory channels can hold
+  nameLen: string; tx: string; memModes: string; ctcss: string; dcs: string; tones: string; split: string; maxOffsetMhz: string; steps: string; scanLists: string; powers: string; programming: string;
+  banks: string; bankSize: string; bankWord: string; settings: string;
+}
+const blank: Draft = {
+  name: '', maker: '', model: '', kind: 'transceiver', control: 'manual', rigctld: '', hamlibModel: '', civ: '', maxPower: '', bands: '', modes: '', channels: '', coverage: '', notes: '',
+  hardware: '', firmware: '', firmwareDate: '', bootloader: '', serial: '', cable: '', serviceNotes: '',
+  nameLen: '', tx: '', memModes: '', ctcss: '', dcs: '', tones: '', split: '', maxOffsetMhz: '', steps: '', scanLists: '', powers: '', programming: '', banks: '', bankSize: '', bankWord: '', settings: '',
+};
+const yn = (v: boolean | null) => (v === null ? '' : v ? 'yes' : 'no');
+const fromYn = (v: string) => (v === 'yes' ? true : v === 'no' ? false : null);
+/** Channel settings as typed, one per line: "power: High, Low". */
+const settingsText = (o: Record<string, string[]>) => Object.entries(o).map(([k, v]) => `${k}: ${v.join(', ')}`).join('\n');
+const settingsFrom = (t: string) => Object.fromEntries(t.split('\n').map((l) => l.split(':')).filter((p) => p[0]?.trim()).map(([k, ...v]) => [k!.trim(), v.join(':').split(',').map((x) => x.trim()).filter(Boolean)]));
 const toDraft = (r: Rig): Draft => ({
   name: r.name, maker: r.maker, model: r.model, kind: r.kind, control: r.control, rigctld: r.rigctld, hamlibModel: r.hamlibModel?.toString() ?? '',
   civ: r.civ, maxPower: r.maxPower?.toString() ?? '', bands: r.bands.join(', '), modes: r.modes.join(', '), channels: r.channels?.toString() ?? '', coverage: r.coverage ?? '', notes: r.notes,
+  hardware: r.hardware, firmware: r.firmware, firmwareDate: r.firmwareDate, bootloader: r.bootloader, serial: r.serial, cable: r.cable, serviceNotes: r.serviceNotes,
+  nameLen: r.profile.nameLen?.toString() ?? '', tx: r.profile.tx, memModes: r.profile.memModes.join(', '), ctcss: yn(r.profile.ctcss), dcs: yn(r.profile.dcs), tones: r.profile.tones.join(', '), split: yn(r.profile.split),
+  maxOffsetMhz: r.profile.maxOffsetMhz?.toString() ?? '', steps: r.profile.steps.join(', '), scanLists: r.profile.scanLists?.toString() ?? '', powers: r.profile.powers, programming: r.profile.programming,
+  banks: r.profile.banks, bankSize: r.profile.bankSize?.toString() ?? '', bankWord: r.profile.bankWord, settings: settingsText(r.profile.settings),
 });
 const fromDraft = (d: Draft): RigInput => ({
   name: d.name.trim(), maker: d.maker.trim(), model: d.model.trim(), kind: d.kind as Rig['kind'], control: d.control as Rig['control'], rigctld: d.rigctld.trim(),
   hamlibModel: d.hamlibModel ? Number(d.hamlibModel) : null, civ: d.civ.trim(), maxPower: d.maxPower ? Number(d.maxPower) : null,
   bands: d.bands.split(',').map((s) => s.trim()).filter(Boolean), modes: d.modes.split(',').map((s) => s.trim()).filter(Boolean),
   channels: d.channels ? Number(d.channels) : null, coverage: d.coverage.trim(), notes: d.notes,
+  hardware: d.hardware.trim(), firmware: d.firmware.trim(), firmwareDate: d.firmwareDate.trim(), bootloader: d.bootloader.trim(), serial: d.serial.trim(), cable: d.cable.trim(), serviceNotes: d.serviceNotes,
+  profile: {
+    nameLen: d.nameLen ? Number(d.nameLen) : null, tx: d.tx.trim(), memModes: d.memModes.split(',').map((x) => x.trim()).filter(Boolean),
+    ctcss: fromYn(d.ctcss), dcs: fromYn(d.dcs), tones: d.tones.split(',').map((x) => Number(x.trim())).filter((x) => x > 0), split: fromYn(d.split), maxOffsetMhz: d.maxOffsetMhz ? Number(d.maxOffsetMhz) : null,
+    steps: d.steps.split(',').map((x) => Number(x.trim())).filter((x) => x > 0), scanLists: d.scanLists ? Number(d.scanLists) : null,
+    powers: d.powers.trim(), programming: d.programming.trim(), banks: d.banks.trim(), bankSize: d.bankSize ? Number(d.bankSize) : null, bankWord: d.bankWord.trim(),
+    settings: settingsFrom(d.settings),
+  },
 });
 
 function RigForm({ title, initial, onCancel, onSave, focus = 'name' }: { title: string; initial: Draft; onCancel: () => void; onSave: (d: Draft) => Promise<void>; focus?: keyof Draft }) {
@@ -87,7 +114,58 @@ function RigForm({ title, initial, onCancel, onSave, focus = 'name' }: { title: 
       </div>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
         {input('coverage', 'RECEIVES (MHZ)', '0.03-199.999, 400-470')}
+        {input('tx', 'TRANSMITS (MHZ)', '144-148, 420-450')}
       </div>
+      <details open={!!(d.nameLen || d.memModes || d.banks)}>
+        <summary className="lbl" style={{ cursor: 'pointer', padding: '4px 0' }}>PROFILE: WHAT ITS CHANNELS CAN HOLD</summary>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 8 }}>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            {input('nameLen', 'NAME LENGTH', '10', { inputMode: 'numeric' })}
+            {input('memModes', 'MODES A CHANNEL STORES', 'FM, NFM, AM, USB')}
+            {input('steps', 'STEPS (KHZ)', '2.5, 5, 12.5, 25')}
+          </div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            {(['ctcss', 'dcs', 'split'] as const).map((k) => (
+              <label key={k} style={{ ...fld, flex: '1 1 100px' }}><span className="lbl">{k === 'ctcss' ? 'CTCSS' : k === 'dcs' ? 'DCS' : 'SPLIT TX'}</span>
+                <select className="inp" value={d[k]} onChange={set(k)}><option value="">Not known</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+            ))}
+            {input('maxOffsetMhz', 'LARGEST OFFSET (MHZ)', '10', { inputMode: 'decimal' })}
+          </div>
+          {d.ctcss === 'yes' && (
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              {input('tones', 'CTCSS TONES IT HAS (EMPTY: ALL 50)', '67.0, 71.9, 74.4')}
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            {input('banks', 'BANKS', 'A-E')}
+            {input('bankSize', 'CHANNELS PER BANK', '99', { inputMode: 'numeric' })}
+            {input('bankWord', 'MAKER\'S WORD FOR BANK', 'memory group')}
+            {input('scanLists', 'SCAN LISTS', '3', { inputMode: 'numeric' })}
+          </div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            {input('powers', 'POWER LEVELS', 'High 5 W, Low 1 W')}
+            {input('programming', 'HOW CHANNELS GET IN', 'CHIRP, CI-V, front panel only')}
+          </div>
+          <label style={fld}><span className="lbl">CHANNEL SETTINGS (ONE PER LINE: NAME: VALUE, VALUE)</span>
+            <textarea className="inp" rows={3} value={d.settings} onChange={set('settings')} placeholder={'power: High, Low\nscanLists: 1, 2, 3, 1+2'} style={{ height: 'auto', fontFamily: 'inherit' }} /></label>
+        </div>
+      </details>
+      <details open={!!(d.firmware || d.hardware || d.serial)}>
+        <summary className="lbl" style={{ cursor: 'pointer', padding: '4px 0' }}>FOR REFERENCE: HARDWARE AND FIRMWARE</summary>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 8 }}>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            {input('hardware', 'HARDWARE', 'board or revision')}
+            {input('firmware', 'FIRMWARE', 'name and version')}
+            {input('firmwareDate', 'FLASHED', 'YYYY-MM-DD')}
+          </div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            {input('bootloader', 'BOOTLOADER', '')}
+            {input('serial', 'SERIAL NUMBER', '')}
+            {input('cable', 'PROGRAMMING CABLE AND PORT', '')}
+          </div>
+          <label style={fld}><span className="lbl">SERVICE NOTES</span><textarea className="inp" rows={2} value={d.serviceNotes} onChange={set('serviceNotes')} style={{ height: 'auto', fontFamily: 'inherit' }} /></label>
+        </div>
+      </details>
       <label style={fld}><span className="lbl">NOTES</span><input className="inp" value={d.notes} onChange={set('notes')} /></label>
       {err && <div role="alert" style={{ fontSize: 12, color: '#B0001A' }}>{err}</div>}
       <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
@@ -204,6 +282,15 @@ export default function Rigs() {
     ...(sel.modes.length ? [['Modes', sel.modes.join(' ')] as [string, string]] : []),
     ...(sel.channels ? [['Memories', `${sel.channels} channels`, true] as [string, string, boolean]] : []),
     ...(sel.coverage ? [['Receives', `${sel.coverage} MHz`, true] as [string, string, boolean]] : []),
+    ...(sel.profile.tx ? [['Transmits', `${sel.profile.tx} MHz`, true] as [string, string, boolean]] : []),
+    ...(sel.profile.banks ? [['Banks', `${sel.profile.banks.split(',')[0]}-${sel.profile.banks.split(',').pop()} of ${sel.profile.bankSize}${sel.profile.bankWord ? ` (${sel.profile.bankWord})` : ''}`] as [string, string]] : []),
+    ...(sel.profile.nameLen !== null ? [['Channel names', sel.profile.nameLen ? `${sel.profile.nameLen} characters` : 'None', true] as [string, string, boolean]] : []),
+    ...(sel.profile.memModes.length ? [['Channel modes', sel.profile.memModes.join(' ')] as [string, string]] : []),
+    ...([['CTCSS', sel.profile.ctcss], ['DCS', sel.profile.dcs], ['Split TX', sel.profile.split]] as const).filter(([, v]) => v !== null).map(([k, v]) => [k, v ? 'Yes' : 'No'] as [string, string]),
+    ...(sel.profile.scanLists ? [['Scan lists', String(sel.profile.scanLists), true] as [string, string, boolean]] : []),
+    ...(sel.profile.powers ? [['Power levels', sel.profile.powers] as [string, string]] : []),
+    ...(sel.profile.programming ? [['Programmed by', sel.profile.programming] as [string, string]] : []),
+    ...([['Hardware', sel.hardware], ['Firmware', [sel.firmware, sel.firmwareDate && `flashed ${sel.firmwareDate}`].filter(Boolean).join(', ')], ['Bootloader', sel.bootloader], ['Serial', sel.serial], ['Cable', sel.cable], ['Service', sel.serviceNotes]] as [string, string][]).filter(([, v]) => v),
   ];
   const desc = sel ? [KIND[sel.kind], sel.maker && sel.model ? `${sel.maker} ${sel.model}` : sel.model, sel.maxPower ? `${sel.maxPower} W` : ''].filter(Boolean).join(' · ') : '';
 

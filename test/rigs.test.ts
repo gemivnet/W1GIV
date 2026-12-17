@@ -277,15 +277,20 @@ test('CHIRP CSV parse and write', () => {
   assert.deepEqual(csvSplit('a,"b, c","d ""e"""'), ['a', 'b, c', 'd "e"']);
   const got = parseChirp(CHIRP);
   assert.equal(got.length, 4);
-  assert.deepEqual(got[0], { name: 'CALLING', freq: 146_520_000, mode: 'FM', offset: 0, toneMode: '', tone: null, group: 'Simplex', notes: 'simplex, national', location: 0 });
+  assert.deepEqual(got[0], {
+    name: 'CALLING', freq: 146_520_000, mode: 'FM', offset: 0, toneMode: '', tone: null, ctone: null, group: 'Simplex', notes: 'simplex, national', location: 0,
+    dtcs: null, rxDtcs: null, dtcsPolarity: '', crossMode: '', duplex: '', tstep: 5, skip: '', dvCode: null, urcall: '', rpt1call: '', rpt2call: '',
+  });
   assert.equal(got[1]!.offset, 600_000);
   assert.equal(got[1]!.tone, 107.2);
   assert.equal(got[1]!.mode, 'NFM', 'narrow FM stays narrow: most public safety and rail channels are 12.5 kHz');
   assert.equal(got[2]!.offset, -5_000_000);
   assert.equal(got[2]!.tone, 100, 'TSQL uses cToneFreq');
   assert.equal(got[3]!.offset, 600_000, 'split: offset = TX - RX');
+  assert.equal(got[3]!.duplex, 'split');
+  // written out, Power gets CHIRP's default (CHIRP refuses an empty one); everything else reads back the same
   const back = parseChirp(writeChirp(got.map((g, i) => ({ ...g, location: i }))));
-  assert.deepEqual(back, got);
+  assert.deepEqual(back.map(({ power, ...b }) => { assert.equal(power, '50W'); return b; }), got);
   assert.deepEqual(parseChirp('not,a,chirp\n1,2,3'), []);
 });
 
@@ -296,21 +301,22 @@ const CHIRP_RISKY = `Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq,cToneF
 8,BADSPLIT,146.000000,split,151.000000,,88.5,88.5,023,NN,023,Tone->Tone,FM,5.00,,,,,,,
 `;
 
-test('CHIRP: Duplex off is kept as receive only, DTCS and Cross go into the notes, an out-of-band split is refused', () => {
+test('CHIRP: Duplex off is kept as receive only, DTCS and Cross are kept in their fields, an out-of-band split is refused', () => {
   const rejected: string[] = [];
   const got = parseChirp(CHIRP_RISKY, rejected);
   assert.deepEqual(got.map((g) => g.name), ['WX', 'DTCSRPT', 'CROSS']);
   assert.equal(rejected.length, 1);
   assert.match(rejected[0]!, /BADSPLIT.*151\.0000 MHz is outside the amateur bands/);
-  assert.equal(got[0]!.notes, 'RX only (CHIRP Duplex off); weather');
+  assert.equal(got[0]!.duplex, 'off');
+  assert.equal(got[0]!.notes, 'weather');
   assert.equal(got[0]!.location, 5);
-  assert.equal(got[1]!.notes, 'CHIRP tone mode DTCS 047 NR');
-  assert.equal(got[1]!.toneMode, '');
-  assert.equal(got[2]!.notes, 'CHIRP tone mode Cross Tone->DTCS');
-  // written back out, Duplex off survives and nothing is doubled
+  assert.deepEqual([got[1]!.toneMode, got[1]!.dtcs, got[1]!.rxDtcs, got[1]!.dtcsPolarity], ['DTCS', 47, 47, 'NR']);
+  assert.equal(got[1]!.notes, '');
+  assert.deepEqual([got[2]!.toneMode, got[2]!.crossMode, got[2]!.tone, got[2]!.dtcs], ['Cross', 'Tone->DTCS', 88.5, 23]);
+  // written back out, every field survives
   const back = parseChirp(writeChirp(got.map((g) => ({ ...g, location: g.location ?? 0 }))));
   assert.match(writeChirp([{ ...got[0]!, location: 5 }]).split('\r\n')[1]!, /^5,WX,162\.550000,off,/);
-  assert.deepEqual(back.map((b) => b.notes), got.map((g) => g.notes));
+  assert.deepEqual(back.map(({ power: _p, ...b }) => b), got);
   // CHIRP refuses a row with an empty Power ("Invalid power specification"): the radio's maximum, else CHIRP's 50 W
   const cells = (csv: string) => { const [h, row] = csv.split('\r\n'); const hs = csvSplit(h!); return csvSplit(row!)[hs.indexOf('Power')]; };
   assert.equal(cells(writeChirp([{ ...got[0]!, location: 1 }])), '50W');
@@ -329,7 +335,8 @@ test('channel numbers start at 1 and stay inside the radio', () => {
   assert.throws(() => assignSlot(log, m.id, radio.id, 0), /channels start at 1/);
   assert.throws(() => assignSlot(log, m.id, radio.id, -2), /channels start at 1/);
   assert.throws(() => assignSlot(log, m.id, radio.id, 4), /outside the radio's 3 channels/);
-  assert.deepEqual(assignSlot(log, m.id, radio.id, 3), { rig: radio.id, channel: 3 });
+  const at = assignSlot(log, m.id, radio.id, 3);
+  assert.deepEqual([at.rig, at.channel, at.label], [radio.id, 3, '003']);
 });
 
 test('memories: CRUD, radio channel plans, CHIRP import dedupes, export per radio', () => {
@@ -339,17 +346,18 @@ test('memories: CRUD, radio channel plans, CHIRP import dedupes, export per radi
   assert.deepEqual(importChirp(log, CHIRP, { rig: radio.id }), { rows: 4, added: 4, skipped: 0, rejected: [], moved: [{ name: 'CALLING', location: 0, channel: 4 }] });
   assert.equal(importChirp(log, CHIRP).added, 0, 'the same file twice adds nothing');
   assert.equal(listMemories(log).length, 4);
-  assert.deepEqual(listMemories(log).find((m) => m.name === 'RPT1')!.radios, [{ rig: radio.id, channel: 1 }]);
-  assert.deepEqual(listMemories(log).find((m) => m.name === 'SPLIT')!.radios, [{ rig: radio.id, channel: 3 }]);
+  const at = (name: string) => listMemories(log).find((m) => m.name === name)!.radios.map((r) => ({ rig: r.rig, channel: r.channel }));
+  assert.deepEqual(at('RPT1'), [{ rig: radio.id, channel: 1 }]);
+  assert.deepEqual(at('SPLIT'), [{ rig: radio.id, channel: 3 }]);
   const m = saveMemory(log, { name: 'Test simplex', freq: 446.0, mode: 'fm', group: 'Simplex' });
   assert.equal(m.freq, 446_000_000);
   assert.equal(m.mode, 'FM');
   assert.throws(() => assignSlot(log, m.id, radio.id, 1), /already used/);
-  assert.deepEqual(assignSlot(log, m.id, radio.id), { rig: radio.id, channel: 5 });
+  assert.equal(assignSlot(log, m.id, radio.id).channel, 5);
   const m2 = saveMemory(log, { name: 'Second', freq: 145_550_000 });
   assert.throws(() => assignSlot(log, m2.id, radio.id), /outside the radio's 5 channels/);
   log.db.prepare('DELETE FROM rigs_memories WHERE name = ?').run('SPLIT');
-  assert.deepEqual(assignSlot(log, m2.id, radio.id), { rig: radio.id, channel: 3 });
+  assert.equal(assignSlot(log, m2.id, radio.id).channel, 3);
   const edited = saveMemory(log, { offset: 0.6, tone: 100 }, m.id);
   assert.equal(edited.offset, 600_000);
   assert.equal(edited.toneMode, 'Tone');
@@ -734,5 +742,5 @@ test('rigs: receive coverage is checked and stored in one spelling; a whole grou
   const r = planGroup(log, ht.id, 'Scan');
   assert.deepEqual(r, { added: 2, already: 1, outside: ['Air'], mode: ['P25 ch'], full: ['Rail 3'] });
   assert.deepEqual(listMemories(log).filter((m) => m.radios.some((s) => s.rig === ht.id)).map((m) => m.name).sort(), ['Fire', 'Rail', 'Rail 2']);
-  assert.throws(() => planGroup(log, ht.id, 'Nothing'), /no entries in the group Nothing/);
+  assert.throws(() => planGroup(log, ht.id, 'Nothing'), /no entries in the category Nothing/);
 });
