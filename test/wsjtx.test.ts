@@ -566,13 +566,31 @@ test('wsjtx: the desktop helper gets a lower level only on a fresh reading with 
   at('00:00.000'); st({});
   assert.deepEqual(hub.audioReport(0.8), { volume: null, pollMs: 5000 }, 'idle: nothing, poll slowly');
   at('00:01.000'); st({ txEnabled: true, transmitting: true });
-  const i = inst() as unknown as { meter: { at: string; alc: number; fwd: number; setW: number; swr: null; peakSwr: null; band: string } };
-  i.meter = { at: new Date(Date.parse(process.env.W1GIV_FAKE_NOW!)).toISOString(), alc: 0.77, fwd: 24, setW: 25, swr: null, peakSwr: null, band: '20M' };
-  assert.deepEqual(hub.audioReport(0.8), { volume: 0.56, pollMs: 1000 });
-  assert.deepEqual(hub.audioReport(0.56), { volume: null, pollMs: 1000 }, 'the next step waits for a reading at the new level');
-  at('00:05.000');
+  type Sample = { t: number; alc?: number; fwd?: number };
+  const i = inst() as unknown as { meter: { at: string; alc: number; fwd: number; setW: number; swr: null; peakSwr: null; band: string; samples: Sample[] } };
+  const t0 = Date.parse(process.env.W1GIV_FAKE_NOW!);
+  const read = (sec: number, alc: number, fwd: number) => { at(`00:${String(sec).padStart(2, '0')}.000`); i.meter.samples.push({ t: Date.parse(process.env.W1GIV_FAKE_NOW!), alc, fwd }); i.meter.at = new Date(Date.parse(process.env.W1GIV_FAKE_NOW!)).toISOString(); };
+  i.meter = { at: new Date(t0).toISOString(), alc: 0.77, fwd: 24, setW: 25, swr: null, peakSwr: null, band: '20M', samples: [] };
+  read(2, 0.9, 10); read(3, 0.9, 12);
+  assert.equal(hub.audioReport(0.8).volume, null, 'the first 4 s (power ramping up) are not judged');
+  read(5, 0.77, 24); read(6, 0.78, 24);
+  assert.equal(hub.audioReport(0.8).volume, null, 'two readings are not enough');
+  read(7, 0.76, 24);
+  assert.deepEqual(hub.audioReport(0.8), { volume: 0.56, pollMs: 1000 }, 'ALC 77% over three readings: down hard');
+  assert.deepEqual(hub.audioReport(0.56), { volume: null, pollMs: 1000 }, 'the next step waits for readings at the new level');
+  at('00:12.000');
   assert.equal(hub.audioReport(0.56).volume, null, 'a reading 4 s old is not used');
   assert.match(hub.json().audio.reason!, /ALC 77%: drive down/);
+
+  // one ALC spike in a quiet transmission with the output short: the drive goes up, not down (W6ACT, 2026-12-17)
+  at('00:30.000'); st({ txEnabled: true, transmitting: false });
+  at('00:31.000'); st({ txEnabled: true, transmitting: true });
+  i.meter = { at: new Date(Date.parse(process.env.W1GIV_FAKE_NOW!)).toISOString(), alc: 0, fwd: 0, setW: 29, swr: null, peakSwr: null, band: '40M', samples: [] };
+  read(35, 0.06, 17.2); read(36, 0.31, 17.2);
+  assert.equal(hub.audioReport(0.27).volume, null);
+  read(37, 0.08, 17.2);
+  assert.equal(hub.audioReport(0.27).volume, 0.29, 'median ALC 8% and 17 W of 29 W: up');
+  assert.match(hub.json().audio.reason!, /ALC 8%, 17.2 W of 29 W: drive up/);
   assert.equal(hub.json().audio.helper, true);
 });
 
