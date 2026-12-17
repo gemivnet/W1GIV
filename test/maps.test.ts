@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { Log } from '../src/db.ts';
 import { parseStations } from '../src/config.ts';
 import { applySchemas } from '../src/features/index.ts';
-import { gridRegion, mapOf, rebuildDay, refreshHeard, regionAt, shape, veProvince } from '../src/features/maps.ts';
+import { gridRegion, mapOf, mapViaOf, rebuildDay, refreshHeard, regionAt, shape, veProvince, type MapVia } from '../src/features/maps.ts';
 
 const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
 // cty.csv rows (invented subset of the real format): US, Alaska, Hawaii, Canada, Germany, Japan
@@ -90,6 +90,26 @@ test('maps: confirmed by LoTW, QRZ, either, or both (each by one contact or two)
   assert.deepEqual(conf('all'), ['US-OH']);
   const oh = mapOf(log, 'state', { via: 'all' }).regions.find((r) => r.id === 'US-OH')!.contacts;
   assert.deepEqual(oh.map((c) => [c.call, c.lotw, c.qrz, c.confirmed]).sort(), [['W8ZZA', true, false, false], ['W8ZZB', false, true, false]], 'no one contact has both');
+});
+
+test('maps: confirmed by a Club Log match, on the map only (2026-12-16)', () => {
+  const log = setup();
+  qso(log, { CALL: 'W8ZZA', GRIDSQUARE: 'EN82', STATE: 'OH', CQZ: '4', ITUZ: '8', DXCC: '291' });
+  qso(log, { CALL: 'W9ZZC', GRIDSQUARE: 'EN70', STATE: 'IN', CQZ: '4', ITUZ: '8', DXCC: '291' });
+  qso(log, { CALL: 'K1ZZB', GRIDSQUARE: 'FN42' }); // no state: a match cannot place what the log does not say
+  const id = (call: string) => (log.db.prepare('SELECT id FROM qsos WHERE call = ?').get(call) as { id: number }).id;
+  const put = log.db.prepare("INSERT INTO clublog_qsos (qso_id, call, qsoid, hash, status, uploaded_at, matched_at, at) VALUES (?, 'N0CALL', 'x', 'h', 'uploaded', '2026-12-01', ?, '2026-12-01')");
+  put.run(id('W8ZZA'), '2026-12-02T00:00:00Z'); put.run(id('W9ZZC'), null); put.run(id('K1ZZB'), '2026-12-02T00:00:00Z');
+  const conf = (kind: Parameters<typeof mapOf>[1], via: MapVia) =>
+    mapOf(log, kind, { via }).regions.filter((r) => r.contacts.some((c) => c.confirmed)).map((r) => r.id).sort();
+  assert.deepEqual(conf('state', 'clublog'), ['US-OH'], 'uploaded but not matched is not confirmed');
+  assert.deepEqual(conf('grid', 'clublog'), ['EN82', 'FN42']);
+  assert.deepEqual(conf('cq', 'clublog'), ['4'], 'a zone placed from a grid alone stays worked');
+  assert.deepEqual(conf('state', 'both'), [], 'Either still means LoTW or QRZ');
+  const oh = mapOf(log, 'state', { via: 'both' }).regions.find((r) => r.id === 'US-OH')!.contacts[0]!;
+  assert.deepEqual([oh.clublog, oh.lotw, oh.qrz, oh.confirmed], [true, false, false, false]);
+  assert.equal(mapViaOf('clublog'), 'clublog');
+  assert.equal(mapViaOf('nonsense'), 'lotw');
 });
 
 test('maps: heard here and heard me, summed per day, by span and band, only on the live station', (t) => {
