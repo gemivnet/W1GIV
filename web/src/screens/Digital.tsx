@@ -15,7 +15,7 @@ import { ALERT_SOUND } from '../alerts';
 import { ActionBar, type Act } from '../components/digital/ActionBar';
 import { BandActivity, useFilters } from '../components/digital/BandActivity';
 import { DIGITAL_CSS } from '../components/digital/css';
-import { Held, Setup } from '../components/digital/Held';
+import { Held, Setup, StartWsjtx } from '../components/digital/Held';
 import { bare, busyWith, cqText, txEnabledText, forAbout, localQso, pickQso, rowAction, rowCtx, suggestOnly, tryText, unfinished } from '../components/digital/logic';
 import { Passband } from '../components/digital/Passband';
 import { HelpButton, SoundsButton } from '../components/digital/Popovers';
@@ -221,7 +221,11 @@ export default function Digital() {
 
       <ActionBar inst={inst} rig={rig} bands={advice?.bands ?? []} act={act} narrow={narrow} tries={data?.firstTries} suggest={advice?.power ?? null} onHalt={halt} onCq={callCq} onStopCq={stopCq} cqArmed={armedNow?.target === 'CQ' ? armedNow.drop : null} />
 
-      {data && !inst && <Setup port={data.listening.port} error={data.listening.error} host={data.listening.advertise} lastHeard={data.lastHeard ?? null} />}
+      {data && !inst && <Setup port={data.listening.port} error={data.listening.error} host={data.listening.advertise} lastHeard={data.lastHeard ?? null} helper={!!data.audio?.helper} />}
+      {inst && !inst.online && data?.audio?.helper && <section className="card" role="status" aria-label="WSJT-X not sending" style={{ padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <span style={{ fontSize: 13 }}><b>WSJT-X has not been heard for a minute.</b> It may have quit or hung on the station computer.</span>
+        <StartWsjtx />
+      </section>}
 
       {inst && advanced && ctx && <Passband inst={inst} quiet={advice?.quiet ?? []} onPick={onPick} answerable={(d) => !!rowAction(d, ctx)}
         onSetRx={inst.online ? (hz) => void act(wsjtxApi.configure(inst.id, { rxDf: hz }), `Rx offset ${hz} Hz.`) : undefined} />}

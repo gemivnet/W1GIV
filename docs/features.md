@@ -587,6 +587,9 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
   passband for scans and tune; VFOs and split for Doppler tracking; shift, offset and tones too for memory jobs).
 - **Restart radio**: when the active radio stops answering for 4 seconds, the radio pages grey out and offer Restart
   radio, which has the station app restart rigctld, try a CAT power-on and restart WSJT-X.
+- **Start WSJT-X**: when WSJT-X has quit or not been heard for a minute, the Digital page (and the Station Computer
+  page, when the app reports it not running) offers Start WSJT-X. The station app starts it; one that runs without
+  sending is halted, closed and the radio's PTT turned off through rigctld first. Refused while WSJT-X is being heard.
 - **Transmit meters** in the sidebar while the radio transmits: power out of the maximum, SWR (amber at 2, red at 3) and
   ALC.
 
@@ -752,6 +755,8 @@ The station app runs on the computer beside the radio. It links WSJT-X, rigctld 
   when they go, it stops them and closes WSJT-X so it saves its settings.
 - **Keeps rigctld alive**: checked every 30 seconds and restarted with a back-off; WSJT-X restarted when the radio comes
   back (at most every 2 minutes); Halt is pressed before rigctld is ever stopped under a running WSJT-X.
+- **Says when WSJT-X is gone**: WSJT-X closed or quit while the radio is on is reported within 30 seconds as not
+  running, and is not started again by itself (it may have been closed on purpose).
 - **Sets WSJT-X up for you**: while WSJT-X is closed, only the settings the station needs are written (rig control,
   PTT, UDP link, call and grid, audio device, auto log, RR73, Hold Tx Freq), with a backup; every other line stays as it
   was. A change waits until the station is idle.

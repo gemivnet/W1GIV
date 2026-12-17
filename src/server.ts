@@ -432,7 +432,7 @@ const BUSY_WAIT_MS = 30_000;
  * What drives the radio, above all what stops it, waits for nothing: a Halt behind a busy log is no Halt. Everything
  * else that changes something waits its turn.
  */
-export const NO_WAIT = /^\/api\/(wsjtx\/(halt|reply|freetext|audio|configure|clear|replay|location|configuration|restart-rig)|tune(\/tuner)?|scanner\/(start|stop|pause|resume|skip)|sats\/track(\/stop)?|rigs\/(\d+|active)\/(set|morse))$/;
+export const NO_WAIT = /^\/api\/(wsjtx\/(halt|reply|freetext|audio|configure|clear|replay|location|configuration|restart-rig|start)|tune(\/tuner)?|scanner\/(start|stop|pause|resume|skip)|sats\/track(\/stop)?|rigs\/(\d+|active)\/(set|morse))$/;
 
 export function createApp(cfg: Config, log: Log) {
   return createServer(async (req, res) => {

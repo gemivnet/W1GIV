@@ -8,7 +8,9 @@
 //                 restarts nothing, 'dead' twice in a row restarts rigctld with a backoff of 30 s doubling to 10 min.
 //                 When the radio answers again WSJT-X is restarted once (at most every 2 min) to clear its rig errors.
 //   drive         the radio sound card's playback level as the server says (ALC); Hold Tx Freq, the Tx frequency
-//                 box and Enable Tx pressed only when the server asks; Restart radio from the site.
+//                 box and Enable Tx pressed only when the server asks; Restart radio and Start WSJT-X from the site.
+//                 WSJT-X that quits by itself is not started again (it may have been closed on purpose): the job
+//                 says so within 30 s and the site offers Start WSJT-X.
 //   noise         the receive audio, every block, to the Noise page. Receive only.
 //   vna           the NanoVNA's shell commands from the server, port open only while there is work.
 //   civ           a CI-V bus (CT-17) with several old Icoms: each served as its own rigctld port (civ.ts), receive and
@@ -28,7 +30,7 @@ import { pipeline } from 'node:stream/promises';
 import type { Client } from './client.js';
 import { editIni, wantedSettings } from './ini.js';
 import { log, logChange } from './log.js';
-import { parseModels, powerOn, rigHealth, syncRadioClock, type RigModel } from './rigctl.js';
+import { parseModels, powerOn, rigHealth, rigQuery, syncRadioClock, type RigModel } from './rigctl.js';
 import type { Devices, Platform } from './platform/types.js';
 import { RELEASE_PUBLIC_KEY, releaseSigned } from './release-key.js';
 import { CivBus, CivRadio, serveRadio } from './civ.js';
@@ -81,6 +83,7 @@ export class Agent {
   nextRig = 0;
   nextClock = 0;
   lastWsjtxRestart = 0;
+  private nextWsjtxCheck = 0;
   rigState: 'ok' | 'radio' | 'dead' | 'gone' | null = null;
   // drive
   private hold: boolean | null = null;
@@ -219,7 +222,32 @@ export class Agent {
       }
     }
     this.set('radio-watch', 'ok', this.radioPresent ? 'radio connected' : this.goneWhy ? `radio not connected: ${this.goneWhy}` : 'radio not connected');
+    await this.checkWsjtxRunning();
     return 5000;
+  }
+
+  /** Every 30 s while the station is on: WSJT-X started here and gone since (closed or quit) is reported, not hidden. */
+  async checkWsjtxRunning(): Promise<void> {
+    if (!this.stationOn || !this.wsjtxExe || this.jobs.wsjtx?.state !== 'ok' || this.now() < this.nextWsjtxCheck) return;
+    this.nextWsjtxCheck = this.now() + 30_000;
+    if ((await this.p.processes(this.p.wsjtxImage).catch(() => [{ pid: 0, cmd: '' }])).length) return;
+    this.set('wsjtx', 'off', 'not running: it was closed or quit. Start WSJT-X on the site starts it again');
+  }
+
+  /** "Start WSJT-X" from the site: started if it is not running; one that runs but sends the server nothing is
+   *  halted, closed, the radio unkeyed through rigctld, and started fresh. */
+  async startWsjtxFromSite(): Promise<void> {
+    if (!this.wsjtxExe || !this.manage()) return;
+    this.lastWsjtxRestart = this.now();
+    if ((await this.p.processes(this.p.wsjtxImage).catch(() => [])).length) {
+      log('wsjtx', 'start asked from the site, but WSJT-X runs without sending: closing it first');
+      await this.haltBeforeRigStop();
+      log('wsjtx', `close: ${await this.p.closeWsjtx(20_000).catch((e: Error) => e.message)}`);
+      // a WSJT-X killed while it keyed the radio over CAT leaves PTT on in rigctld: take it off
+      try { log('rigctld', `PTT off: ${(await rigQuery(this.rigPort(), ['T 0'], (t) => /RPRT/.test(t), 5000)).trim()}`); } catch { log('rigctld', 'PTT off: no answer'); }
+      await sleep(2000);
+    } else log('wsjtx', 'start asked from the site');
+    await this.startWsjtx();
   }
 
   async startStation(): Promise<void> {
@@ -408,13 +436,14 @@ export class Agent {
       const vol = await this.p.volumeGet(device);
       if (vol < 0) { this.set('drive', 'waiting', `no playback device named like ${device}`); return 30_000; }
       if (this.now() >= this.nextHold) { this.nextHold = this.now() + 5000; this.hold = await this.p.hold(false).catch(() => null); }
-      const r = await this.client.call<{ volume?: number | null; pollMs?: number; tickHold?: boolean; txDf?: number; enableTx?: boolean; restartRig?: boolean; restartWsjtx?: boolean }>(
+      const r = await this.client.call<{ volume?: number | null; pollMs?: number; tickHold?: boolean; txDf?: number; enableTx?: boolean; restartRig?: boolean; restartWsjtx?: boolean; startWsjtx?: boolean }>(
         '/api/wsjtx/audio', { volume: Math.round(vol * 1000) / 1000, hold: this.hold }, 5000);
       if (r.volume !== null && r.volume !== undefined) await this.p.volumeSet(device, r.volume);
       if (r.tickHold) this.hold = await this.p.hold(true).catch(() => null);
       if (r.txDf) logChange('drive.txdf', `Tx frequency ${r.txDf} Hz: ${await this.p.setTxDf(r.txDf).catch((e: Error) => e.message)}`);
       if (r.enableTx) log('drive', `Enable Tx asked by the server: ${await this.p.pressEnableTx().catch((e: Error) => e.message)}`);
       if (r.restartRig && this.manage()) await this.restartRadioLink();
+      else if (r.startWsjtx && this.manage()) await this.startWsjtxFromSite();
       if (r.restartWsjtx) await this.restartWsjtx('keyed with 0 W out: no audio reaching the radio');
       this.serverOk();
       this.set('drive', 'ok', `level ${Math.round(vol * 100)}%`);
