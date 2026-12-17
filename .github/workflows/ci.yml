@@ -68,6 +68,15 @@ jobs:
           fi
           echo "$added"
           yarn changeset status --since="origin/${{ github.base_ref }}"
+      - name: a new or changed feature (a minor or major changeset) is on the features page (docs/features.md)
+        run: |
+          base="origin/${{ github.base_ref }}"
+          feature=$(git diff --name-only --diff-filter=A "$base...HEAD" -- '.changeset/*.md' | grep -v README.md | xargs -r grep -lE '^.?w1giv.?: *(minor|major)' || true)
+          if [ -n "$feature" ] && ! git diff --name-only "$base...HEAD" -- docs/features.md | grep -q .; then
+            echo "::error::$feature adds or changes a feature: add it to docs/features.md, the list of everything W1GIV does."
+            exit 1
+          fi
+          echo "${feature:-no minor or major changeset}"
 
   personal-data:
     name: personal-data

@@ -27,6 +27,8 @@ headless Linux station image in `station/linux/`. The repository's `CLAUDE.md` m
 - Every pull request needs a **changeset**: run `yarn changeset`, pick patch, minor or major, and write one line a user
   would understand. It becomes the release note. A change with nothing for users still needs one
   (`yarn changeset --empty`).
+- A new or changed feature (a minor or major changeset) also updates `docs/features.md`, the list of everything W1GIV
+  does, published at https://w1giv.com/features/. CI refuses the pull request otherwise.
 - Every merged pull request is released at once: version bump, images, Windows installer and release notes.
 - Checks that must pass: lint, types and tests, the personal-data check, both images with their smoke tests, the
   Windows build, and the security scans.

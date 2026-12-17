@@ -27,7 +27,8 @@ must not, and only invented data (`N0CALL`, `K1ABC`, `DM79wa`) goes into code, t
 ## From pull request to release
 
 1. Every pull request carries a **changeset** (`yarn changeset`): patch, minor or major, and one line for the release
-   notes.
+   notes. A minor or major one (a new or changed feature) also updates the [features page](features.md), or CI
+   refuses the pull request.
 2. Checks: lint, types, tests, every page opened in a browser, both images built and smoke-tested (the headless
    station decodes a simulated FT8 signal; both are also built and run on an arm64 runner), the Windows installer built,
    installed and removed, the personal-data checks, CodeQL, dependency review and gitleaks.

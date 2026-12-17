@@ -5,7 +5,7 @@ import type { Config } from '../../config.js';
 import type { Log } from '../../db.js';
 import { liveStation } from '../../stations.js';
 import { Reply, type Feature } from '../types.js';
-import { bandOf, bare, hubFor, periodS, swrLimits, firstTries, triesLimit, type DecodeOut, type Instance } from '../wsjtx.js';
+import { bandOf, bare, hubFor, periodS, swrLimits, firstTries, triesLimit, wasDiscarded, type DecodeOut, type Instance } from '../wsjtx.js';
 import { gridHave, lookedUp, type GridHave, whyFor, workedOf, workedOnBand, type Why, type Worked } from './awards.js';
 import { bandsNow, quietSpots, review, sessionNow } from './bands.js';
 import { callers, chanceOf, history, learn, record, SCHEMA as CHANCE_SCHEMA, type Chance } from './chance.js';
@@ -170,6 +170,34 @@ export const DIGITAL_JOBS = {
   search: (_: Config, log: Log, a: { q: string; limit: number; capMs: number }) => search(log, a.q, a.limit, Date.now(), a.capMs),
 };
 
+const FINAL_WORD = /^(RR73|RRR|73)$/;
+const tried = new Map<string, number>();
+/**
+ * A contact they finished (their RR73, RRR or 73 to us, with reports exchanged both ways) that WSJT-X never logged,
+ * because our 73 did not go out (2026-12-16, N7ILO: the owner chose "finish first, then next", with the server logging
+ * such a contact itself as the safety net). Two periods and a few seconds after their final message, so WSJT-X's own
+ * log comes first; once per contact; never one held for review, already logged, or one the operator discarded.
+ */
+export function logFinished(cfg: Config, log: Log, now = Date.now()): string[] {
+  const hub = hubFor(log, cfg), inst = hub.pick(), done: string[] = [];
+  if (!inst?.status) return done;
+  const grace = 2 * periodS(inst.status) * 1000 + 5_000;
+  for (const [k, t] of tried) if (now - t > 3600_000) tried.delete(k);
+  for (const a of inst.addressed.values()) {
+    const last = a.message.trim().toUpperCase().split(/\s+/).at(-1) ?? '';
+    if (!FINAL_WORD.test(last) || now - a.at < grace || now - a.at > 10 * 60_000) continue;
+    const key = `${a.call}|${a.band}|${a.at}`;
+    if (tried.has(key) || wasDiscarded(a.call, a.band, a.at - 30 * 60_000)) continue;
+    tried.set(key, now);
+    try {
+      logByHand(cfg, log, hub, a.call, now);
+      hub.noteAnswer(inst, `${a.call} sent ${last} but WSJT-X did not log the contact: logged it from the messages.`);
+      done.push(a.call);
+    } catch (e) { if (!(e instanceof Refused)) throw e; }
+  }
+  return done;
+}
+
 export const digital: Feature = {
   name: 'digital',
   schema: MESSAGES_SCHEMA + TRIES_SCHEMA + CHANCE_SCHEMA + LOTW_SCHEMA,
@@ -207,11 +235,12 @@ export const digital: Feature = {
   ],
   start: (cfg, log) => {
     const quietly = (f: () => unknown) => { try { f(); } catch (e) { console.error('digital:', (e as Error).message); } };
+    const fin = setInterval(() => quietly(() => logFinished(cfg, log)), 10_000); fin.unref();
     // tries are judged without a page open too (messages are kept forever)
     const t = setInterval(() => quietly(() => settleNow(cfg, log)), 60_000); t.unref();
     const users = () => { refreshUsers(log).catch(() => {}); };
     const u0 = setTimeout(users, 90_000); u0.unref();
     const u = setInterval(users, 24 * 3600_000); u.unref();
-    return () => { for (const x of [t, u, u0]) clearInterval(x); flush(log); };
+    return () => { for (const x of [t, u, u0, fin]) clearInterval(x); flush(log); };
   },
 };

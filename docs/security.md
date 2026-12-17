@@ -15,7 +15,8 @@ What it does have:
   header `X-W1GIV: 1` and come from W1GIV's own origin, and cross-site requests for the API are refused.
 - `W1GIV_HOSTS` (the names you reach it by, comma separated) makes it refuse any other Host header, which stops DNS
   rebinding. Set it when W1GIV has a name on your network.
-- A strict Content Security Policy: the page loads nothing from other sites.
+- A strict Content Security Policy: scripts, styles, fonts and requests come only from the server itself. The one
+  thing loaded from elsewhere is an image: the QRZ photo of a looked-up call, fetched without a referrer.
 - Station computers pair with a one-time code and then use a token of their own (stored hashed on the server).
 - Passwords and keys entered in Settings are encrypted at rest (AES-256-GCM) with `data/secret.key`. The server only
   ever shows their last four characters.

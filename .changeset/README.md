@@ -14,3 +14,6 @@ Digital: the band list shows only the bands the active rig can work.
 When the pull request is merged, the release workflow turns the waiting changesets into a version number, a
 CHANGELOG.md entry, a git tag, Docker images and a GitHub Release. A change nobody running W1GIV would notice (tests,
 CI, docs typos) still needs one: `yarn changeset --empty`.
+
+A minor or major changeset means a new or changed feature: the same pull request also updates `docs/features.md`, the
+list of everything W1GIV does (https://w1giv.com/features/). CI refuses it otherwise.

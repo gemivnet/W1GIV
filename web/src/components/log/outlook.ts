@@ -23,7 +23,7 @@ export function qrzOutlook(q: Qso): string {
   if (!z) return '';
   if (z.linked === false) return 'This station has no QRZ logbook.';
   switch (z.status) {
-    case 'confirmed': return 'Confirmed there too. Awards count LoTW only.';
+    case 'confirmed': return 'Confirmed there too. The Awards page counts it when Confirmed by is set to QRZ or either.';
     case 'uploaded': return 'QRZ has it. A change here replaces its copy with the next sync.';
     case 'error': return `QRZ refused it${z.error ? `: ${z.error}` : ''}. Change it and it is tried again.`;
     case 'skip': return q.fields.APP_W1GIV_BUSTED === 'Y' ? 'Off QRZ, because it is busted.' : 'Made before QRZ logging began, so it stays off QRZ.';

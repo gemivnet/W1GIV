@@ -8,8 +8,8 @@ import { createServer, type Socket } from 'node:net';
 import { Log } from '../src/db.ts';
 import { parseStations, type Config } from '../src/config.ts';
 import { applySchemas } from '../src/features/index.ts';
-import { encode, hubFor, stampGrid, type WDecode, type WStatus } from '../src/features/wsjtx.ts';
-import { advice, digital, forget, type Only } from '../src/features/digital/index.ts';
+import { discarded, encode, hubFor, stampGrid, type WDecode, type WStatus } from '../src/features/wsjtx.ts';
+import { advice, digital, forget, logFinished, type Only } from '../src/features/digital/index.ts';
 import { flush, lastGrid, read, recordMessage, search } from '../src/features/digital/messages.ts';
 import { evidence, hearsFor } from '../src/features/digital/hears.ts';
 import { groupTries, latest, markTails, missedOn, odds, settle, type TryCtx } from '../src/features/digital/tries.ts';
@@ -561,6 +561,32 @@ test('log by hand: what was exchanged, once', async (t) => {
   o.adif(`<CALL:5>K9ZZA <MODE:3>FT8 <BAND:3>20m <QSO_DATE:8>${f.QSO_DATE} <TIME_ON:6>${f.TIME_ON} <STATION_CALLSIGN:${ME.length}>${ME} <MY_GRIDSQUARE:6>${live.grid} <EOR>`);
   assert.equal(log.qsos().length, 1);
   assert.equal(o.q()!.canLog, false);
+});
+
+test('a contact they finished that WSJT-X never logged is logged by the server, once, after two periods (2026-12-16)', (t) => {
+  const log = setup(), o = onAir(log, t);
+  o.decode('CQ K9ZZA EN51', { at: o.t0 - 2 * P });
+  o.say(0, `K9ZZA ${ME} DM79`); o.hear(1, `${ME} K9ZZA -12`); o.say(2, `K9ZZA ${ME} R-10`);
+  o.hear(3, `${ME} K9ZZA RR73`);
+  o.status({ txEnabled: false }); o.at(4, 1000);
+  assert.deepEqual(logFinished(cfg, log, o.t0 + 4 * P + 1000), [], 'WSJT-X gets two periods to log it first');
+  assert.equal(log.qsos().length, 0);
+  o.at(7);
+  assert.deepEqual(logFinished(cfg, log, o.t0 + 7 * P), ['K9ZZA']);
+  const f = JSON.parse(log.qsos()[0]!.fields) as Record<string, string>;
+  assert.deepEqual([log.qsos().length, f.RST_SENT, f.RST_RCVD, f.GRIDSQUARE], [1, '-10', '-12', 'EN51']);
+  assert.match(o.inst.notices.map((n) => n.text).join('|'), /K9ZZA sent RR73 but WSJT-X did not log the contact: logged it from the messages/);
+  assert.deepEqual(logFinished(cfg, log, o.t0 + 8 * P), [], 'once');
+  assert.equal(log.qsos().length, 1);
+  // no reports both ways: no contact, nothing logged
+  o.say(8, `W8ZZD ${ME} DM79`); o.hear(9, `${ME} W8ZZD RR73`); o.at(13);
+  assert.deepEqual(logFinished(cfg, log, o.t0 + 13 * P), []);
+  // one the operator discarded from the held list is left alone
+  o.say(14, `K5ZZQ ${ME} DM79`); o.hear(15, `${ME} K5ZZQ -05`); o.say(16, `K5ZZQ ${ME} R-07`); o.hear(17, `${ME} K5ZZQ RR73`);
+  discarded('K5ZZQ', '20M', o.t0 + 17 * P + 2000);
+  o.at(21);
+  assert.deepEqual(logFinished(cfg, log, o.t0 + 21 * P), []);
+  assert.equal(log.qsos().length, 1);
 });
 
 test('log by hand: refused when no station profile takes it, and nothing is left behind', (t) => {

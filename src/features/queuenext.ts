@@ -56,6 +56,8 @@ export function contactOn(inst: Instance, now: number): boolean {
 }
 
 const EXCHANGE = /^(R?[+-]\d{2}|RR73|RRR)$/;
+/** Our messages sent only once they have given us a report: an R-report, RR73 or RRR. */
+const THEIRS_IN = /^(R[+-]\d{2}|RR73|RRR)$/;
 /**
  * The station our transmission under way is part of a contact with: a report, R-report, RR73 or RRR to them. Any Reply,
  * Tx button click or Tx frequency change WSJT-X gets now restarts that transmission with the new message (its source:
@@ -73,12 +75,18 @@ export function sendingTo(inst: Instance): string | null {
  * The station we are partway through a contact with, which an answer to anybody else would cut off: the one our signal
  * is sending a report or RR73 to now, or, with Enable Tx on, the one in the DX Call box when it has sent us a report or
  * R-report in the last two slots (what goes out next is the rest of that contact; the server's own switch to a late
- * answer leaves WSJT-X so, with its Tx message still the CQ before it).
+ * answer leaves WSJT-X so, with its Tx message still the CQ before it). Also the one whose late answer the server is
+ * waiting for after our last try at an R-report, RR73 or RRR (inst.wait, Enable Tx off): on 2026-12-16 a click in that
+ * wait went to another station at once, the RR73 that came next was never answered with our 73, and WSJT-X never logged
+ * the contact (N7ILO). The owner: finish first, then next. A plain report they never answered is no contact yet: a CQ
+ * run still gives it up for the newest caller.
  */
 export function exchangeWith(inst: Instance, now: number): string | null {
   const st = inst.status;
   if (!st) return null;
   if (st.transmitting) return sendingTo(inst);
+  const w = inst.wait;
+  if (w && !w.replied && now <= w.until && THEIRS_IN.test(words(w.last).at(-1) ?? '')) return bare(w.dx);
   const dx = bare(st.dxCall);
   if (!st.txEnabled || !dx) return null;
   const theirs = inst.addressed.get(`${dx}|${bandOf(st.dialHz)}`);

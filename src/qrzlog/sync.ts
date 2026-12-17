@@ -3,7 +3,7 @@
 // A run, per linked station: STATUS (checks the key, notes the book's call and size), INSERT every QSO that needs
 // it one at a time (OPTION=REPLACE when QRZ already has it under a log id), then FETCH the confirmations modified
 // since the last good pull and mark the matching QSOs. A QRZ record the log lacks is only counted, never added.
-// QRZ confirmations are shown next to LoTW and never count for awards (awards read lotw_qsl only).
+// QRZ confirmations are shown next to LoTW; the Awards page counts them only when its Confirmed by is QRZ or Either.
 //
 // Polite: one request in flight, a short pause between QSOs, at most UPLOAD_CAP QSOs per run (the rest go next run),
 // and a book stops at the first AUTH answer or network failure. API keys never reach an event, the state table or
