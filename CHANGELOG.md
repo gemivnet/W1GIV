@@ -1,5 +1,12 @@
 # w1giv
 
+## 1.9.0
+
+### Minor Changes
+
+- 08f9fd6: Start WSJT-X from the site: when WSJT-X has quit or stopped sending, the Digital page and the Station Computer page
+  offer Start WSJT-X, and the station app reports WSJT-X as not running instead of "started".
+
 ## 1.8.5
 
 ### Patch Changes
