@@ -66,6 +66,8 @@ export class Agent {
   stationOn = false;
   // radio watch
   private seen: boolean | null = null;
+  /** Why the radio last counted as gone, for the log and the site. */
+  goneWhy: string | null = null;
   private seenCount = 0;
   radioPresent = false;
   // rigctld
@@ -182,6 +184,19 @@ export class Agent {
   }
 
   // ── radio watch ─────────────────────────────────────────────────────────────────────────────────────────────
+  /**
+   * What went: the radio's port, or its sound card. A port still there with no sound card of any kind is the Windows
+   * session, not the radio: Remote Desktop takes the session's sound until someone logs in at the PC itself
+   * (2026-12-17: "radio disconnected (COM6 gone)" was logged while COM6 never left).
+   */
+  async whyGone(port: string): Promise<string> {
+    const d = await this.p.devices().catch(() => null);
+    if (!d) return `${port} or the radio's sound card is gone`;
+    if (!d.serial.some((x) => x.path === port)) return `${port} gone`;
+    if (!d.capture.length && !d.playback.length) return `${port} is still there, but this session sees no sound cards at all; Remote Desktop takes them, so log in at the PC itself (or reattach the session to the console) to bring the radio back`;
+    return `${port} is still there, the radio's sound card is not`;
+  }
+
   async watchStep(): Promise<number> {
     if (!this.hello) return 5000; // nothing until the server has said what the radio is
     if (!this.manage()) {
@@ -196,10 +211,14 @@ export class Agent {
     if (now === this.seen) this.seenCount++; else { this.seen = now; this.seenCount = 1; }
     if (this.seenCount >= 2 && now !== this.radioPresent) {
       this.radioPresent = now;
-      if (now) { log('radio-watch', `radio connected (${r.port}): starting rigctld, WSJT-X and the helpers`); await this.startStation(); }
-      else { log('radio-watch', `radio disconnected (${r.port} gone): stopping the helpers, WSJT-X and rigctld`); await this.stopStation(); }
+      if (now) { this.goneWhy = null; log('radio-watch', `radio connected (${r.port}): starting rigctld, WSJT-X and the helpers`); await this.startStation(); }
+      else {
+        this.goneWhy = await this.whyGone(r.port);
+        log('radio-watch', `radio disconnected (${this.goneWhy}): stopping the helpers, WSJT-X and rigctld`);
+        await this.stopStation();
+      }
     }
-    this.set('radio-watch', 'ok', this.radioPresent ? 'radio connected' : 'radio not connected');
+    this.set('radio-watch', 'ok', this.radioPresent ? 'radio connected' : this.goneWhy ? `radio not connected: ${this.goneWhy}` : 'radio not connected');
     return 5000;
   }
 

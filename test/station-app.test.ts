@@ -104,7 +104,8 @@ class FakePlatform implements Platform {
   present = false;
   wsjtxRunning = false;
   volume = 0.4;
-  async devices(): Promise<Devices> { return { serial: [{ path: '/dev/ttyUSB0', vid: '10C4', pid: 'EA60' }], playback: ['radio-out'], capture: ['radio-in'] }; }
+  devs: Devices = { serial: [{ path: '/dev/ttyUSB0', vid: '10C4', pid: 'EA60' }], playback: ['radio-out'], capture: ['radio-in'] };
+  async devices(): Promise<Devices> { return this.devs; }
   async radioPresent() { return this.present; }
   async processes(image: string): Promise<Proc[]> { return image === 'wsjtx' && this.wsjtxRunning ? [{ pid: 4242, cmd: 'wsjtx' }] : []; }
   kill(pid: number) { this.calls.push(`kill ${pid}`); }
@@ -192,6 +193,18 @@ test('agent: the radio counts as connected only after two polls in a row; discon
   assert.equal(a.radioPresent, false);
   assert.equal(a.stationOn, false);
   assert.deepEqual(p.calls.filter((c) => c === 'noiseStop' || c === 'closeWsjtx'), ['noiseStop', 'closeWsjtx']);
+});
+
+test('agent: a disconnect says what went: the port, the sound card, or every sound card (Remote Desktop)', async () => {
+  const { a, p } = agentWith(() => HELLO());
+  await a.helloStep();
+  const port = a.config.radio!.port!;
+  p.devs = { serial: [], playback: ['radio-out'], capture: ['radio-in'] };
+  assert.equal(await a.whyGone(port), `${port} gone`);
+  p.devs = { serial: [{ path: port, vid: '10C4', pid: 'EA60' }], playback: ['speakers'], capture: ['webcam'] };
+  assert.equal(await a.whyGone(port), `${port} is still there, the radio's sound card is not`);
+  p.devs = { serial: [{ path: port, vid: '10C4', pid: 'EA60' }], playback: [], capture: [] };
+  assert.match(await a.whyGone(port), /no sound cards at all; Remote Desktop takes them/);
 });
 
 test('agent: drive sets the level and presses only what the server asks for', async () => {
