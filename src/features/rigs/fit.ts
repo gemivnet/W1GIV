@@ -165,6 +165,47 @@ export function readChannelSettings(v: unknown, p: RigProfile): Record<string, s
   return out;
 }
 
+/** The levels a profile's power text names with their watts: "LOW 1 <20 mW, MID 2 W, HIGH 5 W" gives LOW1 0.02, MID 2,
+ * HIGH 5 (the key is the level without spaces or punctuation, upper case). A level without a figure ("USER") is left out. */
+export function powerLevels(powers: string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const part of powers.split(',')) {
+    const m = part.trim().match(/^(.*?)\s*<?\s*(\d+(?:\.\d+)?)\s*(mW|W)$/i);
+    if (m && m[1]) out.set(levelKey(m[1]), m[3].toLowerCase() === 'mw' ? +m[2] / 1000 : +m[2]);
+  }
+  return out;
+}
+const levelKey = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+/** A channel's power level as CHIRP's Power column takes it, in watts ("5W", "0.125W"): CHIRP refuses a row whose Power
+ * is a level name such as "HIGH". Watts as given pass through; a level the profile cannot place gives undefined. */
+export function levelWatts(level: string | undefined, powers: string): string | undefined {
+  if (!level) return undefined;
+  const w = level.trim().match(/^(\d+(?:\.\d+)?)\s*(mW|W)?$/i);
+  const watts = w ? (w[2]?.toLowerCase() === 'mw' ? +w[1] / 1000 : +w[1]) : powerLevels(powers).get(levelKey(level));
+  return watts === undefined || !(watts > 0) ? undefined : `${+watts.toFixed(3)}W`;
+}
+
+/** The reverse, for a CHIRP CSV read into a radio: watts ("5W", "5.0W", "0.125W") to the nearest level this radio's
+ * profile lists in its power setting; a level name it already lists stays as it is. */
+export function wattsLevel(power: string | undefined, p: Pick<RigProfile, 'powers' | 'settings'>): string | undefined {
+  if (!power) return undefined;
+  const allowed = p.settings.power ?? [];
+  if (allowed.includes(power)) return power;
+  const w = power.trim().match(/^(\d+(?:\.\d+)?)\s*(mW|W)?$/i);
+  if (!w) return undefined;
+  const watts = w[2]?.toLowerCase() === 'mw' ? +w[1] / 1000 : +w[1];
+  const levels = powerLevels(p.powers);
+  let best: string | undefined; let gap = Infinity;
+  for (const name of allowed) {
+    const lw = levels.get(levelKey(name));
+    if (lw === undefined) continue;
+    const d = Math.abs(Math.log(lw / watts));
+    if (d < gap) { gap = d; best = name; }
+  }
+  return best;
+}
+
 export function parseStoredProfile(json: string | null | undefined): RigProfile {
   if (!json) return { ...EMPTY_PROFILE };
   try { return readProfile(JSON.parse(json)); } catch { return { ...EMPTY_PROFILE }; }

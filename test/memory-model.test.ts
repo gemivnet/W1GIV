@@ -7,9 +7,9 @@ import { readFileSync } from 'node:fs';
 import { parseStations } from '../src/config.ts';
 import { Log } from '../src/db.ts';
 import { rigs } from '../src/features/rigs.ts';
-import { saveRig, saveMemory, assignSlot, listMemories, planGroup, setVerified, exportChirp, importInventory } from '../src/features/rigs/index.ts';
+import { saveRig, saveMemory, assignSlot, listMemories, planGroup, setVerified, exportChirp, importChirp, importInventory } from '../src/features/rigs/index.ts';
 import { parseChirp, csvSplit } from '../src/features/rigs/chirp.ts';
-import { shortName, channelLabel, channelFromLabel, bankNames, fitFor, readProfile, homePoint, fromHome, parseLatLon, EMPTY_PROFILE } from '../src/features/rigs/fit.ts';
+import { shortName, channelLabel, channelFromLabel, bankNames, fitFor, readProfile, homePoint, fromHome, parseLatLon, EMPTY_PROFILE, powerLevels, levelWatts, wattsLevel } from '../src/features/rigs/fit.ts';
 
 const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
 const logs: Log[] = [];
@@ -138,11 +138,11 @@ test('channels: refused when they do not fit, short channel names, channel setti
   assert.deepEqual([renamed.name, renamed.settings.power], ['SPRNGFLD', 'Low'], 'renaming keeps the settings');
   const s6 = assignSlot(log, six.id, ht.id);
   assert.equal(s6.rxOnly, true);
-  // the radio's CHIRP file: its channel names, its power, and Duplex off where it may not transmit
+  // the radio's CHIRP file: its channel names, its power in watts (CHIRP refuses a level name), Duplex off where it may not transmit
   const csv = exportChirp(log, { rig: ht.id }).split('\r\n');
   const head = csvSplit(csv[0]!);
   const row = (name: string) => csv.slice(1).map((l) => csvSplit(l)).find((r) => r[head.indexOf('Name')] === name)!;
-  assert.deepEqual([row('SPRNGFLD')[head.indexOf('Location')], row('SPRNGFLD')[head.indexOf('Power')], row('SPRNGFLD')[head.indexOf('Duplex')]], ['5', 'Low', '-']);
+  assert.deepEqual([row('SPRNGFLD')[head.indexOf('Location')], row('SPRNGFLD')[head.indexOf('Power')], row('SPRNGFLD')[head.indexOf('Duplex')]], ['5', '1W', '-']);
   assert.equal(row('6m rpt')[head.indexOf('Duplex')], 'off');
   // banks: a channel by its label
   const b = assignSlot(log, rpt.id, big.id, 100);
@@ -235,4 +235,30 @@ test('an older database: DCS and receive only kept in the notes move into their 
   assert.deepEqual([by('Old DCS').toneMode, by('Old DCS').dtcs, by('Old DCS').dtcsPolarity, by('Old DCS').notes], ['DTCS', 156, 'NN', 'fire; two sources']);
   assert.deepEqual([by('Old WX').duplex, by('Old WX').notes], ['off', 'weather']);
   assert.equal(by('Old rpt').duplex, '+');
+});
+
+test('power: CHIRP gets watts for a channel\'s level, and a CHIRP CSV\'s watts come back as the radio\'s nearest level', () => {
+  const powers = 'USER, LOW 1 <20 mW, LOW 2 125 mW, MID 2 W, HIGH 5 W';
+  assert.deepEqual([...powerLevels(powers)], [['LOW1', 0.02], ['LOW2', 0.125], ['MID', 2], ['HIGH', 5]]);
+  assert.equal(levelWatts('HIGH', powers), '5W');
+  assert.equal(levelWatts('LOW2', powers), '0.125W');
+  assert.equal(levelWatts('5.0W', powers), '5W');
+  assert.equal(levelWatts('USER', powers), undefined);
+  const p = { powers, settings: { power: ['USER', 'LOW1', 'LOW2', 'MID', 'HIGH'] } };
+  assert.equal(wattsLevel('5.0W', p), 'HIGH');
+  assert.equal(wattsLevel('0.13W', p), 'LOW2');
+  assert.equal(wattsLevel('MID', p), 'MID');
+  assert.equal(wattsLevel('banana', p), undefined);
+
+  const log = freshLog();
+  const ht = saveRig(log, { name: 'Example HT', kind: 'transceiver', channels: 200, profile: { ...HT_PROFILE, powers, settings: p.settings } });
+  const e = saveMemory(log, { name: 'N0CALL Springfield', freq: 147_330_000, offset: 600_000, toneMode: 'Tone', tone: 100, group: 'Repeaters' });
+  assignSlot(log, e.id, ht.id, 1, { settings: { power: 'LOW2' } });
+  const cells = (csv: string) => { const [h, row] = csv.split('\r\n'); const hs = csvSplit(h!); return csvSplit(row!)[hs.indexOf('Power')]; };
+  assert.equal(cells(exportChirp(log, { rig: ht.id })), '0.125W');
+  // and CHIRP reads it: a CSV with that row lands on the radio at LOW2 again
+  const log2 = freshLog();
+  const ht2 = saveRig(log2, { name: 'Example HT', kind: 'transceiver', channels: 200, profile: { ...HT_PROFILE, powers, settings: p.settings } });
+  importChirp(log2, exportChirp(log, { rig: ht.id }), { rig: ht2.id });
+  assert.equal(listMemories(log2)[0]!.radios[0]!.settings.power, 'LOW2');
 });
