@@ -262,6 +262,13 @@ test('digital: a new station makes one sound, by what it is and whether it can b
   assert.deepEqual(found([['CQ K4ZZG EM73', 20]]), []);
   assert.equal(passes(dec('CQ K4ZZG EM73', 20), f, { inst: inst([]), awards: undefined, advice }), true);
   assert.equal(passes(dec('CQ W8ZZD EN82', 20), f, { inst: inst([]), awards: undefined, advice }), false, 'never contacted is no award');
+  // a grid confirmed on another band but not this one: only the last step lets it through, and it rings nothing (2026-12-16)
+  const band = { calls: { ...advice!.calls, K4ZZH: { hears: null, why: [{ kind: 'grid-band-confirm' as const, text: 'Unconfirmed grid 20m: EM74, no QRZ confirmation yet', big: false }], worked: null, missed: 0, score: 1, grid: { g: 'EM74', have: 'yes' as const } } } };
+  for (const looking of ['award', 'grid', 'gridband', 'gridconfirm'] as const) {
+    assert.equal(passes(dec('CQ K4ZZH EM74', 20), { ...f, looking }, { inst: inst([]), awards: undefined, advice: band }), looking === 'gridconfirm', looking);
+    assert.equal(passes(dec('CQ K4ZZG EM73', 20), { ...f, looking }, { inst: inst([]), awards: undefined, advice: band }), true, `${looking}: unconfirmed in general passes every step`);
+  }
+  assert.deepEqual(found([['CQ K4ZZH EM74', 20]], { advice: band, filters: { ...f, looking: 'gridconfirm' } }), []);
   assert.deepEqual(found([['K9ZZA V31ZZ -12', 20], ['K9ZZA K5ZZQ -12', 20]]), [], 'busy with someone else');
   assert.deepEqual(found([['K9ZZA V31ZZ -12', 50], ['K9ZZA V31ZZ RR73', 20]]), ['V31ZZ big'], 'free now');
   const noGrid = { calls: { ...advice!.calls, V31ZZ: { ...advice!.calls.V31ZZ!, grid: undefined } } };

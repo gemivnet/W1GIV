@@ -7,7 +7,7 @@ import { splitCall } from '../spots.js';
 import { gridContacts } from '../grids.js';
 import { lotwOf, listLoaded } from './lotw.js';
 
-export interface Why { kind: 'entity' | 'entity-band' | 'entity-confirm' | 'state' | 'state-confirm' | 'grid' | 'grid-confirm' | 'zone' | 'call'; text: string; big: boolean;
+export interface Why { kind: 'entity' | 'entity-band' | 'entity-confirm' | 'state' | 'state-confirm' | 'grid' | 'grid-confirm' | 'grid-band-confirm' | 'zone' | 'call'; text: string; big: boolean;
   /** The same in a few words, for a chip. */ short?: string;
   /** A confirmation that is not coming: they do not use LoTW, or have sent it nothing for a year. */ weak?: 'none' | 'idle' }
 export interface Worked { n: number; last: string; bands: string[] }
@@ -96,7 +96,9 @@ const noneFrom = (m: string) => `no ${m.replace(', ', ' or ')} confirmation yet`
 /**
  * What the contact would move, in the owner's order (2026-12-10): DXCC, CQ zone, state, grid; then what is only
  * unconfirmed. Unconfirmed means LoTW or QRZ has no confirmation yet (2026-12-14: "unconfirmed if it's unconfirmed on
- * one or the other"); a grid counts per band.
+ * one or the other"). A grid is unconfirmed when no band has it confirmed ('grid-confirm', what "New or unconfirmed"
+ * looks for); confirmed on another band but not this one is 'grid-band-confirm', looked for only by the last step of
+ * Looking for (the owner, 2026-12-16: "New or unconfirmed should only do unconfirmed grids in general").
  */
 export function whyFor(log: Log, call: string, band: string, grid: string | null): Why[] {
   const n = need(log), B = band.toUpperCase();
@@ -130,8 +132,12 @@ export function whyFor(log: Log, call: string, band: string, grid: string | null
   const me = missing(e), ms = state ? missing(n.states.get(state)) : null;
   if (r && e && arrl && me && canConfirm) unconfirmed('entity-confirm', `Unconfirmed DXCC: ${r.entity}`, 'Unconfirmed DXCC', me);
   if (state && arrl && ms && canConfirm) unconfirmed('state-confirm', `Unconfirmed state: ${NAMES[state]}`, `Unconfirmed state: ${state}`, ms);
-  const mg = g && /^[A-R]{2}\d{2}$/.test(g) ? missing(n.squares.get(g)?.get(B)) : null;
-  if (g && mg && canConfirm) unconfirmed('grid-confirm', `Unconfirmed grid ${B.toLowerCase()}: ${g}`, `Unconfirmed grid ${B.toLowerCase()}: ${g}`, mg);
+  const sq = g && /^[A-R]{2}\d{2}$/.test(g) ? n.squares.get(g) : undefined;
+  // in general: each of LoTW and QRZ has it confirmed on some band
+  const anyBand = sq ? [...sq.values()].reduce((a, b) => ({ lotw: a.lotw || b.lotw, qrz: a.qrz || b.qrz }), { lotw: false, qrz: false }) : undefined;
+  const mg = missing(anyBand), mb = missing(sq?.get(B));
+  if (g && mg && canConfirm) unconfirmed('grid-confirm', `Unconfirmed grid: ${g}`, `Unconfirmed grid: ${g}`, mg);
+  else if (g && mb && canConfirm) unconfirmed('grid-band-confirm', `Unconfirmed grid ${B.toLowerCase()}: ${g}`, `Unconfirmed grid ${B.toLowerCase()}: ${g}`, mb);
   if (r && e && B && arrl && !e.bands.has(B)) add('entity-band', `New DXCC on ${B.toLowerCase()}: ${r.entity}`, `New DXCC on ${B.toLowerCase()}`);
   if (!n.worked.has(workedKey(call))) add('call', 'Never contacted', 'Never contacted');
   out.sort((a, b) => Number(!!a.weak) - Number(!!b.weak) || 0);

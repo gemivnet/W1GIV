@@ -38,9 +38,14 @@ function keep<T>(log: Log, key: string, ms: number, make: () => T): T {
 export const forget = (log: Log) => kept.delete(log);
 
 /** New or unconfirmed for an award: what the page's filter of that name lets through. */
-const forAward = (w: Why) => w.kind !== 'call' && w.kind !== 'entity-band' && !w.weak;
-/** What a suggestion must be, any of them: new or unconfirmed for an award, a grid never contacted, or one not contacted on this band. */
-export type Only = 'award' | 'grid' | 'gridband';
+const forAward = (w: Why) => w.kind !== 'call' && w.kind !== 'entity-band' && w.kind !== 'grid-band-confirm' && !w.weak;
+/** A grid confirmed on other bands, not this one: only the last step of Looking for wants it. */
+const bandConfirm = (w: Why) => w.kind === 'grid-band-confirm' && !w.weak;
+/**
+ * What a suggestion must be, any of them: new or unconfirmed for an award, a grid never contacted, one not contacted
+ * on this band, or one not confirmed on this band.
+ */
+export type Only = 'award' | 'grid' | 'gridband' | 'gridconfirm';
 const GAVE_UP_MS = 20 * 60_000;
 const callOf = (cfg: Config, inst?: Instance) => (inst?.status?.deCall || liveStation(cfg.stations)?.callsign || '').toUpperCase();
 
@@ -98,11 +103,14 @@ export function advice(cfg: Config, log: Log, id?: string, only: Only[] = []) {
     const ch = us || !past || !copied.has(c) ? undefined : chanceOf(log, { snr: copied.get(c)!, heard: !!rep, heardSnr: rep?.snr ?? null, recent: past.recent(c), missed: past.missed(c), others: pile!.get(c)?.size ?? 0, band: past.band(c) });
     // a station already worked on this band is only worth a call when it calls us
     const onBand = workedOnBand(log, c, band);
-    const pts = !us && onBand ? 0 : score({ hears: h, why, missed: n, callsUs: us, chance: ch && ch.pct / 100 });
+    // a grid unconfirmed on this band only weighs when the last step of Looking for asks for it
+    const wide = only.includes('gridconfirm');
+    const asked = wide ? why : why.filter((w) => w.kind !== 'grid-band-confirm');
+    const pts = !us && onBand ? 0 : score({ hears: h, why: asked, missed: n, callsUs: us, chance: ch && ch.pct / 100 });
     const grid = gridHave(log, gridOf(c), band);
     // a grid being looked for (the page's Looking for menu) is a reason like any award
-    const sought = !!grid && ((only.includes('grid') || only.includes('gridband')) && grid.have === 'no' || only.includes('gridband') && grid.have === 'other-band');
-    const tier = tierOf({ why: sought ? [...why, { kind: 'grid', text: '', big: true }] : why, chance: ch && ch.pct / 100, missed: n, callsUs: us, workedOnBand: onBand });
+    const sought = !!grid && ((only.includes('grid') || only.includes('gridband') || wide) && grid.have === 'no' || (only.includes('gridband') || wide) && grid.have === 'other-band');
+    const tier = tierOf({ why: sought ? [...asked, { kind: 'grid', text: '', big: true }] : asked, chance: ch && ch.pct / 100, missed: n, callsUs: us, workedOnBand: onBand });
     calls[c] = { hears: h, why, ...(grid ? { grid } : {}), ...(lotw !== undefined ? { lotw } : {}), worked: workedOf(log, c), missed: n, score: pts, tier, ...(ch ? { chance: ch } : {}) };
   }
 
@@ -144,9 +152,11 @@ export function advice(cfg: Config, log: Log, id?: string, only: Only[] = []) {
       if (gone && now - gone.until < GAVE_UP_MS && !(us && decodeAt(d.utc, now) > gone.until)) continue;
       const a = calls[c];
       // "New or unconfirmed only" is ticked: nobody else is suggested either
-      const newGrid = a.grid && ((only.includes('grid') || only.includes('gridband')) && a.grid.have === 'no' || only.includes('gridband') && a.grid.have === 'other-band');
-      if (only.length && !us && !newGrid && !(only.includes('award') && a.why.some(forAward))) continue;
-      const why: Why[] = newGrid && !a.why.some((w) => w.kind === 'grid') ? [...a.why.filter((w) => w.big), { kind: 'grid', text: `New grid${a.grid!.have === 'no' ? '' : ` ${band.toLowerCase()}`}: ${a.grid!.g}`, big: true }, ...a.why.filter((w) => !w.big)] : a.why;
+      const wide = only.includes('gridconfirm');
+      const newGrid = a.grid && ((only.includes('grid') || only.includes('gridband') || wide) && a.grid.have === 'no' || (only.includes('gridband') || wide) && a.grid.have === 'other-band');
+      if (only.length && !us && !newGrid && !(only.includes('award') && a.why.some(forAward)) && !(wide && a.why.some(bandConfirm))) continue;
+      const base = wide ? a.why : a.why.filter((w) => w.kind !== 'grid-band-confirm');
+      const why: Why[] = newGrid && !base.some((w) => w.kind === 'grid') ? [...base.filter((w) => w.big), { kind: 'grid', text: `New grid${a.grid!.have === 'no' ? '' : ` ${band.toLowerCase()}`}: ${a.grid!.g}`, big: true }, ...base.filter((w) => !w.big)] : base;
       cs.push({ call: c, seq: d.seq, hears: a.hears, why, missed: a.missed, callsUs: us, chance: a.chance && a.chance.pct / 100 });
     }
     const b = pickBest(cs), ch = b && calls[b.call]?.chance;
@@ -164,7 +174,7 @@ export const digital: Feature = {
   name: 'digital',
   schema: MESSAGES_SCHEMA + TRIES_SCHEMA + CHANCE_SCHEMA + LOTW_SCHEMA,
   routes: [
-    { method: 'GET', path: '/api/digital/advice', handle: ({ cfg, log, url }) => advice(cfg, log, url.searchParams.get('id') || undefined, (url.searchParams.get('need') ?? '').split(',').filter((x): x is Only => x === 'award' || x === 'grid' || x === 'gridband')) },
+    { method: 'GET', path: '/api/digital/advice', handle: ({ cfg, log, url }) => advice(cfg, log, url.searchParams.get('id') || undefined, (url.searchParams.get('need') ?? '').split(',').filter((x): x is Only => x === 'award' || x === 'grid' || x === 'gridband' || x === 'gridconfirm')) },
     {
       method: 'GET', path: '/api/digital/review', handle: ({ cfg, log, url }) => {
         const days = Math.min(30, Math.max(1, Number(url.searchParams.get('days')) || 1));
