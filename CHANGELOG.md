@@ -1,5 +1,12 @@
 # w1giv
 
+## 1.4.0
+
+### Minor Changes
+
+- b91439b: Docs: an All features page (w1giv.com/features/), linked from the home page and first in the menu, lists everything W1GIV does. A pull request with a new or changed feature (a minor or major changeset) must update it, or CI refuses it. Docs corrections: `SATS_ACTIVE` takes NORAD numbers, LoTW's stuck-upload check runs after 72 hours, and the security page names the one image loaded from elsewhere (a QRZ photo).
+- b91439b: Digital: a contact is finished before the next call. A click while the server waits for a late answer, after reports went across, is queued until the contact ends, so their RR73 still gets your 73 and WSJT-X logs it. As a safety net, a contact they finished (their RR73, RRR or 73, reports both ways) that WSJT-X never logged is logged by the server from the messages, two periods later, unless it is held for review or was discarded. A click on the station a transmission is already going to no longer restarts it. Awards: "Confirmed by: Both" is now labelled "Either", which is what it counts; the QSO page no longer says awards count LoTW only.
+
 ## 1.3.0
 
 ### Minor Changes
