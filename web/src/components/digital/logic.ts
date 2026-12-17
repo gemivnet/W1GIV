@@ -149,10 +149,13 @@ export function unfinished(inst: WInstance, now: number): { call: string; again:
   return now < slot + 2 * P && !movedOn ? { call, again: null, movedOn } : null;
 }
 
-/** New or unconfirmed for an award: by the server's reasons, the same the row's labels say, when it has them. */
-function needs(d: WDecode, o: { inst: WInstance; awards: WsjtxReply['awards']; advice: { calls: Record<string, CallAdvice> } | null }): boolean {
+/**
+ * New or unconfirmed for an award: by the server's reasons, the same the row's labels say, when it has them. A grid
+ * confirmed on another band but not this one counts only for the last step, "Plus unconfirmed grids on this band".
+ */
+function needs(d: WDecode, f: Pick<Filters, 'looking'>, o: { inst: WInstance; awards: WsjtxReply['awards']; advice: { calls: Record<string, CallAdvice> } | null }): boolean {
   const a = d.call ? o.advice?.calls[d.call] : undefined;
-  if (a) return a.why.some((w) => w.kind !== 'call' && w.kind !== 'entity-band' && !w.weak);
+  if (a) return a.why.some((w) => w.kind !== 'call' && w.kind !== 'entity-band' && !w.weak && (w.kind !== 'grid-band-confirm' || f.looking === 'gridconfirm'));
   return d.needed === 'entity' || awardChips(d, o.inst.who?.[d.call ?? '']?.state, o.awards).length > 0;
 }
 /** A new country, zone or state, however weak. */
@@ -161,7 +164,7 @@ const rare = (d: WDecode, o: { advice: { calls: Record<string, CallAdvice> } | n
  * The band activity filters (2026-12-15, three in place of seven): callable only (CQs not worked, calls to him,
  * tail-ends and pick-ups); what he is looking for, each step including the one before; and hide long shots.
  */
-export type Looking = 'any' | 'award' | 'grid' | 'gridband';
+export type Looking = 'any' | 'award' | 'grid' | 'gridband' | 'gridconfirm';
 export interface Filters { cqOnly: boolean; looking: Looking; longShots: boolean; /** Hide other contacts' 73 and RR73 (tail-ending). */ hideTail: boolean }
 /** Without a chance yet, a station copied weaker than this is a long shot: most of those did not answer him. */
 export const LONG_SHOT_SNR = -17, LONG_SHOT_PCT = 25;
@@ -169,13 +172,15 @@ export const LONG_SHOT_SNR = -17, LONG_SHOT_PCT = 25;
 export const seeking = (f: Pick<Filters, 'looking'>) => f.looking !== 'any';
 /** The same, as the server's advice takes it. */
 export const suggestOnly = (f: Pick<Filters, 'looking'>) => f.looking === 'any' ? '' : f.looking === 'award' ? 'award' : `award,${f.looking}`;
+/** Each step of Looking for includes the ones before it. */
+const atLeast = (f: Pick<Filters, 'looking'>, l: Looking) => LOOKING.indexOf(f.looking) >= LOOKING.indexOf(l);
 /** The grid a station would add, by what he is looking for. */
 export function newGrid(a: CallAdvice | undefined, f: Pick<Filters, 'looking'>): string | null {
   const g = a?.grid;
-  return g && ((f.looking === 'grid' || f.looking === 'gridband') && g.have === 'no' || f.looking === 'gridband' && g.have === 'other-band') ? g.g : null;
+  return g && (atLeast(f, 'grid') && g.have === 'no' || atLeast(f, 'gridband') && g.have === 'other-band') ? g.g : null;
 }
 export const FILTER_KEYS: Record<keyof Filters, string> = { cqOnly: 'digital.cqOnly', looking: 'digital.looking', longShots: 'digital.longShots', hideTail: 'digital.hideTail' };
-const LOOKING: Looking[] = ['any', 'award', 'grid', 'gridband'];
+const LOOKING: Looking[] = ['any', 'award', 'grid', 'gridband', 'gridconfirm'];
 /**
  * Remembered in this browser, so leaving the page and coming back keeps them. The seven filters before 2026-12-15 are
  * read once into the three: the widest "new" box he had ticked, and long shots hidden unless his slider was at "any".
@@ -200,7 +205,7 @@ export function passes(d: WDecode, f: Filters, o: { inst: WInstance; awards: Wsj
   return (
     (!f.longShots || !longShot(d, a) || !!d.wspr || rare(d, o) || (!!d.call && bare(d.call) === bare(o.inst.status?.dxCall)))
     && (!f.cqOnly || (d.cq && !workedHere(d) && !d.notForMe) || o.action === 'tail' || o.action === 'rescue')
-    && (!seeking(f) || needs(d, o) || !!newGrid(a, f)));
+    && (!seeking(f) || needs(d, f, o) || !!newGrid(a, f)));
 }
 
 type Kind = 'call' | 'report' | 'rreport' | 'rr73' | '73';
@@ -277,7 +282,7 @@ export interface RowChip { text: string; cls: string; title?: string; color?: st
 /** Evidence that a station itself can hear us. Receivers near it are no better than chance (measured), so they do not count. */
 export const canHear = (h: Hears | null | undefined): boolean => h?.kind === 'them' || h?.kind === 'neighbor';
 
-const WHY_SHORT: Record<CallAdvice['why'][number]['kind'], string> = { entity: 'New DXCC', 'entity-band': 'New DXCC on this band', 'entity-confirm': 'Unconfirmed DXCC', state: 'New state', 'state-confirm': 'Unconfirmed state', grid: 'New grid', 'grid-confirm': 'Unconfirmed grid', zone: 'New CQ zone', call: 'Never contacted' };
+const WHY_SHORT: Record<CallAdvice['why'][number]['kind'], string> = { entity: 'New DXCC', 'entity-band': 'New DXCC on this band', 'entity-confirm': 'Unconfirmed DXCC', state: 'New state', 'state-confirm': 'Unconfirmed state', grid: 'New grid', 'grid-confirm': 'Unconfirmed grid', 'grid-band-confirm': 'Unconfirmed grid on this band', zone: 'New CQ zone', call: 'Never contacted' };
 
 /**
  * Award flags from the page's own data: the DXCC entity or US state never worked ("New DXCC", "New state: OH", blue), or

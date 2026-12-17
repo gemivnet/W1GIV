@@ -41,10 +41,10 @@ export function newStations(inst: WInstance, o: NewOptions): NewStation[] {
     if (!seek && !big) continue;
     if (o.busy && !big) continue;
     const grid = newGrid(a, o.filters);
-    // an unconfirmed grid alone lets a row through "New or unconfirmed only" but rings nothing (the owner, 2026-12-14)
-    const reasons = a?.why.filter((w) => w.kind !== 'call' && w.kind !== 'entity-band' && !w.weak) ?? [];
-    if (!grid && reasons.length && reasons.every((w) => w.kind === 'grid-confirm')) continue;
-    const why = a?.why.find((w) => w.kind !== 'call' && w.kind !== 'entity-band' && !w.weak)?.text ?? (grid ? `New grid: ${grid}` : chips[0]?.text ?? 'New DXCC');
+    // an unconfirmed grid alone lets a row through Looking for but rings nothing (the owner, 2026-12-14)
+    const reasons = a?.why.filter((w) => w.kind !== 'call' && w.kind !== 'entity-band' && !w.weak && (w.kind !== 'grid-band-confirm' || o.filters.looking === 'gridconfirm')) ?? [];
+    if (!grid && reasons.length && reasons.every((w) => w.kind === 'grid-confirm' || w.kind === 'grid-band-confirm')) continue;
+    const why = reasons[0]?.text ?? (grid ? `New grid: ${grid}` : chips[0]?.text ?? 'New DXCC');
     out.set(call, { call: d.call, key: `${call}|${d.band ?? ''}`, kind: big ? 'big' : 'small', why });
   }
   return [...out.values()];

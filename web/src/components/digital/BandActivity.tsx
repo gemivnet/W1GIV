@@ -213,6 +213,7 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
         <option value="award">New or unconfirmed</option>
         <option value="grid">Plus new grids</option>
         <option value="gridband">Plus new grids on this band</option>
+        <option value="gridconfirm">Plus unconfirmed grids on this band</option>
       </select></label>
     {box_('hideTail', 'Hide tailing', 'Hides the 73 and RR73 of contacts between other stations, so you are never offered a station just as it finishes with someone else. Calls to you and the station you are calling always show.')}
     {box_('longShots', 'Hide long shots', 'Hides stations under a 25% chance of answering (with no chance yet: heard weaker than -17 dB). Under 25%, 1 call in 10 was answered. Calls to you, the station you are calling, and a new DXCC, zone or state always show.')}

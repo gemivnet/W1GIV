@@ -9,7 +9,7 @@ import { Log } from '../src/db.ts';
 import { parseStations, type Config } from '../src/config.ts';
 import { applySchemas } from '../src/features/index.ts';
 import { encode, hubFor, stampGrid, type WDecode, type WStatus } from '../src/features/wsjtx.ts';
-import { advice, digital, forget } from '../src/features/digital/index.ts';
+import { advice, digital, forget, type Only } from '../src/features/digital/index.ts';
 import { flush, lastGrid, read, recordMessage, search } from '../src/features/digital/messages.ts';
 import { evidence, hearsFor } from '../src/features/digital/hears.ts';
 import { groupTries, latest, markTails, missedOn, odds, settle, type TryCtx } from '../src/features/digital/tries.ts';
@@ -295,7 +295,7 @@ test('why: an unconfirmed state with a station that does not use LoTW is said, b
   assert.equal(pickBest([cand('K8ZZI', { hears: h('them', 0.95), why: [ohio('K8ZZI'), { kind: 'call', text: 'Never contacted', big: false }] })])!.reason, 'Heard you 6 min ago at -12');
 });
 
-test('why: unconfirmed until LoTW and QRZ have both confirmed, naming what is missing; grids per band', () => {
+test('why: unconfirmed until LoTW and QRZ have both confirmed, naming what is missing; grids in general, then per band', () => {
   const confirm = (log: Log, id: number, by: { lotw?: boolean; qrz?: boolean }) =>
     log.db.prepare('UPDATE qsos SET lotw_qsl = ?, qrz_confirmed_at = ? WHERE id = ?').run(by.lotw ? 1 : 0, by.qrz ? '2026-06-02T00:00:00Z' : null, id);
   const lookup = (log: Log, call: string) => log.db.prepare("INSERT INTO lookup_cache (call, source, at, found, data) VALUES (?, 'qrz', ?, 1, ?)").run(call, new Date().toISOString(), JSON.stringify({ fields: { state: 'OH', dxcc: 291 } }));
@@ -314,7 +314,8 @@ test('why: unconfirmed until LoTW and QRZ have both confirmed, naming what is mi
   assert.equal(pick(l, 'state-confirm')!.text, 'Unconfirmed state: Ohio, no QRZ confirmation yet');
   assert.equal(pick(l, 'state-confirm')!.weak, undefined);
   assert.equal(pick(l, 'entity-confirm')!.short, 'Unconfirmed DXCC (QRZ)');
-  assert.equal(pick(l, 'grid-confirm')!.short, 'Unconfirmed grid 20m: EN80 (QRZ)');
+  assert.equal(pick(l, 'grid-confirm')!.short, 'Unconfirmed grid: EN80 (QRZ)', 'confirmed on no band: unconfirmed in general');
+  assert.equal(pick(l, 'grid-band-confirm'), undefined);
   // QRZ only: LoTW is missing, and a station that does not use LoTW will not bring it
   const q = run({ qrz: true }).why;
   assert.equal(pick(q, 'state-confirm')!.short, 'Unconfirmed state: OH (LoTW)');
@@ -329,8 +330,20 @@ test('why: unconfirmed until LoTW and QRZ have both confirmed, naming what is mi
     lookup(log, call);
     return whyFor(log, call, band, 'EN80').map((w) => w.short ?? w.text);
   };
+  // confirmed on 20 m: on 40 m it is unconfirmed on this band only (the owner, 2026-12-16), never in general
   assert.ok(w40('K8ZZM', '40M').includes('Unconfirmed grid 40m: EN80 (LoTW, QRZ)'));
+  assert.ok(!w40('K8ZZM', '40M').some((t) => t.startsWith('Unconfirmed grid: ')));
   assert.ok(!w40('K8ZZM', '20M').some((t) => t.startsWith('Unconfirmed')), 'on 20 m the grid and Ohio are confirmed on both');
+  // LoTW on one band and QRZ on another: each has confirmed the grid, so it is confirmed in general
+  const split = () => {
+    const log = setup();
+    for (const [c, bd, f] of [['W8ZZQ', '20M', '14.075'], ['W8ZZR', '40M', '7.074']] as const) qso(log, c, { DXCC: '291', STATE: 'OH', GRIDSQUARE: 'EN80', BAND: bd, FREQ: f });
+    log.db.prepare("UPDATE qsos SET lotw_qsl = 1 WHERE call = 'W8ZZQ'").run();
+    log.db.prepare("UPDATE qsos SET qrz_confirmed_at = '2026-06-02T00:00:00Z' WHERE call = 'W8ZZR'").run();
+    lookup(log, 'K8ZZM');
+    return whyFor(log, 'K8ZZM', '20M', 'EN80');
+  };
+  assert.deepEqual(split().filter((w) => w.kind.startsWith('grid')).map((w) => [w.kind, w.short]), [['grid-band-confirm', 'Unconfirmed grid 20m: EN80 (QRZ)']]);
 });
 
 const cand = (call: string, o: Partial<Candidate> = {}): Candidate => ({ call, seq: 1, hears: null, why: [], missed: 0, callsUs: false, ...o });
@@ -387,6 +400,24 @@ test('best: only a decode that can be answered, never during a contact', () => {
   assert.equal(s.ask().best!.call, 'JA1ZZC', 'a CQ can be dropped for it');
   s.status({ txEnabled: true, dxCall: 'W8ZZD', txMessage: `W8ZZD ${ME} DM79` });
   assert.equal(s.ask().best, null, 'a contact is on');
+});
+
+test('advice: a grid confirmed on another band is suggested only by the last step of Looking for', () => {
+  const log = setup();
+  for (const [c, bd, f] of [['W8ZZQ', '20M', '14.075'], ['W8ZZR', '40M', '7.074']] as const) qso(log, c, { DXCC: '291', STATE: 'OH', GRIDSQUARE: 'EN80', BAND: bd, FREQ: f });
+  log.db.prepare("UPDATE qsos SET lotw_qsl = 1, qrz_confirmed_at = '2026-06-02T00:00:00Z' WHERE call = 'W8ZZQ'").run();
+  log.db.prepare("INSERT INTO lookup_cache (call, source, at, found, data) VALUES ('K8ZZM', 'qrz', ?, 1, ?)").run(new Date().toISOString(), JSON.stringify({ fields: { state: 'OH', dxcc: 291 } }));
+  const s = station(log);
+  s.status({ dialHz: 7_074_000 });
+  s.decode('CQ K8ZZM EN80');
+  const ask = (only: Only[]) => { forget(log); return advice(cfg, log, undefined, only); };
+  assert.deepEqual(ask([]).calls.K8ZZM!.why.map((w) => w.kind), ['grid-band-confirm', 'call'], 'the row still says it');
+  assert.equal(ask(['award']).best, null, 'New or unconfirmed: confirmed in general, so not suggested');
+  assert.equal(ask(['award', 'gridband']).best, null);
+  assert.notEqual(ask(['award']).calls.K8ZZM!.tier, 'worth');
+  const wide = ask(['award', 'gridconfirm']);
+  assert.equal(wide.best?.call, 'K8ZZM');
+  assert.equal(wide.calls.K8ZZM!.tier, 'worth');
 });
 
 test('advice: no WSJT-X, and no frequency, are empty and not an error', () => {
