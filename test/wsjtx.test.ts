@@ -8,7 +8,7 @@ import { Log } from '../src/db.ts';
 import { parseStations, type Config } from '../src/config.ts';
 import { applySchemas } from '../src/features/index.ts';
 import { rigHooks } from '../src/features/rigs/index.ts';
-import { bandOf, cqTiming, encode, Hub, hubFor, intoSlot, logOrHold, opensQso, parse, parseMessage, pendingList, periodS, Reader, retryPending, signalHz, T, txSpan, unheard, wsjtx, type WDecode, type WStatus } from '../src/features/wsjtx.ts';
+import { bandOf, canSendGrid, cqTiming, encode, Hub, hubFor, intoSlot, logOrHold, opensQso, parse, parseMessage, pendingList, periodS, Reader, retryPending, signalHz, T, txSpan, unheard, wsjtx, type WDecode, type WStatus } from '../src/features/wsjtx.ts';
 
 const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
 const live = stations.find((s) => !s.archive)!;
@@ -301,8 +301,8 @@ test('wsjtx: calling CQ (WSJT-X\'s own or the site\'s), the first station that o
   inst().logged.unshift({ at: '2026-12-08T12:00:40.000Z', call: 'K4ABC', band: '20m', mode: 'FT8', id: 1 });
   at('00:45.000'); dec(`${me} K4ABC -10`);
   assert.deepEqual(sent, ['REPLY'], 'not a station logged on this band in the last 10 minutes');
-  at('01:15.000'); dec(`${me} K5ABC -08`);
-  assert.deepEqual(sent, ['REPLY', 'REPLY'], 'a plain report opens a QSO too');
+  at('01:15.000'); dec('K9ZZT K5ABC EM12'); dec(`${me} K5ABC -08`);
+  assert.deepEqual(sent, ['REPLY', 'REPLY'], 'a plain report opens a QSO too (from a station whose grid was heard)');
   at('01:45.000'); dec(`${me} K6ABC FN42`, { isNew: false });
   assert.deepEqual(sent, ['REPLY', 'REPLY'], 'a replayed caller is not answered');
   st({ txEnabled: false, txMessage: `CQ ${me} EM58` }); at('02:15.000'); dec(`${me} K8ABC FN42`);
@@ -335,6 +335,45 @@ test('wsjtx: a station worked from where it is now on this band is a dupe; a new
   dec(`${me} K2ZZB DM79`); dec(`${me} K6ZZF EM12`);
   const callers = hub.json().instances[0]!.callers.map((c) => c.call).sort();
   assert.deepEqual(callers, ['K1ABC', 'K6ZZF'], 'a dupe calling is no caller (no sound, no title); K1ABC counts again now it activates POTA');
+});
+
+test('wsjtx: a random (a call that could send a grid, with none known for 24 hours) is marked; special calls and known grids are not', (t) => {
+  clean(t);
+  for (const c of ['K1ABC', '5P6MJ', 'JA1ZZC', 'W1AW', 'K1ABC/P', '3DA0XX']) assert.ok(canSendGrid(c), c);
+  for (const c of ['W1AW/3', 'K4ZZD/M', 'EN35UARL', '<K1ABC>', 'VE3/K1ABC']) assert.ok(!canSendGrid(c), c);
+  const { log, st, dec, inst, hub } = rig();
+  at('00:00.100'); st();
+  const now = Date.parse(process.env.W1GIV_FAKE_NOW!);
+  const heard = (call: string, msAgo: number) => log.db.prepare('INSERT INTO digital_messages (at, band, dial, df, mode, snr, message, call) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(now - msAgo, '40M', 7074000, 1000, 'FT8', -10, `CQ ${call} EM12`, call);
+  heard('K2ZZB', 3 * 3600_000); heard('K3ZZC', 30 * 3600_000);
+  const marked = (m: string) => { dec(m); return !!inst().decodes.at(-1)!.noGrid; };
+  assert.equal(marked(`${me} K7ZZQ -07`), true, 'a tailer with no grid anywhere');
+  assert.equal(marked(`${me} K2ZZB -07`), false, 'its grid was heard 3 hours ago, on another band');
+  assert.equal(marked(`${me} K3ZZC -07`), true, 'its grid is 30 hours old');
+  assert.equal(marked(`${me} W1AW/3 -07`), false, 'a special call cannot send a grid');
+  assert.equal(marked('CQ K8ZZH EM14'), false, 'a CQ with its grid');
+  assert.equal(marked(`${me} K8ZZH -07`), false, 'and from then on');
+  assert.deepEqual(hub.json().instances[0]!.callers.map((c) => c.call).sort(), ['K2ZZB', 'K8ZZH', 'W1AW/3'], 'randoms are no callers');
+  st({ dxCall: 'K7ZZQ' });
+  assert.equal(marked(`${me} K7ZZQ -07`), false, 'the station being worked');
+});
+
+test('wsjtx: a random calling us cold, or answering our CQ, is not answered by itself', async (t) => {
+  clean(t);
+  cqTiming.waitMs = 0; t.after(() => { cqTiming.waitMs = 400; });
+  const cq = rig();
+  at('00:00.000'); cq.st({ txEnabled: true, txMessage: `CQ ${me} EM58` });
+  at('00:15.000'); cq.dec(`${me} K1ABC -07`);
+  assert.deepEqual(cq.sent, [], 'a report from a station whose grid nobody heard');
+  cq.dec(`${me} K3ABC FM18`, { df: 1700 });
+  assert.deepEqual(cq.sent, ['REPLY'], 'a caller with its grid is');
+  const { hub, st, dec, sent, inst } = rig({ dxCall: 'W8ZZM', txMessage: `W8ZZM ${me} 73` });
+  at('00:00.100'); st(); hub.clicked(inst());
+  sent.length = 0;
+  at('00:59.000'); st(); dec(`${me} K4ZZQ -05`);
+  await tick(); await tick();
+  assert.equal(sent.filter((x) => x === 'REPLY').length, 0, 'a cold call with a report and no known grid');
 });
 
 test('wsjtx: a dupe answering our CQ, or calling us cold, is not answered by itself', async (t) => {

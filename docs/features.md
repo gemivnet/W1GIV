@@ -54,7 +54,12 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
   left out of the list, the passband and the Calling you bar, whatever the filters, calls to you included, when it is
   where it was worked: its grid now (as sent, else the last one it sent) matches the logged one, or either is unknown.
   A /M, /MM, /AM or /P call counts only with its suffix and from the same grid; a POTA activator (CQ POTA, or spotted on
-  POTA) always shows. One worked from another grid is a normal row, not grey.
+  POTA) always shows. One worked from another grid is a normal row, not grey. The grid "now" is the one in the message,
+  else one the station sent in the last 24 hours.
+- **No calls from randoms**: a station that could send a grid (a standard call, not a special event, compound or /M
+  call), sent none in the message, and was heard with none in the last 24 hours, is not listed when it calls you, calls
+  CQ or ends a contact with someone (no tail-ending it), is left out of the Calling you bar and Call next, and is never
+  answered by itself. Its other rows still show, and the station you are working always does.
 - **Calling you bar**: every station that called you on this band in the last 10 minutes, with SNR and age, in a
   fixed-height bar that stays put while the list scrolls. A click answers.
 - **Click to answer**
@@ -142,10 +147,12 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
   answers the first station that replies, and, with the station app running, calls CQ again after each contact until
   Stop CQ. Without the station app, Enable Tx is clicked in WSJT-X by hand and the run ends after one contact.
     - The first station to open a contact in a period gets a report, as WSJT-X's Call 1st would, unless it was logged on
-      this band in the last 10 minutes or is a dupe (worked on this band from where it is now: see Band activity).
+      this band in the last 10 minutes, is a dupe (worked on this band from where it is now) or a random with no known
+      grid (see Band activity).
     - When your report to a caller goes unheard and another station calls you in that slot, the newest caller is
       answered.
-    - Callers already waiting when a contact ends are answered, strongest first, before the next CQ; never a dupe.
+    - Callers already waiting when a contact ends are answered, strongest first, before the next CQ; never a dupe or a
+      random.
     - With the station app, the transmit offset moves to the clearest spot before a CQ, unless the current one is
       already clear.
     - The next CQ or answer waits for the right phase of the slot, so a transmission never starts mid-slot.
@@ -761,8 +768,9 @@ The station app runs on the computer beside the radio. It links WSJT-X, rigctld 
   when they go, it stops them and closes WSJT-X so it saves its settings.
 - **Keeps rigctld alive**: checked every 30 seconds and restarted with a back-off; WSJT-X restarted when the radio comes
   back (at most every 2 minutes); Halt is pressed before rigctld is ever stopped under a running WSJT-X.
-- **Says when WSJT-X is gone**: WSJT-X closed or quit while the radio is on is reported within 30 seconds as not
-  running, and is not started again by itself (it may have been closed on purpose).
+- **Says when WSJT-X is gone**: WSJT-X closed or quit while the radio is on (started by the app or already running when
+  it started) is reported within 30 seconds as not running, and is not started again by itself (it may have been closed
+  on purpose).
 - **Sets WSJT-X up for you**: while WSJT-X is closed, only the settings the station needs are written (rig control,
   PTT, UDP link, call and grid, audio device, auto log, RR73, Hold Tx Freq), with a backup; every other line stays as it
   was. A change waits until the station is idle.

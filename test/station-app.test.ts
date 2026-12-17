@@ -264,6 +264,18 @@ test('agent: WSJT-X that quit by itself is reported, not left as started, and no
   assert.deepEqual(p.calls.filter((c) => c === 'startWsjtx'), ['startWsjtx'], 'only the start when the radio came');
 });
 
+test('agent: WSJT-X already running when the app starts is watched too: its quitting later is reported', async () => {
+  const { a, p, tick } = agentWith(() => HELLO());
+  await a.helloStep();
+  a.wsjtxExe = '/usr/bin/wsjtx'; p.wsjtxRunning = true;
+  await a.startStation();
+  assert.equal(a.jobs.wsjtx?.detail, 'already running');
+  assert.deepEqual(p.calls.filter((c) => c === 'startWsjtx'), [], 'not started twice');
+  p.wsjtxRunning = false;
+  tick(31_000); await a.checkWsjtxRunning();
+  assert.equal(a.jobs.wsjtx?.state, 'off');
+});
+
 test('agent: drive does nothing while the radio is off', async () => {
   const { a, p, srv } = agentWith(() => HELLO());
   await a.helloStep();

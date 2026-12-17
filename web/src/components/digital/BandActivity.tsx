@@ -6,7 +6,7 @@ import { CallLink, qrzUrl } from '../CallLink';
 import { gridPath } from '../../geo';
 import { answerDeadline, periodStart, waitsForNext, type WDecode, type WInstance, type WsjtxReply } from '../../api/wsjtx';
 import type { DigitalAdvice } from '../../api/digital';
-import { FILTER_KEYS, TAIL_COLOR, TIER_RANK, bare, storedFilters, callerDecode, newGrid, passes, seeking, rowAction, rowChips, rowColor, rowCtx, rowTier, waitingCallers, workingNow, type Filters, type Looking, type RowAction, type RowChip, type RowTier } from './logic';
+import { FILTER_KEYS, TAIL_COLOR, TIER_RANK, bare, unknownCaller, storedFilters, callerDecode, newGrid, passes, seeking, rowAction, rowChips, rowColor, rowCtx, rowTier, waitingCallers, workingNow, type Filters, type Looking, type RowAction, type RowChip, type RowTier } from './logic';
 import { useNow, useWidth } from './useWsjtx';
 
 /** "050915" -> "05:09:15" */
@@ -107,7 +107,7 @@ export function useFilters(): [Filters, <K extends keyof Filters>(k: K, v: Filte
  *  worked from where it is now on this band is never listed, whatever the filters (the operator, 2026-12-17). */
 export function recentPeriods(inst: WInstance): { periods: string[]; recent: WDecode[]; sent: NonNullable<WInstance['sent']> } {
   const since = inst.bandSince ? Date.parse(inst.bandSince) : 0; // a band change starts the list afresh
-  const on = inst.decodes.filter((d) => !d.dupe && (!since || Date.parse(d.at) >= since));
+  const on = inst.decodes.filter((d) => !d.dupe && !unknownCaller(d, inst.status?.dxCall) && (!since || Date.parse(d.at) >= since));
   const sent = (inst.sent ?? []).filter((x) => !since || x.at === undefined || Date.parse(x.at) >= since);
   const periods = [...new Set([...on.map((d) => d.utc), ...sent.map((x) => x.utc)])].sort((a, b) => periodStart(a) - periodStart(b)).slice(-4);
   return { periods, recent: on.filter((d) => periods.includes(d.utc)), sent: sent.filter((x) => periods.includes(x.utc)) };

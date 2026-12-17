@@ -147,7 +147,7 @@ export function advice(cfg: Config, log: Log, id?: string, only: Only[] = []) {
       const us = callsUs(c);
       if (!us && (!d.cq || (d as DecodeOut & { notForMe?: string }).notForMe)) continue; // working someone, or a CQ for others
       if (inst!.logged.some((l) => bare(l.call) === c && l.band.toUpperCase() === band)) continue;
-      if (d.dupe || (!us && workedOnBand(log, c, band) && !d.moved)) continue;
+      if (d.dupe || d.noGrid || (!us && workedOnBand(log, c, band) && !d.moved)) continue;
       const gone = missed.get(c);
       if (gone && now - gone.until < GAVE_UP_MS && !(us && decodeAt(d.utc, now) > gone.until)) continue;
       const a = calls[c];
