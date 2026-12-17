@@ -14,8 +14,9 @@ export function cqText(call: string | undefined, grid = ''): string {
   return full.length <= 13 ? full : `CQ ${call}`;
 }
 
-/** Worked this call on this band already (in any mode). An unknown band ('') says nothing. */
-export const workedHere = (d: WDecode) => !!d.call && d.band !== '' && (d.needed === null || d.needed === 'mode');
+/** Worked this call on this band already (in any mode), from where it is now: a new grid or a POTA activation is not.
+ *  An unknown band ('') says nothing. */
+export const workedHere = (d: WDecode) => !!d.call && d.band !== '' && !d.moved && (d.needed === null || d.needed === 'mode');
 /**
  * What a row is worth, the owner's choice (2026-12-15: rows coloured by worth and sorted by it): to you; must (a new
  * DXCC, CQ zone or state, or a grid being looked for); worth (an unconfirmed one, or a good chance); plain; skip (worked

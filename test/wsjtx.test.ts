@@ -311,6 +311,55 @@ test('wsjtx: calling CQ (WSJT-X\'s own or the site\'s), the first station that o
   assert.ok(!opensQso(`${me} K1ABC R+03`) && !opensQso(`${me} K1ABC RR73`) && !opensQso(`${me} K1ABC 73`) && !opensQso('CQ K1ABC FN42'));
 });
 
+const worked = (log: Log, call: string, grid?: string, mode = 'FT8') => log.addQso({ CALL: call, QSO_DATE: '20260601', TIME_ON: '120000', BAND: '20M', MODE: mode, FREQ: '14.075',
+  MY_GRIDSQUARE: live.grid, STATION_CALLSIGN: live.callsign, ...(grid ? { GRIDSQUARE: grid } : {}) }, 'test');
+
+test('wsjtx: a station worked from where it is now on this band is a dupe; a new grid, POTA or a mobile elsewhere is not', (t) => {
+  clean(t);
+  const { log, st, dec, inst, hub } = rig();
+  worked(log, 'K1ABC', 'FN42'); worked(log, 'K2ZZB'); worked(log, 'K3ZZC', 'EM12', 'CW'); worked(log, 'K4ZZD/M', 'EM12'); worked(log, 'K5ZZE', 'EM12', 'FT4');
+  at('00:00.100'); st();
+  const last = () => { const d = inst().decodes.at(-1)!; return d.dupe ? 'dupe' : d.moved ? 'moved' : 'plain'; };
+  const of = (m: string) => { dec(m); return last(); };
+  assert.equal(of('CQ K1ABC FN42'), 'dupe', 'the grid it was logged from');
+  assert.equal(of(`${me} K1ABC -05`), 'dupe', 'no grid in the message: the one it sent last');
+  assert.equal(of('CQ K2ZZB DM79'), 'dupe', 'logged without a grid: the same QTH');
+  assert.equal(of('CQ K5ZZE EM12'), 'dupe', 'FT4 and FT8 count together');
+  assert.equal(of('CQ K3ZZC EM12'), 'plain', 'worked in CW only: not a dupe, still worked on the band');
+  assert.equal(of('CQ K4ZZD/M EM12'), 'dupe', 'a mobile from the grid it was worked in');
+  assert.equal(of('CQ K4ZZD/M EM13'), 'moved', 'the mobile somewhere else');
+  assert.equal(of('CQ K4ZZD EM12'), 'moved', 'the home call was never worked: only the mobile was');
+  assert.equal(of('CQ K6ZZF EM12'), 'plain', 'never worked');
+  assert.equal(of('CQ K1ABC EM12'), 'moved', 'another grid');
+  assert.equal(of('CQ POTA K1ABC FN42'), 'moved', 'activating POTA');
+  dec(`${me} K2ZZB DM79`); dec(`${me} K6ZZF EM12`);
+  const callers = hub.json().instances[0]!.callers.map((c) => c.call).sort();
+  assert.deepEqual(callers, ['K1ABC', 'K6ZZF'], 'a dupe calling is no caller (no sound, no title); K1ABC counts again now it activates POTA');
+});
+
+test('wsjtx: a dupe answering our CQ, or calling us cold, is not answered by itself', async (t) => {
+  clean(t);
+  cqTiming.waitMs = 0; t.after(() => { cqTiming.waitMs = 400; });
+  const cq = rig();
+  worked(cq.log, 'K1ABC', 'FN42');
+  at('00:00.000'); cq.st({ txEnabled: true, txMessage: `CQ ${me} EM58` });
+  at('00:15.000'); cq.dec(`${me} K1ABC FN42`);
+  assert.deepEqual(cq.sent, [], 'a dupe answering the CQ');
+  cq.dec(`${me} K3ABC FM18`, { df: 1700 });
+  assert.deepEqual(cq.sent, ['REPLY'], 'the next caller is');
+  const cold = async (grid: string) => {
+    const { log, hub, st, dec, sent, inst } = rig({ dxCall: 'W8ZZM', txMessage: `W8ZZM ${me} 73` });
+    worked(log, 'K4ZZQ', 'FN20');
+    at('00:00.100'); st(); hub.clicked(inst());
+    sent.length = 0;
+    at('00:59.000'); st(); dec(`${me} K4ZZQ ${grid}`);
+    await tick(); await tick();
+    return sent.filter((x) => x === 'REPLY').length;
+  };
+  assert.equal(await cold('FN20'), 0, 'worked from that grid: left alone');
+  assert.equal(await cold('EM12'), 1, 'from somewhere new: answered as before');
+});
+
 test('wsjtx: with "Call 1st" on, WSJT-X answers by itself and the server sends nothing more', async (t) => {
   clean(t);
   cqTiming.waitMs = 60; t.after(() => { cqTiming.waitMs = 400; });
