@@ -211,7 +211,8 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
   up to 50 W, for the repeat and goes back when the contact ends; 40 to 10 m only, never 60 m, skipped at the SWR
   warning level.
 - **Automatic transmit drive** (with the station app): the radio's USB audio playback level is nudged down when ALC is
-  above 0.3 and up a little when there is no ALC and output is under 80% of the power set.
+  above 0.3 and up a little when there is no ALC and output is under 80% of the power set, judged on the median of at
+  least three once-a-second readings from 4 s into the transmission, so one spike changes nothing.
 - **Receive filter kept at 3 kHz**: while WSJT-X runs FT8 or FT4 in PKTUSB, a filter under 2800 Hz is set back to 3000
   Hz.
 - **Meters**: watts out, SWR, ALC and drive for the transmission under way or the last one.

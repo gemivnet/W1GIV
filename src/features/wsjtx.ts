@@ -271,7 +271,8 @@ export interface Instance {
   /** When WSJT-X last started a decode pass (ms), to spot a stalled audio stream. */
   lastDecodeAt?: number;
   /** Meter readings of the current (or last) transmission. */
-  meter?: { at: string; swr: number | null; peakSwr: number | null; fwd: number | null; alc: number | null; band: string; setW?: number | null };
+  meter?: { at: string; swr: number | null; peakSwr: number | null; fwd: number | null; alc: number | null; band: string; setW?: number | null;
+    /** this transmission's readings, for the drive level (judged on their median, never on one) */ samples?: { t: number; alc?: number; fwd?: number }[] };
   swrTimer?: NodeJS.Timeout;
   /** The period (HHMMSS) in which the server last answered a caller of our CQ. */
   answeredUtc?: string;
@@ -615,10 +616,20 @@ export class Hub {
         this.note(live, `0 W out on ${band.toLowerCase()} while transmitting. If the next one is 0 W too, WSJT-X is restarted (its audio to the radio stops now and then).`, 'warn');
       }
     } else if (medFwd !== null && medFwd >= 1) this.noPowerBand = undefined;
-    const next = audioStep(volume, m.alc, m.fwd, m.setW ?? null);
+    // The drive follows the median of this transmission's readings from 4 s in (and 1.5 s after its own last change),
+    // at least 3 of them: one ALC spike of 31% in a transmission whose median was 8%, with 17 W out of 29 W, turned the
+    // drive down when it was short (2026-12-17)
+    const since = Math.max((acc?.start ?? now) + 4000, this.audio.changedAt ? Date.parse(this.audio.changedAt) + 1500 : 0);
+    const fresh = (m.samples ?? []).filter((x) => x.t >= since);
+    const median = (xs: number[]) => { const o = [...xs].sort((x, y) => x - y); return o[o.length >> 1]!; };
+    const alcs = fresh.flatMap((x) => (x.alc !== undefined ? [x.alc] : []));
+    const fwdsNow = fresh.flatMap((x) => (x.fwd !== undefined ? [x.fwd] : []));
+    if (alcs.length < 3) return out(null);
+    const alc = median(alcs), fwd = fwdsNow.length ? median(fwdsNow) : null;
+    const next = audioStep(volume, alc, fwd, m.setW ?? null);
     if (next === null) return out(null);
     this.audio = { ...this.audio, changedAt: new Date(now).toISOString(), from: volume,
-      reason: next < volume ? `ALC ${Math.round((m.alc ?? 0) * 100)}%: drive down` : `no ALC, ${m.fwd} W of ${m.setW} W: drive up` };
+      reason: next < volume ? `ALC ${Math.round(alc * 100)}%: drive down` : `ALC ${Math.round(alc * 100)}%, ${fwd} W of ${m.setW} W: drive up` };
     return out(next);
   }
 
@@ -1579,13 +1590,14 @@ export class Hub {
     const rid = activeRigId(this.log);
     if (!rid) return;
     const lim = swrLimits(this.log);
-    const meter: NonNullable<Instance['meter']> = { at: clock().toISOString(), swr: null, peakSwr: null, fwd: null, alc: null, band: bandOf(next.dialHz) };
+    const meter: NonNullable<Instance['meter']> = { at: clock().toISOString(), swr: null, peakSwr: null, fwd: null, alc: null, band: bandOf(next.dialHz), samples: [] };
     inst.meter = meter;
     let high = 0, hot = 0;
     const tick = async () => {
       const st = await watcher(this.log, rid).touch().catch(() => null);
       if (!st || st.status !== 'online' || !st.ptt || !inst.status?.transmitting) return;
       meter.at = clock().toISOString();
+      meter.samples?.push({ t: clock().getTime(), alc: st.alc, fwd: st.fwd });
       if (st.fwd !== undefined) {
         meter.fwd = st.fwd; inst.txAcc?.fwd.push(st.fwd);
         const s = inst.status;
