@@ -14,6 +14,8 @@ const options = {
   sourcemap: watch,
   logLevel: 'warning',
   metafile: true,
+  // the page's own version, so the sidebar can say when the browser holds an older page than the server runs
+  define: { __W1GIV_CLIENT_VERSION__: JSON.stringify(process.env.W1GIV_VERSION_OVERRIDE || JSON.parse(readFileSync('package.json', 'utf8')).version) },
 };
 mkdirSync('web/dist', { recursive: true });
 cpSync('web/public', 'web/dist', { recursive: true });

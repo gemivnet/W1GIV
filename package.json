@@ -15,7 +15,7 @@
     "cli": "tsx src/cli.ts",
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p web && tsc --noEmit -p station",
-    "screenshots": "tsx scripts/screenshots.ts && node web/build.mjs && tsx scripts/web-screenshots.ts",
+    "screenshots": "tsx scripts/screenshots.ts && W1GIV_VERSION_OVERRIDE=1.0.0 node web/build.mjs && W1GIV_VERSION_OVERRIDE=1.0.0 tsx scripts/web-screenshots.ts",
     "build:web": "node web/build.mjs",
     "dev:web": "node web/build.mjs --watch",
     "lint": "eslint .",

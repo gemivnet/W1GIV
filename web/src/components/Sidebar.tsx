@@ -9,6 +9,8 @@ import { TxMeter } from './TxMeter';
 import { n } from '../format';
 import type { Status } from '../api';
 import { useApp } from '../app';
+import { setupApi } from '../api/setup';
+import { CLIENT_VERSION } from '../version';
 
 export interface NavItem { key: IconName; label: string; to: string }
 export const NAV: { label: string; items: NavItem[] }[] = [
@@ -52,10 +54,63 @@ export function activeKey(path: string): IconName | null {
   return null;
 }
 
+type Versions = Awaited<ReturnType<typeof setupApi.version>>;
+
+/** One line of the versions block, and its colour, hover text and reload offer. */
+export interface VersionLine { text: string; title: string; behind: boolean; reloadFor?: string }
+
+/**
+ * The three versions in play (the owner, 2026-12-16): this page (client), the server, and each paired station app
+ * (host). A page older than the server offers a reload; a host behind the server updates by itself once the station
+ * has been idle for 30 minutes. Before the server has answered, its version is "…".
+ */
+export function versionLines(v: Versions | null, client = CLIENT_VERSION): VersionLine[] {
+  const server = v?.version;
+  const stale = !!server && client !== 'dev' && client !== server;
+  const hosts = v?.stations ?? [];
+  return [
+    { text: `Client ${client}`, title: 'The version of this page in your browser', behind: stale, ...(stale ? { reloadFor: server } : {}) },
+    { text: `Server ${server ?? '…'}`, title: 'The version the W1GIV server runs', behind: false },
+    ...hosts.map((h) => {
+      const behind = !!server && !!h.version && h.version !== server;
+      return {
+        text: `Host${hosts.length > 1 ? ` ${h.name}` : ''} ${h.version ?? 'unknown'}${h.online ? '' : ' · offline'}`,
+        title: `The station app on ${h.name}${behind ? `: it updates to ${server} by itself once the station has been idle for 30 minutes` : ''}${h.online ? '' : ' (not heard from in the last 2 minutes)'}`,
+        behind,
+      };
+    }),
+  ];
+}
+
+function VersionLines({ v }: { v: Versions | null }) {
+  return (
+    <div className="side-versions" style={{ fontSize: 11, color: 'var(--muted)', padding: '4px 10px 0', display: 'flex', flexDirection: 'column', gap: 1, fontVariantNumeric: 'tabular-nums' }}>
+      {versionLines(v).map((l, i) => (
+        <span key={i} title={l.title} style={l.behind ? { color: '#B25000' } : undefined}>
+          {l.text}{l.reloadFor && <> · <button type="button" onClick={() => location.reload()} style={{ border: 0, background: 'none', padding: 0, color: 'var(--link)', font: 'inherit', cursor: 'pointer' }}>reload for {l.reloadFor}</button></>}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function useVersions(): Versions | null {
+  const [v, setV] = useState<Versions | null>(null);
+  useEffect(() => {
+    let live = true;
+    const get = () => setupApi.version().then((x) => { if (live) setV(x); }, () => {});
+    get();
+    const t = setInterval(get, 60_000);
+    return () => { live = false; clearInterval(t); };
+  }, []);
+  return v;
+}
+
 export function Sidebar({ status, open, onNavigate, onSearch }: { status?: Status; open: boolean; onNavigate: () => void; onSearch: () => void }) {
   const { path } = useRouter();
   const active = activeKey(path);
   const hidden = useHidden(path);
+  const versions = useVersions();
   // the live stations' contacts: an archived station never counts
   const { stations, down } = useApp();
   const total = stations.length ? status?.stations.filter((s) => !stations.some((x) => x.id === s.station && x.archive)).reduce((a, s) => a + s.total, 0) : undefined;
@@ -96,6 +151,7 @@ export function Sidebar({ status, open, onNavigate, onSearch }: { status?: Statu
         </div>
       ))}
       <div style={{ flex: 1 }} />
+      <VersionLines v={versions} />
       {down && <div className="side-status" role="status"><div style={{ background: '#fff', border: '1px solid var(--line)', borderRadius: 10, padding: '8px 10px', fontSize: 12, fontWeight: 600, display: 'flex', gap: 7, alignItems: 'baseline' }}><span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: '50%', flex: 'none', background: '#C8102E' }} />Server not answering</div></div>}
     </nav>
   );
