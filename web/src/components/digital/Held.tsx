@@ -1,4 +1,5 @@
 // QSOs WSJT-X logged that the server kept back, and what to show before WSJT-X is linked.
+import { useEffect, useState } from 'react';
 import { CallLink } from '../CallLink';
 import { wsjtxApi, type WPending } from '../../api/wsjtx';
 
@@ -61,15 +62,37 @@ export function Held({ list, reload, setNote }: { list: WPending[]; reload: () =
   );
 }
 
-export function Setup({ port, error, host, lastHeard }: { port: number; error: string | null; host: string | null; lastHeard: string | null }) {
+/**
+ * Start WSJT-X through the station app, for when it quit or runs without sending (POST /api/wsjtx/start). The app
+ * starts it; a hung one is halted, closed and the radio unkeyed first. Starting WSJT-X transmits nothing.
+ */
+export function StartWsjtx({ compact = false }: { compact?: boolean }) {
+  const [asked, setAsked] = useState<number | null>(null);
+  const [now, setNow] = useState(Date.now());
+  const [err, setErr] = useState('');
+  useEffect(() => { if (!asked) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [asked]);
+  const waited = asked ? Math.round((now - asked) / 1000) : 0;
+  const busy = !!asked && waited < 45;
+  const start = () => { setErr(''); wsjtxApi.start().then(() => { setAsked(Date.now()); setNow(Date.now()); }, (e: Error) => setErr(e.message)); };
+  const line = err || (asked ? (busy ? `Starting WSJT-X on the station computer: ${waited} s, it usually sends within 30.` : 'Still not heard from WSJT-X. The Station Computer page shows what the station app says.') : '');
+  return (
+    <div style={{ display: 'flex', gap: '6px 12px', alignItems: 'center', flexWrap: 'wrap' }}>
+      <button type="button" className="btn" onClick={start} disabled={busy}>{busy ? 'Starting…' : 'Start WSJT-X'}</button>
+      {(line || !compact) && <span style={{ fontSize: 12, color: err ? '#B0001A' : 'var(--muted)', flex: '1 1 240px' }}>{line || 'The station app starts it; one that runs without sending is closed first. Nothing transmits.'}</span>}
+    </div>
+  );
+}
+
+export function Setup({ port, error, host, lastHeard, helper = false }: { port: number; error: string | null; host: string | null; lastHeard: string | null; helper?: boolean }) {
   if (!error && lastHeard) {
     const today = lastHeard.slice(0, 10) === new Date().toISOString().slice(0, 10);
     return (
       <section className="card" aria-label="WSJT-X not sending" style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 720 }}>
         <h2>WSJT-X is not sending right now</h2>
         <div style={{ fontSize: 13, color: 'var(--ink2)', lineHeight: 1.6 }}>
-          Last heard {today ? '' : `${lastHeard.slice(0, 10)} `}{lastHeard.slice(11, 16)} UTC. Start WSJT-X on the computer next to the radio; it links again by itself (UDP Server {host ?? "this server's address"}, port {port}).
+          Last heard {today ? '' : `${lastHeard.slice(0, 10)} `}{lastHeard.slice(11, 16)} UTC. {helper ? 'Start it here, or on the computer next to the radio' : 'Start WSJT-X on the computer next to the radio'}; it links again by itself (UDP Server {host ?? "this server's address"}, port {port}).
         </div>
+        {helper && <StartWsjtx />}
       </section>
     );
   }

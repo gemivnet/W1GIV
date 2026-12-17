@@ -674,6 +674,20 @@ test('wsjtx: Restart radio from the site reaches the helper once, and only withi
   assert.equal(hub.audioReport(0.5).restartRig, undefined, 'a request over a minute old is dropped');
 });
 
+test('wsjtx: Start WSJT-X from the site reaches the station app once, and only within a minute', (t) => {
+  clean(t);
+  const { st, hub } = rig({ txEnabled: false });
+  at('00:00.000'); st({});
+  assert.equal(hub.audioReport(0.5).startWsjtx, undefined);
+  hub.requestStartWsjtx();
+  assert.equal(hub.audioReport(0.5).startWsjtx, true);
+  assert.ok(hub.startWsjtx.takenAt, 'the page can see the app took it');
+  assert.equal(hub.audioReport(0.5).startWsjtx, undefined, 'once');
+  hub.requestStartWsjtx();
+  at('01:10.000');
+  assert.equal(hub.audioReport(0.5).startWsjtx, undefined, 'a request over a minute old is dropped');
+});
+
 test('wsjtx: a server restarted mid-QSO still logs it when the station was decoded calling us since', (t) => {
   clean(t);
   const { st, dec, inst } = rig();
@@ -1344,6 +1358,23 @@ test('CQ run: a CQ under way is halted when nobody is at a page any more', async
   at('02:40.000'); hub.cqTick(inst()); await nap(30);
   assert.equal(inst().run, undefined, 'no page for 160 s: the run ends');
   assert.ok(sent.some((x) => x.startsWith('HALT')), 'and the CQ is halted');
+});
+
+test('wsjtx: Start WSJT-X needs the station app and is refused while WSJT-X is heard', async () => {
+  const log = new Log(':memory:', stations);
+  applySchemas(log);
+  const hub = hubFor(log, cfg);
+  hub.instances.clear(); hub.audio.at = null;
+  const route = wsjtx.routes!.find((x) => x.path === '/api/wsjtx/start')!;
+  const call = () => route.handle({ log, cfg, body: async () => ({}) } as never) as Promise<{ status?: number; ok?: boolean; error?: string }>;
+  assert.equal((await call()).status, 422, 'no station app');
+  hub.audio.at = new Date().toISOString();
+  hub.instances.set('WSJT-X', { id: 'WSJT-X', lastSeen: new Date().toISOString(), status: { transmitting: false, txEnabled: false } } as never);
+  assert.equal((await call()).status, 422, 'heard just now: nothing to start');
+  hub.instances.set('WSJT-X', { id: 'WSJT-X', lastSeen: new Date(Date.now() - 120_000).toISOString(), status: { transmitting: false, txEnabled: false } } as never);
+  assert.equal((await call()).ok, true, 'not heard for 2 min: asked');
+  hub.instances.clear();
+  assert.equal((await call()).ok, true, 'gone from the list: asked');
 });
 
 test('wsjtx: Restart radio is refused while WSJT-X transmits or has Enable Tx on', async () => {

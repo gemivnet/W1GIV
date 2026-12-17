@@ -521,6 +521,10 @@ export class Hub {
   private restartRigAt: number | undefined;
   restartRig = { requestedAt: null as string | null, takenAt: null as string | null };
   requestRestartRig(): void { this.restartRigAt = clock().getTime(); this.restartRig = { requestedAt: new Date(this.restartRigAt).toISOString(), takenAt: null }; }
+  /** When the site asked the station app to start WSJT-X (it quit, or hangs without sending); taken once. */
+  private startWsjtxAt: number | undefined;
+  startWsjtx = { requestedAt: null as string | null, takenAt: null as string | null };
+  requestStartWsjtx(): void { this.startWsjtxAt = clock().getTime(); this.startWsjtx = { requestedAt: new Date(this.startWsjtxAt).toISOString(), takenAt: null }; }
 
   /** A WSJT-X restart for lost TX audio: when asked, whether the helper took it, and the CQ to resume after. */
   restartWsjtxAt: number | undefined;
@@ -534,7 +538,7 @@ export class Hub {
   private holdAskedAt = -Infinity;
 
   /** `hold`: whether Hold Tx Freq is ticked in WSJT-X (null when the helper cannot tell). */
-  audioReport(volume: number, hold: boolean | null = null): { volume: number | null; pollMs: number; enableTx?: true; restartRig?: true; restartWsjtx?: true; txDf?: number; tickHold?: true } {
+  audioReport(volume: number, hold: boolean | null = null): { volume: number | null; pollMs: number; enableTx?: true; restartRig?: true; restartWsjtx?: true; startWsjtx?: true; txDf?: number; tickHold?: true } {
     const r0 = this.audioReportInner(volume);
     this.audio.hold = hold;
     const now = clock().getTime();
@@ -570,6 +574,11 @@ export class Hub {
       this.restartRigAt = undefined;
       if (fresh) { this.restartRig.takenAt = clock().toISOString(); return { ...r, restartRig: true }; }
     }
+    if (this.startWsjtxAt !== undefined) {
+      const fresh = clock().getTime() - this.startWsjtxAt < 60_000;
+      this.startWsjtxAt = undefined;
+      if (fresh) { this.startWsjtx.takenAt = clock().toISOString(); return { ...r, startWsjtx: true }; }
+    }
     return r;
   }
 
@@ -580,12 +589,12 @@ export class Hub {
   async audioPoll(volume: number, holdMs = 3500, hold: boolean | null = null): Promise<ReturnType<Hub['audioReport']>> {
     const now = () => Date.now(), end = now() + holdMs;
     let r = this.audioReport(volume, hold);
-    const idle = () => r.pollMs >= 5000 && !r.restartRig && !r.restartWsjtx && !r.enableTx && r.txDf === undefined;
+    const idle = () => r.pollMs >= 5000 && !r.restartRig && !r.restartWsjtx && !r.startWsjtx && !r.enableTx && r.txDf === undefined;
     if (!idle() || ![...this.instances.values()].some((i) => i.status && clock().getTime() - Date.parse(i.lastSeen) < STALE_MS)) return r;
     while (idle() && now() < end) {
       await new Promise((f) => { setTimeout(f, 100); });
       const busy = [...this.instances.values()].some((i) => i.status?.txEnabled || i.status?.transmitting);
-      if (busy || this.moveTx || this.enableTxAt !== undefined || this.restartRigAt !== undefined) r = this.audioReport(volume, hold);
+      if (busy || this.moveTx || this.enableTxAt !== undefined || this.restartRigAt !== undefined || this.startWsjtxAt !== undefined) r = this.audioReport(volume, hold);
     }
     return idle() ? { ...r, pollMs: 100 } : r;
   }
@@ -1823,6 +1832,7 @@ export class Hub {
       triesLimit: triesLimit(this.log), firstTries: firstTries(this.log), swr: swrLimits(this.log),
       audio: { ...this.audio, helper: this.helperOn() },
       restartRig: this.restartRig,
+      startWsjtx: this.startWsjtx,
       boost: this.boost?.view() ?? null,
       // only on a full fetch (since=0) and once a minute after, to keep the 0.5 s polls small
       ...(since === 0 || Date.now() - this.awardsSent > 60_000 ? (this.awardsSent = Date.now(), { awards: this.awardsNow() }) : {}),
@@ -2048,6 +2058,17 @@ export const wsjtx: Feature = {
         }
         hub.requestRestartRig();
         return { ok: true, ...hub.restartRig };
+      }),
+    },
+    {
+      // WSJT-X quit, or runs without sending anything: ask the station app to start it (a hung one is closed first)
+      method: 'POST', path: '/api/wsjtx/start', handle: wrap(async (c) => {
+        const hub = hubFor(c.log, c.cfg);
+        const helper = !!hub.audio.at && clock().getTime() - Date.parse(hub.audio.at) < 40_000;
+        if (!helper) throw new Bad('the station app is not running, so WSJT-X cannot be started from here: start it on the computer next to the radio');
+        if ([...hub.instances.values()].some((i) => clock().getTime() - Date.parse(i.lastSeen) < STALE_MS)) throw new Bad('WSJT-X is running and sending: nothing to start');
+        hub.requestStartWsjtx();
+        return { ok: true, ...hub.startWsjtx };
       }),
     },
     {

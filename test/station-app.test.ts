@@ -219,6 +219,51 @@ test('agent: drive sets the level and presses only what the server asks for', as
   assert.deepEqual(p.calls, ['volume 0.55', 'tickHold', 'txdf 1234', 'enableTx']);
 });
 
+test('agent: Start WSJT-X from the site starts it when it is not running, and nothing else', async () => {
+  let reply: Record<string, unknown> = { volume: null, pollMs: 5000, startWsjtx: true };
+  const { a, p } = agentWith((path) => (path === '/api/station/hello' ? HELLO() : reply));
+  await a.helloStep();
+  a.wsjtxExe = '/usr/bin/wsjtx'; a.stationOn = true;
+  await a.driveStep();
+  assert.deepEqual(p.calls, ['startWsjtx'], 'not running: started, no Halt, no close');
+  reply = { volume: null, pollMs: 5000 };
+  p.calls.length = 0;
+  await a.driveStep();
+  assert.deepEqual(p.calls, [], 'taken once');
+});
+
+test('agent: Start WSJT-X on one that runs without sending halts it, closes it, then starts it', async () => {
+  const { a, p } = agentWith((path) => (path === '/api/station/hello' ? HELLO() : { volume: null, pollMs: 5000, startWsjtx: true }));
+  await a.helloStep();
+  a.wsjtxExe = '/usr/bin/wsjtx'; a.stationOn = true; p.wsjtxRunning = true;
+  p.closeWsjtx = async () => { p.calls.push('closeWsjtx'); p.wsjtxRunning = false; return 'closed'; };
+  await a.driveStep();
+  assert.deepEqual(p.calls, ['haltTx', 'closeWsjtx', 'startWsjtx'], 'Halt first, so nothing is left keyed');
+});
+
+test('agent: Start WSJT-X is ignored when WSJT-X is run by hand', async () => {
+  const { a, p } = agentWith((path) => (path === '/api/station/hello' ? HELLO({ config: { ...HELLO().config, wsjtx: { manage: false } } }) : { volume: null, pollMs: 5000, startWsjtx: true }));
+  await a.helloStep();
+  a.wsjtxExe = '/usr/bin/wsjtx'; a.stationOn = true;
+  await a.driveStep();
+  assert.deepEqual(p.calls, []);
+});
+
+test('agent: WSJT-X that quit by itself is reported, not left as started, and not started again', async () => {
+  const { a, p, tick } = agentWith(() => HELLO());
+  await a.helloStep();
+  a.wsjtxExe = '/usr/bin/wsjtx';
+  p.present = true;
+  a.startStation = async () => { a.stationOn = true; await a.startWsjtx(); p.wsjtxRunning = true; };
+  await a.watchStep(); await a.watchStep();
+  assert.equal(a.jobs.wsjtx?.detail, 'started');
+  p.wsjtxRunning = false; // closed or crashed
+  tick(31_000); await a.watchStep();
+  assert.equal(a.jobs.wsjtx?.state, 'off');
+  assert.match(a.jobs.wsjtx?.detail ?? '', /not running/);
+  assert.deepEqual(p.calls.filter((c) => c === 'startWsjtx'), ['startWsjtx'], 'only the start when the radio came');
+});
+
 test('agent: drive does nothing while the radio is off', async () => {
   const { a, p, srv } = agentWith(() => HELLO());
   await a.helloStep();

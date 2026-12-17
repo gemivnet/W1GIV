@@ -6,6 +6,7 @@ import { stationApi, type Agent, type StationConfig } from '../api/setup';
 import { useLoad } from '../api';
 import { Failed, Loading, PageHeader, useConfirm, useNotes } from '../components/ui';
 import { StationPair } from '../components/StationPair';
+import { StartWsjtx } from '../components/digital/Held';
 import { ago } from '../format';
 
 const BAUDS = [4800, 9600, 19200, 38400, 57600, 115200];
@@ -123,7 +124,8 @@ function AgentCard({ a, server, onChange }: { a: Agent; server: string; onChange
         <span className={a.upToDate ? 'chip' : 'chip warn'} title={a.update?.detail}>{a.version ? `Version ${a.version}` : 'Version unknown'}{!a.upToDate ? ` · server is ${server}${a.update?.state ? `, ${a.update.state}` : ''}` : ''}</span>
       </div>
       <div className="kv" style={{ gridTemplateColumns: '110px 1fr', gap: '6px 12px' }}>
-        <span>WSJT-X</span><span>{a.wsjtx?.found ? `${a.wsjtx.version ?? 'found'}${a.wsjtx.running ? ' · running' : ''}` : <span style={{ color: '#B25000' }}>Not found: install WSJT-X</span>}</span>
+        <span>WSJT-X</span><span style={{ display: 'flex', flexDirection: 'column', gap: 6 }}><span>{a.wsjtx?.found ? `${a.wsjtx.version ?? 'found'}${a.wsjtx.running ? ' · running' : ' · not running'}` : <span style={{ color: '#B25000' }}>Not found: install WSJT-X</span>}</span>
+          {a.online && a.wsjtx?.found && !a.wsjtx.running && a.config.wsjtx?.manage !== false && a.radio?.present && <StartWsjtx compact />}</span>
         <span>hamlib</span><span>{a.hamlib?.found ? a.hamlib.version ?? 'found' : <span style={{ color: '#B25000' }}>rigctld not found</span>}</span>
         <span>Radio</span><span>{a.radio?.present ? (a.radio.answering ? 'Connected and answering' : 'Connected, not answering') : 'Not connected (off or unplugged)'}{a.radio?.detail ? ` · ${a.radio.detail}` : ''}</span>
         <span>Jobs</span><JobLine a={a} />
