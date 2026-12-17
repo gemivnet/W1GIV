@@ -1,5 +1,11 @@
 # w1giv
 
+## 1.8.3
+
+### Patch Changes
+
+- c889682: Tests: the Digital "our own fault" test no longer fails when a 15 s period boundary falls in the middle of it.
+
 ## 1.8.2
 
 ### Patch Changes
