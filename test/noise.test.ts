@@ -287,6 +287,31 @@ test('noise audio: the PC clock offset drops out, blocks are kept on the server 
   assert.equal(live.series.find((p) => p.tx)?.db, -10);
 });
 
+test('noise audio: the app sending batches with no audio for 30 s reads as the sound card stopped', async () => {
+  const { ingest, audioStoppedS, resetAudio } = await import('../src/features/noiseaudio.ts');
+  const { log } = setup();
+  resetAudio(log);
+  const t0 = 2_000_000_000_000, blk = (t: number) => [[t, -60, -30, -20]];
+  assert.equal(audioStoppedS(log, t0), null, 'nothing sent yet');
+  ingest(log, { sent: t0, blocks: blk(t0) }, false, t0);
+  // audio stops; the app keeps sending empty batches every second
+  for (let t = t0 + 1000; t <= t0 + 29_000; t += 1000) ingest(log, { sent: t, blocks: [] }, false, t);
+  assert.equal(audioStoppedS(log, t0 + 29_000), null, 'under 30 s');
+  for (let t = t0 + 30_000; t <= t0 + 95_000; t += 1000) ingest(log, { sent: t, blocks: [] }, false, t);
+  assert.equal(audioStoppedS(log, t0 + 95_000), 95, 'since the last batch with audio');
+  assert.equal(audioStoppedS(log, t0 + 106_000), null, 'the app stopped sending: not known');
+  // the app could not open the device: it says why, which is another state
+  ingest(log, { sent: t0 + 107_000, blocks: [], error: 'the device is not there' }, false, t0 + 107_000);
+  assert.equal(audioStoppedS(log, t0 + 107_000), null);
+  // sending again after a pause (the radio was off): counted from then, not from the old audio
+  for (let t = t0 + 200_000; t <= t0 + 220_000; t += 1000) ingest(log, { sent: t, blocks: [] }, false, t);
+  assert.equal(audioStoppedS(log, t0 + 220_000), null, '20 s since sending resumed');
+  for (let t = t0 + 221_000; t <= t0 + 240_000; t += 1000) ingest(log, { sent: t, blocks: [] }, false, t);
+  assert.equal(audioStoppedS(log, t0 + 240_000), 40);
+  ingest(log, { sent: t0 + 241_000, blocks: blk(t0 + 241_000) }, false, t0 + 241_000);
+  assert.equal(audioStoppedS(log, t0 + 241_000), null, 'audio is back');
+});
+
 test('noise audio: a scan fills in each step with the receive audio of its own moments', async () => {
   const { ingest, resetAudio } = await import('../src/features/noiseaudio.ts');
   const { log } = setup();

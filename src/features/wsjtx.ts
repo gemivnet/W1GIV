@@ -26,6 +26,7 @@ import { gridSent, recordMessage } from './digital/messages.js';
 import { isBusy } from '../dbsafe.js';
 import { keepUnlogged, retryUnlogged, stopUnlogged, type Unlogged } from './unlogged.js';
 import { audioStep, type AudioState } from './txaudio.js';
+import { audioStoppedS } from './noiseaudio.js';
 import { median, wattsText } from './rigs/power.js';
 import { keepWide } from './rxwidth.js';
 import { entityOf, neededFor } from './spots.js';
@@ -1809,6 +1810,8 @@ export class Hub {
         // WSJT-X decodes every period it receives; none for 3 periods while online means its audio input stalled
         // (seen 2026-12-09 after a band change: Monitor on, waterfall frozen, fixed by restarting WSJT-X)
         stalledS: i.status && now - Date.parse(i.lastSeen) < STALE_MS && i.lastDecodeAt && now - i.lastDecodeAt > 3 * periodMs(i.status) ? Math.round((now - i.lastDecodeAt) / 1000) : null,
+        // the station app's meter has had no receive audio either: the radio's sound card stopped, not WSJT-X
+        noAudioS: audioStoppedS(this.log, now),
       };
     }).sort((a, b) => b.lastSeen.localeCompare(a.lastSeen));
     return {

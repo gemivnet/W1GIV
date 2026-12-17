@@ -192,6 +192,7 @@ export default function Digital() {
   const quietS = inst?.stalledS && inst.online && !radioDown && rig?.status !== 'offline' && !(lastDecode && now - Date.parse(lastDecode.at) < 3 * (inst.periodS ?? 15) * 1000) ? inst.stalledS : 0;
   const line: { text: string; tone?: 'warn' | 'bad' } | null =
     notice?.level === 'bad' && noticeAge < 600_000 ? { text: notice.text, tone: 'bad' }
+    : quietS && inst?.noAudioS ? { text: `No receive audio from the radio's sound card ${forAbout(inst.noAudioS)}: the station app hears nothing either, so restarting WSJT-X will not help. Turn the radio off and on.`, tone: 'warn' }
     : quietS ? { text: `WSJT-X has decoded nothing ${forAbout(quietS)}. Is Monitor on? If it is, its audio has stalled: restart WSJT-X.`, tone: 'warn' }
     : fail && fail.outcome !== 'worked' && now - (judged.current?.at ?? 0) < 60_000 ? { text: tryText(fail) }
     : notice?.level === 'warn' && noticeAge < 60_000 ? { text: notice.text, tone: 'warn' }

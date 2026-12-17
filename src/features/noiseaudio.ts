@@ -9,12 +9,12 @@ import { clock } from '../extras.js';
 /** One 50 ms block, on the server's clock: `t` its start, `med` the spectrum median, `rms` and `peak` in dBFS. */
 export interface Block { t: number; med: number; rms: number; peak: number; tx: boolean }
 
-const KEEP_MS = 15 * 60_000, BLOCK_MS = 50;
-interface Store { blocks: Block[]; offsets: { at: number; off: number }[]; lastPost: number; device: string; error: string | null; listeners: Set<() => void> }
+const KEEP_MS = 15 * 60_000, BLOCK_MS = 50, LIVE_MS = 10_000, STOPPED_MS = 30_000;
+interface Store { blocks: Block[]; offsets: { at: number; off: number }[]; lastPost: number; postingSince: number; lastBlocks: number; device: string; error: string | null; listeners: Set<() => void> }
 const stores = new WeakMap<Log, Store>();
 function store(log: Log): Store {
   let s = stores.get(log);
-  if (!s) stores.set(log, s = { blocks: [], offsets: [], lastPost: -Infinity, device: '', error: null, listeners: new Set() });
+  if (!s) stores.set(log, s = { blocks: [], offsets: [], lastPost: -Infinity, postingSince: -Infinity, lastBlocks: -Infinity, device: '', error: null, listeners: new Set() });
   return s;
 }
 
@@ -24,6 +24,7 @@ function store(log: Log): Store {
  */
 export function ingest(log: Log, body: { sent?: unknown; blocks?: unknown; device?: unknown; error?: unknown }, tx = false, now = clock().getTime()): number {
   const s = store(log), sent = Number(body.sent);
+  if (now - s.lastPost >= LIVE_MS) s.postingSince = now; // sending again after a pause (radio off, app restarted)
   s.lastPost = now;
   s.device = typeof body.device === 'string' ? body.device.slice(0, 80) : s.device;
   s.error = typeof body.error === 'string' && body.error ? body.error.slice(0, 200) : null;
@@ -41,6 +42,7 @@ export function ingest(log: Log, body: { sent?: unknown; blocks?: unknown; devic
     n++;
   }
   if (n) {
+    s.lastBlocks = now;
     s.blocks.sort((a, b) => a.t - b.t);
     const cut = now - KEEP_MS;
     if (s.blocks[0]!.t < cut) s.blocks = s.blocks.filter((b) => b.t >= cut);
@@ -79,10 +81,23 @@ export function audioLive(log: Log, minutes = 10, now = clock().getTime()) {
   const series = [...by.entries()].map(([k, bs]) => ({ t: k * 1000, db: Math.round(median(bs.map((b) => b.med))! * 10) / 10, tx: bs.some((b) => b.tx), clipped: bs.some((b) => b.peak > -0.5) }));
   const recent = series.filter((p) => !p.tx && p.t >= now - 5_000);
   return {
-    helper: now - s.lastPost < 10_000 ? (s.error ? 'error' : 'live') : s.lastPost > 0 ? 'silent' : 'never',
+    helper: now - s.lastPost < LIVE_MS ? (s.error ? 'error' : 'live') : s.lastPost > 0 ? 'silent' : 'never',
     device: s.device || null, error: s.error, lastAt: Number.isFinite(s.lastPost) ? new Date(s.lastPost).toISOString() : null,
     now: recent.length ? median(recent.map((p) => p.db)) : null, series,
   };
+}
+
+/**
+ * Seconds the station app has kept sending with no audio in its batches and no error (null: audio is coming, the app
+ * is not sending, it says why, or under 30 s). The app reopens its input every 30 s while it gets nothing, so this
+ * means the radio's sound card itself has stopped, not one program's stream: 2026-12-17 the IC-7100's USB audio went
+ * silent mid-transmission, a fresh WSJT-X heard nothing either, and only a reset of the USB device brought it back.
+ */
+export function audioStoppedS(log: Log, now = clock().getTime()): number | null {
+  const s = store(log);
+  if (now - s.lastPost >= LIVE_MS || s.error) return null;
+  const since = Math.max(s.lastBlocks, s.postingSince);
+  return now - since >= STOPPED_MS ? Math.round((now - since) / 1000) : null;
 }
 
 /** Tests and the simulator: forget everything. */
