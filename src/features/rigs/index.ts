@@ -37,7 +37,7 @@ import { Reply } from '../types.js';
 import type { Log } from '../../db.js';
 import { RigWatcher, RigctldClient, RigctldError, first, parseAddress, type Reply as RigReply, type RigState, type RigTarget } from './rigctld.js';
 import { isRxOnly, noTransmit, parseChirp, writeChirp, RX_ONLY_NOTE, TONE_MODES, DUPLEXES, POLARITIES, CROSS_MODES, SKIPS, DTCS_CODES, type MemoryInput } from './chirp.js';
-import { readProfile, parseStoredProfile, ProfileError, fitFor, shortName, channelLabel, channelFromLabel, readChannelSettings, homePoint, fromHome, type RigProfile } from './fit.js';
+import { readProfile, parseStoredProfile, ProfileError, fitFor, shortName, channelLabel, channelFromLabel, readChannelSettings, levelWatts, wattsLevel, homePoint, fromHome, type RigProfile } from './fit.js';
 import { bandFromFreq } from '../../qso.js';
 import { parseS1p } from './lab.js';
 import { clock } from '../../extras.js';
@@ -812,7 +812,8 @@ export function importChirp(log: Log, text: string, opts: { group?: string; rig?
     // Rows with a usable Location first, so a row without one cannot take a channel another row asked for
     const later: typeof placed = [];
     const { fit } = rigFitInfo(log, opts.rig);
-    const settings = (m: MemoryInput) => { try { return m.power ? readChannelSettings({ power: m.power }, fit.profile) : undefined; } catch { return undefined; } };
+    // CHIRP writes watts ("5.0W"): the radio's nearest level from its profile, or the level itself when the CSV names one
+    const settings = (m: MemoryInput) => { const lv = wattsLevel(m.power, fit.profile); try { return lv ? readChannelSettings({ power: lv }, fit.profile) : undefined; } catch { return undefined; } };
     for (const p of placed) {
       const loc = p.m.location;
       if (loc !== undefined && loc >= 1) { try { assignSlot(log, p.id, opts.rig, loc, { settings: settings(p.m) }); continue; } catch (e) { if (!(e instanceof Bad)) throw e; } }
@@ -832,8 +833,10 @@ export function exportChirp(log: Log, opts: { rig?: number; group?: string } = {
   let mems = listMemories(log);
   if (opts.group) mems = mems.filter((m) => m.group === opts.group);
   if (opts.rig) {
+    // CHIRP's Power column is watts: a channel's level ("HIGH") becomes the watts the radio's profile gives it
+    const { profile } = rigFitInfo(log, opts.rig).fit;
     const rows = mems.flatMap((m) => m.radios.filter((r) => r.rig === opts.rig).map((r) => ({
-      ...m, name: r.shown, location: r.channel, rxOnly: r.rxOnly, power: r.settings.power,
+      ...m, name: r.shown, location: r.channel, rxOnly: r.rxOnly, power: levelWatts(r.settings.power, profile.powers),
       // a tone the radio does not have would make CHIRP refuse the row: the channel goes in without it
       ...(r.noTone ? { toneMode: '' as const, tone: null, ctone: null, dtcs: null, rxDtcs: null, crossMode: '' } : {}),
     })));
