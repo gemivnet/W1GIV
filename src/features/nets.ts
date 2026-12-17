@@ -345,29 +345,31 @@ export interface CalEvent {
   freq?: string; freqs?: string[]; mode?: string; tone?: string; ncs?: string; reminderMin?: number | null; notes?: string;
   status?: string; sponsor?: string; location?: string; address?: string; type?: string; info?: string; links?: string[];
   price?: string; timeText?: string; cancelled?: boolean; schedule?: string;
+  /** a net you follow, or one of your own */ following?: boolean;
   checkins?: { count: number; of: number; last: string | null };
   checkedIn?: Checkin | null;
 }
 
 interface Series { source: 'directory' | 'mine'; ref: string; kind: 'net' | 'sked'; title: string; rule: Rule; time: string | null; zone: string; durationMin: number | null; since: string; base: Partial<CalEvent> }
 
-function series(log: Log): Series[] {
+/** Followed nets and your own nets and skeds; with `all`, every directory net that has a time too (Up next). */
+function series(log: Log, all = false): Series[] {
   const out: Series[] = [];
   const follows = new Map((log.db.prepare('SELECT key, followed_at FROM nets_follows').all() as { key: string; followed_at: string }[]).map((r) => [r.key, r.followed_at]));
   const followed = new Set(follows.keys());
   for (const n of allNets(log)) {
-    if (!followed.has(n.key)) continue;
+    if (!followed.has(n.key) && !(all && netTime(n))) continue;
     const e = entry(n, followed);
     out.push({
-      source: 'directory', ref: n.key, kind: 'net', title: n.name, rule: n.rule, time: netTime(n), zone: directoryZone(), durationMin: null, since: follows.get(n.key)!,
-      base: { freq: e.freqs[0]?.text, freqs: e.freqs.map((f) => (f.label ? `${f.text} (${f.label})` : f.text)), sponsor: n.sponsor, location: n.location, type: n.type, info: n.info, links: e.links, schedule: n.day },
+      source: 'directory', ref: n.key, kind: 'net', title: n.name, rule: n.rule, time: netTime(n), zone: directoryZone(), durationMin: null, since: follows.get(n.key) ?? '',
+      base: { following: e.following, freq: e.freqs[0]?.text, freqs: e.freqs.map((f) => (f.label ? `${f.text} (${f.label})` : f.text)), sponsor: n.sponsor, location: n.location, type: n.type, info: n.info, links: e.links, schedule: n.day },
     });
   }
   for (const m of mine(log)) {
     if (!m.following) continue;
     out.push({
       source: 'mine', ref: String(m.id), kind: m.kind, title: m.name, rule: parseRule(m.recurrence), time: m.time || null, zone: calendarZone(), durationMin: m.durationMin, since: m.createdAt,
-      base: { freq: m.freq, mode: m.mode, tone: m.tone, ncs: m.ncs, reminderMin: m.reminderMin, notes: m.notes, status: m.status, schedule: m.recurrence },
+      base: { following: true, freq: m.freq, mode: m.mode, tone: m.tone, ncs: m.ncs, reminderMin: m.reminderMin, notes: m.notes, status: m.status, schedule: m.recurrence },
     });
   }
   return out;
@@ -493,18 +495,25 @@ export async function calendar(log: Log, opts: { from?: string; to?: string; vie
   return { from, to, today, zone, events, contestsError, directory: sourceState(log, 'directory'), hamfests: sourceState(log, 'hamfests') };
 }
 
-/** The next followed nets and skeds from now (14 days ahead), soonest first. One that started under 30 min ago counts. */
-export function upNext(log: Log, limit = 3): CalEvent[] {
+/**
+ * The next followed nets and skeds from now (14 days ahead), soonest first. One that started under 30 min ago counts.
+ * With `all` (the Nets page's Up next): every directory net with a time as well, followed or not, each once (two days).
+ */
+export function upNext(log: Log, limit = 3, all = false): CalEvent[] {
   const zone = calendarZone();
   const now = clock();
   const today = localDate(now.getTime(), zone);
   const out: CalEvent[] = [];
-  for (const s of series(log)) {
-    for (const e of seriesEvents(s, today, addDays(today, 14), zone)) {
+  for (const s of series(log, all)) {
+    for (const e of seriesEvents(s, today, addDays(today, all ? 2 : 14), zone)) {
       if (e.start ? Date.parse(e.start) >= now.getTime() - 30 * 60000 : e.date > today) out.push(e);
     }
   }
-  return out.sort((a, b) => (a.start ?? `${a.date}T23:59`).localeCompare(b.start ?? `${b.date}T23:59`)).slice(0, Math.max(1, Math.min(limit, 50)));
+  out.sort((a, b) => (a.start ?? `${a.date}T23:59`).localeCompare(b.start ?? `${b.date}T23:59`));
+  // Up next lists each net once, at its next time (a daily net would fill it otherwise)
+  const seen = new Set<string>();
+  const list = all ? out.filter((e) => !seen.has(`${e.source}:${e.ref}`) && !!seen.add(`${e.source}:${e.ref}`)) : out;
+  return list.slice(0, Math.max(1, Math.min(limit, 50)));
 }
 
 // ─── Feature ─────────────────────────────────────────────────────────────────
@@ -521,7 +530,7 @@ export const nets: Feature = {
       // passes are predicted 72 h ahead: orbital elements get less accurate beyond that
       passes: () => calendarPasses(log, () => { const o = observerFor(cfg); return o ? allPasses(log, o.obs, 72, clock().getTime()) : []; }, url.searchParams.get('passes')),
     }) },
-    { method: 'GET', path: '/api/nets/next', handle: ({ log, url }) => upNext(log, Number(url.searchParams.get('limit') ?? 3) || 3) },
+    { method: 'GET', path: '/api/nets/next', handle: ({ log, url }) => upNext(log, Number(url.searchParams.get('limit') ?? 3) || 3, url.searchParams.get('all') === '1') },
     {
       method: 'GET', path: '/api/nets/directory', handle: ({ log, url }) => {
         const p = url.searchParams;

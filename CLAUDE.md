@@ -119,6 +119,11 @@ to the source of the version they run. Private-pattern check: the `PII_PATTERNS`
 - Calling CQ again needs a person at a page: `pageAt` is set only by `/api/wsjtx/watching`, which the web app sends
   while the page is visible and used in the last 10 minutes; after 150 s without it the run ends and a CQ already
   enabled is halted (legal audit 2026-12-16, 97.109/97.221).
+- A repeater shift (DUP) left on the radio applies in data modes too as far as the IC-7100 manual tells (its [DUP] key
+  has no mode limit; TONE is FM only), so wsjtx.ts `watchShift` reads it while Enable Tx is on and clears it, and a
+  tune to any mode but FM clears it first (setRig).
+- Hamlib 4.7.1's `set_bank` sends the bank as two BCD bytes (`08 A0 00 0n`, icom.c `BANK_NB_LEN 2`); the IC-7100
+  manual's table has one (`08 A0 0n`). `tuneMemory` sends the bank raw and checks for FB; `V MEM` and `set_mem` match.
 - Headless WSJT-X (Qt 5.15) joins AT-SPI only with `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1`, the `AT_SPI_BUS` root property
   set on the display before it starts, and `Xvfb -noreset` (without it the server resets when the last client leaves
   and the property is gone). `station/linux/entrypoint.sh`.

@@ -15,7 +15,7 @@ import { parseS1p } from '../src/features/rigs/lab.ts';
 import {
   saveRig, saveAntenna, listRigs, activate, importInventory, importChirp, exportChirp, saveMemory, assignSlot, listMemories,
   parseCoverage, covers, rigCoverage, planGroup,
-  addSweep, stopWatchers, watcher, setRig, setRigWhenClear, sendMorse, rigAddressError, acquireRig, RigBusy, offsetHz,
+  addSweep, stopWatchers, watcher, setRig, setRigWhenClear, tuneMemory, civAddress, sendMorse, rigAddressError, acquireRig, RigBusy, offsetHz,
 } from '../src/features/rigs/index.ts';
 import type { Ctx } from '../src/features/types.ts';
 import { Reply } from '../src/features/types.ts';
@@ -31,7 +31,7 @@ function freshLog(): Log {
 
 // ---------- a fake rigctld ----------
 
-interface Fake { server: Server; port: number; freq: number; mode: string; levels: Record<string, string>; errors: Record<string, number>; seen: string[]; silent: boolean; morseDelayMs: number; sockets: Socket[]; ptt: string; cmdErrors: Record<string, number>; onCmd?: (line: string) => void }
+interface Fake { server: Server; port: number; freq: number; mode: string; levels: Record<string, string>; errors: Record<string, number>; seen: string[]; silent: boolean; morseDelayMs: number; sockets: Socket[]; ptt: string; cmdErrors: Record<string, number>; onCmd?: (line: string) => void; shift?: string }
 async function fakeRigctld(): Promise<Fake> {
   const f: Fake = { server: createServer(), port: 0, freq: 14_074_000, mode: 'USB', levels: { STRENGTH: '-12', RFPOWER: '0.500000' }, errors: {}, seen: [], silent: false, morseDelayMs: 0, sockets: [], ptt: '0', cmdErrors: {} };
   f.server.on('connection', (s: Socket) => {
@@ -60,6 +60,13 @@ async function fakeRigctld(): Promise<Fake> {
         else if (cmd === 'F') { f.freq = Number(args[0]); s.write(`set_freq: ${args[0]}\nRPRT 0\n`); }
         else if (cmd === 'M') { f.mode = args[0]!; s.write(`set_mode: ${args.join(' ')}\nRPRT 0\n`); }
         else if (cmd === 'L') { f.levels[args[0]!] = Number(args[1]).toFixed(6); s.write(`set_level: ${args.join(' ')}\nRPRT 0\n`); }
+        else if (cmd === '\\get_rptr_shift' && f.shift !== undefined) s.write(`get_rptr_shift:\nRepeater Shift: ${f.shift}\nRPRT 0\n`);
+        else if (cmd === '\\set_rptr_shift' && f.shift !== undefined) { f.shift = args[0]!; s.write('set_rptr_shift:\nRPRT 0\n'); }
+        else if ((cmd === 'V' || cmd === '\\set_mem') && f.shift !== undefined) s.write(`${cmd}:\nRPRT 0\n`);
+        else if (cmd === '\\send_raw' && f.shift !== undefined) {
+          const frame = args[1]!.split(';').map((x) => x.slice(1));
+          s.write(`send_raw:\nSend raw answer: ${[...frame, 'FE', 'FE', 'E0', frame[2], frame[6] === '09' ? 'FA' : 'FB', 'FD'].join(' ')}\nRPRT 0\n`);
+        }
         else s.write(`${cmd}:\nRPRT -4\n`);
       }
     });
@@ -247,6 +254,51 @@ test('set freq/mode through the API path, offline is a 503 not a crash', async (
   assert.equal(((await call(log, 'GET', `/api/rigs/${unconf.id}/state`)).body as { status: string }).status, 'unconfigured');
   assert.equal((await call(log, 'GET', '/api/rigs/active/state')).status, 404);
   assert.equal((await call(log, 'GET', '/api/rigs/999')).status, 404);
+});
+
+test('memory channel select: bank then channel; the next tune off FM takes the VFO again and clears a repeater shift', async () => {
+  const log = freshLog();
+  const f = await fakeRigctld(); fakes.push(f);
+  f.shift = 'None';
+  const r = saveRig(log, { name: 'Example 7100', control: 'rigctld', rigctld: `127.0.0.1:${f.port}`, maxPower: 100, channels: 495, hamlibModel: 3070, civ: 'CI-V 0x88, 19200 baud', profile: { banks: 'A,B,C,D,E', bankSize: 99 } });
+  const sel = (from: number) => f.seen.slice(from).filter((l) => /^\+(V |\\send_raw|\\set_mem|\\set_rptr_shift|F )/.test(l));
+  let n = f.seen.length;
+  const st = await tuneMemory(log, r.id, { channel: 'B23' });
+  assert.deepEqual(sel(n), ['+V MEM', '+\\send_raw 14 xFE;xFE;x88;xE0;x08;xA0;x02;xFD', '+\\set_mem 23'], 'CI-V 08 A0 02 (one byte, as the manual has it), then 08 0023');
+  assert.match(st.notice!, /B23/);
+  assert.equal((await call(log, 'POST', `/api/rigs/${r.id}/memory`, { channel: 'Z99' })).status, 400, 'not a channel of this radio');
+  // the radio refuses the bank (FA): an error, and no channel is selected
+  const many = saveRig(log, { name: 'Nine banks', control: 'rigctld', rigctld: `127.0.0.1:${f.port}`, channels: 900, hamlibModel: 3070, civ: '88', profile: { banks: 'A,B,C,D,E,F,G,H,I', bankSize: 100 } });
+  n = f.seen.length;
+  await assert.rejects(tuneMemory(log, many.id, { channel: 'I01' }), /did not take bank I/);
+  assert.equal(sel(n).filter((l) => l.startsWith('+\\set_mem')).length, 0);
+  watcher(log, many.id).stop();
+  // straight-through numbering (IC-R7100, 000-899): no bank, the plain number
+  const scan = saveRig(log, { name: 'Example receiver', control: 'rigctld', rigctld: `127.0.0.1:${f.port}`, channels: 900, hamlibModel: 3041, civ: '34', profile: { banks: '0,1,2,3,4,5,6,7,8', bankSize: 100, numberFrom: 0, bankInLabel: false } });
+  n = f.seen.length;
+  await tuneMemory(log, scan.id, { channel: 357 });
+  assert.deepEqual(sel(n), ['+V MEM', '+\\set_mem 356']);
+  watcher(log, scan.id).stop();
+  const other = saveRig(log, { name: 'Other maker', control: 'rigctld', rigctld: `127.0.0.1:${f.port}`, channels: 200, hamlibModel: 1035, profile: { banks: 'A,B', bankSize: 100 } });
+  await assert.rejects(tuneMemory(log, other.id, { channel: 'B01' }), /only known for Icom/);
+  assert.equal(civAddress('USB CP210x, CI-V 0x88, 19200 baud'), 0x88);
+  assert.equal(civAddress('needs a CI-V interface'), null);
+  f.ptt = '1';
+  await assert.rejects(tuneMemory(log, r.id, { channel: 1 }), /transmitting/);
+  f.ptt = '0';
+  // the memory had DUP+: back to FT8 the VFO is selected and the shift cleared before the dial moves
+  f.shift = '+';
+  n = f.seen.length;
+  await setRig(log, r.id, { freq: 14.074, mode: 'pktusb' });
+  assert.deepEqual(sel(n), ['+V VFO', '+\\set_rptr_shift None', '+F 14074000']);
+  assert.equal(f.shift, 'None');
+  // an FM tune keeps a shift: a repeater needs it
+  f.shift = '-';
+  n = f.seen.length;
+  await setRig(log, r.id, { freq: 146.94, mode: 'FM' });
+  assert.deepEqual(sel(n), ['+F 146940000'], 'no VFO change (not on a memory now) and the shift stays');
+  assert.equal(f.shift, '-');
+  watcher(log, r.id).stop();
 });
 
 test('SSE stream sends the rig state and stops polling when the client leaves', async () => {

@@ -111,8 +111,9 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
     { panel: 'Station note', real: '/api/part97/section/:num (src/features/part97-notes.ts)' },
   ] },
   nets: { file: 'Nets.tsx', route: '/nets', panels: [
+    { panel: 'Up next: the next nets in the directory and your own, Tune (a memory channel that holds the net when the active rig has one)', real: '/api/nets/next?all=1, /api/rigs/memories, POST /api/rigs/active/memory' },
     { panel: 'Week and month calendar, detail card, check-in', real: '/api/nets/calendar, POST /api/nets/checkins (net directory sheet, your nets, hamfests, satellite passes you set a reminder for)' },
-    { panel: 'Tune, Log', real: 'POST /api/rigs/active (rigctld), then the log form' },
+    { panel: 'Tune, Log', real: 'POST /api/rigs/active/set, or /api/rigs/active/memory when a memory channel holds the net (rigctld), then the log form' },
     { panel: 'New net, New sked, Skeds, Your nets', real: '/api/nets/mine (POST, PUT, DELETE)' },
     { panel: 'Browse directory', real: '/api/nets/directory, POST/DELETE /api/nets/directory/:key/follow' },
     { panel: 'Upcoming hamfests', real: '/api/hamfests?upcoming=1 (hamfest sheet)' },
