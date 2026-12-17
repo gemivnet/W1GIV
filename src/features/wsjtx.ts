@@ -22,14 +22,14 @@ import { checkPrivileges, licenseClass } from '../privileges.js';
 import { VERSION } from '../version.js';
 import { recordRx, recordTx } from './perf.js';
 import { reportDecode, setReceiverSource } from './pskupload.js';
-import { gridSent, recordMessage } from './digital/messages.js';
+import { gridSent, lastGrid, recordMessage } from './digital/messages.js';
 import { isBusy } from '../dbsafe.js';
 import { keepUnlogged, retryUnlogged, stopUnlogged, type Unlogged } from './unlogged.js';
 import { audioStep, type AudioState } from './txaudio.js';
 import { audioStoppedS } from './noiseaudio.js';
 import { median, wattsText } from './rigs/power.js';
 import { keepWide } from './rxwidth.js';
-import { entityOf, neededFor } from './spots.js';
+import { entityOf, neededFor, potaActive, workedFromHere } from './spots.js';
 import { resolveCall } from './dxcc.js';
 import { lookupCached, lookupCall, type LookupResult } from './lookup.js';
 import { awards } from '../extras.js';
@@ -238,7 +238,13 @@ export const encode = {
 // ── State ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A decode with what the page needs: who is calling, their grid, and whether the log still needs them. */
-export interface DecodeOut extends WDecode { seq: number; utc: string; at: string; band?: string; cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: string | null; dx?: boolean; dxcc?: number; wspr?: { freqHz: number; drift: number; dbm: number } }
+export interface DecodeOut extends WDecode {
+  seq: number; utc: string; at: string; band?: string; cq: boolean; call: string | null; grid: string | null; toMe: boolean; needed: string | null; dx?: boolean; dxcc?: number; wspr?: { freqHz: number; drift: number; dbm: number };
+  /** Worked from this QTH on this band in a data mode, and not activating POTA: never shown, never answered by itself. */
+  dupe?: true;
+  /** Worked on this band, but from another grid, or activating POTA now: not counted as worked. */
+  moved?: true;
+}
 /** The last fresh decode from a call that addressed us on a band. */
 export interface Caller { call: string; band: string; at: number; utc: string; snr: number; message: string }
 export interface Notice { at: string; text: string; level?: 'warn' | 'bad' }
@@ -1057,7 +1063,8 @@ export class Hub {
       if (run.asked === 'cq' && (inst.status?.txEnabled || inst.status?.transmitting)) this.stop(inst).catch(() => {});
       return this.endRun(inst, 'nobody is at a W1GIV page (none open, or none used for 10 minutes)');
     }
-    const recent = (call: string, band: string) => inst.logged.some((l) => bare(l.call) === call && l.band.toUpperCase() === band && now - Date.parse(l.at) < CALLED_MS);
+    // logged a moment ago, or worked from where they are now: not answered by itself (the operator, 2026-12-17: "Ignore them")
+    const recent = (call: string, band: string) => this.dupeOf(inst, call, band) || inst.logged.some((l) => bare(l.call) === call && l.band.toUpperCase() === band && now - Date.parse(l.at) < CALLED_MS);
     const newer = newestCaller(inst, run, now, recent);
     if (newer && inst.answeredUtc !== newer.d.utc) {
       run.dropped = [...(run.dropped ?? []), newer.from];
@@ -1209,6 +1216,27 @@ export class Hub {
     }
   }
 
+  /**
+   * Whether a station was worked from where it is now (the operator, 2026-12-17): the grid it sends, else the last one it
+   * sent on this band or ever; a POTA activator (CQ POTA, or spotted on POTA) never counts as worked.
+   */
+  private qthOf(inst: Instance, call: string, band: string, grid: string | null, message: string, needed: string | null): { dupe?: true; moved?: true } {
+    if (needed !== null && needed !== 'mode') return {}; // not worked on this band at all
+    const c = bare(call);
+    const theirs = inst.decodes.filter((x) => x.call && bare(x.call) === c && x.band === band);
+    const pota = /^CQ POTA\b/i.test(message.trim()) || theirs.some((x) => /^CQ POTA\b/i.test(x.message.trim())) || potaActive(c);
+    if (pota) return { moved: true };
+    const g = grid ?? theirs.findLast((x) => x.grid)?.grid ?? lastGrid(this.log, c);
+    if (workedFromHere(this.log, c, band, g, 'DATA')) return { dupe: true };
+    return workedFromHere(this.log, c, band, g) ? {} : { moved: true };
+  }
+
+  /** The newest decode of a call on a band says it was worked from where it is now. */
+  dupeOf(inst: Instance, call: string, band: string): boolean {
+    const c = bare(call);
+    return !!inst.decodes.findLast((x) => x.call && bare(x.call) === c && x.band === band)?.dupe;
+  }
+
   private onDecode(inst: Instance, d: WDecode, now: string): void {
     if (!Number.isFinite(d.dt)) d = { ...d, dt: 0 };
     const me = inst.status?.deCall ?? '';
@@ -1241,7 +1269,8 @@ export class Hub {
       if (inst.seen.size > 3000) this.prune(inst, nowMs);
     }
     const notForMe = p.cq ? cqNotForMe(d.message, me, (c) => { const r = resolveCall(this.log, c); return r ? { dxcc: r.dxcc, cont: r.cont } : null; }) : null;
-    inst.decodes.push({ ...d, seq: ++this.seq, utc, at: now, band, ...p, needed, dx, ...(ent?.dxcc ? { dxcc: ent.dxcc } : {}), ...(notForMe ? { notForMe } : {}) });
+    const qth = p.call && band ? this.qthOf(inst, p.call, band, p.grid ?? null, d.message, needed) : {};
+    inst.decodes.push({ ...d, seq: ++this.seq, utc, at: now, band, ...p, needed, dx, ...(ent?.dxcc ? { dxcc: ent.dxcc } : {}), ...(notForMe ? { notForMe } : {}), ...qth });
     if (inst.decodes.length > MAX_DECODES) inst.decodes.splice(0, inst.decodes.length - MAX_DECODES);
     if (fresh && !d.lowConfidence && !p.toMe && inst.status) this.busyDx(inst, d.message, me, nowMs);
     if (!fresh || d.lowConfidence || !p.toMe || !p.call || !inst.status || bare(p.call) === bare(me)) return;
@@ -1273,7 +1302,7 @@ export class Hub {
     // logged on this band in the last 10 minutes. The server waits a moment first: when "Call 1st" is on, WSJT-X has
     // answered by itself and its message no longer starts with CQ, so nothing is sent twice.
     const cqNow = (x: WStatus) => x.txEnabled && (x.txMessage.trim().toUpperCase().startsWith('CQ ') || inst.run?.asked === 'cq');
-    if (cqNow(st) && inst.answeredUtc !== utc && opensQso(d.message) && !inst.run?.dropped?.includes(bare(p.call))
+    if (cqNow(st) && inst.answeredUtc !== utc && opensQso(d.message) && !inst.run?.dropped?.includes(bare(p.call)) && !inst.decodes.at(-1)?.dupe
       && !inst.logged.some((l) => l.call.toUpperCase() === p.call && l.band.toUpperCase() === band && nowMs - Date.parse(l.at) < CALLED_MS)) {
       inst.answeredUtc = utc;
       const call = p.call, asked = clock().getTime();
@@ -1337,7 +1366,8 @@ export class Hub {
   private lateAnswer(inst: Instance, message: string, from: string, band: string, now: number, utc: string): boolean {
     const st = inst.status!, call = bare(from), last = message.trim().toUpperCase().split(/\s+/).at(-1)!;
     const at = inst.tried?.get(`${call}|${band}`), stopped = Math.max(this.stopAt(), inst.stoppedAt ?? -Infinity), tried = at !== undefined && now - at <= LATE_MS && stopped < at && ((inst.noColdAt ?? -Infinity) < at || call === bare(st.dxCall));
-    const cold = opensQso(message) && !st.txEnabled && !st.transmitting && ((!!inst.run && (inst.lastTx?.end ?? -Infinity) >= inst.run.askedAt) || (now - this.repliedAt <= LATE_MS && Math.max(stopped, inst.noColdAt ?? -Infinity) < this.repliedAt));
+    // a cold call from a station worked from where it is now is left alone (the operator, 2026-12-17)
+    const cold = opensQso(message) && !inst.decodes.at(-1)?.dupe && !st.txEnabled && !st.transmitting && ((!!inst.run && (inst.lastTx?.end ?? -Infinity) >= inst.run.askedAt) || (now - this.repliedAt <= LATE_MS && Math.max(stopped, inst.noColdAt ?? -Infinity) < this.repliedAt));
     if (!(tried && (/^R?[+-]\d{2}$/.test(last) || last === 'RR73' || last === 'RRR' || opensWithGrid(message))) && !cold) return false;
     if ((!inst.run && now - this.repliedAt > 2 * LATE_MS) || this.heldReason() || inst.answeredUtc === utc) return false;
     if (inst.queued && bare(inst.queued.call) !== call) return false; // the station he queued goes first
@@ -1810,7 +1840,7 @@ export class Hub {
         // name and place of every call in the last 200 decodes (filled in as lookups finish, so sent whole each time)
         who: Object.fromEntries([...new Set(i.decodes.slice(-200).map((d) => d.call).filter((c): c is string => !!c))].map((c) => [c, this.whoFor(c)]).filter(([, w]) => w)), lastSeq: i.decodes.at(-1)?.seq ?? since, logged: i.logged,
         // who called us on this band in the last 10 minutes, newest first
-        callers: [...i.addressed.values()].filter((c) => c.band === band && now - c.at < CALLED_MS).sort((a, b) => b.at - a.at).slice(0, 12)
+        callers: [...i.addressed.values()].filter((c) => c.band === band && now - c.at < CALLED_MS && !this.dupeOf(i, c.call, c.band)).sort((a, b) => b.at - a.at).slice(0, 12)
           .map((c) => ({ call: c.call, at: new Date(c.at).toISOString(), utc: c.utc, snr: c.snr, message: c.message })),
         run: i.run ? { since: new Date(i.run.since).toISOString() } : null,
         asked: i.asked ? { cq: i.asked.cq, call: i.asked.call, at: new Date(i.asked.at).toISOString() } : null,

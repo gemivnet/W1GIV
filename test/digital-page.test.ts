@@ -5,6 +5,7 @@ import { awardChips, busyWith, txEnabledText, callerDecode, cqText, forAbout, lo
 import { ALERT_KINDS, AlertGate, claim, TONES, type Claims } from '../web/src/alerts.ts';
 import { newStations, type NewOptions } from '../web/src/components/digital/newStations.ts';
 import { freeTextSaid } from '../web/src/components/WsjtxPanel.tsx';
+import { recentPeriods } from '../web/src/components/digital/BandActivity.tsx';
 import { waitsForNext, type WDecode, type WInstance, type WStatus } from '../web/src/api/wsjtx.ts';
 
 const NOW = Date.parse('2026-12-10T15:00:20Z'), ME = 'N0CALL';
@@ -234,6 +235,17 @@ test('digital: the old seven filters are read once into the three (2026-12-15)',
   assert.deepEqual(from({ 'digital.cqOnly': '1', 'digital.needOnly': '1', 'digital.gridBand': '1', 'digital.minSnr': '-25' }), { cqOnly: true, looking: 'gridband', longShots: false, hideTail: false });
   assert.deepEqual(from({ 'digital.gridOnly': '1', 'digital.minSnr': '-12' }), { cqOnly: false, looking: 'grid', longShots: true, hideTail: false });
   assert.deepEqual(from({ 'digital.looking': 'award', 'digital.longShots': '0', 'digital.gridBand': '1' }), { cqOnly: false, looking: 'award', longShots: false, hideTail: false }, 'the new keys win');
+});
+
+test('digital: a station worked from where it is now is never listed, calls to us included; one from a new grid is not grey (2026-12-17)', () => {
+  const dupe = dec('CQ K9ZZA EM12', 20, { needed: null, dupe: true }), call = dec(`${ME} K9ZZA EM12`, 20, { needed: null, dupe: true });
+  const moved = dec('CQ K8ZZB EM13', 20, { needed: null, moved: true }), fresh = dec('CQ K7ZZC EM14', 20);
+  const v = recentPeriods(inst([dupe, call, moved, fresh]));
+  assert.deepEqual(v.recent.map((d) => d.call), ['K8ZZB', 'K7ZZC']);
+  assert.deepEqual(recentPeriods(inst([dupe])).periods, [], 'a period of dupes only is not shown');
+  assert.equal(workedHere(moved), false);
+  assert.equal(rowTier(moved, 'answer', undefined), 'plain', 'worked, but from elsewhere: a normal row');
+  assert.equal(rowTier(dec('CQ K9ZZA EM12', 20, { needed: null }), 'answer', undefined), 'skip', 'worked from here in another mode stays grey');
 });
 
 test('digital: rows are coloured and ordered by worth (2026-12-15)', () => {

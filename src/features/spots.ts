@@ -503,6 +503,8 @@ export class Worked {
   grids = new Set<string>();
   /** entity|band (entity as "#291" and as its name). */
   entityBand = new Set<string>();
+  /** CALL|BAND (the call as logged, suffix and all) to the mode group and 4-character grid of each contact. */
+  qth = new Map<string, { group: string; grid: string | null }[]>();
   private sig = '';
   private checked = 0;
   private log: Log | null = null;
@@ -520,9 +522,11 @@ export class Worked {
     this.log = log;
     this.needs = null;
     this.calls.clear(); this.callBand.clear(); this.callBandMode.clear(); this.entities.clear(); this.grids.clear();
-    this.entityBand.clear();
+    this.entityBand.clear(); this.qth.clear();
     for (const c of awardContacts(log).contacts) {
       const base = splitCall(c.call).base, band = c.band.toUpperCase();
+      const k = `${c.call.toUpperCase()}|${band}`;
+      this.qth.set(k, [...this.qth.get(k) ?? [], { group: c.modeGroup, grid: c.grid }]);
       this.calls.add(base);
       this.callBand.add(`${base}|${band}`);
       this.callBandMode.add(`${base}|${band}|${c.modeGroup}`);
@@ -559,6 +563,16 @@ export class Worked {
     const zone = us ? (state ? usCqZone(state) ?? null : null) : r?.cqz ?? null;
     const needs = this.needs.of({ dxcc, entity, state, zone, grid, band: s.band });
     return { state: state ?? undefined, stateFrom: from === 'entity' || !from ? undefined : from, awards: needs, entityKnown: !!r && !noArrlCredit(s.band) };
+  }
+
+  /**
+   * Worked from where they are now (the operator, 2026-12-17: "this ONLY applies to a QTH"): the same call, suffix and
+   * all, on this band, and its logged grid the one they send now. Either grid unknown counts as the same place.
+   */
+  workedFrom(call: string, band: string, grid: string | null, group?: string): boolean {
+    const g = grid && /^[A-R]{2}\d{2}/i.test(grid) ? grid.slice(0, 4).toUpperCase() : null;
+    return (this.qth.get(`${call.toUpperCase().replace(/[<>]/g, '')}|${band.toUpperCase()}`) ?? [])
+      .some((q) => (!group || q.group === group) && (!g || !q.grid || q.grid === g));
   }
 
   /** A call never worked (any band). Beacons and WSPR never count. */
@@ -602,6 +616,16 @@ const worked = new Worked();
 export function neededFor(log: Log, call: string, band: string, mode: string, grid: string | null, fresh = false): Needed {
   worked.refresh(log, fresh);
   return worked.neededCall({ source: 'cluster', call, freq: 0, band: band.toUpperCase(), mode, spotter: '', time: '', comment: grid ?? '' } as Spot);
+}
+/** Worked from the place they are now, on this band (in this mode group when given): see Worked.workedFrom. */
+export function workedFromHere(log: Log, call: string, band: string, grid: string | null, group?: string, fresh = false): boolean {
+  worked.refresh(log, fresh);
+  return worked.workedFrom(call, band, grid, group);
+}
+/** Spotted on POTA as an activator now (the call with or without a suffix). */
+export function potaActive(call: string): boolean {
+  const base = splitCall(call.replace(/[<>]/g, '')).base;
+  return buffer.list().some((s) => s.source === 'pota' && splitCall(s.call).base === base);
 }
 /** RBN spots of our own call: who hears us (any distance), last 30 minutes. */
 const heardMe: Spot[] = [];

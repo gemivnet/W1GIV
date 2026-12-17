@@ -380,7 +380,7 @@ test('best: only a decode that can be answered, never during a contact', () => {
   s.decode('CQ F5ZZX JN18', { at: now });
   assert.equal(s.ask().best, null, 'worked on this band');
   s.decode(`${ME} F5ZZX JN18`, { at: now });
-  assert.equal(s.ask().best!.call, 'F5ZZX', 'unless it calls us');
+  assert.equal(s.ask().best, null, 'worked from where it is now: not even when it calls us (2026-12-17)');
   s.decode(`${ME} F5ZZX 73`, { at: now });
   assert.equal(s.ask().best, null, 'a 73 opens nothing');
   s.decode('CQ AS DL1ZZB JO31', { at: now });

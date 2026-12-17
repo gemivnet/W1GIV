@@ -50,6 +50,11 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
     - Rows sorted by worth: calls to you, then must, worth a try, plain, skip and busy, then by the chance of an
       answer, then by audio frequency.
     - Colours: light red for calls to you, blue for must, green for worth a try, purple for tail-ends, grey for skip.
+- **Dupes never listed**: a station already in the log on this band in a data mode (FT8 and FT4 count together) is
+  left out of the list, the passband and the Calling you bar, whatever the filters, calls to you included, when it is
+  where it was worked: its grid now (as sent, else the last one it sent) matches the logged one, or either is unknown.
+  A /M, /MM, /AM or /P call counts only with its suffix and from the same grid; a POTA activator (CQ POTA, or spotted on
+  POTA) always shows. One worked from another grid is a normal row, not grey.
 - **Calling you bar**: every station that called you on this band in the last 10 minutes, with SNR and age, in a
   fixed-height bar that stays put while the list scrolls. A click answers.
 - **Click to answer**
@@ -93,7 +98,8 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
   sent until you click.
     - A station calling you comes first; a new DXCC, CQ zone or state next, however unlikely; otherwise an award with
       real evidence beats the rest.
-    - Never suggested during a contact; skips stations already logged or worked on the band (unless they call you), a
+    - Never suggested during a contact; skips dupes, stations logged on the band, ones worked there in CW or phone only
+      unless they call you, a
       station unanswered for 20 minutes, and one missed 4 or more times in a day.
 - **Tiers**: must, worth a try, plain or skip for every station.
 - **Chance of an answer**: a small logistic model refit from your own last 1000 ended calls, shown to the nearest 5%
@@ -136,10 +142,10 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
   answers the first station that replies, and, with the station app running, calls CQ again after each contact until
   Stop CQ. Without the station app, Enable Tx is clicked in WSJT-X by hand and the run ends after one contact.
     - The first station to open a contact in a period gets a report, as WSJT-X's Call 1st would, unless it was logged on
-      this band in the last 10 minutes.
+      this band in the last 10 minutes or is a dupe (worked on this band from where it is now: see Band activity).
     - When your report to a caller goes unheard and another station calls you in that slot, the newest caller is
       answered.
-    - Callers already waiting when a contact ends are answered, strongest first, before the next CQ.
+    - Callers already waiting when a contact ends are answered, strongest first, before the next CQ; never a dupe.
     - With the station app, the transmit offset moves to the clearest spot before a CQ, unless the current one is
       already clear.
     - The next CQ or answer waits for the right phase of the slot, so a transmission never starts mid-slot.

@@ -102,7 +102,7 @@ export function advice(cfg: Config, log: Log, id?: string, only: Only[] = []) {
     const rep = ev?.them.get(c) ?? ev?.answered.get(c);
     const ch = us || !past || !copied.has(c) ? undefined : chanceOf(log, { snr: copied.get(c)!, heard: !!rep, heardSnr: rep?.snr ?? null, recent: past.recent(c), missed: past.missed(c), others: pile!.get(c)?.size ?? 0, band: past.band(c) });
     // a station already worked on this band is only worth a call when it calls us
-    const onBand = workedOnBand(log, c, band);
+    const onBand = workedOnBand(log, c, band) && !newest.get(c)?.moved;
     // a grid unconfirmed on this band only weighs when the last step of Looking for asks for it
     const wide = only.includes('gridconfirm');
     const asked = wide ? why : why.filter((w) => w.kind !== 'grid-band-confirm');
@@ -147,7 +147,7 @@ export function advice(cfg: Config, log: Log, id?: string, only: Only[] = []) {
       const us = callsUs(c);
       if (!us && (!d.cq || (d as DecodeOut & { notForMe?: string }).notForMe)) continue; // working someone, or a CQ for others
       if (inst!.logged.some((l) => bare(l.call) === c && l.band.toUpperCase() === band)) continue;
-      if (!us && workedOnBand(log, c, band)) continue;
+      if (d.dupe || (!us && workedOnBand(log, c, band) && !d.moved)) continue;
       const gone = missed.get(c);
       if (gone && now - gone.until < GAVE_UP_MS && !(us && decodeAt(d.utc, now) > gone.until)) continue;
       const a = calls[c];

@@ -103,10 +103,11 @@ export function useFilters(): [Filters, <K extends keyof Filters>(k: K, v: Filte
   return [f, (k, v) => { localStorage.setItem(FILTER_KEYS[k], typeof v === 'boolean' ? (v ? '1' : '0') : String(v)); setF((x) => ({ ...x, [k]: v })); }];
 }
 
-/** The last four periods on this band, ours (we transmitted, so decoded nothing) included, oldest first. */
+/** The last four periods on this band, ours (we transmitted, so decoded nothing) included, oldest first. A station
+ *  worked from where it is now on this band is never listed, whatever the filters (the operator, 2026-12-17). */
 export function recentPeriods(inst: WInstance): { periods: string[]; recent: WDecode[]; sent: NonNullable<WInstance['sent']> } {
   const since = inst.bandSince ? Date.parse(inst.bandSince) : 0; // a band change starts the list afresh
-  const on = inst.decodes.filter((d) => !since || Date.parse(d.at) >= since);
+  const on = inst.decodes.filter((d) => !d.dupe && (!since || Date.parse(d.at) >= since));
   const sent = (inst.sent ?? []).filter((x) => !since || x.at === undefined || Date.parse(x.at) >= since);
   const periods = [...new Set([...on.map((d) => d.utc), ...sent.map((x) => x.utc)])].sort((a, b) => periodStart(a) - periodStart(b)).slice(-4);
   return { periods, recent: on.filter((d) => periods.includes(d.utc)), sent: sent.filter((x) => periods.includes(x.utc)) };
