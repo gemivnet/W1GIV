@@ -203,6 +203,9 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
 - **Dead audio**: two transmissions in a row with 0 W out stop the station, have the station app restart WSJT-X, and
   resume a CQ that was running.
 - **Stalled audio**: no decodes for 3 periods while online shows a notice suggesting a WSJT-X restart.
+- **Silent sound card**: when the station app's receive audio meter has also had no audio for 30 seconds while it keeps
+  reporting, that notice says the radio's sound card has stopped and to turn the radio off and on instead, since a
+  WSJT-X restart cannot help then.
 - **What the server did**: the last 20 actions (stopped calling, SWR, power changes, queued stations) listed on the page.
 
 ### Power, drive and receive

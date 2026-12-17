@@ -49,6 +49,8 @@ export interface WInstance {
   firstSeq?: number | null;
   /** Seconds since WSJT-X last ran a decode pass, when that is over 3 periods (audio stalled); else null. */
   stalledS?: number | null;
+  /** Seconds the station app has sent no receive audio from the radio's sound card (over 30 s), else null. */
+  noAudioS?: number | null;
   /** Name and place by call, for calls in recent decodes whose lookup has finished. */
   who?: Record<string, { name: string; place: string; state?: string }>;
   meter: { at: string; swr: number | null; peakSwr: number | null; fwd: number | null; alc: number | null; band: string } | null;
