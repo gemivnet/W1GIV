@@ -38,12 +38,17 @@ export interface RigProfile {
   banks: string;
   bankSize: number | null;
   bankWord: string;
+  /** The number the radio shows for its first channel: 1 (most radios) or 0 (the IC-R7100's memories 000-899). */
+  numberFrom: 0 | 1;
+  /** true: the radio shows the bank in the channel ("A23"); false: its banks are only blocks of channels it steps
+   * through, and it shows the plain number (the IC-R7100 shows 345, bank 3). */
+  bankInLabel: boolean;
   /** Channel settings this radio keeps per channel, with the values each may take ("power": ["High 5 W", "Low 1 W"]);
    * an empty list of values = free text. */
   settings: Record<string, string[]>;
 }
 
-export const EMPTY_PROFILE: RigProfile = { nameLen: null, tx: '', memModes: [], ctcss: null, dcs: null, tones: [], split: null, maxOffsetMhz: null, steps: [], scanLists: null, powers: '', programming: '', banks: '', bankSize: null, bankWord: '', settings: {} };
+export const EMPTY_PROFILE: RigProfile = { nameLen: null, tx: '', memModes: [], ctcss: null, dcs: null, tones: [], split: null, maxOffsetMhz: null, steps: [], scanLists: null, powers: '', programming: '', banks: '', bankSize: null, bankWord: '', numberFrom: 1, bankInLabel: true, settings: {} };
 
 export class ProfileError extends Error {}
 
@@ -91,6 +96,8 @@ export function readProfile(b: unknown, base: RigProfile = EMPTY_PROFILE): RigPr
     banks: has('banks') ? bankNames(words(o.banks, 200)).join(',') : base.banks,
     bankSize: has('bankSize') ? n(o.bankSize, 'bankSize', 1, 10_000) : base.bankSize,
     bankWord: has('bankWord') ? words(o.bankWord, 40) : base.bankWord,
+    numberFrom: has('numberFrom') ? (Number(o.numberFrom) === 0 ? 0 : 1) : base.numberFrom,
+    bankInLabel: has('bankInLabel') ? bool(o.bankInLabel) !== false : base.bankInLabel,
     settings: has('settings') ? readSettingsDef(o.settings) : base.settings,
   };
   if (out.bankSize !== null) out.bankSize = Math.trunc(out.bankSize);
@@ -125,27 +132,37 @@ function readSettingsDef(v: unknown): Record<string, string[]> {
   return out;
 }
 
-/** How a radio shows a channel: "A23" with banks (A-E of 99), else the plain number. */
-export function channelLabel(p: Pick<RigProfile, 'banks' | 'bankSize'>, ch: number): string {
+type Numbering = Pick<RigProfile, 'banks' | 'bankSize'> & Partial<Pick<RigProfile, 'numberFrom' | 'bankInLabel'>>;
+/** How a radio shows a channel: "A23" with banks it names in the channel (A-E of 99), else the plain number, counted
+ * from 0 on a radio that starts there. Channel numbers in W1GIV always start at 1. */
+export function channelLabel(p: Numbering, ch: number): string {
+  const from = p.numberFrom ?? 1;
   const names = p.banks ? p.banks.split(',') : [];
-  if (!names.length || !p.bankSize) return String(ch).padStart(3, '0');
-  const b = Math.floor((ch - 1) / p.bankSize), i = ((ch - 1) % p.bankSize) + 1;
-  const w = String(p.bankSize).length;
+  if (!names.length || !p.bankSize || p.bankInLabel === false) return String(ch - 1 + from).padStart(3, '0');
+  const b = Math.floor((ch - 1) / p.bankSize), i = ((ch - 1) % p.bankSize) + from;
+  const w = String(p.bankSize - 1 + from).length;
   return b < names.length ? `${names[b]}${String(i).padStart(w, '0')}` : String(ch);
 }
-/** "A23" (or "23") back into the channel number, or null when it is not one of the radio's channels. */
-export function channelFromLabel(p: Pick<RigProfile, 'banks' | 'bankSize'>, label: string): number | null {
+/** "A23" (or the plain number the radio shows) back into the channel number, or null when it is not one of the
+ * radio's channels. */
+export function channelFromLabel(p: Numbering, label: string): number | null {
+  const from = p.numberFrom ?? 1;
   const t = label.trim().toUpperCase();
-  if (/^\d+$/.test(t)) return Number(t);
+  if (/^\d+$/.test(t)) return Number(t) + 1 - from >= 1 ? Number(t) + 1 - from : null;
   const names = p.banks ? p.banks.split(',').map((x) => x.toUpperCase()) : [];
-  if (!p.bankSize) return null;
+  if (!p.bankSize || p.bankInLabel === false) return null;
   for (let b = 0; b < names.length; b++) {
     if (t.startsWith(names[b]!) && /^\d+$/.test(t.slice(names[b]!.length))) {
-      const i = Number(t.slice(names[b]!.length));
+      const i = Number(t.slice(names[b]!.length)) + 1 - from;
       return i >= 1 && i <= p.bankSize ? b * p.bankSize + i : null;
     }
   }
   return null;
+}
+/** Which of the radio's own banks a channel is in (0 = the first), or null on a radio without banks. */
+export function bankIndex(p: Pick<RigProfile, 'banks' | 'bankSize'>, ch: number): number | null {
+  if (!p.banks || !p.bankSize) return null;
+  return Math.floor((ch - 1) / p.bankSize);
 }
 
 /** Channel settings as sent: only keys the profile names (any key when it names none), values from its list. */

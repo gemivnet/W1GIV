@@ -137,7 +137,11 @@ without it. Concrete words (protocols, services, formats, limits), only what the
 Use these words on the pages, in the API and in notes (the owner, 2026-12-16): **Entry** (one library frequency, all its
 fields); **Category** (how the library is sorted; the API field `group` stays as its alias); **Channel** (a numbered
 memory place in a radio); **Bank** (a fixed block of channels the radio numbers itself, IC-7100 A-E x 99 so 23 shows
-as A23; the profile keeps the maker's word in `bankWord`); **Scan list** (sets a channel is tagged into, several per
+as A23; the profile keeps the maker's word in `bankWord`; `bankInLabel: false` for a radio that only steps through its
+banks and shows the plain number, `numberFrom: 0` when it counts from 0, like the IC-R7100's 000-899); **Virtual Bank**
+(a named run of channels on one radio kept by W1GIV, `src/features/rigs/vbanks.ts`: the same name on several radios
+is kept in the same order, verified entries first, new entries at the end, 2 free channels per bank after a layout, an
+unverified entry the only one ever taken out to make room); **Scan list** (sets a channel is tagged into, several per
 channel); **Channel name** (the short name the radio shows); **Profile** (what a radio's memories hold); **Channel
 settings** (per-radio options on one channel, from the lists in its profile). A frequency or mode a radio cannot hold
 is refused; what only transmitting needs (a tone it lacks, split, a longer offset, outside its transmit ranges) keeps
