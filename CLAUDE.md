@@ -43,7 +43,7 @@ to the source of the version they run. Private-pattern check: the `PII_PATTERNS`
 | `src/inbox.ts` | installs `.tq6`/`.p12` dropped in `W1GIV_INBOX`, writes a `.p12` backup |
 | `src/server.ts` | HTTP API, serves `web/dist` at `/` (index.html for unknown paths), nightly scheduler, inbox watcher, push heartbeat |
 | `src/extras.ts` | awards (DXCC entity from the ADIF field, else the cty resolver; WAS, WAZ, VUCC, by rig), WA7BNM contest RSS (6 h cache), `clock()` (honours `W1GIV_FAKE_NOW`), static file serving |
-| `src/features/` | one module per feature (`types.ts`: `schema`, `routes`, `start`), listed in `index.ts`, mounted by server.ts, schemas applied by the CLI. lookup (local FCC build, callook, QRZ XML, cty), dxcc (AD1C cty.csv), solar (N0NBH), spots (DX cluster, POTA, RBN), sats (CelesTrak + SatNOGS, satellite.js), nets (net directory and hamfest sheets, own nets, check-ins), rigs/ (inventory, memories, rigctld client, antenna lab, WSPR A/B) |
+| `src/features/` | one module per feature (`types.ts`: `schema`, `routes`, `start`), listed in `index.ts`, mounted by server.ts, schemas applied by the CLI. lookup (local FCC build, callook, QRZ XML, cty), dxcc (AD1C cty.csv), solar (N0NBH), spots (DX cluster, POTA, RBN), sats (CelesTrak + SatNOGS, satellite.js), nets (net directory and hamfest sheets, own nets, check-ins), rigs/ (inventory, memories, rigctld client, antenna lab, WSPR A/B; `fit.ts`: radio profiles, what fits a channel, short names, home point) |
 | `src/features/wsjtx.ts` | the WSJT-X UDP link: status, decodes, replies, the number of tries, late answers, what is logged and what is held |
 | `src/features/cqrun.ts` | calling CQ again after each contact: when to, when that ends |
 | `src/features/queuenext.ts` | Queue next: a station clicked during a contact, or while it works someone else, is called once both are over (one queued, newest click wins; a busy station is waited on 3 min) |
@@ -131,6 +131,17 @@ to the source of the version they run. Private-pattern check: the `PII_PATTERNS`
 as bullets (the owner, 2026-12-16: "ALL new features have to update this", for search engines and AI assistants).
 Every new or changed feature updates it in the same pull request; CI's changeset job refuses a minor or major changeset
 without it. Concrete words (protocols, services, formats, limits), only what the code does, invented data only.
+
+## Memory terms
+
+Use these words on the pages, in the API and in notes (the owner, 2026-12-16): **Entry** (one library frequency, all its
+fields); **Category** (how the library is sorted; the API field `group` stays as its alias); **Channel** (a numbered
+memory place in a radio); **Bank** (a fixed block of channels the radio numbers itself, IC-7100 A-E x 99 so 23 shows
+as A23; the profile keeps the maker's word in `bankWord`); **Scan list** (sets a channel is tagged into, several per
+channel); **Channel name** (the short name the radio shows); **Profile** (what a radio's memories hold); **Channel
+settings** (per-radio options on one channel, from the lists in its profile). A frequency or mode a radio cannot hold
+is refused; what only transmitting needs (a tone it lacks, split, a longer offset, outside its transmit ranges) keeps
+the channel receive only on that radio.
 
 ## Web app rules
 
