@@ -1,5 +1,11 @@
 # w1giv
 
+## 1.5.0
+
+### Minor Changes
+
+- 1961c7e: Memories: one frequency library that holds everything a radio memory can (duplex with split and receive only, CTCSS both ways, DCS both ways with polarity, CHIRP cross modes, step, filter, data mode, skip, D-STAR calls), each entry's position with distance and direction from home (the new Home position setting, else the home grid's centre), and a Verified mark (Heard or Worked, with the radio and the date; the Scanner only suggests). Categories replace groups on the page (the API keeps `group` and adds `category`). Rigs: a memory profile per radio (name length, transmit ranges, banks such as A-E of 99 so channels show as A23, the modes, tones and steps its channels store, scan lists, power levels, per-channel settings) and reference fields (hardware, firmware and flash date, bootloader, serial, cable, service notes). Putting an entry on a radio follows its profile: a frequency or mode it cannot hold is refused with the reason, what only transmitting needs (a tone it lacks, a split, a long offset, a frequency outside its transmit ranges) leaves the channel receive only on that radio, a long name gets a short channel name that can be edited, and channel settings are set per channel. CHIRP CSV reads and writes every column. Older logs move DCS, cross tone and Duplex off from the notes into the new fields on first start. The schema version is now 2: the log is copied to `backups/` before the upgrade.
+
 ## 1.4.0
 
 ### Minor Changes
