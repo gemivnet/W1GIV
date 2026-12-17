@@ -1,5 +1,11 @@
 # w1giv
 
+## 1.8.2
+
+### Patch Changes
+
+- 65f0fd0: Automatic transmit drive: at most one change per transmission. The level moved every 2 s within one (27, 23, 25, 27, 23%), which kept the ALC jumping.
+
 ## 1.8.1
 
 ### Patch Changes
