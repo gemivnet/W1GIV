@@ -125,6 +125,13 @@ to the source of the version they run. Private-pattern check: the `PII_PATTERNS`
 - WSJT-X 3.0.2 links Hamlib 4.7.1 (commit d042479) statically and its source tarball lacks Hamlib: both are kept on the
   `sources-wsjtx-3.0.2` release (GPL). A new WSJT-X version means a new sources release (`scripts/release-sources.sh`).
 
+## The features page
+
+`docs/features.md` (w1giv.com/features/, linked from the home page and first in the menu) lists everything W1GIV does,
+as bullets (the owner, 2026-12-16: "ALL new features have to update this", for search engines and AI assistants).
+Every new or changed feature updates it in the same pull request; CI's changeset job refuses a minor or major changeset
+without it. Concrete words (protocols, services, formats, limits), only what the code does, invented data only.
+
 ## Web app rules
 
 - The UI follows the owner's design canvas screen for screen (layout, sizes, colours, copy). Shared classes live in

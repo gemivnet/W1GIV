@@ -6,6 +6,7 @@
 > spots, satellites, nets and contests. The server runs in Docker; a station app runs on the Windows or Linux
 > computer beside the radio.
 
+- [All features](https://w1giv.com/features/): every feature W1GIV has, as one bulleted list
 - [Quick start](https://w1giv.com/getting-started/quick-start/): install the server with Docker Compose and the setup wizard
 - [How it works](https://w1giv.com/getting-started/how-it-works/): server, station app, WSJT-X, rigctld and the radio
 - [Windows station computer](https://w1giv.com/station/windows/)

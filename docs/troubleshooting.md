@@ -43,8 +43,8 @@ Digital page with Try again and Remove. QSOs made while the server was down neve
 - "Username/password incorrect" comes back from LoTW as a normal web page; W1GIV reports it as a login error, never as
   "no new QSOs". Check the login on Settings with Test.
 - Uploads need an active certificate whose QSO dates cover the contact: the Setup page shows them.
-- A QSO LoTW still does not show 48 hours after an upload is flagged on Status; `w1giv requeue` puts uploaded but
-  never seen QSOs back in the queue.
+- A QSO LoTW still does not show 72 hours after an upload is flagged and queued again by the next sync; `w1giv requeue`
+  (default 48 hours) puts uploaded but never seen QSOs back in the queue by hand.
 
 ## The server will not start
 

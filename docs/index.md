@@ -14,6 +14,8 @@ station profiles, spots, satellites and nets, in one web app that runs on your o
 [Download](https://github.com/gemivnet/W1GIV/releases/latest){ .md-button }
 [Source on GitHub](https://github.com/gemivnet/W1GIV){ .md-button }
 
+**[See everything W1GIV does: the full feature list](features.md)**
+
 ![The Operate page](screenshots/web/operate.png)
 
 ## One log, kept in step everywhere
@@ -45,4 +47,4 @@ The server is one Docker container. A small station app on the computer beside t
 the sound card to it. Windows today; a headless Linux station is built and tested without a radio, not yet proven on
 one.
 
-Open source under the AGPL-3.0. Screenshots on this site are made from invented demo data.
+More in the [full feature list](features.md). Open source under the AGPL-3.0. Screenshots on this site are made from invented demo data.

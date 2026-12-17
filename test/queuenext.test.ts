@@ -242,3 +242,47 @@ test('queue next: an answer never replaces the rest of a contact under way (2026
   assert.equal(r.inst().txAcc?.msg, `K1ABC ${me} -01`);
   assert.match(r.inst().notices.map((n) => n.text).join('|'), /WSJT-X changed the message going out from "K9AAA .* RR73" to "K1ABC .* -01"/);
 });
+
+test('queue next: a click while the server waits for a late answer mid-contact is queued, and the contact finishes first (2026-12-16)', async (t) => {
+  process.env.W1GIV_FAKE_NOW = '2026-12-09T12:31:07.000Z';
+  t.after(() => { delete process.env.W1GIV_FAKE_NOW; });
+  const r = await rig(t);
+  const now = Date.parse(process.env.W1GIV_FAKE_NOW!);
+  const other = await r.decode(`${me} K1ABC -07`, '12:30:45');
+  // our R-report went out three times: Enable Tx is off and the server waits two slots for their answer
+  await r.send(encode.status('WSJT-X', { ...status, dxCall: 'K9AAA' }));
+  await r.settle();
+  r.inst().wait = { dx: 'K9AAA', since: now - 8000, until: now + 25_000, last: `K9AAA ${me} R-14`, replied: false };
+  assert.equal(exchangeWith(r.inst(), now), 'K9AAA');
+  const before = r.replies();
+  const res = await r.hub.answerClick(r.inst(), other);
+  assert.deepEqual(res, { next: false, queued: { with: null } }, 'queued: the contact with K9AAA is not over');
+  await r.settle();
+  assert.equal(r.replies(), before, 'nothing sent to K1ABC');
+  assert.equal(queueNext(r.inst(), r.inst().queued!, me, now).do, 'wait');
+  // their RR73 comes in: it is answered (our 73, which WSJT-X logs), and K1ABC still waits
+  await r.decode(`${me} K9AAA RR73`, '12:31:00');
+  assert.ok(r.replies() > before, 'the RR73 is answered');
+  assert.equal(r.inst().queued?.call, 'K1ABC');
+  // a first call nobody answered is no contact: a click then goes at once, as before
+  r.inst().wait = { dx: 'K9AAB', since: now, until: now + 25_000, last: `K9AAB ${me} DM79`, replied: false };
+  assert.equal(exchangeWith(r.inst(), now), null);
+  r.inst().wait = { dx: 'K9AAB', since: now, until: now + 25_000, last: `K9AAB ${me} -14`, replied: false };
+  assert.equal(exchangeWith(r.inst(), now), null, 'nor a plain report they never answered');
+  r.inst().wait = { dx: 'K9AAA', since: now, until: now - 1, last: `K9AAA ${me} R-14`, replied: false };
+  assert.equal(exchangeWith(r.inst(), now), null, 'the wait is over');
+});
+
+test('queue next: a click on the station our transmission is already going to restarts nothing (2026-12-16)', async (t) => {
+  process.env.W1GIV_FAKE_NOW = '2026-12-09T12:31:19.000Z';
+  t.after(() => { delete process.env.W1GIV_FAKE_NOW; });
+  const r = await rig(t);
+  const theirs = await r.decode(`${me} K1ABC -07`, '12:30:45');
+  await r.send(encode.status('WSJT-X', { ...status, txEnabled: true, transmitting: true, dxCall: 'K1ABC', txMessage: `K1ABC ${me} R-13` }));
+  await r.settle();
+  const before = r.replies();
+  await r.hub.answerClick(r.inst(), theirs);
+  await r.settle(30);
+  assert.equal(r.replies(), before, 'no Reply: it would restart our R-13, shorter');
+  assert.match(r.inst().notice!.text, /Already sending to K1ABC/);
+});

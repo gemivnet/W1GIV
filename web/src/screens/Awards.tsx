@@ -17,7 +17,7 @@ const STATES = 'AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA M
 const BANDS = ['2190M', '630M', '160M', '80M', '60M', '40M', '30M', '20M', '17M', '15M', '12M', '10M', '6M', '4M', '2M', '1.25M', '70CM', '33CM', '23CM', '13CM'];
 const bandIdx = (b: string) => { const i = BANDS.indexOf(b.toUpperCase()); return i < 0 ? 99 : i; };
 const DX_SHOW = [{ value: 'worked', label: 'Worked' }, { value: 'waiting', label: 'Not confirmed' }, { value: 'confirmed', label: 'Confirmed' }, { value: 'missing', label: 'Missing' }];
-const VIA: { value: Via; label: string }[] = [{ value: 'lotw', label: 'LoTW' }, { value: 'qrz', label: 'QRZ' }, { value: 'both', label: 'Both' }];
+const VIA: { value: Via; label: string }[] = [{ value: 'lotw', label: 'LoTW' }, { value: 'qrz', label: 'QRZ' }, { value: 'both', label: 'Either' }]; // 'both' is the stored value: a confirmation from either one counts
 const VIA_KEY = 'awards.via';
 const plural = (x: number, one: string) => `${n(x)} ${one}${x === 1 ? '' : 's'}`;
 
@@ -140,7 +140,7 @@ export default function Awards() {
             {stations.map((s) => <option key={s.id} value={s.id}>{s.name} · {s.grid}</option>)}
           </select>
         </label>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--muted)' }} title="Whose confirmations count. Both: either one is enough.">Confirmed by <Seg label="Confirmed by" value={via} options={VIA} onChange={pickVia} /></span>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--muted)' }} title="Whose confirmations count. Either: one from LoTW or QRZ is enough.">Confirmed by <Seg label="Confirmed by" value={via} options={VIA} onChange={pickVia} /></span>
         <div style={{ flex: 1 }} />
         {d && <span style={{ fontSize: 13, color: 'var(--muted)' }}>{n(d.totals.qsos)} contacts · {n(d.totals.confirmed)} confirmed · {plural(d.totals.bands, 'band')} · {plural(d.totals.modes, 'mode')}</span>}
       </header>

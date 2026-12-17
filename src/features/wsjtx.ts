@@ -848,6 +848,9 @@ export class Hub {
         this.note(inst, `${call} is next: called when your contact with ${mid} is over.`);
         return;
       }
+      // already going out to them: another Reply would only restart it, shorter (AD5HA, 2026-12-16, 4.8 s lost)
+      const on = inst.status;
+      if (call && on?.transmitting && bare(on.txMessage.trim().split(/\s+/)[0] ?? '') === call) { this.note(inst, `Already sending to ${call}.`); return; }
       await this.clearSpot(inst, d, ps);
       const why = other();
       if (why) return drop(why);
@@ -1897,6 +1900,14 @@ setReceiverSource((log) => {
   return { call: st.deCall, grid: st.deGrid, software: `W1GIV ${VERSION} (WSJT-X decodes)`, ...(antenna ? { antenna } : {}) };
 });
 
+/** Contacts the operator discarded from the held list (CALL|BAND to when): never logged by the server on its own. */
+const DISCARDED = new Map<string, number>();
+export function discarded(call: string, band: string, at = clock().getTime()): void {
+  DISCARDED.set(`${bare(call).toUpperCase()}|${band.toUpperCase()}`, at);
+  for (const [k, t] of DISCARDED) if (at - t > 3600_000) DISCARDED.delete(k);
+}
+export const wasDiscarded = (call: string, band: string, since: number): boolean => (DISCARDED.get(`${bare(call).toUpperCase()}|${band.toUpperCase()}`) ?? -Infinity) >= since;
+
 export const hubFor = (log: Log, cfg: Config) => { let h = hubs.get(log); if (!h) { h = new Hub(log, cfg); hubs.set(log, h); } return h; };
 
 /** Stop WSJT-X before the active radio's dial moves, and wait until it says Enable Tx is off. */
@@ -2029,6 +2040,8 @@ export const wsjtx: Feature = {
     {
       method: 'DELETE', path: /^\/api\/wsjtx\/pending\/(?<id>\d+)$/, handle: ({ log, params }) => {
         pendingTable(log);
+        const r = log.db.prepare('SELECT call, adif FROM wsjtx_pending WHERE id = ?').get(Number(params.id)) as { call: string; adif: string } | undefined;
+        if (r) { try { discarded(r.call, (JSON.parse(r.adif) as Record<string, string>).BAND ?? ''); } catch { /* the row is gone either way */ } }
         log.db.prepare('DELETE FROM wsjtx_pending WHERE id = ?').run(Number(params.id));
         return { ok: true };
       },

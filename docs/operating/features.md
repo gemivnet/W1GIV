@@ -93,7 +93,7 @@ to search pages and calls. `web/src/sources.ts` lists every panel as real or moc
   grid). A bad login or a truncated report is an error, never "no new QSOs".
 - **Uploads what LoTW is missing**, signed with your certificate through ARRL's TrustedQSL library (tqsllib), each
   station's QSOs with its own TQSL station location (written from `stations.yaml`). Then pulls again to confirm, and flags anything TQSL
-  called uploaded that LoTW still doesn't show after 48 hours.
+  called uploaded that LoTW still doesn't show after 72 hours, and queues it again.
 - **One log from many sources.** ADIF from any logger, WSJT-X, old eQSL or QRZ dumps, and LoTW itself merge into
   one row per contact, never across stations (LoTW's copy: same call, band and mode group within 30 minutes, the
   way LoTW matches a QSL; two local logs: same mode, or within 2 minutes). Later sources only fill fields that

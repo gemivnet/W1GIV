@@ -53,6 +53,7 @@ extra_javascript:
 
 nav:
   - Home: index.md
+  - All features: features.md
   - Getting started:
       - Quick start: getting-started/quick-start.md
       - How it works: getting-started/how-it-works.md
