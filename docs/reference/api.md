@@ -4,7 +4,7 @@ description: W1GIV's HTTP API, every route the web app uses, for scripts and oth
 
 # HTTP API
 
-Also: `GET /api/version` (version, commit, database schema, source of this version), `GET /licenses` (third-party
+Also: `GET /api/version` (version, commit, database schema, source of this version, and each paired station app's name, version and whether it is heard), `GET /licenses` (third-party
 notices), `GET /api/setup` and `GET`/`PUT /api/settings` (the setup steps and settings, secrets shown by their last
 four characters only), and the station app's own routes under `/api/station/` (a pairing code, then the station's token).
 

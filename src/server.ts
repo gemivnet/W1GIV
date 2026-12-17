@@ -28,6 +28,7 @@ import { awards, contests, viaOf } from './extras.js';
 import { isBusy, patientFetch, writable, writeProblem } from './dbsafe.js';
 import { sendBody, serveStatic } from './http.js';
 import { stationsJson } from './features/profiles.js';
+import { agentsJson } from './features/station.js';
 import { FEATURES } from './features/index.js';
 import { Reply, type Ctx } from './features/types.js';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -448,7 +449,12 @@ export function createApp(cfg: Config, log: Log) {
       }
       // another program writing the log (an import on the command line): wait for it here, without holding up the server
       if (method !== 'GET' && p.startsWith('/api/') && !NO_WAIT.test(p) && !await writable(log, BUSY_WAIT_MS)) return send(res, 503, { error: BUSY });
-      if (method === 'GET' && p === '/api/version') return send(res, 200, { version: VERSION, commit: COMMIT, schema: SCHEMA_VERSION, source: SOURCE_URL });
+      if (method === 'GET' && p === '/api/version') {
+        // the paired station computers' app versions too, for the sidebar (a light read: no device lists)
+        let stations: { name: string; version: string | null; online: boolean }[] = [];
+        try { stations = agentsJson(log).map((a) => ({ name: a.name, version: a.version, online: a.online })); } catch { /* no station table yet */ }
+        return send(res, 200, { version: VERSION, commit: COMMIT, schema: SCHEMA_VERSION, source: SOURCE_URL, stations });
+      }
       if (method === 'GET' && (p === '/licenses' || p === '/licenses/w1giv')) {
         const f = p === '/licenses' ? NOTICES_FILE : LICENSE_FILE;
         return existsSync(f) ? send(res, 200, readFileSync(f, 'utf8'), 'text/plain; charset=utf-8') : send(res, 404, { error: 'not in this build: see the source repository' });

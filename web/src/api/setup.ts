@@ -59,7 +59,7 @@ export const setupApi = {
   uploadCert: (file: File, p12Password?: string) => req<{ installed: boolean; detail: string }>(`/api/setup/certificate/upload?name=${encodeURIComponent(file.name)}`, 'POST', file, p12Password ? { 'X-P12-Password': p12Password, 'Content-Type': 'application/octet-stream' } : { 'Content-Type': 'application/octet-stream' }),
   restart: () => req<{ restarting: boolean }>('/api/restart', 'POST', {}),
   operator: (b: { ack: true; licenseClass: string; psk: boolean }) => req<{ ok: true }>('/api/setup/operator', 'POST', b),
-  version: () => req<{ version: string; commit: string | null; schema: number; source: string }>('/api/version'),
+  version: () => req<{ version: string; commit: string | null; schema: number; source: string; stations?: { name: string; version: string | null; online: boolean }[] }>('/api/version'),
 };
 
 export const stationApi = {
