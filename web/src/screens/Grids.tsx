@@ -21,7 +21,7 @@ import { Link, useQueryState, useRouter } from '../router';
 type Kind = 'grid' | 'dxcc' | 'cq' | 'itu' | 'state';
 type Src = 'rx' | 'tx';
 /** `lotw`, `qrz`: confirmed by each, on this map. */
-interface Contact { id: number; call: string; band: string; mode: string; at: string; confirmed: boolean; lotw: boolean; qrz: boolean }
+interface Contact { id: number; call: string; band: string; mode: string; at: string; confirmed: boolean; lotw: boolean; qrz: boolean; clublog: boolean }
 interface HeardCall { call: string; bands: string[]; last: number; best: number | null; n: number }
 interface Region { id: string; contacts: Contact[]; heard: Partial<Record<Src, { n: number; calls: HeardCall[] }>>; at?: [number, number] }
 interface Reply { kind: Kind; home: string | null; regions: Region[]; names: Record<string, string>; unplaced: number; total: number; heard: Src[]; span: string }
@@ -40,10 +40,10 @@ const BANDS = ['160M', '80M', '60M', '40M', '30M', '20M', '17M', '15M', '12M', '
  * Whose confirmations count on the map, remembered in this browser (2026-12-14: "select only QRZ or LoTW"). Both: LoTW
  * and QRZ have each confirmed the region, as the Digital page counts it ("unconfirmed if it's unconfirmed on one or the other").
  */
-type MapVia = Via | 'all';
-const VIA: { value: MapVia; label: string }[] = [{ value: 'both', label: 'Either' }, { value: 'all', label: 'Both' }, { value: 'lotw', label: 'LoTW' }, { value: 'qrz', label: 'QRZ' }];
+type MapVia = Via | 'all' | 'clublog';
+const VIA: { value: MapVia; label: string }[] = [{ value: 'both', label: 'Either' }, { value: 'all', label: 'Both' }, { value: 'lotw', label: 'LoTW' }, { value: 'qrz', label: 'QRZ' }, { value: 'clublog', label: 'Club Log' }];
 const VIA_KEY = 'map.via';
-const VIA_NAME: Record<MapVia, string> = { both: 'LoTW or QRZ', all: 'LoTW and QRZ', lotw: 'LoTW', qrz: 'QRZ' };
+const VIA_NAME: Record<MapVia, string> = { both: 'LoTW or QRZ', all: 'LoTW and QRZ', lotw: 'LoTW', qrz: 'QRZ', clublog: 'Club Log match' };
 /** A region's contacts confirm it: with Both, LoTW and QRZ each have, by one contact or two. */
 const confirms = (cs: Contact[], via: MapVia) => (via === 'all' ? cs.some((c) => c.lotw) && cs.some((c) => c.qrz) : cs.some((c) => c.confirmed));
 const load = async (kind: Kind, station: string, band: string, span: string, heard: string, via: MapVia): Promise<Reply> => {
@@ -325,7 +325,7 @@ export default function Grids() {
             );
           })}
           <div style={{ maxHeight: 300, overflowY: 'auto', paddingTop: 6 }}>{sel.contacts.map((c) => (
-            <div key={c.id} style={{ display: 'flex', gap: 12, padding: '6px 0', borderTop: '1px solid var(--line2)', fontSize: 13, flexWrap: 'wrap' }}><CallLink call={c.call} /><span>{bandName(c.band)} {c.mode}</span><Link to={`/qso/${c.id}`}>{date(c.at)}</Link><span className={c.confirmed ? 'chip ok' : 'chip'}>{c.lotw || c.qrz ? `Confirmed: ${[c.lotw && 'LoTW', c.qrz && 'QRZ'].filter(Boolean).join(' and ')}` : 'Not confirmed'}</span></div>
+            <div key={c.id} style={{ display: 'flex', gap: 12, padding: '6px 0', borderTop: '1px solid var(--line2)', fontSize: 13, flexWrap: 'wrap' }}><CallLink call={c.call} /><span>{bandName(c.band)} {c.mode}</span><Link to={`/qso/${c.id}`}>{date(c.at)}</Link><span className={c.confirmed ? 'chip ok' : 'chip'}>{c.lotw || c.qrz || c.clublog ? `Confirmed: ${[c.lotw && 'LoTW', c.qrz && 'QRZ', c.clublog && 'Club Log'].filter(Boolean).join(', ')}` : 'Not confirmed'}</span></div>
           ))}</div>
         </section>
       )}

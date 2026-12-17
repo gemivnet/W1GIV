@@ -530,8 +530,9 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
 
 - **Contacts on a world map** by grid square, DXCC entity, CQ zone, ITU zone, US state and Canadian province, on every
   band or one, zoomable, with regional views.
-- **Any station or all of them**, confirmed by LoTW, QRZ, either or both; a region placed only from a grid or call counts
-  as worked, never confirmed.
+- **Any station or all of them**, confirmed by LoTW, QRZ, either or both, or by a Club Log match (on the map only:
+  awards never count Club Log); a region placed only from a grid or call counts as worked, never confirmed.
+- **Each region's contacts** list who confirmed each one: LoTW, QRZ, Club Log.
 - **Heard layers** on the live station's map: stations WSJT-X decoded here, and stations that reported you to PSK Reporter or WSPRnet, over 24
   hours, 7 days, 90 days or everything; places heard but never worked stand out. Kept forever.
 - **Look for new grids**: opens the Digital page filtered to stations in grids you have not worked on the band.

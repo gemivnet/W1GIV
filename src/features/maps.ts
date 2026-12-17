@@ -291,11 +291,13 @@ function heardCalls(log: Log, srcs: Src[], since: number, band?: string): Map<Sr
 /**
  * Whose confirmations count on the map: LoTW, QRZ, either ('both', the Awards page's word) or 'all': a region counts
  * as confirmed only when LoTW and QRZ have each confirmed it, by one contact or two (the Digital page's rule, 2026-12-14).
+ * 'clublog': a contact Club Log matched against the other station's log (2026-12-16, the owner: "why doesnt map page have
+ * clublog confirmation"). Shown on the map only: Awards and Digital never count Club Log.
  */
-export type MapVia = Via | 'all';
-export const mapViaOf = (v: string | null | undefined): MapVia => (v === 'all' ? 'all' : viaOf(v ?? 'both'));
+export type MapVia = Via | 'all' | 'clublog';
+export const mapViaOf = (v: string | null | undefined): MapVia => (v === 'all' || v === 'clublog' ? v : viaOf(v ?? 'both'));
 /** `confirmed` by the map's choice ('all': this one contact has both); `lotw` and `qrz`: placed and confirmed by each. */
-export interface MapContact { id: number; call: string; band: string; mode: string; at: string; confirmed: boolean; lotw: boolean; qrz: boolean }
+export interface MapContact { id: number; call: string; band: string; mode: string; at: string; confirmed: boolean; lotw: boolean; qrz: boolean; clublog: boolean }
 export interface MapRegion { id: string; contacts: MapContact[]; heard: Partial<Record<Src, HeardOf>>; at?: [number, number] }
 export interface MapReply {
   kind: Kind; home: string | null; regions: MapRegion[]; names: Record<string, string>;
@@ -321,15 +323,18 @@ export function mapOf(log: Log, kind: Kind, opts: { station?: string; band?: str
   // read with either one counting, so each one's own answer can be had from it: confirmed by LoTW = confirmed and lotw
   const contacts = contactsFor(log, kind, opts.station, 'both');
   const by = (c: AwardContact, who: 'lotw' | 'qrz') => !!placeContact(kind, { ...c, qsl: c[who], zoneQsl: c.zoneQsl && c[who] }, cty)?.confirmed;
+  const matched = new Set((log.db.prepare('SELECT qso_id FROM clublog_qsos WHERE matched_at IS NOT NULL').all() as { qso_id: number }[]).map((r) => r.qso_id));
+  // Club Log confirms what our own log says: the region placed from it, as a confirmation would (a state from a lookup stays worked)
+  const byClublog = (c: AwardContact) => matched.has(c.id) && !!placeContact(kind, { ...c, qsl: true, zoneQsl: true }, cty)?.confirmed;
   let unplaced = 0, total = 0;
   for (const c of [...contacts].sort((a, b) => b.ts.localeCompare(a.ts))) {
     if (!counts(kind, c)) continue;
     total++;
     const p = placeContact(kind, c, cty);
     if (!p) { unplaced++; continue; }
-    const lotw = p.confirmed && by(c, 'lotw'), qrz = p.confirmed && by(c, 'qrz');
-    const confirmed = via === 'lotw' ? lotw : via === 'qrz' ? qrz : via === 'all' ? lotw && qrz : p.confirmed;
-    reg(p.id).contacts.push({ id: c.id, call: c.call, band: c.band.toUpperCase(), mode: c.mode, at: c.ts, confirmed, lotw, qrz });
+    const lotw = p.confirmed && by(c, 'lotw'), qrz = p.confirmed && by(c, 'qrz'), clublog = byClublog(c);
+    const confirmed = via === 'lotw' ? lotw : via === 'qrz' ? qrz : via === 'all' ? lotw && qrz : via === 'clublog' ? clublog : p.confirmed;
+    reg(p.id).contacts.push({ id: c.id, call: c.call, band: c.band.toUpperCase(), mode: c.mode, at: c.ts, confirmed, lotw, qrz, clublog });
   }
   // what was heard is heard from where the station is now: only on the live station's map
   const span = opts.span && opts.span in SPANS ? opts.span : '7d';
