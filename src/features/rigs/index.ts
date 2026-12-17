@@ -41,7 +41,7 @@ import { readProfile, parseStoredProfile, ProfileError, fitFor, shortName, chann
 import { bandFromFreq } from '../../qso.js';
 import { parseS1p } from './lab.js';
 import { clock } from '../../extras.js';
-import { VBANK_SCHEMA, VBankError, VBankMissing, listVBanks, saveVBank, deleteVBank, reorderVBank, afterVerified, vbankChannelFor, settleVBank, seedVBanks, layoutVBanks, vbankLookup } from './vbanks.js';
+import { VBANK_SCHEMA, VBankError, VBankMissing, listVBanks, saveVBank, deleteVBank, reorderVBank, vbankChannelFor, settleVBank, seedVBanks, layoutVBanks, vbankLookup } from './vbanks.js';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS rigs_antennas (
@@ -720,8 +720,6 @@ export function setVerified(log: Log, id: number, b: Record<string, unknown>) {
   }
   log.db.prepare('UPDATE rigs_memories SET verified = ?, verified_rig = ?, verified_at = ?, updated_at = ? WHERE id = ?')
     .run(state, state ? rig : null, state ? now() : null, now(), id);
-  // verified entries come first in every virtual bank: the mark moves it on every radio that has it in one
-  afterVerified(log, id);
   return listMemories(log).find((x) => x.id === id)!;
 }
 

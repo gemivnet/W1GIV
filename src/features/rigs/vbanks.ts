@@ -3,8 +3,9 @@
 // A virtual bank is a name and a channel range on one radio; the entries on channels inside the range are its
 // members. The same name on several radios is the same virtual bank, and W1GIV keeps it in the same order on every
 // one of them:
-//   - inside every virtual bank, entries marked Heard or Worked come first, then the rest, each part in the
-//     operator's own order (marking or clearing a mark moves the entry on every radio);
+//   - a Heard or Worked mark never moves an entry: every virtual bank keeps the operator's own order (the owner,
+//     2026-12-17, after verified-first broke the IC-7100's air bank, laid out by airport: "organized ones should not
+//     get re-written");
 //   - moving an entry in a virtual bank on one radio moves it on every radio that has the same virtual bank;
 //   - a new entry goes at the end of its virtual bank;
 //   - a full virtual bank refuses a new entry and names the last entry nobody verified as the one that could make room:
@@ -82,8 +83,9 @@ function membersOf(log: Log, r: Pick<Row, 'rig_id' | 'first_ch' | 'last_ch'>): M
   return rows.map((x) => ({ id: x.id, channel: x.channel, name: x.name, verified: x.v === 1 }));
 }
 /** Verified entries first, then the rest, each part in the order given. */
+/** The order a virtual bank keeps: its own, whatever is verified. */
 function canonical(order: Member[]): Member[] {
-  return [...order.filter((m) => m.verified), ...order.filter((m) => !m.verified)];
+  return [...order];
 }
 const lastUnverified = (members: Member[]): Member | null => canonical(members).filter((m) => !m.verified).at(-1) ?? null;
 
@@ -185,7 +187,7 @@ function tx<T>(log: Log, fn: () => T): T {
   log.db.exec('BEGIN');
   try { const out = fn(); log.db.exec('COMMIT'); return out; } catch (e) { rollback(log.db); throw e; }
 }
-/** Verified first and no gaps, keeping the bank's own order otherwise. */
+/** The bank's own order, with no gaps. */
 function normalize(log: Log, r: Row, order?: Member[]): number {
   const members = order ?? membersOf(log, r);
   if (members.length > r.last_ch - r.first_ch + 1) throw new VBankError(`${r.name} holds more entries than channels`);
@@ -194,8 +196,8 @@ function normalize(log: Log, r: Row, order?: Member[]): number {
 
 /**
  * Put a virtual bank in a new order (the entry ids, every member once). Every other radio with a virtual bank of the
- * same name gets the same order for the entries it shares; its own other entries keep their places. Verified entries
- * stay first everywhere. Returns the banks that changed.
+ * same name gets the same order for the entries it shares; its own other entries keep their places. Returns the banks
+ * that changed.
  */
 export function reorderVBank(log: Log, id: number, ids: unknown): VBankJson[] {
   const r = rowById(log, id);
@@ -222,16 +224,6 @@ export function reorderVBank(log: Log, id: number, ids: unknown): VBankJson[] {
   });
 }
 
-/** After an entry's Verified mark changed: every virtual bank holding it puts verified entries first again. */
-export function afterVerified(log: Log, memoryId: number): void {
-  const slots = log.db.prepare('SELECT rig_id, channel FROM rigs_memory_slots WHERE memory_id = ?').all(memoryId) as { rig_id: number; channel: number }[];
-  tx(log, () => {
-    for (const s of slots) {
-      const r = rowsOf(log, s.rig_id).find((x) => s.channel >= x.first_ch && s.channel <= x.last_ch);
-      if (r) normalize(log, r);
-    }
-  });
-}
 
 /**
  * Where a new entry goes in a radio's virtual bank: the channel after its last entry. A full bank is refused, naming
@@ -260,7 +252,7 @@ export function vbankChannelFor(log: Log, rig: number, bankName: string, memoryI
   placeAll(log, rig, [{ first: r.first_ch, order: canonical(members) }]);
   return { channel: r.first_ch + members.length, tookOut: tookOut ? { id: tookOut.id, name: tookOut.name } : null, bank: r };
 }
-/** After a new entry is on its channel: a verified one moves up with the others. */
+/** After a new entry is on its channel: the bank closes any gap. */
 export function settleVBank(log: Log, bankId: number): void { normalize(log, rowById(log, bankId)); }
 
 // ---------- making virtual banks ----------
@@ -307,7 +299,7 @@ export interface LayoutPlan {
 }
 
 /**
- * Repack a radio's virtual banks one after another, verified entries first in each, with `spare` free channels at
+ * Repack a radio's virtual banks one after another, each in its own order, with `spare` free channels at
  * the end of each. Banks keep their order; inside a radio's own bank (7100 A-E) they stay in that bank. When they do
  * not fit, unverified entries are taken out from the ends of the banks that have the most of them; never a verified
  * one (then it is refused). Shown only, unless apply.

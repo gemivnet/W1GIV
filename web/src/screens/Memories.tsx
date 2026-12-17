@@ -122,7 +122,7 @@ function VBankEditor({ r, banks, onChanged }: { r: Rig; banks: VBank[]; onChange
   }
   return (
     <div className="soft" style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
-      <span style={{ color: 'var(--muted)' }}>A virtual bank is a run of channels W1GIV keeps together. The same name on another radio keeps the same order there, verified entries first.</span>
+      <span style={{ color: 'var(--muted)' }}>A virtual bank is a run of channels W1GIV keeps together. The same name on another radio keeps the same order there.</span>
       {banks.map((b) => (
         <form key={b.id} style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}
           onSubmit={(ev) => { ev.preventDefault(); const v = val(b); void run(() => rigsApi.updateVBank(b.id, v), `${v.name} saved.`).then((ok) => { if (ok) { const n = { ...rows }; delete n[b.id]; setRows(n); } }); }}>
@@ -511,8 +511,8 @@ export default function Memories() {
                             </div>
                             {rows.map((s, i) => slotRow(s, (
                               <span style={{ display: 'flex', gap: 2 }}>
-                                <button className="btn" style={arrow} aria-label={`Move ${s.m.name} up in ${b.name}`} disabled={i === 0 || !!rows[i - 1]!.m.verified !== !!s.m.verified} onClick={() => void move(b, rows, i, -1)}>▲</button>
-                                <button className="btn" style={arrow} aria-label={`Move ${s.m.name} down in ${b.name}`} disabled={i === rows.length - 1 || !!rows[i + 1]!.m.verified !== !!s.m.verified} onClick={() => void move(b, rows, i, 1)}>▼</button>
+                                <button className="btn" style={arrow} aria-label={`Move ${s.m.name} up in ${b.name}`} disabled={i === 0} onClick={() => void move(b, rows, i, -1)}>▲</button>
+                                <button className="btn" style={arrow} aria-label={`Move ${s.m.name} down in ${b.name}`} disabled={i === rows.length - 1} onClick={() => void move(b, rows, i, 1)}>▼</button>
                               </span>
                             )))}
                           </div>

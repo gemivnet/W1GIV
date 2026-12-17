@@ -1,4 +1,4 @@
-// Virtual banks: named runs of channels kept by W1GIV, the same order on every radio, verified entries first, new
+// Virtual banks: named runs of channels kept by W1GIV, the same order on every radio (a mark moves nothing), new
 // entries at the end, a full bank refused (only an unverified entry may make room), a layout with free channels.
 // Also radios that count channels from 0 and show the plain number (an IC-R7100-style receiver). Invented data only.
 import { test, after } from 'node:test';
@@ -107,13 +107,13 @@ test('moving entries in a virtual bank moves them on every radio with the same b
   assert.throws(() => reorderVBank(log, va.id, [r1, r2]), /each of the 3 entries/);
 });
 
-test('verified entries come first in every virtual bank, on every radio, and go back when the mark is cleared', () => {
+test('a Heard or Worked mark moves nothing: every virtual bank keeps its own order on every radio', () => {
   const { log, a, b, r3 } = twoRadios();
+  const before = [onRadio(log, a.id), onRadio(log, b.id)];
   setVerified(log, r3, { state: 'rx' });
-  assert.deepEqual(onRadio(log, a.id), ['1:R3', '2:R1', '3:R2']);
-  assert.deepEqual(onRadio(log, b.id), ['5:R3', '6:R1', '7:Own B', '8:R2']);
+  assert.deepEqual([onRadio(log, a.id), onRadio(log, b.id)], before);
   setVerified(log, r3, { state: '' });
-  assert.deepEqual(onRadio(log, a.id), ['1:R3', '2:R1', '3:R2'], 'clearing keeps the order it has, at the head of the unverified');
+  assert.deepEqual([onRadio(log, a.id), onRadio(log, b.id)], before);
 });
 
 test('a new entry goes at the end of its virtual bank; a full bank names the unverified entry that could make room', () => {
@@ -165,7 +165,7 @@ test('layout: banks repacked with free channels, unverified entries taken out on
   assert.deepEqual(plan.banks.map((b) => [b.name, b.to, b.entries]), [['One', '001-006', 4], ['Two', '007-010', 2]]);
   const done = layoutVBanks(log, ht.id, { apply: true });
   assert.equal(done.applied, true);
-  assert.deepEqual(onRadio(log, ht.id), ['1:E4', '2:E0', '3:E1', '4:E2', '7:E5', '8:E6']);
+  assert.deepEqual(onRadio(log, ht.id), ['1:E0', '2:E1', '3:E2', '4:E4', '7:E5', '8:E6'], 'each bank keeps its order; the verified E4 stays where it was');
   assert.deepEqual(listVBanks(log, ht.id).map((b) => [b.name, b.first, b.last, b.free]), [['One', 1, 6, 2], ['Two', 7, 10, 2]]);
   // all verified and still short: refused
   for (const id of ids) setVerified(log, id, { state: 'rx' });
