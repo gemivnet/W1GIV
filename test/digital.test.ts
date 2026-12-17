@@ -138,14 +138,14 @@ test('hears: the best evidence wins, on the same band only; nothing known is nul
 
 const ctx: TryCtx = { me: ME, swrStop: 3, notices: [], active: null };
 /** One try ten minutes ago: two calls to K9ZZA unless given others, then the messages heard (offsets in periods). */
-function tryOf(o: { txs?: [number, string, { fwd?: number | null; swr?: number; len?: number }?][]; heard?: [number, string][]; ctx?: Partial<TryCtx>; more?: (log: Log, t0: number) => void }) {
+function tryOf(o: { txs?: [number, string, { fwd?: number | null; swr?: number; len?: number }?][]; heard?: [number, string][]; ctx?: Partial<TryCtx> | ((t0: number) => Partial<TryCtx>); more?: (log: Log, t0: number) => void }) {
   const log = setup(), t0 = Math.floor((Date.now() - 600_000) / P) * P;
   for (const [n, m, x] of o.txs ?? [[0, `K9ZZA ${ME} DM79`], [2, `K9ZZA ${ME} DM79`]] as [number, string][]) tx(log, t0 + n * P + 500, m, x);
   // messages were being saved before it
   msg(log, t0 - 40 * P, 'CQ W0ZZZ DM79');
   for (const [n, m] of o.heard ?? []) msg(log, t0 + n * P, m);
   o.more?.(log, t0);
-  settle(log, { ...ctx, ...o.ctx });
+  settle(log, { ...ctx, ...(typeof o.ctx === 'function' ? o.ctx(t0) : o.ctx) });
   return latest(log)[0];
 }
 const call2 = [[0, `K9ZZA ${ME} DM79`], [2, `K9ZZA ${ME} DM79`]] as [number, string][];
@@ -181,8 +181,8 @@ test('tries: our own fault: no power, high SWR, stopped by a problem, cut short'
   assert.equal(tryOf({ txs: two({ fwd: 0.2 }), heard: cq })!.text, 'Your radio put out 0 W.');
   assert.deepEqual((({ cause, confidence }) => [cause, confidence])(tryOf({ txs: two({ fwd: 40, swr: 4.2 }), heard: cq })!), ['you', 'likely']);
   assert.equal(tryOf({ txs: two({ len: 2000 }) })!.text, 'Your transmission was cut short.');
-  const t = Math.floor((Date.now() - 600_000) / P) * P;
-  assert.equal(tryOf({ ctx: { notices: [{ at: new Date(t + 5000).toISOString(), level: 'bad', text: 'SWR 3.4 on 20m: transmit stopped. Check the antenna.' }] } })!.text, 'SWR 3.4 on 20m.');
+  // the notice is timed from the try's own start: computed apart, a period boundary between the two made it miss (CI, 2026-12-17)
+  assert.equal(tryOf({ ctx: (t0) => ({ notices: [{ at: new Date(t0 + 5000).toISOString(), level: 'bad', text: 'SWR 3.4 on 20m: transmit stopped. Check the antenna.' }] }) })!.text, 'SWR 3.4 on 20m.');
   // one bad reading among good ones, or no meter at all, proves nothing
   assert.equal(tryOf({ txs: [[0, `K9ZZA ${ME} DM79`, { fwd: 0 }], [2, `K9ZZA ${ME} DM79`, { fwd: 40 }]], heard: cq })!.cause, 'not-copied');
   assert.equal(tryOf({ txs: two({ fwd: null }), heard: cq })!.cause, 'not-copied');
