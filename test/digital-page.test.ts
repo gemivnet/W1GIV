@@ -248,6 +248,13 @@ test('digital: a station worked from where it is now is never listed, calls to u
   assert.equal(rowTier(dec('CQ K9ZZA EM12', 20, { needed: null }), 'answer', undefined), 'skip', 'worked from here in another mode stays grey');
 });
 
+test('digital: a random with no known grid cannot call us or be tail-ended; its other rows and the station worked still show (2026-12-17)', () => {
+  const call = dec(`${ME} K7ZZQ -07`, 20, { noGrid: true }), cq = dec('CQ K7ZZQ', 20, { noGrid: true }), tail = dec('K5ZZR K7ZZQ RR73', 20, { noGrid: true });
+  const busy = dec('K5ZZR K7ZZQ -07', 20, { noGrid: true }), known = dec(`${ME} K8ZZH -07`, 20);
+  assert.deepEqual(recentPeriods(inst([call, cq, tail, busy, known])).recent.map((d) => d.message), ['K5ZZR K7ZZQ -07', `${ME} K8ZZH -07`]);
+  assert.equal(recentPeriods(inst([call], { status: status({ dxCall: 'K7ZZQ' }) })).recent.length, 1, 'the station being worked');
+});
+
 test('digital: rows are coloured and ordered by worth (2026-12-15)', () => {
   const a = (tier: 'must' | 'worth' | 'plain' | 'skip') => ({ hears: null, why: [], worked: null, missed: 0, score: 0, tier });
   assert.equal(rowTier(dec(`${ME} K9ZZA EN51`, 20), 'answer', a('skip')), 'you');

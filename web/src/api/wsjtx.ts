@@ -25,6 +25,8 @@ export interface WDecode {
   dupe?: boolean;
   /** Worked on this band, but from another grid or activating POTA now: not counted as worked. */
   moved?: boolean;
+  /** Could send a grid, sent none, and none heard from it in 24 hours: its calls to us, CQs and tail-ends are not shown. */
+  noGrid?: boolean;
 }
 export interface WLogged { at: string; call: string; band: string; mode: string; id: number | null; error?: string; pending?: number }
 /** A QSO WSJT-X logged that no live profile took: kept on the server until a retry logs it or it is removed. */

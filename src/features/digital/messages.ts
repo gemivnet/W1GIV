@@ -119,27 +119,36 @@ export function search(log: Log, q: string, limit: number, now = Date.now(), cap
   return { rows: out, searchedTo: hi > oldest && out.length < limit ? hi : null };
 }
 
-const lastGrids = new WeakMap<Log, Map<string, { g: string | null; t: number }>>();
+const lastGrids = new WeakMap<Log, Map<string, { g: string | null; at: number; t: number }>>();
+function newestGrid(log: Log, call: string, now: number): { g: string | null; at: number } {
+  const c = call.toUpperCase();
+  let m = lastGrids.get(log);
+  if (!m) lastGrids.set(log, (m = new Map()));
+  const hit = m.get(c);
+  if (hit && now - hit.t < 300_000) return hit;
+  let g: string | null = null, at = 0;
+  for (const r of log.db.prepare('SELECT message, at FROM digital_messages WHERE call = ? ORDER BY at DESC LIMIT 300').all(c) as { message: string; at: number }[]) {
+    // a CQ, a call or an R with the grid; RR73 has a grid's shape and is none
+    const last = r.message.trim().split(/\s+/).at(-1)!.toUpperCase();
+    if (last !== 'RR73' && /^[A-R]{2}\d{2}$/.test(last)) { g = last; at = r.at; break; }
+  }
+  if (m.size > 5000) m.clear();
+  const v = { g, at, t: now };
+  m.set(c, v);
+  return v;
+}
 /**
  * The grid a station last sent over the air (a CQ or a call with its grid), from every decode kept; null when it never
  * did. Grids for awards come only from here, never from a callbook (the owner, 2026-12-15: "confirmed gridsquares
  * only", a 73 row carries no grid). Asked again after 5 minutes.
  */
 export function lastGrid(log: Log, call: string, now = Date.now()): string | null {
-  const c = call.toUpperCase();
-  let m = lastGrids.get(log);
-  if (!m) lastGrids.set(log, (m = new Map()));
-  const hit = m.get(c);
-  if (hit && now - hit.t < 300_000) return hit.g;
-  let g: string | null = null;
-  for (const r of log.db.prepare('SELECT message FROM digital_messages WHERE call = ? ORDER BY at DESC LIMIT 300').all(c) as { message: string }[]) {
-    // a CQ, a call or an R with the grid; RR73 has a grid's shape and is none
-    const last = r.message.trim().split(/\s+/).at(-1)!.toUpperCase();
-    if (last !== 'RR73' && /^[A-R]{2}\d{2}$/.test(last)) { g = last; break; }
-  }
-  if (m.size > 5000) m.clear();
-  m.set(c, { g, t: now });
-  return g;
+  return newestGrid(log, call, now).g;
+}
+/** The grid a station sent over the air in the last `maxAgeMs` (any band), or null. */
+export function recentGrid(log: Log, call: string, maxAgeMs: number, now = Date.now()): string | null {
+  const r = newestGrid(log, call, now);
+  return r.g && now - r.at <= maxAgeMs ? r.g : null;
 }
 
 /**

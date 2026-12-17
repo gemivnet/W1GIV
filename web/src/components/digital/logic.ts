@@ -14,6 +14,13 @@ export function cqText(call: string | undefined, grid = ''): string {
   return full.length <= 13 ? full : `CQ ${call}`;
 }
 
+/**
+ * A random (the operator, 2026-12-17: "dont allow a tailer of me to call me if I dont know their grid and also don't let
+ * me tail people i dont know their grid"): no grid known for the station, so its call to us, its CQ and its RR73 or 73 to
+ * someone else are not listed. The station being worked always is.
+ */
+export const unknownCaller = (d: WDecode, dxCall: string | undefined) => !!d.noGrid && bare(d.call) !== bare(dxCall)
+  && (d.toMe || d.cq || /^(RR73|73)$/.test(wordsOf(d.message).at(-1) ?? ''));
 /** Worked this call on this band already (in any mode), from where it is now: a new grid or a POTA activation is not.
  *  An unknown band ('') says nothing. */
 export const workedHere = (d: WDecode) => !!d.call && d.band !== '' && !d.moved && (d.needed === null || d.needed === 'mode');

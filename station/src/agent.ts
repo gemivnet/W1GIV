@@ -254,6 +254,7 @@ export class Agent {
     if (!this.rigWanted) await this.startRigctld();
     await sleep(3000);
     if (this.wsjtxExe && !(await this.p.processes(this.p.wsjtxImage)).length) await this.startWsjtx();
+    else if (this.wsjtxExe) this.set('wsjtx', 'ok', 'already running'); // so its quitting later is noticed too
     this.stationOn = true;
     this.nextRig = this.now() + 30_000;
   }
