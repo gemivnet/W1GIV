@@ -578,7 +578,9 @@ test('wsjtx: the desktop helper gets a lower level only on a fresh reading with 
   read(7, 0.76, 24);
   assert.deepEqual(hub.audioReport(0.8), { volume: 0.56, pollMs: 1000 }, 'ALC 77% over three readings: down hard');
   assert.deepEqual(hub.audioReport(0.56), { volume: null, pollMs: 1000 }, 'the next step waits for readings at the new level');
-  at('00:12.000');
+  read(9, 0.7, 24); read(10, 0.7, 24); read(11, 0.7, 24);
+  assert.equal(hub.audioReport(0.56).volume, null, 'one change per transmission: the level stays put until the next');
+  at('00:16.000');
   assert.equal(hub.audioReport(0.56).volume, null, 'a reading 4 s old is not used');
   assert.match(hub.json().audio.reason!, /ALC 77%: drive down/);
 

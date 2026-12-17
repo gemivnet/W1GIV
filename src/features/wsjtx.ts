@@ -616,10 +616,12 @@ export class Hub {
         this.note(live, `0 W out on ${band.toLowerCase()} while transmitting. If the next one is 0 W too, WSJT-X is restarted (its audio to the radio stops now and then).`, 'warn');
       }
     } else if (medFwd !== null && medFwd >= 1) this.noPowerBand = undefined;
-    // The drive follows the median of this transmission's readings from 4 s in (and 1.5 s after its own last change),
-    // at least 3 of them: one ALC spike of 31% in a transmission whose median was 8%, with 17 W out of 29 W, turned the
+    // The drive follows the median of this transmission's readings from 4 s in, at least 3 of them: one ALC spike of 31% in a transmission whose median was 8%, with 17 W out of 29 W, turned the
     // drive down when it was short (2026-12-17)
-    const since = Math.max((acc?.start ?? now) + 4000, this.audio.changedAt ? Date.parse(this.audio.changedAt) + 1500 : 0);
+    // and one change per transmission at most: a level moved every 2 s (27, 23, 25, 27, 23%) kept the ALC jumping all
+    // through it (2026-12-17)
+    if (acc && this.audio.changedAt && Date.parse(this.audio.changedAt) >= acc.start) return out(null);
+    const since = (acc?.start ?? now) + 4000;
     const fresh = (m.samples ?? []).filter((x) => x.t >= since);
     const median = (xs: number[]) => { const o = [...xs].sort((x, y) => x - y); return o[o.length >> 1]!; };
     const alcs = fresh.flatMap((x) => (x.alc !== undefined ? [x.alc] : []));
