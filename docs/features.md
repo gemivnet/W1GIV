@@ -603,8 +603,7 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
   per channel from the values its profile lists. "Add all in Category" skips what does not fit and says why.
 - **Virtual banks**: named runs of channels on a radio ("2 m repeaters" on 001-036), kept by W1GIV, also inside a
   radio's own banks. The same name on several radios is the same virtual bank, kept in the same order on each:
-    - Entries marked Heard or Worked come first in every virtual bank, then the rest; a new mark moves the entry on
-      every radio.
+    - Each virtual bank keeps the operator's own order: a Heard or Worked mark shows on the entry and moves nothing.
     - Moving an entry up or down in a virtual bank moves it on every radio with that bank; their other entries stay.
     - A new entry goes at the end of its virtual bank, on the radios ticked; each shows its free channels or why it
       cannot hold the entry.

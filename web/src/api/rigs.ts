@@ -79,7 +79,7 @@ export function channelLabel(p: Pick<RigProfile, 'banks' | 'bankSize'> & Partial
   return b < names.length ? `${names[b]}${String(i).padStart(String(p.bankSize - 1 + from).length, '0')}` : String(ch);
 }
 /** A virtual bank: a named run of channels on one radio, kept by W1GIV (src/features/rigs/vbanks.ts). The same name on
- * several radios is the same virtual bank, kept in the same order, verified entries first. */
+ * several radios is the same virtual bank, kept in the same order; a Heard or Worked mark moves nothing. */
 export interface VBank {
   id: number; rig: number; name: string; first: number; last: number; firstLabel: string; lastLabel: string;
   size: number; used: number; free: number; full: boolean; /** entry ids in channel order */ members: number[];
