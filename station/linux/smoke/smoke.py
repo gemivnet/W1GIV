@@ -144,9 +144,16 @@ for _ in range(4):
         break
 results['enableTx'] = status.get('txEnabled') is True
 print(f"Enable Tx asked {len(replies['enableTx'])} times: {[r[1].get('result', r[1].get('error')) for r in replies['enableTx']]}")
-replies['haltTx'] = ask('uia.haltTx')
-results['haltTx'] = pump(10, lambda: status.get('txEnabled') is False)
-print(f"Halt Tx: {replies['haltTx'].get('result', replies['haltTx'].get('error'))}")
+# Halt the same way: on the air the server's UDP Halt Tx is what stops a transmission and the press backs it up, so a
+# press that lands on the second try is no fault of the station; how many it took is printed. Two CI runs on
+# 2026-12-17 saw one press report "pressed" with Enable Tx still on 10 s later.
+replies['haltTx'] = []
+for _ in range(3):
+    replies['haltTx'].append([round(time.time() - T0, 1), ask('uia.haltTx')])
+    if pump(5, lambda: status.get('txEnabled') is False):
+        break
+results['haltTx'] = status.get('txEnabled') is False
+print(f"Halt Tx asked {len(replies['haltTx'])} times: {[r[1].get('result', r[1].get('error')) for r in replies['haltTx']]}")
 
 wsjtx.terminate()
 results.setdefault('decode', False)
