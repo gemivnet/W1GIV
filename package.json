@@ -31,7 +31,7 @@
   },
   "devDependencies": {
     "@changesets/cli": "^3.2.0",
-    "@eslint/js": "^9",
+    "@eslint/js": "^10",
     "@fontsource/inter": "^5",
     "@fontsource/jetbrains-mono": "^5",
     "@types/node": "^24.0.0",
