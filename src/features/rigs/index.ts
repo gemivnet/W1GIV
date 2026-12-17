@@ -41,6 +41,7 @@ import { readProfile, parseStoredProfile, ProfileError, fitFor, shortName, chann
 import { bandFromFreq } from '../../qso.js';
 import { parseS1p } from './lab.js';
 import { clock } from '../../extras.js';
+import { VBANK_SCHEMA, VBankError, VBankMissing, listVBanks, saveVBank, deleteVBank, reorderVBank, afterVerified, vbankChannelFor, settleVBank, seedVBanks, layoutVBanks, vbankLookup } from './vbanks.js';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS rigs_antennas (
@@ -490,6 +491,8 @@ export interface ChannelJson {
   /** What the radio shows: `name`, or the entry's name cut to the radio's name length. */
   shown: string;
   settings: Record<string, string>;
+  /** The virtual bank (vbanks.ts) the channel is in, by name; null = none. */
+  vbank: string | null;
   /** The radio may receive here but not transmit (outside its transmit ranges, a receiver, or it cannot carry the
    * tone, split or offset transmitting needs). */
   rxOnly: boolean;
@@ -548,6 +551,7 @@ export function listMemories(log: Log): MemoryJson[] {
   for (const s of slots) by.set(s.memory_id, [...(by.get(s.memory_id) ?? []), s]);
   const heard = lastHeard(log);
   const home = homePoint(log);
+  const vbankAt = vbankLookup(log);
   return (log.db.prepare('SELECT * FROM rigs_memories ORDER BY grp, freq_hz, id').all() as unknown as MemRow[]).map((m) => {
     const j = memJson(m);
     const at = m.lat !== null && m.lon !== null ? { lat: m.lat, lon: m.lon } : null;
@@ -557,7 +561,7 @@ export function listMemories(log: Log): MemoryJson[] {
       const f = rig ? fitFor(rig, j) : { refuse: null, rxOnly: false, noTone: false, warnings: [] };
       const len = rig?.profile.nameLen ?? null;
       const shown = s.name || (len ? shortName(m.name, len) : m.name);
-      return { rig: s.rig_id, channel: s.channel, label: rig ? channelLabel(rig.profile, s.channel) : String(s.channel), name: s.name, shown, settings: settingsOf(s.settings), rxOnly: f.rxOnly, noTone: f.noTone, misfit: f.refuse, warnings: f.warnings };
+      return { rig: s.rig_id, channel: s.channel, label: rig ? channelLabel(rig.profile, s.channel) : String(s.channel), name: s.name, shown, settings: settingsOf(s.settings), vbank: vbankAt(s.rig_id, s.channel), rxOnly: f.rxOnly, noTone: f.noTone, misfit: f.refuse, warnings: f.warnings };
     });
     return { ...j, distanceMi: d?.miles ?? null, bearing: d?.bearing ?? null, heard: heard.get(m.freq_hz) ?? null, radios };
   });
@@ -716,6 +720,8 @@ export function setVerified(log: Log, id: number, b: Record<string, unknown>) {
   }
   log.db.prepare('UPDATE rigs_memories SET verified = ?, verified_rig = ?, verified_at = ?, updated_at = ? WHERE id = ?')
     .run(state, state ? rig : null, state ? now() : null, now(), id);
+  // verified entries come first in every virtual bank: the mark moves it on every radio that has it in one
+  afterVerified(log, id);
   return listMemories(log).find((x) => x.id === id)!;
 }
 
@@ -787,6 +793,36 @@ export function planGroup(log: Log, rigId: number, group: string) {
     log.db.exec('COMMIT');
   } catch (e) { rollback(log.db); throw e; }
   return out;
+}
+
+/**
+ * Put an entry at the end of a radio's virtual bank (vbanks.ts): refused, with the reason, when the bank is full or the
+ * radio cannot hold it. With makeRoom a full bank first gives up its last unverified entry, which comes back if the
+ * new one is refused.
+ */
+export function assignToVBank(log: Log, memoryId: number, rigId: number, bank: string, opts: { makeRoom?: boolean; name?: string; settings?: unknown } = {}): ChannelJson & { tookOut: { id: number; name: string } | null } {
+  log.db.exec('BEGIN');
+  try {
+    const at = vbankChannelFor(log, rigId, bank, memoryId, opts.makeRoom);
+    assignSlot(log, memoryId, rigId, at.channel, { name: opts.name, settings: opts.settings });
+    settleVBank(log, at.bank.id);
+    log.db.exec('COMMIT');
+    return { ...listMemories(log).find((x) => x.id === memoryId)!.radios.find((r) => r.rig === rigId)!, tookOut: at.tookOut };
+  } catch (e) { rollback(log.db); throw e; }
+}
+
+/** For one entry: every radio that has a virtual bank of this name, whether the bank has room (or which unverified
+ * entry would make room) and whether the radio can hold the entry at all. */
+export function vbankChoices(log: Log, memoryId: number, name: string) {
+  const mem = listMemories(log).find((m) => m.id === memoryId);
+  if (!mem) throw new NotFound();
+  const banks = listVBanks(log).filter((b) => b.name.toLowerCase() === name.trim().toLowerCase());
+  return banks.map((b) => {
+    const rig = getRig(log, b.rig)!;
+    const f = fitFor(rigFitInfo(log, b.rig).fit, mem);
+    const on = mem.radios.find((r) => r.rig === b.rig);
+    return { rig: b.rig, rigName: rig.model || rig.name, bank: b, on: on ? on.label : null, refuse: f.refuse, rxOnly: f.rxOnly };
+  });
 }
 
 /** Import a CHIRP CSV. With a rig, each row keeps its CSV Location as the channel when that is a free channel on the
@@ -1461,7 +1497,8 @@ function wrap(fn: (ctx: Ctx) => unknown): (ctx: Ctx) => Promise<unknown> {
   return async (ctx) => {
     try { return await fn(ctx); } catch (e) {
       if (e instanceof OnAir) return new Reply(409, { error: e.message });
-      if (e instanceof Bad) return new Reply(400, { error: e.message });
+      if (e instanceof Bad || e instanceof VBankError) return new Reply(400, { error: e.message });
+      if (e instanceof VBankMissing) return new Reply(404, { error: 'not found' });
       if (e instanceof RigBusy) return new Reply(422, { error: e.message, busy: e.owner });
       if (e instanceof NotFound) return new Reply(404, { error: 'not found' });
       if (e instanceof RigctldError) return new Reply(503, { error: e.message, offline: e.code === undefined });
@@ -1516,8 +1553,10 @@ const routes: Route[] = ([
     const b = obj(await parseJsonBody(c));
     const rig = num(b.rig);
     if (rig === null) throw new Bad('rig is required');
+    if (b.vbank !== undefined && b.vbank !== null && b.vbank !== '') return assignToVBank(c.log, idOf(c), rig, str(b.vbank, 40), { makeRoom: b.makeRoom === true, name: 'name' in b ? str(b.name, 64) : undefined, settings: b.settings });
     return assignSlot(c.log, idOf(c), rig, channelArg(c.log, rig, b.channel), { name: 'name' in b ? str(b.name, 64) : undefined, settings: b.settings });
   } },
+  { method: 'GET', path: R('/memories/(?<id>\\d+)/vbanks'), handle: (c) => vbankChoices(c.log, idOf(c), c.url.searchParams.get('name') ?? '') },
   { method: 'PUT', path: R('/memories/(?<id>\\d+)/radios/(?<rig>\\d+)'), handle: async (c) => {
     const b = obj(await parseJsonBody(c));
     const rig = idOf(c, 'rig');
@@ -1549,6 +1588,16 @@ const routes: Route[] = ([
     return new Reply(200, exportChirp(c.log, { rig, group: q.get('group') ?? undefined }), 'text/csv');
   } },
 
+  { method: 'GET', path: '/api/rigs/vbanks', handle: (c) => listVBanks(c.log, Number(c.url.searchParams.get('rig')) || undefined) },
+  { method: 'PUT', path: R('/vbanks/(?<id>\\d+)'), handle: async (c) => saveVBank(c.log, obj(await parseJsonBody(c)), { id: idOf(c) }) },
+  { method: 'DELETE', path: R('/vbanks/(?<id>\\d+)'), handle: (c) => deleteVBank(c.log, idOf(c)) },
+  { method: 'POST', path: R('/vbanks/(?<id>\\d+)/order'), handle: async (c) => reorderVBank(c.log, idOf(c), obj(await parseJsonBody(c)).ids) },
+  { method: 'POST', path: R('/(?<id>\\d+)/vbanks'), handle: async (c) => saveVBank(c.log, obj(await parseJsonBody(c)), { rig: idOf(c) }) },
+  { method: 'POST', path: R('/(?<id>\\d+)/vbanks/seed'), handle: (c) => seedVBanks(c.log, idOf(c)) },
+  { method: 'POST', path: R('/(?<id>\\d+)/vbanks/layout'), handle: async (c) => {
+    const b = obj(await parseJsonBody(c));
+    return layoutVBanks(c.log, idOf(c), { spare: b.spare === undefined ? undefined : Number(b.spare), apply: b.apply === true });
+  } },
   { method: 'GET', path: '/api/rigs', handle: (c) => listRigs(c.log) },
   { method: 'POST', path: '/api/rigs', handle: async (c) => saveRig(c.log, obj(await parseJsonBody(c)), undefined, { checkAddress: true }) },
   { method: 'POST', path: '/api/rigs/import', handle: async (c) => importInventory(c.log, await parseJsonBody(c), { checkAddress: true }) },
@@ -1569,7 +1618,7 @@ const routes: Route[] = ([
 
 export const rigs: Feature = {
   name: 'rigs',
-  schema: SCHEMA,
+  schema: SCHEMA + VBANK_SCHEMA,
   routes,
   start: (_cfg, log) => () => stopWatchers(log),
 };

@@ -26,7 +26,10 @@ export interface Rig {
 export interface RigProfile {
   nameLen: number | null; tx: string; memModes: string[]; ctcss: boolean | null; dcs: boolean | null; /** CTCSS tones it has when not all 50 */ tones: number[]; split: boolean | null;
   maxOffsetMhz: number | null; steps: number[]; scanLists: number | null; powers: string; programming: string;
-  banks: string; bankSize: number | null; bankWord: string; settings: Record<string, string[]>;
+  banks: string; bankSize: number | null; bankWord: string;
+  /** the number the radio shows for its first channel: 1, or 0 (the IC-R7100's 000-899) */ numberFrom: 0 | 1;
+  /** true: the bank is part of the label (A23); false: the radio shows the plain number, its banks are only blocks */ bankInLabel: boolean;
+  settings: Record<string, string[]>;
 }
 export type RigInput = Partial<Omit<Rig, 'id' | 'active' | 'preset' | 'qsos'>> & { preset?: { antennaId?: number | null; power?: number | null }; active?: boolean };
 
@@ -48,7 +51,7 @@ export interface Antenna { id: number; name: string; type: string; bands: string
 export interface Channel {
   rig: number; channel: number; /** as the radio shows it: "A23" with banks, else "023" */ label: string;
   /** the stored channel name ('' = made from the entry's name) */ name: string; /** what the radio shows */ shown: string;
-  settings: Record<string, string>; rxOnly: boolean; /** stored without its tone or DCS */ noTone: boolean; /** why it no longer fits the radio's profile */ misfit: string | null; warnings: string[];
+  settings: Record<string, string>; /** the virtual bank the channel is in */ vbank: string | null; rxOnly: boolean; /** stored without its tone or DCS */ noTone: boolean; /** why it no longer fits the radio's profile */ misfit: string | null; warnings: string[];
 }
 export type VerifiedState = 'rx' | 'txrx';
 /** A library entry: one frequency with everything a radio memory holds, its position, and the operator's mark. */
@@ -66,12 +69,27 @@ export interface Memory {
 }
 export type MemoryInput = Partial<Omit<Memory, 'id' | 'radios' | 'verified' | 'heard' | 'distanceMi' | 'bearing' | 'category' | 'dtcs' | 'rxDtcs'>> & { txFreq?: number; dtcs?: number | string | null; rxDtcs?: number | string | null };
 export const CROSS_MODES = ['Tone->Tone', 'Tone->DTCS', 'DTCS->Tone', '->Tone', '->DTCS', 'DTCS->', 'DTCS->DTCS'];
-/** How a radio shows a channel: "A23" with banks (A-E of 99), else "023". */
-export function channelLabel(p: Pick<RigProfile, 'banks' | 'bankSize'>, ch: number): string {
+/** How a radio shows a channel: "A23" with banks it names in the label (A-E of 99), else "023" (or "000" up on a
+ * radio that counts from 0). The same as src/features/rigs/fit.ts. */
+export function channelLabel(p: Pick<RigProfile, 'banks' | 'bankSize'> & Partial<Pick<RigProfile, 'numberFrom' | 'bankInLabel'>>, ch: number): string {
+  const from = p.numberFrom ?? 1;
   const names = p.banks ? p.banks.split(',') : [];
-  if (!names.length || !p.bankSize) return String(ch).padStart(3, '0');
-  const b = Math.floor((ch - 1) / p.bankSize), i = ((ch - 1) % p.bankSize) + 1;
-  return b < names.length ? `${names[b]}${String(i).padStart(String(p.bankSize).length, '0')}` : String(ch);
+  if (!names.length || !p.bankSize || p.bankInLabel === false) return String(ch - 1 + from).padStart(3, '0');
+  const b = Math.floor((ch - 1) / p.bankSize), i = ((ch - 1) % p.bankSize) + from;
+  return b < names.length ? `${names[b]}${String(i).padStart(String(p.bankSize - 1 + from).length, '0')}` : String(ch);
+}
+/** A virtual bank: a named run of channels on one radio, kept by W1GIV (src/features/rigs/vbanks.ts). The same name on
+ * several radios is the same virtual bank, kept in the same order, verified entries first. */
+export interface VBank {
+  id: number; rig: number; name: string; first: number; last: number; firstLabel: string; lastLabel: string;
+  size: number; used: number; free: number; full: boolean; /** entry ids in channel order */ members: number[];
+  /** when full: the last entry nobody verified, which could make room */ dropCandidate: { id: number; name: string } | null;
+}
+export interface VBankChoice { rig: number; rigName: string; bank: VBank; /** its channel when already on that radio */ on: string | null; /** why the radio cannot hold it */ refuse: string | null; rxOnly: boolean }
+export interface VBankLayout {
+  rig: number; spare: number; applied: boolean; moved: number;
+  banks: { id: number; name: string; from: string; to: string; first: number; last: number; entries: number; tookOut: { id: number; name: string }[] }[];
+  tookOut: { id: number; name: string; bank: string }[];
 }
 /** "023" for DCS 23. */
 export const dcs3 = (n: number | null | undefined) => (n === null || n === undefined ? '' : String(n).padStart(3, '0'));
@@ -156,6 +174,19 @@ export const rigsApi = {
   /** Put a whole library group in a radio's channel plan; what it cannot receive, decode or fit is listed. */
   planGroup: (rig: number, group: string) => req<{ added: number; already: number; outside: string[]; mode: string[]; full: string[] }>('/api/rigs/memories/plan', { method: 'POST', json: { rig, group } }),
   chirpUrl: (rig?: number) => `/api/rigs/memories.csv${rig ? `?rig=${rig}` : ''}`,
+
+  vbanks: (rig?: number) => req<VBank[]>(`/api/rigs/vbanks${rig ? `?rig=${rig}` : ''}`),
+  createVBank: (rig: number, v: { name: string; first: number | string; last: number | string }) => req<VBank>(`/api/rigs/${rig}/vbanks`, { method: 'POST', json: v }),
+  updateVBank: (id: number, v: { name?: string; first?: number | string; last?: number | string }) => req<VBank>(`/api/rigs/vbanks/${id}`, { method: 'PUT', json: v }),
+  removeVBank: (id: number) => req<{ ok: true }>(`/api/rigs/vbanks/${id}`, { method: 'DELETE' }),
+  /** New order of a virtual bank (every entry id once); the same virtual bank on other radios follows. */
+  orderVBank: (id: number, ids: number[]) => req<VBank[]>(`/api/rigs/vbanks/${id}/order`, { method: 'POST', json: { ids } }),
+  /** First virtual banks from what is on the radio, by Category and band: nothing moves. */
+  seedVBanks: (rig: number) => req<VBank[]>(`/api/rigs/${rig}/vbanks/seed`, { method: 'POST' }),
+  layoutVBanks: (rig: number, apply: boolean, spare?: number) => req<VBankLayout>(`/api/rigs/${rig}/vbanks/layout`, { method: 'POST', json: { apply, spare } }),
+  vbankChoices: (id: number, name: string) => req<VBankChoice[]>(`/api/rigs/memories/${id}/vbanks?name=${encodeURIComponent(name)}`),
+  /** At the end of a radio's virtual bank; makeRoom takes out the bank's last unverified entry when it is full. */
+  assignToVBank: (id: number, rig: number, vbank: string, makeRoom = false) => req<Channel & { tookOut: { id: number; name: string } | null }>(`/api/rigs/memories/${id}/radios`, { method: 'POST', json: { rig, vbank, makeRoom } }),
 
   sweeps: (antenna?: number) => req<Sweep[]>(`/api/rigs/sweeps${antenna ? `?antenna=${antenna}` : ''}`),
   addSweep: (antenna: number, s1p: string, name: string) => req<Sweep>(`/api/rigs/antennas/${antenna}/sweeps?name=${encodeURIComponent(name)}`, text(s1p)),

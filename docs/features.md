@@ -592,7 +592,8 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
   operator may not transmit or on a receiver. The Scanner's last stop with a signal on that frequency shows as a
   suggestion, never as a mark.
 - **A profile per radio**: channel count, banks (blocks of channels the radio numbers itself, so channel 23 of A-E x 99
-  shows as A23), channel name length, receive and transmit ranges, the modes a channel stores, CTCSS, DCS, split,
+  shows as A23, or blocks it only steps through while it shows the plain number, like a receiver's memories 000-899
+  counted from 0), channel name length, receive and transmit ranges, the modes a channel stores, CTCSS, DCS, split,
   largest offset, steps, scan lists, power levels, and the channel settings it keeps per channel with their values.
 - **Channels per radio**: drag entries onto a radio or use "Add to"; an entry the radio cannot hold (a frequency it
   does not receive, a mode its memories lack) is refused with the reason, and what only transmitting needs (a tone it
@@ -600,6 +601,18 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
   radio, stored without the tone it lacks. A name too long for the radio's display gets a short channel
   name, unique on that radio and editable. Channel settings (power, scan lists and whatever the radio keeps) are set
   per channel from the values its profile lists. "Add all in Category" skips what does not fit and says why.
+- **Virtual banks**: named runs of channels on a radio ("2 m repeaters" on 001-036), kept by W1GIV, also inside a
+  radio's own banks. The same name on several radios is the same virtual bank, kept in the same order on each:
+    - Entries marked Heard or Worked come first in every virtual bank, then the rest; a new mark moves the entry on
+      every radio.
+    - Moving an entry up or down in a virtual bank moves it on every radio with that bank; their other entries stay.
+    - A new entry goes at the end of its virtual bank, on the radios ticked; each shows its free channels or why it
+      cannot hold the entry.
+    - A full virtual bank names the last unverified entry that could make room and takes it out only when asked; a
+      verified entry is never taken out.
+    - Made from what is on a radio, by Category and band, with nothing moved; names and ranges editable.
+    - A layout repacks a radio's virtual banks with 2 free channels at the end of each, shown before it is applied,
+      taking out only unverified entries when the radio is too full.
 - **CHIRP CSV import and export**
     - Every CHIRP column in and out: Duplex (including split and off), Tone, rToneFreq, cToneFreq, DtcsCode,
       RxDtcsCode, DtcsPolarity, CrossMode, Mode, TStep, Skip, Power, URCALL, RPT1CALL, RPT2CALL, DVCODE.

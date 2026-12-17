@@ -1,10 +1,10 @@
 // Memories: one channel library (database), planned per radio, CHIRP CSV in and out through the backend.
 // Write to radio / Read from radio run as a job on the server over rigctld (radio-memories.ts).
-import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react';
 import { useLoad } from '../api';
 import { PageHeader, Seg, Loading, Failed, useConfirm, useNarrow, useNotes } from '../components/ui';
 import { useQueryState } from '../router';
-import { channelLabel, parseMhz, radioApi, rigsApi, rigControlWhy, fmtMhz, fmtOffset, toneText, distText, dcs3, CROSS_MODES, type Memory, type MemoryInput, type RadioJob, type Rig, type Channel } from '../api/rigs';
+import { channelLabel, parseMhz, radioApi, rigsApi, rigControlWhy, fmtMhz, fmtOffset, toneText, distText, dcs3, CROSS_MODES, type Memory, type MemoryInput, type RadioJob, type Rig, type Channel, type VBank, type VBankChoice, type VBankLayout } from '../api/rigs';
 
 // Categories in the order the page lists them; any other category follows
 const GROUPS = ['Repeaters', 'Simplex', 'Ham HF', 'HF nets', 'Satellites', 'Public safety', 'Interop', 'Public service', 'Federal', 'Utilities',
@@ -101,9 +101,112 @@ function RadioLink({ r, planned, onImported }: { r: Rig; planned: number; onImpo
   );
 }
 
+/** A radio's virtual banks: a name and a run of channels each, kept by W1GIV. Made from what is on the radio (nothing
+ * moves), changed here, or laid out again with free channels at the end of each (shown first: channels move). */
+function VBankEditor({ r, banks, onChanged }: { r: Rig; banks: VBank[]; onChanged: () => void }) {
+  const say = useNotes(), confirm = useConfirm();
+  const [rows, setRows] = useState<Record<number, { name: string; first: string; last: string }>>({});
+  const [nu, setNu] = useState({ name: '', first: '', last: '' });
+  const [plan, setPlan] = useState<VBankLayout | null>(null);
+  async function run(fn: () => Promise<unknown>, done?: string) {
+    try { await fn(); if (done) say(done, { tone: 'ok' }); onChanged(); return true; } catch (e) { say((e as Error).message, { tone: 'bad' }); return false; }
+  }
+  const val = (b: VBank) => rows[b.id] ?? { name: b.name, first: b.firstLabel, last: b.lastLabel };
+  const edit = (b: VBank, k: 'name' | 'first' | 'last', v: string) => setRows({ ...rows, [b.id]: { ...val(b), [k]: v } });
+  const small = { height: 26, fontSize: 12, padding: '0 8px' };
+  const cell = (w: number) => ({ height: 26, fontSize: 12, width: w, flex: `0 0 ${w}px` });
+  async function apply() {
+    if (!plan) return;
+    const yes = await confirm({ title: `Lay out ${radioLabel(r)} again?`, body: `${plan.moved} channel${plan.moved === 1 ? '' : 's'} change${plan.tookOut.length ? `, and ${plan.tookOut.length} unverified entr${plan.tookOut.length === 1 ? 'y comes' : 'ies come'} off this radio (they stay in the library)` : ''}. Program the radio again afterwards.`, action: 'Lay out' });
+    if (yes && await run(() => rigsApi.layoutVBanks(r.id, true, plan.spare), `${radioLabel(r)} laid out with ${plan.spare} free channels in each virtual bank.`)) setPlan(null);
+  }
+  return (
+    <div className="soft" style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
+      <span style={{ color: 'var(--muted)' }}>A virtual bank is a run of channels W1GIV keeps together. The same name on another radio keeps the same order there, verified entries first.</span>
+      {banks.map((b) => (
+        <form key={b.id} style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}
+          onSubmit={(ev) => { ev.preventDefault(); const v = val(b); void run(() => rigsApi.updateVBank(b.id, v), `${v.name} saved.`).then((ok) => { if (ok) { const n = { ...rows }; delete n[b.id]; setRows(n); } }); }}>
+          <input className="inp" aria-label="Virtual bank name" value={val(b).name} onChange={(e) => edit(b, 'name', e.target.value)} style={{ height: 26, fontSize: 12, flex: '1 1 120px' }} />
+          <input className="inp m" aria-label={`${b.name} first channel`} value={val(b).first} onChange={(e) => edit(b, 'first', e.target.value)} style={cell(52)} />
+          <input className="inp m" aria-label={`${b.name} last channel`} value={val(b).last} onChange={(e) => edit(b, 'last', e.target.value)} style={cell(52)} />
+          {rows[b.id] && <button className="btn" type="submit" style={small}>Save</button>}
+          <button className="btn" type="button" style={small} aria-label={`Delete the virtual bank ${b.name}`} onClick={() => void run(() => rigsApi.removeVBank(b.id), `${b.name} deleted. Its channels stay as they are.`)}>Delete</button>
+        </form>
+      ))}
+      <form style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}
+        onSubmit={(ev) => { ev.preventDefault(); void run(() => rigsApi.createVBank(r.id, nu), `${nu.name.trim()} added.`).then((ok) => { if (ok) setNu({ name: '', first: '', last: '' }); }); }}>
+        <input className="inp" aria-label="New virtual bank name" placeholder="New virtual bank" value={nu.name} onChange={(e) => setNu({ ...nu, name: e.target.value })} style={{ height: 26, fontSize: 12, flex: '1 1 120px' }} />
+        <input className="inp m" aria-label="New virtual bank first channel" placeholder="First" value={nu.first} onChange={(e) => setNu({ ...nu, first: e.target.value })} style={cell(52)} />
+        <input className="inp m" aria-label="New virtual bank last channel" placeholder="Last" value={nu.last} onChange={(e) => setNu({ ...nu, last: e.target.value })} style={cell(52)} />
+        <button className="btn" type="submit" style={small} disabled={!nu.name.trim() || !nu.first.trim() || !nu.last.trim()}>Add</button>
+      </form>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        {!banks.length && <button className="btn" style={small} onClick={() => void run(async () => { const made = await rigsApi.seedVBanks(r.id); say(`${made.length} virtual banks made from the categories on ${radioLabel(r)}. Nothing moved.`, { tone: 'ok' }); })}>Make from categories</button>}
+        {banks.length > 0 && <button className="btn" style={small} onClick={() => void rigsApi.layoutVBanks(r.id, false).then(setPlan, (e: Error) => say(e.message, { tone: 'bad' }))}>Lay out with 2 free in each</button>}
+      </div>
+      {plan && (
+        <div role="status" style={{ display: 'flex', flexDirection: 'column', gap: 3, borderTop: '1px solid var(--line2)', paddingTop: 6 }}>
+          {plan.banks.map((b) => <span key={b.id} className="m">{b.name}: {b.from} to {b.to}, {b.entries} entries{b.tookOut.length ? `; off: ${b.tookOut.map((x) => x.name).join(', ')}` : ''}</span>)}
+          <span>{plan.moved ? `${plan.moved} channels change.` : 'Nothing moves.'}{plan.tookOut.length ? ` ${plan.tookOut.length} unverified entries come off to make room; verified ones never do.` : ''}</span>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button className="btn bp" style={small} disabled={!plan.moved} onClick={() => void apply()}>Apply</button>
+            <button className="btn" style={small} onClick={() => setPlan(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Put the selected entry at the end of a virtual bank on the radios ticked: each shows its room, the unverified entry
+ * that would come off when the bank is full, or why it cannot hold the entry. */
+function AddToVBank({ e, names, onDone }: { e: Memory; names: string[]; onDone: () => void }) {
+  const say = useNotes();
+  const pickDefault = () => names.find((n) => n.toLowerCase() === e.group.toLowerCase()) ?? names[0]!;
+  const [name, setName] = useState(pickDefault);
+  const [choices, setChoices] = useState<VBankChoice[] | null>(null);
+  const [ticked, setTicked] = useState<Set<number>>(new Set());
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setName(pickDefault()); }, [e.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setChoices(null); setTicked(new Set()); void rigsApi.vbankChoices(e.id, name).then(setChoices, () => setChoices([])); }, [e.id, name, e.radios.length]);
+  const usable = (c: VBankChoice) => !c.on && !c.refuse && (!c.bank.full || !!c.bank.dropCandidate);
+  const status = (c: VBankChoice) => (c.on ? `already on ${c.on}` : c.refuse ? `cannot hold it: ${c.refuse}`
+    : c.bank.full ? (c.bank.dropCandidate ? `full: ${c.bank.dropCandidate.name} comes off (not verified)` : 'full, and every entry in it is verified')
+      : `${c.bank.free} free${c.rxOnly ? ', receive only there' : ''}`);
+  async function add() {
+    if (!choices) return;
+    setBusy(true);
+    const done: string[] = [], bad: string[] = [];
+    for (const c of choices.filter((x) => ticked.has(x.rig))) {
+      try {
+        const s = await rigsApi.assignToVBank(e.id, c.rig, name, c.bank.full);
+        done.push(`${c.rigName} ${s.label}${s.tookOut ? ` (${s.tookOut.name} came off)` : ''}`);
+      } catch (err) { bad.push(`${c.rigName}: ${(err as Error).message}`); }
+    }
+    setBusy(false);
+    say([done.length ? `${e.name} added to ${name} on ${done.join(', ')}.` : '', bad.join(' ')].filter(Boolean).join(' '), { tone: bad.length ? 'warn' : 'ok' });
+    onDone();
+  }
+  return (
+    <div style={{ flex: '1 1 100%', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, paddingBottom: 3 }}>
+      <label style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><span className="lbl">ADD TO VIRTUAL BANK</span>
+        <select className="inp" value={name} onChange={(ev) => setName(ev.target.value)} style={{ height: 26, fontSize: 12, width: 'auto' }}>{names.map((n) => <option key={n}>{n}</option>)}</select></label>
+      {choices === null ? <span style={{ color: 'var(--muted)' }}>Checking the radios</span> : choices.map((c) => (
+        <label key={c.rig} style={{ display: 'flex', gap: 6, alignItems: 'center', minHeight: 26, color: usable(c) ? 'var(--ink)' : 'var(--muted)' }}>
+          <input type="checkbox" disabled={!usable(c)} checked={ticked.has(c.rig)} onChange={(ev) => { const t = new Set(ticked); if (ev.target.checked) t.add(c.rig); else t.delete(c.rig); setTicked(t); }} />
+          <span style={{ fontWeight: 500 }}>{c.rigName}</span><span>{status(c)}</span>
+        </label>
+      ))}
+      {choices !== null && choices.some(usable) && <button className="btn" style={{ alignSelf: 'flex-start', height: 26, fontSize: 12, padding: '0 10px' }} disabled={!ticked.size || busy} onClick={() => void add()}>Add to {ticked.size || ''} radio{ticked.size === 1 ? '' : 's'}</button>}
+    </div>
+  );
+}
+
 export default function Memories() {
   const mems = useLoad(rigsApi.memories);
   const rigs = useLoad(rigsApi.list);
+  const vbs = useLoad(() => rigsApi.vbanks());
+  const [vbEdit, setVbEdit] = useState(false);
   const [radio, setRadio] = useQueryState('radio', '');
   const [group, setGroup] = useQueryState('group', 'All');
   const confirm = useConfirm(), say = useNotes();
@@ -135,10 +238,23 @@ export default function Memories() {
   const rows = sort === 'cat' ? kept : [...kept].sort((a, b) => (sort === 'near' ? (a.distanceMi ?? Infinity) - (b.distanceMi ?? Infinity) : sort === 'freq' ? a.freq - b.freq : a.name.localeCompare(b.name)));
   const sel = lib.find((e) => e.id === selId);
   const groups = [...new Set([...GROUPS.filter((g) => lib.some((e) => e.group === g)), ...lib.map((e) => e.group).filter(Boolean)])];
+  const allBanks = vbs.data ?? [];
+  const bankNames = [...new Map(allBanks.map((b) => [b.name.toLowerCase(), b.name])).values()].sort((a, b) => a.localeCompare(b));
+  const myBanks = r ? allBanks.filter((b) => b.rig === r.id).sort((a, b) => a.first - b.first) : [];
+  const reloadAll = () => { mems.reload(); vbs.reload(); };
+  async function move(b: VBank, rows: typeof slots, i: number, dir: -1 | 1) {
+    const ids = rows.map((x) => x.m.id);
+    [ids[i], ids[i + dir]] = [ids[i + dir]!, ids[i]!];
+    await act(async () => {
+      const changed = await rigsApi.orderVBank(b.id, ids);
+      const others = changed.filter((x) => x.rig !== b.rig).length;
+      say(`${rows[i]!.m.name} moved in ${b.name}${others ? `, here and on ${others} other radio${others === 1 ? '' : 's'}` : ''}. Program the radios again to match.`, { tone: 'ok' });
+    });
+  }
   const inRadios = (e: Memory) => (radios.length > 1 && radios.every((x) => e.radios.some((s) => s.rig === x.id)) ? `All ${radios.length}` : e.radios.map((s) => `${nameOf(s.rig)} ${s.label}`).join(', '));
 
   async function act(fn: () => Promise<unknown>, done?: string) {
-    try { await fn(); if (done) say(done, { tone: 'ok' }); mems.reload(); return true; } catch (e) { say((e as Error).message, { tone: 'bad' }); return false; }
+    try { await fn(); if (done) say(done, { tone: 'ok' }); mems.reload(); vbs.reload(); return true; } catch (e) { say((e as Error).message, { tone: 'bad' }); return false; }
   }
   function assign(id: number) {
     if (!r) return;
@@ -301,6 +417,7 @@ export default function Memories() {
                 {sel.verified && <button className="btn" style={{ height: 24, fontSize: 12, padding: '0 8px' }} onClick={() => void mark(sel, '')}>Clear mark</button>}
                 {sel.heard && !sel.verified && <span className="chip info">Scanner heard activity {day(sel.heard.at)} on {rigName(sel.heard.rig)}</span>}
               </div>
+              {bankNames.length > 0 && <AddToVBank e={sel} names={bankNames} onDone={reloadAll} />}
               <div style={{ flex: '1 1 100%', fontSize: 12, color: 'var(--ink2)', paddingBottom: 3, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
                 {[sel.group, sel.site && `${sel.site}${sel.distanceMi !== null ? `, ${distText(sel)}` : ''}`, toneText(sel) && `Tone ${toneText(sel)}`,
                   sel.duplex === 'split' ? `Split, TX ${fmtMhz(sel.freq + sel.offset, 4)}` : sel.duplex === 'off' ? 'Receive only' : '',
@@ -339,12 +456,17 @@ export default function Memories() {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <h2>{r.name}</h2><div style={{ flex: 1 }} />
                 <span className="chip info">{slots.length} used</span>
+                <button className="btn" style={{ height: 26, fontSize: 12, padding: '0 10px' }} aria-expanded={vbEdit} onClick={() => setVbEdit(!vbEdit)}>Virtual banks{myBanks.length ? ` (${myBanks.length})` : ''}</button>
               </div>
+              {vbEdit && <VBankEditor r={r} banks={myBanks} onChanged={reloadAll} />}
               <div style={{ fontSize: 12, color: 'var(--muted)' }}>{r.channels ? `${r.channels} channels` : 'Channels'}{r.profile.banks ? ` in ${r.profile.bankWord ? `${r.profile.bankWord}s` : 'banks'} ${r.profile.banks.split(',')[0]} to ${r.profile.banks.split(',').pop()}, ${r.profile.bankSize} each` : ''} · {slots.length} used{r.profile.nameLen ? ` · names up to ${r.profile.nameLen} characters` : r.profile.nameLen === 0 ? ' · no names' : ''}</div>
               <div style={{ display: 'flex', flexDirection: 'column' }}>
-                {slots.map((s) => (
+                {(() => {
+                  const slotRow = (s: (typeof slots)[number], ctl?: ReactNode) => (
                   <div key={s.ch} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', minHeight: narrow ? 50 : 34, borderTop: '1px solid var(--line2)', fontSize: 13, padding: '3px 0' }}>
+                    {ctl}
                     <span className="m" style={{ width: 30, color: 'var(--muted)', fontSize: 12 }}>{s.c.label}</span>
+                    {s.m.verified && <span role="img" aria-label={verifiedText(s.m)} title={verifiedText(s.m)} style={{ width: 7, height: 7, borderRadius: 4, background: 'var(--green)', flex: '0 0 7px' }} />}
                     {rename?.id === s.m.id ? (
                       <form style={{ flex: 1, display: 'flex', gap: 4 }} onSubmit={(ev) => { ev.preventDefault(); void channelSet(s.m, s.c, { name: rename.v.trim() }).then(() => setRename(null)); }}>
                         <input className="inp" autoFocus aria-label="Channel name" value={rename.v} maxLength={r.profile.nameLen || undefined} onChange={(ev) => setRename({ id: s.m.id, v: ev.target.value })} style={{ height: 26, flex: 1 }} />
@@ -371,7 +493,40 @@ export default function Memories() {
                     )}
                     <button className="btn" aria-label={`Take ${s.m.name} out of ${radioLabel(r)}`} style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => void act(() => rigsApi.unassign(s.m.id, r.id)).then((ok) => { if (ok) say(`${s.m.name} taken out of ${radioLabel(r)}.`, { undo: async () => { await rigsApi.assign(s.m.id, r.id, s.ch, { name: s.c.name, settings: s.c.settings }); mems.reload(); return `${s.m.name} is back on channel ${s.c.label}.`; } }); })}>Remove</button>
                   </div>
-                ))}
+                  );
+                  if (!myBanks.length) return slots.map((s) => slotRow(s));
+                  const inBank = (b: VBank) => slots.filter((s) => s.ch >= b.first && s.ch <= b.last);
+                  const loose = slots.filter((s) => !myBanks.some((b) => s.ch >= b.first && s.ch <= b.last));
+                  const arrow = { height: 22, width: 22, padding: 0, fontSize: 11, justifyContent: 'center' } as const;
+                  return (
+                    <>
+                      {myBanks.map((b) => {
+                        const rows = inBank(b);
+                        return (
+                          <div key={`vb${b.id}`} role="group" aria-label={`Virtual bank ${b.name}`}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 30, borderTop: '1px solid var(--line)', fontSize: 12, background: 'var(--soft)', padding: '0 6px' }}>
+                              <span style={{ fontWeight: 600, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.name}</span>
+                              <span className="m" style={{ color: 'var(--muted)' }}>{b.firstLabel}-{b.lastLabel}</span>
+                              {b.full ? <span className="chip warn">Full</span> : <span className="chip">{b.free} free</span>}
+                            </div>
+                            {rows.map((s, i) => slotRow(s, (
+                              <span style={{ display: 'flex', gap: 2 }}>
+                                <button className="btn" style={arrow} aria-label={`Move ${s.m.name} up in ${b.name}`} disabled={i === 0 || !!rows[i - 1]!.m.verified !== !!s.m.verified} onClick={() => void move(b, rows, i, -1)}>▲</button>
+                                <button className="btn" style={arrow} aria-label={`Move ${s.m.name} down in ${b.name}`} disabled={i === rows.length - 1 || !!rows[i + 1]!.m.verified !== !!s.m.verified} onClick={() => void move(b, rows, i, 1)}>▼</button>
+                              </span>
+                            )))}
+                          </div>
+                        );
+                      })}
+                      {loose.length > 0 && (
+                        <div role="group" aria-label="Not in a virtual bank">
+                          <div style={{ display: 'flex', alignItems: 'center', minHeight: 30, borderTop: '1px solid var(--line)', fontSize: 12, fontWeight: 600, padding: '0 6px', color: 'var(--muted)' }}>Not in a virtual bank</div>
+                          {loose.map((s) => slotRow(s))}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
                 {(!r.channels || slots.length < r.channels) && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, height: 34, borderTop: '1px solid var(--line2)', fontSize: 13 }}>
                     <span className="m" style={{ width: 30, color: 'var(--muted)', fontSize: 12 }}>{channelLabel(r.profile, nextFree)}</span>

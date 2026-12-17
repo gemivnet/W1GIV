@@ -37,12 +37,12 @@ interface Draft {
   hardware: string; firmware: string; firmwareDate: string; bootloader: string; serial: string; cable: string; serviceNotes: string;
   // the profile: what its memory channels can hold
   nameLen: string; tx: string; memModes: string; ctcss: string; dcs: string; tones: string; split: string; maxOffsetMhz: string; steps: string; scanLists: string; powers: string; programming: string;
-  banks: string; bankSize: string; bankWord: string; settings: string;
+  banks: string; bankSize: string; bankWord: string; numberFrom: string; bankInLabel: string; settings: string;
 }
 const blank: Draft = {
   name: '', maker: '', model: '', kind: 'transceiver', control: 'manual', rigctld: '', hamlibModel: '', civ: '', maxPower: '', bands: '', modes: '', channels: '', coverage: '', notes: '',
   hardware: '', firmware: '', firmwareDate: '', bootloader: '', serial: '', cable: '', serviceNotes: '',
-  nameLen: '', tx: '', memModes: '', ctcss: '', dcs: '', tones: '', split: '', maxOffsetMhz: '', steps: '', scanLists: '', powers: '', programming: '', banks: '', bankSize: '', bankWord: '', settings: '',
+  nameLen: '', tx: '', memModes: '', ctcss: '', dcs: '', tones: '', split: '', maxOffsetMhz: '', steps: '', scanLists: '', powers: '', programming: '', banks: '', bankSize: '', bankWord: '', numberFrom: '1', bankInLabel: 'yes', settings: '',
 };
 const yn = (v: boolean | null) => (v === null ? '' : v ? 'yes' : 'no');
 const fromYn = (v: string) => (v === 'yes' ? true : v === 'no' ? false : null);
@@ -55,7 +55,8 @@ const toDraft = (r: Rig): Draft => ({
   hardware: r.hardware, firmware: r.firmware, firmwareDate: r.firmwareDate, bootloader: r.bootloader, serial: r.serial, cable: r.cable, serviceNotes: r.serviceNotes,
   nameLen: r.profile.nameLen?.toString() ?? '', tx: r.profile.tx, memModes: r.profile.memModes.join(', '), ctcss: yn(r.profile.ctcss), dcs: yn(r.profile.dcs), tones: r.profile.tones.join(', '), split: yn(r.profile.split),
   maxOffsetMhz: r.profile.maxOffsetMhz?.toString() ?? '', steps: r.profile.steps.join(', '), scanLists: r.profile.scanLists?.toString() ?? '', powers: r.profile.powers, programming: r.profile.programming,
-  banks: r.profile.banks, bankSize: r.profile.bankSize?.toString() ?? '', bankWord: r.profile.bankWord, settings: settingsText(r.profile.settings),
+  banks: r.profile.banks, bankSize: r.profile.bankSize?.toString() ?? '', bankWord: r.profile.bankWord,
+  numberFrom: String(r.profile.numberFrom ?? 1), bankInLabel: r.profile.bankInLabel === false ? 'no' : 'yes', settings: settingsText(r.profile.settings),
 });
 const fromDraft = (d: Draft): RigInput => ({
   name: d.name.trim(), maker: d.maker.trim(), model: d.model.trim(), kind: d.kind as Rig['kind'], control: d.control as Rig['control'], rigctld: d.rigctld.trim(),
@@ -68,6 +69,7 @@ const fromDraft = (d: Draft): RigInput => ({
     ctcss: fromYn(d.ctcss), dcs: fromYn(d.dcs), tones: d.tones.split(',').map((x) => Number(x.trim())).filter((x) => x > 0), split: fromYn(d.split), maxOffsetMhz: d.maxOffsetMhz ? Number(d.maxOffsetMhz) : null,
     steps: d.steps.split(',').map((x) => Number(x.trim())).filter((x) => x > 0), scanLists: d.scanLists ? Number(d.scanLists) : null,
     powers: d.powers.trim(), programming: d.programming.trim(), banks: d.banks.trim(), bankSize: d.bankSize ? Number(d.bankSize) : null, bankWord: d.bankWord.trim(),
+    numberFrom: d.numberFrom === '0' ? 0 : 1, bankInLabel: d.bankInLabel !== 'no',
     settings: settingsFrom(d.settings),
   },
 });
@@ -141,6 +143,12 @@ function RigForm({ title, initial, onCancel, onSave, focus = 'name' }: { title: 
             {input('bankSize', 'CHANNELS PER BANK', '99', { inputMode: 'numeric' })}
             {input('bankWord', 'MAKER\'S WORD FOR BANK', 'memory group')}
             {input('scanLists', 'SCAN LISTS', '3', { inputMode: 'numeric' })}
+          </div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <label style={{ ...fld, flex: '1 1 160px' }}><span className="lbl">FIRST CHANNEL SHOWS AS</span>
+              <select className="inp" value={d.numberFrom} onChange={set('numberFrom')}><option value="1">1 (001)</option><option value="0">0 (000)</option></select></label>
+            <label style={{ ...fld, flex: '1 1 220px' }}><span className="lbl">THE RADIO SHOWS A CHANNEL AS</span>
+              <select className="inp" value={d.bankInLabel} onChange={set('bankInLabel')} disabled={!d.banks.trim()}><option value="yes">Bank and number (A23)</option><option value="no">Plain number (345)</option></select></label>
           </div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             {input('powers', 'POWER LEVELS', 'High 5 W, Low 1 W')}
