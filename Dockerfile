@@ -1,7 +1,7 @@
 # W1GIV: web app + Node API + nightly LoTW sync, signing through tqsllib (tqsl-crq), no TQSL GUI.
 
 # ── tqsl-crq helper: built against tqsllib from the distro's trustedqsl package ─────────────────
-FROM node:24-trixie-slim AS native
+FROM node:26-trixie-slim AS native
 ARG TQSL_VERSION=2.8.1
 ARG TQSL_SHA256=fed1ccb7b4cdf22ece32aa6e9b58c2245af1ad0b77483e3466b693af2c57e7a6
 RUN apt-get update && apt-get install -y --no-install-recommends trustedqsl g++ curl ca-certificates \
@@ -15,7 +15,7 @@ COPY native/tqsl-crq.cpp .
 RUN g++ -O2 -Wall -Iinclude -o tqsl-crq tqsl-crq.cpp -L/usr/lib/trustedqsl -ltqsllib -Wl,-rpath,/usr/lib/trustedqsl
 
 # ── app build ───────────────────────────────────────────────────────────────────────────────────
-FROM node:24-trixie-slim AS build
+FROM node:26-trixie-slim AS build
 RUN corepack enable
 WORKDIR /app
 COPY package.json yarn.lock .yarnrc.yml ./
@@ -34,7 +34,7 @@ RUN yarn build \
   && yarn workspaces focus --production
 
 # ── runtime ─────────────────────────────────────────────────────────────────────────────────────
-FROM node:24-trixie-slim
+FROM node:26-trixie-slim
 ARG W1GIV_VERSION=0.0.0
 ARG W1GIV_COMMIT=
 LABEL org.opencontainers.image.title="W1GIV" \
