@@ -18,13 +18,16 @@ export const rst = (q: Qso) => {
   const s = q.fields.RST_SENT, r = q.fields.RST_RCVD;
   return s || r ? `${s ?? '?'} / ${r ?? '?'}` : '';
 };
-export function lotw(q: Qso): { label: string; cls: string } {
-  if (q.lotw.confirmed) return { label: 'Confirmed', cls: 'chip ok' };
-  const m: Record<LotwStatus, { label: string; cls: string }> = {
-    new: { label: 'To upload', cls: 'chip warn' },
-    uploaded: { label: 'Uploaded', cls: 'chip info' },
-    in_lotw: { label: 'In LoTW', cls: 'chip info' },
-    not_for_upload: { label: 'Held', cls: 'chip' },
+/** What a state at a log service comes down to: the icon in the lists (components/StatusIcon.tsx). */
+export type StateKind = 'confirmed' | 'matched' | 'there' | 'sent' | 'waiting' | 'off' | 'problem';
+export interface ServiceState { label: string; kind: StateKind; cls: string; title: string }
+export function lotw(q: Qso): ServiceState {
+  if (q.lotw.confirmed) return { label: 'Confirmed', kind: 'confirmed', cls: 'chip ok', title: `${q.call} confirmed it${q.lotw.confirmedOn ? ` ${q.lotw.confirmedOn}` : ''}` };
+  const m: Record<LotwStatus, ServiceState> = {
+    new: { label: 'To upload', kind: 'waiting', cls: 'chip warn', title: 'Goes to LoTW with the next upload' },
+    uploaded: { label: 'Uploaded', kind: 'sent', cls: 'chip info', title: 'Sent, not seen in LoTW yet' },
+    in_lotw: { label: 'In LoTW', kind: 'there', cls: 'chip info', title: `${q.call} has not confirmed it` },
+    not_for_upload: { label: 'Held', kind: 'off', cls: 'chip', title: q.lotw.problem ?? 'Not sent to LoTW' },
   };
   return m[q.lotw.status];
 }

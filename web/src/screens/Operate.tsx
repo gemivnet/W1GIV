@@ -15,6 +15,7 @@ import { solarApi, conditionCls, bandRange } from '../api/solar';
 import { useNextPass } from '../api/sats';
 import { localTime, lookupApi, lookupSources, qslLine } from '../api/lookup';
 import { CallLink, qrzUrl } from '../components/CallLink';
+import { StatusIcon } from '../components/StatusIcon';
 import { RadioPart } from '../components/RadioGate';
 import { nextFollowedNet } from '../api/nets';
 import { gridToLatLon, miles, pathTo } from '../geo';
@@ -548,7 +549,7 @@ export default function Operate() {
                           <td>{band(r.band)}</td><td>{mode(r)}</td><td className="m">{rst(r)}</td>
                           {!narrow && <><td>{r.fields.MY_RIG ?? ''}</td><td>{r.fields.MY_ANTENNA ?? ''}</td></>}
                           {showPwr && <td className="m">{r.fields.TX_PWR ? `${Math.round(Number(r.fields.TX_PWR))} W` : ''}</td>}
-                          <td><span className={l.cls}>{l.label}</span></td>
+                          <td><StatusIcon service="LoTW" state={l} /></td>
                         </tr>
                       );
                     })}

@@ -1,6 +1,7 @@
 // QRZ Logbook: GET /api/qrz (per station: linked, counts, last run) and POST /api/qrz/sync. Keys never come back,
 // only their last four characters.
 import { ApiError, netFetch, type Qso } from '../api';
+import type { ServiceState } from '../format';
 
 export interface QrzBookRun {
   station: string; ok: boolean; uploaded: number; duplicates: number; errors: number; left: number;
@@ -51,14 +52,14 @@ export function runLine(r: QrzRun): string {
 }
 
 /** The QRZ chip for a QSO, beside LoTW's. null: its station has no QRZ logbook (or the server is older). */
-export function qrzChip(q: Qso): { label: string; short: string; cls: string; title: string } | null {
+export function qrzChip(q: Qso): ServiceState | null {
   const z = q.qrz;
   if (!z || z.linked === false) return null;
   switch (z.status) {
-    case 'confirmed': return { label: 'Confirmed', short: 'QRZ', cls: 'chip ok', title: `Confirmed on QRZ${z.confirmedOn ? ` ${z.confirmedOn}` : ''}` };
-    case 'uploaded': return { label: 'Uploaded', short: 'QRZ', cls: 'chip info', title: `In the QRZ logbook${z.logid ? `, log id ${z.logid}` : ''}` };
-    case 'error': return { label: 'Error', short: 'QRZ', cls: 'chip bad', title: `QRZ refused it: ${z.error ?? 'no reason given'}` };
-    case 'skip': return { label: 'Not for QRZ', short: 'QRZ', cls: 'chip', title: 'Not sent to QRZ: dated before QRZ logging began, or a busted call' };
-    default: return { label: 'To upload', short: 'QRZ', cls: 'chip warn', title: z.logid ? 'Changed since it went up: QRZ gets the new version next sync' : 'Goes to QRZ with the next sync' };
+    case 'confirmed': return { label: 'Confirmed', kind: 'confirmed', cls: 'chip ok', title: `Confirmed on QRZ${z.confirmedOn ? ` ${z.confirmedOn}` : ''}` };
+    case 'uploaded': return { label: 'Uploaded', kind: 'there', cls: 'chip info', title: `In the QRZ logbook${z.logid ? `, log id ${z.logid}` : ''}` };
+    case 'error': return { label: 'Error', kind: 'problem', cls: 'chip bad', title: `QRZ refused it: ${z.error ?? 'no reason given'}` };
+    case 'skip': return { label: 'Not for QRZ', kind: 'off', cls: 'chip', title: 'Not sent to QRZ: dated before QRZ logging began, or a busted call' };
+    default: return { label: 'To upload', kind: 'waiting', cls: 'chip warn', title: z.logid ? 'Changed since it went up: QRZ gets the new version next sync' : 'Goes to QRZ with the next sync' };
   }
 }

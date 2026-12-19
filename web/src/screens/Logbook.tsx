@@ -15,6 +15,7 @@ import { qrzApi, qrzChip, runLine } from '../api/qrz';
 import { clublogApi, clublogChip, clublogLine } from '../api/clublog';
 import { hamqthApi, hamqthChip, hamqthLine } from '../api/hamqth';
 import { StatusCard } from '../components/StatusCard';
+import { StatusIcon, StatusKey } from '../components/StatusIcon';
 import { download } from '../adif';
 import { AddQso } from '../components/log/AddQso';
 import { Imports } from '../components/log/Imports';
@@ -319,14 +320,15 @@ export default function Logbook() {
           <div style={{ overflowX: 'auto' }}>
             <style>{`
               .lb-t th, .lb-t td { padding: 8px 8px; } .lb-t .cut { max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+              .lb-t .sv { text-align: center; }
               @media (max-width: 1500px) { .lb-t .lb3 { display: none; } }
               @media (max-width: 1240px) { .lb-t .lb2 { display: none; } }
-              @media (max-width: 820px) { .lb-t th, .lb-t td { padding: 8px 4px; font-size: 12px; } .lb-t th:first-child, .lb-t td:first-child { padding-left: 8px; } .lb-t th:last-child, .lb-t td:last-child { padding-right: 8px; } .lb-t .chip { padding: 0 6px; } }
+              @media (max-width: 820px) { .lb-t th, .lb-t td { padding: 8px 4px; font-size: 12px; } .lb-t th:first-child, .lb-t td:first-child { padding-left: 8px; } .lb-t th:last-child, .lb-t td:last-child { padding-right: 8px; } }
             `}</style>
             <table className="lb-t">
               <thead><tr>
                 <th style={{ width: 20 }}><input type="checkbox" aria-label="Select all on this page" checked={allOn} onChange={() => setSel(allOn ? new Set() : new Set(rows.map((r) => r.id)))} /></th>
-                <th>{wide ? 'Date' : 'UTC'}</th>{wide && <th>UTC</th>}<th>Call</th>{wide && <><th style={{ width: '34%' }}>Name · place</th><th className="lb2" style={{ textAlign: 'right' }}>Distance</th></>}{wide ? <><th>Band</th><th>Mode</th><th className="lb2">RST</th>{showRig && <th className="lb3">Rig</th>}{showAnt && <th className="lb3">Antenna</th>}</> : <th>Band</th>}{showPwr && <th className="lb3">Power</th>}{showStation && <th className="lb2">Station</th>}<th>{!wide && (qrzOn || clOn || hqOn) ? ['LoTW', qrzOn && 'QRZ', clOn && 'CL', hqOn && 'HQ'].filter(Boolean).join(' · ') : 'LoTW'}</th>{wide && qrzOn && <th>QRZ</th>}{wide && clOn && <th>Club Log</th>}{wide && hqOn && <th>HamQTH</th>}
+                <th>{wide ? 'Date' : 'UTC'}</th>{wide && <th>UTC</th>}<th>Call</th>{wide && <><th style={{ width: '34%' }}>Name · place</th><th className="lb2" style={{ textAlign: 'right' }}>Distance</th></>}{wide ? <><th>Band</th><th>Mode</th><th className="lb2">RST</th>{showRig && <th className="lb3">Rig</th>}{showAnt && <th className="lb3">Antenna</th>}</> : <th>Band</th>}{showPwr && <th className="lb3">Power</th>}{showStation && <th className="lb2">Station</th>}<th className="sv">LoTW</th>{qrzOn && <th className="sv">QRZ</th>}{clOn && <th className="sv" title="Club Log">{wide ? 'Club Log' : 'CL'}</th>}{hqOn && <th className="sv" title="HamQTH">{wide ? 'HamQTH' : 'HQ'}</th>}
               </tr></thead>
               <tbody>
                 {rows.map((r: Qso) => {
@@ -355,18 +357,10 @@ export default function Logbook() {
                       {showAnt && <td className="lb3 cut" title={r.fields.MY_ANTENNA} style={{ color: dim, whiteSpace: 'nowrap' }}>{r.fields.MY_ANTENNA ?? ''}</td>}</>}
                       {showPwr && <td className="m lb3" style={{ color: dim }}>{r.fields.TX_PWR ? `${Math.round(Number(r.fields.TX_PWR))} W` : ''}</td>}
                       {showStation && <td className="lb2" style={{ whiteSpace: 'nowrap' }}><span className={old ? 'chip' : 'chip info'}>{st ? `${st.grid}${old ? ' · archive' : ''}` : r.station}</span></td>}
-                      {wide ? <td style={{ whiteSpace: 'nowrap' }}><span className={l.cls}>{l.label}</span></td> : (
-                        // phone: the LoTW chip, with small QRZ, Club Log and HamQTH chips under it (its color is the state; hover or long-press for words)
-                        <td><span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start', gap: 3 }}>
-                          <span className={l.cls}>{l.label}</span>
-                          {z && <span className={z.cls} title={z.title} aria-label={`QRZ: ${z.label}`} style={{ height: 18, fontSize: 11, padding: '0 6px' }}>{z.short}{z.label === 'Confirmed' ? ' ✓' : z.label === 'Error' ? ' !' : ''}</span>}
-                          {k && <span className={k.cls} title={k.title} aria-label={`Club Log: ${k.label}`} style={{ height: 18, fontSize: 11, padding: '0 6px' }}>{k.short}{k.label === 'Matched' ? ' ✓' : k.label === 'Refused' || k.label === 'Not sent' ? ' !' : ''}</span>}
-                          {h && <span className={h.cls} title={h.title} aria-label={`HamQTH: ${h.label}`} style={{ height: 18, fontSize: 11, padding: '0 6px' }}>HQ{h.label === 'Matched' ? ' ✓' : h.label === 'Refused' || h.label === 'Not sent' ? ' !' : ''}</span>}
-                        </span></td>
-                      )}
-                      {wide && qrzOn && <td style={{ whiteSpace: 'nowrap' }}>{z && <span className={z.cls} title={z.title}>{z.label}</span>}</td>}
-                      {wide && clOn && <td style={{ whiteSpace: 'nowrap' }}>{k && <span className={k.cls} title={k.title}>{k.label}</span>}</td>}
-                      {wide && hqOn && <td style={{ whiteSpace: 'nowrap' }}>{h && <span className={h.cls} title={h.title}>{h.label}</span>}</td>}
+                      <td className="sv"><StatusIcon service="LoTW" state={l} /></td>
+                      {qrzOn && <td className="sv"><StatusIcon service="QRZ" state={z} /></td>}
+                      {clOn && <td className="sv"><StatusIcon service="Club Log" state={k} /></td>}
+                      {hqOn && <td className="sv"><StatusIcon service="HamQTH" state={h} /></td>}
                     </tr>
                   );
                 })}
@@ -374,6 +368,7 @@ export default function Logbook() {
             </table>
           </div>
         )}
+        {list.data && list.data.total > 0 && <StatusKey matches={clOn || hqOn} />}
         {list.data && list.data.total > 0 && (
           <div style={{ display: 'flex', alignItems: 'center', padding: '10px 14px', fontSize: 12, color: 'var(--muted)', gap: 10, flexWrap: 'wrap' }}>
             <span>Showing {n(page * PAGE + 1)}–{n(Math.min((page + 1) * PAGE, list.data.total))} of {n(list.data.total)}</span>
