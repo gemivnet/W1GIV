@@ -34,6 +34,8 @@ export interface QsoFilter {
   clublog?: string;
   /** HamQTH: matched (the other station's HamQTH log has it), unmatched (uploaded, not found there) or error. */
   hamqth?: string;
+  /** World Radio League: uploaded or error. */
+  wrl?: string;
   /** Free text: matches the call, or the grid, name, QTH, comment or notes fields. */
   q?: string; band?: string; mode?: string; confirmed?: boolean; sort?: 'time' | 'qsl';
   /** Only these rows (an export of a selection). */
@@ -48,7 +50,7 @@ const orderOf = (f: QsoFilter): string => (f.sort === 'qsl' ? 'lotw_qsl_date DES
 export function qsoFilter(q: URLSearchParams, cfg: { stations: Station[]; qrzLogbooks?: Record<string, string> }): QsoFilter {
   const get = (k: string) => q.get(k) || undefined;
   const f: QsoFilter = {
-    station: get('station'), since: get('since'), until: get('until'), call: get('call'), lotwStatus: get('lotw'), qrzStatus: get('qrz'), clublog: get('clublog'), hamqth: get('hamqth'),
+    station: get('station'), since: get('since'), until: get('until'), call: get('call'), lotwStatus: get('lotw'), qrzStatus: get('qrz'), clublog: get('clublog'), hamqth: get('hamqth'), wrl: get('wrl'),
     q: get('q'), band: get('band'), mode: get('mode'),
     confirmed: q.get('confirmed') === null ? undefined : q.get('confirmed') === 'true' || q.get('confirmed') === '1',
     sort: q.get('sort') === 'qsl' ? 'qsl' : 'time',
@@ -74,6 +76,7 @@ function qsoWhere(f: QsoFilter): { where: string[]; args: (string | number)[] } 
   const cl = copy(f.clublog), hq = copy(f.hamqth);
   if (cl) where.push(`id IN (SELECT qso_id FROM clublog_qsos WHERE ${cl})`);
   if (hq) where.push(`id IN (SELECT qso_id FROM hamqth_qsos WHERE ${hq})`);
+  if (f.wrl === 'uploaded' || f.wrl === 'error') { where.push('id IN (SELECT qso_id FROM wrl_qsos WHERE status = ?)'); args.push(f.wrl); }
   if (f.call) { where.push('call = ?'); args.push(f.call.toUpperCase()); }
   if (f.band) { where.push('band = ?'); args.push(f.band.toUpperCase()); }
   if (f.mode) { where.push('(mode = ? OR submode = ?)'); args.push(f.mode.toUpperCase(), f.mode.toUpperCase()); }
@@ -269,6 +272,9 @@ export class Log {
         status TEXT NOT NULL, uploaded_at TEXT, error TEXT, matched_at TEXT, checked_at TEXT);
       CREATE INDEX IF NOT EXISTS hamqth_key ON hamqth_qsos (call, key);
       CREATE TABLE IF NOT EXISTS hamqth_nolog (call TEXT PRIMARY KEY, at TEXT NOT NULL);`);
+    // World Radio League (src/wrl): the contact as it was last sent and its id there (kept after the QSO is deleted)
+    this.db.exec(`CREATE TABLE IF NOT EXISTS wrl_qsos (qso_id INTEGER PRIMARY KEY, wrl_id TEXT, sent TEXT NOT NULL, status TEXT NOT NULL, uploaded_at TEXT, error TEXT);
+      CREATE INDEX IF NOT EXISTS wrl_id ON wrl_qsos (wrl_id);`);
     if (!this.getState('migrate.lotw_wins')) { this.lotwWins(); this.setState('migrate.lotw_wins', new Date().toISOString()); }
   }
 

@@ -29,7 +29,7 @@ deleted by W1GIV.
 
 Set the older `W1GIV_VERSION` and `docker compose up -d`. If the newer release had changed the database, the older one
 refuses to start and names the backup to restore: stop the server, copy that backup over `w1giv.sqlite`, start it.
-Anything logged since the upgrade is then only in LoTW, QRZ, Club Log and HamQTH, and comes back with the next sync, except
+Anything logged since the upgrade is then only in LoTW, QRZ, Club Log, HamQTH and World Radio League, and comes back with the next sync, except
 what had not been uploaded anywhere yet.
 
 ## Backups

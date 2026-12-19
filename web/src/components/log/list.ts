@@ -18,6 +18,7 @@ export function listParams(search: string): QueryParams {
     qrz: get('qrz') || undefined,
     clublog: get('clublog') || undefined,
     hamqth: get('hamqth') || undefined,
+    wrl: get('wrl') || undefined,
     since: view === 'month' ? month.toISOString() : undefined,
     archive: get('archive') === '0' ? false : undefined,
   };

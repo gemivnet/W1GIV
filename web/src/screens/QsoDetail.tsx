@@ -12,6 +12,7 @@ import { CallLink } from '../components/CallLink';
 import { qrzChip } from '../api/qrz';
 import { clublogText } from '../api/clublog';
 import { hamqthChip } from '../api/hamqth';
+import { wrlChip } from '../api/wrl';
 import { gridToLatLon, miles, pathTo } from '../geo';
 import { EditQso, sentToLotw } from '../components/log/EditQso';
 import { bandName as band, listParams, qsoUrl } from '../components/log/list';
@@ -67,6 +68,11 @@ function timeline(q: Qso): Ev[] {
     if (h.uploadedAt) out.push({ title: 'HamQTH uploaded', sub: 'In the HamQTH log', d: adifDate(h.uploadedAt), c: B });
     if (h.matchedAt) out.push({ title: 'Found in their HamQTH log', sub: `${q.call} has a QSO with you on this date and band there. Shown only: awards never count it`, d: adifDate(h.matchedAt), c: G });
     if (h.status === 'error') out.push(/^Not sent/.test(h.error ?? '') ? { title: 'Not sent to HamQTH', sub: h.error!.replace(/^Not sent: /, ''), d: '', c: '#B0001A' } : { title: 'HamQTH refused it', sub: h.error ?? 'No reason given', d: '', c: '#B0001A' });
+  }
+  const w = q.wrl;
+  if (w?.linked) {
+    if (w.uploadedAt) out.push({ title: 'World Radio League uploaded', sub: 'In the World Radio League log', d: adifDate(w.uploadedAt), c: B });
+    if (w.status === 'error') out.push(/^Not sent/.test(w.error ?? '') ? { title: 'Not sent to World Radio League', sub: w.error!.replace(/^Not sent: /, ''), d: '', c: '#B0001A' } : { title: 'World Radio League refused it', sub: w.error ?? 'No reason given', d: '', c: '#B0001A' });
   }
   if (f.QSL_SENT === 'Y') out.push({ title: 'QSL sent', sub: f.QSL_SENT_VIA ? `Via ${f.QSL_SENT_VIA}` : 'Marked sent in the log', d: adifDate(f.QSLSDATE), c: B });
   if (f.APP_W1GIV_BUSTED === 'Y') out.push({ title: 'Busted call', sub: f.APP_W1GIV_CORRECTED_BY ? `Corrected as QSO ${f.APP_W1GIV_CORRECTED_BY}; this one no longer counts` : 'It no longer counts for awards', d: '', c: '#B0001A' });
@@ -171,7 +177,7 @@ function Detail({ q, crumb, list, onChanged }: { q: Qso; crumb: React.ReactNode;
     ['Zones', [cq && `CQ ${Number(cq)}`, itu && `ITU ${Number(itu)}`].filter(Boolean).join(' · ')],
   ];
   const pwr = v('TX_PWR');
-  const cl = clublogText(q), hq = hamqthChip(q);
+  const cl = clublogText(q), hq = hamqthChip(q), wl = wrlChip(q);
   const mine: Row[] = [
     ['Profile', st ? <>{st.name} · {st.grid}{st.archive && <> <span className="chip">Archive</span></>}</> : q.station],
     ['Rig', v('MY_RIG') || st?.rig || ''],
@@ -185,6 +191,7 @@ function Detail({ q, crumb, list, onChanged }: { q: Qso; crumb: React.ReactNode;
     ['Club Log', cl ? <span title={cl.title}>{cl.label}</span> : ''],
     ['Club Log QSO id', q.clublog?.qsoid ?? '', true],
     ['HamQTH', hq ? <span title={hq.title}>{hq.label}{q.hamqth?.status === 'error' && q.hamqth.error ? `: ${q.hamqth.error.replace(/^Not sent: /, '')}` : ''}</span> : ''],
+    ['World Radio League', wl ? <span title={wl.title}>{wl.label}{q.wrl?.status === 'error' && q.wrl.error ? `: ${q.wrl.error.replace(/^Not sent: /, '')}` : ''}</span> : ''],
   ];
   const notes = [v('COMMENT'), v('NOTES')].filter(Boolean);
   const rest = Object.keys(f).filter((k) => !used.has(k)).sort((a, b) => Number(a.startsWith('APP_')) - Number(b.startsWith('APP_')) || a.localeCompare(b));

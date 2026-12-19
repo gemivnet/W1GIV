@@ -7,7 +7,7 @@ import { clublogChip } from '../web/src/api/clublog.ts';
 import { hamqthChip } from '../web/src/api/hamqth.ts';
 import { qrzChip } from '../web/src/api/qrz.ts';
 import { lotw } from '../web/src/format.ts';
-import { clublogWords, hamqthWords, lotwWords, qrzWords, staleWords, syncLine, type Feed } from '../web/src/status.ts';
+import { clublogWords, hamqthWords, lotwWords, qrzWords, staleWords, syncLine, wrlWords, type Feed } from '../web/src/status.ts';
 import { loadTune, sameBand, tuneWords } from '../web/src/tunechecks.ts';
 
 /** A click on a call link inside a row, as React delivers it. */
@@ -146,4 +146,11 @@ test('list icons: every state has its icon, and LoTW tells sent from there', () 
   }
   const z = (status: string) => qrzChip(q({ qrz: { linked: true, status } }))!.kind;
   assert.deepEqual(['confirmed', 'uploaded', 'new', 'error', 'skip'].map(z), ['confirmed', 'there', 'waiting', 'problem', 'off']);
+});
+
+test('status card: World Radio League', () => {
+  const at = Date.parse('2026-12-10T12:00:00Z');
+  const st = (o = {}) => ({ linked: true, running: false, holdUntil: null, keyRefused: false, counts: { total: 5, uploaded: 5, waiting: 0, error: 0 }, lastRun: { ok: true, started: '', finished: '2026-12-10T11:00:00Z', uploaded: 5, refused: 0, left: 0, deleted: 0, file: false }, ...o });
+  assert.deepEqual(wrlWords(st(), at), { tone: 'ok', text: 'World Radio League: all sent, synced 1 h ago', linked: true });
+  assert.equal(wrlWords(st({ keyRefused: true }), at).tone, 'bad');
 });

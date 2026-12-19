@@ -2,7 +2,7 @@
 
 A self-hosted station manager for amateur radio: operating, logging, QSLs, awards, rigs, memories, antennas, station
 profiles, spots, satellites and nets, in one web app on your own server. One log for every QSO you have made, split
-by the place you made it from, kept in step with **Logbook of The World**, **QRZ Logbook**, **Club Log** and **HamQTH**. FT8 and
+by the place you made it from, kept in step with **Logbook of The World**, **QRZ Logbook**, **Club Log**, **HamQTH** and **World Radio League**. FT8 and
 FT4 through **WSJT-X**, run entirely from the browser.
 
 **Documentation: [w1giv.com](https://w1giv.com)** · [Releases](https://github.com/gemivnet/W1GIV/releases) ·
@@ -56,4 +56,4 @@ a radio).
 
 AGPL-3.0-only, with the TrustedQSL linking permission in [LICENSE-EXCEPTION.txt](LICENSE-EXCEPTION.txt). Third-party
 licences: [Licences and credits](docs/legal.md). W1GIV is an independent project, not affiliated with or endorsed by
-ARRL, QRZ.com, Club Log, HamQTH, the WSJT-X developers or Icom.
+ARRL, QRZ.com, Club Log, HamQTH, World Radio League, the WSJT-X developers or Icom.

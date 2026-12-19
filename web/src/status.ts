@@ -3,6 +3,7 @@ import type { Status } from './api';
 import type { QrzState } from './api/qrz';
 import type { ClublogState } from './api/clublog';
 import type { HamqthState } from './api/hamqth';
+import type { WrlState } from './api/wrl';
 
 export interface Feed { id: string; label: string; enabled: boolean; okAt: string | null; error: string | null; stale: boolean }
 export interface Words { tone: 'ok' | 'warn' | 'bad' | 'off'; text: string }
@@ -69,9 +70,19 @@ export function hamqthWords(c: HamqthState, now = Date.now()): Words & { linked:
   return { tone: c.counts.error ? 'warn' : 'ok', text: `HamQTH: ${parts.join(', ')}`, linked: true };
 }
 
-/** One line per feed that stopped; LoTW, QRZ, Club Log and HamQTH have their own lines. */
+export function wrlWords(c: WrlState, now = Date.now()): Words & { linked: boolean } {
+  if (!c.linked) return { tone: 'off', text: 'World Radio League: not linked', linked: false };
+  if (c.running) return { tone: 'ok', text: 'World Radio League: syncing now', linked: true };
+  if (c.keyRefused) return { tone: 'bad', text: 'World Radio League: the API key was refused', linked: true };
+  if (c.holdUntil) return { tone: 'warn', text: `World Radio League: asked to wait until ${c.holdUntil.slice(11, 16)} UTC`, linked: true };
+  if (c.lastRun && !c.lastRun.ok && c.lastRun.error) return { tone: 'bad', text: `World Radio League: ${c.lastRun.error}`, linked: true };
+  const parts = [c.counts.waiting ? toSend(c.counts.waiting) : c.lastRun ? 'all sent' : '', c.counts.error ? `${c.counts.error} not there` : '', c.lastRun ? `synced ${since(c.lastRun.finished, now)}` : 'not synced yet'].filter(Boolean);
+  return { tone: c.counts.error ? 'warn' : 'ok', text: `World Radio League: ${parts.join(', ')}`, linked: true };
+}
+
+/** One line per feed that stopped; LoTW, QRZ, Club Log, HamQTH and World Radio League have their own lines. */
 export function staleWords(feeds: Feed[], now = Date.now()): string[] {
-  return feeds.filter((f) => f.enabled && f.stale && !['lotw', 'qrz', 'clublog', 'hamqth'].includes(f.id)).map((f) => {
+  return feeds.filter((f) => f.enabled && f.stale && !['lotw', 'qrz', 'clublog', 'hamqth', 'wrl'].includes(f.id)).map((f) => {
     if (f.id === 'wsjtx') return `WSJT-X link: ${f.error ?? 'not listening'}`;
     if (f.id === 'licenses') return 'FCC license data is missing';
     return f.okAt ? `${f.label}: last data ${since(f.okAt, now)}` : `${f.label}: no data yet`;

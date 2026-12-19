@@ -21,6 +21,8 @@
 //   POST /api/clublog/sync           run the Club Log sync now (?retry=errors); 202 while it runs on
 //   GET  /api/hamqth                 HamQTH: linked (callsign or key hint only), counts, last run, a wait asked for
 //   POST /api/hamqth/sync            run the HamQTH sync now (?retry=errors); 202 while it runs on
+//   GET  /api/wrl                    World Radio League: linked, counts, last run, a wait asked for
+//   POST /api/wrl/sync               run the World Radio League sync now (?retry=errors); 202 while it runs on
 //
 // No login: it binds to the LAN/docker bridge only.
 
@@ -48,6 +50,7 @@ import { qrzStatus, qrzSync, type QrzRunSummary } from './qrzlog/sync.js';
 import { kickUploads } from './kick.js';
 import { clublogFor, clublogForRows, clublogStatus, clublogSync, type ClublogRun } from './clublog/sync.js';
 import { hamqthForRows, hamqthStatus, hamqthSync, type HamqthRun } from './hamqth/sync.js';
+import { wrlForRows, wrlStatus, wrlSync, type WrlRun } from './wrl/sync.js';
 import { COMMIT, LICENSE_FILE, NOTICES_FILE, SOURCE_URL, VERSION } from './version.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { SCHEMA_VERSION } from './schema.js';
@@ -249,6 +252,33 @@ async function startHamqth(cfg: Config, log: Log, opts: { retryErrors?: boolean 
   } finally { clearTimeout(timer); }
 }
 
+let wrlRunning: Promise<WrlRun> | null = null;
+
+function wrlBusy(log: Log): boolean {
+  if (wrlRunning) return true;
+  const v = log.getState('lock.wrl');
+  if (!v) return false;
+  try { return Date.now() - Date.parse((JSON.parse(v) as { at: string }).at) < 120 * 60_000; } catch { return false; }
+}
+
+/** POST /api/wrl/sync: as startQrz. A large first run goes as one file they import in their own time. */
+async function startWrl(cfg: Config, log: Log, opts: { retryErrors?: boolean }, waitMs = 20_000): Promise<{ status: number; body: unknown }> {
+  if (!cfg.wrlKey) return { status: 400, body: { error: 'World Radio League is not linked: set WRL_API_KEY' } };
+  if (wrlBusy(log)) return { status: 409, body: { error: 'a World Radio League sync is already running' } };
+  await writable(log);
+  const p = wrlSync(cfg, log, { ...opts, manual: true, fetchImpl: patientFetch(log) });
+  wrlRunning = p;
+  p.catch((e: Error) => log.event('wrl', false, `World Radio League sync: ${e.message}`)).finally(() => { wrlRunning = null; });
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<'late'>((r) => { timer = setTimeout(() => r('late'), waitMs); });
+  try {
+    const r = await Promise.race([p, late]);
+    return r === 'late' ? { status: 202, body: { running: true } } : { status: 200, body: r };
+  } catch (e) {
+    return { status: 409, body: { error: (e as Error).message } };
+  } finally { clearTimeout(timer); }
+}
+
 /** Milliseconds until the next HH:MM local time. */
 export function msUntil(hhmm: string, now = new Date()): number {
   const [h, m] = hhmm.split(':').map(Number);
@@ -338,7 +368,7 @@ function stateJson(log: Log, k: string): Record<string, unknown> | null {
 export function schedule(cfg: Config, log: Log): void {
   const arm = () => {
     setTimeout(async () => {
-      // the QRZ logbooks, Club Log and HamQTH follow LoTW every night (src/sync.ts), even when LoTW failed
+      // the QRZ logbooks, Club Log, HamQTH and World Radio League follow LoTW every night (src/sync.ts), even when LoTW failed
       let r: unknown;
       try { r = await runSync(cfg, log, { qrz: true }); } catch (e) { r = e; console.error('nightly sync failed:', (e as Error).message); }
       retryLater(cfg, log, r, 0);
@@ -351,7 +381,7 @@ export function schedule(cfg: Config, log: Log): void {
 
 /** At start: run the nightly sync this server missed, or the retry a restart dropped (see missedSync). */
 function catchUp(cfg: Config, log: Log): void {
-  if (!cfg.lotw?.username && !Object.keys(cfg.qrzLogbooks ?? {}).length && !cfg.clublogToken && !cfg.hamqth) return;
+  if (!cfg.lotw?.username && !Object.keys(cfg.qrzLogbooks ?? {}).length && !cfg.clublogToken && !cfg.hamqth && !cfg.wrlKey) return;
   const retryAtStart = log.getState('sync.retry') ?? null;
   const due = missedSync(cfg.syncAt, stateJson(log, 'sync.last'), stateJson(log, 'sync.retry'));
   if (!due) return;
@@ -498,7 +528,7 @@ export function createApp(cfg: Config, log: Log) {
         const q = url.searchParams;
         const get = (k: string) => q.get(k) || undefined;
         const filter: QsoFilter = {
-          station: get('station'), since: get('since'), until: get('until'), call: get('call'), lotwStatus: get('lotw'), qrzStatus: get('qrz'), clublog: get('clublog'), hamqth: get('hamqth'),
+          station: get('station'), since: get('since'), until: get('until'), call: get('call'), lotwStatus: get('lotw'), qrzStatus: get('qrz'), clublog: get('clublog'), hamqth: get('hamqth'), wrl: get('wrl'),
           q: get('q'), band: get('band'), mode: get('mode'),
           confirmed: q.get('confirmed') === null ? undefined : q.get('confirmed') === 'true' || q.get('confirmed') === '1',
           sort: q.get('sort') === 'qsl' ? 'qsl' : 'time',
@@ -522,12 +552,13 @@ export function createApp(cfg: Config, log: Log) {
         res.setHeader('X-Total-Count', String(log.countQsos(filter)));
         const cl = cfg.clublogToken ? clublogForRows(cfg, log, rows.map((r) => r.id)) : null;
         const hq = cfg.hamqth ? hamqthForRows(cfg, log, rows.map((r) => r.id)) : null;
-        return send(res, 200, rows.map((r) => ({ ...qsoJson(r, cfg.qrzLogbooks), ...(cl ? { clublog: cl.get(r.id) } : {}), ...(hq ? { hamqth: hq.get(r.id) } : {}) })));
+        const wrl = cfg.wrlKey ? wrlForRows(cfg, log, rows.map((r) => r.id)) : null;
+        return send(res, 200, rows.map((r) => ({ ...qsoJson(r, cfg.qrzLogbooks), ...(cl ? { clublog: cl.get(r.id) } : {}), ...(hq ? { hamqth: hq.get(r.id) } : {}), ...(wrl ? { wrl: wrl.get(r.id) } : {}) })));
       }
       const one = p.match(/^\/api\/qsos\/(\d+)$/);
       if (method === 'GET' && one) {
         const r = log.qso(Number(one[1]));
-        return r ? send(res, 200, { ...qsoJson(r, cfg.qrzLogbooks), clublog: clublogFor(cfg, log, r.id), hamqth: hamqthForRows(cfg, log, [r.id]).get(r.id) }) : send(res, 404, { error: 'not found' });
+        return r ? send(res, 200, { ...qsoJson(r, cfg.qrzLogbooks), clublog: clublogFor(cfg, log, r.id), hamqth: hamqthForRows(cfg, log, [r.id]).get(r.id), wrl: wrlForRows(cfg, log, [r.id]).get(r.id) }) : send(res, 404, { error: 'not found' });
       }
       const undo = /^\/api\/qsos\/restore\/(\d+)$/.exec(p);
       if (req.method === 'POST' && undo) {
@@ -599,6 +630,11 @@ export function createApp(cfg: Config, log: Log) {
       if (method === 'GET' && p === '/api/clublog') return send(res, 200, clublogStatus(cfg, log, clublogBusy(log)));
       if (req.method === 'POST' && p === '/api/clublog/sync') {
         const r = await startClublog(cfg, log, { retryErrors: url.searchParams.get('retry') === 'errors' });
+        return send(res, r.status, r.body);
+      }
+      if (method === 'GET' && p === '/api/wrl') return send(res, 200, wrlStatus(cfg, log, wrlBusy(log)));
+      if (req.method === 'POST' && p === '/api/wrl/sync') {
+        const r = await startWrl(cfg, log, { retryErrors: url.searchParams.get('retry') === 'errors' });
         return send(res, r.status, r.body);
       }
       if (method === 'GET' && p === '/api/hamqth') return send(res, 200, hamqthStatus(cfg, log, hamqthBusy(log)));

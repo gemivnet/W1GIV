@@ -23,6 +23,7 @@ import { qrzStatus, qrzSync } from './qrzlog/sync.js';
 import { kickUploads } from './kick.js';
 import { clublogStatus, clublogSync } from './clublog/sync.js';
 import { CHECKS, hamqthStatus, hamqthSync } from './hamqth/sync.js';
+import { wrlStatus, wrlSync } from './wrl/sync.js';
 import { checkSchema, markSchema, SCHEMA_VERSION } from './schema.js';
 import { VERSION } from './version.js';
 
@@ -183,6 +184,26 @@ clublog.command('status').description('linked or not, QSOs uploaded, waiting, re
     console.log(`linked (${s.tokenHint}) ${s.calls.join(', ')}  ${c.uploaded} uploaded, ${c.waiting} to upload, ${c.error} refused, ${c.matched} matched${s.pendingDeletes ? `, ${s.pendingDeletes} to delete` : ''}`);
     if (s.tokenRefused) console.log('Club Log refused the token: automatic runs are stopped until it changes');
     if (s.holdUntil) console.log(`Club Log asked to wait until ${s.holdUntil}`);
+    if (s.lastRun) console.log(`last run ${s.lastRun.finished.slice(0, 16).replace('T', ' ')}${s.lastRun.error ? `: ${s.lastRun.error}` : ''}`);
+  });
+
+const wrl = program.command('wrl').description('World Radio League: every QSO to one logbook of the account (WRL_API_KEY)');
+wrl.command('sync').description('upload what World Radio League is missing or has an old version of, take off what left the log')
+  .option('--retry-errors', 'send QSOs World Radio League refused before again')
+  .option('--allow-deletes', 'take many QSOs off World Radio League in one run (more than 25 or 5% are held, in case a profile was dropped by mistake)')
+  .action(async (o: { retryErrors?: boolean; allowDeletes?: boolean }) => {
+    const r = await wrlSync(cfg, openToChange(), { ...o, manual: true });
+    console.log(JSON.stringify(r, null, 2));
+    process.exitCode = r.ok ? 0 : 1;
+  });
+wrl.command('status').description('linked or not, QSOs uploaded, waiting, refused').option('--json')
+  .action((o: { json?: boolean }) => {
+    const s = wrlStatus(cfg, open());
+    if (o.json) { console.log(JSON.stringify(s, null, 2)); return; }
+    if (!s.linked) { console.log('not linked: set WRL_API_KEY'); return; }
+    console.log(`linked  ${s.counts.uploaded} uploaded, ${s.counts.waiting} to upload, ${s.counts.error} refused`);
+    if (s.keyRefused) console.log('World Radio League refused the API key: automatic runs are stopped until it changes');
+    if (s.holdUntil) console.log(`World Radio League asked to wait until ${s.holdUntil}`);
     if (s.lastRun) console.log(`last run ${s.lastRun.finished.slice(0, 16).replace('T', ' ')}${s.lastRun.error ? `: ${s.lastRun.error}` : ''}`);
   });
 

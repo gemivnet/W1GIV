@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const port = Number(process.argv[2] ?? 5871), udp = port + 2000, rigPort = port + 1000;
-for (const k of Object.keys(process.env)) if (/^(QRZ_|LOTW_|TQSL_|P12_|KUMA_|W1GIV_|SATS_|CLUBLOG_TOKEN|HAMQTH_(API_KEY|USERNAME|PASSWORD))/.test(k)) delete process.env[k];
+for (const k of Object.keys(process.env)) if (/^(QRZ_|LOTW_|TQSL_|P12_|KUMA_|W1GIV_|SATS_|CLUBLOG_TOKEN|HAMQTH_(API_KEY|USERNAME|PASSWORD)|WRL_API_KEY)/.test(k)) delete process.env[k];
 const tmp = mkdtempSync(join(tmpdir(), 'w1giv-dev-'));
 Object.assign(process.env, { W1GIV_POTA: '0', W1GIV_DXCLUSTER: 'off', W1GIV_CTY_URL: 'off', W1GIV_CALLOOK: 'off', W1GIV_PSK: 'off', W1GIV_WSJTX_PORT: String(udp),
   W1GIV_DATA: tmp, W1GIV_STATIONS: new URL('../test/fixtures/stations.yaml', import.meta.url).pathname, TQSLDIR: join(tmp, 'tqsl') });

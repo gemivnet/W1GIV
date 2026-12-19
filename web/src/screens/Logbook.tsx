@@ -1,6 +1,6 @@
 // Logbook: every QSO from every station, live from /api/qsos. Archive stations show dimmed and read-only.
-// LoTW, QRZ Logbook, Club Log and HamQTH state side by side (QRZ only for stations with a QRZ logbook; Club Log and HamQTH never count for awards). The
-// status card (server, LoTW, QRZ, Club Log, HamQTH, feeds) sits under the header; the header's buttons push the log out.
+// LoTW, QRZ Logbook, Club Log, HamQTH and World Radio League state side by side (QRZ only for stations with a QRZ logbook; Club Log and HamQTH never count for awards). The
+// status card (server, LoTW, QRZ, Club Log, HamQTH, World Radio League, feeds) sits under the header; the header's buttons push the log out.
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { api, useLoad, type ApiError, type Qso } from '../api';
 import { useApp } from '../app';
@@ -14,6 +14,7 @@ import { gridPath } from '../geo';
 import { qrzApi, qrzChip, runLine } from '../api/qrz';
 import { clublogApi, clublogChip, clublogLine } from '../api/clublog';
 import { hamqthApi, hamqthChip, hamqthLine } from '../api/hamqth';
+import { wrlApi, wrlChip, wrlLine } from '../api/wrl';
 import { StatusCard } from '../components/StatusCard';
 import { StatusIcon, StatusKey } from '../components/StatusIcon';
 import { download } from '../adif';
@@ -44,6 +45,9 @@ const CL_F: { value: string; label: string }[] = [
 const HQ_F: { value: string; label: string }[] = [
   { value: '', label: 'HamQTH: Any' }, { value: 'matched', label: 'HamQTH matched' }, { value: 'unmatched', label: 'HamQTH, no match' }, { value: 'error', label: 'Not on HamQTH' },
 ];
+const WRL_F: { value: string; label: string }[] = [
+  { value: '', label: 'WRL: Any' }, { value: 'uploaded', label: 'On World Radio League' }, { value: 'error', label: 'Not on World Radio League' },
+];
 type View = 'all' | 'month' | 'unconfirmed' | 'upload';
 const VIEWS: { value: View; label: string }[] = [
   { value: 'all', label: 'All' }, { value: 'month', label: 'This month' }, { value: 'unconfirmed', label: 'Unconfirmed' }, { value: 'upload', label: 'To upload' },
@@ -61,6 +65,7 @@ export default function Logbook() {
   const [qrzF, setQrzQ] = useQueryState('qrz', '');
   const [clF, setClQ] = useQueryState('clublog', '');
   const [hqF, setHqQ] = useQueryState('hamqth', '');
+  const [wrlF, setWrlQ] = useQueryState('wrl', '');
   const [archiveF, setArchiveQ] = useQueryState('archive', '1');
   const [q, setQQ] = useQueryState('q', '');
   const [pageQ, setPageQ] = useQueryState('page', '1');
@@ -93,6 +98,7 @@ export default function Logbook() {
   const qrzState = useLoad(() => qrzApi.state().catch(() => null));
   const clState = useLoad(() => clublogApi.state().catch(() => null));
   const hqState = useLoad(() => hamqthApi.state().catch(() => null));
+  const wrlState = useLoad(() => wrlApi.state().catch(() => null));
   const [cardStamp, setCardStamp] = useState(0);
   const search = listSearch(here.split('?')[1] ?? '');
   const params = { ...listParams(search), limit: PAGE, offset: page * PAGE };
@@ -138,6 +144,7 @@ export default function Logbook() {
   // Club Log beside them once it is linked (a match is shown, never counted)
   const clOn = !!clState.data?.linked || rows.some((r) => r.clublog?.linked);
   const hqOn = !!hqState.data?.linked || rows.some((r) => r.hamqth?.linked);
+  const wrlOn = !!wrlState.data?.linked || rows.some((r) => r.wrl?.linked);
   const waiting = status?.stations.reduce((a, s) => a + s.to_upload, 0) ?? 0;
   const matches = list.data?.total ?? 0;
   const open = (id: number) => go(qsoUrl(id, search));
@@ -214,6 +221,20 @@ export default function Logbook() {
     } catch (e) { setNote(`HamQTH sync failed: ${(e as Error).message}`); }
     finally { setBusy(''); hqState.reload(); reload(); }
   }
+  async function syncWrl() {
+    setBusy('wrl'); setNote('');
+    try {
+      // also sends again what it refused before
+      const r = (await wrlApi.sync({ retryErrors: true })).body;
+      if ('uploaded' in r) say(wrlLine(r), { tone: r.ok ? 'ok' : 'warn' });
+      else {
+        say('World Radio League sync running. A whole log takes a few minutes.');
+        const last = await whenDone(wrlApi.state, () => { setCardStamp((x) => x + 1); });
+        if (last) say(wrlLine(last), { tone: last.ok ? 'ok' : 'warn' });
+      }
+    } catch (e) { setNote(`World Radio League sync failed: ${(e as Error).message}`); }
+    finally { setBusy(''); wrlState.reload(); reload(); }
+  }
   async function selectAll() {
     setBusy('select');
     try { setSel(new Set(await api.qsoIds(listParams(search)))); } catch (e) { setNote((e as Error).message); } finally { setBusy(''); }
@@ -248,6 +269,7 @@ export default function Logbook() {
         {qrzOn && <button className="btn" disabled={!!busy || qrzState.data?.running} onClick={() => void syncQrz()}>{busy === 'qrz' ? 'Syncing…' : 'Sync QRZ'}</button>}
         {clState.data?.linked && <button className="btn" disabled={!!busy || clState.data.running} title="Send what Club Log is missing, including QSOs it refused before" onClick={() => void syncClublog()}>{busy === 'clublog' ? 'Syncing…' : 'Sync Club Log'}</button>}
         {hqState.data?.linked && <button className="btn" disabled={!!busy || hqState.data.running} title="Send what HamQTH is missing, including QSOs it refused before. HamQTH emails you when more than 200 go at once" onClick={() => void syncHamqth()}>{busy === 'hamqth' ? 'Syncing…' : 'Sync HamQTH'}</button>}
+        {wrlState.data?.linked && <button className="btn" disabled={!!busy || wrlState.data.running} title="Send what World Radio League is missing, including QSOs it refused before" onClick={() => void syncWrl()}>{busy === 'wrl' ? 'Syncing…' : 'Sync WRL'}</button>}
         </div>
       </PageHeader>
 
@@ -297,6 +319,9 @@ export default function Logbook() {
         {hqOn && <select className="flt" aria-label="HamQTH" value={hqF} onChange={(e) => filter(setHqQ)(e.target.value)}>
           {HQ_F.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>}
+        {wrlOn && <select className="flt" aria-label="World Radio League" value={wrlF} onChange={(e) => filter(setWrlQ)(e.target.value)}>
+          {WRL_F.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>}
         <div style={{ flex: 1 }} />
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}>
           <input type="checkbox" checked={archive} onChange={(e) => filter(setArchiveQ)(e.target.checked ? '1' : '0')} />Show archive stations
@@ -328,7 +353,7 @@ export default function Logbook() {
             <table className="lb-t">
               <thead><tr>
                 <th style={{ width: 20 }}><input type="checkbox" aria-label="Select all on this page" checked={allOn} onChange={() => setSel(allOn ? new Set() : new Set(rows.map((r) => r.id)))} /></th>
-                <th>{wide ? 'Date' : 'UTC'}</th>{wide && <th>UTC</th>}<th>Call</th>{wide && <><th style={{ width: '34%' }}>Name · place</th><th className="lb2" style={{ textAlign: 'right' }}>Distance</th></>}{wide ? <><th>Band</th><th>Mode</th><th className="lb2">RST</th>{showRig && <th className="lb3">Rig</th>}{showAnt && <th className="lb3">Antenna</th>}</> : <th>Band</th>}{showPwr && <th className="lb3">Power</th>}{showStation && <th className="lb2">Station</th>}<th className="sv">LoTW</th>{qrzOn && <th className="sv">QRZ</th>}{clOn && <th className="sv" title="Club Log">{wide ? 'Club Log' : 'CL'}</th>}{hqOn && <th className="sv" title="HamQTH">{wide ? 'HamQTH' : 'HQ'}</th>}
+                <th>{wide ? 'Date' : 'UTC'}</th>{wide && <th>UTC</th>}<th>Call</th>{wide && <><th style={{ width: '34%' }}>Name · place</th><th className="lb2" style={{ textAlign: 'right' }}>Distance</th></>}{wide ? <><th>Band</th><th>Mode</th><th className="lb2">RST</th>{showRig && <th className="lb3">Rig</th>}{showAnt && <th className="lb3">Antenna</th>}</> : <th>Band</th>}{showPwr && <th className="lb3">Power</th>}{showStation && <th className="lb2">Station</th>}<th className="sv">LoTW</th>{qrzOn && <th className="sv">QRZ</th>}{clOn && <th className="sv" title="Club Log">{wide ? 'Club Log' : 'CL'}</th>}{hqOn && <th className="sv" title="HamQTH">{wide ? 'HamQTH' : 'HQ'}</th>}{wrlOn && <th className="sv" title="World Radio League">WRL</th>}
               </tr></thead>
               <tbody>
                 {rows.map((r: Qso) => {
@@ -338,6 +363,7 @@ export default function Logbook() {
                   const z = qrzOn ? qrzChip(r) : null;
                   const k = clOn ? clublogChip(r) : null;
                   const h = hqOn ? hamqthChip(r) : null;
+                  const wl = wrlOn ? wrlChip(r) : null;
                   const st = stName(r.station);
                   const w = wide ? whoOf(r) : null;
                   const bust = r.fields.APP_W1GIV_BUSTED === 'Y';
@@ -361,6 +387,7 @@ export default function Logbook() {
                       {qrzOn && <td className="sv"><StatusIcon service="QRZ" state={z} /></td>}
                       {clOn && <td className="sv"><StatusIcon service="Club Log" state={k} /></td>}
                       {hqOn && <td className="sv"><StatusIcon service="HamQTH" state={h} /></td>}
+                      {wrlOn && <td className="sv"><StatusIcon service="World Radio League" state={wl} /></td>}
                     </tr>
                   );
                 })}

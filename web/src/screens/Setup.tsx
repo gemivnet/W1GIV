@@ -1,5 +1,5 @@
 // First-run setup: the steps a new station goes through, each one saved as it is done and shown done afterwards, so
-// the page can be left and picked up again. The control operator warning (accepted once), station profile, LoTW login and certificate, QRZ, Club Log and HamQTH (optional),
+// the page can be left and picked up again. The control operator warning (accepted once), station profile, LoTW login and certificate, QRZ, Club Log, HamQTH and World Radio League (optional),
 // the station computer. Everything here can be changed later on Settings, Station Profiles and Station Computer.
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { setupApi, type SetupState } from '../api/setup';
@@ -204,8 +204,8 @@ export default function Setup() {
         {s.steps.station.done && <p style={{ margin: 0 }}>{s.steps.station.agents} paired, {s.steps.station.online} online. <Link to="/station">Station Computer</Link></p>}
         <StationPair />
       </Step>
-      <Step n={6} title="QRZ, Club Log and HamQTH" done={s.steps.qrz.done && s.steps.clublog.done && s.steps.hamqth.done} optional open={false}>
-        <SettingsForm settings={list} keys={['QRZ_USERNAME', 'QRZ_PASSWORD', 'CLUBLOG_TOKEN', 'HAMQTH_API_KEY', 'HAMQTH_USERNAME', 'HAMQTH_PASSWORD']} onSaved={reload} />
+      <Step n={6} title="QRZ, Club Log, HamQTH and World Radio League" done={s.steps.qrz.done && s.steps.clublog.done && s.steps.hamqth.done && s.steps.wrl.done} optional open={false}>
+        <SettingsForm settings={list} keys={['QRZ_USERNAME', 'QRZ_PASSWORD', 'CLUBLOG_TOKEN', 'HAMQTH_API_KEY', 'HAMQTH_USERNAME', 'HAMQTH_PASSWORD', 'WRL_API_KEY']} onSaved={reload} />
         <p style={{ margin: 0 }}>QRZ Logbook keys, one per station profile, are on <Link to="/settings">Settings</Link>.</p>
       </Step>
     </div>

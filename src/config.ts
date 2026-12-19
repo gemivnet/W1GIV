@@ -61,6 +61,8 @@ export interface Config {
   clublogToken?: string;
   /** HamQTH: an API key (HAMQTH_API_KEY), else HAMQTH_USERNAME and HAMQTH_PASSWORD. Secrets: never logged, never served. */
   hamqth?: HamqthLogin;
+  /** World Radio League API key (WRL_API_KEY). A secret: never logged, never served. */
+  wrlKey?: string;
 }
 
 /** The data folder: W1GIV_DATA, else ./data. */
@@ -79,6 +81,7 @@ export function refreshSecrets(cfg: Config, env: NodeJS.ProcessEnv = process.env
   cfg.qrzLogbooks = parseQrzLogbooks(env.QRZ_LOGBOOKS);
   cfg.clublogToken = env.CLUBLOG_TOKEN?.trim() || undefined;
   cfg.hamqth = hamqthLogin(env);
+  cfg.wrlKey = env.WRL_API_KEY?.trim() || undefined;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -108,6 +111,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     qrzLogbooks: parseQrzLogbooks(env.QRZ_LOGBOOKS),
     clublogToken: env.CLUBLOG_TOKEN?.trim() || undefined,
     hamqth: hamqthLogin(env),
+    wrlKey: env.WRL_API_KEY?.trim() || undefined,
   };
 }
 
