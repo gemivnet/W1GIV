@@ -12,7 +12,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export type SettingGroup = 'operator' | 'lotw' | 'qrz' | 'clublog' | 'server' | 'feeds';
+export type SettingGroup = 'operator' | 'lotw' | 'qrz' | 'clublog' | 'hamqth' | 'server' | 'feeds';
 
 export interface SettingDef {
   key: string;
@@ -56,8 +56,11 @@ export const SETTINGS: SettingDef[] = [
   { key: 'QRZ_PASSWORD', group: 'qrz', label: 'QRZ password', help: 'The QRZ.com password for those lookups.', secret: true, check: lineText },
   { key: 'QRZ_LOGBOOKS', group: 'qrz', label: 'QRZ Logbook API keys', help: 'One QRZ logbook per station profile: its API key from the logbook settings on QRZ.com.', secret: true, check: books },
   { key: 'CLUBLOG_TOKEN', group: 'clublog', label: 'Club Log API token', help: 'From Club Log: Settings, API tab. Every QSO goes to the Club Log log of its callsign.', secret: true, check: lineText },
+  { key: 'HAMQTH_API_KEY', group: 'hamqth', label: 'HamQTH API key', help: 'From HamQTH: Modify profile, Account & privacy, Apps and API keys. With a key, no password is needed.', secret: true, check: lineText },
+  { key: 'HAMQTH_USERNAME', group: 'hamqth', label: 'HamQTH callsign', help: 'The callsign you log in to HamQTH with. Only used without an API key.', check: lineText },
+  { key: 'HAMQTH_PASSWORD', group: 'hamqth', label: 'HamQTH password', help: 'The HamQTH password. Only used without an API key.', secret: true, check: lineText },
   { key: 'TZ', group: 'server', label: 'Time zone', help: 'Local time for the nightly sync, net times and daily totals.', restart: true, check: zone },
-  { key: 'SYNC_AT', group: 'server', label: 'Nightly sync time', help: 'When the LoTW, QRZ and Club Log sync runs each night, local time (default 03:30).', restart: true, check: hhmm },
+  { key: 'SYNC_AT', group: 'server', label: 'Nightly sync time', help: 'When the LoTW, QRZ, Club Log and HamQTH sync runs each night, local time (default 03:30).', restart: true, check: hhmm },
   { key: 'W1GIV_HOSTS', group: 'server', label: 'Site names', help: 'The names this site is reached by (for example w1giv.example.net). Requests naming another host are refused. Empty: any.', check: hosts },
   { key: 'W1GIV_WSJTX_ALLOW', group: 'server', label: 'Who may send WSJT-X traffic', help: 'Addresses allowed to talk to the WSJT-X link. Default: private networks.', check: nets }, // gitleaks:allow (a variable name)
   { key: 'W1GIV_WSJTX_ADVERTISE', group: 'server', label: 'Address WSJT-X sends to', help: 'This server\'s address as the station computer sees it, shown in the setup steps.', check: hosts }, // gitleaks:allow (a variable name)

@@ -1,7 +1,7 @@
 // First-run setup and the Settings page: what the app can configure by itself, so a new station needs no environment
 // variables (src/settings.ts keeps them; the environment still wins).
 //
-//   GET  /api/setup                       what is done and what is left: profile, LoTW, certificate, QRZ, Club Log, station app
+//   GET  /api/setup                       what is done and what is left: profile, LoTW, certificate, QRZ, Club Log, HamQTH, station app
 //   GET  /api/settings                    every setting: where it comes from, its value (never a secret's)
 //   PUT  /api/settings                    { KEY: value | '' } set or clear; refuses keys the environment sets
 //   POST /api/settings/test/lotw          try the LoTW login (stored, or { username, password } given)
@@ -65,6 +65,7 @@ export async function setupState(cfg: Config, log: Log) {
     certificate: { done: active.length > 0, active: active.map((c) => ({ call: c.call, expires: c.expires, qsoFrom: c.qsoFrom })), requests, error: certs.ok ? undefined : certs.error },
     qrz: { done: Object.keys(cfg.qrzLogbooks).length > 0 || !!process.env.QRZ_USERNAME, books: Object.keys(cfg.qrzLogbooks), xml: !!process.env.QRZ_USERNAME },
     clublog: { done: !!cfg.clublogToken },
+    hamqth: { done: !!cfg.hamqth },
     station: { done: agents > 0, agents, online },
     // read and accepted the control operator warning (asked once, existing installs too)
     operator: { done: !!log.getState('operator.ack'), at: log.getState('operator.ack') ?? null, licenseClass: licenseClass(), psk: pskUploadOn(log) },

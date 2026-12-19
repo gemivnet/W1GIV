@@ -75,29 +75,31 @@ export interface RunOpts {
 interface Item { id: number; call: string; adif: string; hash: string; prev: Prev | undefined }
 interface Prev { qso_id: number; call: string; qsoid: string | null; hash: string; status: ClublogStatus; uploaded_at: string | null; matched_at: string | null; error?: string | null; warning?: string | null }
 
-type Row = QsoRow & { sent_at?: string | null; rcvd_at?: string | null };
+export type LogRow = QsoRow & { sent_at?: string | null; rcvd_at?: string | null };
 
 function hasCards(log: Log): boolean {
   return !!log.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'qsl_cards'").get();
 }
 
-function rows(log: Log, ids?: number[]): Row[] {
+/** The log with each QSO's paper card dates (HamQTH reads it the same way). */
+export function logRows(log: Log, ids?: number[]): LogRow[] {
   const join = hasCards(log) ? ', c.sent_at, c.rcvd_at FROM qsos q LEFT JOIN qsl_cards c ON c.qso_id = q.id' : ' FROM qsos q';
   const where = ids ? ` WHERE q.id IN (${ids.map(() => '?').join(',')})` : '';
-  return log.db.prepare(`SELECT q.*${join}${where} ORDER BY q.ts`).all(...(ids ?? [])) as unknown as Row[];
+  return log.db.prepare(`SELECT q.*${join}${where} ORDER BY q.ts`).all(...(ids ?? [])) as unknown as LogRow[];
 }
 
-/** Why a QSO stays off Club Log, or null. */
-function offReason(cfg: Config, r: QsoRow): string | null {
+/** Why a QSO stays off Club Log and HamQTH, or null. */
+export function offReason(cfg: Config, r: QsoRow): string | null {
   if (isBusted(r)) return 'A busted call is never sent';
   if (r.station === UNASSIGNED || !cfg.stations.some((s) => s.id === r.station)) return 'It belongs to no station profile';
   return null;
 }
 
-function record(cfg: Config, r: Row): { call: string; adif: string; hash: string } {
+export const cardOf = (r: LogRow): Card | null => (r.sent_at !== undefined ? { sent_at: r.sent_at ?? null, rcvd_at: r.rcvd_at ?? null } : null);
+
+function record(cfg: Config, r: LogRow): { call: string; adif: string; hash: string } {
   const st = cfg.stations.find((s) => s.id === r.station) as Station;
-  const card: Card | null = r.sent_at !== undefined ? { sent_at: r.sent_at ?? null, rcvd_at: r.rcvd_at ?? null } : null;
-  const adif = clublogAdif(clublogFields(r, st.callsign, card));
+  const adif = clublogAdif(clublogFields(r, st.callsign, cardOf(r)));
   return { call: st.callsign.toUpperCase(), adif, hash: clublogHash(adif) };
 }
 
@@ -112,7 +114,7 @@ export function plan(cfg: Config, log: Log, opts: { retryErrors?: boolean } = {}
   const prev = prevMap(log);
   const out: Plan = { send: [], problems: [], gone: [], current: 0, held: 0 };
   const seen = new Set<number>();
-  for (const r of rows(log)) {
+  for (const r of logRows(log)) {
     if (offReason(cfg, r)) continue;
     seen.add(r.id);
     const rec = record(cfg, r), p = prev.get(r.id);
@@ -357,7 +359,7 @@ export function clublogForRows(cfg: Config, log: Log, ids: number[]): Map<number
   if (!ids.length) return out;
   const marks = ids.map(() => '?').join(',');
   const prev = new Map((log.db.prepare(`SELECT * FROM clublog_qsos WHERE qso_id IN (${marks})`).all(...ids) as unknown as Prev[]).map((p) => [p.qso_id, p]));
-  for (const r of rows(log, ids)) {
+  for (const r of logRows(log, ids)) {
     const p = prev.get(r.id);
     const base = { linked: !!cfg.clublogToken, qsoid: p?.qsoid ?? undefined, uploadedAt: p?.uploaded_at ?? undefined, matchedAt: p?.matched_at ?? undefined };
     const off = offReason(cfg, r);

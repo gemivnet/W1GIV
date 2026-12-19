@@ -40,7 +40,7 @@ const encode = (data: Buffer, e: Encoding, quality: number): Promise<Buffer> => 
 const sameTag = (header: string | undefined, tag: string) =>
   !!header && header.split(',').some((t) => t.trim() === '*' || t.trim().replace(/^W\//, '') === tag.replace(/^W\//, ''));
 
-const tagOf = (data: Buffer) => createHash('sha1').update(data).digest('base64url').slice(0, 20);
+const tagOf = (data: Buffer) => createHash('sha256').update(data).digest('base64url').slice(0, 20);
 
 /** Send a body: compressed when it pays, 304 when the client already has it. Never throws; the socket may be gone. */
 export async function sendBody(res: ServerResponse, code: number, type: string, body: string | Buffer): Promise<void> {

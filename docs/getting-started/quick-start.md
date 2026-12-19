@@ -42,7 +42,7 @@ and the page can be left and picked up again.
    another computer, or make a new request here and install the `.tq6` ARRL emails back.
 5. **Station computer.** A pairing code for the program on the computer beside the radio:
    [Windows](../station/windows.md) or [Linux](../station/linux.md).
-6. **QRZ and Club Log** (optional).
+6. **QRZ, Club Log and HamQTH** (optional).
 
 Then one step outside the wizard: on the **Rigs** page, give the radio the station computer's address with port 4532
 (for example `shack-pc.lan:4532`), so the server can reach the radio for Tune, the meters and the transmit level

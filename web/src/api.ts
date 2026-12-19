@@ -23,6 +23,8 @@ export interface Qso {
   qrz?: { status: QrzStatus; linked?: boolean; logid?: string; uploadedAt?: string; confirmedOn?: string; error?: string };
   /** Club Log state (src/clublog), on the single QSO and on list rows while Club Log is linked. A match is shown, never counted for awards. */
   clublog?: { linked: boolean; status: 'uploaded' | 'new' | 'changed' | 'error' | 'skip'; qsoid?: string; uploadedAt?: string; matchedAt?: string; error?: string; warning?: string; why?: string };
+  /** HamQTH state (src/hamqth), as Club Log's: matched means the other station's HamQTH log has it. Never counted for awards. */
+  hamqth?: { linked: boolean; status: 'uploaded' | 'new' | 'changed' | 'error' | 'skip'; uploadedAt?: string; matchedAt?: string; error?: string; why?: string };
   fields: Record<string, string>;
 }
 export interface StationSummary {

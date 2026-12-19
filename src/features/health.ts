@@ -57,6 +57,11 @@ export function feeds(cfg: Config, log: Log, now = clock().getTime()): FeedHealt
   const cl = clLast ? JSON.parse(clLast) as { finished?: string; ok?: boolean; error?: string } : null;
   add({ id: 'clublog', label: 'Club Log sync', enabled: !!cfg.clublogToken, okAt: cl?.ok ? cl.finished ?? null : null, error: cl && !cl.ok ? cl.error ?? 'last run failed' : null, maxAgeH: 30, alert: false });
 
+  // HamQTH runs after Club Log; reported, never alerting
+  const hqLast = log.getState('hamqth.last');
+  const hq = hqLast ? JSON.parse(hqLast) as { finished?: string; ok?: boolean; error?: string } : null;
+  add({ id: 'hamqth', label: 'HamQTH sync', enabled: !!cfg.hamqth, okAt: hq?.ok ? hq.finished ?? null : null, error: hq && !hq.ok ? hq.error ?? 'last run failed' : null, maxAgeH: 30, alert: false });
+
   const sol = solarHealth();
   add({ id: 'solar', label: 'Solar (HamQSL)', enabled: true, okAt: sol.okAt, error: sol.error, maxAgeH: 4, alert: true });
 

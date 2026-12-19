@@ -22,6 +22,7 @@ import { renderStatus, renderQsos } from './render.js';
 import { qrzStatus, qrzSync } from './qrzlog/sync.js';
 import { kickUploads } from './kick.js';
 import { clublogStatus, clublogSync } from './clublog/sync.js';
+import { CHECKS, hamqthStatus, hamqthSync } from './hamqth/sync.js';
 import { checkSchema, markSchema, SCHEMA_VERSION } from './schema.js';
 import { VERSION } from './version.js';
 
@@ -182,6 +183,28 @@ clublog.command('status').description('linked or not, QSOs uploaded, waiting, re
     console.log(`linked (${s.tokenHint}) ${s.calls.join(', ')}  ${c.uploaded} uploaded, ${c.waiting} to upload, ${c.error} refused, ${c.matched} matched${s.pendingDeletes ? `, ${s.pendingDeletes} to delete` : ''}`);
     if (s.tokenRefused) console.log('Club Log refused the token: automatic runs are stopped until it changes');
     if (s.holdUntil) console.log(`Club Log asked to wait until ${s.holdUntil}`);
+    if (s.lastRun) console.log(`last run ${s.lastRun.finished.slice(0, 16).replace('T', ' ')}${s.lastRun.error ? `: ${s.lastRun.error}` : ''}`);
+  });
+
+const hamqth = program.command('hamqth').description('HamQTH: every QSO to the log of its profile\'s callsign (HAMQTH_API_KEY, or HAMQTH_USERNAME and HAMQTH_PASSWORD)');
+hamqth.command('sync').description('upload what HamQTH is missing or has an old version of, take off what left the log, look for our QSOs in the other stations\' logs')
+  .option('--retry-errors', 'send QSOs HamQTH refused before again')
+  .option('--allow-deletes', 'take many QSOs off HamQTH in one run (more than 25 or 5% are held, in case a profile was dropped by mistake)')
+  .option('--replace', 'replace the whole log on HamQTH with this one, even a log W1GIV did not put there')
+  .action(async (o: { retryErrors?: boolean; allowDeletes?: boolean; replace?: boolean }) => {
+    const r = await hamqthSync(cfg, openToChange(), { ...o, manual: true, checks: CHECKS });
+    console.log(JSON.stringify(r, null, 2));
+    process.exitCode = r.ok ? 0 : 1;
+  });
+hamqth.command('status').description('linked or not, QSOs uploaded, waiting, refused, found in the other log').option('--json')
+  .action((o: { json?: boolean }) => {
+    const s = hamqthStatus(cfg, open());
+    if (o.json) { console.log(JSON.stringify(s, null, 2)); return; }
+    if (!s.linked) { console.log('not linked: set HAMQTH_API_KEY, or HAMQTH_USERNAME and HAMQTH_PASSWORD'); return; }
+    const c = s.counts;
+    console.log(`linked (${s.login}) ${s.calls.join(', ')}  ${c.uploaded} uploaded, ${c.waiting} to upload, ${c.error} refused, ${c.matched} in the other log`);
+    if (s.loginRefused) console.log('HamQTH refused the login: automatic runs are stopped until it changes');
+    if (s.holdUntil) console.log(`HamQTH asked to wait until ${s.holdUntil}`);
     if (s.lastRun) console.log(`last run ${s.lastRun.finished.slice(0, 16).replace('T', ' ')}${s.lastRun.error ? `: ${s.lastRun.error}` : ''}`);
   });
 
