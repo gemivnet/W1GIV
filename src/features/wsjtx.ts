@@ -969,6 +969,8 @@ export class Hub {
     for (const i of this.instances.values()) if (i.status?.txEnabled || i.status?.transmitting) this.send(i, encode.haltTx(i.id, false)).catch(() => {});
   }
   releaseTx(): void { this.hold = null; }
+  /** Holds kept by other features until they let go (SSTV on the radio): WSJT-X may not transmit meanwhile. */
+  readonly holds = new Map<string, string>();
   /**
    * A job (a scan, a memory write) takes the radio: like Halt for everything the server would do by itself, so no late
    * answer, caller or CQ goes out afterwards until the operator clicks again.
@@ -979,11 +981,13 @@ export class Hub {
     for (const i of this.instances.values()) { this.dropPlans(i); i.stoppedAt = t; i.wait = undefined; i.siteCq = undefined; i.run = undefined; i.queued = undefined; i.autoReplies = { dx: '', n: 0 }; }
   }
   /** Why transmitting is held now, or null. */
-  heldReason(): string | null {
+  heldReason(forWsjtx = true): string | null {
     if (this.hold && clock().getTime() < this.hold.until) return this.hold.reason;
+    // a feature's hold (SSTV) keeps WSJT-X quiet; the tuner may still key (forWsjtx false)
+    if (forWsjtx) for (const r of this.holds.values()) return r;
     // a job that moves the dial or keys a carrier has the radio: WSJT-X must not send into the middle of it
     const id = activeRigId(this.log), who = id ? rigHolder(this.log, id) : undefined;
-    return who === 'the scanner' || who === 'the noise scan' || who === 'the tune carrier' || who === 'the tuner' || who === 'a memory write' || who === 'a memory read' ? `${who} is using the radio` : null;
+    return who === 'the scanner' || who === 'the noise scan' || who === 'the tune carrier' || who === 'the tuner' || who === 'a memory write' || who === 'a memory read' || who === 'the SSTV sender' ? `${who} is using the radio` : null;
   }
 
   private note(inst: Instance, text: string, level?: 'warn' | 'bad'): void {
@@ -2033,6 +2037,9 @@ export function discarded(call: string, band: string, at = clock().getTime()): v
 }
 export const wasDiscarded = (call: string, band: string, since: number): boolean => (DISCARDED.get(`${bare(call).toUpperCase()}|${band.toUpperCase()}`) ?? -Infinity) >= since;
 
+/** Called on every Halt before WSJT-X is stopped: features that key the radio themselves stop too. */
+export const haltHooks: ((log: Log, why: string) => void)[] = [];
+
 export const hubFor = (log: Log, cfg: Config) => { let h = hubs.get(log); if (!h) { h = new Hub(log, cfg); hubs.set(log, h); } return h; };
 
 /** Stop WSJT-X before the active radio's dial moves, and wait until it says Enable Tx is off. */
@@ -2232,6 +2239,8 @@ export const wsjtx: Feature = {
     },
     {
       method: 'POST', path: '/api/wsjtx/halt', handle: wrap(async (c) => {
+        // anything else keying the radio stops first (an SSTV picture), WSJT-X linked or not
+        for (const h of haltHooks) h(c.log, 'Halt pressed');
         const b = await obj(c);
         target(c, b);
         // every WSJT-X, whichever the page shows: a Halt that reaches the wrong one is no Halt

@@ -29,6 +29,9 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
     { panel: 'Band and power', real: '/api/rigs/active/stream, POST /api/rigs/active/set' },
     { panel: 'Heard by', real: '/api/psk (PSK Reporter)' },
     { panel: 'Sounds', real: 'made in the browser from the state above' },
+    { panel: 'SSTV tab: switch over, coming in, pictures, Log, Reply', real: '/api/sstv, /api/sstv/live.png, /api/sstv/images (decoded from the station app\'s receive audio), POST /api/logentry' },
+    { panel: 'SSTV tab: send a picture, photos', real: 'POST /api/sstv/send (played and keyed by the station app), /api/sstv/photos' },
+    { panel: 'SSTV tab: the ISS', real: 'POST /api/sstv/iss (the satellite tracker, receive only), passes from /api/sats data' },
   ] },
   tune: { file: 'Tune.tsx', route: '/tune', panels: [
     { panel: 'Carrier, result, last check per band', real: '/api/tune, /api/rigs/antennas (keys the active rig through rigctld, reads SWR, forward power, ALC)' },

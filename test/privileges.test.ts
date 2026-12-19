@@ -38,3 +38,26 @@ test('privileges: not set or not a US license checks nothing', () => {
   assert.equal(parseLicenseClass(' Extra '), 'extra');
   assert.equal(parseLicenseClass('novice'), null);
 });
+
+test('privileges: image (SSTV) segments by class', async () => {
+  const { checkImagePrivileges } = await import('../src/privileges.js');
+  // an SSTV signal in USB: 1100 to 2300 Hz above the dial
+  const sstv = (mhz: number) => { const d = Math.round(mhz * 1e6); return [d + 1000, d + 2400] as const; };
+  for (const f of [3.845, 14.23, 21.34, 28.68]) assert.equal(checkImagePrivileges('general', ...sstv(f)), null, `general ${f}`);
+  assert.equal(checkImagePrivileges('extra', ...sstv(7.171)), null, 'extra 7.171');
+  assert.equal(checkImagePrivileges('advanced', ...sstv(7.171)), null, 'advanced 7.171');
+  assert.match(checkImagePrivileges('general', ...sstv(7.171))!, /not open to US General/, 'general image starts at 7.175');
+  assert.match(checkImagePrivileges('general', ...sstv(14.2))!, /not open to US General/);
+  assert.equal(checkImagePrivileges('advanced', ...sstv(14.2)), null);
+  assert.match(checkImagePrivileges('extra', ...sstv(14.074))!, /outside the phone and image segments/, 'FT8 frequency is data only');
+  assert.match(checkImagePrivileges('extra', ...sstv(10.136))!, /outside/, 'no image on 30 m');
+  assert.match(checkImagePrivileges('extra', ...sstv(7.08))!, /outside/, '7.075 to 7.100 only far west or south');
+  assert.match(checkImagePrivileges('technician', ...sstv(28.68))!, /Technician may send image \(SSTV\) only from 50\.1 MHz/);
+  for (const c of ['technician', 'general', 'extra'] as const) {
+    assert.equal(checkImagePrivileges(c, ...sstv(50.68)), null, `${c} 6 m`);
+    assert.equal(checkImagePrivileges(c, 145.8e6 - 8000, 145.8e6 + 8000), null, `${c} 2 m FM`);
+    assert.match(checkImagePrivileges(c, ...sstv(50.05))!, /outside/, `${c} 6 m CW segment`);
+  }
+  assert.equal(checkImagePrivileges(null, ...sstv(14.074)), null, 'no class set: not checked');
+  assert.equal(checkImagePrivileges('other', ...sstv(14.074)), null);
+});

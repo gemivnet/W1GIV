@@ -69,6 +69,16 @@ WSJT-X keeps decoding and transmitting; the page does everything else.
   power or antenna change work) and a map.
 - **Clock check**: the median DT of the last period, since FT8 needs the computer's clock within a second.
 
+### SSTV (the Digital page's SSTV tab)
+
+- **Switch to SSTV** holds WSJT-X and tunes the band's SSTV frequency (14.230 MHz on 20 m) in USB data; **Back to FT8**
+  puts the radio and WSJT-X back. Nothing changes until you press it.
+- **Pictures as they come in**, in fourteen modes (Robot, Martin, Scottie, PD), each kept with the sender's call when it
+  sent an FSK ID. **Log** puts the contact in the log in one click, prefilled; **Reply** sets up a card back in their mode.
+- **Send a picture**: a CQ, Reply or 73 card over one of your photos, sent only when you press Send, at the power the
+  radio is set to. Stop and Halt TX end it at once.
+- **Listen to the ISS** on its next pass, receive only, with Doppler tuning.
+
 | | |
 |---|---|
 | ![Band activity](../screenshots/web/digital-activity.png) | ![In QSO](../screenshots/web/digital-qso.png) |

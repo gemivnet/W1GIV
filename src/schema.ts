@@ -13,7 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 /** The fingerprint (see schemaFingerprint) of a fresh log at each schema version. */
 export const SCHEMA_FINGERPRINTS: Record<number, string> = {
@@ -23,6 +23,7 @@ export const SCHEMA_FINGERPRINTS: Record<number, string> = {
   4: '91c5abe1b461c345',
   5: '26f92869fc3936f6',
   6: '712c9c9be92f96b2',
+  7: '972c5b97a631702e',
 };
 
 /** A hash of every table, index and trigger definition, in a stable order. */

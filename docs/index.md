@@ -1,6 +1,6 @@
 ---
 title: "W1GIV: self-hosted ham radio station manager"
-description: One web app for the whole station. Logging kept in step with LoTW, QRZ, Club Log, HamQTH and World Radio League, FT8 through WSJT-X from the browser, awards, rigs, antennas, spots, satellites and nets. Open source, self-hosted.
+description: One web app for the whole station. Logging kept in step with LoTW, QRZ, Club Log, HamQTH and World Radio League, FT8 through WSJT-X from the browser, SSTV, awards, rigs, antennas, spots, satellites and nets. Open source, self-hosted.
 hide:
   - toc
 ---
@@ -33,6 +33,9 @@ WSJT-X keeps decoding and transmitting; the Digital page does the rest. Band act
 location and distance, award flags (new DXCC, new state, unconfirmed), a suggestion of who to call next and whether
 they can hear you, the contact under way, and Halt TX that cancels everything planned. Nothing transmits until you
 click, and calling CQ again stops when nobody is at the page.
+
+**SSTV** is a tab of the same page: pictures received in fourteen modes and kept, one-click logging, cards over your
+own photos sent only when you press Send, and the ISS on its next pass.
 
 ## The rest of the station
 

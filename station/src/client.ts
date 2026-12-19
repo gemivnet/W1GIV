@@ -20,4 +20,13 @@ export class Client {
     if (!res.ok) throw new ServerError(res.status, (j as { error?: string } | null)?.error ?? `HTTP ${res.status}`);
     return j as T;
   }
+
+  /** A file from the server (an SSTV picture as WAV). */
+  async bytes(path: string, timeoutMs = 30_000): Promise<Buffer> {
+    const headers: Record<string, string> = { 'X-W1GIV': '1', 'User-Agent': 'w1giv-station' };
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    const res = await this.fetchImpl(`${this.server}${path}`, { headers, signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) throw new ServerError(res.status, `HTTP ${res.status}`);
+    return Buffer.from(await res.arrayBuffer());
+  }
 }

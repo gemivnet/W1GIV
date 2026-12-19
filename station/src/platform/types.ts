@@ -33,6 +33,12 @@ export interface Platform {
   noiseStart(device: string): Promise<string>;
   noiseDrain(): Promise<NoiseDrain>;
   noiseStop(): Promise<void>;
+  /** The receive audio noiseStart opened, at 12 kHz (each 4 samples averaged), s16le, since the last call. */
+  pcmDrain(): Promise<Buffer>;
+  /** Play a WAV file (an SSTV picture) on the playback device: '' when it started, else why not. Keying is the app's. */
+  playStart(device: string, path: string): Promise<string>;
+  playState(): Promise<{ playing: boolean; error: string }>;
+  playStop(): Promise<void>;
   vnaFind(): Promise<string | null>;
   vnaRun(commands: { cmd: string; timeoutMs: number }[]): Promise<string[]>;
   vnaClose(): Promise<void>;

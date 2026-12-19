@@ -144,6 +144,23 @@ export class LinuxPlatform implements Platform {
     return { blocks: this.meter.drain(), device: this.noiseDevice, error: this.noiseError, idleMs: Date.now() - this.meter.lastBlock };
   }
   async noiseStop() { const p = this.parec; this.parec = null; p?.kill(); }
+  async pcmDrain() { return this.meter.drainPcm(); }
+
+  private player: ChildProcess | null = null;
+  private playError = '';
+  async playStart(device: string, path: string) {
+    await this.playStop();
+    const s = await this.sink(device);
+    if (!s) return (this.playError = `no playback device named like '${device}'`);
+    const p = spawn('paplay', [`--device=${s.name}`, path], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '';
+    p.stderr!.on('data', (d: Buffer) => { err = (err + d.toString()).slice(-300); });
+    p.on('exit', (code) => { if (this.player === p) { this.player = null; if (code) this.playError = `paplay stopped (${code}): ${err.trim()}`; } });
+    this.player = p; this.playError = '';
+    return '';
+  }
+  async playState() { return { playing: !!this.player && this.player.exitCode === null, error: this.playError }; }
+  async playStop() { const p = this.player; this.player = null; p?.kill(); }
 
   async vnaFind() { return serialDevices().find((d) => d.vid === '0483' && d.pid === '5740')?.path ?? null; }
   async vnaRun(commands: { cmd: string; timeoutMs: number }[]): Promise<string[]> {
@@ -204,5 +221,5 @@ export class LinuxPlatform implements Platform {
     if (s) { try { closeSync(s.fd); } catch { /* gone */ } }
   }
 
-  close(): void { this.atspi?.close(); this.atspiHalt?.close(); void this.noiseStop(); void this.vnaClose(); for (const p of [...this.serial.keys()]) void this.serialClose(p); }
+  close(): void { this.atspi?.close(); this.atspiHalt?.close(); void this.noiseStop(); void this.playStop(); void this.vnaClose(); for (const p of [...this.serial.keys()]) void this.serialClose(p); }
 }
