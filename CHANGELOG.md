@@ -1,5 +1,11 @@
 # w1giv
 
+## 1.13.1
+
+### Patch Changes
+
+- 1ce7582: Operate, Spots: a long reason ("DXCC not confirmed") no longer slides over the call and the mode; it wraps instead.
+
 ## 1.13.0
 
 ### Minor Changes
