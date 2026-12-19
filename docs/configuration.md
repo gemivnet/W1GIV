@@ -24,6 +24,7 @@ folder; the Station Profiles page writes it. `stations.example.yaml` in the repo
 | `CLUBLOG_TOKEN` | Club Log REST API token (`cl_...`, Settings, API tab on Club Log). Never logged or served; the API shows only the last four characters. Unset: Club Log is off |
 | `HAMQTH_API_KEY` | HamQTH API key (`hqk_...`: Modify profile, Account & privacy, Apps and API keys). Never logged or served; the API shows only the last four characters |
 | `HAMQTH_USERNAME`, `HAMQTH_PASSWORD` | HamQTH callsign and password, used only without an API key. Neither set: HamQTH is off |
+| `WRL_API_KEY` | World Radio League API key (`wrl_live_...`: Integrations, Developer API). Never logged or served. Not set: World Radio League is off |
 | `W1GIV_DATA` | data directory (default `/data` in the image): `w1giv.sqlite`, `stations.yaml`, `tqsl/` |
 | `SATS_TLE_URL` | satellite elements, TLE format (default: CelesTrak's amateur group), fetched at most every 12 h |
 | `SATS_ACTIVE` | comma-separated NORAD catalog numbers treated as active (default: a curated list of working voice and FM birds: ISS, SO-50, RS-44, FO-29, AO-7, PO-101, AO-91, AO-123) |

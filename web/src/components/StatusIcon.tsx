@@ -1,4 +1,4 @@
-// A QSO's state at LoTW, QRZ, Club Log or HamQTH as one icon in the lists (the owner, 2026-12-19: icons instead of the
+// A QSO's state at LoTW, QRZ, Club Log, HamQTH or World Radio League as one icon in the lists (the owner, 2026-12-19: icons instead of the
 // repeated words). Each state has its own shape as well as its color; the words are in the tooltip, the accessible name
 // and the key under the list. The QSO page keeps the words.
 import type { ServiceState, StateKind } from '../format';

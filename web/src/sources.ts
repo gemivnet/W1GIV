@@ -45,7 +45,7 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
     { panel: 'Band map (assisted only)', real: '/api/contest/sessions/:id/bandmap (live spots)' },
     { panel: 'F-keys (CW)', real: 'POST /api/rigs/active/morse (rigctld send_morse)' },
   ] },
-  logbook: { file: 'Logbook.tsx', route: '/logbook', panels: [{ panel: 'Everything', real: '/api/qsos, /api/facets, /api/logentry (add, imports and undo), POST /api/sync, POST /api/qrz/sync, POST /api/clublog/sync, POST /api/hamqth/sync (list rows carry the Club Log and HamQTH state, ?clublog= and ?hamqth= filter); status card: /api/status, /api/health, /api/qrz, /api/clublog' }] },
+  logbook: { file: 'Logbook.tsx', route: '/logbook', panels: [{ panel: 'Everything', real: '/api/qsos, /api/facets, /api/logentry (add, imports and undo), POST /api/sync, POST /api/qrz/sync, POST /api/clublog/sync, POST /api/hamqth/sync, POST /api/wrl/sync (list rows carry the Club Log, HamQTH and World Radio League state, ?clublog=, ?hamqth= and ?wrl= filter); status card: /api/status, /api/health, /api/qrz, /api/clublog, /api/hamqth, /api/wrl' }] },
   qso: { file: 'QsoDetail.tsx', route: '/qso/:id', panels: [
     { panel: 'Contact, station, confirmations, fields', real: '/api/qsos/:id, /api/qsos?call=, PUT /api/logentry/:id, /api/logentry/neighbors/:id' },
     { panel: 'Lookup, resolved DXCC entity', real: '/api/lookup/:call (QRZ, FCC license data, callook, cty)' },
@@ -122,7 +122,7 @@ export const SOURCES: Record<string, { file: string; route: string; panels: Sour
   setup: { file: 'Setup.tsx', route: '/setup', panels: [
     { panel: 'Steps done and left', real: '/api/setup' },
     { panel: 'Station profile', real: 'POST /api/stations' },
-    { panel: 'LoTW, QRZ, Club Log and HamQTH logins, LoTW login test', real: '/api/settings, POST /api/settings/test/lotw' },
+    { panel: 'LoTW, QRZ, Club Log, HamQTH and World Radio League logins, LoTW login test', real: '/api/settings, POST /api/settings/test/lotw' },
     { panel: 'Certificate: install a .p12 or .tq6, request a .tq5', real: 'POST /api/setup/certificate/upload, POST /api/setup/certificate/request' },
     { panel: 'Pair the station computer', real: 'POST /api/station/pair-code' },
   ] },

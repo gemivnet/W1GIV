@@ -1,5 +1,5 @@
 ---
-description: What runs where in a W1GIV station, from the browser to the radio, and what talks to LoTW, QRZ, Club Log and HamQTH.
+description: What runs where in a W1GIV station, from the browser to the radio, and what talks to LoTW, QRZ, Club Log, HamQTH and World Radio League.
 ---
 
 # How it works
@@ -7,7 +7,7 @@ description: What runs where in a W1GIV station, from the browser to the radio, 
 ```mermaid
 flowchart LR
   B[Browser<br>any device on your network] -- HTTP --> S[W1GIV server<br>Docker]
-  S -- nightly and on demand --> L[LoTW, QRZ Logbook, Club Log, HamQTH]
+  S -- nightly and on demand --> L[LoTW, QRZ Logbook, Club Log, HamQTH, World Radio League]
   S -- spots, solar, satellites --> F[Public feeds]
   A[Station app] -- pairing token, HTTPS or HTTP --> S
   W[WSJT-X] -- UDP 2237 --> S
@@ -55,4 +55,4 @@ the band dropdown, the meters, memories, Doppler and the scanner all go through 
 2. WSJT-X logs the QSO and tells the server over UDP. The server files it under the station profile whose call and
    grid match, or holds it on the Digital page if none does.
 3. QRZ Logbook gets it about half a minute later, Club Log within minutes, LoTW (signed with your
-   certificate) and HamQTH with the nightly sync. The QSL comes back the same way.
+   certificate), HamQTH and World Radio League with the nightly sync. The QSL comes back the same way.

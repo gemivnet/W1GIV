@@ -21,13 +21,14 @@ export interface SetupState {
     qrz: { done: boolean; books: string[]; xml: boolean };
     clublog: { done: boolean };
     hamqth: { done: boolean };
+    wrl: { done: boolean };
     station: { done: boolean; agents: number; online: number };
     operator: { done: boolean; at: string | null; licenseClass: string | null; psk: boolean };
   };
 }
 
 export type SettingSource = 'environment' | 'app' | 'unset' | 'unreadable';
-export interface Setting { key: string; group: 'operator' | 'lotw' | 'qrz' | 'clublog' | 'hamqth' | 'server' | 'feeds'; label: string; help: string; secret: boolean; restart: boolean; choices?: { value: string; label: string }[]; source: SettingSource; value?: string; hint?: string }
+export interface Setting { key: string; group: 'operator' | 'lotw' | 'qrz' | 'clublog' | 'hamqth' | 'wrl' | 'server' | 'feeds'; label: string; help: string; secret: boolean; restart: boolean; choices?: { value: string; label: string }[]; source: SettingSource; value?: string; hint?: string }
 
 export interface RadioConfig { model: number; port: string; baud?: number; civ?: string; rigctldPort?: number; extra?: string }
 export interface CivConfig { port: string; baud?: number; radios: { model: string; address?: string; tcp: number }[] }

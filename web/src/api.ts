@@ -25,6 +25,8 @@ export interface Qso {
   clublog?: { linked: boolean; status: 'uploaded' | 'new' | 'changed' | 'error' | 'skip'; qsoid?: string; uploadedAt?: string; matchedAt?: string; error?: string; warning?: string; why?: string };
   /** HamQTH state (src/hamqth), as Club Log's: matched means the other station's HamQTH log has it. Never counted for awards. */
   hamqth?: { linked: boolean; status: 'uploaded' | 'new' | 'changed' | 'error' | 'skip'; uploadedAt?: string; matchedAt?: string; error?: string; why?: string };
+  /** World Radio League state (src/wrl). Its confirmations are not in its API. */
+  wrl?: { linked: boolean; status: 'uploaded' | 'new' | 'changed' | 'error' | 'skip'; uploadedAt?: string; error?: string; why?: string };
   fields: Record<string, string>;
 }
 export interface StationSummary {

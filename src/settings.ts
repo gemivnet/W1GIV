@@ -12,7 +12,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export type SettingGroup = 'operator' | 'lotw' | 'qrz' | 'clublog' | 'hamqth' | 'server' | 'feeds';
+export type SettingGroup = 'operator' | 'lotw' | 'qrz' | 'clublog' | 'hamqth' | 'wrl' | 'server' | 'feeds';
 
 export interface SettingDef {
   key: string;
@@ -60,7 +60,8 @@ export const SETTINGS: SettingDef[] = [
   { key: 'HAMQTH_USERNAME', group: 'hamqth', label: 'HamQTH callsign', help: 'The callsign you log in to HamQTH with. Only used without an API key.', check: lineText },
   { key: 'HAMQTH_PASSWORD', group: 'hamqth', label: 'HamQTH password', help: 'The HamQTH password. Only used without an API key.', secret: true, check: lineText },
   { key: 'TZ', group: 'server', label: 'Time zone', help: 'Local time for the nightly sync, net times and daily totals.', restart: true, check: zone },
-  { key: 'SYNC_AT', group: 'server', label: 'Nightly sync time', help: 'When the LoTW, QRZ, Club Log and HamQTH sync runs each night, local time (default 03:30).', restart: true, check: hhmm },
+  { key: 'WRL_API_KEY', group: 'wrl', label: 'World Radio League API key', help: 'From World Radio League: Integrations, Developer API, Generate API key. It is shown once.', secret: true, check: lineText },
+  { key: 'SYNC_AT', group: 'server', label: 'Nightly sync time', help: 'When the LoTW, QRZ, Club Log, HamQTH and World Radio League sync runs each night, local time (default 03:30).', restart: true, check: hhmm },
   { key: 'W1GIV_HOSTS', group: 'server', label: 'Site names', help: 'The names this site is reached by (for example w1giv.example.net). Requests naming another host are refused. Empty: any.', check: hosts },
   { key: 'W1GIV_WSJTX_ALLOW', group: 'server', label: 'Who may send WSJT-X traffic', help: 'Addresses allowed to talk to the WSJT-X link. Default: private networks.', check: nets }, // gitleaks:allow (a variable name)
   { key: 'W1GIV_WSJTX_ADVERTISE', group: 'server', label: 'Address WSJT-X sends to', help: 'This server\'s address as the station computer sees it, shown in the setup steps.', check: hosts }, // gitleaks:allow (a variable name)

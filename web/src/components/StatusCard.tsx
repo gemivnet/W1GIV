@@ -1,13 +1,14 @@
-// The status card on the Logbook page: is everything working, in plain words. The server, LoTW, QRZ, Club Log and HamQTH (how many
+// The status card on the Logbook page: is everything working, in plain words. The server, LoTW, QRZ, Club Log, HamQTH and World Radio League (how many
 // QSOs still wait, when it last ran), feeds that stopped, and the reminder switch. Held QSOs have the page's own notice.
 import { useEffect, useRef, type ReactNode } from 'react';
 import { netFetch, useLoad } from '../api';
 import { qrzApi } from '../api/qrz';
 import { clublogApi } from '../api/clublog';
 import { hamqthApi } from '../api/hamqth';
+import { wrlApi } from '../api/wrl';
 import { useNotifyPermission } from '../api/reminders';
 import { useApp } from '../app';
-import { clublogWords, hamqthWords, qrzWords, lotwWords, staleWords, type Feed } from '../status';
+import { clublogWords, hamqthWords, qrzWords, lotwWords, staleWords, wrlWords, type Feed } from '../status';
 
 type Tone = 'ok' | 'warn' | 'bad' | 'off';
 const DOT: Record<Tone, string> = { ok: 'var(--green)', warn: '#E8A400', bad: '#C8102E', off: '#8E8E93' };
@@ -30,7 +31,7 @@ function useEvery(fn: () => void, ms: number) {
 
 /**
  * On the Logbook page, under its header: the lines only. The page's own buttons push the log out (Upload now, Sync QRZ,
- * Sync Club Log, Sync HamQTH); `stamp` changes when one of them did, so the lines are read again at once.
+ * Sync Club Log, Sync HamQTH, Sync WRL); `stamp` changes when one of them did, so the lines are read again at once.
  */
 export function StatusCard({ stamp = 0 }: { stamp?: number }) {
   const { status, down } = useApp();
@@ -38,18 +39,21 @@ export function StatusCard({ stamp = 0 }: { stamp?: number }) {
   const qrz = useLoad(() => qrzApi.state(), [stamp]);
   const cl = useLoad(() => clublogApi.state(), [stamp]);
   const hq = useLoad(() => hamqthApi.state(), [stamp]);
-  useEvery(() => { health.reload(); qrz.reload(); cl.reload(); hq.reload(); }, 60_000);
+  const wl = useLoad(() => wrlApi.state(), [stamp]);
+  useEvery(() => { health.reload(); qrz.reload(); cl.reload(); hq.reload(); wl.reload(); }, 60_000);
   // while a run goes on, every 3 s, so "syncing now" turns into how it ended
-  const running = !!qrz.data?.running, clRunning = !!cl.data?.running, hqRunning = !!hq.data?.running;
+  const running = !!qrz.data?.running, clRunning = !!cl.data?.running, hqRunning = !!hq.data?.running, wlRunning = !!wl.data?.running;
   useEffect(() => { if (running) { const t = setTimeout(qrz.reload, 3000); return () => clearTimeout(t); } return undefined; }, [running, qrz.data, qrz.reload]);
   useEffect(() => { if (clRunning) { const t = setTimeout(cl.reload, 3000); return () => clearTimeout(t); } return undefined; }, [clRunning, cl.data, cl.reload]);
   useEffect(() => { if (hqRunning) { const t = setTimeout(hq.reload, 3000); return () => clearTimeout(t); } return undefined; }, [hqRunning, hq.data, hq.reload]);
+  useEffect(() => { if (wlRunning) { const t = setTimeout(wl.reload, 3000); return () => clearTimeout(t); } return undefined; }, [wlRunning, wl.data, wl.reload]);
 
   const feeds = health.data?.feeds ?? [];
   const lotw = status ? lotwWords(status, feeds) : null;
   const q = qrz.data ? qrzWords(qrz.data) : null;
   const c = cl.data ? clublogWords(cl.data) : null;
   const h = hq.data ? hamqthWords(hq.data) : null;
+  const w = wl.data ? wrlWords(wl.data) : null;
   const stale = staleWords(feeds);
   const certs = status && Array.isArray(status.certificates) ? status.certificates : [];
   const badCert = status && !certs.some((c) => c.status === 'active') ? (certs[0] ? `LoTW certificate for ${certs[0].call} is ${certs[0].status.replace(/-/g, ' ')}` : 'No LoTW certificate') : '';
@@ -61,9 +65,10 @@ export function StatusCard({ stamp = 0 }: { stamp?: number }) {
       {q ? <Line tone={q.tone}>{q.text}</Line> : qrz.error ? <Line tone="off">QRZ: no answer</Line> : null}
       {c && c.linked ? <Line tone={c.tone}>{c.text}</Line> : null}
       {h && h.linked ? <Line tone={h.tone}>{h.text}</Line> : null}
+      {w && w.linked ? <Line tone={w.tone}>{w.text}</Line> : null}
       {stale.map((t) => <Line key={t} tone="warn">{t}</Line>)}
       {health.error && !down && <Line tone="off">Feeds: not known right now</Line>}
-      {(health.stale || qrz.stale || cl.stale || hq.stale) && !down && <Line tone="off">Not refreshed just now</Line>}
+      {(health.stale || qrz.stale || cl.stale || hq.stale || wl.stale) && !down && <Line tone="off">Not refreshed just now</Line>}
       <Notify />
     </section>
   );

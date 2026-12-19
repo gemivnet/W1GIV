@@ -52,7 +52,7 @@ Register. Its station notes are plain-language readings, not legal advice.
 
 ## What W1GIV sends out
 
-Only what you set up: your log to LoTW, QRZ Logbook, Club Log and HamQTH with your logins; your call sign as the DX cluster
+Only what you set up: your log to LoTW, QRZ Logbook, Club Log, HamQTH and World Radio League with your logins; your call sign as the DX cluster
 login; the calls you look up, to callook.info and QRZ; your call sign when it asks PSK Reporter and wspr.live who
 heard you. **PSK Reporter**: if you turn it on (it is off on a new install), W1GIV reports the stations
 you decode, which publishes your call sign, grid square and antenna on pskreporter.info. Nothing goes to the W1GIV
@@ -60,6 +60,6 @@ project: no telemetry, no update check except the station app reading the releas
 
 ## Trademarks
 
-W1GIV is an independent project. It is not affiliated with or endorsed by ARRL, QRZ.com, Club Log, HamQTH, the WSJT-X
+W1GIV is an independent project. It is not affiliated with or endorsed by ARRL, QRZ.com, Club Log, HamQTH, World Radio League, the WSJT-X
 developers, Icom or any other organization named here. Logbook of The World, LoTW and ARRL are marks of the American
 Radio Relay League. WSJT-X is free software by Joe Taylor, K1JT, and contributors, under the GNU GPL v3.

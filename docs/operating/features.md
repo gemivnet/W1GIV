@@ -1,5 +1,5 @@
 ---
-description: Everything the W1GIV web app does, page by page, and how the log stays in step with LoTW, QRZ, Club Log and HamQTH.
+description: Everything the W1GIV web app does, page by page, and how the log stays in step with LoTW, QRZ, Club Log, HamQTH and World Radio League.
 ---
 
 # What the web app does
@@ -119,4 +119,8 @@ to search pages and calls. `web/src/sources.ts` lists every panel as real or moc
   the log there, and HamQTH emails you the result. If HamQTH already holds a log W1GIV did not send, it is never
   replaced: QSOs are added one at a time, at most 1000 a run. Each night up to 300 QSOs are looked up in the other
   station's HamQTH log by date and band; a hit shows on the QSO and never counts for awards.
+- **World Radio League.** Every QSO of every profile goes to one logbook of your account, with its own station callsign
+  and grid, with the nightly sync or the Sync WRL button, never after each contact. Up to 200 new QSOs go one at a time;
+  more go as one file it imports in a few minutes. A QSO it already holds is not stored twice. It confirms contacts on
+  its own site, and its API does not say which, so they do not show here.
 

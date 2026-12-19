@@ -61,6 +61,9 @@ export function feeds(cfg: Config, log: Log, now = clock().getTime()): FeedHealt
   const hqLast = log.getState('hamqth.last');
   const hq = hqLast ? JSON.parse(hqLast) as { finished?: string; ok?: boolean; error?: string } : null;
   add({ id: 'hamqth', label: 'HamQTH sync', enabled: !!cfg.hamqth, okAt: hq?.ok ? hq.finished ?? null : null, error: hq && !hq.ok ? hq.error ?? 'last run failed' : null, maxAgeH: 30, alert: false });
+  const wrlLast = log.getState('wrl.last');
+  const wrl = wrlLast ? JSON.parse(wrlLast) as { finished?: string; ok?: boolean; error?: string } : null;
+  add({ id: 'wrl', label: 'World Radio League sync', enabled: !!cfg.wrlKey, okAt: wrl?.ok ? wrl.finished ?? null : null, error: wrl && !wrl.ok ? wrl.error ?? 'last run failed' : null, maxAgeH: 30, alert: false });
 
   const sol = solarHealth();
   add({ id: 'solar', label: 'Solar (HamQSL)', enabled: true, okAt: sol.okAt, error: sol.error, maxAgeH: 4, alert: true });
