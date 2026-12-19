@@ -578,9 +578,10 @@ export default function Operate() {
                     style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderTop: '1px solid var(--line2)', color: 'var(--ink)', cursor: 'pointer' }}>
                     <button type="button" className="m" aria-label={online ? `Tune to ${s.call} on ${spotFreq(s.freq)} and put the call in the log form` : `Put ${s.call} in the log form`} onClick={(e) => { e.stopPropagation(); pickSpot(s); }}
                       style={{ fontSize: 12, width: 84, flex: 'none', border: 0, background: 'none', padding: 0, textAlign: 'left', color: 'var(--link)', cursor: 'pointer' }}>{spotFreq(s.freq)}</button>
-                    <span style={{ fontSize: 13, flex: 1, minWidth: 0 }}><CallLink call={s.call} freq={s.freq / 1000} mode={s.mode} /></span>
-                    <span style={{ fontSize: 12, color: 'var(--muted)' }}>{s.mode}</span>
-                    <span className={w.cls}>{w.label}</span>
+                    {/* the call and the mode never shrink; a long reason wraps onto two lines instead of sliding over them */}
+                    <span style={{ fontSize: 13, flex: '1 0 auto' }}><CallLink call={s.call} freq={s.freq / 1000} mode={s.mode} /></span>
+                    <span style={{ fontSize: 12, color: 'var(--muted)', flex: 'none' }}>{s.mode}</span>
+                    <span className={w.cls} style={{ whiteSpace: 'normal', height: 'auto', minHeight: 22, padding: '3px 8px', lineHeight: 1.3, textAlign: 'right' }}>{w.label}</span>
                   </div>
                 );
               })}
