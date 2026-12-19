@@ -275,6 +275,8 @@ export class Log {
     // World Radio League (src/wrl): the contact as it was last sent and its id there (kept after the QSO is deleted)
     this.db.exec(`CREATE TABLE IF NOT EXISTS wrl_qsos (qso_id INTEGER PRIMARY KEY, wrl_id TEXT, sent TEXT NOT NULL, status TEXT NOT NULL, uploaded_at TEXT, error TEXT);
       CREATE INDEX IF NOT EXISTS wrl_id ON wrl_qsos (wrl_id);`);
+    // the logbook there (1.13.0 had one for all profiles and no column)
+    if (!(this.db.prepare('PRAGMA table_info(wrl_qsos)').all() as { name: string }[]).some((c) => c.name === 'book')) this.db.exec('ALTER TABLE wrl_qsos ADD COLUMN book TEXT');
     if (!this.getState('migrate.lotw_wins')) { this.lotwWins(); this.setState('migrate.lotw_wins', new Date().toISOString()); }
   }
 

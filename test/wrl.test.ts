@@ -33,7 +33,7 @@ const rec = (o: Record<string, string> = {}): AdifRecord => ({ CALL: 'K1ZZZ', QS
 const many = (log: Log, n: number, pre = 'K') => { for (let i = 0; i < n; i++) log.addQso(rec({ CALL: `${pre}${i % 10}${String.fromCharCode(65 + Math.floor(i / 260), 65 + Math.floor(i / 10) % 26, 66)}` }), 'import'); };
 
 interface There { id: string; logbookId: string; call: string; stationCallsign: string; timestamp: string; band: number; mode: string; gridsquare?: string | null; [k: string]: unknown }
-interface Fake { books?: { id: string; isLocked?: boolean }[]; standard?: string; stored?: There[]; refuse?: string; lose?: string; end?: { status: string; errorCode?: string }; status?: number; retryAfter?: string; busy?: number }
+interface Fake { books?: { id: string; name?: string; isLocked?: boolean }[]; standard?: string; stored?: There[]; refuse?: string; lose?: string; end?: { status: string; errorCode?: string }; status?: number; retryAfter?: string; busy?: number }
 function fake(o: Fake = {}) {
   const calls: { method: string; path: string; body?: Record<string, unknown>; auth?: string }[] = [];
   const books = [...(o.books ?? [])]; let there = [...(o.stored ?? [])], ids = 0, busy = o.busy ?? 0, polls = 0;
@@ -47,14 +47,14 @@ function fake(o: Fake = {}) {
     if (u.host === 'files.invalid') {
       for (const r of parseAdif(Buffer.from(String(init!.body))).records) {
         const c = { call: r.CALL!, stationCallsign: r.STATION_CALLSIGN!, timestamp: `${r.QSO_DATE!.replace(/(....)(..)(..)/, '$1-$2-$3')}T${r.TIME_ON!.replace(/(..)(..)(..)/, '$1:$2:$3')}+00:00`, band: metres(r.BAND!), mode: r.MODE! };
-        if (c.call !== o.lose && !dup(c)) there.push({ id: `c${++ids}`, logbookId: books[0].id, ...c });
+        if (c.call !== o.lose && !dup(c)) there.push({ id: `c${++ids}`, logbookId: 'file', ...c });
       }
       return new Response('{}');
     }
     if (o.status) return no(o.status, 'X', 'no', {}, o.retryAfter ? { 'Retry-After': o.retryAfter } : {});
     if (busy > 0) { busy--; return no(429, 'RATE_LIMITED', 'slow down', {}, { 'Retry-After': '20' }); }
     if (p === '/v1/me') return j({ defaultLogbook: { logbookId: o.standard ?? null } });
-    if (p === '/v1/logbooks') { if (method === 'POST') { books.push({ id: 'new' }); return j({ id: 'new' }, 201); } return j(books, 200, { nextCursor: null }); }
+    if (p === '/v1/logbooks') { if (method === 'POST') { const b = { id: `new-${body.name}`, name: body.name }; books.push(b); return j(b, 201); } return j(books, 200, { nextCursor: null }); }
     if (p === '/v1/imports') return j({ id: 'i1', upload: { url: 'https://files.invalid/up?token=t' } }, 201);
     if (p === '/v1/imports/i1') return j(polls++ ? o.end ?? { status: 'complete' } : { status: 'processing' });
     if (p === '/v1/contacts' && method === 'GET') { const at = Number(u.searchParams.get('cursor') ?? 0); return j(there.slice(at, at + 100), 200, { nextCursor: at + 100 < there.length ? String(at + 100) : null }); }
@@ -73,14 +73,14 @@ function fake(o: Fake = {}) {
 }
 const fast = { gapMs: 0 };
 
-test('a few QSOs go one at a time to a logbook made for them, each with its own grid; a second run sends nothing', async () => {
+test('a few QSOs go one at a time, each profile to a logbook of its own named after it, each with its own grid; a second run sends nothing', async () => {
   const { cfg, log } = setup();
   log.addQso(rec({ COMMENT: 'private', NOTES: 'private', EMAIL: 'x@example.com' }), 'import');
   log.addQso(rec({ CALL: 'W1OLD', QSO_DATE: '20150601', MY_GRIDSQUARE: 'DM79wb' }), 'import');
   const f = fake();
   const r = await wrlSync(cfg, log, { ...fast, fetchImpl: f.impl });
-  assert.deepEqual([r.ok, r.uploaded, r.file, f.n('POST'), f.n('POST', '/v1/logbooks')], [true, 2, false, 2, 1], r.error);
-  assert.deepEqual(f.there().map((t) => [t.call, t.myGridsquare, t.logbookId]).sort(), [['K1ZZZ', 'DM79wa', 'new'], ['W1OLD', 'DM79wb', 'new']]);
+  assert.deepEqual([r.ok, r.uploaded, r.file, f.n('POST'), f.n('POST', '/v1/logbooks')], [true, 2, false, 2, 2], r.error);
+  assert.deepEqual(f.there().map((t) => [t.call, t.myGridsquare, t.logbookId]).sort(), [['K1ZZZ', 'DM79wa', 'new-home'], ['W1OLD', 'DM79wb', 'new-old']]);
   assert.ok(!JSON.stringify(f.calls.map((c) => c.body)).match(/private|example/));
   const before = f.calls.length;
   await wrlSync(cfg, log, { ...fast, fetchImpl: f.impl });
@@ -92,7 +92,7 @@ test('many new QSOs, and one without a frequency, go as a file and get their ids
   const { cfg, log } = setup();
   many(log, 230);
   const lost = log.addQso(rec({ CALL: 'K4BAD' }), 'import')!, twice = log.addQso(rec({ CALL: 'K1ZZZ', TIME_ON: '151000' }), 'import')!;
-  const f = fake({ books: [{ id: 'b1' }], lose: 'K4BAD', stored: [{ id: 'old', logbookId: 'b1', call: 'K1ZZZ', stationCallsign: 'N0CALL', timestamp: '2025-03-01T15:00:00+00:00', band: 20, mode: 'CW' }] });
+  const f = fake({ books: [{ id: 'b1', name: 'Home' }], lose: 'K4BAD', stored: [{ id: 'old', logbookId: 'file', call: 'K1ZZZ', stationCallsign: 'N0CALL', timestamp: '2025-03-01T15:00:00+00:00', band: 20, mode: 'CW' }] });
   const r = await wrlSync(cfg, log, { ...fast, fetchImpl: f.impl });
   assert.deepEqual([r.file, r.uploaded, r.refused, r.left, f.n('POST'), f.n('POST', '/v1/logbooks')], [true, 231, 1, 0, 0, 0], r.error);
   assert.match(wrlForRows(cfg, log, [lost.id]).get(lost.id)!.error!, /Not in the log there/);
@@ -109,7 +109,7 @@ test('many new QSOs, and one without a frequency, go as a file and get their ids
 test('an import they stop part way: what arrived is kept, the rest waits for the next run', async () => {
   const { cfg, log } = setup();
   many(log, 12);
-  const r = await wrlSync(cfg, log, { ...fast, fileAt: 5, fetchImpl: fake({ books: [{ id: 'b1' }], lose: 'K3AAB', end: { status: 'failed', errorCode: 'QUOTA_EXCEEDED' } }).impl });
+  const r = await wrlSync(cfg, log, { ...fast, fileAt: 5, fetchImpl: fake({ books: [{ id: 'b1', name: 'home' }], lose: 'K3AAB', end: { status: 'failed', errorCode: 'QUOTA_EXCEEDED' } }).impl });
   assert.deepEqual([r.ok, r.uploaded, r.left, wrlStatus(cfg, log).counts.waiting], [false, 11, 1, 1]);
   assert.match(r.error!, /QUOTA_EXCEEDED/);
 });
@@ -123,7 +123,7 @@ test('an edit changes only what changed, by id, and empties what was emptied; a 
   assert.equal(wrlForRows(cfg, log, [a.id]).get(a.id)!.status, 'changed');
   await wrlSync(cfg, log, { ...fast, fetchImpl: f.impl });
   assert.deepEqual(f.calls.find((c) => c.method === 'PATCH')!.body, { rstSent: '579', gridsquare: null });
-  const f2 = fake({ books: [{ id: 'new' }] });
+  const f2 = fake({ books: [{ id: 'new-home', name: 'home' }] });
   log.editQso(a.id, { rstSent: '559' });
   await wrlSync(cfg, log, { ...fast, fetchImpl: f2.impl });
   assert.equal(f2.there().length, 1);
@@ -150,21 +150,43 @@ test('deleted QSOs come off; many at once are held; two that are one contact the
   assert.equal(f.there().length, 0);
 });
 
-test('a refused QSO keeps its reason; several logbooks without a default are asked about; a deleted logbook is refilled', async () => {
+test('a refused QSO keeps its reason; a logbook named after the profile is used; a deleted logbook is refilled', async () => {
   const { cfg, log } = setup();
   const a = log.addQso(rec(), 'import')!;
-  const two = [{ id: 'b1' }, { id: 'b2' }];
-  assert.match((await wrlSync(cfg, log, { ...fast, fetchImpl: fake({ books: two }).impl })).error!, /several logbooks/);
-  const f = fake({ books: two, standard: 'b2', refuse: 'K1ZZZ' });
+  const books = [{ id: 'b1', name: 'HOME' }, { id: 'b2', name: 'Something else' }];
+  const f = fake({ books, refuse: 'K1ZZZ' });
   await wrlSync(cfg, log, { ...fast, fetchImpl: f.impl });
-  assert.deepEqual([wrlForRows(cfg, log, [a.id]).get(a.id)!.error, f.calls.at(-1)!.body!.logbookId], ['Not a callsign. (call)', 'b2']);
+  assert.deepEqual([wrlForRows(cfg, log, [a.id]).get(a.id)!.error, f.calls.at(-1)!.body!.logbookId, f.n('POST', '/v1/logbooks')], ['Not a callsign. (call)', 'b1', 0]);
   await wrlSync(cfg, log, { ...fast, fetchImpl: f.impl });
   assert.equal(f.n('POST'), 1, 'not sent again unchanged');
-  await wrlSync(cfg, log, { ...fast, fetchImpl: fake({ books: two }).impl, retryErrors: true });
+  await wrlSync(cfg, log, { ...fast, fetchImpl: fake({ books }).impl, retryErrors: true });
   log.addQso(rec({ CALL: 'K2NEW' }), 'import');
-  const g = fake({ books: [{ id: 'b3' }] });
+  const g = fake({ books: [{ id: 'b3', name: 'home' }] });
   await wrlSync(cfg, log, { ...fast, fetchImpl: g.impl });
-  assert.deepEqual(g.there().map((t) => t.call).sort(), ['K1ZZZ', 'K2NEW']);
+  assert.deepEqual(g.there().map((t) => [t.call, t.logbookId]).sort(), [['K1ZZZ', 'b3'], ['K2NEW', 'b3']]);
+});
+
+test('a QSO whose profile changes leaves the old logbook for the new one', async () => {
+  const { cfg, log } = setup();
+  const a = log.addQso(rec(), 'import')!;
+  const f = fake();
+  await wrlSync(cfg, log, { ...fast, fetchImpl: f.impl });
+  log.db.prepare("UPDATE qsos SET station = 'old' WHERE id = ?").run(a.id);
+  assert.equal(wrlForRows(cfg, log, [a.id]).get(a.id)!.status, 'changed', 'goes to the other logbook');
+  const r = await wrlSync(cfg, log, { ...fast, fetchImpl: f.impl });
+  assert.deepEqual([r.deleted, r.uploaded, f.there().map((t) => t.logbookId)], [1, 1, ['new-old']]);
+  assert.equal((await wrlSync(cfg, log, { ...fast, fetchImpl: f.impl })).uploaded, 0);
+});
+
+test('one profile: the account default, its only logbook, or a question when there are several', async () => {
+  const stations = parseStations('callsign: N0CALL\nstations:\n  - id: home\n    grid: DM79wa\n    dxcc: 291\n');
+  const cfg = { stations, qrzLogbooks: {}, wrlKey: KEY } as unknown as Config, log = new Log(':memory:', stations);
+  log.addQso(rec(), 'import');
+  const two = [{ id: 'b1', name: 'A' }, { id: 'b2', name: 'B' }];
+  assert.match((await wrlSync(cfg, log, { ...fast, fetchImpl: fake({ books: two }).impl })).error!, /several logbooks/);
+  const f = fake({ books: two, standard: 'b2' });
+  await wrlSync(cfg, log, { ...fast, fetchImpl: f.impl });
+  assert.equal(f.there()[0].logbookId, 'b2');
 });
 
 test('a refused key stops automatic runs until it changes; a short 429 is waited out, a long one ends the run; no key is kept', async () => {
