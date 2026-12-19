@@ -36,6 +36,8 @@ export interface TrackState {
   tx?: boolean;
   /** how putting the rig back went at the end */
   restore?: { ok: boolean; warnings: string[] };
+  /** Receive only, on this downlink instead of the satellite's own (SSTV from the ISS on 437.550 MHz): no uplink. */
+  listen?: { hz: number; mode: string; by?: string };
 }
 
 /** Hamlib mode for a SatNOGS mode name. */
@@ -106,6 +108,8 @@ export class Tracker {
     const l = look(sat.rec, o.obs, at);
     if (!l) return null;
     const { txs, info } = sat;
+    const ls = this.state.listen;
+    if (ls) return { az: l.az, el: l.el, down: { nominalHz: ls.hz, hz: Math.round(doppler(ls.hz, l.rangeRate, 'down')), mode: ls.mode, set: null } as Side, up: null, toneHz: null };
     const p = this.state.link ? info.also?.find((x) => x.description === this.state.link) ?? info.primary : info.primary;
     // A linear transponder: the offset moves within the passband (inverting moves the uplink the other way)
     const off = this.state.offsetHz;
@@ -257,7 +261,11 @@ export async function arm(cfg: Config, log: Log, b: Record<string, unknown>, lin
     throw new Bad(`the ${p.sat} pass rises at ${p.aos.slice(11, 16)} UTC; Doppler tracking can be armed from 15 minutes before AOS, so the rig stays yours until then`);
   }
   const info = satInfo(t, loadTransmitters(log).get(t.norad) ?? []);
-  if (!info.primary?.downlink && !info.primary?.uplink) throw new Bad(`no frequencies known for ${info.sat}`);
+  // receive only on a frequency the page names (SSTV): an amateur satellite downlink on 2 m or 70 cm
+  const listenHz = b.listenHz === undefined ? undefined : Number(b.listenHz);
+  if (listenHz !== undefined && !(Number.isInteger(listenHz) && ((listenHz >= 144e6 && listenHz <= 148e6) || (listenHz >= 420e6 && listenHz <= 450e6)))) throw new Bad('listenHz: a downlink in Hz, on 2 m or 70 cm');
+  const listenMode = listenHz === undefined ? undefined : rigMode(typeof b.listenMode === 'string' ? b.listenMode : 'FM');
+  if (listenHz === undefined && !info.primary?.downlink && !info.primary?.uplink) throw new Bad(`no frequencies known for ${info.sat}`);
   const follow = typeof b.link === 'string' && b.link !== info.primary?.description ? b.link : undefined;
   if (follow && !info.also?.some((x) => x.description === follow)) throw new Bad(`${info.sat} has no transponder called ${follow}`);
   // Re-arming: the previous tracker finishes (and puts its rig back) before the new one starts
@@ -273,6 +281,7 @@ export async function arm(cfg: Config, log: Log, b: Record<string, unknown>, lin
   const tr = new Tracker(log, cfg, link ?? ownLink, () => { own?.close(); release(); }, {
     norad, sat: info.sat, rig, aos: new Date(p.aos).toISOString(), los: new Date(p.los).toISOString(), maxEl: p.maxEl, offsetHz: 0, intervalS, ...(follow ? { link: follow } : {}),
   });
+  if (listenHz !== undefined) tr.state.listen = { hz: listenHz, mode: listenMode!, ...(typeof b.by === 'string' ? { by: b.by.slice(0, 20) } : {}) };
   trackers.set(log, tr);
   tr.start();
   return tr.state;

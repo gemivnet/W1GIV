@@ -123,6 +123,13 @@ class FakePlatform implements Platform {
   async noiseStart() { this.calls.push('noiseStart'); return ''; }
   async noiseDrain() { return { blocks: [], device: 'radio-in', error: '', idleMs: 0 }; }
   async noiseStop() { this.calls.push('noiseStop'); }
+  pcm = Buffer.alloc(0);
+  async pcmDrain() { const b = this.pcm; this.pcm = Buffer.alloc(0); return b; }
+  playing = false;
+  played: Buffer | null = null;
+  async playStart(device: string, path: string) { this.calls.push(`play ${device}`); this.played = readFileSync(path); this.playing = true; return ''; }
+  async playState() { return { playing: this.playing, error: '' }; }
+  async playStop() { this.calls.push('playStop'); this.playing = false; }
   async vnaFind() { return null; }
   async vnaRun() { return []; }
   async vnaClose() {}
@@ -147,6 +154,7 @@ function fakeServer(handle: Handler) {
     seen.push({ path, body, headers: init.headers as Record<string, string> });
     const out = handle(path, body);
     if (out instanceof Error) return new Response(JSON.stringify({ error: out.message }), { status: Number((out as { status?: number }).status ?? 500) });
+    if (Buffer.isBuffer(out)) return new Response(out, { status: 200 });
     return new Response(JSON.stringify(out ?? {}), { status: 200 });
   }) as unknown as typeof fetch;
   return { f, seen };
@@ -478,4 +486,117 @@ test('agent: the CI-V bus serves each radio on its own port, says which answer, 
   assert.equal(a.jobs.civ?.state, 'off');
   assert.ok(p.calls.includes('serialClose /dev/ttyUSB1'));
   assert.equal(a.civRadios.length, 0);
+});
+
+
+// ── SSTV ───────────────────────────────────────────────────────────────────────────────────────────────────────
+/** A rigctld that keeps PTT: 'T 1' / 'T 0' set it, 't' reads it. */
+async function fakeRigctld() {
+  const { createServer } = await import('node:net');
+  const st = { ptt: 0, log: [] as string[] };
+  const srv = createServer((c) => c.on('data', (d) => {
+    for (const line of d.toString().split('\n').filter(Boolean)) {
+      st.log.push(line);
+      if (/^T [01]$/.test(line)) { st.ptt = Number(line[2]); c.write('RPRT 0\n'); } else if (line === 't') c.write(`${st.ptt}\n`); else c.write('RPRT -1\n');
+    }
+  }));
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+  return { st, port: (srv.address() as { port: number }).port, close: () => srv.close() };
+}
+
+function sstvWav(samples: number): Buffer {
+  const b = Buffer.alloc(44 + samples * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + samples * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(12000, 24); b.writeUInt32LE(24000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(samples * 2, 40);
+  for (let i = 0; i < samples; i++) b.writeInt16LE(20000, 44 + i * 2);
+  return b;
+}
+
+test('agent: SSTV listening starts the capture without the Noise job and posts the audio at 12 kHz', async () => {
+  let listen = true;
+  const audio: unknown[] = [];
+  const { a, p } = agentWith((path, body) => {
+    if (path === '/api/station/hello') return HELLO({ config: { radio: { model: 3070, port: '/dev/ttyUSB0' }, audio: { playback: 'radio-out', capture: 'radio-in' }, jobs: { noise: false } } });
+    if (path === '/api/sstv/agent') return { listen };
+    if (path === '/api/sstv/agent/audio') { audio.push(body); return { took: 1 }; }
+    return {};
+  });
+  await a.helloStep();
+  a.stationOn = true;
+  await a.noiseStep();
+  assert.ok(!p.calls.includes('noiseStart'), 'nothing to capture for yet');
+  await a.sstvStep();
+  assert.equal(a.sstvListen, true);
+  await a.noiseStep();
+  assert.ok(p.calls.includes('noiseStart'), 'the capture runs for SSTV');
+  p.pcm = Buffer.from([1, 0, 2, 0]);
+  await a.sstvStep();
+  assert.deepEqual(audio, [{ rate: 12000, pcm: Buffer.from([1, 0, 2, 0]).toString('base64') }]);
+  listen = false;
+  await a.sstvStep();
+  await a.noiseStep();
+  assert.ok(p.calls.includes('noiseStop'), 'and stops when SSTV no longer listens');
+});
+
+test('agent: an SSTV picture keys the radio, plays at WSJT-X\'s level, unkeys at the end and reports it once', async () => {
+  const rig = await fakeRigctld();
+  const reports: unknown[] = [];
+  let job: { id: number; seconds: number } | undefined = { id: 5, seconds: 2 };
+  const { a, p, home } = agentWith((path, body) => {
+    if (path === '/api/station/hello') return HELLO({ config: { radio: { model: 3070, port: '/dev/ttyUSB0', rigctldPort: rig.port }, audio: { playback: 'radio-out', capture: 'radio-in' } } });
+    if (path === '/api/sstv/agent') { reports.push((body as { playing?: unknown }).playing); const j = job; job = undefined; return { listen: false, ...(j ? { job: j } : {}) }; }
+    if (path === '/api/sstv/agent/wav/5') return sstvWav(100);
+    return {};
+  });
+  // WSJT-X's Pwr slider at -6.0 dB
+  const ini = join(home, 'WSJT-X.ini');
+  writeFileSync(ini, '[Common]\nOutAttenuation=60\n');
+  p.wsjtxIni = () => ini;
+  await a.helloStep();
+  a.stationOn = true;
+  try {
+    await a.sstvStep();
+    assert.equal(rig.st.ptt, 1, 'keyed');
+    assert.deepEqual(p.calls.filter((c) => c.startsWith('play ')), ['play radio-out']);
+    assert.equal(p.played!.readInt16LE(44), Math.round(20000 * Math.pow(10, -6 / 20)), 'the samples are scaled to WSJT-X\'s level');
+    await a.sstvStep();
+    assert.equal(rig.st.ptt, 1, 'still keyed while it plays');
+    p.playing = false;
+    await a.sstvStep();
+    assert.equal(rig.st.ptt, 0, 'unkeyed when it ends');
+    await a.sstvStep();
+    assert.deepEqual(reports.slice(0, 4), [undefined, { id: 5, state: 'playing' }, { id: 5, state: 'done' }, undefined]);
+  } finally { rig.close(); }
+});
+
+test('agent: an SSTV picture stops on a cancel from the server and after 10 s without it', async () => {
+  const rig = await fakeRigctld();
+  let answer: unknown = { listen: false, job: { id: 7, seconds: 60 } };
+  const { a, p, tick } = agentWith((path) => {
+    if (path === '/api/station/hello') return HELLO({ config: { radio: { model: 3070, port: '/dev/ttyUSB0', rigctldPort: rig.port }, audio: { playback: 'radio-out', capture: 'radio-in' } } });
+    if (path === '/api/sstv/agent') return answer instanceof Error ? answer : answer;
+    if (path.startsWith('/api/sstv/agent/wav/')) return sstvWav(100);
+    return {};
+  });
+  await a.helloStep();
+  a.stationOn = true;
+  try {
+    await a.sstvStep();
+    assert.equal(rig.st.ptt, 1);
+    answer = { listen: false, cancel: 7 };
+    await a.sstvStep();
+    assert.equal(rig.st.ptt, 0, 'cancel unkeys');
+    assert.ok(p.calls.includes('playStop'));
+    // a new picture, then the server goes away
+    answer = { listen: false, job: { id: 8, seconds: 60 } };
+    await a.sstvStep(); await a.sstvStep();
+    assert.equal(a.sstv?.id, 8);
+    assert.equal(rig.st.ptt, 1);
+    answer = Object.assign(new Error('down'), { status: 502 });
+    tick(5000); await a.sstvStep();
+    assert.equal(rig.st.ptt, 1, 'a few seconds without the server are not enough');
+    tick(6000); await a.sstvStep();
+    assert.equal(rig.st.ptt, 0, 'over 10 s: unkeyed');
+    assert.equal(a.sstv?.state, 'stopped');
+  } finally { rig.close(); }
 });

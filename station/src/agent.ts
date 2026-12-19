@@ -12,6 +12,10 @@
 //                 WSJT-X that quits by itself is not started again (it may have been closed on purpose): the job
 //                 says so within 30 s and the site offers Start WSJT-X.
 //   noise         the receive audio, every block, to the Noise page. Receive only.
+//   sstv          the receive audio at 12 kHz to the server while it decodes SSTV; and an SSTV picture the operator
+//                 sent from the site: the app keys the radio over rigctld, plays the WAV into the radio's sound card at
+//                 WSJT-X's own output level, and unkeys at the end, on a stop from the server, or after 10 s without
+//                 the server (never waiting for anything else). One picture at a time.
 //   vna           the NanoVNA's shell commands from the server, port open only while there is work.
 //   civ           a CI-V bus (CT-17) with several old Icoms: each served as its own rigctld port (civ.ts), receive and
 //                 memory control only (nothing on it can transmit). A radio not used for a minute is asked its frequency,
@@ -22,7 +26,7 @@
 //                 97.213(b) asks for no more than 3 minutes. Nothing is started again when the server comes back.
 import { createHash } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, createWriteStream } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, createWriteStream, unlinkSync } from 'node:fs';
 import { hostname, networkInterfaces, tmpdir, arch } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -31,6 +35,7 @@ import type { Client } from './client.js';
 import { editIni, wantedSettings } from './ini.js';
 import { log, logChange } from './log.js';
 import { parseModels, powerOn, rigHealth, rigQuery, syncRadioClock, type RigModel } from './rigctl.js';
+import { iniValue } from './ini.js';
 import type { Devices, Platform } from './platform/types.js';
 import { RELEASE_PUBLIC_KEY, releaseSigned } from './release-key.js';
 import { CivBus, CivRadio, serveRadio } from './civ.js';
@@ -91,6 +96,10 @@ export class Agent {
   // noise
   private noiseStarted = false;
   private nextNoiseStart = 0;
+  // sstv
+  sstvListen = false;
+  sstv: { id: number; state: 'playing' | 'done' | 'stopped' | 'error'; error?: string; startedAt: number; seconds: number; path: string } | null = null;
+  private sstvOk = 0;
   // vna
   private vnaLastUse = 0;
   private vnaOpen = false;
@@ -458,7 +467,8 @@ export class Agent {
   // ── noise: the receive audio meter ───────────────────────────────────────────────────────────────────────────
   async noiseStep(): Promise<number> {
     const device = this.config.audio?.capture;
-    if (!this.stationOn || !this.on('noise') || !device) { if (this.noiseStarted) { await this.p.noiseStop(); this.noiseStarted = false; } this.set('noise', 'off'); return 5000; }
+    // the capture also feeds SSTV pictures: it runs while either wants it, the meter is posted only for the Noise page
+    if (!this.stationOn || !(this.on('noise') || this.sstvListen) || !device) { if (this.noiseStarted) { await this.p.noiseStop(); this.noiseStarted = false; } this.set('noise', 'off'); return 5000; }
     let d = await this.p.noiseDrain().catch(() => null);
     if ((!this.noiseStarted || (d && d.idleMs > 10_000)) && this.now() >= this.nextNoiseStart) {
       const e = await this.p.noiseStart(device).catch((x: Error) => x.message);
@@ -466,6 +476,7 @@ export class Agent {
       logChange('noise.device', this.noiseStarted ? `listening to ${device}` : `could not listen: ${e}`);
       d = await this.p.noiseDrain().catch(() => null);
     }
+    if (!this.on('noise')) { this.set('noise', this.noiseStarted ? 'ok' : 'waiting', 'listening for SSTV only'); return 1000; }
     const body = `{"sent":${this.now()},"device":${JSON.stringify(d?.device ?? '')},"error":${JSON.stringify(d?.error ?? '')},"blocks":${JSON.stringify(d?.blocks ?? [])}}`;
     try {
       const r = await this.client.call<{ pollMs?: number }>('/api/noise/audio', body, 5000);
@@ -474,6 +485,91 @@ export class Agent {
       return r.pollMs && r.pollMs > 0 ? r.pollMs : 1000;
     } catch (e) { this.set('noise', 'error', (e as Error).message); return 5000; }
   }
+
+  // ── SSTV ─────────────────────────────────────────────────────────────────────────────────────────────────────
+  /** WSJT-X's own transmit level (its Pwr slider, [Common] OutAttenuation in tenths of a dB), so a picture drives the
+   * radio as FT8 does at the same Windows playback level. 1 when it cannot be read. */
+  wsjtxGain(): number {
+    try {
+      const v = Number(iniValue(readFileSync(this.p.wsjtxIni(), 'utf8'), 'Common', 'OutAttenuation'));
+      return Number.isFinite(v) && v >= 0 && v <= 999 ? Math.pow(10, -v / 200) : 1;
+    } catch { return 1; }
+  }
+
+  /** PTT over the station's rigctld: 'T 1' or 'T 0', then read back. True when the radio says it took it. */
+  async ptt(on: boolean): Promise<boolean> {
+    for (let i = 0; i < 3; i++) {
+      try {
+        await rigQuery(this.rigPort(), [`T ${on ? 1 : 0}`], (t) => /RPRT -?\d+/.test(t), 3000);
+        const t = await rigQuery(this.rigPort(), ['t'], (x) => x.includes('\n'), 3000);
+        if (t.trim().split('\n')[0]!.trim() === (on ? '1' : '0')) return true;
+      } catch { /* tried again */ }
+    }
+    return false;
+  }
+
+  /** End the picture: sound off first, then the radio back to receive. */
+  async sstvEnd(state: 'done' | 'stopped' | 'error', why?: string): Promise<void> {
+    const s = this.sstv;
+    if (!s || s.state !== 'playing') return;
+    await this.p.playStop().catch(() => {});
+    const off = await this.ptt(false);
+    s.state = state; s.error = off ? why : `${why ? `${why}; ` : ''}the radio did not confirm it went back to receive`;
+    log('sstv', `picture ${s.id} ${state}${s.error ? `: ${s.error}` : ''}`);
+    try { unlinkSync(s.path); } catch { /* gone */ }
+  }
+
+  async sstvStart(job: { id: number; seconds: number }): Promise<void> {
+    const device = this.config.audio?.playback;
+    const path = join(tmpdir(), `w1giv-sstv-${job.id}.wav`);
+    this.sstv = { id: job.id, state: 'playing', startedAt: this.now(), seconds: job.seconds, path };
+    const fail = (why: string) => { this.sstv!.state = 'error'; this.sstv!.error = why; log('sstv', `picture ${job.id} not sent: ${why}`); };
+    if (!device) return fail('no playback device set for the radio');
+    let wav: Buffer;
+    try { wav = await this.client.bytes(`/api/sstv/agent/wav/${job.id}`); } catch (e) { return fail(`could not fetch it: ${(e as Error).message}`); }
+    const at = wav.indexOf('data');
+    if (wav.toString('latin1', 0, 4) !== 'RIFF' || at < 0) return fail('the server sent something that is not a WAV file');
+    const g = this.wsjtxGain();
+    if (g < 1) for (let i = at + 8; i + 1 < wav.length; i += 2) wav.writeInt16LE(Math.round(wav.readInt16LE(i) * g), i);
+    writeFileSync(path, wav);
+    if (!(await this.ptt(true))) { await this.ptt(false); return fail('the radio did not key (rigctld)'); }
+    const e = await this.p.playStart(device, path).catch((x: Error) => x.message);
+    if (e) { await this.ptt(false); return fail(e); }
+    log('sstv', `picture ${job.id}: keyed, playing ${job.seconds} s at ${Math.round(20 * Math.log10(g) * 10) / 10} dB`);
+  }
+
+  async sstvStep(): Promise<number> {
+    const s = this.sstv;
+    if (s?.state === 'playing') {
+      const st = await this.p.playState().catch(() => ({ playing: false, error: 'the player did not answer' }));
+      if (!st.playing) await this.sstvEnd(st.error ? 'error' : 'done', st.error || undefined);
+      else if (this.now() - s.startedAt > (s.seconds + 10) * 1000) await this.sstvEnd('error', 'it ran past its length');
+    }
+    const playing = this.sstv ? { id: this.sstv.id, state: this.sstv.state, ...(this.sstv.error ? { error: this.sstv.error } : {}) } : undefined;
+    let r: { listen?: boolean; job?: { id: number; seconds: number }; cancel?: number; pollMs?: number };
+    try {
+      r = await this.client.call('/api/sstv/agent', { listening: this.sstvListen && this.noiseStarted, canPlay: !!this.config.audio?.playback && this.manage() && this.stationOn, device: this.config.audio?.capture ?? '', playing }, 5000);
+      this.sstvOk = this.now(); this.serverOk();
+    } catch {
+      // the site is the operator's control: without it a picture stops within 10 s
+      if (this.sstv?.state === 'playing' && this.now() - this.sstvOk > 10_000) await this.sstvEnd('stopped', 'the server stopped answering');
+      return this.sstv?.state === 'playing' ? 1000 : 5000;
+    }
+    // a finished picture is reported once, then forgotten
+    if (playing && playing.state !== 'playing') this.sstv = null;
+    if (r.cancel && this.sstv?.state === 'playing' && r.cancel === this.sstv.id) await this.sstvEnd('stopped', 'stopped from the site');
+    if (r.job && !this.sstv) await this.sstvStart(r.job);
+    this.sstvListen = !!r.listen;
+    if (this.noiseStarted) {
+      const pcm = await this.p.pcmDrain().catch(() => Buffer.alloc(0));
+      if (this.sstvListen && pcm.length) await this.client.call('/api/sstv/agent/audio', { rate: 12_000, pcm: pcm.toString('base64') }, 10_000).catch(() => {});
+    }
+    this.set('sstv', this.sstv?.state === 'playing' ? 'sending' : this.sstvListen ? (this.noiseStarted ? 'listening' : 'waiting') : 'off');
+    return this.sstv?.state === 'playing' ? 1000 : r.pollMs && r.pollMs > 0 ? r.pollMs : 3000;
+  }
+
+  /** The app is stopping (an update, a signal): never leave the radio keyed. */
+  async sstvAbort(): Promise<void> { if (this.sstv?.state === 'playing') await this.sstvEnd('stopped', 'the station app stopped'); }
 
   // ── control link ─────────────────────────────────────────────────────────────────────────────────────────────
   // Its own check of the server every 15 s (the other jobs may all be off, and hello waits on a device scan), so a

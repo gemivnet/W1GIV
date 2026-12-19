@@ -3,7 +3,7 @@
 A self-hosted station manager for amateur radio: operating, logging, QSLs, awards, rigs, memories, antennas, station
 profiles, spots, satellites and nets, in one web app on your own server. One log for every QSO you have made, split
 by the place you made it from, kept in step with **Logbook of The World**, **QRZ Logbook**, **Club Log**, **HamQTH** and **World Radio League**. FT8 and
-FT4 through **WSJT-X**, run entirely from the browser.
+FT4 through **WSJT-X**, run entirely from the browser, and **SSTV** pictures received and sent.
 
 **Documentation: [w1giv.com](https://w1giv.com)** · [Releases](https://github.com/gemivnet/W1GIV/releases) ·
 [Quick start](docs/getting-started/quick-start.md)

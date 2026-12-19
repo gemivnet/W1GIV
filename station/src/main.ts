@@ -83,8 +83,8 @@ async function main(argv: string[]): Promise<number> {
     stop.stopped = true;
     // WSJT-X and rigctld keep running: stopping the app (an update) must not drop the station off the air
     log('station', `${sig}: stopping (WSJT-X and rigctld keep running)`);
-    p.close();
-    setTimeout(() => process.exit(0), 500);
+    // an SSTV picture going out stops and the radio goes back to receive before anything closes
+    void a.sstvAbort().finally(() => { p.close(); setTimeout(() => process.exit(0), 500); });
   };
   process.on('SIGINT', () => end('SIGINT'));
   process.on('SIGTERM', () => end('SIGTERM'));
@@ -93,6 +93,7 @@ async function main(argv: string[]): Promise<number> {
   loop('rigctld', () => a.rigStep(), stop);
   loop('drive', () => a.driveStep(), stop);
   loop('noise', () => a.noiseStep(), stop);
+  loop('sstv', () => a.sstvStep(), stop);
   loop('vna', () => a.vnaStep(), stop);
   loop('civ', () => a.civStep(), stop);
   loop('link', () => a.linkStep(), stop);

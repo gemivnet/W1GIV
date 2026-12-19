@@ -264,7 +264,7 @@ async function tune(cfg: Config, log: Log, b: Record<string, unknown>): Promise<
   }
   // US 60 m rules and band edges are checked inside runTune, against the frequency the radio is really on
   if (BUSY.has(log)) throw new TuneError('a tune is already running');
-  const held = hubFor(log, cfg).heldReason();
+  const held = hubFor(log, cfg).heldReason(false);
   if (held) throw new TuneError(`transmitting is held: ${held}`);
   const release = acquireRig(log, id, 'the tune carrier');
   BUSY.add(log);
@@ -291,7 +291,7 @@ async function tuner(cfg: Config, log: Log) {
   const rig = id ? getRig(log, id) : undefined;
   if (!id || !rig) throw new TuneError('no active rig');
   if (BUSY.has(log)) throw new TuneError('a tune is already running');
-  const held = hubFor(log, cfg).heldReason();
+  const held = hubFor(log, cfg).heldReason(false);
   if (held) throw new TuneError(`transmitting is held: ${held}`);
   const release = acquireRig(log, id, 'the tuner');
   BUSY.add(log);

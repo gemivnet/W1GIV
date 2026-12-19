@@ -50,7 +50,17 @@ export class NoiseMeter {
   private buf = Buffer.alloc(0);
   private out: [number, number, number, number][] = [];
   lastBlock = 0;
+  // the same audio at 12 kHz for SSTV (each 4 samples averaged, as the Windows host does), up to 10 s
+  private pcm12: number[] = [];
+  private decAcc = 0;
+  private decN = 0;
+  private odd: number | null = null;
   push(chunk: Buffer, now = Date.now()): void {
+    let i = 0;
+    if (this.odd !== null && chunk.length) { this.decimate(Buffer.from([this.odd, chunk[0]!]).readInt16LE(0)); i = 1; this.odd = null; }
+    for (; i + 1 < chunk.length; i += 2) this.decimate(chunk.readInt16LE(i));
+    if (i < chunk.length) this.odd = chunk[i]!;
+    if (this.pcm12.length > 120_000) this.pcm12.splice(0, this.pcm12.length - 120_000);
     this.buf = Buffer.concat([this.buf, chunk]);
     const bytes = BLOCK * 2;
     const blocks = Math.floor(this.buf.length / bytes);
@@ -66,4 +76,12 @@ export class NoiseMeter {
     if (this.out.length > 1200) this.out.splice(0, this.out.length - 1200);
   }
   drain(): [number, number, number, number][] { const o = this.out; this.out = []; return o; }
+  private decimate(v: number): void { this.decAcc += v; if (++this.decN === 4) { this.pcm12.push(Math.trunc(this.decAcc / 4)); this.decAcc = 0; this.decN = 0; } }
+  /** The 12 kHz audio since the last call, s16le. */
+  drainPcm(): Buffer {
+    const b = Buffer.alloc(this.pcm12.length * 2);
+    this.pcm12.forEach((v, k) => b.writeInt16LE(v, k * 2));
+    this.pcm12 = [];
+    return b;
+  }
 }

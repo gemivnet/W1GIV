@@ -1,6 +1,6 @@
 ---
 title: "All features"
-description: Everything W1GIV does, as a list. Logging kept in step with LoTW, QRZ Logbook, Club Log, HamQTH and World Radio League; FT8 and FT4 through WSJT-X from the browser; DXCC, WAS, WAZ and VUCC awards; radios through hamlib rigctld; CHIRP memories; a scanner; SWR and noise checks; a NanoVNA; satellites with Doppler tracking; nets, contests with Cabrillo, spots and the Part 97 rules.
+description: Everything W1GIV does, as a list. Logging kept in step with LoTW, QRZ Logbook, Club Log, HamQTH and World Radio League; FT8 and FT4 through WSJT-X from the browser; SSTV pictures received and sent; DXCC, WAS, WAZ and VUCC awards; radios through hamlib rigctld; CHIRP memories; a scanner; SWR and noise checks; a NanoVNA; satellites with Doppler tracking; nets, contests with Cabrillo, spots and the Part 97 rules.
 ---
 
 # All features
@@ -11,7 +11,7 @@ in the rest of these docs; [What the web app does](operating/features.md) walks 
 
 Each new or changed feature is added here in the same change that makes it.
 
-**On this page:** [FT8 and WSJT-X](#ft8-ft4-and-digital-modes-through-wsjt-x) ·
+**On this page:** [FT8 and WSJT-X](#ft8-ft4-and-digital-modes-through-wsjt-x) · [SSTV](#sstv) ·
 [Logbook](#logbook) · [Station locations](#station-locations-profiles) · [LoTW](#logbook-of-the-world-lotw) ·
 [QRZ Logbook](#qrz-logbook) · [Club Log](#club-log) · [HamQTH](#hamqth) · [World Radio League](#world-radio-league) · [QSL cards](#paper-qsl-cards) · [Lookup](#callsign-lookup) ·
 [DXCC](#dxcc-entities-and-zones) · [Awards](#awards) · [Map](#map) · [Radios](#radios) ·
@@ -300,6 +300,44 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
   4739) with your call, grid and antenna, batched at most every 5 minutes.
 - **LoTW user list** (`W1GIV_LOTW_USERS=off` turns it off): ARRL's public LoTW activity list is fetched weekly, so a station that never uploads, or has not for a
   year, is flagged and an unconfirmed contact with it is not counted as a reason to call.
+
+## SSTV
+
+A tab of the Digital page. The server decodes and encodes the pictures itself; the station app streams the radio's
+receive audio to it and plays a picture into the radio's sound card. No SSTV program is needed on the station computer.
+
+- **Switch to SSTV** halts WSJT-X if it is transmitting, holds it (Enable Tx is turned straight off again while SSTV is
+  on) and tunes the band's SSTV frequency in USB data: 3.845, 7.171, 14.230, 21.340 or 28.680 MHz, the ARRL band
+  plan's. **Back to FT8** puts the radio's frequency and mode back and lets WSJT-X go. Nothing changes before the button
+  is pressed, and SSTV stays on across a server restart. Tune and SWR still work while it is on.
+- **Fourteen modes received**: Robot 36 and 72, Martin 1 and 2, Scottie 1, 2 and DX, PD 50, 90, 120, 160, 180, 240 and
+  290, told apart by the VIS header (timings from JL Barber's Dayton paper, 2000).
+- **Pictures that hold together**: the start of each line is found from its sync pulse, and the line rate is fitted
+  across the picture, so a sound card whose clock is off by a fraction of a percent does not slant it. A sender up to
+  about 120 Hz off frequency is measured and followed.
+- **The picture coming in**, line by line on the page, with its mode and how far off frequency the sender is.
+- **Every picture kept**, received and sent, in the database. A picture cut off partway is kept and marked partial
+  (8 seconds without a sync line ends it).
+- **The sender's call**: the FSK ID MMSSTV and QSSTV send after a picture (6-bit characters at 45.45 baud, checksum
+  checked) is read and shown with the picture.
+- **Log from a picture**: one click opens the call (from the FSK ID), the reports (595 by default) and Log; the contact
+  goes in as mode SSTV at the time and frequency the picture came in, and the picture links to it.
+- **Reply** sets up a reply card to that station, in the received picture's mode when it is one that can be sent, else
+  Scottie 1. A mode menu overrides it.
+- **Cards to send**: CQ, Reply and 73 cards with your call, their call, the report and your grid square, over a photo you
+  upload (JPEG, PNG, WebP or GIF, up to 8 MB) or a plain background; each of the three lines can be edited.
+- **Send** asks first, then keys the radio through the station app at the power the radio is set to, the same as FT8;
+  the audio is set to WSJT-X's own output level (its Pwr slider). The picture ends with your call as an FSK ID. Modes
+  sent: Robot 36 and 72, Martin 1 and 2, Scottie 1 and 2, PD 50 to PD 180; Scottie DX, PD 240 and PD 290 (over three
+  minutes) are receive only.
+- **Stops for sure**: Stop and Halt TX end a picture at once (the server also unkeys the radio over its own rigctld
+  link); the station app unkeys after 10 seconds without the server, after the picture's length plus 10 seconds, and
+  when it stops. While a picture goes out nothing else may retune or key the radio, and updates and restarts wait.
+- **License check before sending**: with a license class set, a picture is refused outside that class's phone and image
+  segments (47 CFR 97.305(c); Technicians on HF are refused, 97.307(f)(10)); receiving is never limited.
+- **Listen to the ISS**: on its next pass, the radio follows the Doppler shift on 437.550 MHz FM (ARISS events in
+  2026, Robot 36) or 145.800 MHz (earlier events, PD 120), decodes what comes down and puts the radio back after the
+  pass. Receive only.
 
 ## Logbook
 
@@ -817,7 +855,9 @@ The station app runs on the computer beside the radio. It links WSJT-X, rigctld 
 - **Halts on its own**: 60 seconds without the server while WSJT-X runs presses Halt, repeated until it works.
 - **Transmit level**: keeps the radio's ALC at or near zero by setting the sound card's playback level.
 - **Radio clock**: set when it is more than 2 minutes off.
-- **Receive audio** sent to the Noise page.
+- **Receive audio** sent to the Noise page, and at 12 kHz to the server while it decodes SSTV.
+- **SSTV pictures sent**: the app keys the radio over rigctld, plays the picture into the radio's sound card and
+  unkeys at the end, on Stop or Halt, or after 10 seconds without the server.
 
 ### Windows station app
 

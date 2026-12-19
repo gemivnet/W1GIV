@@ -25,6 +25,7 @@ import { HistoryCard, SessionCard } from '../components/digital/SessionCard';
 import { Strip } from '../components/digital/Strip';
 import { useAlerts, useAudio } from '../components/digital/useAlerts';
 import { useAdvice, useNow, useWsjtx } from '../components/digital/useWsjtx';
+import { SstvOnBanner, SstvTab } from '../components/digital/Sstv';
 
 /** A click during a contact arms; a second one within this does it. Closer together than the double-click it is a slip. */
 const ARM_MS = 4000, DOUBLE_CLICK_MS = 400;
@@ -40,6 +41,9 @@ export default function Digital() {
   const [advanced, setAdvanced] = useState(() => localStorage.getItem('digital.advanced') === '1');
   const toggleAdvanced = (v: boolean) => { setAdvanced(v); localStorage.setItem('digital.advanced', v ? '1' : '0'); };
   const [pop, setPop] = useState<'sounds' | 'help' | null>(null);
+  // the mode tab: FT8 and FT4 through WSJT-X, or SSTV (#sstv, so a link or a reload opens it)
+  const [tab, setTabState] = useState<'wsjtx' | 'sstv'>(() => (location.hash === '#sstv' ? 'sstv' : 'wsjtx'));
+  const setTab = (t: 'wsjtx' | 'sstv') => { setTabState(t); history.replaceState(null, '', t === 'sstv' ? '#sstv' : location.pathname + location.search); };
   // the first WSJT-X shown stays shown while it is online, whichever was heard from last
   const shownId = useRef<string | null>(null);
   const inst: WInstance | undefined = data?.instances.find((i) => i.id === pick) ?? data?.instances.find((i) => i.id === shownId.current && i.online) ?? data?.instances[0];
@@ -202,11 +206,24 @@ export default function Digital() {
   const best = advice?.best && bestRow && ctx && !radioDown && rowAction(bestRow, ctx) ? advice.best : null;
   const idle = !inst?.online ? 'WSJT-X has not been heard for a minute.' : radioDown ? 'No contact on.' : narrow ? 'No contact on. Tap a row to answer it: in each period calls to you come first, then the blue ones.' : 'No contact on. Click a row to answer it: in each period calls to you come first, then the blue ones.';
 
+  const tabs = <Seg label="Mode" value={tab} options={[{ value: 'wsjtx', label: 'FT8 / FT4' }, { value: 'sstv', label: 'SSTV' }]} onChange={setTab} />;
+  if (tab === 'sstv') return (
+    <>
+      <style>{DIGITAL_CSS}</style>
+      <header style={{ display: 'flex', alignItems: 'center', gap: '8px 12px', flexWrap: 'wrap' }}>
+        <h1>Digital</h1>
+        {tabs}
+      </header>
+      <SstvTab narrow={narrow} />
+    </>
+  );
+
   return (
     <>
       <style>{DIGITAL_CSS}</style>
       <header style={{ display: 'flex', alignItems: 'center', gap: '8px 12px', flexWrap: 'wrap' }}>
         <h1>Digital</h1>
+        {tabs}
         {data && data.instances.length > 1 && <Seg label="WSJT-X instance" value={inst!.id} options={data.instances.map((i) => ({ value: i.id, label: i.id }))} onChange={setPick} />}
         <Seg label="Detail" value={advanced ? 'a' : 's'} options={[{ value: 's', label: 'Simple' }, { value: 'a', label: 'Advanced' }]} onChange={(v) => toggleAdvanced(v === 'a')} />
         <div style={{ flex: 1 }} />
@@ -218,6 +235,7 @@ export default function Digital() {
         {!narrow && <HelpButton open={pop === 'help'} setOpen={(v) => setPop(v ? 'help' : null)} />}
       </header>
       <Confirmations inst={inst} push={toasts.push} />
+      <SstvOnBanner onOpen={() => setTab('sstv')} />
 
       <ActionBar inst={inst} rig={rig} bands={advice?.bands ?? []} act={act} narrow={narrow} tries={data?.firstTries} suggest={advice?.power ?? null} onHalt={halt} onCq={callCq} onStopCq={stopCq} cqArmed={armedNow?.target === 'CQ' ? armedNow.drop : null} />
 

@@ -1,6 +1,6 @@
 // Windows: the PowerShell host (station/windows/host.ps1) does the Windows-only work, one host per lane so a slow
 // device query never holds up an Enable Tx press: ui (volume, presses), watch (devices, processes, closing WSJT-X),
-// noise (receive audio), vna (the NanoVNA's serial port), civ (the CI-V bus's serial port).
+// noise (receive audio), play (an SSTV picture out), vna (the NanoVNA's serial port), civ (the CI-V bus's serial port).
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -69,6 +69,11 @@ export class WindowsPlatform implements Platform {
     return { blocks, device: r.device ?? '', error: r.error ?? '', idleMs: Number(r.idle) };
   }
   async noiseStop() { await this.lane('noise').call('noise.stop').catch(() => {}); }
+  async pcmDrain() { const r = await this.lane('noise').call<{ pcm: string }>('noise.pcm'); return Buffer.from(r.pcm ?? '', 'base64'); }
+  // playback has a lane of its own: a long noise read never delays a stop
+  playStart(device: string, path: string) { return this.lane('play').call<string>('play.start', { device, path }, 30_000); }
+  async playState() { const r = await this.lane('play').call<{ playing: boolean; error: string }>('play.state'); return { playing: !!r.playing, error: r.error ?? '' }; }
+  async playStop() { await this.lane('play').call('play.stop', {}, 10_000).catch(() => {}); }
 
   vnaFind() { return this.lane('vna').call<string | null>('vna.find', {}, 30_000); }
   async vnaRun(commands: { cmd: string; timeoutMs: number }[]) {
