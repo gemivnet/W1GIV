@@ -14,7 +14,7 @@ const GROUPS: { title: string; sub: string; keys: string[] }[] = [
   { title: 'QRZ', sub: 'Callsign lookups through QRZ XML. Logbook keys are per station profile, below.', keys: ['QRZ_USERNAME', 'QRZ_PASSWORD'] },
   { title: 'Club Log', sub: 'Every QSO goes to the Club Log log of its callsign.', keys: ['CLUBLOG_TOKEN'] },
   { title: 'HamQTH', sub: 'Every QSO goes to the HamQTH log of its callsign, with the nightly sync. An API key, or your callsign and password. HamQTH emails you when more than 200 QSOs go at once. The matches shown are data provided by HamQTH.com.', keys: ['HAMQTH_API_KEY', 'HAMQTH_USERNAME', 'HAMQTH_PASSWORD'] },
-  { title: 'World Radio League', sub: 'Every QSO goes to one logbook of your World Radio League account, with the nightly sync. A free account is enough. It confirms contacts on its own site; its API does not say which, so they do not show here.', keys: ['WRL_API_KEY'] },
+  { title: 'World Radio League', sub: 'Each station profile gets a logbook of its own on World Radio League, named after it; its QSOs go there with the nightly sync. A free account is enough. It confirms contacts on its own site; its API does not say which, so they do not show here.', keys: ['WRL_API_KEY'] },
   { title: 'Server', sub: 'Time, the nightly sync, who may reach the site and the WSJT-X link.', keys: ['TZ', 'SYNC_AT', 'W1GIV_HOSTS', 'W1GIV_WSJTX_ALLOW', 'W1GIV_WSJTX_ADVERTISE', 'KUMA_PUSH_URL'] },
   { title: 'Feeds', sub: 'Spots and sheets the site reads.', keys: ['W1GIV_DXCLUSTER', 'W1GIV_RBN', 'W1GIV_POTA', 'W1GIV_NET_DIRECTORY_CSV', 'W1GIV_HAMFEST_CSV'] },
 ];

@@ -506,11 +506,13 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
 
 ## World Radio League
 
-- **Every QSO of every profile** goes to one logbook of your World Radio League account through its API, with an API key. A
-  free account is enough.
+- **Every QSO of every profile** goes to your World Radio League account through its API, with an API key. A free account
+  is enough.
 - **With the nightly sync or by hand**, never after each contact.
 - **Each QSO keeps its own station callsign and grid**, so contacts made from elsewhere stay there.
-- **Into your default logbook**, your only one, or a new one named after your callsign when you have none.
+- **A logbook per station profile**, named after the profile: one of that name already there, or a new one. With a single
+  profile, your default logbook or your only one is used first. A QSO whose profile changes is taken out of the old
+  logbook and added to the new one, since a contact cannot be moved between logbooks there.
 - **Up to 200 new QSOs go one at a time**, more as one ADIF file. Nothing there is replaced, and a QSO World Radio League
   already holds (same calls, band and mode within 15 minutes) is not stored twice.
 - **Edits change only what changed**; deleted, busted and unassigned QSOs are taken off.
