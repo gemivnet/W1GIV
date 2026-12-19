@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { callClick, callPanel, closeCall, logbookUrl, looksLikeCall, needsFor, openCall, settle, SETTLE_MS, swallows, swallowsKey, workUrl } from '../web/src/callpanel.ts';
-import { clublogWords, lotwWords, qrzWords, staleWords, syncLine, type Feed } from '../web/src/status.ts';
+import { clublogWords, hamqthWords, lotwWords, qrzWords, staleWords, syncLine, type Feed } from '../web/src/status.ts';
 import { loadTune, sameBand, tuneWords } from '../web/src/tunechecks.ts';
 
 /** A click on a call link inside a row, as React delivers it. */
@@ -120,4 +120,13 @@ test('Tune & SWR: a saved setting among the checks does not break the page', asy
     assert.equal(tuneWords({ ...r['40M']!, points: [{ freq: 7_100_000, swr: 1, fwd: 0, alc: 0 }] }).text, 'No reading (0 W out)');
   } finally { globalThis.fetch = real; }
   assert.equal(sameBand('40m', '40M'), true);
+});
+
+test('status card: HamQTH (nightly, so waiting is normal)', () => {
+  const at = Date.parse('2026-12-10T12:00:00Z');
+  const st = (o = {}) => ({ linked: true, login: 'N0CALL', running: false, calls: ['N0CALL'], holdUntil: null, loginRefused: false, counts: { total: 5, uploaded: 5, waiting: 0, error: 0, matched: 0 }, lastRun: { ok: true, started: '2026-12-10T10:59:00Z', finished: '2026-12-10T11:00:00Z', uploaded: 5, refused: 0, left: 0, deleted: 0, whole: false, checked: 0, matched: 0 }, ...o });
+  assert.deepEqual(hamqthWords(st(), at), { tone: 'ok', text: 'HamQTH: all sent, synced 1 h ago', linked: true });
+  assert.deepEqual(hamqthWords(st({ counts: { total: 7, uploaded: 5, waiting: 2, error: 0, matched: 0 } }), at), { tone: 'ok', text: 'HamQTH: 2 QSOs to send, synced 1 h ago', linked: true });
+  assert.equal(hamqthWords(st({ loginRefused: true }), at).tone, 'bad');
+  assert.equal(hamqthWords(st({ lastRun: null }), at).text, 'HamQTH: not synced yet');
 });

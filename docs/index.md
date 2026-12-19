@@ -1,6 +1,6 @@
 ---
 title: "W1GIV: self-hosted ham radio station manager"
-description: One web app for the whole station. Logging kept in step with LoTW, QRZ and Club Log, FT8 through WSJT-X from the browser, awards, rigs, antennas, spots, satellites and nets. Open source, self-hosted.
+description: One web app for the whole station. Logging kept in step with LoTW, QRZ, Club Log and HamQTH, FT8 through WSJT-X from the browser, awards, rigs, antennas, spots, satellites and nets. Open source, self-hosted.
 hide:
   - toc
 ---
@@ -25,6 +25,7 @@ station profiles, spots, satellites and nets, in one web app that runs on your o
 - **Logbook of The World in both directions**: every accepted QSO and QSL pulled down, and anything LoTW is missing
   signed and uploaded, nightly and on demand.
 - **QRZ Logbook and Club Log** kept up to date as you log, with their confirmations and matches shown next to LoTW's.
+- **HamQTH** brought up to date every night.
 
 ## FT8 and FT4 from the browser
 

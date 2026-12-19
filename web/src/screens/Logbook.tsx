@@ -1,6 +1,6 @@
 // Logbook: every QSO from every station, live from /api/qsos. Archive stations show dimmed and read-only.
-// LoTW, QRZ Logbook and Club Log state side by side (QRZ only for stations with a QRZ logbook; QRZ and Club Log never count for awards). The
-// status card (server, LoTW, QRZ, Club Log, feeds) sits under the header; the header's buttons push the log out.
+// LoTW, QRZ Logbook, Club Log and HamQTH state side by side (QRZ only for stations with a QRZ logbook; Club Log and HamQTH never count for awards). The
+// status card (server, LoTW, QRZ, Club Log, HamQTH, feeds) sits under the header; the header's buttons push the log out.
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { api, useLoad, type ApiError, type Qso } from '../api';
 import { useApp } from '../app';
@@ -13,6 +13,7 @@ import { Link } from '../router';
 import { gridPath } from '../geo';
 import { qrzApi, qrzChip, runLine } from '../api/qrz';
 import { clublogApi, clublogChip, clublogLine } from '../api/clublog';
+import { hamqthApi, hamqthChip, hamqthLine } from '../api/hamqth';
 import { StatusCard } from '../components/StatusCard';
 import { download } from '../adif';
 import { AddQso } from '../components/log/AddQso';
@@ -39,6 +40,9 @@ const QRZ_F: { value: string; label: string }[] = [
 const CL_F: { value: string; label: string }[] = [
   { value: '', label: 'Club Log: Any' }, { value: 'matched', label: 'Club Log matched' }, { value: 'unmatched', label: 'Club Log, no match yet' }, { value: 'error', label: 'Not on Club Log' },
 ];
+const HQ_F: { value: string; label: string }[] = [
+  { value: '', label: 'HamQTH: Any' }, { value: 'matched', label: 'HamQTH matched' }, { value: 'unmatched', label: 'HamQTH, no match' }, { value: 'error', label: 'Not on HamQTH' },
+];
 type View = 'all' | 'month' | 'unconfirmed' | 'upload';
 const VIEWS: { value: View; label: string }[] = [
   { value: 'all', label: 'All' }, { value: 'month', label: 'This month' }, { value: 'unconfirmed', label: 'Unconfirmed' }, { value: 'upload', label: 'To upload' },
@@ -55,6 +59,7 @@ export default function Logbook() {
   const [confirmed, setConfirmedQ] = useQueryState('confirmed', '');
   const [qrzF, setQrzQ] = useQueryState('qrz', '');
   const [clF, setClQ] = useQueryState('clublog', '');
+  const [hqF, setHqQ] = useQueryState('hamqth', '');
   const [archiveF, setArchiveQ] = useQueryState('archive', '1');
   const [q, setQQ] = useQueryState('q', '');
   const [pageQ, setPageQ] = useQueryState('page', '1');
@@ -86,6 +91,7 @@ export default function Logbook() {
   const facets = useLoad(() => api.facets());
   const qrzState = useLoad(() => qrzApi.state().catch(() => null));
   const clState = useLoad(() => clublogApi.state().catch(() => null));
+  const hqState = useLoad(() => hamqthApi.state().catch(() => null));
   const [cardStamp, setCardStamp] = useState(0);
   const search = listSearch(here.split('?')[1] ?? '');
   const params = { ...listParams(search), limit: PAGE, offset: page * PAGE };
@@ -130,6 +136,7 @@ export default function Logbook() {
   const qrzOn = !!qrzState.data?.stations.some((s) => s.linked) || rows.some((r) => r.qrz?.linked);
   // Club Log beside them once it is linked (a match is shown, never counted)
   const clOn = !!clState.data?.linked || rows.some((r) => r.clublog?.linked);
+  const hqOn = !!hqState.data?.linked || rows.some((r) => r.hamqth?.linked);
   const waiting = status?.stations.reduce((a, s) => a + s.to_upload, 0) ?? 0;
   const matches = list.data?.total ?? 0;
   const open = (id: number) => go(qsoUrl(id, search));
@@ -192,6 +199,20 @@ export default function Logbook() {
     } catch (e) { setNote(`Club Log sync failed: ${(e as Error).message}`); }
     finally { setBusy(''); clState.reload(); reload(); }
   }
+  async function syncHamqth() {
+    setBusy('hamqth'); setNote('');
+    try {
+      // also sends again what HamQTH refused before
+      const r = (await hamqthApi.sync({ retryErrors: true })).body;
+      if ('uploaded' in r) say(hamqthLine(r), { tone: r.ok ? 'ok' : 'warn' });
+      else {
+        say('HamQTH sync running. A long queue takes a few minutes.');
+        const last = await whenDone(hamqthApi.state, () => { setCardStamp((x) => x + 1); });
+        if (last) say(hamqthLine(last), { tone: last.ok ? 'ok' : 'warn' });
+      }
+    } catch (e) { setNote(`HamQTH sync failed: ${(e as Error).message}`); }
+    finally { setBusy(''); hqState.reload(); reload(); }
+  }
   async function selectAll() {
     setBusy('select');
     try { setSel(new Set(await api.qsoIds(listParams(search)))); } catch (e) { setNote((e as Error).message); } finally { setBusy(''); }
@@ -225,6 +246,7 @@ export default function Logbook() {
         <button className="btn" disabled={!!busy || !waiting} title={waiting ? 'Sign and send what is waiting to LoTW' : 'Nothing is waiting for LoTW'} onClick={() => void upload()}>{busy === 'upload' ? 'Uploading…' : waiting ? `Upload ${n(waiting)} now` : 'Upload now'}</button>
         {qrzOn && <button className="btn" disabled={!!busy || qrzState.data?.running} onClick={() => void syncQrz()}>{busy === 'qrz' ? 'Syncing…' : 'Sync QRZ'}</button>}
         {clState.data?.linked && <button className="btn" disabled={!!busy || clState.data.running} title="Send what Club Log is missing, including QSOs it refused before" onClick={() => void syncClublog()}>{busy === 'clublog' ? 'Syncing…' : 'Sync Club Log'}</button>}
+        {hqState.data?.linked && <button className="btn" disabled={!!busy || hqState.data.running} title="Send what HamQTH is missing, including QSOs it refused before. HamQTH emails you when more than 200 go at once" onClick={() => void syncHamqth()}>{busy === 'hamqth' ? 'Syncing…' : 'Sync HamQTH'}</button>}
         </div>
       </PageHeader>
 
@@ -271,6 +293,9 @@ export default function Logbook() {
         {clOn && <select className="flt" aria-label="Club Log" value={clF} onChange={(e) => filter(setClQ)(e.target.value)}>
           {CL_F.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>}
+        {hqOn && <select className="flt" aria-label="HamQTH" value={hqF} onChange={(e) => filter(setHqQ)(e.target.value)}>
+          {HQ_F.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>}
         <div style={{ flex: 1 }} />
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}>
           <input type="checkbox" checked={archive} onChange={(e) => filter(setArchiveQ)(e.target.checked ? '1' : '0')} />Show archive stations
@@ -301,7 +326,7 @@ export default function Logbook() {
             <table className="lb-t">
               <thead><tr>
                 <th style={{ width: 20 }}><input type="checkbox" aria-label="Select all on this page" checked={allOn} onChange={() => setSel(allOn ? new Set() : new Set(rows.map((r) => r.id)))} /></th>
-                <th>{wide ? 'Date' : 'UTC'}</th>{wide && <th>UTC</th>}<th>Call</th>{wide && <><th style={{ width: '34%' }}>Name · place</th><th className="lb2" style={{ textAlign: 'right' }}>Distance</th></>}{wide ? <><th>Band</th><th>Mode</th><th className="lb2">RST</th>{showRig && <th className="lb3">Rig</th>}{showAnt && <th className="lb3">Antenna</th>}</> : <th>Band</th>}{showPwr && <th className="lb3">Power</th>}{showStation && <th className="lb2">Station</th>}<th>{!wide && (qrzOn || clOn) ? ['LoTW', qrzOn && 'QRZ', clOn && 'CL'].filter(Boolean).join(' · ') : 'LoTW'}</th>{wide && qrzOn && <th>QRZ</th>}{wide && clOn && <th>Club Log</th>}
+                <th>{wide ? 'Date' : 'UTC'}</th>{wide && <th>UTC</th>}<th>Call</th>{wide && <><th style={{ width: '34%' }}>Name · place</th><th className="lb2" style={{ textAlign: 'right' }}>Distance</th></>}{wide ? <><th>Band</th><th>Mode</th><th className="lb2">RST</th>{showRig && <th className="lb3">Rig</th>}{showAnt && <th className="lb3">Antenna</th>}</> : <th>Band</th>}{showPwr && <th className="lb3">Power</th>}{showStation && <th className="lb2">Station</th>}<th>{!wide && (qrzOn || clOn || hqOn) ? ['LoTW', qrzOn && 'QRZ', clOn && 'CL', hqOn && 'HQ'].filter(Boolean).join(' · ') : 'LoTW'}</th>{wide && qrzOn && <th>QRZ</th>}{wide && clOn && <th>Club Log</th>}{wide && hqOn && <th>HamQTH</th>}
               </tr></thead>
               <tbody>
                 {rows.map((r: Qso) => {
@@ -310,6 +335,7 @@ export default function Logbook() {
                   const l = lotw(r);
                   const z = qrzOn ? qrzChip(r) : null;
                   const k = clOn ? clublogChip(r) : null;
+                  const h = hqOn ? hamqthChip(r) : null;
                   const st = stName(r.station);
                   const w = wide ? whoOf(r) : null;
                   const bust = r.fields.APP_W1GIV_BUSTED === 'Y';
@@ -330,15 +356,17 @@ export default function Logbook() {
                       {showPwr && <td className="m lb3" style={{ color: dim }}>{r.fields.TX_PWR ? `${Math.round(Number(r.fields.TX_PWR))} W` : ''}</td>}
                       {showStation && <td className="lb2" style={{ whiteSpace: 'nowrap' }}><span className={old ? 'chip' : 'chip info'}>{st ? `${st.grid}${old ? ' · archive' : ''}` : r.station}</span></td>}
                       {wide ? <td style={{ whiteSpace: 'nowrap' }}><span className={l.cls}>{l.label}</span></td> : (
-                        // phone: the LoTW chip, with small QRZ and Club Log chips under it (its color is the state; hover or long-press for words)
+                        // phone: the LoTW chip, with small QRZ, Club Log and HamQTH chips under it (its color is the state; hover or long-press for words)
                         <td><span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start', gap: 3 }}>
                           <span className={l.cls}>{l.label}</span>
                           {z && <span className={z.cls} title={z.title} aria-label={`QRZ: ${z.label}`} style={{ height: 18, fontSize: 11, padding: '0 6px' }}>{z.short}{z.label === 'Confirmed' ? ' ✓' : z.label === 'Error' ? ' !' : ''}</span>}
                           {k && <span className={k.cls} title={k.title} aria-label={`Club Log: ${k.label}`} style={{ height: 18, fontSize: 11, padding: '0 6px' }}>{k.short}{k.label === 'Matched' ? ' ✓' : k.label === 'Refused' || k.label === 'Not sent' ? ' !' : ''}</span>}
+                          {h && <span className={h.cls} title={h.title} aria-label={`HamQTH: ${h.label}`} style={{ height: 18, fontSize: 11, padding: '0 6px' }}>HQ{h.label === 'Matched' ? ' ✓' : h.label === 'Refused' || h.label === 'Not sent' ? ' !' : ''}</span>}
                         </span></td>
                       )}
                       {wide && qrzOn && <td style={{ whiteSpace: 'nowrap' }}>{z && <span className={z.cls} title={z.title}>{z.label}</span>}</td>}
                       {wide && clOn && <td style={{ whiteSpace: 'nowrap' }}>{k && <span className={k.cls} title={k.title}>{k.label}</span>}</td>}
+                      {wide && hqOn && <td style={{ whiteSpace: 'nowrap' }}>{h && <span className={h.cls} title={h.title}>{h.label}</span>}</td>}
                     </tr>
                   );
                 })}

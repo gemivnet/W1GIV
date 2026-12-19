@@ -1,5 +1,5 @@
 ---
-description: Everything the W1GIV web app does, page by page, and how the log stays in step with LoTW, QRZ and Club Log.
+description: Everything the W1GIV web app does, page by page, and how the log stays in step with LoTW, QRZ, Club Log and HamQTH.
 ---
 
 # What the web app does
@@ -114,4 +114,9 @@ to search pages and calls. `web/src/sources.ts` lists every panel as real or moc
   copy Club Log kept as a separate contact, comes off by its qsoid. More than 25 (or 5%) gone at once are held until
   `w1giv clublog sync --allow-deletes`, in case a profile went missing. Club Log log matches show on the QSO and never
   count for awards. A refused token stops automatic runs until it changes; a 429 waits for its Retry-After.
+- **HamQTH.** Every QSO of every profile goes to the HamQTH log of the profile's callsign with the nightly sync or the
+  Sync HamQTH button, never after each contact. Up to 200 changes go one at a time; more go as one file that replaces
+  the log there, and HamQTH emails you the result. If HamQTH already holds a log W1GIV did not send, it is never
+  replaced: QSOs are added one at a time, at most 1000 a run. Each night up to 300 QSOs are looked up in the other
+  station's HamQTH log by date and band; a hit shows on the QSO and never counts for awards.
 

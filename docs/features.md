@@ -1,6 +1,6 @@
 ---
 title: "All features"
-description: Everything W1GIV does, as a list. Logging kept in step with LoTW, QRZ Logbook and Club Log; FT8 and FT4 through WSJT-X from the browser; DXCC, WAS, WAZ and VUCC awards; radios through hamlib rigctld; CHIRP memories; a scanner; SWR and noise checks; a NanoVNA; satellites with Doppler tracking; nets, contests with Cabrillo, spots and the Part 97 rules.
+description: Everything W1GIV does, as a list. Logging kept in step with LoTW, QRZ Logbook, Club Log and HamQTH; FT8 and FT4 through WSJT-X from the browser; DXCC, WAS, WAZ and VUCC awards; radios through hamlib rigctld; CHIRP memories; a scanner; SWR and noise checks; a NanoVNA; satellites with Doppler tracking; nets, contests with Cabrillo, spots and the Part 97 rules.
 ---
 
 # All features
@@ -13,7 +13,7 @@ Each new or changed feature is added here in the same change that makes it.
 
 **On this page:** [FT8 and WSJT-X](#ft8-ft4-and-digital-modes-through-wsjt-x) ·
 [Logbook](#logbook) · [Station locations](#station-locations-profiles) · [LoTW](#logbook-of-the-world-lotw) ·
-[QRZ Logbook](#qrz-logbook) · [Club Log](#club-log) · [QSL cards](#paper-qsl-cards) · [Lookup](#callsign-lookup) ·
+[QRZ Logbook](#qrz-logbook) · [Club Log](#club-log) · [HamQTH](#hamqth) · [QSL cards](#paper-qsl-cards) · [Lookup](#callsign-lookup) ·
 [DXCC](#dxcc-entities-and-zones) · [Awards](#awards) · [Map](#map) · [Radios](#radios) ·
 [Memories and CHIRP](#memories-and-chirp) · [Scanner](#scanner) · [Tune and SWR](#tune-and-swr) · [Noise](#noise) ·
 [Antennas and NanoVNA](#antennas-and-the-nanovna) · [Performance](#station-performance) ·
@@ -318,10 +318,10 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
       excepted), including 8, 5 and 4 m for contacts made abroad.
 - **Logbook list**
     - 50 contacts a page, newest first: date, UTC time, call, name and place, distance and compass direction from your
-      grid, band, mode, power, and LoTW, QRZ and Club Log status.
+      grid, band, mode, power, and LoTW, QRZ, Club Log and HamQTH status.
     - Name and place come from the QSO, or else from the callsign lookup.
     - Search across call, grid, name, QTH, comment, notes, country and state.
-    - Filters: station, band, mode, LoTW confirmed or not, QRZ state, Club Log state, and archive stations shown or
+    - Filters: station, band, mode, LoTW confirmed or not, QRZ state, Club Log state, HamQTH state, and archive stations shown or
       hidden.
     - Saved views: All, This month, Unconfirmed, To upload.
     - Filters live in the page address, so Back, reload and shared links bring the same list back.
@@ -336,7 +336,7 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
     - A lookup card: who holds the call, location, license class and status, grant and expiry dates, previous call,
       zones, QSL preferences, mailing address, each line labelled with its source.
     - A plain-words outlook for LoTW and QRZ: waiting, sent, confirmed, or kept off LoTW and why.
-    - Club Log state, the QRZ log id, the contest it was logged in, and the paper card with its scans.
+    - Club Log and HamQTH state, the QRZ log id, the contest it was logged in, and the paper card with its scans.
 
 ### Logging a contact
 
@@ -370,7 +370,7 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
     - Giving up a LoTW confirmation needs your explicit OK, and the form says what will happen before you save.
     - An edit made on a stale page is refused.
 - **Busted calls**: a QSO already sent to LoTW is marked busted instead of deleted; it stops counting for awards, comes
-  off QRZ and Club Log, and is shown struck through. Undo puts it back, unless the corrected QSO is still there.
+  off QRZ, Club Log and HamQTH, and is shown struck through. Undo puts it back, unless the corrected QSO is still there.
 - **Delete with undo**: a QSO LoTW has not seen is deleted with its paper card record and QRZ copy; Undo restores it
   with the same number and card.
 - **Changing a call** drops the old call's entity, state, zones, county, prefix, continent and IOTA.
@@ -443,7 +443,7 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
       passphrase and the rest.
 - **Checks its own work**: pulls again 60 seconds after an upload; a QSO reported uploaded that LoTW still does not show
   after 72 hours goes back in the queue (`w1giv requeue` does it by hand).
-- **Nightly sync** at `SYNC_AT` (default 03:30 local time), then QRZ and Club Log; a run missed while the server was off
+- **Nightly sync** at `SYNC_AT` (default 03:30 local time), then QRZ, Club Log and HamQTH; a run missed while the server was off
   is caught up at start; an unreachable or busy LoTW is retried 1 hour and again 3 hours later.
 - **Pull and Upload buttons** in the Logbook; one sync at a time, shared with the command line through a lock.
 - **A banner** on Operate and Logbook when the last LoTW sync failed, with the reason, the QSOs waiting and a Retry
@@ -483,6 +483,24 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
 - **Matches** shown on the QSO and in the Logbook's Club Log column and filter, never counted for awards.
 - **Plays by Club Log's rules**: a refused token stops automatic runs until it changes, and a rate limit waits for its
   Retry-After.
+
+## HamQTH
+
+- **Every QSO of every profile** goes to the HamQTH log of the profile's callsign through the HamQTH API v2, with an API
+  key or your callsign and password. HamQTH and its API are free.
+- **With the nightly sync or by hand**, never after each contact.
+- **Up to 200 changes go one at a time**: new QSOs added, edits and new LoTW confirmations changed in place, deleted,
+  busted and unassigned QSOs taken off.
+- **More than 200 go as one file** that replaces the log there; HamQTH emails you its result.
+- **A log W1GIV did not put there is never replaced**: HamQTH is asked first, and then QSOs are only added or changed one
+  at a time, up to 1000 a run per callsign (`w1giv hamqth sync --replace` overrules that).
+- **Only the fields HamQTH stores are sent**, with LoTW confirmations and paper cards. Comments, notes and email addresses
+  stay in your log.
+- **Looks in the other station's HamQTH log**: up to 300 QSOs a night are checked by call, date and band. A hit is shown on
+  the QSO and in the Logbook's HamQTH column and filter, never counted for awards. Data provided by
+  [HamQTH.com](https://www.hamqth.com/).
+- **Careful**: more than 25 or 5% (whichever is larger) gone at once are held until `w1giv hamqth sync --allow-deletes`; a
+  refused login stops automatic runs until it changes.
 
 ## Paper QSL cards
 
@@ -967,8 +985,8 @@ The station app runs on the computer beside the radio. It links WSJT-X, rigctld 
     - LoTW login, with a Test button.
     - LoTW certificate from the browser: upload a `.p12` or ARRL's `.tq6`, or request a new one and download the `.tq5`.
     - Pair the station computer.
-    - QRZ and Club Log, optional.
-- **Settings page**: logins, keys and options in groups (control operator, LoTW, QRZ, Club Log, server, feeds), each
+    - QRZ, Club Log and HamQTH, optional.
+- **Settings page**: logins, keys and options in groups (control operator, LoTW, QRZ, Club Log, HamQTH, server, feeds), each
   checked before it is saved.
     - A QRZ Logbook key per station profile.
     - An environment variable always wins, and its setting shows as locked.
@@ -992,14 +1010,14 @@ The station app runs on the computer beside the radio. It links WSJT-X, rigctld 
 - **Backups**: the log is one SQLite file; back up the whole data volume (profiles, secrets key, certificate and key
   files with it), as the docs show, with a restore onto a new server.
 - **Configuration** in the app or by environment variables.
-- **Nightly jobs**: LoTW, QRZ and Club Log sync at a time you choose, caught up after downtime, retried after an outage,
+- **Nightly jobs**: LoTW, QRZ, Club Log and HamQTH sync at a time you choose, caught up after downtime, retried after an outage,
   with an optional push-monitor heartbeat (Uptime Kuma and the like).
 - **Certificate inbox** watched every 5 minutes.
 - **Health checks**: `/healthz` (fails when the log cannot be written) and `/api/health` for every outside feed.
 - **Stays responsive**: Halt, Tune and other urgent requests never wait on the database; heavy questions run in a worker
   thread.
 - **Command line** in the image: `w1giv serve`, `sync`, `pull`, `upload --dry-run`, `requeue`, `import`, `export`,
-  `status`, `qsos`, `stations`, `reassign`, `inbox`, `cert`, `qrz` and `clublog`, sharing the server's data and locks and
+  `status`, `qsos`, `stations`, `reassign`, `inbox`, `cert`, `qrz`, `clublog` and `hamqth`, sharing the server's data and locks and
   exiting non-zero on failure.
 - **HTTP API**: every route the web app uses, documented for your own scripts.
 
@@ -1027,5 +1045,5 @@ The station app runs on the computer beside the radio. It links WSJT-X, rigctld 
 - **AGPL-3.0**, with a linking exception for TrustedQSL: the app links to the source of the exact version it runs.
 - **Third-party notices** served at `/licenses` and attached to every release.
 - **GPL sources** for the bundled WSJT-X and Hamlib published.
-- **Independent**: not affiliated with ARRL, QRZ.com, Club Log, the WSJT-X developers, Icom or any other named
+- **Independent**: not affiliated with ARRL, QRZ.com, Club Log, HamQTH, the WSJT-X developers, Icom or any other named
   organisation.

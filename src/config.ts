@@ -3,6 +3,7 @@
 // Nothing personal lives in the repo. stations.yaml sits in the data directory (see stations.example.yaml);
 // credentials come from environment variables that the deployment fills from its secret store.
 
+import { hamqthLogin, type HamqthLogin } from './hamqth/client.js';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import YAML from 'yaml';
@@ -58,6 +59,8 @@ export interface Config {
   qrzLogbooks: Record<string, string>;
   /** Club Log REST API token (CLUBLOG_TOKEN, `cl_...`). A secret: never logged, never served. */
   clublogToken?: string;
+  /** HamQTH: an API key (HAMQTH_API_KEY), else HAMQTH_USERNAME and HAMQTH_PASSWORD. Secrets: never logged, never served. */
+  hamqth?: HamqthLogin;
 }
 
 /** The data folder: W1GIV_DATA, else ./data. */
@@ -75,6 +78,7 @@ export function refreshSecrets(cfg: Config, env: NodeJS.ProcessEnv = process.env
   cfg.kumaPushUrl = env.KUMA_PUSH_URL || undefined;
   cfg.qrzLogbooks = parseQrzLogbooks(env.QRZ_LOGBOOKS);
   cfg.clublogToken = env.CLUBLOG_TOKEN?.trim() || undefined;
+  cfg.hamqth = hamqthLogin(env);
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -103,6 +107,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     kumaPushUrl: env.KUMA_PUSH_URL || undefined,
     qrzLogbooks: parseQrzLogbooks(env.QRZ_LOGBOOKS),
     clublogToken: env.CLUBLOG_TOKEN?.trim() || undefined,
+    hamqth: hamqthLogin(env),
   };
 }
 

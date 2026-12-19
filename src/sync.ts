@@ -12,6 +12,7 @@ import { baseCall, localDay } from './stations.js';
 import type { AdifRecord } from './adif.js';
 import { linkedStations, qrzSync, type QrzRunSummary } from './qrzlog/sync.js';
 import { clublogSync, kickClublog, type ClublogRun } from './clublog/sync.js';
+import { CHECKS, hamqthSync, type HamqthRun } from './hamqth/sync.js';
 import { kickUploads } from './kick.js';
 
 export interface PullSummary {
@@ -229,9 +230,11 @@ export interface SyncSummary {
   qrz?: QrzRunSummary | { error: string };
   /** The Club Log run chained after QRZ (opts.qrz, the nightly run). It never changes `ok` either. */
   clublog?: ClublogRun | { error: string };
+  /** The HamQTH run chained after Club Log (opts.qrz, the nightly run). It never changes `ok` either. */
+  hamqth?: HamqthRun | { error: string };
 }
 
-/** LoTW, then (opts.qrz, the nightly run) the QRZ logbooks and Club Log, whether or not LoTW worked. */
+/** LoTW, then (opts.qrz, the nightly run) the QRZ logbooks, Club Log and HamQTH, whether or not LoTW worked. */
 export async function sync(cfg: Config, log: Log, opts: { upload?: boolean; fetchImpl?: typeof fetch; qrz?: boolean } = {}): Promise<SyncSummary> {
   let res: SyncSummary | undefined, failed: unknown;
   try { res = await lotwSync(cfg, log, opts); } catch (e) { failed = e; }
@@ -249,6 +252,13 @@ export async function sync(cfg: Config, log: Log, opts: { upload?: boolean; fetc
       log.event('clublog', false, `Club Log sync: ${(e as Error).message}`);
     }
   }
+  let hamqth: SyncSummary['hamqth'];
+  if (opts.qrz && cfg.hamqth) {
+    try { hamqth = await hamqthSync(cfg, log, { fetchImpl: opts.fetchImpl, checks: CHECKS }); } catch (e) {
+      hamqth = { error: (e as Error).message };
+      log.event('hamqth', false, `HamQTH sync: ${(e as Error).message}`);
+    }
+  }
   // a daytime pull (a button, a retry): a QSO new to the log goes to QRZ and Club Log, a new confirmation to Club Log
   // (its record carries LoTW's), within a minute instead of at the nightly run. Only while serving.
   if (res && !opts.qrz) {
@@ -257,7 +267,7 @@ export async function sync(cfg: Config, log: Log, opts: { upload?: boolean; fetc
     else if (got.some((p) => p.newQsls > 0)) kickClublog(cfg, log);
   }
   if (failed) throw failed;
-  return { ...res!, ...(qrz ? { qrz } : {}), ...(clublog ? { clublog } : {}) };
+  return { ...res!, ...(qrz ? { qrz } : {}), ...(clublog ? { clublog } : {}), ...(hamqth ? { hamqth } : {}) };
 }
 
 async function lotwSync(cfg: Config, log: Log, opts: { upload?: boolean; fetchImpl?: typeof fetch }): Promise<SyncSummary> {
