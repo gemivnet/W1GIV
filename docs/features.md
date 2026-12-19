@@ -319,6 +319,8 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
 - **Logbook list**
     - 50 contacts a page, newest first: date, UTC time, call, name and place, distance and compass direction from your
       grid, band, mode, power, and LoTW, QRZ, Club Log and HamQTH status.
+    - The state at each service is an icon with its own shape and color, its words on hover, and a key under the list.
+      A Club Log or HamQTH match has its own icon, apart from a LoTW or QRZ confirmation.
     - Name and place come from the QSO, or else from the callsign lookup.
     - Search across call, grid, name, QTH, comment, notes, country and state.
     - Filters: station, band, mode, LoTW confirmed or not, QRZ state, Club Log state, HamQTH state, and archive stations shown or

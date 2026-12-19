@@ -2,6 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { callClick, callPanel, closeCall, logbookUrl, looksLikeCall, needsFor, openCall, settle, SETTLE_MS, swallows, swallowsKey, workUrl } from '../web/src/callpanel.ts';
+import type { Qso } from '../web/src/api.ts';
+import { clublogChip } from '../web/src/api/clublog.ts';
+import { hamqthChip } from '../web/src/api/hamqth.ts';
+import { qrzChip } from '../web/src/api/qrz.ts';
+import { lotw } from '../web/src/format.ts';
 import { clublogWords, hamqthWords, lotwWords, qrzWords, staleWords, syncLine, type Feed } from '../web/src/status.ts';
 import { loadTune, sameBand, tuneWords } from '../web/src/tunechecks.ts';
 
@@ -129,4 +134,16 @@ test('status card: HamQTH (nightly, so waiting is normal)', () => {
   assert.deepEqual(hamqthWords(st({ counts: { total: 7, uploaded: 5, waiting: 2, error: 0, matched: 0 } }), at), { tone: 'ok', text: 'HamQTH: 2 QSOs to send, synced 1 h ago', linked: true });
   assert.equal(hamqthWords(st({ loginRefused: true }), at).tone, 'bad');
   assert.equal(hamqthWords(st({ lastRun: null }), at).text, 'HamQTH: not synced yet');
+});
+
+test('list icons: every state has its icon, and LoTW tells sent from there', () => {
+  const q = (o: object) => ({ call: 'K1ABC', lotw: { status: 'new', confirmed: false }, ...o }) as unknown as Qso;
+  const l = (status: string, confirmed = false) => lotw(q({ lotw: { status, confirmed } })).kind;
+  assert.deepEqual([l('new'), l('uploaded'), l('in_lotw'), l('not_for_upload'), l('in_lotw', true)], ['waiting', 'sent', 'there', 'off', 'confirmed']);
+  for (const [f, k] of [[clublogChip, 'clublog'], [hamqthChip, 'hamqth']] as const) {
+    const s = (status: string, matchedAt?: string) => f(q({ [k]: { linked: true, status, matchedAt } }))!.kind;
+    assert.deepEqual([s('uploaded', 'x'), s('uploaded'), s('new'), s('changed'), s('error'), s('skip')], ['matched', 'there', 'waiting', 'waiting', 'problem', 'off']);
+  }
+  const z = (status: string) => qrzChip(q({ qrz: { linked: true, status } }))!.kind;
+  assert.deepEqual(['confirmed', 'uploaded', 'new', 'error', 'skip'].map(z), ['confirmed', 'there', 'waiting', 'problem', 'off']);
 });
