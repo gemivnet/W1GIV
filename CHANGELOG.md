@@ -1,5 +1,11 @@
 # w1giv
 
+## 1.14.1
+
+### Patch Changes
+
+- 74ddbaa: Station app: an SSTV picture still being fetched or keyed when the app stops no longer keys the radio; a key already sent is taken off before the app exits.
+
 ## 1.14.0
 
 ### Minor Changes
