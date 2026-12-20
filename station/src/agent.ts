@@ -522,19 +522,26 @@ export class Agent {
   async sstvStart(job: { id: number; seconds: number }): Promise<void> {
     const device = this.config.audio?.playback;
     const path = join(tmpdir(), `w1giv-sstv-${job.id}.wav`);
-    this.sstv = { id: job.id, state: 'playing', startedAt: this.now(), seconds: job.seconds, path };
-    const fail = (why: string) => { this.sstv!.state = 'error'; this.sstv!.error = why; log('sstv', `picture ${job.id} not sent: ${why}`); };
+    const s: NonNullable<Agent['sstv']> = { id: job.id, state: 'playing', startedAt: this.now(), seconds: job.seconds, path };
+    this.sstv = s;
+    const fail = (why: string) => { s.state = 'error'; s.error = why; log('sstv', `picture ${job.id} not sent: ${why}`); };
+    // the app may be stopping, or the picture ended, while this awaited: then nothing keys, and a key already sent comes off
+    const gone = () => this.sstvStopping || this.sstv !== s || s.state !== 'playing';
     if (!device) return fail('no playback device set for the radio');
     let wav: Buffer;
     try { wav = await this.client.bytes(`/api/sstv/agent/wav/${job.id}`); } catch (e) { return fail(`could not fetch it: ${(e as Error).message}`); }
+    if (gone()) return;
     const at = wav.indexOf('data');
     if (wav.toString('latin1', 0, 4) !== 'RIFF' || at < 0) return fail('the server sent something that is not a WAV file');
     const g = this.wsjtxGain();
     if (g < 1) for (let i = at + 8; i + 1 < wav.length; i += 2) wav.writeInt16LE(Math.round(wav.readInt16LE(i) * g), i);
     writeFileSync(path, wav);
+    if (gone()) return;
     if (!(await this.ptt(true))) { await this.ptt(false); return fail('the radio did not key (rigctld)'); }
+    if (gone()) { await this.ptt(false); return; }
     const e = await this.p.playStart(device, path).catch((x: Error) => x.message);
     if (e) { await this.ptt(false); return fail(e); }
+    if (gone()) { await this.p.playStop().catch(() => {}); await this.ptt(false); return; }
     log('sstv', `picture ${job.id}: keyed, playing ${job.seconds} s at ${Math.round(20 * Math.log10(g) * 10) / 10} dB`);
   }
 
@@ -569,7 +576,9 @@ export class Agent {
   }
 
   /** The app is stopping (an update, a signal): never leave the radio keyed. */
-  async sstvAbort(): Promise<void> { if (this.sstv?.state === 'playing') await this.sstvEnd('stopped', 'the station app stopped'); }
+  /** Set by sstvAbort: a picture still being fetched or keyed when the app stops never goes out. */
+  sstvStopping = false;
+  async sstvAbort(): Promise<void> { this.sstvStopping = true; if (this.sstv?.state === 'playing') await this.sstvEnd('stopped', 'the station app stopped'); }
 
   // ── control link ─────────────────────────────────────────────────────────────────────────────────────────────
   // Its own check of the server every 15 s (the other jobs may all be off, and hello waits on a device scan), so a

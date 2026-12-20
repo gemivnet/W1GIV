@@ -600,3 +600,24 @@ test('agent: an SSTV picture stops on a cancel from the server and after 10 s wi
     assert.equal(a.sstv?.state, 'stopped');
   } finally { rig.close(); }
 });
+
+test('agent: an SSTV picture still being fetched when the app stops never keys the radio', async () => {
+  const rig = await fakeRigctld();
+  let agent: Agent | null = null;
+  const { a, p } = agentWith((path) => {
+    if (path === '/api/station/hello') return HELLO({ config: { radio: { model: 3070, port: '/dev/ttyUSB0', rigctldPort: rig.port }, audio: { playback: 'radio-out', capture: 'radio-in' } } });
+    if (path === '/api/sstv/agent') return { listen: false, job: { id: 9, seconds: 60 } };
+    // the stop signal arrives while the WAV is on its way
+    if (path === '/api/sstv/agent/wav/9') { void agent!.sstvAbort(); return sstvWav(100); }
+    return {};
+  });
+  agent = a;
+  await a.helloStep();
+  a.stationOn = true;
+  try {
+    await a.sstvStep();
+    assert.ok(!rig.st.log.includes('T 1'), 'never keyed');
+    assert.equal(rig.st.ptt, 0);
+    assert.ok(!p.calls.some((c) => c.startsWith('play ')), 'nothing played');
+  } finally { rig.close(); }
+});
