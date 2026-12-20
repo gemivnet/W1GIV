@@ -1,5 +1,11 @@
 # w1giv
 
+## 1.14.2
+
+### Patch Changes
+
+- 58bb7d5: Station app: when the app is told to stop while a key for an SSTV picture is still on its way to the radio, it waits for it (5 s at most) and unkeys once more before exiting.
+
 ## 1.14.1
 
 ### Patch Changes
