@@ -48,6 +48,7 @@ import { listCertificates, type CertInfo } from './lotw/tqsl.js';
 import { processInbox } from './inbox.js';
 import { qrzStatus, qrzSync, type QrzRunSummary } from './qrzlog/sync.js';
 import { kickUploads } from './kick.js';
+import { timingSafeEqual } from 'node:crypto';
 import { clublogFor, clublogForRows, clublogStatus, clublogSync, type ClublogRun } from './clublog/sync.js';
 import { hamqthForRows, hamqthStatus, hamqthSync, type HamqthRun } from './hamqth/sync.js';
 import { wrlForRows, wrlStatus, wrlSync, type WrlRun } from './wrl/sync.js';
@@ -482,6 +483,15 @@ export function guard(req: { method?: string; url?: string; headers: Record<stri
   return null;
 }
 
+/** Loopback caller with the shared token; refused when the token is not set. */
+export function internalKickAllowed(addr: string | undefined, header: string | string[] | undefined, token: string | undefined): boolean {
+  if (!token || typeof header !== 'string') return false;
+  if (!addr || !(addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1')) return false;
+  // compared as bytes: timingSafeEqual throws on buffers of different lengths
+  const a = Buffer.from(header), b = Buffer.from(token);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 /** "application/json; charset=utf-8" is JSON; "text/plain; x=json" is not. */
 export const isJson = (ct: string | undefined) => (ct ?? '').split(';')[0]!.trim().toLowerCase() === 'application/json';
 
@@ -501,6 +511,12 @@ export function createApp(cfg: Config, log: Log) {
       let url: URL;
       try { url = new URL(`http://local${req.url ?? '/'}`); } catch { return send(res, 400, { error: 'bad address' }); }
       const p = url.pathname, method = req.method === 'HEAD' ? 'GET' : req.method;
+      // the Rust server tells this one that a QSO changed, so uploads start here (loopback and a shared token only)
+      if (method === 'POST' && p === '/api/internal/kick-uploads') {
+        if (!internalKickAllowed(req.socket.remoteAddress, req.headers['x-w1giv-internal'], process.env.W1GIV_INTERNAL_TOKEN)) return send(res, 403, { error: 'refused' });
+        kickUploads(cfg, log);
+        return send(res, 200, { ok: true });
+      }
       const refused = guard(req);
       if (refused) return send(res, refused.status, { error: refused.error });
       if (method === 'GET' && p === '/healthz') {

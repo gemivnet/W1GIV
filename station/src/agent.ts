@@ -565,7 +565,7 @@ export class Agent {
     // a finished picture is reported once, then forgotten
     if (playing && playing.state !== 'playing') this.sstv = null;
     if (r.cancel && this.sstv?.state === 'playing' && r.cancel === this.sstv.id) await this.sstvEnd('stopped', 'stopped from the site');
-    if (r.job && !this.sstv) await this.sstvStart(r.job);
+    if (r.job && !this.sstv) { this.sstvStarting = this.sstvStart(r.job); try { await this.sstvStarting; } finally { this.sstvStarting = null; } }
     this.sstvListen = !!r.listen;
     if (this.noiseStarted) {
       const pcm = await this.p.pcmDrain().catch(() => Buffer.alloc(0));
@@ -578,7 +578,18 @@ export class Agent {
   /** The app is stopping (an update, a signal): never leave the radio keyed. */
   /** Set by sstvAbort: a picture still being fetched or keyed when the app stops never goes out. */
   sstvStopping = false;
-  async sstvAbort(): Promise<void> { this.sstvStopping = true; if (this.sstv?.state === 'playing') await this.sstvEnd('stopped', 'the station app stopped'); }
+  /** The picture being fetched or keyed right now, so a stop can wait for it before the app exits. */
+  sstvStarting: Promise<void> | null = null;
+  async sstvAbort(): Promise<void> {
+    this.sstvStopping = true;
+    const starting = this.sstvStarting;
+    if (this.sstv?.state === 'playing') await this.sstvEnd('stopped', 'the station app stopped');
+    if (starting) {
+      // a key sent while this stop ran could reach rigctld after our unkey: wait for it (5 s at most), then unkey once more
+      await Promise.race([starting.catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
+      await this.ptt(false);
+    }
+  }
 
   // ── control link ─────────────────────────────────────────────────────────────────────────────────────────────
   // Its own check of the server every 15 s (the other jobs may all be off, and hello waits on a device scan), so a

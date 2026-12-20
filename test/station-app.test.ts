@@ -491,13 +491,17 @@ test('agent: the CI-V bus serves each radio on its own port, says which answer, 
 
 // ── SSTV ───────────────────────────────────────────────────────────────────────────────────────────────────────
 /** A rigctld that keeps PTT: 'T 1' / 'T 0' set it, 't' reads it. */
-async function fakeRigctld() {
+/** keyDelay: a T 1 takes effect (and is answered) that many ms late, as a slow rig would; onKey runs when one arrives. */
+async function fakeRigctld(opts: { keyDelay?: number; onKey?: () => void } = {}) {
   const { createServer } = await import('node:net');
-  const st = { ptt: 0, log: [] as string[] };
+  const st = { ptt: 0, log: [] as string[], pending: 0 };
   const srv = createServer((c) => c.on('data', (d) => {
     for (const line of d.toString().split('\n').filter(Boolean)) {
       st.log.push(line);
-      if (/^T [01]$/.test(line)) { st.ptt = Number(line[2]); c.write('RPRT 0\n'); } else if (line === 't') c.write(`${st.ptt}\n`); else c.write('RPRT -1\n');
+      if (line === 'T 1' && opts.keyDelay) {
+        st.pending++; opts.onKey?.();
+        setTimeout(() => { st.pending--; st.ptt = 1; c.write('RPRT 0\n'); }, opts.keyDelay);
+      } else if (/^T [01]$/.test(line)) { st.ptt = Number(line[2]); c.write('RPRT 0\n'); } else if (line === 't') c.write(`${st.ptt}\n`); else c.write('RPRT -1\n');
     }
   }));
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
@@ -619,5 +623,30 @@ test('agent: an SSTV picture still being fetched when the app stops never keys t
     assert.ok(!rig.st.log.includes('T 1'), 'never keyed');
     assert.equal(rig.st.ptt, 0);
     assert.ok(!p.calls.some((c) => c.startsWith('play ')), 'nothing played');
+  } finally { rig.close(); }
+});
+
+test('agent: a stop while the key is still on its way to the radio waits for it and leaves the radio unkeyed', async () => {
+  let agent: Agent | null = null;
+  let abort: Promise<void> | null = null;
+  const rig = await fakeRigctld({ keyDelay: 300, onKey: () => { abort = agent!.sstvAbort(); } });
+  const { a } = agentWith((path) => {
+    if (path === '/api/station/hello') return HELLO({ config: { radio: { model: 3070, port: '/dev/ttyUSB0', rigctldPort: rig.port }, audio: { playback: 'radio-out', capture: 'radio-in' } } });
+    if (path === '/api/sstv/agent') return { listen: false, job: { id: 10, seconds: 60 } };
+    if (path === '/api/sstv/agent/wav/10') return sstvWav(100);
+    return {};
+  });
+  agent = a;
+  await a.helloStep();
+  a.stationOn = true;
+  try {
+    const step = a.sstvStep();
+    await new Promise((r) => setTimeout(r, 50));
+    assert.ok(abort, 'the stop ran while the key was on its way');
+    await abort;
+    // the app exits right after this: nothing may still be on its way, and the radio must be unkeyed
+    assert.equal(rig.st.pending, 0, 'no key still on its way');
+    assert.equal(rig.st.ptt, 0, 'unkeyed');
+    await step;
   } finally { rig.close(); }
 });

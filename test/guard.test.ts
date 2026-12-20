@@ -2,7 +2,7 @@
 // and the WSJT-X sender allowlist.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { guard, isJson } from '../src/server.ts';
+import { guard, isJson, internalKickAllowed } from '../src/server.ts';
 import { allowed, parseMessage, Reader } from '../src/features/wsjtx.ts';
 
 const req = (method: string, headers: Record<string, string> = {}) => ({ method, headers: { host: 'w1giv.example', ...headers } });
@@ -44,4 +44,20 @@ test('wsjtx: Fox/Hound, numbered CQ, R plus grid, hashed own call; QDateTime', (
   // 2026-12-08 is Julian Day 2461383; 12:34 UTC
   const b = Buffer.alloc(13); b.writeBigInt64BE(2461383n, 0); b.writeUInt32BE((12 * 60 + 34) * 60_000, 8); b.writeUInt8(1, 12);
   assert.equal(new Reader(b).dateTime(), '2026-12-08T12:34:00.000Z');
+});
+
+test('internal kick-uploads: loopback and the shared token only, refused without a token set', () => {
+  assert.equal(internalKickAllowed('127.0.0.1', 'tok', 'tok'), true);
+  assert.equal(internalKickAllowed('::1', 'tok', 'tok'), true);
+  assert.equal(internalKickAllowed('::ffff:127.0.0.1', 'tok', 'tok'), true);
+  assert.equal(internalKickAllowed('127.0.0.1', 'tok', undefined), false, 'env unset');
+  assert.equal(internalKickAllowed('127.0.0.1', '', ''), false, 'empty token');
+  assert.equal(internalKickAllowed('127.0.0.1', 'bad', 'tok'), false);
+  assert.equal(internalKickAllowed('127.0.0.1', undefined, 'tok'), false);
+  assert.equal(internalKickAllowed('192.0.2.5', 'tok', 'tok'), false, 'not loopback');
+  assert.equal(internalKickAllowed(undefined, 'tok', 'tok'), false);
+});
+
+test('internalKickAllowed: a header of the same length in characters but not in bytes is refused, not an error', () => {
+  assert.equal(internalKickAllowed('127.0.0.1', 'é'.repeat(4), 'abcd'), false);
 });
