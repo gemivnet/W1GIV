@@ -1,5 +1,11 @@
 # w1giv
 
+## 1.14.3
+
+### Patch Changes
+
+- 054f478: Station app: once the app is stopping, keying the radio for an SSTV picture makes no new try, so a slow radio cannot be keyed after the stop's unkey.
+
 ## 1.14.2
 
 ### Patch Changes
