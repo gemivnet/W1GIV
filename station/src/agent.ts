@@ -499,6 +499,8 @@ export class Agent {
   /** PTT over the station's rigctld: 'T 1' or 'T 0', then read back. True when the radio says it took it. */
   async ptt(on: boolean): Promise<boolean> {
     for (let i = 0; i < 3; i++) {
+      // a stop that came in meanwhile wins: no new try at keying may go out after its unkey
+      if (on && this.sstvStopping) return false;
       try {
         await rigQuery(this.rigPort(), [`T ${on ? 1 : 0}`], (t) => /RPRT -?\d+/.test(t), 3000);
         const t = await rigQuery(this.rigPort(), ['t'], (x) => x.includes('\n'), 3000);
@@ -585,8 +587,9 @@ export class Agent {
     const starting = this.sstvStarting;
     if (this.sstv?.state === 'playing') await this.sstvEnd('stopped', 'the station app stopped');
     if (starting) {
-      // a key sent while this stop ran could reach rigctld after our unkey: wait for it (5 s at most), then unkey once more
-      await Promise.race([starting.catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
+      // a key sent while this stop ran could reach rigctld after our unkey: wait for it, then unkey once more. Keying makes
+      // no new try once stopping is set, so the one under way ends within 6 s (3 s for T 1, 3 s for the read back)
+      await Promise.race([starting.catch(() => {}), new Promise((r) => setTimeout(r, 10_000))]);
       await this.ptt(false);
     }
   }

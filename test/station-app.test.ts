@@ -492,12 +492,14 @@ test('agent: the CI-V bus serves each radio on its own port, says which answer, 
 // ── SSTV ───────────────────────────────────────────────────────────────────────────────────────────────────────
 /** A rigctld that keeps PTT: 'T 1' / 'T 0' set it, 't' reads it. */
 /** keyDelay: a T 1 takes effect (and is answered) that many ms late, as a slow rig would; onKey runs when one arrives. */
-async function fakeRigctld(opts: { keyDelay?: number; onKey?: () => void } = {}) {
+async function fakeRigctld(opts: { keyDelay?: number; onKey?: () => void; dropKeys?: number } = {}) {
   const { createServer } = await import('node:net');
   const st = { ptt: 0, log: [] as string[], pending: 0 };
+  let dropped = 0;
   const srv = createServer((c) => c.on('data', (d) => {
     for (const line of d.toString().split('\n').filter(Boolean)) {
       st.log.push(line);
+      if (line === 'T 1' && dropped < (opts.dropKeys ?? 0)) { dropped++; opts.onKey?.(); continue; }
       if (line === 'T 1' && opts.keyDelay) {
         st.pending++; opts.onKey?.();
         setTimeout(() => { st.pending--; st.ptt = 1; c.write('RPRT 0\n'); }, opts.keyDelay);
@@ -648,5 +650,33 @@ test('agent: a stop while the key is still on its way to the radio waits for it 
     assert.equal(rig.st.pending, 0, 'no key still on its way');
     assert.equal(rig.st.ptt, 0, 'unkeyed');
     await step;
+  } finally { rig.close(); }
+});
+
+test('agent: after a stop, keying makes no new try, so no T 1 reaches the radio after the last unkey', async () => {
+  let agent: Agent | null = null;
+  let abort: Promise<void> | null = null;
+  // the radio does not answer the first two T 1s: without the stop, the third try would key it about 6 s later
+  const rig = await fakeRigctld({ dropKeys: 2, onKey: () => { abort ??= agent!.sstvAbort(); } });
+  const { a } = agentWith((path) => {
+    if (path === '/api/station/hello') return HELLO({ config: { radio: { model: 3070, port: '/dev/ttyUSB0', rigctldPort: rig.port }, audio: { playback: 'radio-out', capture: 'radio-in' } } });
+    if (path === '/api/sstv/agent') return { listen: false, job: { id: 11, seconds: 60 } };
+    if (path === '/api/sstv/agent/wav/11') return sstvWav(100);
+    return {};
+  });
+  agent = a;
+  await a.helloStep();
+  a.stationOn = true;
+  try {
+    const step = a.sstvStep();
+    await new Promise((r) => setTimeout(r, 50));
+    assert.ok(abort, 'the stop ran while the first T 1 went unanswered');
+    await abort;
+    const at = rig.st.log.length;
+    await step;
+    await new Promise((r) => setTimeout(r, 4000));
+    assert.equal(rig.st.log.filter((l) => l === 'T 1').length, 1, 'no second try at keying');
+    assert.ok(!rig.st.log.slice(at).includes('T 1'), 'nothing keyed after the stop finished');
+    assert.equal(rig.st.ptt, 0);
   } finally { rig.close(); }
 });
