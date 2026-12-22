@@ -1,5 +1,11 @@
 # w1giv
 
+## 1.14.7
+
+### Patch Changes
+
+- 92e04a6: The nightly sync no longer stops coming when another program is writing to the log just as a run ends: the next night, and the retry after a failure, are always set.
+
 ## 1.14.6
 
 ### Patch Changes
