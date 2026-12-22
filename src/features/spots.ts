@@ -408,6 +408,10 @@ function lineTime(hhmm: string, now: Date): string {
 
 /** A real line is about 80 characters. */
 const MAX_LINE = 1000;
+/** No call is longer, prefix and suffix included. Working out a call's country takes time that grows with its square. */
+const MAX_CALL = 20;
+/** The POTA answer is about 100 KB. */
+const MAX_POTA = 5_000_000;
 
 /** One "DX de" line (DX cluster or RBN). Null for anything else (announcements, WWV, prompts). */
 export function parseDxLine(line: string, source: 'cluster' | 'rbn', now = new Date()): Spot | null {
@@ -420,6 +424,7 @@ export function parseDxLine(line: string, source: 'cluster' | 'rbn', now = new D
   const tail = rest.match(/(\d{4})Z(?:\s+[A-R]{2}\d{2})?$/i);
   if (!tail) return null;
   const m = [head[0], head[1], head[2], head[3], rest.slice(0, tail.index), tail[1]];
+  if (m[1].length > MAX_CALL || m[3].length > MAX_CALL || Number(m[5].slice(0, 2)) > 23 || Number(m[5].slice(2)) > 59) return null;
   const freq = Number(m[2]);
   const band = bandFromFreq(String(freq / 1000));
   if (!band) return null;
@@ -445,19 +450,19 @@ interface PotaSpot {
 export function parsePotaSpots(json: unknown): Spot[] {
   if (!Array.isArray(json)) return [];
   // one entry that is not what it should be costs that entry, never the poll
-  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  const str = (v: unknown) => (typeof v === 'string' ? v.slice(0, 500) : '');
   return (json as (PotaSpot | null)[]).flatMap((p) => {
     if (!p || typeof p !== 'object') return [];
     const freq = Number(p.frequency);
     const band = bandFromFreq(String(freq / 1000));
     const call = str(p.activator), at = str(p.spotTime);
-    if (!call || !band || !at) return [];
+    if (!call || call.length > MAX_CALL || !band || !at) return [];
     const time = new Date(at.endsWith('Z') ? at : at + 'Z');
     if (Number.isNaN(time.getTime())) return [];
     const comment = str(p.comments);
     return [{
       source: 'pota' as const, call: call.toUpperCase(), freq, band, mode: (str(p.mode) || guessMode(freq, comment)).toUpperCase(),
-      spotter: str(p.spotter).toUpperCase(), time: time.toISOString(), comment, entity: entityOf(call)?.entity,
+      spotter: str(p.spotter).slice(0, MAX_CALL).toUpperCase(), time: time.toISOString(), comment, entity: entityOf(call)?.entity,
       park: str(p.reference) || undefined, parkName: str(p.name) || undefined, location: str(p.locationDesc) || undefined, count: Number(p.count ?? 1) || 1,
     }];
   });
@@ -645,8 +650,8 @@ export function potaActive(call: string): boolean {
 /** RBN spots of our own call: who hears us (any distance), last 30 minutes. */
 const heardMe: Spot[] = [];
 
-/** The cluster connection, for a self-spot: write a line once logged in (false: the connection is gone), and hear the lines that come back. */
-const clusterIo: { write: ((line: string) => boolean) | null; listeners: Set<(line: string) => void> } = { write: null, listeners: new Set() };
+/** The cluster connection, for a self-spot: write a line once logged in (false: the connection is gone), and hear the lines that come back (null: it closed). */
+const clusterIo: { write: ((line: string) => boolean) | null; listeners: Set<(line: string | null) => void> } = { write: null, listeners: new Set() };
 
 /**
  * The cluster command for a spot of our own signal: "DX 144175.6 K1ABC FT8 CQ FN42". The frequency is the dial plus the
@@ -659,6 +664,18 @@ export function selfSpotLine(freqHz: number, call: string, mode: string, grid: s
 }
 const notConnected = () => `the DX cluster is not connected${status.cluster.lastError ? `: ${status.cluster.lastError}` : ''}`;
 export const SELF_SPOT_GAP_MS = 15 * 60_000;
+
+/** The body of an answer, refused past `max` bytes. */
+async function textUpTo(res: Response, max: number): Promise<string> {
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of res.body ?? []) {
+    size += chunk.length;
+    if (size > max) throw new Error('the answer is too large');
+    parts.push(chunk);
+  }
+  return new TextDecoder().decode(Buffer.concat(parts));
+}
 
 /** A telnet line feed that logs in with a callsign and reconnects with backoff. */
 function telnetFeed(name: SpotSource, host: string, port: number, call: string, onLine: (line: string) => void): () => void {
@@ -699,7 +716,7 @@ function telnetFeed(name: SpotSource, host: string, port: number, call: string, 
     s.on('error', (e) => { st.lastError = e.message; });
     s.on('close', () => {
       st.connected = false; clearTimeout(idle); clearTimeout(noPrompt);
-      if (name === 'cluster') clusterIo.write = null;
+      if (name === 'cluster') { clusterIo.write = null; for (const f of clusterIo.listeners) f(null); }
       if (stopped) return;
       // A connection that lasted a while was fine: start the backoff over. Otherwise double it, up to 10 minutes.
       delay = openedAt && Date.now() - openedAt > 5 * 60_000 ? 5_000 : Math.min(delay * 2, 10 * 60_000);
@@ -762,7 +779,7 @@ function startFeeds(cfg: Config, log: Log): () => void {
       try {
         const res = await fetch('https://api.pota.app/spot/activator', { headers: { 'User-Agent': 'w1giv-station-manager' }, signal: AbortSignal.timeout(20_000) });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const list = parsePotaSpots(await res.json());
+        const list = parsePotaSpots(JSON.parse(await textUpTo(res, MAX_POTA)));
         buffer.replace('pota', list);
         status.pota.connected = true; status.pota.lastError = null; status.pota.okAt = new Date().toISOString();
         if (list.length) status.pota.lastSpot = list.map((s) => s.time).sort().at(-1)!;
@@ -946,28 +963,33 @@ export const spots: Feature = {
         const now = clock().getTime();
         if (now - last < SELF_SPOT_GAP_MS) {
           const min = Math.ceil((SELF_SPOT_GAP_MS - (now - last)) / 60_000);
-          return new Reply(429, { error: `already spotted on ${band.toLowerCase()}: again in ${min} min` });
+          return new Reply(429, { error: `already sent a spot on ${band.toLowerCase()}: again in ${min} min` });
         }
         const line = selfSpotLine(freq, st.callsign, mode, st.grid);
         const me = splitCall(st.callsign).base;
         const heard: string[] = [];
         // noted before it goes out: a second press during the wait, or a restart, must not send it again
         log.setState(key, String(now));
-        const result = await new Promise<'echo' | 'refused' | 'quiet' | 'gone'>((res) => {
-          const f = (l: string) => {
+        const result = await new Promise<'echo' | 'refused' | 'quiet' | 'gone' | 'closed'>((res) => {
+          let refused = false;
+          const f = (l: string | null) => {
+            if (l === null) { done('closed'); return; }
             const sp = parseDxLine(l, 'cluster');
             if (sp && splitCall(sp.call).base === me) { done('echo'); return; }
             if (/^(?:To )?\S+ de [A-Z0-9]/i.test(l)) return; // somebody's spot or announcement, not the cluster answering us
             if (l.trim()) heard.push(l.trim());
-            if (/sorry|not allowed|denied|invalid|error|self.?spot|cannot/i.test(l)) done('refused');
+            // a welcome text can hold these words too: our own spot coming back still settles it
+            if (!refused && /sorry|not allowed|denied|invalid|error|self.?spot|cannot/i.test(l)) { refused = true; clearTimeout(timer); timer = setTimeout(() => done('refused'), 3_000); }
           };
-          const timer = setTimeout(() => done('quiet'), 8_000);
-          const done = (r: 'echo' | 'refused' | 'quiet' | 'gone') => { clearTimeout(timer); clusterIo.listeners.delete(f); res(r); };
+          let timer = setTimeout(() => done('quiet'), 8_000);
+          const done = (r: 'echo' | 'refused' | 'quiet' | 'gone' | 'closed') => { clearTimeout(timer); clusterIo.listeners.delete(f); res(r); };
           clusterIo.listeners.add(f);
           if (!clusterIo.write?.(line)) done('gone');
         });
-        if (result === 'refused' || result === 'gone') log.setState(key, String(last)); // nothing went out
-        if (result === 'gone') return new Reply(503, { error: notConnected() });
+        // Only a line that never left gives the 15 minutes back. What reads like a refusal may not be one, and a spot
+        // cannot be taken back, so it is never sent again on a guess.
+        if (result === 'gone') { log.setState(key, String(last)); return new Reply(503, { error: notConnected() }); }
+        if (result === 'closed') return new Reply(503, { error: 'the DX cluster closed the connection: the spot may not have gone out' });
         return { sent: line, result, reply: heard.slice(-3) };
       },
     },
