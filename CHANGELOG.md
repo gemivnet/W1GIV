@@ -1,5 +1,11 @@
 # w1giv
 
+## 1.14.8
+
+### Patch Changes
+
+- 52e10c1: A crafted DX cluster line can no longer hold the server up, and one malformed POTA entry no longer fails the whole poll. "Spot me" now says why it did not send (too soon, or the cluster is not connected), sends once when pressed twice, and no longer takes another station's comment for a refusal.
+
 ## 1.14.7
 
 ### Patch Changes
