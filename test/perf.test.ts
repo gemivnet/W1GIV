@@ -218,6 +218,18 @@ test('receive: same sender, same mode', () => {
   assert.equal(s.rx.db, 2); assert.deepEqual(s.rx.neighbors, ['W9RA', 'W9RB', 'W9RC', 'W9RE', 'W9RF', 'W9RG']);
 });
 
+test('a day that does not exist is refused, and a zone far ahead of UTC has its days too', () => {
+  const log = new Log(':memory:', []);
+  for (const d of ['2026-02-30', '2026-13-01', '0000-01-01']) assert.throws(() => parsePeriod(log, `d:${d}`), /a period is/, d);
+  const tz = process.env.TZ;
+  try {
+    for (const [z, utc] of [['Pacific/Auckland', '2026-01-09T23:00:00.000Z'], ['Pacific/Kiritimati', '2026-01-09T22:00:00.000Z'], ['America/Denver', '2026-01-10T19:00:00.000Z']] as const) {
+      process.env.TZ = z;
+      assert.equal(new Date(dayStart('2026-01-10')).toISOString(), utc, z);
+    }
+  } finally { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
+});
+
 test('locators of 10 characters; a station day runs noon to noon', () => {
   const p = gridToLatLon('EM58aa00aa')!, q = gridToLatLon('EM58aa00')!;
   assert.ok(Math.abs(p.lat - q.lat) < 0.01 && Math.abs(p.lon - q.lon) < 0.01 && (p.lat !== q.lat || p.lon !== q.lon));

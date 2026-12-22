@@ -249,12 +249,13 @@ function localHour(t: number): number {
   return Number(f.formatToParts(new Date(t)).find((p) => p.type === 'hour')?.value ?? 0) % 24;
 }
 const shiftDay = (day: string, n: number) => { const [y, m, d] = day.split('-').map(Number); return new Date(Date.UTC(y!, m! - 1, d! + n)).toISOString().slice(0, 10); };
-/** Local midnight of a calendar day, in ms (the server's TZ, like localDay). */
+/** Local midnight of a calendar day, in ms (the server's TZ, like localDay): the first quarter hour of that day. */
 function midnight(day: string): number {
   const [y, m, d] = day.split('-').map(Number);
-  let t = Date.UTC(y!, m! - 1, d!, 12); // noon UTC is the same calendar day everywhere in the Americas and Europe
-  while (localDay(t) === day) t -= 3600_000;
-  while (localDay(t) !== day) t += 900_000; // every time zone is a whole number of quarter hours
+  let t = Date.UTC(y!, m! - 1, d!) - 15 * 3600_000; // no zone is that far ahead of UTC, so this is still the day before
+  while (localDay(t) < day) t += 3600_000;
+  t -= 3600_000;
+  while (localDay(t) < day) t += 900_000; // every time zone is a whole number of quarter hours
   return t;
 }
 /** The start of a station day: local noon of that date. */
@@ -694,7 +695,7 @@ export function parsePeriod(log: Log, s: string): Period {
     if (!v) throw new Bad(`no variant ${s.slice(2)}`);
     return { from: Date.parse(v.effective), to: v.until ? Date.parse(v.until) : Date.now(), label: v.name, variant: v.id, station: v.station || undefined, bands: v.bands.length ? v.bands : undefined };
   }
-  if (s.startsWith('d:') && /^\d{4}-\d{2}-\d{2}$/.test(s.slice(2))) { const d = s.slice(2); return { from: dayStart(d), to: dayStart(shiftDay(d, 1)), label: d }; }
+  if (s.startsWith('d:') && /^\d{4}-\d{2}-\d{2}$/.test(s.slice(2)) && shiftDay(s.slice(2), 0) === s.slice(2)) { const d = s.slice(2); return { from: dayStart(d), to: dayStart(shiftDay(d, 1)), label: d }; }
   if (s.startsWith('r:')) {
     const [f, t] = s.slice(2).split(',').map((x) => Date.parse(x));
     if (Number.isFinite(f) && Number.isFinite(t) && t! > f!) return { from: f!, to: t!, label: `${new Date(f!).toISOString().slice(0, 16)} to ${new Date(t!).toISOString().slice(0, 16)}` };
