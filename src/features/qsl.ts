@@ -7,7 +7,8 @@
 // source the awards page reads.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Log, QsoRow } from '../db.js';
+import { idHighSchema, nextIdSql, useId, type Log, type QsoRow } from '../db.js';
+import { inTx } from '../dbsafe.js';
 import { awardScope, clock } from '../extras.js';
 import { utcTime } from './contest.js';
 import { resolveCall } from './dxcc.js';
@@ -269,6 +270,9 @@ function routeOf(v: unknown, fallback: Route): Route {
 
 /** Queue a card for a QSO (or update the one already there). */
 export function queueCard(log: Log, b: Record<string, unknown>): Card {
+  return inTx(log.db, () => putCard(log, b));
+}
+function putCard(log: Log, b: Record<string, unknown>): Card {
   const qsoId = Number(b.qsoId);
   const q = log.qso(qsoId);
   if (!q) throw new Bad('no such QSO');
@@ -276,16 +280,16 @@ export function queueCard(log: Log, b: Record<string, unknown>): Card {
   const e = entityOf(log, q);
   const ex = cardFor(log, qsoId);
   const now = clock().toISOString();
-  const via = String(b.via ?? ex?.via ?? f.QSL_VIA ?? '').toUpperCase().trim().slice(0, 20);
+  const via = String(b.via === null ? '' : b.via ?? ex?.via ?? f.QSL_VIA ?? '').toUpperCase().trim().slice(0, 20);
   const route = routeOf(b.route, ex?.route ?? (via ? 'manager' : e.dxcc !== null && US_POST.has(e.dxcc) ? 'direct' : 'bureau'));
-  const reason = String(b.reason ?? ex?.reason ?? '').slice(0, 80);
+  const reason = String(b.reason === null ? '' : b.reason ?? ex?.reason ?? '').slice(0, 80);
   if (ex) {
     log.db.prepare('UPDATE qsl_cards SET route = ?, via = ?, reason = ?, queued_at = COALESCE(queued_at, ?) WHERE id = ?').run(route, via, reason, now, ex.id);
     return toCard(log, cardRow(log, ex.id)!, confirmedBy(log));
   }
-  const r = log.db.prepare('INSERT INTO qsl_cards (qso_id, route, via, reason, queued_at, enclosed, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+  const r = log.db.prepare(`INSERT INTO qsl_cards (id, qso_id, route, via, reason, queued_at, enclosed, note, created_at) VALUES (${nextIdSql('qsl_cards')}, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(qsoId, route, via, reason, now, '', '', now);
-  return toCard(log, cardRow(log, Number(r.lastInsertRowid))!, confirmedBy(log));
+  return toCard(log, cardRow(log, useId(log.db, 'qsl_cards', Number(r.lastInsertRowid)))!, confirmedBy(log));
 }
 
 /**
@@ -297,7 +301,7 @@ export async function queueCardAdvised(log: Log, b: Record<string, unknown>, opt
   if (!q || cardFor(log, q.id) || (b.route !== undefined && b.via !== undefined)) return queueCard(log, b);
   const f = JSON.parse(q.fields) as Record<string, string>;
   const a = await adviseCard(log, q.call, entityOf(log, q).dxcc, f.QSL_VIA ?? '', opts);
-  return queueCard(log, { ...b, route: b.route ?? a.route, via: b.via ?? a.manager ?? '' });
+  return queueCard(log, { ...b, route: b.route ?? a.route, via: b.via === undefined ? a.manager ?? '' : b.via });
 }
 
 /**
@@ -328,14 +332,17 @@ function defaultPostage(log: Log, c: CardRow): number {
 
 /** Change a card: route, via, reason, note; sent ({ at, postageCents, enclosed } or false to undo); received (same). */
 export function updateCard(log: Log, id: number, b: Record<string, unknown>): Card {
+  return inTx(log.db, () => changeCard(log, id, b));
+}
+function changeCard(log: Log, id: number, b: Record<string, unknown>): Card {
   const c = cardRow(log, id);
   if (!c) throw new Bad('no such card');
   const now = clock();
   const next = { ...c };
   if (b.route !== undefined) next.route = routeOf(b.route, c.route);
-  if (b.via !== undefined) next.via = String(b.via).toUpperCase().trim().slice(0, 20);
-  if (b.reason !== undefined) next.reason = String(b.reason).slice(0, 80);
-  if (b.note !== undefined) next.note = String(b.note).slice(0, 500);
+  if (b.via !== undefined) next.via = String(b.via ?? '').toUpperCase().trim().slice(0, 20);
+  if (b.reason !== undefined) next.reason = String(b.reason ?? '').slice(0, 80);
+  if (b.note !== undefined) next.note = String(b.note ?? '').slice(0, 500);
   if (b.sent === false) { next.sent_at = null; next.postage_cents = null; next.enclosed = ''; }
   else if (b.sent !== undefined) {
     const s = (b.sent && typeof b.sent === 'object' ? b.sent : {}) as Record<string, unknown>;
@@ -359,25 +366,34 @@ export function updateCard(log: Log, id: number, b: Record<string, unknown>): Ca
 
 /** A card arrived for a QSO: mark it received, and queue a reply when none was sent. */
 export function receiveCard(log: Log, qsoId: number, b: { at?: unknown; route?: unknown; reply?: boolean } = {}): Card {
-  const ex = cardFor(log, qsoId) ?? null;
-  const card = ex ? toCard(log, ex) : queueCard(log, { qsoId, reason: 'Reply to their card', route: b.route });
-  const id = card.id;
-  if (!ex && b.reply === false) log.db.prepare('UPDATE qsl_cards SET queued_at = NULL WHERE id = ?').run(id);
-  return updateCard(log, id, { rcvd: { at: b.at, route: b.route } });
+  return inTx(log.db, () => {
+    const ex = cardFor(log, qsoId) ?? null;
+    const card = ex ? toCard(log, ex) : queueCard(log, { qsoId, reason: 'Reply to their card', route: b.route });
+    const id = card.id;
+    if (!ex && b.reply === false) log.db.prepare('UPDATE qsl_cards SET queued_at = NULL WHERE id = ?').run(id);
+    return updateCard(log, id, { rcvd: { at: b.at, route: b.route } });
+  });
 }
 
 export function markSent(log: Log, ids: number[], at?: unknown): { sent: number; postageCents: number } {
-  let total = 0;
-  for (const id of ids) {
-    const c = updateCard(log, id, { sent: { at } });
-    total += c.postageCents ?? 0;
-  }
-  return { sent: ids.length, postageCents: total };
+  return inTx(log.db, () => {
+    let total = 0;
+    for (const id of ids) {
+      const c = updateCard(log, id, { sent: { at } });
+      total += c.postageCents ?? 0;
+    }
+    return { sent: ids.length, postageCents: total };
+  });
 }
 
 // ── scans ─────────────────────────────────────────────────────────────
 
 const MIME: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+const looksLike: Record<string, (b: Buffer) => boolean> = {
+  'image/jpeg': (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  'image/png': (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+  'image/webp': (b) => b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP',
+};
 const scanDir = (dataDir: string) => join(dataDir, 'qsl-scans');
 
 export function addScan(log: Log, dataDir: string, b: Record<string, unknown>) {
@@ -385,13 +401,25 @@ export function addScan(log: Log, dataDir: string, b: Record<string, unknown>) {
   if (!m) throw new Bad('send image as a data URL (JPEG, PNG or WebP)');
   const buf = Buffer.from(m[2]!, 'base64');
   if (buf.length < 100 || buf.length > 12 * 1024 * 1024) throw new Bad('the image must be under 12 MB');
+  if (!looksLike[m[1]!]!(buf)) throw new Bad(`that is not a ${MIME[m[1]!]!.toUpperCase()} image`);
   const call = String(b.call ?? '').toUpperCase().replace(/[^A-Z0-9/]/g, '').slice(0, 20);
-  const r = log.db.prepare('INSERT INTO qsl_scans (file, mime, call, note, uploaded_at) VALUES (?, ?, ?, ?, ?)').run('', m[1]!, call, String(b.note ?? '').slice(0, 200), clock().toISOString());
-  const id = Number(r.lastInsertRowid);
-  const file = `${id}.${MIME[m[1]!]}`;
-  mkdirSync(scanDir(dataDir), { recursive: true });
-  writeFileSync(join(scanDir(dataDir), file), buf);
-  log.db.prepare('UPDATE qsl_scans SET file = ? WHERE id = ?').run(file, id);
+  // the file is written inside the transaction, so a row never goes without one; a rollback takes the file away again
+  let written = '', id: number;
+  try {
+    id = inTx(log.db, () => {
+      const r = log.db.prepare(`INSERT INTO qsl_scans (id, file, mime, call, note, uploaded_at) VALUES (${nextIdSql('qsl_scans')}, ?, ?, ?, ?, ?)`).run('', m[1]!, call, String(b.note ?? '').slice(0, 200), clock().toISOString());
+      const n = useId(log.db, 'qsl_scans', Number(r.lastInsertRowid));
+      const file = `${n}.${MIME[m[1]!]}`;
+      mkdirSync(scanDir(dataDir), { recursive: true });
+      written = join(scanDir(dataDir), file);
+      writeFileSync(written, buf);
+      log.db.prepare('UPDATE qsl_scans SET file = ? WHERE id = ?').run(file, n);
+      return n;
+    });
+  } catch (e) {
+    if (written) rmSync(written, { force: true });
+    throw e;
+  }
   return scanView(log, (log.db.prepare('SELECT * FROM qsl_scans WHERE id = ?').get(id) as unknown as ScanRow));
 }
 
@@ -403,13 +431,15 @@ export const unmatchedScans = (log: Log) => (log.db.prepare('SELECT * FROM qsl_s
 
 /** Match a scan to a QSO: the card for that QSO is marked received (and a reply queued if none went out). */
 export function matchScan(log: Log, scanId: number, b: Record<string, unknown>): Card {
-  const s = log.db.prepare('SELECT * FROM qsl_scans WHERE id = ?').get(scanId) as unknown as ScanRow | undefined;
-  if (!s) throw new Bad('no such scan');
-  const qsoId = Number(b.qsoId);
-  if (!log.qso(qsoId)) throw new Bad('no such QSO');
-  const card = receiveCard(log, qsoId, { route: b.route, at: b.at });
-  log.db.prepare('UPDATE qsl_scans SET card_id = ?, call = ? WHERE id = ?').run(card.id, log.qso(qsoId)!.call, scanId);
-  return toCard(log, cardRow(log, card.id)!, confirmedBy(log));
+  return inTx(log.db, () => {
+    const s = log.db.prepare('SELECT * FROM qsl_scans WHERE id = ?').get(scanId) as unknown as ScanRow | undefined;
+    if (!s) throw new Bad('no such scan');
+    const qsoId = Number(b.qsoId);
+    if (!log.qso(qsoId)) throw new Bad('no such QSO');
+    const card = receiveCard(log, qsoId, { route: b.route, at: b.at });
+    log.db.prepare('UPDATE qsl_scans SET card_id = ?, call = ? WHERE id = ?').run(card.id, log.qso(qsoId)!.call, scanId);
+    return toCard(log, cardRow(log, card.id)!, confirmedBy(log));
+  });
 }
 
 // ── labels ────────────────────────────────────────────────────────────
@@ -471,7 +501,9 @@ CREATE TABLE IF NOT EXISTS qsl_cards (
 CREATE TABLE IF NOT EXISTS qsl_scans (
   id INTEGER PRIMARY KEY, file TEXT NOT NULL, mime TEXT NOT NULL, call TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
   uploaded_at TEXT NOT NULL, card_id INTEGER REFERENCES qsl_cards(id)
-);`,
+);
+${idHighSchema('qsl_cards')}
+${idHighSchema('qsl_scans')}`,
   routes: [
     { method: 'GET', path: '/api/qsl/summary', handle: ({ log }) => summary(log) },
     { method: 'GET', path: '/api/qsl/cards', handle: ({ log, url }) => listCards(log, (['send', 'await', 'recv'].includes(url.searchParams.get('tab') ?? '') ? url.searchParams.get('tab') : 'send') as Tab) },
@@ -491,8 +523,10 @@ CREATE TABLE IF NOT EXISTS qsl_scans (
       method: 'DELETE', path: /^\/api\/qsl\/cards\/(?<id>\d+)$/, handle: wrap(({ log, params }) => {
         const id = Number(params.id);
         if (!cardRow(log, id)) throw new Bad('no such card');
-        log.db.prepare('UPDATE qsl_scans SET card_id = NULL WHERE card_id = ?').run(id);
-        log.db.prepare('DELETE FROM qsl_cards WHERE id = ?').run(id);
+        inTx(log.db, () => {
+          log.db.prepare('UPDATE qsl_scans SET card_id = NULL WHERE card_id = ?').run(id);
+          log.db.prepare('DELETE FROM qsl_cards WHERE id = ?').run(id);
+        });
         return { deleted: id };
       }),
     },

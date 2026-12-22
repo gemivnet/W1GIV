@@ -24,8 +24,22 @@ export function rollback(db: DatabaseSync): void {
   try { if (db.isTransaction) db.exec('ROLLBACK'); } catch (e) { console.error('rollback:', (e as Error).message); }
 }
 
-/** Run `fn` in one transaction. */
+/**
+ * Run `fn` in one transaction that holds the write lock from its first read, so what it reads is what it writes over
+ * (another process waits, or gets "busy"). Inside a transaction already open, `fn` is just part of it.
+ */
 export function inTx<T>(db: DatabaseSync, fn: () => T): T {
+  if (db.isTransaction) {
+    db.exec('SAVEPOINT nested');
+    try {
+      const r = fn();
+      db.exec('RELEASE nested');
+      return r;
+    } catch (e) {
+      if (db.isTransaction) db.exec('ROLLBACK TO nested; RELEASE nested'); // not when SQLite ended the lot itself
+      throw e;
+    }
+  }
   db.exec('BEGIN IMMEDIATE');
   try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { rollback(db); throw e; }
 }

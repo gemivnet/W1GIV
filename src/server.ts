@@ -29,7 +29,7 @@
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { awards, contests, viaOf } from './extras.js';
-import { isBusy, patientFetch, writable, writeProblem } from './dbsafe.js';
+import { isBusy, patientFetch, writable, writeProblem, inTx } from './dbsafe.js';
 import { sendBody, serveStatic } from './http.js';
 import { stationsJson } from './features/profiles.js';
 import { agentsJson } from './features/station.js';
@@ -588,15 +588,14 @@ export function createApp(cfg: Config, log: Log) {
         const id = Number(one[1]);
         if (!log.qso(id)) return send(res, 404, { error: 'not found' });
         try {
-          if (req.method === 'DELETE') { log.expect(id, { call: url.searchParams.get('call'), updated: url.searchParams.get('updated') }); const r = log.deleteQso(id); kickUploads(cfg, log); return send(res, 200, r); }
+          if (req.method === 'DELETE') { const r = inTx(log.db, () => { log.expect(id, { call: url.searchParams.get('call'), updated: url.searchParams.get('updated') }); return log.deleteQso(id); }); kickUploads(cfg, log); return send(res, 200, r); }
           const body = JSON.parse((await readBody(req)) || '{}') as Record<string, unknown>;
           const edit: QsoEdit = {};
           for (const k of ['call', 'band', 'mode', 'submode', 'freq', 'time', 'rstSent', 'rstRcvd', 'grid', 'name', 'qth', 'comment', 'notes'] as const) {
             if (body[k] !== undefined && body[k] !== null) edit[k] = String(body[k]);
           }
           if (body.loseConfirmation === true) edit.loseConfirmation = true;
-          log.expect(id, body.expect as { call?: string; updated?: string } | undefined);
-          const r = log.editQso(id, edit);
+          const r = inTx(log.db, () => { log.expect(id, body.expect as { call?: string; updated?: string } | undefined); return log.editQso(id, edit); });
           kickUploads(cfg, log);
           return send(res, 200, { ...r, qso: qsoJson(log.qso(r.id)!, cfg.qrzLogbooks) });
         } catch (e) {

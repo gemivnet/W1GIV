@@ -14,6 +14,7 @@
 // Everything here feeds LoTW, which never forgets: a QSO is refused when its date, band and frequency, or station do
 // not add up, and it is saved only on the station the page showed.
 
+import { inTx } from '../dbsafe.js';
 import { writeAdif, type AdifRecord } from '../adif.js';
 import type { Config, Station } from '../config.js';
 import { Conflict, FUTURE_MS, isCall, LosesConfirmation, qsoFilter, watts, type Log, type QsoEdit, type QsoRow } from '../db.js';
@@ -195,15 +196,20 @@ export const logEntry: Feature = {
       method: 'POST', path: '/api/logentry',
       handle: async (c) => {
         const e = await entryOf(c);
-        const r = checkEntry(c.cfg, c.log, e);
+        // looked for and stored in one step, so two saves cannot both find the log without it
+        const { r, a } = inTx(c.log.db, () => {
+          const r = checkEntry(c.cfg, c.log, e);
+          // the page showed one station and the dates now say another (a profile edited, midnight passed)
+          if (r.problems.length || (e.station && e.station !== r.station!.id) || (r.duplicates.length && e.duplicateOk !== true)) return { r, a: undefined };
+          // never merged silently: a likely duplicate was just refused or confirmed as a second contact
+          const a = c.log.addQso(r.rec, t(e.when) === 'now' ? 'operate' : 'manual', { noMerge: true });
+          if (!a || a.station !== r.station!.id) throw new Error('the QSO could not be saved');
+          return { r, a };
+        });
         const body = () => checkJson(c.cfg, c.log, r);
         if (r.problems.length) return new Reply(422, { error: r.problems.join(' '), ...(await body()) });
-        // the page showed one station and the dates now say another (a profile edited, midnight passed)
         if (e.station && e.station !== r.station!.id) return new Reply(409, { error: `This would now be logged to ${r.station!.name}. Check it and save again.`, ...(await body()) });
-        if (r.duplicates.length && e.duplicateOk !== true) return new Reply(409, { error: `${r.rec.CALL} is already in the log around that time.`, duplicate: true, ...(await body()) });
-        // never merged silently: a likely duplicate was just refused or confirmed as a second contact
-        const a = c.log.addQso(r.rec, t(e.when) === 'now' ? 'operate' : 'manual', { noMerge: true });
-        if (!a || a.station !== r.station!.id) throw new Error('the QSO could not be saved');
+        if (!a) return new Reply(409, { error: `${r.rec.CALL} is already in the log around that time.`, duplicate: true, ...(await body()) });
         kickUploads(c.cfg, c.log);
         const { station, fate } = await body();
         return { id: a.id, qso: (await server()).qsoJson(c.log.qso(a.id)!, c.cfg.qrzLogbooks), station, fate };
@@ -247,8 +253,7 @@ export const logEntry: Feature = {
         for (const k of EDIT) if (b[k] !== undefined && b[k] !== null) edit[k] = String(b[k]);
         if (b.loseConfirmation === true) edit.loseConfirmation = true;
         try {
-          c.log.expect(id, b.expect as { call?: string; updated?: string } | undefined);
-          const r = c.log.editQso(id, edit);
+          const r = inTx(c.log.db, () => { c.log.expect(id, b.expect as { call?: string; updated?: string } | undefined); return c.log.editQso(id, edit); });
           kickUploads(c.cfg, c.log);
           return { ...r, qso: (await server()).qsoJson(c.log.qso(r.id)!, c.cfg.qrzLogbooks) };
         } catch (e) { return new Reply(e instanceof Conflict ? 409 : 422, { error: (e as Error).message, ...(e instanceof LosesConfirmation ? { losesConfirmation: true } : {}) }); }

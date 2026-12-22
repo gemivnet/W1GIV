@@ -2,10 +2,11 @@
 // upload to LoTW like any other), dupes, points, multipliers and rates worked out from the session's QSOs on every
 // read (so an edit or a delete rescores everything), a band map from the live spots, and a Cabrillo export.
 import type { Config, Station as StationProfile } from '../config.js';
-import { isSent, Log } from '../db.js';
+import { idHighSchema, isSent, Log, nextIdSql, useId } from '../db.js';
+import { inTx } from '../dbsafe.js';
 import { clock, contests } from '../extras.js';
-import { bandFromFreq } from '../qso.js';
-import { liveStation, newQsoProblems } from '../stations.js';
+import { bandFromFreq, core } from '../qso.js';
+import { assignStation, liveStation, newQsoProblems } from '../stations.js';
 import { positionOf } from './profiles.js';
 import { CONTESTS, CABRILLO_NAME, autoNames, contestDef, cabrilloName, defForTitle, exchangeProblems, famForTitle, modeProblem, modesOf, sectionOfState, US_STATES, zoneHint, type ContestDef, type Fam, type Field, type Q, type Station } from './contest/defs.js';
 import { resolveCall } from './dxcc.js';
@@ -41,7 +42,9 @@ export const famOf = (mode: string): Fam => {
   const m = mode.toUpperCase();
   return m === 'CW' ? 'CW' : ['SSB', 'USB', 'LSB', 'AM', 'FM', 'PH', 'PHONE'].includes(m) ? 'PH' : 'DG';
 };
-const up = (s: unknown) => String(s ?? '').trim().toUpperCase();
+/** Control characters and line separators would break or add lines in a Cabrillo file: each becomes a space. */
+export const oneLine = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ');
+const up = (s: unknown) => oneLine(String(s ?? '')).trim().toUpperCase();
 const json = <T>(s: string): T => JSON.parse(s) as T;
 
 const toSession = (r: SessionRow): Session => ({
@@ -81,11 +84,11 @@ export function createSession(cfg: Config, log: Log, b: Record<string, unknown>)
   if (!st) throw new Bad('no live station profile to log from');
   const fam = famOfCategory(b.category);
   const now = new Date().toISOString();
-  const r = log.db.prepare(`INSERT INTO contest_sessions (def, title, cabrillo, station, callsign, sent, category, started_at, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(d.id, String(b.title ?? d.name).slice(0, 100), cabrilloName(d, fam, customName(b.cabrillo), clock()),
+  const r = log.db.prepare(`INSERT INTO contest_sessions (id, def, title, cabrillo, station, callsign, sent, category, started_at, created_at)
+    VALUES (${nextIdSql('contest_sessions')}, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(d.id, String(b.title ?? d.name).slice(0, 100), cabrilloName(d, fam, customName(b.cabrillo), clock()),
     st.id, st.callsign.toUpperCase(), JSON.stringify(cleanFields(d.sent.filter((x) => x.kind !== 'serial' && x.kind !== 'rst'), b.sent)),
     JSON.stringify(category(b.category)), now, now);
-  return getSession(log, Number(r.lastInsertRowid))!;
+  return getSession(log, useId(log.db, 'contest_sessions', Number(r.lastInsertRowid)))!;
 }
 
 /** The start and end of a session's contest, from the calendar: its run that the session is in or just ahead of. */
@@ -99,17 +102,18 @@ export function setWindow(log: Log, s: Session, list: { title: string; when?: st
   // the calendar writes the last minute (2359Z)
   const end = new Date(Date.parse(c[0]!.end!) + (/:59:/.test(c[0]!.end!) ? 60_000 : 0)).toISOString();
   ensureColumns(log);
-  log.db.prepare('UPDATE contest_sessions SET from_at = ?, to_at = ? WHERE id = ?').run(c[0]!.start!, end, s.id);
-  return getSession(log, s.id)!;
+  log.db.prepare('UPDATE contest_sessions SET from_at = ?, to_at = ? WHERE id = ? AND started_at = ?').run(c[0]!.start!, end, s.id, s.startedAt);
+  return getSession(log, s.id) ?? s;
 }
 /** The session with its contest's times, once the calendar has them. Asked at most every 10 minutes and never waited on long: this runs on each read. */
-const ASKED = new WeakMap<Log, Map<number, number>>();
+const ASKED = new WeakMap<Log, Map<string, number>>();
+const askKey = (s: Session) => `${s.id} ${s.startedAt}`;
 async function windowed(log: Log, s: Session): Promise<Session> {
   if (s.from || s.endedAt) return s;
-  const asked = ASKED.get(log) ?? new Map<number, number>();
+  const asked = ASKED.get(log) ?? new Map<string, number>();
   ASKED.set(log, asked);
-  if (Date.now() - (asked.get(s.id) ?? 0) < 600_000) return s;
-  asked.set(s.id, Date.now());
+  if (Date.now() - (asked.get(askKey(s)) ?? 0) < 600_000) return s;
+  asked.set(askKey(s), Date.now());
   const got = contests().then((l) => setWindow(log, s, l), () => s);
   return Promise.race([got, new Promise<Session>((r) => { setTimeout(() => r(s), 2000).unref(); })]).catch(() => s);
 }
@@ -145,10 +149,14 @@ function contestName(log: Log, s: Session, d: ContestDef, extra?: Fam): string {
 const CATEGORY_KEYS = ['operator', 'band', 'mode', 'power', 'assisted', 'station', 'transmitter', 'overlay', 'location', 'club', 'operators', 'name', 'email', 'address'];
 function category(v: unknown): Record<string, string> {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
-  return Object.fromEntries(CATEGORY_KEYS.map((k) => [k, String(o[k] ?? '').trim().slice(0, 80)]).filter(([, x]) => x));
+  return Object.fromEntries(CATEGORY_KEYS.map((k) => [k, oneLine(String(o[k] ?? '')).trim().slice(0, 80)]).filter(([, x]) => x));
 }
 
 export function updateSession(log: Log, id: number, b: Record<string, unknown>): Session {
+  ensureColumns(log); // it remembers what it did, so never inside a transaction that can be rolled back
+  return inTx(log.db, () => changeSession(log, id, b));
+}
+function changeSession(log: Log, id: number, b: Record<string, unknown>): Session {
   const s = getSession(log, id);
   if (!s) throw new Bad('no such contest session');
   const d = contestDef(s.def)!;
@@ -160,7 +168,7 @@ export function updateSession(log: Log, id: number, b: Record<string, unknown>):
   if (b.cabrillo !== undefined) name = customName(b.cabrillo) ?? d.cabrillo;
   if (autoNames(d).has(name)) name = contestName(log, { ...s, category: cat, cabrillo: d.cabrillo }, d);
   log.db.prepare('UPDATE contest_sessions SET title = ?, cabrillo = ?, sent = ?, category = ?, ended_at = ? WHERE id = ?').run(
-    b.title !== undefined ? String(b.title).slice(0, 100) : s.title, name,
+    b.title !== undefined ? String(b.title ?? '').slice(0, 100) : s.title, name,
     JSON.stringify(sent), JSON.stringify(cat), ended, id);
   return getSession(log, id)!;
 }
@@ -216,7 +224,7 @@ export function scored(log: Log, s: Session): ContestQso[] {
     const fam = famOf(r.mode);
     const rcvd = json<Record<string, string>>(r.rcvd);
     const q: Q = { call: r.call, band: r.band, fam, rcvd, them: stationOf(log, r.call, zoneKeys(d, rcvd)), ts: r.ts, freq: r.freq };
-    const out = !r.kept ? GONE : outside(s, r.ts) ?? modeProblem(d, r.mode, fam);
+    const out = !r.kept ? GONE : outside(s, r.ts) ?? (d.bands.includes(r.band) ? null : `${r.band} is not a band of this contest`) ?? modeProblem(d, r.mode, fam);
     const k = dupeKey(d, { ...q, sent: json(r.sent) });
     const dupe = !out && seen.has(k);
     if (!out) seen.add(k);
@@ -252,19 +260,29 @@ export function sessionView(log: Log, s: Session) {
     session: s,
     def: defJson(d),
     stats: stats(d, list),
-    nextSerial: nextSerial(list),
+    nextSerial: nextSerial(list, serialUsed(log, s.id)),
     needed: d.multList ? d.multList.filter((m) => !worked.has(m)) : null,
     qsos: list.reverse(),
   };
 }
 
 /** The next serial to send: one past the highest sent so far (a deleted QSO's number is never sent again). */
-function nextSerial(list: { sent: Record<string, string> }[], d?: ContestDef): number {
+function nextSerial(list: { sent: Record<string, string> }[], used: number, d?: ContestDef): number {
+  return Math.max(highestSerial(list, d), used, list.length) + 1;
+}
+function highestSerial(list: { sent: Record<string, string> }[], d?: ContestDef): number {
   let max = 0;
   for (const q of list) for (const [k, v] of Object.entries(q.sent)) {
     if ((d ? d.sent.some((fl) => fl.key === k && fl.kind === 'serial') : k === 'nr') && /^\d+$/.test(v)) max = Math.max(max, Number(v));
   }
-  return Math.max(max, list.length) + 1;
+  return max;
+}
+// The highest serial a session ever gave out is kept, so deleting or fixing that QSO does not free its number.
+const serialKey = (session: number) => `contest.serial.${session}`;
+const serialUsed = (log: Log, session: number): number => Number(log.getState(serialKey(session))) || 0;
+function useSerials(log: Log, s: Session, sent: Record<string, string>[]): void {
+  const max = highestSerial(sent.map((x) => ({ sent: x })), contestDef(s.def));
+  if (max > serialUsed(log, s.id) && Number.isSafeInteger(max)) log.setState(serialKey(s.id), String(max));
 }
 
 export const defJson = (d: ContestDef) => ({
@@ -419,7 +437,7 @@ function qsoInput(d: ContestDef, s: Session, b: Record<string, unknown>, nextSer
   if (need) missing.push(need);
   if (b.force !== true) {
     if (missing.length) throw new Ask(`missing ${missing.join(', ')}`);
-    const late = outside(s, ts.toISOString()) ?? (s.endedAt && ts.toISOString() > s.endedAt ? 'you ended this contest log' : null);
+    const late = outside(s, ts.toISOString()) ?? (b.ts && log ? farFrom(log, s, ts.toISOString()) : null) ?? (s.endedAt && ts.toISOString() > s.endedAt ? 'you ended this contest log' : null);
     if (late) throw new Ask(`${late}, so this QSO would not belong to it`);
     const odd = exchangeProblems(d, q);
     if (odd.length) throw new Ask(odd.join('; '));
@@ -428,9 +446,16 @@ function qsoInput(d: ContestDef, s: Session, b: Record<string, unknown>, nextSer
 }
 
 export function logQso(cfg: Config, log: Log, s: Session, b: Record<string, unknown>) {
+  // from reading the serials to storing the row: nothing else writes in between
+  const { id, note, created } = inTx(log.db, () => storeQso(cfg, log, getSession(log, s.id) ?? s, b));
+  if (created) kickUploads(cfg, log); // only for what is really in the log: after the commit
+  const out = scored(log, getSession(log, s.id)!).find((x) => x.id === id)!;
+  return note ? { ...out, note } : out;
+}
+function storeQso(cfg: Config, log: Log, s: Session, b: Record<string, unknown>): { id: number; note?: string; created: boolean } {
   const d = contestDef(s.def)!;
   const rows = (log.db.prepare('SELECT sent FROM contest_qsos WHERE session = ?').all(s.id) as { sent: string }[]).map((r) => ({ sent: json<Record<string, string>>(r.sent) }));
-  const q0 = qsoInput(d, s, b, nextSerial(rows, d), log);
+  const q0 = qsoInput(d, s, b, nextSerial(rows, serialUsed(log, s.id), d), log);
   // The automatic CONTEST name follows the mode actually worked (ARRL-SS-SSB for a phone weekend)
   const name = contestName(log, s, d, famOf(q0.mode));
   if (name !== s.cabrillo) { log.db.prepare('UPDATE contest_sessions SET cabrillo = ? WHERE id = ?').run(name, s.id); s = { ...s, cabrillo: name }; }
@@ -442,11 +467,10 @@ export function logQso(cfg: Config, log: Log, s: Session, b: Record<string, unkn
   const problems = newQsoProblems(cfg, [rec]);
   if (problems.length) throw new Bad(problems[0]!.reason);
   const added = log.addQso(rec, 'contest');
-  if (added?.created) kickUploads(cfg, log);
-  const r = log.db.prepare(`INSERT INTO contest_qsos (session, ts, call, band, mode, freq, sent, rcvd, qso_id, created_main) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+  const r = log.db.prepare(`INSERT INTO contest_qsos (id, session, ts, call, band, mode, freq, sent, rcvd, qso_id, created_main) VALUES (${nextIdSql('contest_qsos')}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(s.id, q.ts, q.call, q.band, q.mode, q.freq, JSON.stringify(q.sent), JSON.stringify(q.rcvd), added?.id ?? null, added?.created ? 1 : 0);
-  const out = scored(log, s).find((x) => x.id === Number(r.lastInsertRowid))!;
-  return at.note ? { ...out, note: at.note } : out;
+  useSerials(log, s, [q.sent]);
+  return { id: useId(log.db, 'contest_qsos', Number(r.lastInsertRowid)), note: at.note, created: !!added?.created };
 }
 
 /** How far back a QSO may be logged and still take the mobile's current position. */
@@ -494,8 +518,12 @@ function dropMain(log: Log, row: QsoRow): boolean {
 }
 
 export function deleteQso(log: Log, s: Session, qid: number): { deleted: number; mainLog: string } {
+  return inTx(log.db, () => removeQso(log, s, qid));
+}
+function removeQso(log: Log, s: Session, qid: number): { deleted: number; mainLog: string } {
   const row = log.db.prepare('SELECT * FROM contest_qsos WHERE id = ? AND session = ?').get(qid, s.id) as unknown as QsoRow | undefined;
   if (!row) throw new Bad('no such QSO in this session');
+  useSerials(log, s, [json(row.sent)]);
   const gone = dropMain(log, row);
   log.db.prepare('DELETE FROM contest_qsos WHERE id = ?').run(qid);
   const mainLog = !row.qso_id ? 'none' : gone ? 'deleted' : unsent(log, row.qso_id) ? 'kept: another log holds this QSO' : 'kept: already uploaded to LoTW';
@@ -515,11 +543,17 @@ const MY_KEYS = ['MY_GRIDSQUARE', 'MY_STATE', 'MY_CNTY'] as const;
  * Where the QSO was made from (MY_GRIDSQUARE, MY_STATE, MY_CNTY) stays as first logged, never the current position.
  */
 export function editQso(cfg: Config, log: Log, s: Session, qid: number, b: Record<string, unknown>) {
+  const mainLog = inTx(log.db, () => changeQso(cfg, log, s, qid, b));
+  return { qso: scored(log, s).find((x) => x.id === qid)!, mainLog };
+}
+function changeQso(cfg: Config, log: Log, s: Session, qid: number, b: Record<string, unknown>): string {
   const d = contestDef(s.def)!;
   const row = log.db.prepare('SELECT * FROM contest_qsos WHERE id = ? AND session = ?').get(qid, s.id) as unknown as QsoRow | undefined;
   if (!row) throw new Bad('no such QSO in this session');
   const old = json<Record<string, string>>(row.sent);
   const q = qsoInput(d, s, { call: row.call, band: row.band, mode: row.mode, freq: row.freq, ts: row.ts, rcvd: json(row.rcvd), ...b, sent: { ...old, ...(b.sent as object | undefined) }, force: true }, 0, log, row.mode);
+  const far = b.ts && b.force !== true && q.ts !== row.ts ? farFrom(log, s, q.ts, qid, row.ts) : null;
+  if (far) throw new Ask(`${far}: check the date`);
   const st = cfg.stations.find((x) => x.id === s.station);
   if (!st) throw new Bad(`station ${s.station} is no longer in stations.yaml`);
   const main = row.qso_id ? log.qso(row.qso_id) : undefined;
@@ -530,17 +564,27 @@ export function editQso(cfg: Config, log: Log, s: Session, qid: number, b: Recor
   }
   const coreChanged = !main || q.call !== row.call || q.band !== row.band || q.mode !== row.mode || q.ts !== row.ts;
   let qsoId = row.qso_id, created = row.created_main, mainLog: string;
-  const add = () => { const a = log.addQso(rec, 'contest'); return a; };
+  const add = () => log.addQso(rec, 'contest');
   if (!main) {
     const a = add();
     qsoId = a?.id ?? null; created = a?.created ? 1 : 0;
     mainLog = 'added';
   } else if (row.created_main && !shared(log, row) && unsent(log, main.id)) {
-    const cards = log.links(main.id); // a paper card stays with the contact
+    const links = log.links(main.id); // a paper card stays with the contact
+    // what the contest did not write (a comment, a name, the power, what a lookup filled in) stays with it
+    const oldRec = adifFor(d, s, { ...st, here: hereAt(log, st, row.ts).here }, { ...row, sent: old, rcvd: json(row.rcvd) });
+    const kept = keptFields(JSON.parse(main.fields) as Record<string, string>, oldRec, rec, q.call !== row.call);
+    const full = { ...kept, ...rec, ...fixedSince(JSON.parse(main.fields) as Record<string, string>, oldRec, rec, q.call !== row.call) };
     dropMain(log, row);
-    const a = add();
+    const into = core(full) && log.findMatch(core(full)!, assignStation(full, cfg.stations));
+    if (into && links.cards.length && hasCard(log, into.id)) throw new Bad(`not changed: both this QSO and the one it would join (${into.call}, QSO ${into.id} in the logbook) have a paper QSL card. Delete one of the two cards first`);
+    const a = log.addQso(full, 'contest');
     qsoId = a?.id ?? null; created = a?.created ? 1 : 0;
-    if (a) log.relink(a.id, { ...cards, contest: [], lotw: [], imports: [] });
+    if (a) {
+      log.relink(a.id, { ...links, contest: [], lotw: [], imports: [] });
+      if (!a.created) log.keepText(a.id, kept);
+    }
+    log.event('contest', true, `contest QSO ${row.call} corrected${q.call !== row.call ? ` to ${q.call}` : ''}: main-log QSO ${main.id} written again as ${a?.id}`, { id: main.id, row: main, links });
     mainLog = 'rewritten';
   } else if (!coreChanged) {
     mainLog = unsent(log, main.id) ? 'unchanged: another log holds this QSO' : 'unchanged: already uploaded (LoTW does not carry the exchange)';
@@ -562,7 +606,47 @@ export function editQso(cfg: Config, log: Log, s: Session, qid: number, b: Recor
   }
   log.db.prepare('UPDATE contest_qsos SET ts = ?, call = ?, band = ?, mode = ?, freq = ?, sent = ?, rcvd = ?, qso_id = ?, created_main = ? WHERE id = ?')
     .run(q.ts, q.call, q.band, q.mode, q.freq, JSON.stringify(q.sent), JSON.stringify(q.rcvd), qsoId, created, qid);
-  return { qso: scored(log, s).find((x) => x.id === qid)!, mainLog };
+  useSerials(log, s, [old, q.sent]);
+  return mainLog;
+}
+
+/** Fields of a main-log record that describe the other station: they do not move to a corrected call. */
+const THEIRS = new Set(['ADDRESS', 'ADDRESS_INTL', 'AGE', 'ARRL_SECT', 'CHECK', 'CLASS', 'CNTY', 'CONT', 'CONTACTED_OP', 'COUNTRY', 'COUNTRY_INTL', 'CQZ', 'DARC_DOK',
+  'DISTANCE', 'DXCC', 'EMAIL', 'EQ_CALL', 'FISTS', 'GRIDSQUARE', 'IOTA', 'IOTA_ISLAND_ID', 'ITUZ', 'LAT', 'LON', 'NAME', 'NAME_INTL', 'PFX', 'POTA_REF', 'PRECEDENCE',
+  'QSL_VIA', 'QTH', 'QTH_INTL', 'RIG', 'RIG_INTL', 'RX_PWR', 'SIG', 'SIG_INFO', 'SKCC', 'SOTA_REF', 'SRX', 'SRX_STRING', 'STATE', 'TEN_TEN', 'USACA_COUNTIES', 'VUCC_GRIDS', 'WEB', 'WWFF_REF',
+  'QSL_SENT', 'QSLSDATE', 'QSL_SENT_VIA', 'QSL_RCVD', 'QSLRDATE', 'QSL_RCVD_VIA', 'EQSL_QSL_SENT', 'EQSL_QSLSDATE', 'EQSL_QSL_RCVD', 'EQSL_QSLRDATE',
+  'LOTW_QSL_SENT', 'LOTW_QSLSDATE', 'LOTW_QSL_RCVD', 'LOTW_QSLRDATE', 'CREDIT_GRANTED', 'CREDIT_SUBMITTED', 'AWARD_GRANTED', 'AWARD_SUBMITTED']);
+/**
+ * What a rewritten main-log record keeps of the old one. A field the new record has wins; one the contest wrote from
+ * the old row and no longer writes is gone; anything else stays, except what described a call that was corrected.
+ */
+function keptFields(was: Record<string, string>, wrote: Record<string, string>, now: Record<string, string>, newCall: boolean): Record<string, string> {
+  // what only fitted the old mode, band or time goes with it
+  const at = (r: Record<string, string>) => `${r.QSO_DATE} ${r.TIME_ON}`;
+  const stale = (k: string) => (k === 'SUBMODE' && now.MODE !== was.MODE) || (['FREQ', 'FREQ_RX', 'BAND_RX'].includes(k) && now.BAND !== up(was.BAND))
+    || (['QSO_DATE_OFF', 'TIME_OFF'].includes(k) && at(now) !== at(was));
+  return Object.fromEntries(Object.entries(was).filter(([k, v]) => !(k in now) && wrote[k] !== v && !(newCall && THEIRS.has(k)) && !stale(k)));
+}
+/** What the contest wrote, was corrected on the QSO page since (a name, a county), and this contest fix does not touch. */
+const CONTEST_OWN = new Set(['CALL', 'QSO_DATE', 'TIME_ON', 'BAND', 'FREQ', 'MODE', 'SUBMODE', 'CONTEST_ID', 'STATION_CALLSIGN', 'STX', 'STX_STRING', 'SRX', 'SRX_STRING']);
+function fixedSince(was: Record<string, string>, wrote: Record<string, string>, now: Record<string, string>, newCall: boolean): Record<string, string> {
+  return Object.fromEntries(Object.entries(was).filter(([k, v]) => wrote[k] !== undefined && wrote[k] !== v && now[k] === wrote[k]
+    && !CONTEST_OWN.has(k) && !k.startsWith('MY_') && !(newCall && THEIRS.has(k))));
+}
+const hasCard = (log: Log, qsoId: number): boolean => log.links(qsoId).cards.length > 0;
+
+/** How far from the rest of its contest log a typed date may be without a second look. */
+const FAR_MS = 7 * 86_400_000;
+/**
+ * A typed time that looks like a wrong date: the contest's own times are not known (they are checked when they are),
+ * and it is more than a week from every other QSO in this log. `also` is the time the QSO had before a fix.
+ */
+function farFrom(log: Log, s: Session, ts: string, but = 0, also?: string): string | null {
+  if (s.from) return null;
+  const others = (log.db.prepare('SELECT ts FROM contest_qsos WHERE session = ? AND id != ?').all(s.id, but) as { ts: string }[]).map((r) => r.ts);
+  if (also) others.push(also);
+  const t = Date.parse(ts);
+  return others.length && others.every((x) => Math.abs(Date.parse(x) - t) > FAR_MS) ? `${stamp(ts)} is more than a week from the other QSOs in this contest log` : null;
 }
 
 /** Spots on one band, marked Dupe (worked), Mult (would add one) or New, by frequency. */
@@ -640,7 +724,7 @@ export function cabrillo(log: Log, s: Session, st: StationProfile | undefined): 
     lines.push(`${q.out ? 'X-QSO' : 'QSO'}: ${fq.padStart(5)} ${CAB_MODE(q.mode)} ${t.toISOString().slice(0, 10)} ${t.toISOString().slice(11, 16).replace(':', '')} ${s.callsign.padEnd(13)} ${ex(d.sent, q.sent)} ${q.call.padEnd(13)} ${ex(d.rcvd, q.rcvd)}`.trimEnd());
   }
   lines.push('END-OF-LOG:');
-  return lines.join('\r\n') + '\r\n';
+  return lines.map(oneLine).join('\r\n') + '\r\n';
 }
 
 /** Major contests on now or starting within a day, with the definition that fits each. */
@@ -685,7 +769,9 @@ CREATE TABLE IF NOT EXISTS contest_qsos (
   band TEXT NOT NULL, mode TEXT NOT NULL, freq REAL, sent TEXT NOT NULL, rcvd TEXT NOT NULL, qso_id INTEGER, created_main INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS contest_qsos_session ON contest_qsos(session, ts);
-CREATE INDEX IF NOT EXISTS contest_qsos_call ON contest_qsos(call);`,
+CREATE INDEX IF NOT EXISTS contest_qsos_call ON contest_qsos(call);
+${idHighSchema('contest_sessions')}
+${idHighSchema('contest_qsos')}`,
   routes: [
     { method: 'GET', path: '/api/contest/defs', handle: () => CONTESTS.map(defJson) },
     { method: 'GET', path: '/api/contest/suggest', handle: wrap(() => suggestions().catch(() => [])) },
@@ -706,8 +792,12 @@ CREATE INDEX IF NOT EXISTS contest_qsos_call ON contest_qsos(call);`,
     {
       method: 'DELETE', path: S(), handle: wrap((c) => {
         const s = idOf(c);
-        c.log.db.prepare('DELETE FROM contest_qsos WHERE session = ?').run(s.id);
-        c.log.db.prepare('DELETE FROM contest_sessions WHERE id = ?').run(s.id);
+        inTx(c.log.db, () => {
+          c.log.db.prepare('DELETE FROM contest_qsos WHERE session = ?').run(s.id);
+          c.log.db.prepare('DELETE FROM contest_sessions WHERE id = ?').run(s.id);
+          c.log.db.prepare('DELETE FROM state WHERE k = ?').run(serialKey(s.id));
+        });
+        ASKED.get(c.log)?.delete(askKey(s));
         return { deleted: s.id, note: 'the main logbook keeps its copies of these QSOs' };
       }),
     },

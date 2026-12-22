@@ -68,15 +68,10 @@ export function importAdifText(log: Log, text: string | Buffer, source: string):
 }
 function importNow(log: Log, records: AdifRecord[], source: string): ImportSummary {
   const run = startRun(source, records);
-  log.db.exec('BEGIN');
-  try {
+  inTx(log.db, () => {
     take(log, run, records);
     if (source.startsWith('import:')) { remember(log, run); for (const [id, kind] of run.rows) saveRow(log, run.sum.importId!, id, kind); }
-    log.db.exec('COMMIT');
-  } catch (e) {
-    rollback(log.db);
-    throw e;
-  }
+  });
   return finish(log, run);
 }
 

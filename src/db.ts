@@ -12,7 +12,7 @@
 // last sent. An uploaded row whose record no longer hashes the same (an edit, a merge that filled a field) goes back
 // to 'new' with its log id kept, and is sent again with OPTION=REPLACE. Busted calls are 'skip'.
 
-import { rollback } from './dbsafe.js';
+import { inTx, rollback } from './dbsafe.js';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { hostname } from 'node:os';
@@ -186,6 +186,21 @@ CREATE TRIGGER IF NOT EXISTS log_import_rows_gone AFTER DELETE ON qsos BEGIN
 END;
 `;
 
+/**
+ * A table whose numbers a browser holds (a page left open, a cached picture) never hands one out twice: the highest
+ * given out is kept in `state`, and a new row starts past it. SQLite alone gives a deleted highest number out again.
+ * Run with the schema on each start, so rows that were there before count; nothing in the schema itself changes.
+ */
+export const idHighSchema = (t: string): string => `
+INSERT INTO state (k, v) VALUES ('${t}.id_high', CAST(COALESCE((SELECT MAX(id) FROM ${t}), 0) AS TEXT))
+  ON CONFLICT(k) DO UPDATE SET v = CAST(MAX(CAST(v AS INTEGER), CAST(excluded.v AS INTEGER)) AS TEXT);`;
+/** The number for a new row of such a table, as an SQL expression. Call useId with it once the row is in. */
+export const nextIdSql = (t: string): string => `(SELECT MAX(COALESCE((SELECT MAX(id) FROM ${t}), 0), COALESCE((SELECT CAST(v AS INTEGER) FROM state WHERE k = '${t}.id_high'), 0)) + 1)`;
+export function useId(db: DatabaseSync, t: string, id: number): number {
+  db.prepare(`INSERT INTO state (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = CAST(MAX(CAST(v AS INTEGER), CAST(excluded.v AS INTEGER)) AS TEXT)`).run(`${t}.id_high`, String(id));
+  return id;
+}
+
 /** What the QSO page may change (PUT /api/qsos/:id, PUT /api/logentry/:id). Empty strings clear a field. */
 export interface QsoEdit {
   call?: string; band?: string; mode?: string; submode?: string; freq?: string;
@@ -285,6 +300,10 @@ export class Log {
    * confirming LoTW record, the grid when it names another square. Runs once per database.
    */
   lotwWins(): number {
+    return inTx(this.db, () => this.applyLotwWins());
+  }
+
+  private applyLotwWins(): number {
     const rows = this.db.prepare(`SELECT q.id, q.fields, (SELECT l.fields FROM lotw_records l WHERE l.qso_id = q.id AND l.qsl_rcvd = 'Y'
       ORDER BY l.seen_at DESC LIMIT 1) qslf FROM qsos q WHERE q.lotw_qsl = 1`).all() as { id: number; fields: string; qslf: string | null }[];
     let n = 0;
@@ -332,7 +351,11 @@ export class Log {
   /** Add a contact, or merge it into the row that already holds it. Returns null if the record is unusable. */
   addQso(rec: AdifRecord, source: string, opts: { lotwStatus?: LotwStatus; noMerge?: boolean } = {}): AddResult | null {
     const c = core(rec);
-    if (!c) return null;
+    // the search for the contact and the write are one transaction: two processes cannot store it twice
+    return c ? inTx(this.db, () => this.addCore(c, rec, source, opts)) : null;
+  }
+
+  private addCore(c: QsoCore, rec: AdifRecord, source: string, opts: { lotwStatus?: LotwStatus; noMerge?: boolean }): AddResult {
     const stationId = assignStation(rec, this.stations);
     const existing = opts.noMerge ? undefined : this.findMatch(c, stationId, source === 'lotw');
     const now = new Date().toISOString();
@@ -442,6 +465,10 @@ export class Log {
   }
 
   setLotw(id: number, patch: { status?: LotwStatus; uploadedAt?: string; qsl?: boolean; qslDate?: string | null }): void {
+    inTx(this.db, () => this.writeLotw(id, patch));
+  }
+
+  private writeLotw(id: number, patch: { status?: LotwStatus; uploadedAt?: string; qsl?: boolean; qslDate?: string | null }): void {
     const row = this.qso(id);
     if (!row) return;
     this.db
@@ -520,10 +547,10 @@ export class Log {
   reassign(): number {
     let changed = 0;
     const held: { id: number; station: string; now: string }[] = [];
-    const rows = this.db.prepare('SELECT id, station, ts, fields, defaults, lotw_status, lotw_uploaded_at, lotw_attempted_at FROM qsos').all() as unknown as
-      Pick<QsoRow, 'id' | 'station' | 'ts' | 'fields' | 'defaults' | 'lotw_status' | 'lotw_uploaded_at' | 'lotw_attempted_at'>[];
-    this.db.exec('BEGIN');
+    this.db.exec('BEGIN IMMEDIATE');
     try {
+      const rows = this.db.prepare('SELECT id, station, ts, fields, defaults, lotw_status, lotw_uploaded_at, lotw_attempted_at FROM qsos').all() as unknown as
+        Pick<QsoRow, 'id' | 'station' | 'ts' | 'fields' | 'defaults' | 'lotw_status' | 'lotw_uploaded_at' | 'lotw_attempted_at'>[];
       for (const r of rows) {
         const rec = JSON.parse(r.fields) as AdifRecord;
         const sent = isSent(r);
@@ -568,6 +595,10 @@ export class Log {
    * awards, and QRZ's copy comes off the book. `correctedId`: the row that holds the corrected contact.
    */
   markBusted(id: number, correctedId?: number): void {
+    inTx(this.db, () => this.bust(id, correctedId));
+  }
+
+  private bust(id: number, correctedId?: number): void {
     const r = this.qso(id);
     if (!r) return;
     const f = JSON.parse(r.fields) as AdifRecord;
@@ -586,6 +617,10 @@ export class Log {
 
   /** A QSO marked busted by mistake counts again, and goes to LoTW if it never got there. */
   unbust(id: number): void {
+    inTx(this.db, () => this.clearBust(id));
+  }
+
+  private clearBust(id: number): void {
     const r = this.qso(id);
     if (!r) throw new Error('no such QSO');
     const f = JSON.parse(r.fields) as AdifRecord;
@@ -616,6 +651,10 @@ export class Log {
    * new one could not upload. Name, QTH, grid, reports and notes always change in place.
    */
   editQso(id: number, e: QsoEdit): { id: number; busted?: number } {
+    return inTx(this.db, () => this.applyEdit(id, e));
+  }
+
+  private applyEdit(id: number, e: QsoEdit): { id: number; busted?: number } {
     const r = this.qso(id);
     if (!r) throw new Error('no such QSO');
     const f = JSON.parse(r.fields) as AdifRecord;
@@ -699,7 +738,7 @@ export class Log {
       if (!a) throw new Error('the corrected QSO is not usable');
       this.markBusted(id, a.id);
       // a contest log holding the old one follows to the corrected one, or the contact would drop out of the score
-      try { this.db.prepare('UPDATE contest_qsos SET qso_id = ?, call = ?, band = CASE WHEN ? THEN ? ELSE band END, ts = CASE WHEN ? THEN ? ELSE ts END WHERE qso_id = ?').run(a.id, c.call, c.band !== r.band ? 1 : 0, c.band, c.ts !== r.ts ? 1 : 0, c.ts, id); } catch (e) { if (!/no such table/.test((e as Error).message)) throw e; }
+      this.followContest(r, a.id, { ...c, freq: next.FREQ ?? null }, next.FREQ !== f.FREQ, next);
       return { id: a.id, busted: id };
     }
     const st = this.station(station);
@@ -713,9 +752,55 @@ export class Log {
     this.db.prepare(`UPDATE qsos SET station = ?, lotw_status = ?, defaults = ?, call = ?, band = ?, mode = ?, submode = ?, mode_group = ?, ts = ?, freq = ?, fields = ?, updated_at = ? WHERE id = ?`)
       .run(station, sent || (station === r.station && r.lotw_status === 'new' && mayUpload(next, st)) ? r.lotw_status : statusFor('new', st, next), JSON.stringify(defaults),
         c.call, c.band, c.mode, c.submode, modeGroup(c.mode, c.submode), c.ts, next.FREQ ?? null, JSON.stringify(sortKeys(next)), now, id);
+    this.followContest(r, id, { ...c, freq: next.FREQ ?? null }, next.FREQ !== f.FREQ, next);
     this.qrzRefresh([id]);
     this.event('edit', true, `QSO ${id} (${r.call}) changed${coreChanged ? `: now ${c.call} ${c.band} ${c.mode} ${c.ts}` : ''}`, { id });
     return { id };
+  }
+
+  /** COMMENT and NOTES of a row that was merged into another are added to that one's, so neither text is lost. */
+  keepText(id: number, from: AdifRecord): void {
+    inTx(this.db, () => {
+      const r = this.qso(id);
+      if (!r) return;
+      const f = JSON.parse(r.fields) as AdifRecord;
+      let changed = false;
+      for (const k of ['COMMENT', 'NOTES']) {
+        const more = from[k];
+        if (!more || f[k]?.includes(more)) continue;
+        f[k] = f[k] ? `${f[k]} / ${more}` : more;
+        changed = true;
+      }
+      if (!changed) return;
+      this.db.prepare('UPDATE qsos SET fields = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(sortKeys(f)), new Date().toISOString(), id);
+      this.qrzRefresh([id]);
+    });
+  }
+
+  /**
+   * Carry a correction of `was` into the contest rows that point at it, and point them at row `to`. Only what changed
+   * is written, in the form a contest row keeps it (USB and FT4 as the mode, the frequency in kHz, a report as rst). A time changed
+   * goes to the row that made the contact (or the only one): the others are the same station worked at other times.
+   */
+  private followContest(was: QsoRow, to: number, now: { call: string; band: string; mode: string; submode: string; ts: string; freq: string | null }, newFreq: boolean, after: AdifRecord): void {
+    if (!this.table('contest_qsos')) return;
+    const before = JSON.parse(was.fields) as AdifRecord;
+    const set: [string, string | number | null][] = [['qso_id', to]];
+    if (now.call !== was.call) set.push(['call', now.call]);
+    if (now.band !== was.band) set.push(['band', now.band]);
+    if (now.mode !== was.mode || now.submode !== (was.submode || '')) set.push(['mode', ['USB', 'LSB', 'FT4', 'JS8', 'PSK31'].includes(now.submode) ? now.submode : now.mode]);
+    if (newFreq) set.push(['freq', now.freq ? Math.round(Number(now.freq) * 1e6) / 1e3 : null]);
+    const rows = this.db.prepare('SELECT id, created_main, sent, rcvd FROM contest_qsos WHERE qso_id = ?').all(was.id) as { id: number; created_main: number; sent: string; rcvd: string }[];
+    for (const row of rows) {
+      const cols = [...set];
+      if (now.ts !== was.ts && (rows.length === 1 || row.created_main)) cols.push(['ts', now.ts]);
+      // the report a contest log holds is the one corrected, if it was that one
+      for (const [col, key] of [['sent', 'RST_SENT'], ['rcvd', 'RST_RCVD']] as const) {
+        const x = JSON.parse(row[col]) as Record<string, string>;
+        if (after[key] && after[key] !== before[key] && x.rst !== undefined && x.rst === before[key]) cols.push([col, JSON.stringify({ ...x, rst: after[key] })]);
+      }
+      this.db.prepare(`UPDATE contest_qsos SET ${cols.map(([k]) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...cols.map(([, v]) => v), row.id);
+    }
   }
 
   /**
@@ -724,21 +809,15 @@ export class Log {
    * busted instead: it stops counting and leaves QRZ.
    */
   deleteQso(id: number): { deleted: boolean; busted: boolean; undo?: number } {
-    const r = this.qso(id);
-    if (!r) throw new Error('no such QSO');
-    if (isSent(r)) { this.markBusted(id); return { deleted: false, busted: true }; }
-    let undo = 0;
-    this.db.exec('BEGIN');
-    try {
+    return inTx(this.db, () => {
+      const r = this.qso(id);
+      if (!r) throw new Error('no such QSO');
+      if (isSent(r)) { this.markBusted(id); return { deleted: false, busted: true }; }
       const links = this.links(id);
       this.drop(id);
-      undo = this.event('delete', true, `QSO ${id} (${r.call} ${r.band} ${r.mode} ${r.ts}) deleted`, { id, call: r.call, row: r, links });
-      this.db.exec('COMMIT');
-    } catch (err) {
-      rollback(this.db);
-      throw err;
-    }
-    return { deleted: true, busted: false, undo };
+      const undo = this.event('delete', true, `QSO ${id} (${r.call} ${r.band} ${r.mode} ${r.ts}) deleted`, { id, call: r.call, row: r, links });
+      return { deleted: true, busted: false, undo };
+    });
   }
 
   /**
@@ -756,6 +835,10 @@ export class Log {
     if (this.table('contest_qsos')) this.db.prepare('UPDATE contest_qsos SET qso_id = NULL, created_main = 0 WHERE qso_id = ?').run(id);
     this.db.prepare('DELETE FROM lotw_records WHERE qso_id = ?').run(id);
     this.db.prepare('DELETE FROM qsos WHERE id = ?').run(id);
+  }
+
+  private nextId(t: string): number {
+    return (this.db.prepare(`SELECT ${nextIdSql(t)} AS n`).get() as { n: number }).n;
   }
 
   private table(t: string): boolean {
@@ -784,7 +867,7 @@ export class Log {
     for (const c of l.cards) {
       if (!this.table('qsl_cards') || this.db.prepare('SELECT 1 FROM qsl_cards WHERE qso_id = ?').get(id)) continue;
       const taken = this.db.prepare('SELECT 1 FROM qsl_cards WHERE id = ?').get(Number(c.id));
-      const card = this.insert('qsl_cards', { ...c, id: taken ? undefined : c.id, qso_id: id });
+      const card = useId(this.db, 'qsl_cards', this.insert('qsl_cards', { ...c, id: taken ? this.nextId('qsl_cards') : c.id, qso_id: id }));
       for (const s of l.scans) if (s.card_id === c.id) this.db.prepare('UPDATE qsl_scans SET card_id = ? WHERE id = ? AND card_id IS NULL').run(card, s.id);
     }
     if (this.table('contest_qsos')) for (const q of l.contest) {
@@ -799,6 +882,10 @@ export class Log {
    * kept. Once only, and not when the contact has been logged again since.
    */
   restoreQso(eventId: number): number {
+    return inTx(this.db, () => this.putBack(eventId));
+  }
+
+  private putBack(eventId: number): number {
     const ev = this.db.prepare("SELECT detail FROM events WHERE id = ? AND kind = 'delete'").get(eventId) as { detail: string | null } | undefined;
     const d = ev?.detail ? JSON.parse(ev.detail) as { id: number; call: string; fields?: AdifRecord; row?: QsoRow; links?: Links; restored?: number } : undefined;
     const fields = d?.row ? JSON.parse(d.row.fields) as AdifRecord : d?.fields;
@@ -807,26 +894,19 @@ export class Log {
     const c = core(fields), dup = c && this.probableDuplicates(c).find((r) => !isBusted(r));
     if (dup) throw new Conflict(`${dup.call} is in the log around that time again (QSO ${dup.id}), so the deleted one was not put back.`);
     let id = 0;
-    this.db.exec('BEGIN');
-    try {
-      if (d.row && !this.qso(d.row.id)) {
-        // QRZ still has its copy while the delete waits its turn; once that has gone out it is new to QRZ again
-        const onQrz = !!d.row.qrz_logid && Number(this.db.prepare('DELETE FROM qrz_deletes WHERE station = ? AND logid = ?').run(d.row.station, d.row.qrz_logid).changes) > 0;
-        const qrz = onQrz || !d.row.qrz_logid ? {} : { qrz_status: 'new', qrz_logid: null, qrz_uploaded_at: null, qrz_confirmed_at: null, qrz_error: null, qrz_hash: null };
-        id = this.insert('qsos', { ...d.row, ...qrz, updated_at: new Date().toISOString() });
-        if (d.links) this.relink(id, d.links);
-      } else {
-        const a = this.addQso(fields, 'restore', { noMerge: true });
-        if (!a) throw new Error('the deleted record is not usable');
-        id = a.id;
-      }
-      this.db.prepare('UPDATE events SET detail = ? WHERE id = ?').run(JSON.stringify({ ...d, restored: id }), eventId);
-      this.event('restore', true, `QSO ${id} (${d.call}) put back after a delete`, { id });
-      this.db.exec('COMMIT');
-    } catch (err) {
-      this.db.exec('ROLLBACK');
-      throw err;
+    if (d.row && !this.qso(d.row.id)) {
+      // QRZ still has its copy while the delete waits its turn; once that has gone out it is new to QRZ again
+      const onQrz = !!d.row.qrz_logid && Number(this.db.prepare('DELETE FROM qrz_deletes WHERE station = ? AND logid = ?').run(d.row.station, d.row.qrz_logid).changes) > 0;
+      const qrz = onQrz || !d.row.qrz_logid ? {} : { qrz_status: 'new', qrz_logid: null, qrz_uploaded_at: null, qrz_confirmed_at: null, qrz_error: null, qrz_hash: null };
+      id = this.insert('qsos', { ...d.row, ...qrz, updated_at: new Date().toISOString() });
+      if (d.links) this.relink(id, d.links);
+    } else {
+      const a = this.addQso(fields, 'restore', { noMerge: true });
+      if (!a) throw new Error('the deleted record is not usable');
+      id = a.id;
     }
+    this.db.prepare('UPDATE events SET detail = ? WHERE id = ?').run(JSON.stringify({ ...d, restored: id }), eventId);
+    this.event('restore', true, `QSO ${id} (${d.call}) put back after a delete`, { id });
     this.qrzRefresh([id]);
     return id;
   }

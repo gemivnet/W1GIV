@@ -72,7 +72,7 @@ test('qsl: scans are stored, matched to a QSO and mark the card received', () =>
   const dir = mkdtempSync(join(tmpdir(), 'w1giv-qsl-'));
   try {
     const q = add(log, 'EA8ZZZ', '20250601');
-    const png = 'data:image/png;base64,' + Buffer.alloc(300, 7).toString('base64');
+    const png = 'data:image/png;base64,' + Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(292, 7)]).toString('base64');
     const sc = addScan(log, dir, { image: png, call: 'ea8zzz' });
     assert.equal(sc.candidates[0]!.qsoId, q);
     assert.throws(() => addScan(log, dir, { image: 'data:text/html;base64,AAAA' }), /data URL/);

@@ -1,6 +1,6 @@
 // The nightly job: pull from LoTW, fold it into the local log, upload what LoTW is missing, pull again.
 
-import { rollback } from './dbsafe.js';
+import { inTx } from './dbsafe.js';
 import type { Config, Station } from './config.js';
 import { gunzipSync } from 'node:zlib';
 import { isBusted, Log, NOT_BUSTED, uploadProblem, type QsoRow } from './db.js';
@@ -48,8 +48,7 @@ export async function pull(cfg: Config, log: Log, fetchImpl: typeof fetch = fetc
     const stateKey = `lotw.${kind}.since`;
     const since = log.getState(stateKey);
     const r: ReportResult = await fetchReport(creds, { kind, since }, fetchImpl);
-    log.db.exec('BEGIN');
-    try {
+    inTx(log.db, () => {
       for (const rec of r.records) {
         const a = applyLotwRecord(log, rec);
         if (!a) continue;
@@ -57,11 +56,7 @@ export async function pull(cfg: Config, log: Log, fetchImpl: typeof fetch = fetc
         if (a.newQsl) sum.newQsls++;
       }
       if (r.watermark) log.setState(stateKey, r.watermark);
-      log.db.exec('COMMIT');
-    } catch (e) {
-      rollback(log.db);
-      throw e;
-    }
+    });
     sum[kind] = r.records.length;
   }
   log.event('pull', true, `LoTW: ${sum.qsos} QSOs and ${sum.qsls} QSLs downloaded, ${sum.newToLog} new to the log, ${sum.newQsls} new confirmations`, sum);
