@@ -75,7 +75,7 @@ export function markTails(log: Log, me: string): number {
 /** Logged from this run: a QSO's time falls within it (or just before, when they called first). */
 export const inLog = (log: Log, call: string, band: string, from: number, to: number) => {
   const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z/, 'Z');
-  return !!log.db.prepare('SELECT 1 FROM qsos WHERE call = ? AND upper(band) = ? AND ts >= ? AND ts <= ?').get(call, band, iso(from - 150_000), iso(to + 90_000))
+  return !!log.db.prepare('SELECT 1 FROM qsos WHERE call = ? AND upper(band) = ? AND ts >= ? AND ts <= ? AND coalesce(json_extract(fields, \'$.APP_W1GIV_BUSTED\'), \'\') != \'Y\'').get(call, band, iso(from - 150_000), iso(to + 90_000))
     || !!log.db.prepare('SELECT 1 FROM wsjtx_pending WHERE call = ? AND at >= ? AND at <= ?').get(call, iso(from), iso(to + 180_000));
 };
 

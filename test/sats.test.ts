@@ -249,17 +249,15 @@ test('Doppler tracking: waits for AOS, aims ahead, never retunes under PTT, puts
     assert.equal(s.restore?.ok, true);
     assert.equal(rigHolder(log, rig.id), undefined, 'the rig is free after LOS');
 
-    // PTT that cannot be read: no retune, and after five cycles tracking stops, split off and the rig put back
+    // PTT that cannot be read: the rig is not touched, and after five cycles tracking stops
     process.env.W1GIV_FAKE_NOW = pass.tca;
     ptt = null;
     sent.length = 0;
     const s3 = await arm(cfg, log, { norad: 25544, rig: rig.id, intervalS: 1, aos: pass.aos }, link);
     await wait(PTT_FAIL_LIMIT * 1000 + 600);
     assert.equal(s3.status, 'error');
-    const restoreStart = sent.indexOf('S 0 VFOA');
-    assert.equal(sent.slice(0, restoreStart).filter((c) => /^(F|I|M|X) /.test(c) || c === 'S 1 VFOB').length, 0, 'never retuned without a PTT reading');
     assert.match(s3.error!, /PTT could not be read 5 times in a row/);
-    assert.ok(sent.includes('S 0 VFOA'));
+    assert.deepEqual(sent, [], 'nothing at all is sent without a PTT reading');
     leftAsFound();
     ptt = '0';
 
@@ -270,9 +268,10 @@ test('Doppler tracking: waits for AOS, aims ahead, never retunes under PTT, puts
     sent.length = 0;
     const s5 = await arm(cfg, log, { norad: 25544, rig: rig.id, intervalS: 1, aos: pass.aos }, link);
     assert.equal(s4.status, 'stopped');
+    for (let i = 0; i < 100 && !sent.includes('v'); i++) await wait(5); // it asks whether the rig receives first
     const restoreAt = sent.indexOf('S 0 VFOA'), readAt = sent.indexOf('v');
     assert.ok(restoreAt >= 0 && readAt > restoreAt, `old restore before the new arm reads: ${sent.join(', ')}`);
-    assert.equal(sent.slice(restoreAt).filter((c) => c.startsWith('F ') && Number(c.slice(2)) > 400e6).length, 0, 'no command from the old tracker after its stop');
+    assert.equal(sent.slice(restoreAt, readAt).filter((c) => c.startsWith('F ') && Number(c.slice(2)) > 400e6).length, 0, 'no command from the old tracker after its stop');
     await wait(300);
     // stopping: nothing after the restore
     await currentTrack(log)!.stop();
@@ -281,6 +280,20 @@ test('Doppler tracking: waits for AOS, aims ahead, never retunes under PTT, puts
     const m = sent.length;
     await wait(1200);
     assert.equal(sent.length, m, 'a stopped tracker sends nothing more');
+
+    // armed under a transmission: nothing is touched; stopped under one: nothing is put back
+    ptt = '1'; sent.length = 0;
+    const s7 = await arm(cfg, log, { norad: 25544, rig: rig.id, intervalS: 1, aos: pass.aos }, link);
+    await wait(300);
+    assert.deepEqual(sent, []); assert.equal(s7.tx, true);
+    ptt = '0'; await wait(1200);
+    assert.equal(s7.status, 'tracking');
+    ptt = '1'; sent.length = 0;
+    process.env.W1GIV_RECEIVE_WAIT_MS = '300';
+    await currentTrack(log)!.stop();
+    delete process.env.W1GIV_RECEIVE_WAIT_MS;
+    assert.deepEqual(sent, []); assert.equal(s7.restore?.ok, false); assert.equal(s7.tx, false);
+    ptt = '0'; Object.assign(rigS, { cur: 'VFOA', split: '0', tx: 'VFOA', A: { f: 14_074_000, m: 'USB' }, B: { f: 7_074_000, m: 'LSB' } });
 
     // retuned by hand during the pass: left on his frequency, split off, nothing else put back
     const s6 = await arm(cfg, log, { norad: 25544, rig: rig.id, intervalS: 1, aos: pass.aos }, link);

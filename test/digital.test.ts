@@ -580,6 +580,10 @@ test('a contact they finished that WSJT-X never logged is logged by the server, 
   assert.deepEqual(logFinished(cfg, log, o.t0 + 4 * P + 1000), [], 'WSJT-X gets two periods to log it first');
   assert.equal(log.qsos().length, 0);
   o.at(7);
+  // a log that cannot be read now: tried again, not forgotten
+  log.db.exec('ALTER TABLE digital_messages RENAME TO away');
+  assert.throws(() => logFinished(cfg, log, o.t0 + 7 * P), /digital_messages/);
+  log.db.exec('ALTER TABLE away RENAME TO digital_messages');
   assert.deepEqual(logFinished(cfg, log, o.t0 + 7 * P), ['K9ZZA']);
   const f = JSON.parse(log.qsos()[0]!.fields) as Record<string, string>;
   assert.deepEqual([log.qsos().length, f.RST_SENT, f.RST_RCVD, f.GRIDSQUARE], [1, '-10', '-12', 'EN51']);

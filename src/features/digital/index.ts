@@ -180,6 +180,7 @@ const tried = new Map<string, number>();
  */
 export function logFinished(cfg: Config, log: Log, now = Date.now()): string[] {
   const hub = hubFor(log, cfg), inst = hub.pick(), done: string[] = [];
+  let failed: Error | undefined;
   if (!inst?.status) return done;
   const grace = 2 * periodS(inst.status) * 1000 + 5_000;
   for (const [k, t] of tried) if (now - t > 3600_000) tried.delete(k);
@@ -193,8 +194,9 @@ export function logFinished(cfg: Config, log: Log, now = Date.now()): string[] {
       logByHand(cfg, log, hub, a.call, now);
       hub.noteAnswer(inst, `${a.call} sent ${last} but WSJT-X did not log the contact: logged it from the messages.`);
       done.push(a.call);
-    } catch (e) { if (!(e instanceof Refused)) throw e; }
+    } catch (e) { if (!(e instanceof Refused)) { tried.delete(key); failed ??= e as Error; } } // the log cannot be used now: again next time
   }
+  if (failed) throw failed;
   return done;
 }
 

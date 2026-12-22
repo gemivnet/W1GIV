@@ -10,9 +10,9 @@
 // it back at the end, checked by reading the frequency back. Runs as a job the page polls; one per rig at a time.
 import type { Log } from '../db.js';
 import { clock } from '../extras.js';
-import { acquireRig, assignSlot, jobLink, listMemories, memoryProblem, readPtt, restoreVfo, RigBusy, rigHooks, saveMemory, snapshotVfo, target } from './rigs/index.js';
+import { acquireRig, assignSlot, jobLink, listMemories, memoryProblem, restoreVfo, RigBusy, rigHooks, saveMemory, snapshotVfo, target, waitReceiving } from './rigs/index.js';
 import { chirpToneNote, isRxOnly } from './rigs/chirp.js';
-import { first, parseAddress, RigctldError } from './rigs/rigctld.js';
+import { first, parseAddress, RigctldError, UNSUPPORTED } from './rigs/rigctld.js';
 import type { ScanLink } from './scanner.js';
 import { hamlibMode } from './scanner.js';
 import { Reply, type Ctx, type Feature } from './types.js';
@@ -47,16 +47,23 @@ async function soft(c: ScanLink, cmd: string, warn: string[], what: string): Pro
   }
 }
 
+/** This radio has no PTT reading at all. */
+const noPtt = async (c: ScanLink): Promise<boolean> => { try { await c.command('t'); return false; } catch (e) { return e instanceof RigctldError && e.code !== undefined && UNSUPPORTED.has(e.code); } };
+
 /**
  * Wait until the radio is receiving before a retune (WSJT-X does not hold the rig's lease and may be sending): moving
  * the VFO under a keyed carrier would drag it across the band. Polls every `stepMs`, gives up after `maxMs`. A rig
- * that cannot report PTT is taken as receiving.
+ * that has no PTT reading at all is taken as receiving; one that only failed to answer is not.
  */
 export async function waitRx(c: ScanLink, wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)), maxMs = 60_000, stepMs = 500): Promise<void> {
   for (let t = 0; ; t += stepMs) {
-    const p = await readPtt(c);
-    if (p === null || p === '0') return;
-    if (t >= maxMs) throw new RigctldError('the radio stayed in transmit for a minute, so the job stopped: try again when it is receiving');
+    let p: string | null = null;
+    try { const r = await c.command('t'); p = (r.values.PTT ?? first(r)).trim(); } catch (e) {
+      if (!(e instanceof RigctldError) || e.code === undefined) throw e; // the link is gone: the job ends with that
+      if (UNSUPPORTED.has(e.code)) return;
+    }
+    if (p === '0') return;
+    if (t >= maxMs) throw new RigctldError(p === null ? 'PTT could not be read for a minute, so the job stopped: check the radio' : 'the radio stayed in transmit for a minute, so the job stopped: try again when it is receiving');
     await wait(stepMs);
   }
 }
@@ -175,6 +182,7 @@ async function runJob(job: Job, lease: Lease, work: (c: ScanLink) => Promise<voi
   let status: Job['status'] = 'done', error: string | undefined;
   try {
     c = await lease.link();
+    await waitRx(c); // reading the VFO switches to it
     snap = await snapshotVfo(c, { vfo: true, memory: true });
     await work(c);
   } catch (e) {
@@ -182,8 +190,8 @@ async function runJob(job: Job, lease: Lease, work: (c: ScanLink) => Promise<voi
   } finally {
     if (c && snap) {
       // put the VFO back only on a receiving radio
-      const rx = await waitRx(c).then(() => true, () => false);
-      job.restore = rx ? await restoreVfo(c, snap) : { ok: false, warnings: ['the radio was transmitting, so the VFO was not put back: check the radio'] };
+      const rx = await waitReceiving(c, 60_000) || await noPtt(c);
+      job.restore = rx ? await restoreVfo(c, snap) : { ok: false, warnings: ['the radio was transmitting or did not answer, so the VFO was not put back: check the radio'] };
       if (!job.restore.ok && status === 'done') { status = 'error'; error = `the channels were done but the VFO was not put back: ${job.restore.warnings.join('; ')}`; }
     }
     lease.end();
