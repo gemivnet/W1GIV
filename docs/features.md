@@ -627,7 +627,7 @@ receive audio to it and plays a picture into the radio's sound card. No SSTV pro
 
 - **Contacts on a world map** by grid square, DXCC entity, CQ zone, ITU zone, US state and Canadian province, on every
   band or one, zoomable, with regional views.
-- **Any station or all of them**, confirmed by LoTW, QRZ, either or both, or by a Club Log match (on the map only:
+- **Any station or all of them**, confirmed by LoTW, QRZ, either one, or by a Club Log match (on the map only:
   awards never count Club Log); a region placed only from a grid or call counts as worked, never confirmed.
 - **Each region's contacts** list who confirmed each one: LoTW, QRZ, Club Log.
 - **Heard layers** on the live station's map: stations WSJT-X decoded here, and stations that reported you to PSK Reporter or WSPRnet, over 24
