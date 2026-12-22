@@ -1,5 +1,11 @@
 # w1giv
 
+## 1.14.4
+
+### Patch Changes
+
+- facfff7: Map: the "Both" choice under Confirmed by is gone; Either, LoTW, QRZ and Club Log stay. A browser that had Both picked shows Either.
+
 ## 1.14.3
 
 ### Patch Changes
