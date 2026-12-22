@@ -19,6 +19,7 @@ import { applyChanges, makePassphrase, SettingError, storeFor } from '../setting
 import { fetchReport, LotwAuthError } from '../lotw/report.js';
 import { createCertRequest, listCertificates, type CertRequest } from '../lotw/tqsl.js';
 import { processInbox } from '../inbox.js';
+import { requestRustSync } from '../kick.js';
 import { stationIdle } from '../idle.js';
 import { Reply, type Ctx, type Feature } from './types.js';
 import { realDay } from '../config.js';
@@ -123,7 +124,7 @@ async function uploadCertificate(cfg: Config, log: Log, c: Ctx) {
   const mine = results.find((r) => join(dir, r.file) === target) ?? results.at(-1);
   if (mine?.ok) {
     // the QSOs waiting for a certificate go up now, not at night
-    void import('../server.js').then((s) => s.runSync(cfg, log)).catch((e: Error) => console.error('sync after certificate:', e.message));
+    void requestRustSync().then(async (handed) => { if (!handed) await import('../server.js').then((s) => s.runSync(cfg, log, { auto: true })); }).catch((e: Error) => console.error('sync after certificate:', e.message));
   }
   return { installed: !!mine?.ok, detail: mine?.detail ?? 'this file was installed before', certificates: (await certificates(cfg)).list };
 }

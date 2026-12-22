@@ -23,14 +23,21 @@ const qsos = (x: number) => `${x.toLocaleString('en-US')} new QSO${x === 1 ? '' 
 /** QRZ and Club Log also send a QSO again after an edit or a new confirmation, so theirs are not all new. */
 const toSend = (x: number) => `${x.toLocaleString('en-US')} QSO${x === 1 ? '' : 's'} to send`;
 
+/** How the server words contacts that were sent and not answered (`WAITING_WORDS` in src/sync.ts). */
+const WAITING = 'waiting for LoTW to show them';
+
 export function lotwWords(st: Pick<Status, 'stations' | 'lastSync' | 'retry'>, feeds: Feed[], now = Date.now()): Words {
   const waiting = st.stations.reduce((a, s) => a + s.to_upload, 0), w = waiting ? `, ${qsos(waiting)} waiting` : '';
   const s = st.lastSync;
   if (!s) return { tone: waiting ? 'warn' : 'off', text: `LoTW: not synced yet${w}` };
   if (!s.ok) {
-    const again = st.retry && Date.parse(st.retry.at) > now ? `, trying again at ${st.retry.at.slice(11, 16)} UTC` : '';
+    // contacts that have had their tries go at the nightly sync: until then a sync only looks
+    const ups = s.result?.uploads ?? [], look = ups.length > 0 && ups.every((u) => u.meaning.includes('sent again by the nightly sync'));
+    const again = st.retry && Date.parse(st.retry.at) > now ? `, ${look ? 'looking' : 'trying'} again at ${st.retry.at.slice(11, 16)} UTC` : '';
     return { tone: 'bad', text: `LoTW: failed ${since(s.finished, now)}${w}${again}` };
   }
+  const held = (s.result?.uploads ?? []).filter((u) => u.meaning.startsWith(WAITING)).reduce((a, u) => a + u.count, 0);
+  if (held && waiting) return { tone: 'ok', text: `LoTW: ${held.toLocaleString('en-US')} QSO${held === 1 ? '' : 's'} waiting for LoTW to show them${waiting > held ? `, ${qsos(waiting - held)} waiting` : ''}, synced ${since(s.finished, now)}` };
   if (feeds.some((f) => f.id === 'lotw' && f.stale)) return { tone: 'warn', text: `LoTW: last synced ${since(s.finished, now)}${w}` };
   // a QSO logged today waits for tonight's upload: normal, so no warning
   return { tone: 'ok', text: waiting ? `LoTW: ${qsos(waiting)} waiting, synced ${since(s.finished, now)}` : `LoTW: all sent, synced ${since(s.finished, now)}` };
@@ -96,7 +103,7 @@ export function syncLine(r: SyncResult): string {
   const stuck = ups.filter((u) => !u.sent || !u.ok);
   const qsl = (r.pull?.newQsls ?? 0) + (r.confirm?.newQsls ?? 0), added = (r.pull?.newToLog ?? 0) + (r.confirm?.newToLog ?? 0);
   const out = [sent ? `${sent} QSO${sent === 1 ? '' : 's'} uploaded to LoTW.` : stuck.length ? '' : 'Nothing new to upload to LoTW.'];
-  for (const u of stuck) out.push(`${u.count} QSO${u.count === 1 ? '' : 's'} not sent: ${u.meaning}.`);
+  for (const u of stuck) out.push(`${u.count} QSO${u.count === 1 ? '' : 's'}${u.meaning.startsWith(WAITING) ? '' : ' not sent:'} ${u.meaning}.`);
   out.push(qsl ? `${qsl} new confirmation${qsl === 1 ? '' : 's'}.` : 'No new confirmations.');
   if (added) out.push(`${added} QSO${added === 1 ? '' : 's'} from LoTW added to your log.`);
   if (!r.ok && !stuck.length) out.push('Some earlier uploads never reached LoTW: they are queued again.');

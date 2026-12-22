@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/server", "crates/station", "crates/web"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+repository = "https://github.com/gemivnet/W1GIV"
+publish = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+
+# the SSTV decoder runs minutes of audio in its tests: optimise it even in test builds
+[profile.dev.package.w1giv-core]
+opt-level = 3

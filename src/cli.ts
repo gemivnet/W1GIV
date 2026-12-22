@@ -9,7 +9,7 @@ import { importAdif } from './importer.js';
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { flushDeferred, isBusy, shortWaits } from './dbsafe.js';
-import { clearDead, releaseOwn } from './locks.js';
+import { clearDead, releaseOwn, stopNewWork } from './locks.js';
 import { stopThreads } from './offload.js';
 import { stopTunes } from './features/tune.js';
 import { pull, upload } from './sync.js';
@@ -21,6 +21,7 @@ import { createCertRequest, importCertificate, listCertificates, exportBackup, w
 import { renderStatus, renderQsos } from './render.js';
 import { qrzStatus, qrzSync } from './qrzlog/sync.js';
 import { kickUploads } from './kick.js';
+import { checkOwnsAgree, rustOwns, watchOwns } from './owns.js';
 import { clublogStatus, clublogSync } from './clublog/sync.js';
 import { CHECKS, hamqthStatus, hamqthSync } from './hamqth/sync.js';
 import { wrlStatus, wrlSync } from './wrl/sync.js';
@@ -40,7 +41,9 @@ const open = () => {
 const openToChange = () => { const l = open(), why = noStations(cfg, l); if (why) { l.close(); throw new Error(why); } return l; };
 const program = new Command('w1giv').description('Ham station manager backend: local log, LoTW sync, API').version(VERSION);
 
-program.command('serve').description('run the API and the nightly LoTW sync').action(() => {
+program.command('serve').description('run the API and the nightly LoTW sync').action(async () => {
+  await checkOwnsAgree(); // W1GIV_RUST_OWNS: stop here when the Rust server was told something else
+  watchOwns();
   process.env.W1GIV_SERVING = '1'; // live jobs (the QRZ upload after a new QSO) run only under serve
   const log = openToChange();
   writeStationData(cfg);
@@ -61,6 +64,7 @@ program.command('serve').description('run the API and the nightly LoTW sync').ac
   // docker stop: let the features stop (scanner, Doppler, WSJT-X socket) and close the database before exiting
   for (const sig of ['SIGTERM', 'SIGINT'] as const) {
     process.once(sig, async () => {
+      stopNewWork(); // nothing more is started or sent while the rest is put away
       await stopTunes(); // a carrier must not outlive the server
       log.db.exec('PRAGMA busy_timeout = 2000'); // what is still waiting to be written goes in now
       try { stop?.(); } catch (e) { console.error('stop:', (e as Error).message); }
@@ -72,8 +76,8 @@ program.command('serve').description('run the API and the nightly LoTW sync').ac
       process.exit(0);
     });
   }
-  schedule(cfg, log);
-  watchInbox(cfg, log);
+  // the Rust server owns the sync, its schedule and the inbox (W1GIV_RUST_OWNS=sync): nothing of them starts here
+  if (!rustOwns('sync')) { schedule(cfg, log); watchInbox(cfg, log); }
 });
 
 program.command('inbox').description('install any new certificate file from the inbox folder now').action(async () => {

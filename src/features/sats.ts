@@ -9,15 +9,14 @@ import * as satellite from 'satellite.js';
 import type { Config } from '../config.js';
 import type { Log } from '../db.js';
 import { clock } from '../extras.js';
+import { satsEveryMs, satsRetryMs, satsTleEveryMs, satsTxEveryMs } from '../gap.js';
 import { gridToLatLon } from '../geo.js';
+import { rustOwns } from '../owns.js';
 import { liveStation } from '../stations.js';
 import { type Feature, Reply } from './types.js';
 
 const TLE_URL = () => process.env.SATS_TLE_URL || 'https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=tle';
 const TX_URL = () => process.env.SATS_TX_URL || 'https://db.satnogs.org/api/transmitters/?format=json';
-const TLE_EVERY = 12 * 3600_000;
-const TX_EVERY = 24 * 3600_000;
-const RETRY_EVERY = 3600_000;
 const UA = { 'User-Agent': 'w1giv-station-manager' };
 /** Speed of light, km/s. */
 const C = 299_792.458;
@@ -290,7 +289,7 @@ export async function refresh(log: Log, fetchImpl: typeof fetch = fetch, now = D
   const out: { tle?: number; tx?: number; errors: string[] } = { errors: [] };
   const due = (key: string, every: number) => { const last = meta(log, key); return !last || now - Date.parse(last) >= every; };
   const job = async <T>(name: string, every: number, url: string, parse: (r: Response) => Promise<T[]>, store: (l: T[]) => void) => {
-    if (!due(`${name}_fetched`, every) || !due(`${name}_tried`, RETRY_EVERY)) return undefined;
+    if (!due(`${name}_fetched`, every) || !due(`${name}_tried`, satsRetryMs())) return undefined;
     setMeta(log, `${name}_tried`, new Date(now).toISOString());
     try {
       const res = await fetchImpl(url, { headers: UA, signal: AbortSignal.timeout(60_000) });
@@ -306,8 +305,8 @@ export async function refresh(log: Log, fetchImpl: typeof fetch = fetch, now = D
       return undefined;
     }
   };
-  out.tle = await job('tle', TLE_EVERY, TLE_URL(), async (r) => parseTle(await r.text()), (l) => storeTle(log, l, new Date(now)));
-  if (TX_URL() !== 'off') out.tx = await job('tx', TX_EVERY, TX_URL(), async (r) => parseTransmitters(await r.json()), (l) => storeTransmitters(log, l, new Date(now)));
+  out.tle = await job('tle', satsTleEveryMs(), TLE_URL(), async (r) => parseTle(await r.text()), (l) => storeTle(log, l, new Date(now)));
+  if (TX_URL() !== 'off') out.tx = await job('tx', satsTxEveryMs(), TX_URL(), async (r) => parseTransmitters(await r.json()), (l) => storeTransmitters(log, l, new Date(now)));
   return out;
 }
 
@@ -370,12 +369,27 @@ let passCache: { key: string; from: number; to: number; passes: Pass[] } | null 
 /** For tests: how many times the passes were computed. */
 export let passComputations = 0;
 
+let seenData: string | undefined;
+/**
+ * W1GIV_RUST_OWNS names sats: the Rust server replaces the elements and transmitters, so what this process derived from
+ * them (the passes, the Doppler tracker's copy) is dropped when the log's stamps change.
+ */
+export function noticeData(log: Log): void {
+  if (!rustOwns('sats')) return;
+  const stamps = `${meta(log, 'tle_fetched')} ${meta(log, 'tx_fetched')}`;
+  if (stamps === seenData) return;
+  seenData = stamps;
+  passCache = null;
+  dataVersion++;
+}
+
 /**
  * Every pass (any elevation) whose LOS is after `now` and whose AOS is within `hours`, all satellites, sorted by AOS.
  * SGP4 for every satellite takes about a second and blocks the server, so it runs once per element or transmitter
  * refresh (storeTle and storeTransmitters drop the cache) for PASS_SPAN_H hours, and every request slices that.
  */
 export function allPasses(log: Log, obs: Observer, hours: number, now: number): Pass[] {
+  noticeData(log);
   const key = `${obs.lat},${obs.lon},${activeSet().size}`;
   const want = now + hours * 3600_000;
   if (!passCache || passCache.key !== key || now < passCache.from || want > passCache.to) {
@@ -478,6 +492,7 @@ export const sats: Feature = {
     },
   ],
   start: (cfg: Config, log: Log) => {
+    if (rustOwns('sats')) return; // W1GIV_RUST_OWNS: the Rust server fetches and keeps the passes
     let busy = false;
     const tick = async () => {
       if (busy) return;
@@ -493,7 +508,7 @@ export const sats: Feature = {
       } catch (e) { console.error(`sats: ${(e as Error).message}`); } finally { busy = false; }
     };
     void tick();
-    const timer = setInterval(() => void tick(), 15 * 60_000);
+    const timer = setInterval(() => void tick(), satsEveryMs());
     return () => clearInterval(timer);
   },
 };

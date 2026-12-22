@@ -17,11 +17,18 @@ export const isBusy = (e: unknown): boolean => {
 };
 
 /** The disk is full, or cannot be written or read. */
-const isFull = (e: unknown): boolean => [8, 10, 13].includes(((e as { errcode?: number } | null)?.errcode ?? 0) & 0xff);
+const isFull = (e: unknown): boolean => [8, 10, 13, 14].includes(((e as { errcode?: number } | null)?.errcode ?? 0) & 0xff);
 
 /** Undo the open transaction, if there still is one: SQLite has ended it by itself after a full disk, and a ROLLBACK that fails must not hide why. */
 export function rollback(db: DatabaseSync): void {
   try { if (db.isTransaction) db.exec('ROLLBACK'); } catch (e) { console.error('rollback:', (e as Error).message); }
+}
+
+/** Run reads as of one moment, whatever another program writes meanwhile; inside a transaction they already are. */
+export function inSnapshot<T>(db: DatabaseSync, fn: () => T): T {
+  if (db.isTransaction) return fn();
+  db.exec('BEGIN');
+  try { return fn(); } finally { if (db.isTransaction) db.exec('COMMIT'); }
 }
 
 /**
@@ -49,13 +56,15 @@ const sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
 /** Wait, without blocking, until nothing else holds the write lock. False when it is still held after `ms`. */
 export async function writable(log: Log, ms = 30_000): Promise<boolean> {
   const db = log.db, until = Date.now() + ms;
-  for (;;) {
+  for (let waited = false;; waited = true) {
     if (db.isTransaction) return true;
     const was = (db.prepare('PRAGMA busy_timeout').get() as { timeout: number }).timeout;
     try {
       db.exec('PRAGMA busy_timeout = 0');
       db.exec('BEGIN IMMEDIATE');
       db.exec('ROLLBACK');
+      // the beats could not be written while it was held: before anyone takes this run for dead
+      if (waited) log.renewBeats?.();
       return true;
     } catch (e) {
       rollback(db);

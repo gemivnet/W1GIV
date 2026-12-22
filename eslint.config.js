@@ -5,7 +5,7 @@ import globals from 'globals';
 import reactHooks from 'eslint-plugin-react-hooks';
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'web/dist/**', 'node_modules/**', 'research/**', 'VNA/**', 'station/dist/**', 'site/**', 'analysis/**'] },
+  { ignores: ['dist/**', 'web/dist/**', 'node_modules/**', 'research/**', 'VNA/**', 'station/dist/**', 'site/**', 'analysis/**', 'rust/target*/**', 'rust/crates/web/dist/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   { files: ['web/src/**/*.{ts,tsx}'], plugins: { 'react-hooks': reactHooks }, rules: { 'react-hooks/rules-of-hooks': 'error', 'react-hooks/exhaustive-deps': 'warn' } },

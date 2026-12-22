@@ -1,0 +1,17 @@
+node_modules
+dist
+data
+.git
+docs
+test
+*.sqlite
+web/dist
+station/dist
+**/__pycache__
+.ruff_cache
+VNA
+research
+qrz-bio.html
+THIRD_PARTY_NOTICES.txt
+rust/target*
+rust/**/target

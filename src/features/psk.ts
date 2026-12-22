@@ -7,6 +7,8 @@
 // seconds. When it cannot connect nothing else changes. W1GIV_PSK_MQTT=off turns it off; host:port points it elsewhere.
 import { inChunks, inTx, isBusy } from '../dbsafe.js';
 import { offload } from '../offload.js';
+import { pskEveryMs, pskFirstMs } from '../gap.js';
+import { rustOwns } from '../owns.js';
 import type { Config } from '../config.js';
 import type { Log } from '../db.js';
 import { gridToLatLon, pathTo } from '../geo.js';
@@ -17,7 +19,6 @@ import { subscribe, type SubState } from './digital/mqtt.js';
 import type { Feature } from './types.js';
 
 export const PSK_URL = process.env.W1GIV_PSK_URL || 'https://retrieve.pskreporter.info/query';
-const EVERY_MS = 5 * 60_000;
 /** How long reports of and by neighbors are kept. */
 
 export interface PskReport { rxCall: string; rxGrid: string; freq: number; mode: string; snr: number | null; at: number; dxcc: string }
@@ -307,6 +308,7 @@ export const psk: Feature = {
   start: (cfg, log) => {
     if (process.env.W1GIV_PSK === 'off') return;
     ensureRefColumns(log);
+    if (rustOwns('psk')) return; // the Rust server polls and follows the feed
     const stopLive = followLive(cfg, log);
     let lastOk: number | null = null, timer: NodeJS.Timeout | undefined, stopped = false, k = 0;
     const rr = { tx: 0, rx: 0 };
@@ -354,9 +356,9 @@ export const psk: Feature = {
         if (slot === 0 || slot === 2 || lastOk === null) state.error = (e as Error).message;
         else state.neighbours = { at: new Date().toISOString(), kind, band: '', stored: 0, error: (e as Error).message };
       }
-      if (!stopped) { state.nextAt = Date.now() + EVERY_MS; timer = setTimeout(() => void tick(), EVERY_MS); timer.unref(); }
+      if (!stopped) { state.nextAt = Date.now() + pskEveryMs(); timer = setTimeout(() => void tick(), pskEveryMs()); timer.unref(); }
     };
-    timer = setTimeout(() => void tick(), 5_000); timer.unref();
+    timer = setTimeout(() => void tick(), pskFirstMs()); timer.unref();
     return () => { stopped = true; clearTimeout(timer); stopLive(); };
   },
 };

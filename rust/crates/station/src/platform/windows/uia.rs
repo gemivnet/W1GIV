@@ -1,0 +1,303 @@
+//! WSJT-X's buttons through UI Automation (the way host.ps1 pressed them), the focus guard that hands the foreground
+//! back, WM_CLOSE to its main window, and the process list.
+use crate::lane::Ticket;
+use anyhow::Result;
+use std::mem::ManuallyDrop;
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::System::Threading::{
+    AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+    TerminateProcess, WaitForSingleObject,
+};
+use windows::Win32::System::Variant::{VARIANT, VT_BSTR, VT_I4, VariantClear};
+use windows::Win32::UI::Accessibility::{
+    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
+    IUIAutomationRangeValuePattern, IUIAutomationTogglePattern, ToggleState_On, TreeScope_Children,
+    TreeScope_Descendants, UIA_AutomationIdPropertyId, UIA_InvokePatternId,
+    UIA_ProcessIdPropertyId, UIA_RangeValuePatternId, UIA_TogglePatternId,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindow,
+    PostMessageW, SetForegroundWindow, WM_CLOSE,
+};
+use windows::core::BOOL;
+use windows::core::BSTR;
+
+const ENABLE: &str = "MainWindow.centralWidget.lower_panel_widget.autoButton";
+const HOLD: &str = "MainWindow.centralWidget.lower_panel_widget.controls_stack_widget.page.QSO_controls_widget.cbHoldTxFreq";
+const TXDF: &str = "MainWindow.centralWidget.lower_panel_widget.controls_stack_widget.page.QSO_controls_widget.TxFreqSpinBox";
+const HALT: &str = "MainWindow.centralWidget.lower_panel_widget.stopTxButton";
+
+/// The ids of the running processes with this image name (`wsjtx.exe`), case-insensitive.
+pub fn pids_named(image: &str) -> Vec<u32> {
+    super::procs::list(image)
+        .into_iter()
+        .map(|p| p.pid)
+        .collect()
+}
+
+/// A VARIANT that is cleared (its string freed) when it goes out of scope.
+struct Var(VARIANT);
+impl Var {
+    fn int(v: i32) -> Var {
+        let mut x = VARIANT::default();
+        // SAFETY: a fresh VARIANT is set up as a VT_I4 and its matching union member written.
+        unsafe {
+            let inner = &mut *x.Anonymous.Anonymous;
+            inner.vt = VT_I4;
+            inner.Anonymous.lVal = v;
+        }
+        Var(x)
+    }
+    fn string(s: &str) -> Var {
+        let mut x = VARIANT::default();
+        // SAFETY: as above for a BSTR, which VariantClear frees.
+        unsafe {
+            let inner = &mut *x.Anonymous.Anonymous;
+            inner.vt = VT_BSTR;
+            inner.Anonymous.bstrVal = ManuallyDrop::new(BSTR::from(s));
+        }
+        Var(x)
+    }
+}
+impl Drop for Var {
+    fn drop(&mut self) {
+        // SAFETY: the VARIANT was built by int() or string().
+        unsafe {
+            let _ = VariantClear(&mut self.0);
+        }
+    }
+}
+
+struct Control {
+    el: IUIAutomationElement,
+    pid: u32,
+}
+
+fn find_control(automation_id: &str) -> Result<Option<Control>> {
+    let Some(pid) = pids_named("wsjtx.exe").into_iter().next() else {
+        return Ok(None);
+    };
+    // SAFETY: plain UI Automation calls on a COM object created on this (COM-initialised) thread.
+    unsafe {
+        let auto: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+        let root = auto.GetRootElement()?;
+        let pc = auto.CreatePropertyCondition(UIA_ProcessIdPropertyId, &Var::int(pid as i32).0)?;
+        let ac = auto
+            .CreatePropertyCondition(UIA_AutomationIdPropertyId, &Var::string(automation_id).0)?;
+        let wins = root.FindAll(TreeScope_Children, &pc)?;
+        for i in 0..wins.Length()? {
+            let w = wins.GetElement(i)?;
+            if let Ok(b) = w.FindFirst(TreeScope_Descendants, &ac) {
+                return Ok(Some(Control { el: b, pid }));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn toggle_on(el: &IUIAutomationElement) -> Result<bool> {
+    // SAFETY: UI Automation pattern query on a live element.
+    unsafe {
+        let t: IUIAutomationTogglePattern = el.GetCurrentPatternAs(UIA_TogglePatternId)?;
+        Ok(t.CurrentToggleState()? == ToggleState_On)
+    }
+}
+
+fn invoke(el: &IUIAutomationElement) -> Result<()> {
+    // SAFETY: UI Automation pattern query and call on a live element.
+    unsafe {
+        let i: IUIAutomationInvokePattern = el.GetCurrentPatternAs(UIA_InvokePatternId)?;
+        i.Invoke()?;
+    }
+    Ok(())
+}
+
+/// Press WSJT-X's Enable Tx (UI Automation Invoke; Toggle only ticks the box and leaves Tx off).
+pub fn enable_tx(t: &Ticket) -> Result<String> {
+    let Some(c) = find_control(ENABLE)? else {
+        return Ok("no WSJT-X window".into());
+    };
+    if toggle_on(&c.el)? {
+        return Ok("already on".into());
+    }
+    t.check()?;
+    focus_keep(c.pid);
+    invoke(&c.el)?;
+    Ok("pressed".into())
+}
+
+/// Halt Tx (WSJT-X's stopTxButton): Enable Tx off, Tune off, the CQ dropped. Pressed when the app loses the server.
+pub fn halt_tx() -> Result<String> {
+    let Some(c) = find_control(HALT)? else {
+        return Ok("no WSJT-X window".into());
+    };
+    focus_keep(c.pid);
+    invoke(&c.el)?;
+    Ok("pressed".into())
+}
+
+pub fn hold(t: &Ticket, tick: bool) -> Result<Option<bool>> {
+    let Some(c) = find_control(HOLD)? else {
+        return Ok(None);
+    };
+    if tick && !toggle_on(&c.el)? {
+        t.check()?;
+        focus_keep(c.pid);
+        invoke(&c.el)?;
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Ok(Some(toggle_on(&c.el)?))
+}
+
+pub fn set_tx_df(t: &Ticket, hz: u32) -> Result<String> {
+    if !(200..=3000).contains(&hz) {
+        return Ok("out of range".into());
+    }
+    let Some(c) = find_control(TXDF)? else {
+        return Ok("no WSJT-X window".into());
+    };
+    t.check()?;
+    focus_keep(c.pid);
+    // SAFETY: UI Automation pattern query and call on a live element.
+    unsafe {
+        let r: IUIAutomationRangeValuePattern =
+            c.el.GetCurrentPatternAs(UIA_RangeValuePatternId)?;
+        r.SetValue(hz as f64)?;
+    }
+    Ok("set".into())
+}
+
+// ── W1Focus: WSJT-X takes the foreground ~20 ms after a UI Automation change; a 1 ms watcher hands it back to the
+// window that had it (WSJT-X is in front 1 to 2 ms, under one screen refresh) ──────────────────────────────────────
+fn pid_of(h: HWND) -> (u32, u32) {
+    let mut p = 0u32;
+    // SAFETY: GetWindowThreadProcessId writes the process id through the pointer.
+    let t = unsafe { GetWindowThreadProcessId(h, Some(&mut p)) };
+    (p, t)
+}
+
+#[derive(Clone, Copy)]
+struct Hwnd(isize);
+// SAFETY: a window handle is only a number.
+unsafe impl Send for Hwnd {}
+
+pub fn focus_keep(wsjtx_pid: u32) {
+    // SAFETY: GetForegroundWindow takes no arguments.
+    let prev = unsafe { GetForegroundWindow() };
+    if prev.0.is_null() || pid_of(prev).0 == wsjtx_pid {
+        return;
+    }
+    let prev = Hwnd(prev.0 as isize);
+    std::thread::spawn(move || {
+        let prev = HWND(prev.0 as *mut core::ffi::c_void);
+        // SAFETY: timer resolution, foreground and thread-input calls with handles this thread got from Windows.
+        unsafe {
+            timeBeginPeriod(1); // Sleep(1) is otherwise 15.6 ms
+            let end = Instant::now() + Duration::from_millis(2000);
+            while Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(1));
+                let fg = GetForegroundWindow();
+                if fg == prev || fg.0.is_null() {
+                    continue;
+                }
+                let (fpid, t) = pid_of(fg);
+                if fpid != wsjtx_pid {
+                    continue;
+                }
+                if !IsWindow(Some(prev)).as_bool() {
+                    break;
+                }
+                // a background process may only set the foreground while attached to the thread that holds it
+                let me = GetCurrentThreadId();
+                let attached = t != 0 && t != me && AttachThreadInput(me, t, true).as_bool();
+                let _ = SetForegroundWindow(prev);
+                if attached {
+                    let _ = AttachThreadInput(me, t, false);
+                }
+            }
+            timeEndPeriod(1);
+        }
+    });
+}
+
+// ── closing WSJT-X ──────────────────────────────────────────────────────────────────────────────────────────────
+struct Collect {
+    pids: Vec<u32>,
+    found: Vec<isize>,
+}
+
+unsafe extern "system" fn enum_cb(h: HWND, l: LPARAM) -> BOOL {
+    // SAFETY: l is the address of the Collect that close_wsjtx keeps alive for the whole EnumWindows call.
+    let c = unsafe { &mut *(l.0 as *mut Collect) };
+    let (pid, _) = pid_of(h);
+    if c.pids.contains(&pid) {
+        let mut buf = [0u16; 256];
+        // SAFETY: the buffer is 256 UTF-16 units, as the length says.
+        let n = unsafe { GetWindowTextW(h, &mut buf) } as usize;
+        let title = String::from_utf16_lossy(&buf[..n]);
+        // the main "WSJT-X  v..." window (CloseMainWindow can pick the Wide Graph)
+        if title
+            .strip_prefix("WSJT-X")
+            .is_some_and(|r| r.starts_with(char::is_whitespace) && r.trim_start().starts_with('v'))
+        {
+            c.found.push(h.0 as isize);
+        }
+    }
+    BOOL(1)
+}
+
+/// WM_CLOSE to the main "WSJT-X  v..." window, wait for it to save and go, kill after `wait_ms`.
+pub fn close_wsjtx(t: &Ticket, wait_ms: u64) -> Result<String> {
+    let pids = pids_named("wsjtx.exe");
+    if pids.is_empty() {
+        return Ok("not running".into());
+    }
+    let mut c = Collect {
+        pids: pids.clone(),
+        found: vec![],
+    };
+    t.check()?;
+    // SAFETY: the callback only reads the Collect through the pointer passed here, alive until EnumWindows returns.
+    unsafe {
+        let _ = EnumWindows(Some(enum_cb), LPARAM(&mut c as *mut Collect as isize));
+        for h in &c.found {
+            let _ = PostMessageW(
+                Some(HWND(*h as *mut core::ffi::c_void)),
+                WM_CLOSE,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        }
+    }
+    for pid in &pids {
+        // SAFETY: a synchronize-only handle to a process, closed right after the wait.
+        unsafe {
+            if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, *pid) {
+                WaitForSingleObject(h, wait_ms.min(u32::MAX as u64 - 1) as u32);
+                let _ = CloseHandle(h);
+            }
+        }
+    }
+    let left = pids_named("wsjtx.exe");
+    if !left.is_empty() {
+        for pid in left {
+            t.check()?;
+            kill(pid);
+        }
+        return Ok("killed after waiting".into());
+    }
+    Ok("closed".into())
+}
+
+pub fn kill(pid: u32) {
+    // SAFETY: a terminate-only handle to a process, closed right after.
+    unsafe {
+        if let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+            let _ = TerminateProcess(h, 1);
+            let _ = CloseHandle(h);
+        }
+    }
+}

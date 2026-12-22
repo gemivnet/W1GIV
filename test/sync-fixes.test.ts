@@ -192,6 +192,8 @@ test('upload: LoTW rejecting the file, or an unreadable answer, is not ok and le
     const odd = (async () => new Response('<html>maintenance</html>')) as unknown as typeof fetch;
     const [v] = await upload(t.cfg, t.log, { fetchImpl: odd });
     assert.equal(v!.ok, false);
+    // an answer that says neither way: what it had waits (test/locks-round3.test.ts), so the next case gets a clean slate
+    t.log.db.exec("DELETE FROM state WHERE k = 'lotw.unanswered'");
     const down = (async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch;
     const [w] = await upload(t.cfg, t.log, { fetchImpl: down });
     assert.equal(w!.ok, false);

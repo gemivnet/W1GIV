@@ -1,0 +1,21 @@
+[package]
+name = "w1giv-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "W1GIV pure logic (ADIF, QSOs, stations, privileges, SSTV). No I/O; also built for WebAssembly."
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono-tz = "0.10"
+flate2 = "1.1"
+indexmap = { version = "2", features = ["serde"] }
+libm = "0.2"
+regex = "1"
+serde_json = { version = "1.0.157", features = ["preserve_order", "raw_value", "float_roundtrip"] }
+sha1 = "0.10"
+serde = { version = "1.0.230", features = ["derive"] }
+thiserror = "2.0.21"
+yaml_serde = "0.10.7"

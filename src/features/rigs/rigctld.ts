@@ -16,6 +16,7 @@
 // stop asking until the next reconnect. Other negative codes (a busy rig, a timeout on the CI-V bus) are one-off. A refused connection or a timeout makes the rig "offline": never an exception that escapes.
 import { bandMaxPower } from './power.js';
 import { Socket } from 'node:net';
+import { rustOwns } from '../../owns.js';
 
 export class RigctldError extends Error {
   constructor(message: string, public code?: number) { super(message); }
@@ -35,6 +36,8 @@ export class RigctldClient {
   get connected(): boolean { return !!this.sock && !this.sock.destroyed && !this.sock.connecting; }
 
   connect(): Promise<void> {
+    // the one way to a radio from this server: shut when the Rust server runs the radios
+    if (rustOwns('radio')) return Promise.reject(new RigctldError('the Rust server runs the radio'));
     if (this.connected) return Promise.resolve();
     this.close();
     return new Promise((resolve, reject) => {
@@ -280,7 +283,7 @@ export class RigWatcher {
   }
 
   private ensure(): void {
-    if (this.timer) return;
+    if (this.timer || rustOwns('radio')) return;
     const loop = async () => {
       if (!this.watching) { this.stop(); return; }
       await this.poll();

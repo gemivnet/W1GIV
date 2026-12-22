@@ -289,7 +289,7 @@ export default function Logbook() {
       {!!held.data && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>
         {held.data} QSO{held.data === 1 ? '' : 's'} from WSJT-X {held.data === 1 ? 'is' : 'are'} held for review and not in the log yet. <Link to="/digital">Review on the Digital page</Link>.</div>}
       {view === 'upload' && lastUp && !lastUp.ok && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13, color: '#9A3D00' }}>
-        The last LoTW upload failed ({date(lastUp.at)} {utc(lastUp.at)} UTC): {lastUp.summary}.{status?.retry ? ` The server tries again at ${utc(status.retry.at)} UTC.` : ' It tries again with the nightly sync.'}</div>}
+        The last LoTW upload failed ({date(lastUp.at)} {utc(lastUp.at)} UTC): {lastUp.summary}.{status?.retry ? ` The server ${lastUp.summary.includes('sent again by the nightly sync') ? 'looks' : 'tries'} again at ${utc(status.retry.at)} UTC.` : ' It tries again with the nightly sync.'}</div>}
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <Seg label="Saved views" value={view as View} options={VIEWS} onChange={filter(setViewQ)} />

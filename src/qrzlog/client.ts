@@ -5,6 +5,7 @@
 // (&lt;CALL:5&gt;...), so the reply is split only before an UPPERCASE key followed by "=", never on an entity.
 // The key is a secret: it goes in the form body only, and redact() takes it out of any message that is kept.
 
+import { LockLost } from '../locks.js';
 import { readFileSync } from 'node:fs';
 import { parseAdif, type AdifRecord } from '../adif.js';
 
@@ -94,6 +95,7 @@ export async function qrzPost(key: string, form: Record<string, string>, fetchIm
       signal: AbortSignal.timeout(30_000),
     });
   } catch (e) {
+    if (e instanceof LockLost) throw e;
     throw new Error(`QRZ did not answer: ${redact((e as Error).message, key)}`);
   }
   const text = await res.text();

@@ -1,5 +1,6 @@
 // Read-only views for the web app: award progress from the log, and the WA7BNM contest calendar.
 import { readFileSync } from 'node:fs';
+import { contestsCacheMs } from './gap.js';
 import type { Log } from './db.js';
 import type { Station } from './config.js';
 import { ctyFor, resolveCall, usCqZone } from './features/dxcc.js';
@@ -433,7 +434,8 @@ const MAJOR: RegExp[] = [
 ];
 export const isMajorContest = (title: string) => MAJOR.some((r) => r.test(title));
 
-const FEED = 'https://www.contestcalendar.com/calendar.rss';
+/** WA7BNM's calendar; W1GIV_CONTESTS_URL points tests at a stand-in. */
+const feedUrl = () => process.env.W1GIV_CONTESTS_URL?.trim() || 'https://www.contestcalendar.com/calendar.rss';
 let cache: { at: number; items: Contest[] } | null = null;
 /** For /api/health: the calendar is fetched when a page asks for it, so only its last result counts. */
 export const contestsHealth = { okAt: null as string | null, error: null as string | null };
@@ -442,9 +444,9 @@ export const contestsHealth = { okAt: null as string | null, error: null as stri
 export async function contests(fetchImpl: typeof fetch = fetch, now = clock()): Promise<Contest[]> {
   // W1GIV_CONTESTS_FILE: read the feed from a file instead (screenshots and tests stay offline and stable).
   if (process.env.W1GIV_CONTESTS_FILE) return parseContestRss(readFileSync(process.env.W1GIV_CONTESTS_FILE, 'utf8'), now);
-  if (cache && now.getTime() - cache.at < 6 * 3600 * 1000) return cache.items;
+  if (cache && now.getTime() - cache.at < contestsCacheMs()) return cache.items;
   try {
-    const res = await fetchImpl(FEED, { headers: { 'User-Agent': 'w1giv-station-manager' }, signal: AbortSignal.timeout(20_000) });
+    const res = await fetchImpl(feedUrl(), { headers: { 'User-Agent': 'w1giv-station-manager' }, signal: AbortSignal.timeout(20_000) });
     if (!res.ok) throw new Error(`contest calendar HTTP ${res.status}`);
     const items = parseContestRss(await res.text(), now);
     cache = { at: now.getTime(), items };
@@ -453,7 +455,7 @@ export async function contests(fetchImpl: typeof fetch = fetch, now = clock()): 
   } catch (e) {
     contestsHealth.error = (e as Error).message;
     // The last good copy beats nothing for up to two days: the feed covers a week ahead, and the page shows what it has
-    if (cache && now.getTime() - cache.at < 48 * 3600 * 1000) return cache.items;
+    if (cache && now.getTime() - cache.at < 8 * contestsCacheMs()) return cache.items;
     throw e;
   }
 }

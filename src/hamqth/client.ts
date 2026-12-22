@@ -6,6 +6,7 @@
 // the login locked for a while (429), so the caller stops. Errors are problem details: { detail }. Passwords, keys and
 // tokens go in the body or the header only, and redact() takes them out of any message that is kept.
 
+import { LockLost } from '../locks.js';
 import { scryptSync } from 'node:crypto';
 import { USER_AGENT } from '../qrzlog/client.js';
 
@@ -82,6 +83,7 @@ export class Hamqth {
         signal: AbortSignal.timeout(form ? 180_000 : 60_000),
       });
     } catch (e) {
+      if (e instanceof LockLost) throw e;
       throw new HamqthError(`HamQTH did not answer: ${this.redact((e as Error).message)}`, 0);
     }
     const text = await res.text();

@@ -1,0 +1,72 @@
+# Invented stations for the write-model differential test: every way a QSO can be placed.
+callsign: N0CALL
+stations:
+  - id: home
+    name: Home
+    grid: DM79wa
+    from: 2024-01-01
+    dxcc: 291
+    state: CO
+    county: Denver
+    cq_zone: 4
+    itu_zone: 7
+    rig: Example 100
+    antenna: Dipole
+    upload: true
+    tqsl_location: Home DM79wa
+  - id: oldqth
+    name: Old QTH (archive)
+    grid: FN42aa
+    to: 2023-12-31
+    dxcc: 291
+    state: MA
+    county: Middlesex
+    rig: Old Rig
+    antenna: Long Wire
+    archive: true
+  - id: outing
+    kind: portable
+    name: Field outing
+    grid: DM79ab
+    from: 2024-06-20
+    to: 2024-06-23
+    dxcc: 291
+    state: CO
+    upload: true
+    tqsl_location: Outing
+  - id: rover
+    kind: mobile
+    name: Rover
+    grid: DM79ma
+    from: 2024-07-01
+    to: 2024-07-10
+    dxcc: 291
+    state: CO
+    upload: true
+    tqsl_location: Rover
+  - id: pee
+    name: Portable call
+    callsign: N0CALL/P
+    grid: CN87aa
+    from: 2024-03-01
+    dxcc: 291
+    state: WA
+    antenna: Vertical 2m
+    upload: true
+    tqsl_location: Portable call
+  - id: club
+    name: Club
+    callsign: K1CLB
+    grid: DN70pr
+    dxcc: 291
+    state: CT
+    rig: Club Rig
+  - id: feb
+    name: February place
+    grid: EM12aa
+    from: 2024-02-01
+    to: 2024-02-28
+    dxcc: 291
+    state: TX
+    upload: true
+    tqsl_location: February

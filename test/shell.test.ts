@@ -82,6 +82,11 @@ test('status card: LoTW in plain words', () => {
   assert.equal(lotwWords({ stations: st(0), lastSync: null }, [], now).text, 'LoTW: not synced yet');
   const bad = lotwWords({ stations: st(4), lastSync: { ...ok, ok: false }, retry: { at: '2026-12-10T13:00:00Z', attempt: 1 } }, [], now);
   assert.deepEqual(bad, { tone: 'bad', text: 'LoTW: failed 3 h ago, 4 new QSOs waiting, trying again at 13:00 UTC' });
+  const held = { ...ok, result: { uploads: [{ ok: true, count: 2, meaning: 'waiting for LoTW to show them; sent then' }] } };
+  assert.deepEqual(lotwWords({ stations: st(2), lastSync: held }, [], now), { tone: 'ok', text: 'LoTW: 2 QSOs waiting for LoTW to show them, synced 3 h ago' });
+  assert.equal(lotwWords({ stations: st(5), lastSync: held }, [], now).text, 'LoTW: 2 QSOs waiting for LoTW to show them, 3 new QSOs waiting, synced 3 h ago');
+  const capped = { ...ok, ok: false, result: { uploads: [{ ok: false, count: 2, meaning: 'LoTW answered HTTP 502; sent again by the nightly sync at then' }] } };
+  assert.equal(lotwWords({ stations: st(2), lastSync: capped, retry: { at: '2026-12-10T13:00:00Z', attempt: 1 } }, [], now).text, 'LoTW: failed 3 h ago, 2 new QSOs waiting, looking again at 13:00 UTC');
 });
 
 test('status card: QRZ and stopped feeds', () => {
@@ -112,6 +117,7 @@ test('status card: what an upload did', () => {
     '3 QSOs uploaded to LoTW. 2 new confirmations. 1 QSO from LoTW added to your log.');
   // "waiting for certificate" is ok:true on the server, but nothing went out: it must not read as sent
   assert.equal(syncLine({ ok: true, uploads: [{ count: 2, ok: true, sent: false, meaning: 'waiting for certificate' }] }), '2 QSOs not sent: waiting for certificate. No new confirmations.');
+  assert.equal(syncLine({ ok: true, uploads: [{ count: 1, ok: true, sent: false, meaning: 'waiting for LoTW to show them; sent then' }] }), '1 QSO waiting for LoTW to show them; sent then. No new confirmations.');
 });
 
 test('Tune & SWR: a saved setting among the checks does not break the page', async () => {

@@ -17,7 +17,7 @@ import { msUntil, schedule } from '../src/server.ts';
 const HOUR = 3_600_000;
 
 /** Run one nightly sync with the log held for `holdMs` from the moment the monitor is told; the long timers set after it. */
-async function night(lotw: 'down' | 'empty', holdMs: number) {
+async function night(lotw: 'down' | 'empty', holdMs: number, more?: (long: { ms: number; fn: () => unknown }[], told: () => number) => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), 'w1giv-night-')), path = join(dir, 'w1giv.sqlite');
   const log = new Log(path);
   shortWaits(log);
@@ -55,6 +55,7 @@ async function night(lotw: 'down' | 'empty', holdMs: number) {
     await run.catch(caught);
     await freed;
     await new Promise((r) => real(r, 100));
+    if (more) await more(long, () => told);
     return { told, long: long.map((t) => t.ms), tomorrow: msUntil(cfg.syncAt), unhandled, retry: log.getState('sync.retry') ?? null };
   } finally {
     globalThis.setTimeout = real;
@@ -83,3 +84,16 @@ for (const hold of [0, 1500]) {
     assert.equal(r.retry, null);
   });
 }
+
+test('a retry that a later run replaced neither syncs nor sets a timer of its own', async () => {
+  await night('down', 0, async (long, told) => {
+    const old = long.find((t) => t.ms === HOUR)!, next = long.find((t) => t.ms !== HOUR)!;
+    long.length = 0;
+    await next.fn(); // the next night fails as well: its retry replaces the old one
+    const [set, runs] = [long.length, told()];
+    assert.equal(set, 2);
+    await old.fn(); // it had fired already when it was replaced
+    assert.equal(long.length, set, 'no second chain of retries');
+    assert.equal(told(), runs, 'no run of its own');
+  });
+});

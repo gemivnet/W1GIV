@@ -51,14 +51,14 @@ export function rangeChannels(fromHz: number, toHz: number, stepHz: number, mode
 }
 
 export function memoryChannels(log: Log, groups: string[]): Channel[] {
-  const rows = log.db.prepare('SELECT name, freq_hz, mode, grp FROM rigs_memories ORDER BY grp, freq_hz').all() as { name: string; freq_hz: number; mode: string; grp: string }[];
+  const rows = log.db.prepare('SELECT name, CAST(freq_hz AS REAL) AS freq_hz, mode, grp FROM rigs_memories ORDER BY grp, rigs_memories.freq_hz').all() as { name: string; freq_hz: number; mode: string; grp: string }[];
   return rows.filter((r) => !groups.length || groups.includes(r.grp))
     .map((r) => ({ name: r.name, freq: r.freq_hz, mode: hamlibMode(r.mode) ?? '', group: r.grp }))
     .filter((c) => c.mode);
 }
 
 export function scanLists(log: Log) {
-  const rows = log.db.prepare('SELECT grp, mode, COUNT(*) n, MIN(freq_hz) lo, MAX(freq_hz) hi FROM rigs_memories GROUP BY grp, mode ORDER BY grp').all() as { grp: string; mode: string; n: number; lo: number; hi: number }[];
+  const rows = log.db.prepare('SELECT grp, mode, COUNT(*) n, CAST(MIN(freq_hz) AS REAL) lo, CAST(MAX(freq_hz) AS REAL) hi FROM rigs_memories GROUP BY grp, mode ORDER BY grp').all() as { grp: string; mode: string; n: number; lo: number; hi: number }[];
   const by = new Map<string, { group: string; channels: number; skipped: number; lo: number; hi: number }>();
   for (const r of rows) {
     const g = by.get(r.grp) ?? { group: r.grp, channels: 0, skipped: 0, lo: r.lo, hi: r.hi };

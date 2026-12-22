@@ -5,8 +5,11 @@
 //
 // Env: W1GIV_DXCLUSTER=host:port (default dxc.ve7cc.net:23, "off" to disable), W1GIV_RBN=1 (telnet.reversebeacon.net:7000),
 // W1GIV_POTA=0 to stop POTA polling. The cluster and RBN logins use the first live station's callsign.
+// W1GIV_RBN_ADDR (host:port) and W1GIV_POTA_URL point the other two elsewhere (tests).
+// With the Rust server's unit `spots` (W1GIV_RUST_OWNS) none of the three is opened here: see followRust.
 import { recordRbn } from './perf.js';
 import { liveStation } from '../stations.js';
+import { rustInternal, rustOwns } from '../owns.js';
 import { Socket } from 'node:net';
 import { Reply, type Feature } from './types.js';
 import type { Config } from '../config.js';
@@ -512,6 +515,11 @@ export class SpotBuffer {
   }
 
   get size(): number { return this.map.size; }
+
+  /** Take over another buffer's spots, in its own order (the Rust server's, followRust). */
+  load(list: Spot[]): void {
+    this.map = new Map(list.map((s) => [`${s.source}|${s.call}|${s.band}`, s]));
+  }
 }
 
 // ─── Needed ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -668,6 +676,18 @@ export function selfSpotLine(freqHz: number, call: string, mode: string, grid: s
 const notConnected = () => `the DX cluster is not connected${status.cluster.lastError ? `: ${status.cluster.lastError}` : ''}`;
 export const SELF_SPOT_GAP_MS = 15 * 60_000;
 
+/** What one chunk from a node gives: telnet negotiation out, whole lines without control bytes, the unfinished rest. */
+export function telnetChunk(partial: string, chunk: string): { prompt: boolean; lines: string[]; partial: string } {
+  const text = partial + chunk.replace(/\xff[\xfb-\xfe][\s\S]|\xff[\s\S]/g, '');
+  const lines = text.split(/\r?\n/);
+  const rest = lines.pop() ?? '';
+  return {
+    prompt: /(call|login)\s*:?\s*$/i.test(text.slice(-200).trimEnd()),
+    lines: lines.map((l) => l.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '')),
+    partial: rest.length > 4096 ? '' : rest,
+  };
+}
+
 /** The body of an answer, refused past `max` bytes. */
 async function textUpTo(res: Response, max: number): Promise<string> {
   const parts: Uint8Array[] = [];
@@ -707,16 +727,13 @@ function telnetFeed(name: SpotSource, host: string, port: number, call: string, 
       bump();
       // a node that never stops sending gets its turn between the rest of the server's work, not instead of it
       if (chunk.length > 8192) { s.pause(); setTimeout(() => s.resume(), 25); }
-      const text = partial + chunk.replace(/\xff[\xfb-\xfe][\s\S]|\xff[\s\S]/g, '');
-      const lines = text.split(/\r?\n/);
-      partial = lines.pop() ?? '';
-      if (!loggedIn && /(call|login)\s*:?\s*$/i.test(text.slice(-200).trimEnd())) login();
-      for (const l of lines) {
-        const clean = l.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
+      const c = telnetChunk(partial, chunk);
+      partial = c.partial;
+      if (!loggedIn && c.prompt) login();
+      for (const clean of c.lines) {
         onLine(clean);
         if (name === 'cluster') for (const f of clusterIo.listeners) f(clean);
       }
-      if (partial.length > 4096) partial = '';
     });
     s.on('error', (e) => { st.lastError = e.message; });
     s.on('close', () => {
@@ -750,10 +767,55 @@ export function rbnFilter(spot: Spot, home: { lat: number; lon: number } | null,
   return pathTo(home, sk).km <= 2000 ? 'near' : null;
 }
 
+const UNANSWERED = 'the Rust server, which holds the spot feeds, does not answer';
+
+/** The parsers' caps, on the copy too: whatever the other server sends is held to them. */
+export function capped(list: Spot[]): Spot[] {
+  return list.slice(-20_000).flatMap((s) => {
+    if (s.call.length > MAX_CALL || (s.source !== 'pota' && s.spotter.length > MAX_CALL)) return [];
+    const out: Spot = { ...s, spotter: s.spotter.slice(0, MAX_CALL) };
+    for (const k of ['mode', 'comment', 'park', 'parkName', 'location'] as const) {
+      const v = out[k];
+      if (typeof v === 'string') out[k] = v.slice(0, 500);
+    }
+    return [out];
+  });
+}
+
+/**
+ * The unit `spots`: the feeds are the Rust server's. Its buffer, status and "who hears me" are copied here every few
+ * seconds for what this server still does with them (POTA activators among the WSJT-X decodes, /api/health). Nothing
+ * waits for the answer. While none comes, the copy ages out as spots do and every feed shows as not connected.
+ */
+function followRust(): () => void {
+  let asking = false;
+  const poll = async () => {
+    const r = rustInternal();
+    if (!r || asking) return;
+    asking = true;
+    try {
+      const res = await fetch(`${r.url}/api/internal/spots`, { headers: { 'x-w1giv-internal': r.token }, signal: AbortSignal.timeout(3000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const got = JSON.parse(await textUpTo(res, 20_000_000)) as { spots: Spot[]; status: Record<SpotSource, SourceStatus>; heard: Spot[] };
+      buffer.load(capped(got.spots));
+      heardMe.length = 0;
+      for (const s of capped(got.heard)) heardMe.push(s);
+      for (const k of Object.keys(status) as SpotSource[]) status[k] = got.status[k];
+    } catch {
+      for (const k of Object.keys(status) as SpotSource[]) status[k] = { ...status[k], connected: false, lastError: UNANSWERED };
+    } finally { asking = false; }
+  };
+  void poll();
+  const every = setInterval(() => void poll(), Number(process.env.W1GIV_SPOTS_POLL_MS) || 3_000);
+  const pruner = setInterval(() => buffer.prune(), 60_000);
+  return () => { clearInterval(every); clearInterval(pruner); };
+}
+
 function startFeeds(cfg: Config, log: Log): () => void {
   const station = liveStation(cfg.stations);
   const stops: (() => void)[] = [];
   worked.refresh(log, true);
+  if (rustOwns('spots')) return followRust();
   if (!station) {
     status.cluster.lastError = status.rbn.lastError = 'no live station in stations.yaml';
   }
@@ -768,7 +830,8 @@ function startFeeds(cfg: Config, log: Log): () => void {
   }
 
   if (call && process.env.W1GIV_RBN === '1') {
-    stops.push(telnetFeed('rbn', 'telnet.reversebeacon.net', 7000, call, (line) => {
+    const [rh, rp] = hostPort(process.env.W1GIV_RBN_ADDR || 'telnet.reversebeacon.net:7000', 7000);
+    stops.push(telnetFeed('rbn', rh, rp, call, (line) => {
       const s = parseDxLine(line, 'rbn');
       if (!s) return;
       status.rbn.okAt = new Date().toISOString();
@@ -782,7 +845,7 @@ function startFeeds(cfg: Config, log: Log): () => void {
     status.pota.enabled = true; status.pota.target = 'api.pota.app';
     const poll = async () => {
       try {
-        const res = await fetch('https://api.pota.app/spot/activator', { headers: { 'User-Agent': 'w1giv-station-manager' }, signal: AbortSignal.timeout(20_000) });
+        const res = await fetch(process.env.W1GIV_POTA_URL || 'https://api.pota.app/spot/activator', { headers: { 'User-Agent': 'w1giv-station-manager' }, signal: AbortSignal.timeout(20_000) });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const list = parsePotaSpots(JSON.parse(await textUpTo(res, MAX_POTA)));
         buffer.replace('pota', list);

@@ -116,7 +116,86 @@ to the source of the version they run. Private-pattern check: the `PII_PATTERNS`
 - ADIF lengths are bytes; `parseAdif` works on a Buffer and `writeAdif` writes byte lengths.
 - Uploads only send QSOs inside the active certificate's QSO dates (TQSL `-a compliant` would skip the rest and
   still exit 9). `w1giv requeue` puts uploaded-but-never-seen QSOs back in the queue.
-- Sync, pull and upload hold a lock row in `state` (`lock.sync`, stale after 2 h), shared by CLI and server.
+- Sync, pull, upload and the service syncs hold a lock row in `state` (`lock.<name>`, `src/locks.ts`, `rust/crates/server/src/locks.rs`),
+  shared by CLI and both servers. The holder renews `beat` every 20 s; a beat 2 minutes old is dead. Never judge a lock by
+  process number or host name (they mean nothing across containers). A row without `beat` (1.14.5 or older) is held 2 h.
+  A beat does not protect a holder that was paused: every request that changes something elsewhere first checks that the
+  row still has this run's id (`mustOwn`, `Svc::own`), and marks go only onto rows still as they were read. A LoTW POST
+  that got no answer is kept in state `lotw.unanswered`: those QSOs wait an hour and for a later download. Waiting is no
+  failure (ok, monitor up); a retry is set for when the hour ends. A time over 2 minutes ahead becomes now. A run that
+  lost its lock writes no `sync.last`, heartbeat or retry. A run nobody asked for (retry, inbox,
+  certificate, catch-up retry) posts an unanswered contact again at most twice between nightly runs (state `lotw.resent`,
+  `W1GIV_UNANSWERED_WAIT_MS` shortens the hour in tests); a sync by hand and the nightly run always may. Only the first nightly run
+  of a slot (`lotw.resent.slot`) is one: a later catch-up of the same slot counts as automatic. A refused repeat leaves
+  the earlier POST's time and count. Rust reads a write body over 1 MiB into bounded room, at 30
+  KiB/s or faster after 60 s, works on one large one at a time, and on SIGTERM finishes writes whose body is in.
+- `W1GIV_RUST_OWNS` (comma list: `sync`, `services`, `solar`, `sats`, `lookup`, `psk`, `spots`; `src/owns.ts`, `rust/crates/server/src/owns.rs`): a unit the Rust server owns is not started
+  here. `sync` = the LoTW sync (pull, upload, confirm pull, stuck check), the nightly schedule with `missedSync` and `sync.retry`,
+  and the certificate inbox watcher (Rust: `rust/crates/server/src/lotw/`). What follows LoTW in the nightly run (QRZ, Club Log,
+  HamQTH, WRL) still runs here, called by Rust at `POST /api/internal/sync-rest`; `kickUploads` here goes to Rust's
+  `/api/internal/kick-uploads`, which passes it back to `/api/internal/kick-uploads` here (that route starts the timers locally, so
+  nothing loops). Both need `W1GIV_INTERNAL_TOKEN` (loopback only) and `W1GIV_RUST_URL`; a server refuses to start when the
+  other answers with a different list (`GET /api/internal/owns`). After its start nothing about the lists stops the Rust
+  server (it is the front door; Halt goes through it): a different list seen twice holds back new work of the units that differ (`services` with `sync`) until they agree,
+  anything else is asked again. Each side shows what is wrong in `/api/health` (feed `units`; Rust leaves it in state `owns.rust`). `W1GIV_CONFIRM_DELAY_MS` shortens the 60 s wait before the confirm pull (tests).
+  `services` (only with `sync`; Rust: `rust/crates/server/src/services/`) = the QRZ, Club Log, HamQTH and WRL syncs, their 30 s kick
+  timers and `POST /api/{qrz,clublog,hamqth,wrl}/sync`; Rust then runs them in its nightly run itself instead of calling `sync-rest`,
+  and this server never starts its own timers. Tests shorten them with `W1GIV_SERVICE_GAP_MS` (pause between requests) and
+  `W1GIV_KICK_DELAY_MS` (`src/gap.ts`).
+  `lookup` (Rust: `providers.rs`) = the QRZ XML session: Rust asks QRZ, and `lookupCall` here asks through
+  `POST /api/internal/qrz-lookup` (never itself, so one session). Without it a lookup that needs QRZ is forwarded here; Rust
+  asks callook either way. Tests point both at stand-ins with `W1GIV_QRZ_XML_URL`, `W1GIV_CALLOOK_URL`. `PUT /api/settings`,
+  `/api/setup/operator` and the profile writes stay here (this process holds the environment and the station list); Rust
+  never writes `settings.json` or `secret.key`.
+  `psk` (Rust: `rust/crates/server/src/psk.rs`) = the PSK Reporter polling and live feed, and `/api/psk`; this server then only adds
+  the columns an older log lacks. Tests point both at stand-ins with `W1GIV_PSK_URL`, `W1GIV_PSK_MQTT`, `W1GIV_PSK_FIRST_MS`,
+  `W1GIV_PSK_EVERY_MS`.
+  `spots` (Rust: `rust/crates/server/src/spots.rs`, rules in `rust/crates/core/src/spots.rs`, routes `routes/spots.rs`; off by
+  default) = the DX cluster and RBN logins, the POTA poll, the spot buffer, `/api/spots` (`/status`, `/bands`, `/heard`,
+  `/self`), the live station's `/api/awards/detail`, the contest band map and `perf_rbn`. This server then opens none of the
+  three connections (two logins with one call throw each other off) and copies buffer, status and "who hears me" from
+  `GET /api/internal/spots` every 3 s (`followRust`) for WSJT-X decodes (POTA activators) and `/api/health`; nothing waits for
+  it, and while it does not answer the copy ages out and every feed shows as not connected. A GET the Rust server cannot answer
+  exactly is forwarded and answered from that copy. A spot of our own signal is written once to the connection logged in then,
+  never queued or repeated; its 15 minutes are stamped before it goes out and put back only when the line never left this
+  server (not when the cluster's answer reads like a refusal or the connection closes; if the put-back cannot be written
+  the stamp stays). Two 401/403/404 answers to `/api/internal/owns` (non-answers in between do not reset the count) hold every unit of the
+  Rust server back until a list agrees (that server may have lost its list too): the spot logins close, no sync starts. Tests point the
+  three at fakes with `W1GIV_DXCLUSTER`, `W1GIV_RBN_ADDR`, `W1GIV_POTA_URL` and shorten the times with
+  `W1GIV_POTA_EVERY_MS` and `W1GIV_SPOTS_{POLL,BACKOFF,PROMPT,IDLE,PRUNE,MARKS,RETRY,ANSWER,REFUSAL,SEND_AFTER}_MS`;
+  parsers fuzzed against the TypeScript in `tests/spots_fuzz.rs` (`W1GIV_FUZZ_N`).
+  `solar` (Rust: `rust/crates/server/src/solar.rs`) = the N0NBH fetch loop and `/api/solar`; Rust keeps its last error in `state` key
+  `solar.error`, which `/api/health` here reads with `solar_cache`. Tests point both at a fake feed with `W1GIV_SOLAR_URL`,
+  `W1GIV_SOLAR_EVERY_MS`, `W1GIV_SOLAR_RETRY_MS`. The contest calendar needs no unit (its only state is a cache, one per server):
+  `W1GIV_CONTESTS_URL`, `W1GIV_CONTESTS_CACHE_MS`. The nets reads and `/api/lookup/:call` (cache and license build only) are native
+  without a unit; anything that needs QRZ or callook goes to this server.
+  `sats` (Rust: `rust/crates/server/src/sats.rs`, maths in `rust/crates/core/src/sats*`) = the CelesTrak and SatNOGS fetch loop and
+  the computed passes: `/api/sats/passes`, `/passes/track`, `/next` and the passes of the nets calendar. Without it those stay
+  here (the kept passes set the sampling grid, so AOS and LOS can differ by a second). `/api/sats`, `/api/sats/:norad/doppler`
+  and `/api/reminders*` are native in Rust either way. Doppler tracking and SSTV stay here and notice new elements by the stamps
+  in `sats_meta` (`noticeData`). Rust's SGP4 gives satellite.js' digits bit for bit (`crates/server/tests/sats_sgp4.rs`; run it
+  again when satellite.js or Node changes). Tests: `SATS_TLE_URL`, `SATS_TX_URL`, `W1GIV_SATS_EVERY_MS`,
+  `W1GIV_SATS_TLE_EVERY_MS`, `W1GIV_SATS_TX_EVERY_MS`, `W1GIV_SATS_RETRY_MS`.
+- The Digital page's advice in Rust (`rust/crates/server/src/digital/`, sums in `rust/crates/core/src/digital/`; part of
+  the unit `radio`, no unit of its own). Native now: `GET /api/digital/messages`, `GET /api/wsjtx/pending`,
+  `POST /api/wsjtx/pending/retry` and `/log`. `GET /api/digital/advice`, `/review`, `POST /api/digital/log` and the
+  pending DELETE stay here until the Rust hub exists (they read what only the hub knows). Nothing in it starts by itself:
+  the hub calls `advice::settle_now` (every 60 s), `advice::log_finished` (every 10 s), `record::tick` (about once a
+  second) and `record::flush` when it stops, and hands in what it knows as `view::View`. A change to
+  `src/features/digital/`, `unlogged.ts`, the pending QSOs or the writers of `perf.ts` changes the Rust too
+  (`tests/digital_*.rs` compare them; speed: `digital_speed.rs`, `--release -- --ignored`).
+  `radio` (Rust: `rust/crates/server/src/radio/`, the unit is off by default and not usable yet: the Rust server refuses to
+  start with it until the WSJT-X hub is in Rust) = everything that reaches a radio. With it this server opens no rigctld
+  connection (`RigctldClient.connect` refuses) and no WSJT-X socket, and starts no scan, watcher or tune. Rust keeps the
+  routes even while the lists differ (unkey and Halt), starts nothing that transmits then, and refuses anything that
+  transmits without `operator.ack` or with the radio known to be off. What the WSJT-X side knows comes through the
+  `Hub` trait (`radio/mod.rs`); the hub must also call `radio::halt`, `rig_tune_jobs::band_changed`, and provide
+  `unkey_orphan` and the receive filter watch itself. Radio routes run on their own threads, a halt bumps `Gate` and a
+  keying command is written under its lock, unkeying uses a fresh connection and is read back (`unkey_confirmed`).
+  `tests/radio_rigs.rs` drives both servers against a fake rigctld (`tests/support/fake_rig.rs`) and compares every
+  command; `W1GIV_RADIO_DIFF=<file>` writes what differs. Where Rust differs on purpose: PTT is read back after every
+  unkey, memory jobs and tracking wait for receive before reading the VFO (that switches it), a scan or Doppler run is put back only once the radio says it receives, a tune sweep stops when an unkey is not
+  confirmed, and a tuner with no answer or unreadable PTT is switched off and unkeyed.
 - The scheduler only arms the next `SYNC_AT`, so `serve` catches up at start (`missedSync` in server.ts): no `sync.last` started since the last slot = the nightly run (with QRZ) 2 minutes later; else a `sync.retry` left by the old process runs at its time.
 - Known limit: TQSL only takes the key passphrase as `-p`, so it is visible in the process list inside the host.
 - Calling CQ again needs a person at a page: `pageAt` is set only by `/api/wsjtx/watching`, which the web app sends

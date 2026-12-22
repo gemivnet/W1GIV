@@ -92,6 +92,7 @@ export class Tracker {
   /** Elements and transmitters, parsed once per data refresh (not on every retune). */
   private cached: { version: number; rec: satellite.SatRec; info: SatInfo; txs: Transmitter[] } | null = null;
   private sat() {
+    sats.noticeData(this.log);
     if (this.cached && this.cached.version === sats.dataVersion) return this.cached;
     const t = loadTle(this.log).find((x) => x.norad === this.state.norad);
     if (!t) return null;

@@ -17,11 +17,13 @@
 import { createHash } from 'node:crypto';
 import { patientFetch, rollback, writable } from '../dbsafe.js';
 import { noStations, type Config, type Station } from '../config.js';
+import { notGet, ownedFetch } from '../locks.js';
 import { isBusted, uploadProblem, Log, type QsoRow } from '../db.js';
 import { core } from '../qso.js';
 import { UNASSIGNED } from '../stations.js';
 import { clublogRequest, ClublogError, redact } from './client.js';
 import { clublogAdif, clublogFields, clublogHash, type Card } from './record.js';
+import { gapMs, kickDelayMs } from '../gap.js';
 
 /** QSOs uploaded per run. */
 export const UPLOAD_CAP = 5000;
@@ -133,7 +135,7 @@ export function plan(cfg: Config, log: Log, opts: { retryErrors?: boolean } = {}
  * without a token, outside `serve`, or with W1GIV_CLUBLOG_LIVE=0.
  */
 let kickTimer: NodeJS.Timeout | null = null;
-export function kickClublog(cfg: Config, log: Log, delayMs = 30_000): void {
+export function kickClublog(cfg: Config, log: Log, delayMs = kickDelayMs()): void {
   if (!cfg.clublogToken || process.env.W1GIV_CLUBLOG_LIVE === '0' || process.env.W1GIV_SERVING !== '1') return;
   if (kickTimer) clearTimeout(kickTimer);
   kickTimer = setTimeout(() => {
@@ -155,12 +157,13 @@ export async function clublogSync(cfg: Config, log: Log, opts: RunOpts = {}): Pr
   const none = noStations(cfg, log);
   if (none) throw new Error(none);
   if (!log.tryLock('clublog')) throw new Error('another Club Log sync is running (lock in the state table)');
+  opts = { ...opts, fetchImpl: ownedFetch(log, 'clublog', notGet, opts.fetchImpl) };
   try { return await run(cfg, log, token, opts, now); } finally { log.unlock('clublog'); }
 }
 
 async function run(cfg: Config, log: Log, token: string, opts: RunOpts, now: () => Date): Promise<ClublogRun> {
   const res: ClublogRun = { ok: true, started: now().toISOString(), finished: '', uploaded: 0, duplicates: 0, refused: 0, left: 0, deleted: 0, matched: 0, unmatched: 0 };
-  const gap = opts.gapMs ?? GAP_MS;
+  const gap = opts.gapMs ?? gapMs(GAP_MS);
   let requests = 0;
   const call = async <T,>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<T> => {
     if (requests++ > 0) await sleep(gap);
@@ -214,6 +217,9 @@ async function run(cfg: Config, log: Log, token: string, opts: RunOpts, now: () 
             const r = results[k]!, st = (r.status ?? '').toLowerCase();
             const qsoid = r.qsoid === null || r.qsoid === undefined || r.qsoid === '' ? null : String(r.qsoid);
             res.left--;
+            // marked only as it was read: another run may have written this row meanwhile
+            const cur = log.db.prepare('SELECT hash, status, qsoid FROM clublog_qsos WHERE qso_id = ?').get(it.id) as { hash: string; status: string; qsoid: string | null } | undefined;
+            if (cur && (!it.prev || cur.hash !== it.prev.hash || cur.status !== it.prev.status || cur.qsoid !== it.prev.qsoid)) continue;
             if (st === 'created' || st === 'updated' || st === 'duplicate') {
               const keep = it.prev?.call === cs ? it.prev?.qsoid ?? null : null;
               // an edit Club Log took as a new contact: its old copy comes off (unless it is the same one)
