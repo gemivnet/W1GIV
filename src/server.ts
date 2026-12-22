@@ -319,17 +319,22 @@ export function retryDelay(result: unknown, attempt: number): number | null {
 }
 
 /** Run the sync again later when it failed for a reason that fixes itself; the status page shows when. */
-function retryLater(cfg: Config, log: Log, result: unknown, attempt: number): void {
-  const ms = retryDelay(result, attempt);
-  if (ms === null) { log.db.prepare("DELETE FROM state WHERE k = 'sync.retry'").run(); return; }
-  const at = new Date(Date.now() + ms).toISOString();
-  log.setState('sync.retry', JSON.stringify({ at, attempt: attempt + 1 }));
-  log.event('sync', false, `LoTW could not be reached; trying again at ${at.slice(11, 16)} UTC (retry ${attempt + 1} of ${RETRY_DELAYS_MS.length})`);
-  setTimeout(async () => {
-    let r: unknown;
-    try { r = await runSync(cfg, log, {}); } catch (e) { r = e; console.error('sync retry failed:', (e as Error).message); }
-    retryLater(cfg, log, r, attempt + 1);
-  }, ms).unref();
+async function retryLater(cfg: Config, log: Log, result: unknown, attempt: number): Promise<void> {
+  const ms = retryDelay(result, attempt), at = new Date(Date.now() + (ms ?? 0)).toISOString();
+  // the timer first: a log another program holds just now may cost the note about it, never the retry
+  if (ms !== null) {
+    setTimeout(async () => {
+      let r: unknown;
+      try { r = await runSync(cfg, log, {}); } catch (e) { r = e; console.error('sync retry failed:', (e as Error).message); }
+      await retryLater(cfg, log, r, attempt + 1);
+    }, ms).unref();
+  }
+  try {
+    await writable(log);
+    if (ms === null) { log.db.prepare("DELETE FROM state WHERE k = 'sync.retry'").run(); return; }
+    log.setState('sync.retry', JSON.stringify({ at, attempt: attempt + 1 }));
+    log.event('sync', false, `LoTW could not be reached; trying again at ${at.slice(11, 16)} UTC (retry ${attempt + 1} of ${RETRY_DELAYS_MS.length})`);
+  } catch (e) { console.error('the retry could not be written down:', (e as Error).message); }
 }
 
 /** The most recent HH:MM local time at or before `now`. */
@@ -372,8 +377,8 @@ export function schedule(cfg: Config, log: Log): void {
       // the QRZ logbooks, Club Log, HamQTH and World Radio League follow LoTW every night (src/sync.ts), even when LoTW failed
       let r: unknown;
       try { r = await runSync(cfg, log, { qrz: true }); } catch (e) { r = e; console.error('nightly sync failed:', (e as Error).message); }
-      retryLater(cfg, log, r, 0);
-      arm();
+      // whatever goes wrong here, the next night is set
+      try { await retryLater(cfg, log, r, 0); } finally { arm(); }
     }, msUntil(cfg.syncAt));
   };
   arm();
@@ -397,7 +402,7 @@ function catchUp(cfg: Config, log: Log): void {
     if (!still || still.nightly !== due.nightly || (!due.nightly && log.getState('sync.retry') !== retryAtStart)) return;
     let r: unknown;
     try { r = await runSync(cfg, log, due.nightly ? { qrz: true } : {}); } catch (e) { r = e; console.error('catch-up sync failed:', (e as Error).message); }
-    retryLater(cfg, log, r, due.attempt);
+    await retryLater(cfg, log, r, due.attempt);
   }, due.inMs).unref();
 }
 
