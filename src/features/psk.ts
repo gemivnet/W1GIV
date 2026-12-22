@@ -248,6 +248,23 @@ export function storeSpot(log: Log, me: string, grid: string, payload: string | 
 }
 
 /** Follow the live feed for the live station until stopped. */
+/**
+ * A few seconds' spots, 300 to a transaction. What does not fit this turn, or meets a busy log, stays in the queue for the
+ * next: a good opening brings over 500 at once, and everything heard is kept.
+ */
+export function storeQueue(log: Log, me: string, grid: string, queue: string[]): void {
+  for (let k = 0; k < 10 && queue.length; k++) {
+    const batch = queue.slice(0, 300);
+    try {
+      inTx(log.db, () => { for (const b of batch) storeSpot(log, me, grid, b); });
+    } catch (e) {
+      if (isBusy(e)) return;
+      console.error('psk live:', (e as Error).message);
+    }
+    queue.splice(0, batch.length);
+  }
+}
+
 function followLive(cfg: Config, log: Log): () => void {
   const where = process.env.W1GIV_PSK_MQTT || 'mqtt.pskreporter.info:1883';
   if (where === 'off' || process.env.W1GIV_PSK === 'off') return () => {};
@@ -256,17 +273,10 @@ function followLive(cfg: Config, log: Log): () => void {
   const sub = subscribe({
     host: host!, port: Number(port) || 1883, clientId: () => `w1giv-console-${Math.random().toString(16).slice(2, 10)}`,
     topics: () => { const s = st(); return s ? liveTopics(s.callsign, s.grid) : []; },
-    onMessage: (_, payload) => { if (queue.length < 2000) queue.push(payload.toString()); },
+    onMessage: (_, payload) => { if (queue.length < 20_000) queue.push(payload.toString()); },
   });
-  // a few seconds' spots go in as one transaction
   const queue: string[] = [];
-  const t = setInterval(() => {
-    const s = st(), batch = queue.splice(0);
-    if (!s || !batch.length) return;
-    try {
-      inTx(log.db, () => { for (const b of batch.slice(0, 300)) storeSpot(log, s.callsign, s.grid, b); });
-    } catch (e) { if (isBusy(e)) queue.unshift(...batch); else console.error('psk live:', (e as Error).message); }
-  }, 2000);
+  const t = setInterval(() => { const s = st(); if (s) storeQueue(log, s.callsign, s.grid, queue); }, 2000);
   t.unref();
   state.live = sub.state;
   return () => { sub.stop(); clearInterval(t); state.live = null; };

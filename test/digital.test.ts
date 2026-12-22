@@ -19,7 +19,7 @@ import { answerSpot, bandsNow, cqSpot, quietSpots, review, sessionNow, usualHour
 import { lotwOf, parseUsers, refreshUsers } from '../src/features/digital/lotw.ts';
 import { logByHand } from '../src/features/digital/strip.ts';
 import { connectPacket, packet, Parser, publish, subscribe, subscribePacket } from '../src/features/digital/mqtt.ts';
-import { liveTopics, storeSpot } from '../src/features/psk.ts';
+import { liveTopics, storeQueue, storeSpot } from '../src/features/psk.ts';
 import type { Ctx } from '../src/features/types.ts';
 
 const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
@@ -777,6 +777,22 @@ test('live feed: our reports and our neighbours land in the same tables; everyth
   assert.equal(hearsFor(evidence(log, ME, '20M'), 'JA1ZZC', null, -10)!.kind, 'neighbor');
   for (const bad of ['', '[]', 'null', '{"sc":1}', spot({ t: 5 }), spot({ f: 'x' }), spot({ f: 99_000_000 }), spot({ rc: "'; DROP" }), spot({ sc: 'K1FAR', sl: 'FN42' })])
     assert.equal(storeSpot(log, ME, live.grid, bad, Date.now() + 60_000), null, bad);
+});
+
+test('live feed: a burst of more than 300 reports is kept whole, also when the log is busy', () => {
+  const log = setup();
+  const many = Array.from({ length: 750 }, (_, i) => spot({ rc: `K9${String.fromCharCode(65 + (i % 26), 65 + (Math.floor(i / 26) % 26), 65 + Math.floor(i / 676))}` }));
+  const n = () => (log.db.prepare('SELECT COUNT(*) n FROM psk_reports').get() as { n: number }).n;
+  const queue = [...many];
+  const exec = log.db.exec.bind(log.db);
+  log.db.exec = () => { throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 }); };
+  storeQueue(log, ME, live.grid, queue);
+  log.db.exec = exec;
+  assert.equal(queue.length, 750, 'a busy log: all of it waits');
+  assert.equal(n(), 0);
+  storeQueue(log, ME, live.grid, queue);
+  assert.equal(queue.length, 0);
+  assert.equal(n(), 750);
 });
 
 test('rank: worth tiers and "can probably hear you" (the owner, 2026-12-15)', () => {
