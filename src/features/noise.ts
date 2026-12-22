@@ -21,7 +21,7 @@ import type { Log } from '../db.js';
 import { clock } from '../extras.js';
 import { listVariants } from './perf.js';
 import { liveStation } from '../stations.js';
-import { acquireRig, activeRigId, jobLink, readPtt, restoreVfo, RigBusy, rigHolder, rigHooks, snapshotVfo, target, type CommandLink, type VfoSnapshot } from './rigs/index.js';
+import { acquireRig, activeRigId, jobLink, PTT_FRESH_MS, readPtt, restoreVfo, RigBusy, rigHolder, rigHooks, snapshotVfo, target, unkeyConfirmed, type CommandLink, type VfoSnapshot } from './rigs/index.js';
 import { first, parseAddress } from './rigs/rigctld.js';
 import { Reply, type Ctx, type Feature } from './types.js';
 import { hubs, type Hub } from './wsjtx.js';
@@ -161,9 +161,10 @@ async function putBack(c: CommandLink, b: Saved['before'], snap?: VfoSnapshot, r
   if (b.tuner === '1') {
     // the radio's tuner on again (out of bypass). That alone does not transmit; if the radio keys anyway, it is unkeyed
     await twice(c, 'U TUNER 1').catch(() => { r.ok = false; r.warnings.push('the tuner could not be switched back on: press TUNE once on the radio'); });
-    await sleep(Math.min(500, DWELL_MS * 2));
+    await sleep(PTT_FRESH_MS); // sooner, the answer would be from before the tuner
     if ((await readPtt(c)) !== '0') {
-      await c.command('U TUNER 0').catch(() => {}); await c.command('T 0').catch(() => {});
+      await c.command('T 0').catch(() => {}); await c.command('U TUNER 0').catch(() => {});
+      if (!(await unkeyConfirmed(c))) r.warnings.push('the radio may still be transmitting: switch it off');
       // not retried later (that would key again): the rest is back, so the record is done
       r.warnings.push('the radio keyed when the tuner was switched back on, so it was unkeyed and the tuner left in bypass: press TUNE once on the radio');
     }

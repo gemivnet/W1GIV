@@ -7,7 +7,7 @@
 // with every retune (the operator may have changed it on the radio), and puts the frequency and mode back at the end.
 import type { Log } from '../db.js';
 import { clock } from '../extras.js';
-import { acquireRig, activeRigId, covers, jobLink, readPtt, restoreVfo, RigBusy, rigCoverage, rigHooks, snapshotVfo, target, type VfoSnapshot } from './rigs/index.js';
+import { acquireRig, activeRigId, covers, jobLink, readPtt, receiveWait, restoreVfo, RigBusy, rigCoverage, rigHooks, snapshotVfo, target, waitReceiving, type VfoSnapshot } from './rigs/index.js';
 import { first, parseAddress, RigctldError, type RigctldClient } from './rigs/rigctld.js';
 import { Reply, type Ctx, type Feature } from './types.js';
 
@@ -184,7 +184,8 @@ export class Scanner {
       error = (e as Error).message;
     } finally {
       this.endHit();
-      if (c && before) s.restore = await restoreVfo(c, before);
+      // never retune a radio that transmits, or that cannot say
+      if (c && before) s.restore = await waitReceiving(c, receiveWait()) ? await restoreVfo(c, before) : { ok: false, warnings: ['the radio was transmitting (or PTT could not be read), so it was not put back: check the radio'] };
       this.release();
       if (error !== undefined) s.error = error;
       s.status = end;

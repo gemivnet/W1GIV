@@ -23,7 +23,8 @@ export interface Receiver { call: string; grid: string; software: string; antenn
 
 // ---- encoding -------------------------------------------------------------------------------------------------------
 
-const ascii = (s: string) => Buffer.from(s.slice(0, 254), 'utf8');
+/** At most 254 bytes (the length is one byte), cut between letters. */
+const ascii = (s: string) => { let b = Buffer.from(s, 'utf8'); if (b.length > 254) { let n = 254; while ((b[n]! & 0xc0) === 0x80) n--; b = b.subarray(0, n); } return b; };
 const str = (s: string) => { const b = ascii(s); return Buffer.concat([Buffer.from([b.length]), b]); };
 const u16 = (n: number) => { const b = Buffer.alloc(2); b.writeUInt16BE(n); return b; };
 const u32 = (n: number) => { const b = Buffer.alloc(4); b.writeUInt32BE(n >>> 0); return b; };
@@ -112,7 +113,7 @@ export class PskUploader {
       return spots.length;
     } catch (e) {
       this.lastError = (e as Error).message;
-      this.queue.unshift(...spots.slice(0, MAX_RECORDS - this.queue.length)); // try again next round, without growing
+      this.queue.unshift(...spots.slice(0, Math.max(0, MAX_RECORDS - this.queue.length))); // try again next round, without growing
       return 0;
     }
   }

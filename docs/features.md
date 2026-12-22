@@ -192,11 +192,13 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
 ### Safety
 
 - **Halt TX**: always enabled, also on Esc. Halts every linked WSJT-X and clears everything planned (queued answer, next
-  CQ, auto-tune, power boost), and sends Halt again at 400 and 1200 ms if WSJT-X still reports transmitting.
+  CQ, auto-tune, power boost), and sends Halt again at 400 and 1200 ms if WSJT-X still reports transmitting. Works the
+  same while WSJT-X is closed or restarting: a CQ planned for its return is dropped.
 - **Stop auto TX**: turns WSJT-X's auto TX off without cutting a transmission under way.
 - **License class privileges** (set in the setup wizard, Settings or `W1GIV_LICENSE_CLASS`: US Technician, General,
   Advanced or Extra; nothing is checked while it is unset): Enable Tx is turned off outside your class's data segments
-  (47 CFR 97.301, 97.305(c)), and a transmission starting outside them is halted.
+  (47 CFR 97.301, 97.305(c)), and a transmission that starts or moves outside them is halted.
+  A class that cannot be read stops every transmission.
 - **No repeater shift on a data transmission**: while Enable Tx is on, the radio's repeater shift is read (every 15 s);
   a DUP+ or DUP- left from a repeater or memory channel turns Enable Tx off, halts a transmission that starts with it,
   and is set back to simplex.
@@ -758,8 +760,9 @@ receive audio to it and plays a picture into the radio's sound card. No SSTV pro
     - Carrier as RTTY, FM or AM (FM and AM only inside the US phone segments).
     - Median readings after the power settles; SWR counts only with at least 1 W out.
 - **Stops on a bad match**: SWR 3 or more unkeys at once and stops the sweep.
-- **The carrier always comes off**: unkeyed by a finally block and a watchdog, the radio's frequency, mode and power put
-  back, and a stuck carrier retried on fresh connections until the radio is receiving, even after a restart.
+- **The carrier always comes off**: unkeyed by a finally block and a watchdog, then the radio itself is asked whether it
+  receives (later than Hamlib's 500 ms memory). A carrier not confirmed off ends the sweep and is retried on fresh
+  connections until the radio is receiving, even after a restart. Then frequency, mode and power are put back.
 - **License and band checks**: refused outside the amateur bands and outside your license class's part of the band (a
   sweep skips those points), and checked against the 60 m rules.
 - **The radio's own tuner**: press TUNE (hamlib) and follow SWR and power for up to 20 seconds.

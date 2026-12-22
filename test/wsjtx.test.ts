@@ -849,6 +849,7 @@ test('wsjtx: keyed with 0 W twice running: Tx off, the helper restarts WSJT-X on
   assert.equal(hub.audioReport(0.5).restartWsjtx, true);
   assert.equal(hub.audioReport(0.5).restartWsjtx, undefined, 'asked once');
   at('01:00.000'); st({ txEnabled: false, transmitting: false, txMessage: '' });
+  hub.pageAt = Date.parse(process.env.W1GIV_FAKE_NOW!); // somebody is at a page
   const r = hub.audioReport(0.5);
   assert.equal(r.enableTx, true, 'CQ resumed with Enable Tx pressed');
   assert.match(hub.json().instances[0]!.notices.at(-1)!.text, /calling CQ again/);
@@ -920,12 +921,18 @@ test('WSJT-X dies while transmitting: the radio is told to receive, once; a live
   const { log, hub, st } = rig();
   log.db.prepare("INSERT INTO rigs_rigs (name, control, active, created_at, updated_at) VALUES ('R', 'rigctld', 1, '', '')").run();
   const cmds: string[] = [];
-  const link = { command: async (c: string) => { cmds.push(c); return { values: { PTT: '1' }, lines: ['1'] } as never; } };
+  let ptt = '1', deaf = 1; // the first unkey does nothing
+  const link = { command: async (c: string) => { cmds.push(c); if (c === 'T 0' && deaf-- <= 0) ptt = '0'; if (c === 't' && ptt === '?') throw new Error('timeout'); return { values: { PTT: ptt }, lines: [ptt] } as never; } };
   at('00:00.000'); st({ txEnabled: true, transmitting: true });
   at('00:20.000'); await hub.unkeyOrphan(link);
   assert.ok(!cmds.includes('T 0'));
-  at('00:50.000'); await hub.unkeyOrphan(link); await hub.unkeyOrphan(link);
-  assert.equal(cmds.filter((c) => c === 'T 0').length, 1);
+  // PTT cannot be read: not done, asked again
+  ptt = '?'; at('00:45.000'); await hub.unkeyOrphan(link); ptt = '1';
+  assert.ok(!cmds.includes('T 0'));
+  // told again until the radio says it receives, then never again; the operator is told once
+  at('00:50.000'); for (let n = 0; n < 5; n++) await hub.unkeyOrphan(link);
+  assert.equal(cmds.filter((c) => c === 'T 0').length, 2);
+  assert.equal(hub.json().instances[0]!.notices.filter((n) => /told to receive/.test(n.text)).length, 1);
   at('01:00.000'); st({ transmitting: false }); cmds.length = 0;
   at('03:00.000'); await hub.unkeyOrphan(link);
   assert.deepEqual(cmds, []);

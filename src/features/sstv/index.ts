@@ -29,7 +29,7 @@
 import type { Config } from '../../config.js';
 import type { Log } from '../../db.js';
 import { clock } from '../../extras.js';
-import { checkImagePrivileges, licenseClass } from '../../privileges.js';
+import { checkImagePrivileges, licenseClass, unreadableClass } from '../../privileges.js';
 import { bandFromFreq } from '../../qso.js';
 import { liveStation } from '../../stations.js';
 import { currentTrack, arm } from '../doppler.js';
@@ -121,7 +121,7 @@ function rigOrBad(log: Log): number {
 export function sendRefusal(freq: number, mode: string, env: NodeJS.ProcessEnv = process.env): string | null {
   const fm = /FM/.test(mode), lsb = /LSB/.test(mode);
   const [lo, hi] = fm ? [freq - 8000, freq + 8000] : lsb ? [freq - 2400, freq - 1000] : [freq + 1000, freq + 2400];
-  return checkImagePrivileges(licenseClass(env), lo, hi);
+  return unreadableClass(env) ?? checkImagePrivileges(licenseClass(env), lo, hi);
 }
 
 export async function switchOn(cfg: Config, log: Log, b: Record<string, unknown>): Promise<OnState> {

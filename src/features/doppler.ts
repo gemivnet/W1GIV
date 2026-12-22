@@ -13,7 +13,7 @@ import * as satellite from 'satellite.js';
 import type { Config } from '../config.js';
 import type { Log } from '../db.js';
 import { clock } from '../extras.js';
-import { acquireRig, activeRigId, jobLink, readPtt, restoreVfo, RigBusy, rigHooks, snapshotVfo, target, type VfoSnapshot } from './rigs/index.js';
+import { acquireRig, activeRigId, jobLink, readPtt, receiveWait, restoreVfo, RigBusy, rigHooks, snapshotVfo, target, waitReceiving, type VfoSnapshot } from './rigs/index.js';
 import { first, parseAddress, RigctldError } from './rigs/rigctld.js';
 import * as sats from './sats.js';
 import { allPasses, doppler, loadTle, loadTransmitters, look, observerFor, primaryTransmitter, satInfo, type SatInfo, type Transmitter } from './sats.js';
@@ -157,6 +157,19 @@ export class Tracker {
         if (now.getTime() < Date.parse(s.aos) - 15_000) { s.status = 'waiting'; await this.nap(1000); continue; }
         // What to put back is read at AOS, not at arm: the operator may have used the rig until now
         if (!snap) {
+          // reading both VFOs switches between them: not under a transmission
+          let ptt: string | null = null;
+          try { ptt = first(await cmd('t')).trim(); } catch (e) {
+            if (e instanceof Stopped) throw e;
+            if (!(e instanceof RigctldError) || e.code === undefined) throw new Error(`could not read the rig before tracking, so nothing was changed: ${(e as Error).message}`);
+          }
+          if (ptt !== '0') {
+            if (ptt === null && ++pttFails >= PTT_FAIL_LIMIT) throw new Error(`PTT could not be read ${PTT_FAIL_LIMIT} times in a row, so tracking did not start`);
+            if (ptt !== null) pttFails = 0;
+            s.tx = ptt !== null;
+            await this.nap(1000); continue;
+          }
+          pttFails = 0;
           try { snap = await snapshotVfo(c, { vfo: true, b: true }); } catch (e) {
             throw new Error(`could not read the rig before tracking, so nothing was changed: ${(e as Error).message}`);
           }
@@ -213,7 +226,9 @@ export class Tracker {
     } catch (e) {
       if (!(e instanceof Stopped)) { end = 'error'; error = (e as Error).message; }
     } finally {
-      if (c && snap) s.restore = await putBack(c, snap, lastDown, toneOn);
+      // never retune a radio that transmits, or that cannot say
+      if (c && snap) s.restore = await waitReceiving(c, receiveWait()) ? await putBack(c, snap, lastDown, toneOn) : { ok: false, warnings: ['the radio was transmitting (or PTT could not be read), so it was not put back: check the radio'] };
+      s.tx = false;
       this.release();
       if (error !== undefined) s.error = error;
       s.status = end;

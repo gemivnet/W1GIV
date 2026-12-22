@@ -57,9 +57,11 @@ export class RigctldClient {
   }
 
   /** Send one command (without the '+'); resolves with the reply, rejects on RPRT < 0, timeout or a dropped link. */
-  command(cmd: string): Promise<Reply> {
+  /** `mayGo` is called right before the command is written; when it throws, nothing is sent. */
+  command(cmd: string, mayGo?: () => void): Promise<Reply> {
     const run = async (): Promise<Reply> => {
       await this.connect();
+      mayGo?.();
       const raw = await new Promise<string[]>((resolve, reject) => {
         const timer = setTimeout(() => {
           this.waiting = null;
@@ -67,6 +69,7 @@ export class RigctldClient {
           this.close(); // the reply may still arrive later and would be read as the next one
         }, this.timeoutMs);
         this.waiting = { resolve, reject, timer };
+        this.buf = ''; // anything left here answers no command of ours
         this.sock!.write(`+${cmd}\n`);
       });
       return parseReply(raw);

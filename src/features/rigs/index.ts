@@ -35,7 +35,7 @@ import { check60, is60m, radioWatts, RULE_60, SEGMENT_60, spanOf, where60 } from
 import type { Feature, Route, Ctx } from '../types.js';
 import { Reply } from '../types.js';
 import type { Log } from '../../db.js';
-import { RigWatcher, RigctldClient, RigctldError, first, parseAddress, type Reply as RigReply, type RigState, type RigTarget } from './rigctld.js';
+import { RigWatcher, RigctldClient, RigctldError, first, parseAddress, UNSUPPORTED, type Reply as RigReply, type RigState, type RigTarget } from './rigctld.js';
 import { isRxOnly, noTransmit, parseChirp, writeChirp, RX_ONLY_NOTE, TONE_MODES, DUPLEXES, POLARITIES, CROSS_MODES, SKIPS, DTCS_CODES, type MemoryInput } from './chirp.js';
 import { readProfile, parseStoredProfile, ProfileError, fitFor, shortName, channelLabel, channelFromLabel, bankIndex, readChannelSettings, levelWatts, wattsLevel, homePoint, fromHome, type RigProfile } from './fit.js';
 import { bandFromFreq } from '../../qso.js';
@@ -1060,6 +1060,44 @@ export async function readPtt(c: CommandLink): Promise<string | null> {
   } catch { return null; }
 }
 
+/**
+ * Hamlib answers PTT from memory for 500 ms after a command, and calls its own unkey a success even when the radio did
+ * not follow (rig.c, rig_set_ptt and rig_get_ptt, 4.7.1): only a reading later than that comes from the radio.
+ */
+export const PTT_FRESH_MS = 600;
+const later = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** Unkey until the radio itself says it is receiving: up to 3 times, the first at once. False when it did not. */
+export async function unkeyConfirmed(c: CommandLink, wait: (ms: number) => Promise<void> = later): Promise<boolean> {
+  for (let i = 0; i < 3; i++) {
+    await c.command('T 0').catch(() => {}); // refused or lost: what the radio says next decides
+    await wait(PTT_FRESH_MS);
+    if ((await readPtt(c)) === '0') return true;
+  }
+  return false;
+}
+
+/**
+ * Wait until the radio says it is receiving, `maxMs` by the clock at most. False when it still transmits or cannot be
+ * read; at once when it has no PTT reading at all, and after three tries when the link is gone.
+ */
+export async function waitReceiving(c: CommandLink, maxMs: number): Promise<boolean> {
+  const end = performance.now() + maxMs;
+  for (let lost = 0; ;) {
+    try {
+      const r = await c.command('t');
+      lost = 0;
+      if ((r.values.PTT ?? first(r)).trim() === '0') return true;
+    } catch (e) {
+      if (!rigSaidNo(e)) { if (++lost >= 3) return false; } else if (UNSUPPORTED.has(e.code!)) return false;
+    }
+    if (performance.now() >= end) return false;
+    await later(500);
+  }
+}
+/** How long a job that ends waits for the radio to stop transmitting before it leaves the radio as it is. */
+export const receiveWait = (): number => envMs('W1GIV_RECEIVE_WAIT_MS', 30_000, 100);
+
 export interface VfoSide { freq: number; mode?: string; passband?: number }
 export interface VfoSnapshot {
   /** the selected VFO before the job (VFOA, VFOB, MEM, Main...) */
@@ -1539,6 +1577,12 @@ async function rescue60(c: CommandLink, maxPower: number | null, before: LiveRig
 }
 
 const morseBusy = new WeakMap<Log, Set<number>>();
+/** How often CW was stopped, so a text that was still waiting then never goes out. */
+const morseStops = new WeakMap<Log, number>();
+async function stopMorse(log: Log, id: number): Promise<void> {
+  const j = jobLink(log, id);
+  try { await (await j.link()).command('\\stop_morse'); } finally { j.close(); }
+}
 
 /**
  * Key CW through the radio's own keyer (hamlib send_morse), or stop sending. Text: letters, digits, / ? . , = and
@@ -1549,9 +1593,15 @@ export async function sendMorse(log: Log, id: number, b: Record<string, unknown>
   if (!t) throw new NotFound();
   if (t.control !== 'rigctld') throw new Bad('this rig is not computer controlled');
   if (!parseAddress(t.address)) throw new Bad('set the rigctld address (the shack Pi) for this rig first');
+  // Stopping a transmission is always allowed, whoever holds the rig, and waits for no other command: a connection of
+  // its own. A text still waiting to go out is dropped.
+  if (b.stop === true) {
+    morseStops.set(log, (morseStops.get(log) ?? 0) + 1);
+    await stopMorse(log, id);
+    return { stopped: true };
+  }
+  const stops = morseStops.get(log) ?? 0;
   const c = await watcher(log, id).link();
-  // Stopping a transmission is always allowed, whoever holds the rig
-  if (b.stop === true) { await c.command('\\stop_morse'); return { stopped: true }; }
   const text = str(b.text, 200).toUpperCase().replace(/\s+/g, ' ').trim();
   if (!text) throw new Bad('send text');
   if (!/^[A-Z0-9/?.,= ]+$/.test(text)) throw new Bad('CW text may only hold letters, digits, spaces and / ? . , =');
@@ -1576,7 +1626,14 @@ export async function sendMorse(log: Log, id: number, b: Record<string, unknown>
         const why = check60(f - 150, f + 150, mode, Math.round(live.level * t.maxPower * 10) / 10);
         if (why) throw new Bad(why);
       }
-      await c.command(`b ${text}`);
+      const stopped = () => (morseStops.get(log) ?? 0) !== stops;
+      try {
+        // asked again at the moment it is written: it may wait behind a poll while a stop goes past it
+        await c.command(`b ${text}`, () => { if (stopped()) throw new Bad('not sent: CW was stopped meanwhile'); });
+      } finally {
+        // stopped while it was on its way: the stop may have reached the radio first
+        if (stopped()) await stopMorse(log, id).catch(() => {});
+      }
     });
   } finally { busy.delete(id); }
   return { sent: text };

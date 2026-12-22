@@ -99,3 +99,6 @@ export function checkImagePrivileges(cls: LicenseClass | null, lo: number, hi: n
 
 /** The class set for this station (W1GIV_LICENSE_CLASS, set in Settings), or null. */
 export const licenseClass = (env: NodeJS.ProcessEnv = process.env) => parseLicenseClass(env.W1GIV_LICENSE_CLASS);
+/** Why nothing may go out when a class is set that is none of the list (a typing error in the environment); null otherwise. */
+export const unreadableClass = (env: NodeJS.ProcessEnv = process.env): string | null => (env.W1GIV_LICENSE_CLASS?.trim() && !licenseClass(env)
+  ? 'the license class that is set cannot be read, so the server cannot check where you may transmit. Choose it again in Settings, or where W1GIV_LICENSE_CLASS is set: technician, general, advanced, extra or other.' : null);
