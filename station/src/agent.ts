@@ -59,6 +59,9 @@ type JobState = { state: string; detail?: string };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const RELEASE = /^\d+\.\d+\.\d+(-[\w.]+)?$/;
 
+/** Pictures sent since the start, for the names of their files. */
+let pictures = 0;
+
 export class Agent {
   config: StationConfig = {};
   hello: HelloAnswer | null = null;
@@ -510,12 +513,16 @@ export class Agent {
     return false;
   }
 
-  /** End the picture: sound off first, then the radio back to receive. */
+  /** Back to receive after a picture that did not start: `why`, and that the radio may still be keyed when it is. */
+  private async unkeyed(why: string): Promise<string> {
+    return (await this.ptt(false)) ? why : `${why}; the radio did not confirm it went back to receive`;
+  }
+
+  /** End the picture: the unkey and the sound stop run together, so a stuck player cannot keep the radio keyed. */
   async sstvEnd(state: 'done' | 'stopped' | 'error', why?: string): Promise<void> {
     const s = this.sstv;
     if (!s || s.state !== 'playing') return;
-    await this.p.playStop().catch(() => {});
-    const off = await this.ptt(false);
+    const [off] = await Promise.all([this.ptt(false), this.p.playStop().catch(() => {})]);
     s.state = state; s.error = off ? why : `${why ? `${why}; ` : ''}the radio did not confirm it went back to receive`;
     log('sstv', `picture ${s.id} ${state}${s.error ? `: ${s.error}` : ''}`);
     try { unlinkSync(s.path); } catch { /* gone */ }
@@ -523,10 +530,11 @@ export class Agent {
 
   async sstvStart(job: { id: number; seconds: number }): Promise<void> {
     const device = this.config.audio?.playback;
-    const path = join(tmpdir(), `w1giv-sstv-${job.id}.wav`);
+    // a name of its own: a second station app on this computer must not take the file away between the key and the sound
+    const path = join(tmpdir(), `w1giv-sstv-${job.id}-${process.pid}-${pictures++}.wav`);
     const s: NonNullable<Agent['sstv']> = { id: job.id, state: 'playing', startedAt: this.now(), seconds: job.seconds, path };
     this.sstv = s;
-    const fail = (why: string) => { s.state = 'error'; s.error = why; log('sstv', `picture ${job.id} not sent: ${why}`); };
+    const fail = (why: string) => { s.state = 'error'; s.error = why; log('sstv', `picture ${job.id} not sent: ${why}`); try { unlinkSync(path); } catch { /* never written */ } };
     // the app may be stopping, or the picture ended, while this awaited: then nothing keys, and a key already sent comes off
     const gone = () => this.sstvStopping || this.sstv !== s || s.state !== 'playing';
     if (!device) return fail('no playback device set for the radio');
@@ -538,12 +546,12 @@ export class Agent {
     const g = this.wsjtxGain();
     if (g < 1) for (let i = at + 8; i + 1 < wav.length; i += 2) wav.writeInt16LE(Math.round(wav.readInt16LE(i) * g), i);
     writeFileSync(path, wav);
-    if (gone()) return;
-    if (!(await this.ptt(true))) { await this.ptt(false); return fail('the radio did not key (rigctld)'); }
+    if (gone()) { try { unlinkSync(path); } catch { /* gone */ } return; }
+    if (!(await this.ptt(true))) return fail(await this.unkeyed('the radio did not key (rigctld)'));
     if (gone()) { await this.ptt(false); return; }
     const e = await this.p.playStart(device, path).catch((x: Error) => x.message);
-    if (e) { await this.ptt(false); return fail(e); }
-    if (gone()) { await this.p.playStop().catch(() => {}); await this.ptt(false); return; }
+    if (e) return fail(await this.unkeyed(e));
+    if (gone()) { await Promise.all([this.ptt(false), this.p.playStop().catch(() => {})]); return; }
     log('sstv', `picture ${job.id}: keyed, playing ${job.seconds} s at ${Math.round(20 * Math.log10(g) * 10) / 10} dB`);
   }
 

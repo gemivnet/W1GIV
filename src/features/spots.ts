@@ -12,6 +12,7 @@ import { Reply, type Feature } from './types.js';
 import type { Config } from '../config.js';
 import type { Log } from '../db.js';
 import { bandFromFreq, modeGroup } from '../qso.js';
+import { inTx } from '../dbsafe.js';
 import { ctyFor, resolveCall, usCqZone } from './dxcc.js';
 import { gridToLatLon, pathTo } from '../geo.js';
 import { awardBehind, awardContacts, awardMissing, awards, awardScope, clock, lookupKey, noArrlCredit, stateOf, US_ENTITIES, viaOf, VUCC_GOAL, type AwardKind } from '../extras.js';
@@ -412,6 +413,8 @@ const MAX_LINE = 1000;
 const MAX_CALL = 20;
 /** The POTA answer is about 100 KB. */
 const MAX_POTA = 5_000_000;
+/** A busy day has a few hundred activators on the air at once. */
+const MAX_POTA_SPOTS = 2000;
 
 /** One "DX de" line (DX cluster or RBN). Null for anything else (announcements, WWV, prompts). */
 export function parseDxLine(line: string, source: 'cluster' | 'rbn', now = new Date()): Spot | null {
@@ -451,7 +454,7 @@ export function parsePotaSpots(json: unknown): Spot[] {
   if (!Array.isArray(json)) return [];
   // one entry that is not what it should be costs that entry, never the poll
   const str = (v: unknown) => (typeof v === 'string' ? v.slice(0, 500) : '');
-  return (json as (PotaSpot | null)[]).flatMap((p) => {
+  return (json as (PotaSpot | null)[]).slice(0, MAX_POTA_SPOTS).flatMap((p) => {
     if (!p || typeof p !== 'object') return [];
     const freq = Number(p.frequency);
     const band = bandFromFreq(String(freq / 1000));
@@ -702,6 +705,8 @@ function telnetFeed(name: SpotSource, host: string, port: number, call: string, 
     });
     s.on('data', (chunk: string) => {
       bump();
+      // a node that never stops sending gets its turn between the rest of the server's work, not instead of it
+      if (chunk.length > 8192) { s.pause(); setTimeout(() => s.resume(), 25); }
       const text = partial + chunk.replace(/\xff[\xfb-\xfe][\s\S]|\xff[\s\S]/g, '');
       const lines = text.split(/\r?\n/);
       partial = lines.pop() ?? '';
@@ -959,8 +964,14 @@ export const spots: Feature = {
         if (!st) return new Reply(400, { error: 'no live station' });
         if (!clusterIo.write) return new Reply(503, { error: notConnected() });
         const key = `spots.self.${band}`;
-        const last = Number(log.getState(key) ?? 0);
         const now = clock().getTime();
+        // Read and noted in one go, before it goes out: a second press during the wait, one to another server on this
+        // log, or a restart must not send it again.
+        const last = inTx(log.db, () => {
+          const was = Number(log.getState(key) ?? 0);
+          if (now - was >= SELF_SPOT_GAP_MS) log.setState(key, String(now));
+          return was;
+        });
         if (now - last < SELF_SPOT_GAP_MS) {
           const min = Math.ceil((SELF_SPOT_GAP_MS - (now - last)) / 60_000);
           return new Reply(429, { error: `already sent a spot on ${band.toLowerCase()}: again in ${min} min` });
@@ -968,8 +979,6 @@ export const spots: Feature = {
         const line = selfSpotLine(freq, st.callsign, mode, st.grid);
         const me = splitCall(st.callsign).base;
         const heard: string[] = [];
-        // noted before it goes out: a second press during the wait, or a restart, must not send it again
-        log.setState(key, String(now));
         const result = await new Promise<'echo' | 'refused' | 'quiet' | 'gone' | 'closed'>((res) => {
           let refused = false;
           const f = (l: string | null) => {
