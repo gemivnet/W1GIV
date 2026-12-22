@@ -23,7 +23,7 @@ import { VERSION } from '../version.js';
 import { recordRx, recordTx } from './perf.js';
 import { reportDecode, setReceiverSource } from './pskupload.js';
 import { gridSent, recentGrid, recordMessage } from './digital/messages.js';
-import { isBusy } from '../dbsafe.js';
+import { isBusy, inTx } from '../dbsafe.js';
 import { keepUnlogged, retryUnlogged, stopUnlogged, type Unlogged } from './unlogged.js';
 import { audioStep, type AudioState } from './txaudio.js';
 import { audioStoppedS } from './noiseaudio.js';
@@ -1956,6 +1956,11 @@ function pendingTable(log: Log): void {
  */
 export function logOrHold(cfg: Config, log: Log, rec: Record<string, string>, instance: string, hold?: string | null, why: HoldKind = 'unheard'): { id: number | null; error?: string; pending?: number } {
   pendingTable(log);
+  const { created, ...out } = inTx(log.db, () => logNow(cfg, log, rec, instance, hold, why));
+  if (created) kickUploads(cfg, log); // only for what is really in the log: after the commit
+  return out;
+}
+function logNow(cfg: Config, log: Log, rec: Record<string, string>, instance: string, hold: string | null | undefined, why: HoldKind): { id: number | null; error?: string; pending?: number; created?: boolean } {
   const problems = newQsoProblems(cfg, [rec]);
   if (problems.length || hold) {
     const reason = hold || problems[0]!.reason;
@@ -1965,8 +1970,7 @@ export function logOrHold(cfg: Config, log: Log, rec: Record<string, string>, in
     return { id: null, error: reason, pending: Number(r.lastInsertRowid) };
   }
   const added = log.addQso(rec, 'wsjtx');
-  if (added?.created) kickUploads(cfg, log);
-  return { id: added?.id ?? null };
+  return { id: added?.id ?? null, ...(added?.created ? { created: true } : {}) };
 }
 
 /**
@@ -2008,10 +2012,13 @@ export function retryPending(cfg: Config, log: Log, id?: number, force = false):
     if (r.kind !== 'profile' && !force) continue;
     const rec = JSON.parse(r.adif) as Record<string, string>;
     if (newQsoProblems(cfg, [rec]).length) continue;
-    const added = log.addQso(rec, 'wsjtx');
-    if (!added) continue;
-    log.db.prepare('DELETE FROM wsjtx_pending WHERE id = ?').run(r.id);
-    logged++;
+    // logged and taken off the list together, and only if no one else did it in the meantime
+    const done = inTx(log.db, () => {
+      if (!log.db.prepare('SELECT 1 FROM wsjtx_pending WHERE id = ?').get(r.id) || !log.addQso(rec, 'wsjtx')) return false;
+      log.db.prepare('DELETE FROM wsjtx_pending WHERE id = ?').run(r.id);
+      return true;
+    });
+    if (done) logged++;
   }
   if (logged) kickUploads(cfg, log);
   const still = (log.db.prepare('SELECT COUNT(*) AS n FROM wsjtx_pending').get() as { n: number }).n;

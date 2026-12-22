@@ -535,6 +535,14 @@ test('strip: an answer after we gave up can be picked up; on another band or aft
   o.at(60); assert.equal(o.q(), null);
 });
 
+test('log by hand: a refusal does not undo the messages that were waiting to be saved', (t) => {
+  const log = setup(), o = onAir(log, t);
+  recordMessage(log, { at: o.t0, band: '20M', dial: 14_074_000, df: 900, mode: 'FT8', snr: -9, message: 'CQ W8ZZD EN82', call: 'W8ZZD' });
+  assert.throws(() => logByHand(cfg, log, o.hub, 'K9ZZA'), /no contact with K9ZZA/);
+  flush(log);
+  assert.equal((log.db.prepare("SELECT COUNT(*) n FROM digital_messages WHERE call = 'W8ZZD'").get() as { n: number }).n, 1);
+});
+
 test('log by hand: what was exchanged, once', async (t) => {
   const log = setup(), o = onAir(log, t);
   const post = digital.routes!.find((r) => r.method === 'POST')!;
