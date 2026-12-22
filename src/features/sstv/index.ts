@@ -33,7 +33,8 @@ import { checkImagePrivileges, licenseClass, unreadableClass } from '../../privi
 import { bandFromFreq } from '../../qso.js';
 import { liveStation } from '../../stations.js';
 import { currentTrack, arm } from '../doppler.js';
-import { acquireRig, activeRigId, jobLink, readLive, readPtt, RigBusy, rigHolder, rigHooks, setRig, target, watcher } from '../rigs/index.js';
+import { acquireRig, activeRigId, jobLink, readLive, RigBusy, rigHolder, rigHooks, receivingNow, setRig, target, unkeyConfirmed, watcher } from '../rigs/index.js';
+import { closing, keying, keyingOver, rescue, teller } from '../tune.js';
 import { allPasses, observerFor } from '../sats.js';
 import { agentOf } from '../station.js';
 import { Reply, type Ctx, type Feature } from '../types.js';
@@ -65,6 +66,8 @@ interface Send {
   state: 'queued' | 'playing' | 'done' | 'stopped' | 'error'; error?: string;
   queuedAt: number; startedAt?: number; endedAt?: number; lastPoll: number; cancel: string | null;
   release: () => void; imageId: number;
+  /** The station app was given it: the radio may be on the air. */
+  given?: boolean;
   /** Settles once the radio is back on receive and the rig is free. */
   ended?: Promise<void>;
 }
@@ -73,13 +76,15 @@ interface Run {
   agent: Agent; send: Send | null; timer: ReturnType<typeof setInterval> | null;
   /** Pictures stopped here: the station app is told to stop any of them it says it is still playing. */
   cancelled: Set<number>;
+  /** How often Halt or Stop was pressed. */
+  stops: number;
 }
 
 const runs = new WeakMap<Log, Run>();
 function runOf(log: Log): Run {
   let r = runs.get(log);
   if (!r) {
-    const run: Run = { dec: null!, live: null, liveAt: null, liveFreq: null, liveId: null, agent: { at: -Infinity, listening: false, canPlay: false, device: '', error: '', audioAt: -Infinity, playing: null }, send: null, timer: null, cancelled: new Set() };
+    const run: Run = { dec: null!, live: null, liveAt: null, liveFreq: null, liveId: null, agent: { at: -Infinity, listening: false, canPlay: false, device: '', error: '', audioAt: -Infinity, playing: null }, send: null, timer: null, cancelled: new Set(), stops: 0 };
     run.dec = new Decoder({
       start: (p) => { run.live = p; run.liveAt = clock().toISOString(); run.liveFreq = rigFreq(log); run.liveId = null; },
       done: (p) => { run.liveId = saveReceived(log, run, p); },
@@ -176,6 +181,8 @@ let nextSend = 1;
 export async function startSend(cfg: Config, log: Log, b: Record<string, unknown>): Promise<Send> {
   const on = onState(log);
   if (!on) throw new Bad('Switch to SSTV first');
+  if (!log.getState('operator.ack')) throw new Bad('accept the operator warning first (Settings, Setup): nothing transmits before that');
+  if (closing(log)) throw new Bad('the server is stopping');
   const run = runOf(log);
   if (run.send && (run.send.state === 'queued' || run.send.state === 'playing')) throw new Bad('a picture is already going out');
   const m = modeById(String(b.mode ?? ''));
@@ -187,10 +194,12 @@ export async function startSend(cfg: Config, log: Log, b: Record<string, unknown
   if (data.length !== width * height * 3) throw new Bad(`rgb: ${width * height * 3} bytes of RGB expected, got ${data.length}`);
   const to = typeof b.to === 'string' && /^[A-Z0-9/]{3,12}$/i.test(b.to.trim()) ? b.to.trim().toUpperCase() : null;
   const kind = ['cq', 'reply', '73', 'photo'].includes(String(b.kind)) ? String(b.kind) : 'photo';
-  const a = run.agent;
+  const a = run.agent, stops = run.stops;
   if (clock().getTime() - a.at > LIVE_MS) throw new Bad('the station app is not connected, so nothing can be sent');
   if (!a.canPlay) throw new Bad('the station app is too old to send SSTV: it updates itself when the station is idle');
   if (a.playing !== null) throw new Bad('the station app is still finishing the last picture: try again in a moment');
+  const held = hubFor(log, cfg).heldReason(false);
+  if (held) throw new Bad(`transmitting is held: ${held}`);
   const id = rigOrBad(log);
   // the rig for the whole picture: nothing retunes or keys meanwhile, and WSJT-X is held (heldReason)
   let release: () => void;
@@ -206,6 +215,7 @@ export async function startSend(cfg: Config, log: Log, b: Record<string, unknown
     const why = sendRefusal(live.freq, live.mode ?? 'USB');
     if (why) throw new Bad(why);
     if (!/^(PKT)?USB$/.test(live.mode ?? '') && !/FM/.test(live.mode ?? '')) throw new Bad(`the radio is in ${live.mode ?? 'an unknown mode'}: SSTV goes out in USB (data), or FM on VHF`);
+    if (run.stops !== stops || closing(log)) throw new Bad('transmitting was stopped before the picture went out');
     // the FSK ID: the call of the station profile in use now
     const call = liveStation(cfg.stations)?.callsign ?? '';
     const pic = fit({ width, height, data: new Uint8Array(data) }, m.width, m.height);
@@ -224,17 +234,17 @@ export async function startSend(cfg: Config, log: Log, b: Record<string, unknown
   } catch (e) { release(); throw e; }
 }
 
-/** Unkey over the server's own link to the radio: a second way off, whatever the station app is doing. */
-async function unkey(log: Log, rig: number): Promise<void> {
+/** Unkey over the server's own link to the radio: a second way off, whatever the station app is doing. False when the radio did not confirm it. */
+async function unkey(log: Log, rig: number, twice: boolean): Promise<boolean> {
   const j = jobLink(log, rig);
   try {
     const c = await j.link();
-    for (let i = 0; i < 3; i++) {
-      try { await c.command('T 0'); } catch { /* tried again */ }
-      if ((await readPtt(c)) === '0') return;
-    }
-    log.event('sstv', false, 'The radio did not confirm it went back to receive after a picture');
-  } catch (e) { log.event('sstv', false, `Could not reach the radio to unkey it: ${(e as Error).message}`); } finally { j.close(); }
+    if (!await unkeyConfirmed(c)) return false;
+    if (!twice) return true;
+    // the app unkeys over the same rigctld about a second later, which the radio's word could be mistaken for
+    await new Promise((r) => setTimeout(r, 1200));
+    return await receivingNow(c);
+  } catch { return false; } finally { j.close(); }
 }
 
 function finish(log: Log, s: Send, state: 'done' | 'stopped' | 'error', why?: string): Promise<void> {
@@ -242,14 +252,33 @@ function finish(log: Log, s: Send, state: 'done' | 'stopped' | 'error', why?: st
   if (state !== 'done') runOf(log).cancelled.add(s.id);
   s.state = state; s.endedAt = clock().getTime();
   if (why) s.error = why;
-  log.db.prepare('UPDATE sstv_images SET state = ? WHERE id = ?').run(state === 'done' ? 'sent' : state, s.imageId);
-  log.event('sstv', state === 'done', state === 'done' ? `Sent ${s.mode.name}${s.to ? ` to ${s.to}` : ''}` : `${s.mode.name} picture ${state}: ${why ?? ''}`);
-  // released only once the radio is known to be receiving again
-  s.ended = unkey(log, s.rig).finally(() => { s.release(); runOf(log).dec.reset(); });
+  // first: a log that is busy must not stand in its way. Released only once the radio is known to be receiving again.
+  // One the app never got has keyed nothing. After one that ran to its end the app has seen the radio receive: what
+  // transmits then is the operator, at the microphone.
+  const free = () => { s.release(); runOf(log).dec.reset(); };
+  // An app that says it is not sure (`why`) is not taken at its word.
+  const sure = state === 'done' && !why;
+  s.ended = !s.given ? Promise.resolve().then(free) : unkey(log, s.rig, !sure).then((off) => {
+    free(); keyingOver(log, s.rig);
+    if (off) return;
+    if (sure) {
+      const text = 'The radio is transmitting after the picture ended. If that is not you, switch it off at the radio.';
+      teller(log)(text, 'bad');
+      noted(() => log.event('sstv', false, text));
+      return;
+    }
+    rescue(log, s.rig);
+    noted(() => log.event('sstv', false, 'The radio did not confirm it went back to receive after a picture'));
+  });
+  noted(() => log.db.prepare('UPDATE sstv_images SET state = ? WHERE id = ?').run(state === 'done' ? 'sent' : state, s.imageId));
+  noted(() => log.event('sstv', state === 'done', state === 'done' ? `Sent ${s.mode.name}${s.to ? ` to ${s.to}` : ''}` : `${s.mode.name} picture ${state}: ${why ?? ''}`));
   return s.ended;
 }
+/** Written if the log takes it. */
+const noted = (f: () => void): void => { try { f(); } catch (e) { console.error('sstv:', (e as Error).message); } };
 
 export async function stopSend(log: Log, why: string): Promise<boolean> {
+  runOf(log).stops++;
   const s = runOf(log).send;
   if (!s || !(s.state === 'queued' || s.state === 'playing')) return false;
   s.cancel = why;
@@ -278,12 +307,12 @@ export function agentPoll(log: Log, b: AgentBody) {
   a.playing = p && p.state === 'playing' && typeof p.id === 'number' ? p.id : null;
   if (s && p && p.id === s.id) {
     s.lastPoll = now;
-    if (p.state === 'playing' && s.state === 'queued') { s.state = 'playing'; s.startedAt = now; log.db.prepare("UPDATE sstv_images SET state = 'playing' WHERE id = ?").run(s.imageId); }
-    else if (p.state === 'done') void finish(log, s, 'done');
+    if (p.state === 'playing' && s.state === 'queued') { s.state = 'playing'; s.startedAt = now; noted(() => log.db.prepare("UPDATE sstv_images SET state = 'playing' WHERE id = ?").run(s.imageId)); }
+    else if (p.state === 'done') void finish(log, s, 'done', typeof p.error === 'string' && p.error ? p.error.slice(0, 200) : undefined);
     else if (p.state === 'stopped' || p.state === 'error') void finish(log, s, p.state === 'error' ? 'error' : 'stopped', typeof p.error === 'string' ? p.error.slice(0, 200) : 'stopped by the station app');
   }
   const out: { listen: boolean; pollMs: number; job?: { id: number; seconds: number }; cancel?: number } = { listen: listening(log), pollMs: s && (s.state === 'queued' || s.state === 'playing') ? 1000 : listening(log) ? 1000 : 3000 };
-  if (s && s.state === 'queued' && !s.cancel && a.playing === null) out.job = { id: s.id, seconds: s.seconds };
+  if (s && s.state === 'queued' && !s.cancel && a.playing === null) { if (!s.given) { s.given = true; keying(log, s.rig); } out.job = { id: s.id, seconds: s.seconds }; }
   if (a.playing !== null && run.cancelled.has(a.playing)) out.cancel = a.playing;
   return out;
 }
@@ -450,7 +479,7 @@ export const sstv: Feature = {
     // SSTV stays on across a restart: WSJT-X stays held until Back to FT8
     if (onState(log)) hubFor(log, cfg).holds.set('sstv', HOLD_TEXT);
     const run = runOf(log);
-    const halt = (l: Log, why: string) => { if (l === log) void stopSend(log, why); };
+    const halt = (l: Log, why: string) => (l === log ? stopSend(log, why).catch(() => {}) : undefined);
     haltHooks.push(halt);
     run.timer = setInterval(() => watchdog(log), 1000);
     run.timer.unref?.();

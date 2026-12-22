@@ -35,6 +35,9 @@ import { check60, is60m, radioWatts, RULE_60, SEGMENT_60, spanOf, where60 } from
 import type { Feature, Route, Ctx } from '../types.js';
 import { Reply } from '../types.js';
 import type { Log } from '../../db.js';
+import type { Config } from '../../config.js';
+import { unreadableClass } from '../../privileges.js';
+import { classAllows, operatorClass, outsideClass } from './license.js';
 import { RigWatcher, RigctldClient, RigctldError, first, parseAddress, UNSUPPORTED, type Reply as RigReply, type RigState, type RigTarget } from './rigctld.js';
 import { isRxOnly, noTransmit, parseChirp, writeChirp, RX_ONLY_NOTE, TONE_MODES, DUPLEXES, POLARITIES, CROSS_MODES, SKIPS, DTCS_CODES, type MemoryInput } from './chirp.js';
 import { readProfile, parseStoredProfile, ProfileError, fitFor, shortName, channelLabel, channelFromLabel, bankIndex, readChannelSettings, levelWatts, wattsLevel, homePoint, fromHome, type RigProfile } from './fit.js';
@@ -996,6 +999,10 @@ export const rigHolder = (log: Log, rigId: number): string | undefined => leases
 const freed = new WeakMap<Log, Map<number, number>>();
 /** Jobs that move the dial; the tuner and a manual tune stay on the band. */
 export const DIAL_JOBS = new Set(['the scanner', 'the noise scan', 'the Doppler tracker', 'a memory write', 'a memory read']);
+/** Jobs that key the radio, and unkey it, themselves. */
+export const KEYING_JOBS = new Set(['the SSTV sender', 'the tune carrier', 'the tuner', 'switching a tune carrier off']);
+/** Everyone who holds a rig now. */
+export const rigHolders = (log: Log): string[] => [...(leases.get(log)?.values() ?? [])].map((l) => l.owner);
 /** When a job last let go of the rig (ms), or -Infinity. The dial may have just come back from somewhere else. */
 export const rigFreedAt = (log: Log, rigId: number): number => freed.get(log)?.get(rigId) ?? -Infinity;
 
@@ -1028,7 +1035,15 @@ export const rigHooks = {
 };
 
 /** The commands a job needs; tests pass a fake. */
-export interface CommandLink { command: (cmd: string) => Promise<RigReply> }
+export interface CommandLink {
+  /** `mayGo` is called right before the command is written; when it throws, nothing is sent. */
+  command: (cmd: string, mayGo?: () => void) => Promise<RigReply>;
+  /** PTT commands that got no answer and may still be carried out. */
+  readonly late?: number;
+  /** When a PTT command last went to that rigctld from any of our connections. */
+  readonly setAt?: number;
+  settled?: () => void;
+}
 
 /**
  * A connection of the job's own to the rig's rigctld, so the shared watcher closing its client (idle, or a poll
@@ -1046,6 +1061,12 @@ export function jobLink(log: Log, rigId: number): { link: () => Promise<RigctldC
     },
     close: () => { c?.close(); c = null; },
   };
+}
+
+/** The same, to an address rather than a rig. */
+export function addressLink(address: string): { link: () => Promise<RigctldClient>; close: () => void } {
+  const a = parseAddress(address), c = a && new RigctldClient(a.host, a.port, envMs('RIGS_TIMEOUT_MS', 1500, 200));
+  return { link: async () => { if (!c) throw new RigctldError('no rigctld address set for this rig'); return c; }, close: () => c?.close() };
 }
 
 /** A rig error that only means "this rig does not do that" (the link is fine). */
@@ -1067,12 +1088,30 @@ export async function readPtt(c: CommandLink): Promise<string | null> {
 export const PTT_FRESH_MS = 600;
 const later = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Does the radio itself say it is receiving? Read after Hamlib's memory of the last command has run out. A `T 0` that
+ * got no answer may be carried out late and fill that memory again, so each of those costs one more reading: it can
+ * spoil only one, and once the link is back they run one after the other, so four more are enough. A PTT command from
+ * another connection of ours fills the memory too: then the wait begins again. (Another program unkeying over the same
+ * rigctld can still fool this; Hamlib gives no way to tell.)
+ */
+export async function receivingNow(c: CommandLink, wait: (ms: number) => Promise<void> = later): Promise<boolean> {
+  for (let n = 0, again = 0; again < 10;) {
+    await wait(PTT_FRESH_MS);
+    const set = c.setAt;
+    if (set !== undefined && performance.now() - set < PTT_FRESH_MS) { again++; continue; }
+    if ((await readPtt(c)) !== '0') return false;
+    if (c.setAt !== set) { again++; continue; }
+    if (n++ >= Math.min(c.late ?? 0, 4)) { c.settled?.(); return true; }
+  }
+  return false;
+}
+
 /** Unkey until the radio itself says it is receiving: up to 3 times, the first at once. False when it did not. */
 export async function unkeyConfirmed(c: CommandLink, wait: (ms: number) => Promise<void> = later): Promise<boolean> {
   for (let i = 0; i < 3; i++) {
     await c.command('T 0').catch(() => {}); // refused or lost: what the radio says next decides
-    await wait(PTT_FRESH_MS);
-    if ((await readPtt(c)) === '0') return true;
+    if (await receivingNow(c, wait)) return true;
   }
   return false;
 }
@@ -1579,27 +1618,84 @@ async function rescue60(c: CommandLink, maxPower: number | null, before: LiveRig
 const morseBusy = new WeakMap<Log, Set<number>>();
 /** How often CW was stopped, so a text that was still waiting then never goes out. */
 const morseStops = new WeakMap<Log, number>();
-async function stopMorse(log: Log, id: number): Promise<void> {
-  const j = jobLink(log, id);
-  try { await (await j.link()).command('\\stop_morse'); } finally { j.close(); }
+/** The server is stopping: no text goes out any more. */
+const morseClosed = new WeakSet<Log>();
+/** A rigctld that was sent CW and has not taken a stop since: its keyer may still be going (until about `until`). */
+interface Keyer { n: number; rig: number; until: number }
+const morseOn = new WeakMap<Log, Map<string, Keyer>>();
+let texts = 0;
+const keyers = (log: Log): Map<string, Keyer> => { let m = morseOn.get(log); if (!m) { m = new Map(); morseOn.set(log, m); } return m; };
+/** Marked before the text goes: a lost answer may still have started it. 3 s a character is a text of zeros at 10 words a minute. */
+function sentMorse(log: Log, address: string, rig: number, chars: number): void {
+  const m = keyers(log), now = performance.now(), was = m.get(address)?.until ?? 0, long = chars * 3000 + 5000;
+  // the estimates are long on purpose: they must not add up over a contest
+  m.set(address, { n: ++texts, rig, until: Math.max(was, Math.min(Math.max(now, was) + long, now + 2 * long)) });
+}
+/** Is a radio's keyer likely still sending a text of ours? */
+export const morseSending = (log: Log, inMs = 0): boolean => [...keyers(log).values()].some((k) => k.until > performance.now() + inMs);
+
+/**
+ * Three tries, then an unkey as the last resort; at once when the radio has no such command. Asked where the text went,
+ * whatever the rig's address is now. No unkey while a job that keys (and unkeys) the radio itself has it, nor when
+ * `mayUnkey` says something newer is on the air.
+ */
+async function stopMorse(log: Log, address: string, mayUnkey: () => boolean = () => true): Promise<void> {
+  const a = parseAddress(address), on = keyers(log), was = on.get(address);
+  if (!a) throw new RigctldError('no rigctld address set for this rig');
+  const done = () => { if (on.get(address)?.n === was?.n) on.delete(address); }; // not when another text went out meanwhile
+  const c = new RigctldClient(a.host, a.port, envMs('RIGS_TIMEOUT_MS', 1500, 200));
+  try {
+    for (let i = 1; ; i++) {
+      try { await c.command('\\stop_morse'); done(); return; } catch (e) {
+        const never = UNSUPPORTED.has((e as RigctldError).code ?? 0);
+        if (i >= 3 || never) {
+          const may = mayUnkey() && on.get(address)?.n === was?.n && !rigHolders(log).some((o) => KEYING_JOBS.has(o));
+          const off = may && await c.command('T 0').then(() => true, () => false);
+          if (never && off) done(); // no more can be done on this radio
+          throw e;
+        }
+      }
+      await later(300);
+    }
+  } finally { c.close(); }
+}
+/**
+ * Halt, or the server stops (`closing`): every keyer that may be going is stopped, and a text still waiting is dropped.
+ * How many took it, and what went wrong.
+ */
+export async function stopAllMorse(log: Log, o: { closing?: boolean; mayUnkey?: () => boolean } = {}): Promise<{ stopped: number; bad: string | null }> {
+  if (o.closing) morseClosed.add(log);
+  morseStops.set(log, (morseStops.get(log) ?? 0) + 1);
+  const r = await Promise.allSettled([...keyers(log).keys()].map((a) => stopMorse(log, a, o.mayUnkey)));
+  const bad = r.find((x) => x.status === 'rejected') as PromiseRejectedResult | undefined;
+  return { stopped: r.filter((x) => x.status === 'fulfilled').length, bad: bad ? `The radio did not take the stop for CW (${(bad.reason as Error).message}), and it may still be sending. Stop it at the radio.` : null };
 }
 
 /**
  * Key CW through the radio's own keyer (hamlib send_morse), or stop sending. Text: letters, digits, / ? . , = and
- * spaces. Only in CW, inside an amateur band, and on 60 m only where and as loud as the rules allow.
+ * spaces. Only in CW, inside the operator's part of an amateur band, and on 60 m only where and as loud as the rules allow.
  */
-export async function sendMorse(log: Log, id: number, b: Record<string, unknown>): Promise<{ sent: string } | { stopped: true }> {
+export async function sendMorse(log: Log, id: number, b: Record<string, unknown>, cfg?: Config): Promise<{ sent: string } | { stopped: true }> {
   const t = target(log, id);
-  if (!t) throw new NotFound();
-  if (t.control !== 'rigctld') throw new Bad('this rig is not computer controlled');
-  if (!parseAddress(t.address)) throw new Bad('set the rigctld address (the shack Pi) for this rig first');
   // Stopping a transmission is always allowed, whoever holds the rig, and waits for no other command: a connection of
   // its own. A text still waiting to go out is dropped.
   if (b.stop === true) {
     morseStops.set(log, (morseStops.get(log) ?? 0) + 1);
-    await stopMorse(log, id);
-    return { stopped: true };
+    // also where an earlier text went, if the address was changed since
+    const at = new Set([...(t?.control === 'rigctld' && t.address ? [t.address] : []), ...[...keyers(log)].filter(([, k]) => k.rig === id).map(([a]) => a)]);
+    if (at.size) {
+      const bad = (await Promise.allSettled([...at].map((a) => stopMorse(log, a)))).find((r) => r.status === 'rejected');
+      if (bad) throw (bad as PromiseRejectedResult).reason;
+      return { stopped: true };
+    }
   }
+  if (!t) throw new NotFound();
+  if (t.control !== 'rigctld') throw new Bad('this rig is not computer controlled');
+  if (!parseAddress(t.address)) throw new Bad('set the rigctld address (the shack Pi) for this rig first');
+  if (!log.getState('operator.ack')) throw new Bad('accept the operator warning first (Settings, Setup): nothing transmits before that');
+  const unread = unreadableClass();
+  if (unread) throw new Bad(unread);
+  if (morseClosed.has(log)) throw new Bad('the server is stopping');
   const stops = morseStops.get(log) ?? 0;
   const c = await watcher(log, id).link();
   const text = str(b.text, 200).toUpperCase().replace(/\s+/g, ' ').trim();
@@ -1621,19 +1717,30 @@ export async function sendMorse(log: Log, id: number, b: Record<string, unknown>
       if (!bandFromFreq(String(f / 1e6))) throw new Bad(`the rig is on ${(f / 1e6).toFixed(4)} MHz, outside the amateur bands: tune into a band before sending CW`);
       const mode = live.mode ?? '';
       if (mode !== 'CW' && mode !== 'CWR') throw new Bad(`the rig is in ${mode || 'an unknown mode'}, not CW: switch it to CW before sending`);
+      const band = bandFromFreq(String(f / 1e6)), cls = operatorClass(cfg);
+      if ([f - 150, f + 150].some((x) => bandFromFreq(String(x / 1e6)) !== band)) throw new Bad(`${(f / 1e6).toFixed(4)} MHz is too close to the edge of the band for CW`);
+      if (!classAllows(cls, f, 150)) throw new Bad(outsideClass(cls, f));
       if (is60m(f)) {
         if (!t.maxPower || live.level === undefined) throw new Bad('on 60 m the power has to be checked, and it could not be read: set this rig\'s max power, or send from the radio');
         const why = check60(f - 150, f + 150, mode, Math.round(live.level * t.maxPower * 10) / 10);
         if (why) throw new Bad(why);
       }
       const stopped = () => (morseStops.get(log) ?? 0) !== stops;
+      let wrote = false, err: unknown;
       try {
         // asked again at the moment it is written: it may wait behind a poll while a stop goes past it
-        await c.command(`b ${text}`, () => { if (stopped()) throw new Bad('not sent: CW was stopped meanwhile'); });
-      } finally {
-        // stopped while it was on its way: the stop may have reached the radio first
-        if (stopped()) await stopMorse(log, id).catch(() => {});
+        await c.command(`b ${text}`, () => {
+          if (stopped()) throw new Bad('not sent: CW was stopped meanwhile');
+          wrote = true;
+          sentMorse(log, t.address, id, text.length);
+        });
+      } catch (e) { err = e; }
+      // stopped while it was on its way: the stop may have reached the radio first
+      if (wrote && stopped()) {
+        sentMorse(log, t.address, id, text.length);
+        await stopMorse(log, t.address).catch((e: Error) => { throw new RigctldError(`CW was stopped, but the radio did not take the stop (${e.message}), and it may still be sending. Stop it at the radio.`); });
       }
+      if (err) throw err;
     });
   } finally { busy.delete(id); }
   return { sent: text };
@@ -1762,7 +1869,7 @@ const routes: Route[] = ([
     if (c.params.id !== 'active') resolveId(c.log, c.params.id!);
     streamOne(c, c.log, c.params.id!);
   } },
-  { method: 'POST', path: R('/(?<id>\\d+|active)/morse'), handle: async (c) => sendMorse(c.log, resolveId(c.log, c.params.id!), obj(await parseJsonBody(c))) },
+  { method: 'POST', path: R('/(?<id>\\d+|active)/morse'), handle: async (c) => sendMorse(c.log, resolveId(c.log, c.params.id!), obj(await parseJsonBody(c)), c.cfg) },
   { method: 'POST', path: R('/(?<id>\\d+|active)/set'), handle: async (c) => setRigWhenClear(c.log, resolveId(c.log, c.params.id!), obj(await parseJsonBody(c))) },
   { method: 'POST', path: R('/(?<id>\\d+|active)/memory'), handle: async (c) => tuneMemory(c.log, resolveId(c.log, c.params.id!), obj(await parseJsonBody(c))) },
 ] as Route[]).map((r) => ({ ...r, handle: wrap(r.handle) }));

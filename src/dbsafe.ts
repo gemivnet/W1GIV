@@ -17,7 +17,7 @@ export const isBusy = (e: unknown): boolean => {
 };
 
 /** The disk is full, or cannot be written or read. */
-const isFull = (e: unknown): boolean => [8, 10, 13].includes(((e as { errcode?: number } | null)?.errcode ?? 0) & 0xff);
+const isFull = (e: unknown): boolean => [8, 10, 13, 14].includes(((e as { errcode?: number } | null)?.errcode ?? 0) & 0xff);
 
 /** Undo the open transaction, if there still is one: SQLite has ended it by itself after a full disk, and a ROLLBACK that fails must not hide why. */
 export function rollback(db: DatabaseSync): void {

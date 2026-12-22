@@ -9,7 +9,8 @@ import { inflateSync } from 'node:zlib';
 import { parseStations, type Config } from '../src/config.ts';
 import { Log } from '../src/db.ts';
 import { rigs } from '../src/features/rigs.ts';
-import { activate, saveRig, watcher } from '../src/features/rigs/index.ts';
+import { activate, activeRigId, rigHolder, saveRig, watcher } from '../src/features/rigs/index.ts';
+import { stopTunes } from '../src/features/tune.ts';
 import { wsjtx, hubFor, haltHooks } from '../src/features/wsjtx.ts';
 import { MODES, modeById, imageSeconds, header, fskId } from '../src/features/sstv/modes.ts';
 import { encode, RATE, transmissionSeconds, type Rgb } from '../src/features/sstv/encode.ts';
@@ -130,7 +131,7 @@ test('sstv: sending is refused where the license class has no image privileges',
 });
 
 // ── the server's paths, against a fake radio ─────────────────────────────────────────────────────────────────────
-interface Fake { server: Server; port: number; freq: number; mode: string; ptt: string; seen: string[] }
+interface Fake { server: Server; port: number; freq: number; mode: string; ptt: string; seen: string[]; deaf?: boolean }
 const fakes: Fake[] = [];
 const logs: Log[] = [];
 after(() => { for (const f of fakes) f.server.close(); for (const l of logs) { for (const id of [1, 2, 3]) try { watcher(l, id).stop(); } catch { /* none */ } } });
@@ -150,7 +151,7 @@ async function fakeRadio(): Promise<Fake> {
         if (cmd === 'f') s.write(`get_freq:\nFrequency: ${f.freq}\nRPRT 0\n`);
         else if (cmd === 'm') s.write(`get_mode:\nMode: ${f.mode}\nPassband: 3000\nRPRT 0\n`);
         else if (cmd === 't') s.write(`get_ptt:\nPTT: ${f.ptt}\nRPRT 0\n`);
-        else if (cmd === 'T') { f.ptt = args[0]!; s.write('set_ptt:\nRPRT 0\n'); }
+        else if (cmd === 'T') { if (!f.deaf) f.ptt = args[0]!; s.write('set_ptt:\nRPRT 0\n'); }
         else if (cmd === 'F') { f.freq = Number(args[0]); s.write('set_freq:\nRPRT 0\n'); }
         else if (cmd === 'M') { f.mode = args[0]!; s.write('set_mode:\nRPRT 0\n'); }
         else if (cmd === 'l') s.write(`get_level: ${args[0]}\nRPRT -11\n`);
@@ -172,6 +173,7 @@ async function setup() {
   const r = saveRig(log, { name: 'Example HF-100', control: 'rigctld', rigctld: `127.0.0.1:${f.port}`, maxPower: 100 });
   activate(log, r.id);
   await watcher(log, r.id).touch();
+  log.setState('operator.ack', '2025-06-01T12:00:00Z');
   return { log, f, rig: r.id };
 }
 
@@ -240,6 +242,8 @@ test('sstv: a picture goes out only through the station app, stops on Halt, and 
     agentPoll(log, { canPlay: true, playing: { id: s.id, state: 'stopped' } });
     const row = log.db.prepare("SELECT dir, mode, peer, state, kind FROM sstv_images WHERE dir = 'tx'").get() as Record<string, unknown>;
     assert.deepEqual({ ...row }, { dir: 'tx', mode: 'S1', peer: 'K1ABC', state: 'stopped', kind: 'cq' });
+    // the radio is free again once it has confirmed that it receives
+    for (let i = 0; i < 300 && rigHolder(log, activeRigId(log)!); i++) await new Promise((r) => setTimeout(r, 10));
     // a second picture runs to the end
     const s2 = await startSend(cfg, log, card(160, 128));
     agentPoll(log, { canPlay: true });
@@ -249,6 +253,101 @@ test('sstv: a picture goes out only through the station app, stops on Halt, and 
     assert.equal(status(cfg, log).send!.state, 'done');
     assert.equal(await stopSend(log, 'late'), false, 'nothing left to stop');
   } finally { stop(); if (prev === undefined) delete process.env.W1GIV_LICENSE_CLASS; else process.env.W1GIV_LICENSE_CLASS = prev; }
+});
+
+test('sstv: a picture stopped on a busy log, on a radio that will not stop: unkeyed at once, and held until it does', async () => {
+  const { log, f, rig } = await setup();
+  const prev = process.env.W1GIV_LICENSE_CLASS;
+  process.env.W1GIV_LICENSE_CLASS = 'general';
+  const free = async () => { for (let i = 0; i < 600 && rigHolder(log, rig); i++) await new Promise((r) => setTimeout(r, 10)); return !rigHolder(log, rig); };
+  try {
+    await switchOn(cfg, log, {});
+    agentPoll(log, { canPlay: true });
+    const s = await startSend(cfg, log, card());
+    assert.equal(agentPoll(log, { canPlay: true }).job?.id, s.id);
+    agentPoll(log, { canPlay: true, playing: { id: s.id, state: 'playing' } });
+    f.ptt = '1'; f.deaf = true;
+    const real = log.db.prepare.bind(log.db);
+    log.db.prepare = ((q: string) => { if (/^\s*(UPDATE|INSERT)/i.test(q)) throw Object.assign(new Error('database is locked'), { errcode: 5 }); return real(q); }) as never;
+    await stopSend(log, 'Halt pressed');
+    log.db.prepare = real;
+    assert.equal(rigHolder(log, rig), 'switching a tune carrier off');
+    assert.equal(f.seen.filter((c) => c === '+T 0').length >= 3, true, f.seen.slice(-8).join(' | '));
+    f.deaf = false;
+    assert.ok(await free());
+    assert.equal(f.ptt, '0');
+  } finally { if (prev === undefined) delete process.env.W1GIV_LICENSE_CLASS; else process.env.W1GIV_LICENSE_CLASS = prev; }
+});
+
+test('sstv: a radio is held after a picture only when it may still be on the air because of it', async () => {
+  const { log, f, rig } = await setup();
+  const prev = process.env.W1GIV_LICENSE_CLASS;
+  process.env.W1GIV_LICENSE_CLASS = 'general';
+  const settled = async () => { for (let i = 0; i < 600 && rigHolder(log, rig) === 'the SSTV sender'; i++) await new Promise((r) => setTimeout(r, 10)); return rigHolder(log, rig); };
+  const unkeys = () => f.seen.filter((c) => c === '+T 0').length;
+  try {
+    await switchOn(cfg, log, {});
+    log.setState('operator.ack', '');
+    agentPoll(log, { canPlay: true });
+    await assert.rejects(startSend(cfg, log, card()), /accept the operator warning first/);
+    log.setState('operator.ack', '2025-06-01T12:00:00Z');
+    // the app never took it, and somebody keys by hand
+    await startSend(cfg, log, card());
+    assert.equal(log.getState('tune.keyed') ?? '', '');
+    f.ptt = '1';
+    await stopSend(log, 'Halt pressed');
+    assert.equal(await settled(), undefined);
+    assert.equal(unkeys(), 0, 'nothing of ours was keyed');
+    f.ptt = '0';
+    // it ran to its end, and the operator talks right after
+    const s = await startSend(cfg, log, card());
+    agentPoll(log, { canPlay: true });
+    assert.equal(log.getState('tune.keyed'), String(rig), 'remembered over a restart from when the app has it');
+    agentPoll(log, { canPlay: true, playing: { id: s.id, state: 'playing' } });
+    f.ptt = '1'; f.deaf = true;
+    agentPoll(log, { canPlay: true, playing: { id: s.id, state: 'done' } });
+    assert.equal(await settled(), undefined);
+    assert.equal(log.getState('tune.keyed'), '');
+    assert.match(JSON.stringify(log.db.prepare("SELECT * FROM events WHERE kind = 'sstv'").all()), /transmitting after the picture ended/, 'but it is said');
+    f.ptt = '0'; f.deaf = false;
+    // it ran to its end, but the app could not confirm its unkey: not taken at its word
+    const d = await startSend(cfg, log, card());
+    agentPoll(log, { canPlay: true });
+    agentPoll(log, { canPlay: true, playing: { id: d.id, state: 'playing' } });
+    f.ptt = '1'; f.deaf = true;
+    agentPoll(log, { canPlay: true, playing: { id: d.id, state: 'done', error: 'the radio did not confirm it went back to receive' } });
+    assert.equal(await settled(), 'switching a tune carrier off');
+    f.deaf = false;
+    for (let i = 0; i < 600 && rigHolder(log, rig); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(rigHolder(log, rig), undefined); assert.equal(f.ptt, '0');
+    // stopped, and the first word that it receives was not the radio's own: asked again
+    const w = await startSend(cfg, log, card());
+    agentPoll(log, { canPlay: true });
+    agentPoll(log, { canPlay: true, playing: { id: w.id, state: 'playing' } });
+    f.ptt = '1';
+    const n = f.seen.length, asks = () => f.seen.slice(n).filter((c) => c === '+t').length;
+    const stopping = stopSend(log, 'Halt pressed');
+    for (let i = 0; i < 600 && !asks(); i++) await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 50));
+    f.ptt = '1'; f.deaf = true;
+    await stopping;
+    assert.equal(rigHolder(log, rig), 'switching a tune carrier off');
+    f.deaf = false;
+    for (let i = 0; i < 600 && rigHolder(log, rig); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(rigHolder(log, rig), undefined);
+    agentPoll(log, { canPlay: true }); // the app has ended it too
+    // Halt while the radio is still being asked: the picture never goes out
+    const asked = startSend(cfg, log, card()).then(() => 'sent', (e: Error) => e.message);
+    await stopSend(log, 'Halt pressed');
+    assert.match(await asked, /stopped before the picture went out/);
+    assert.equal(rigHolder(log, rig), undefined);
+    // the analyzer holds transmitting
+    hubFor(log, cfg).holdTx('the NanoVNA is measuring', 60_000);
+    await assert.rejects(startSend(cfg, log, card()), /transmitting is held: the NanoVNA/);
+    hubFor(log, cfg).releaseTx();
+    await stopTunes(10, log);
+    await assert.rejects(startSend(cfg, log, card()), /the server is stopping/);
+  } finally { if (prev === undefined) delete process.env.W1GIV_LICENSE_CLASS; else process.env.W1GIV_LICENSE_CLASS = prev; }
 });
 
 test('sstv: receive audio from the station app becomes a picture in the gallery, with the FSK ID', async () => {

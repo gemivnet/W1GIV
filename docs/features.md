@@ -193,7 +193,8 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
 
 - **Halt TX**: always enabled, also on Esc. Halts every linked WSJT-X and clears everything planned (queued answer, next
   CQ, auto-tune, power boost), and sends Halt again at 400 and 1200 ms if WSJT-X still reports transmitting. Works the
-  same while WSJT-X is closed or restarting: a CQ planned for its return is dropped.
+  same while WSJT-X is closed or restarting: a CQ planned for its return is dropped. Also ends CW the radio's keyer is
+  still sending, and a tune, a sweep or the tuner.
 - **Stop auto TX**: turns WSJT-X's auto TX off without cutting a transmission under way.
 - **License class privileges** (set in the setup wizard, Settings or `W1GIV_LICENSE_CLASS`: US Technician, General,
   Advanced or Extra; nothing is checked while it is unset): Enable Tx is turned off outside your class's data segments
@@ -665,7 +666,9 @@ receive audio to it and plays a picture into the radio's sound card. No SSTV pro
   same transmit guards as a tune; on an Icom with banks the bank goes out as CI-V `08 A0 0n`. The next tune puts the
   radio back on its VFO, and a tune to any mode but FM clears a repeater shift.
 - **CW** through the radio's keyer (hamlib send_morse), from the Contest page's F-keys: up to 200 characters, only in
-  CW mode inside an amateur band and within the 60 m rules, stoppable at any time.
+  CW mode, inside your license class's part of an amateur band (150 Hz from its edges) and within the 60 m rules, and only once the operator
+  warning is accepted. Stop, Halt TX and a server shutdown end it; a stop the radio does not take is tried three times,
+  then the radio is unkeyed and you are told.
 - **Receive coverage** per rig (for example `0.03-199.999, 400-470`), used by the scanner and channel planning.
 - **A memory profile per rig**: transmit ranges, channel name length, banks and their size, the modes, tones, steps,
   power levels and per-channel settings its memories hold, and how channels get in (CHIRP, CI-V, front panel).

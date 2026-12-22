@@ -12,6 +12,8 @@ import { flushDeferred, isBusy, shortWaits } from './dbsafe.js';
 import { clearDead, releaseOwn } from './locks.js';
 import { stopThreads } from './offload.js';
 import { stopTunes } from './features/tune.js';
+import { stopAllMorse } from './features/rigs/index.js';
+import { stopSend } from './features/sstv/index.js';
 import { pull, upload } from './sync.js';
 import { applySchemas, startFeatures } from './features/index.js';
 import { createApp, schedule, runSync, statusReport, watchInbox, withLock } from './server.js';
@@ -61,7 +63,8 @@ program.command('serve').description('run the API and the nightly LoTW sync').ac
   // docker stop: let the features stop (scanner, Doppler, WSJT-X socket) and close the database before exiting
   for (const sig of ['SIGTERM', 'SIGINT'] as const) {
     process.once(sig, async () => {
-      await stopTunes(); // a carrier must not outlive the server
+      // a carrier must not outlive the server, nor a text in the radio's keyer
+      await Promise.all([stopTunes(4000, log), Promise.race([Promise.all([stopAllMorse(log, { closing: true }), stopSend(log, 'the server is stopping')]), new Promise((r) => setTimeout(r, 7000))])]);
       log.db.exec('PRAGMA busy_timeout = 2000'); // what is still waiting to be written goes in now
       try { stop?.(); } catch (e) { console.error('stop:', (e as Error).message); }
       server.close();

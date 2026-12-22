@@ -16,7 +16,7 @@ import { bandFromFreq } from '../qso.js';
 import { liveStation, newQsoProblems } from '../stations.js';
 import { positionOf } from './profiles.js';
 import { kickUploads } from '../kick.js';
-import { activeRigId, DIAL_JOBS, getRig, jobLink, readPtt, readShift, RigBusy, rigFreedAt, rigHolder, rigHooks, setRig, setSimplex, watcher, type CommandLink } from './rigs/index.js';
+import { activeRigId, DIAL_JOBS, getRig, jobLink, KEYING_JOBS, readPtt, readShift, RigBusy, rigFreedAt, rigHolder, rigHolders, rigHooks, setRig, setSimplex, watcher, type CommandLink } from './rigs/index.js';
 import { check60, is60m, where60 } from '../rules60.js';
 import { checkPrivileges, licenseClass, unreadableClass } from '../privileges.js';
 import { VERSION } from '../version.js';
@@ -477,8 +477,6 @@ export function opensQso(msg: string): boolean {
 }
 const FINAL = /^(RR73|RRR|73)$/;
 /** How long the CQ auto-answer waits for WSJT-X's own "Call 1st" answer before it replies (0 decides at once; tests). */
-/** Holders of the rig's lease that key the radio themselves. */
-const KEYING_JOBS = new Set(['the SSTV sender', 'the tune carrier', 'the tuner', 'switching a tune carrier off']);
 export const cqTiming = { waitMs: 400 };
 
 /** "20M" from a dial frequency in Hz. */
@@ -715,7 +713,11 @@ export class Hub {
   requestEnableTx(): void { this.enableFor = undefined; this.enableTxAt = clock().getTime(); }
 
   /** Told of every Halt: whatever was about to key by itself (auto-tune) drops it. */
-  haltListeners: (() => void)[] = [];
+  haltListeners: ((autoOnly: boolean) => void)[] = [];
+  /** Whether the last Halt ended something the server itself had on the air (CW, a tune), and what went wrong. */
+  haltEnds: Promise<{ ended: boolean; bad: string | null }> | null = null;
+  /** Is there a carrier of the server's own that the radio has not confirmed is off? */
+  mayBeKeyed: (() => boolean) | null = null;
   /** Raises the power for a report that has to be sent again (boost.ts). */
   boost: import('./boost.js').Boost | null = null;
   private haltedAt = -Infinity;
@@ -730,7 +732,7 @@ export class Hub {
     this.haltedAt = clock().getTime(); this.halts++;
     this.resumeCq = null; this.enableTxAt = undefined; this.enableFor = undefined; this.moveTx = null;
     this.boost?.halted();
-    for (const f of this.haltListeners) try { f(); } catch { /* a listener never stops the halt */ }
+    for (const f of this.haltListeners) try { f(autoOnly); } catch { /* a listener never stops the halt */ }
     const all = [...this.instances.values()];
     for (const i of all) { i.wait = undefined; i.siteCq = undefined; i.run = undefined; i.queued = undefined; i.haltSent = this.haltedAt; i.autoReplies = { dx: '', n: 0 }; }
     const on = (i: Instance) => !!i.status && (i.status.txEnabled || (!autoOnly && i.status.transmitting));
@@ -782,7 +784,7 @@ export class Hub {
   /** When the operator last clicked something that transmits. */
   private repliedAt = -Infinity;
   /** Counts, not times (a clock can be set back): clicks that call someone now (not one that only queues), and Halts and jobs. */
-  private calls = 0;
+  calls = 0;
   private halts = 0;
   clicked(inst: Instance, callsNow = true): void { this.repliedAt = clock().getTime(); if (callsNow) this.calls++; inst.autoReplies = { dx: '', n: 0 }; }
 
@@ -2091,7 +2093,8 @@ export function discarded(call: string, band: string, at = clock().getTime()): v
 export const wasDiscarded = (call: string, band: string, since: number): boolean => (DISCARDED.get(`${bare(call).toUpperCase()}|${band.toUpperCase()}`) ?? -Infinity) >= since;
 
 /** Called on every Halt before WSJT-X is stopped: features that key the radio themselves stop too. */
-export const haltHooks: ((log: Log, why: string) => void)[] = [];
+/** What a hook returns settles once what it stopped is off the air. */
+export const haltHooks: ((log: Log, why: string) => void | Promise<unknown>)[] = [];
 
 export const hubFor = (log: Log, cfg: Config) => { let h = hubs.get(log); if (!h) { h = new Hub(log, cfg); hubs.set(log, h); } return h; };
 
@@ -2293,11 +2296,22 @@ export const wsjtx: Feature = {
     {
       method: 'POST', path: '/api/wsjtx/halt', handle: wrap(async (c) => {
         // anything else keying the radio stops first (an SSTV picture), WSJT-X linked or not
-        for (const h of haltHooks) h(c.log, 'Halt pressed');
+        const picture = rigHolders(c.log).includes('the SSTV sender');
+        const ends = haltHooks.map((h) => h(c.log, 'Halt pressed'));
         const b = await obj(c).catch(() => ({}) as Record<string, unknown>), hub = hubFor(c.log, c.cfg);
         // every WSJT-X, whichever the page shows, and also when none is there: one that is restarting comes back to a
         // CQ the server had planned, and that is dropped too
         await hub.haltAll(b.autoOnly === true);
+        if (!hub.instances.size) {
+          // everything is halted by now; only what to say waits for the radio's keyer
+          const own = b.autoOnly === true ? null : await hub.haltEnds;
+          await Promise.race([Promise.allSettled(ends), new Promise((r) => { setTimeout(r, 7000).unref(); })]);
+          if (own?.bad) throw new Bad(own.bad);
+          if ((b.autoOnly !== true && hub.mayBeKeyed?.()) || (picture && (hub.mayBeKeyed?.() || rigHolders(c.log).includes('the SSTV sender')))) {
+            throw new Bad('The radio did not confirm that it stopped, and it may still be transmitting. Switch it off at the radio. The site keeps trying to stop it.');
+          }
+          if (own?.ended || picture) return { ok: true };
+        }
         if (!hub.instances.size) throw new Bad('no WSJT-X is linked now, so the Halt reached none; nothing the server had planned will be sent. If the radio is transmitting, stop it at the radio');
         return { ok: true };
       }),
