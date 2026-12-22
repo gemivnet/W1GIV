@@ -2,7 +2,7 @@
 // agent's rules (radio watch, the drive presses, the control-link Halt, updates only when idle) against a fake
 // computer and a fake server. Invented data only.
 import { strict as assert } from 'node:assert';
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -492,7 +492,7 @@ test('agent: the CI-V bus serves each radio on its own port, says which answer, 
 // ── SSTV ───────────────────────────────────────────────────────────────────────────────────────────────────────
 /** A rigctld that keeps PTT: 'T 1' / 'T 0' set it, 't' reads it. */
 /** keyDelay: a T 1 takes effect (and is answered) that many ms late, as a slow rig would; onKey runs when one arrives. */
-async function fakeRigctld(opts: { keyDelay?: number; onKey?: () => void; dropKeys?: number } = {}) {
+async function fakeRigctld(opts: { keyDelay?: number; onKey?: () => void; dropKeys?: number; stuck?: boolean } = {}) {
   const { createServer } = await import('node:net');
   const st = { ptt: 0, log: [] as string[], pending: 0 };
   let dropped = 0;
@@ -503,7 +503,8 @@ async function fakeRigctld(opts: { keyDelay?: number; onKey?: () => void; dropKe
       if (line === 'T 1' && opts.keyDelay) {
         st.pending++; opts.onKey?.();
         setTimeout(() => { st.pending--; st.ptt = 1; c.write('RPRT 0\n'); }, opts.keyDelay);
-      } else if (/^T [01]$/.test(line)) { st.ptt = Number(line[2]); c.write('RPRT 0\n'); } else if (line === 't') c.write(`${st.ptt}\n`); else c.write('RPRT -1\n');
+      } else if (line === 'T 0' && opts.stuck) c.write('RPRT -9\n');
+      else if (/^T [01]$/.test(line)) { st.ptt = Number(line[2]); c.write('RPRT 0\n'); } else if (line === 't') c.write(`${st.ptt}\n`); else c.write('RPRT -1\n');
     }
   }));
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
@@ -678,5 +679,60 @@ test('agent: after a stop, keying makes no new try, so no T 1 reaches the radio 
     assert.equal(rig.st.log.filter((l) => l === 'T 1').length, 1, 'no second try at keying');
     assert.ok(!rig.st.log.slice(at).includes('T 1'), 'nothing keyed after the stop finished');
     assert.equal(rig.st.ptt, 0);
+  } finally { rig.close(); }
+});
+
+const pictures = (id: number) => readdirSync(tmpdir()).filter((f) => f.startsWith(`w1giv-sstv-${id}-${process.pid}-`));
+const sstvAgent = (port: number, id: number, more: Record<string, unknown> = {}) => {
+  let given = false;
+  return agentWith((path) => {
+    if (path === '/api/station/hello') return HELLO({ config: { radio: { model: 3070, port: '/dev/ttyUSB0', rigctldPort: port }, audio: { playback: 'radio-out', capture: 'radio-in' } } });
+    if (path === '/api/sstv/agent') { if (given) return { listen: false, ...more }; given = true; return { listen: false, job: { id, seconds: 60 } }; }
+    if (path === `/api/sstv/agent/wav/${id}`) return sstvWav(100);
+    return {};
+  });
+};
+
+test('agent: a sound player that hangs does not keep the radio keyed', async () => {
+  const rig = await fakeRigctld();
+  const { a, p } = sstvAgent(rig.port, 9101, { cancel: 9101 });
+  await a.helloStep();
+  a.stationOn = true;
+  try {
+    await a.sstvStep();
+    assert.equal(rig.st.ptt, 1);
+    let free = () => {};
+    p.playStop = () => new Promise<void>((r) => { free = r; });
+    const step = a.sstvStep();
+    for (let i = 0; i < 100 && rig.st.ptt; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(rig.st.ptt, 0, 'unkeyed while the player still hangs');
+    free(); await step;
+  } finally { rig.close(); }
+});
+
+test('agent: two station apps on one computer do not take each other\'s picture away, and none is left behind', async () => {
+  const rigs = [await fakeRigctld(), await fakeRigctld()];
+  const two = rigs.map((r) => sstvAgent(r.port, 9102));
+  try {
+    for (const { a } of two) { await a.helloStep(); a.stationOn = true; await a.sstvStep(); }
+    assert.equal(new Set(two.map(({ a }) => a.sstv!.path)).size, 2);
+    await two[0]!.a.sstvAbort();
+    assert.ok(existsSync(two[1]!.a.sstv!.path), 'the other one keeps its file');
+    await two[1]!.a.sstvAbort();
+    assert.deepEqual(pictures(9102), []);
+  } finally { rigs.forEach((r) => r.close()); }
+});
+
+test('agent: a picture that did not start and a radio that will not unkey: both are said, and the file is gone', async () => {
+  const rig = await fakeRigctld({ stuck: true });
+  const { a, p } = sstvAgent(rig.port, 9103);
+  p.playStart = async () => 'the player is broken';
+  await a.helloStep();
+  a.stationOn = true;
+  try {
+    await a.sstvStep();
+    assert.equal(a.sstv!.state, 'error');
+    assert.equal(a.sstv!.error, 'the player is broken; the radio did not confirm it went back to receive');
+    assert.deepEqual(pictures(9103), []);
   } finally { rig.close(); }
 });

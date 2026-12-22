@@ -58,14 +58,19 @@ test('a time that does not exist is no spot', () => {
   assert.ok(parseDxLine('DX de K1ABC:     14074.0  N0CALL       FT8     2359Z', 'cluster'));
 });
 
+test('a POTA answer with tens of thousands of entries is cut off', () => {
+  const one = { activator: 'N0CALL', frequency: '14074', mode: 'FT8', spotTime: '2025-06-14T18:25:00' };
+  assert.equal(parsePotaSpots(Array.from({ length: 50_000 }, () => one)).length, 2000);
+});
+
 /** A fake cluster and the running feed; `answer` is called for each spot line that reaches it. */
-async function cluster(answer: (line: string, s: Socket) => void, fn: (spotMe: (freq: number) => Promise<{ status: number; body: { error?: string; result?: string } }>, got: string[], log: Log) => Promise<void>) {
+async function cluster(answer: (line: string, s: Socket) => void, fn: (spotMe: (freq: number) => Promise<{ status: number; body: { error?: string; result?: string } }>, got: string[], log: Log) => Promise<void>, onLogin?: (s: Socket) => void) {
   const got: string[] = [], open = new Set<Socket>();
   const node = createServer((s) => {
     open.add(s); s.on('error', () => {});
     s.write('login: ');
     let had = '';
-    s.on('data', (d) => { had += d.toString('latin1'); for (let i; (i = had.indexOf('\r\n')) >= 0;) { const l = had.slice(0, i); had = had.slice(i + 2); if (/^DX /.test(l)) { got.push(l); answer(l, s); } else if (l) s.write('hello\r\n'); } });
+    s.on('data', (d) => { had += d.toString('latin1'); for (let i; (i = had.indexOf('\r\n')) >= 0;) { const l = had.slice(0, i); had = had.slice(i + 2); if (/^DX /.test(l)) { got.push(l); answer(l, s); } else if (l) { s.write('hello\r\n'); onLogin?.(s); } } });
   }).listen(0, '127.0.0.1');
   await new Promise((r) => node.once('listening', r));
   const env = { ...process.env };
@@ -157,4 +162,19 @@ test('a node that hangs up before the login leaves no way to write to it', async
     assert.ok(calls >= 1);
     assert.equal(log.getState('spots.self.20M') ?? null, null, 'the 15 minutes are not used up');
   } finally { stop(); node.close(); log.close(); delete process.env.W1GIV_DXCLUSTER; delete process.env.W1GIV_POTA; }
+});
+
+test('a node that never stops sending leaves the server time for everything else', async () => {
+  const line = 'DX de K1ABC:     14074.0  N0CALL       FT8   -10 dB  tnx                    1825Z\r\n'.repeat(800);
+  let flood = true, sent = 0;
+  await cluster(() => {}, async () => {
+    let busy = 0;
+    const from = performance.now(), cpu = process.cpuUsage();
+    let turns = 0;
+    while (performance.now() - from < 1500) { await new Promise((r) => setTimeout(r, 5)); turns++; }
+    const used = process.cpuUsage(cpu); busy = (used.user + used.system) / 1000 / (performance.now() - from);
+    flood = false;
+    assert.ok(sent > 10, `the node got ${sent} chunks through`);
+    assert.ok(busy < 0.8 && turns > 60, `busy ${(busy * 100).toFixed(0)} % of the time, ${turns} turns for everything else in 1.5 s`);
+  }, (s) => { const more = () => { if (!flood || s.destroyed) return; sent++; if (s.write(line)) setImmediate(more); else s.once('drain', more); }; more(); });
 });
