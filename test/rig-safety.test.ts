@@ -115,6 +115,7 @@ test('lease: one owner per rig, a clear busy error, release is idempotent and pe
 
 test('lease: scanner, memory jobs, set and morse do not interleave on one rig (422)', async () => {
   const log = freshLog();
+  log.setState('operator.ack', '2025-06-01T12:00:00Z');
   const rig = saveRig(log, { name: 'Test rig', control: 'rigctld', rigctld: '127.0.0.1:1', channels: 5 });
   const m = saveMemory(log, { name: 'Calling', freq: 146.52, mode: 'FM', group: 'local' });
   assignSlot(log, m.id, rig.id, 1);

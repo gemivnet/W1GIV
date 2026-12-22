@@ -506,6 +506,8 @@ export class Agent {
       if (on && this.sstvStopping) return false;
       try {
         await rigQuery(this.rigPort(), [`T ${on ? 1 : 0}`], (t) => /RPRT -?\d+/.test(t), 3000);
+        // rigctld answers from its memory of our own command for half a second: only after that is it the radio's word
+        if (!on) await new Promise((r) => setTimeout(r, 600));
         const t = await rigQuery(this.rigPort(), ['t'], (x) => x.includes('\n'), 3000);
         if (t.trim().split('\n')[0]!.trim() === (on ? '1' : '0')) return true;
       } catch { /* tried again */ }

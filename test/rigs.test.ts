@@ -485,6 +485,7 @@ test('set: frequency 100 kHz to 10 GHz, passband 0 to 20000 Hz', async () => {
 
 test('morse: only in CW inside an amateur band, one send at a time per rig, stop always works', async () => {
   const log = freshLog();
+  log.setState('operator.ack', '2025-06-01T12:00:00Z');
   const f = await fakeRigctld(); fakes.push(f);
   const r = saveRig(log, { name: 'Example HF-100', control: 'rigctld', rigctld: `127.0.0.1:${f.port}` });
   f.freq = 14_030_000; f.mode = 'USB';
@@ -687,6 +688,7 @@ test('set: a tune or scan cannot start while a manual set is sending its command
 
 test('morse on 60 m: only where and as loud as the rules allow', async () => {
   const log = freshLog();
+  log.setState('operator.ack', '2025-06-01T12:00:00Z');
   const f = await fakeRigctld(); fakes.push(f);
   const r = saveRig(log, { name: 'Example HF-100', control: 'rigctld', rigctld: `127.0.0.1:${f.port}`, maxPower: 100 });
   f.mode = 'CW'; f.levels.RFPOWER = '1.000000';

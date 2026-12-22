@@ -18,6 +18,7 @@ import type { Config } from '../../config.js';
 import type { Ctx, Feature } from '../types.js';
 import { Reply } from '../types.js';
 import { hubFor } from '../wsjtx.js';
+import { KEYING_JOBS, morseSending, rigHolders } from '../rigs/index.js';
 import * as rf from './rf.js';
 import { Agent, NanoVNA, VnaError, checkStandards, correct, describeSweep, interpTerms, solveCal, type CalTerms, type Scan } from './device.js';
 import { BANDS, MHZ, TEMPLATES, ProfileError, gridKey, normalize, sweepsOf, type Profile, type Sweep } from './profiles.js';
@@ -342,6 +343,12 @@ export function importScan(log: Log, body: unknown, q: URLSearchParams): { id: n
 // ---- jobs: calibrate and measure -------------------------------------------------------------------------------
 
 const HOLD_REASON = 'the NanoVNA is measuring (it may be on the radio\'s coax)';
+/** One of the server's own jobs may have the radio on the air: the analyzer could be on the same coax. */
+function notKeyed(log: Log): void {
+  const who = rigHolders(log).find((o) => KEYING_JOBS.has(o));
+  if (who) throw new Bad(`${who} has the radio, which may be transmitting: wait for it to stop`);
+  if (morseSending(log)) throw new Bad('the radio may still be sending CW: wait for it, or press Stop');
+}
 function startJob(cfg: Config, log: Log, kind: Job['kind'], label: string, total: number, work: (j: Job) => Promise<unknown>): Job {
   const st = stateOf(log);
   if (st.job && !st.job.finished) throw new Bad(`the NanoVNA is busy: ${st.job.label}`);
@@ -349,6 +356,7 @@ function startJob(cfg: Config, log: Log, kind: Job['kind'], label: string, total
   const hub = hubFor(log, cfg);
   const tx = [...hub.instances.values()].find((i) => i.status?.transmitting);
   if (tx) throw new Bad('WSJT-X is transmitting: wait for it to stop');
+  notKeyed(log);
   const job: Job = { id: ++st.jobs, kind, label, started: now(), done: 0, total, text: 'starting' };
   st.job = job;
   hub.holdTx(HOLD_REASON, 15 * 60_000);
@@ -464,6 +472,7 @@ export async function live(cfg: Config, log: Log, antennaId: number, b: Record<s
   }
   const hub = hubFor(log, cfg);
   if ([...hub.instances.values()].some((i) => i.status?.transmitting)) throw new Bad('WSJT-X is transmitting: wait for it to stop');
+  notKeyed(log);
   hub.holdTx(HOLD_REASON, 20_000); // each frame renews it; it lapses 20 s after the live view stops
   st.liveBusy = true;
   try {

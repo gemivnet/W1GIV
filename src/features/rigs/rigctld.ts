@@ -23,6 +23,8 @@ export class RigctldError extends Error {
 
 export interface Reply { lines: string[]; values: Record<string, string> }
 
+const lateSets = new Map<string, number>(), setTimes = new Map<string, number>();
+
 /** One TCP connection to one rigctld, commands sent one at a time. */
 export class RigctldClient {
   private sock: Socket | null = null;
@@ -31,6 +33,13 @@ export class RigctldClient {
   private chain: Promise<unknown> = Promise.resolve();
 
   constructor(public host: string, public port: number, private timeoutMs = 1500) {}
+
+  /** PTT commands to this rigctld that got no answer: each may still be carried out, late. Shared by every connection. */
+  get late(): number { return lateSets.get(`${this.host}:${this.port}`) ?? 0; }
+  /** The radio has been seen receiving in spite of them. */
+  settled(): void { lateSets.delete(`${this.host}:${this.port}`); }
+  /** When any connection of ours last sent rigctld a PTT command or had it answered (performance.now), if ever. */
+  get setAt(): number | undefined { return setTimes.get(`${this.host}:${this.port}`); }
 
   get connected(): boolean { return !!this.sock && !this.sock.destroyed && !this.sock.connecting; }
 
@@ -62,6 +71,9 @@ export class RigctldClient {
     const run = async (): Promise<Reply> => {
       await this.connect();
       mayGo?.();
+      let answered = false;
+      const ptt = /^T /.test(cmd), key = `${this.host}:${this.port}`;
+      if (ptt) setTimes.set(key, performance.now());
       const raw = await new Promise<string[]>((resolve, reject) => {
         const timer = setTimeout(() => {
           this.waiting = null;
@@ -71,6 +83,10 @@ export class RigctldClient {
         this.waiting = { resolve, reject, timer };
         this.buf = ''; // anything left here answers no command of ours
         this.sock!.write(`+${cmd}\n`);
+      }).then((r) => { answered = true; return r; }).finally(() => {
+        if (!ptt) return;
+        setTimes.set(key, performance.now());
+        if (!answered) lateSets.set(key, this.late + 1);
       });
       return parseReply(raw);
     };

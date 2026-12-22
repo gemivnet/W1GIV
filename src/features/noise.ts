@@ -25,6 +25,7 @@ import { acquireRig, activeRigId, jobLink, PTT_FRESH_MS, readPtt, restoreVfo, Ri
 import { first, parseAddress } from './rigs/rigctld.js';
 import { Reply, type Ctx, type Feature } from './types.js';
 import { hubs, type Hub } from './wsjtx.js';
+import { rescue } from './tune.js';
 import { audioIn, audioLive, audioUpTo, ingest, onAudio } from './noiseaudio.js';
 
 export const OWNER = 'the noise scan';
@@ -142,8 +143,10 @@ async function receiving(c: CommandLink, ms: number): Promise<boolean> {
 export interface BandSetting { hz: number; preamp: number; att: number }
 /** What a scan saves while it runs, so the radio can be put back even if the scan or the server dies. */
 interface Saved { rig: number; at: string; before: NonNullable<ScanState['before']>; scan?: number; last?: number; prev?: number }
+/** `onAir`: the radio would not stop transmitting. */
+interface PutBack { ok: boolean; warnings: string[]; onAir?: true }
 /** Each band's preamp and attenuator (on that band), frequency and mode (unless `retune` is false), preamp, attenuator and tuner as they were. */
-async function putBack(c: CommandLink, b: Saved['before'], snap?: VfoSnapshot, retune = true): Promise<{ ok: boolean; warnings: string[] }> {
+async function putBack(c: CommandLink, b: Saved['before'], snap?: VfoSnapshot, retune = true): Promise<PutBack> {
   const other: string[] = [];
   if (retune) {
     for (const x of b.bands ?? []) {
@@ -154,7 +157,7 @@ async function putBack(c: CommandLink, b: Saved['before'], snap?: VfoSnapshot, r
       } catch { other.push(`the preamp or attenuator at ${(x.hz / 1e6).toFixed(3)} MHz could not be put back on`); }
     }
   }
-  const r = retune ? await restoreVfo(c, snap ?? { a: { freq: b.freq, mode: b.mode, passband: b.passband } }) : { ok: true, warnings: [] as string[] };
+  const r: PutBack = retune ? await restoreVfo(c, snap ?? { a: { freq: b.freq, mode: b.mode, passband: b.passband } }) : { ok: true, warnings: [] };
   if (other.length) { r.ok = false; r.warnings.push(...other); }
   if (b.preamp) await twice(c, `L PREAMP ${b.preamp}`).catch(() => { r.ok = false; r.warnings.push('the preamp could not be put back on'); });
   if (b.att) await twice(c, `L ATT ${b.att}`).catch(() => { r.ok = false; r.warnings.push('the attenuator could not be put back on'); });
@@ -164,7 +167,7 @@ async function putBack(c: CommandLink, b: Saved['before'], snap?: VfoSnapshot, r
     await sleep(PTT_FRESH_MS); // sooner, the answer would be from before the tuner
     if ((await readPtt(c)) !== '0') {
       await c.command('T 0').catch(() => {}); await c.command('U TUNER 0').catch(() => {});
-      if (!(await unkeyConfirmed(c))) r.warnings.push('the radio may still be transmitting: switch it off');
+      if (!(await unkeyConfirmed(c))) { r.onAir = true; r.warnings.push('the radio may still be transmitting: switch it off'); }
       // not retried later (that would key again): the rest is back, so the record is done
       r.warnings.push('the radio keyed when the tuner was switched back on, so it was unkeyed and the tuner left in bypass: press TUNE once on the radio');
     }
@@ -291,17 +294,23 @@ export class NoiseScan {
       end = 'error';
       s.error = (e as Error).message;
     } finally {
+      let onAir = false;
       if (c && snap && s.before) {
         // never retuned under a transmission: if it does not stop, the saved settings put the radio back later
-        if (await receiving(c, this.restoreWaitMs)) s.restore = await putBack(c, s.before, snap).catch((e: Error) => ({ ok: false, warnings: [e.message] }));
+        if (await receiving(c, this.restoreWaitMs)) {
+          const r: PutBack = await putBack(c, s.before, snap).catch((e: Error) => ({ ok: false, warnings: [e.message] }));
+          onAir = !!r.onAir; s.restore = { ok: r.ok, warnings: r.warnings };
+        }
         else s.restore = { ok: false, warnings: ['the radio was transmitting (or PTT could not be read), so it was not retuned: it is put back once it is receiving, if it is still where the scan left it'] };
-        if (s.restore.ok) this.log.setState('noise.restore', '');
+        // a busy log must neither keep the radio nor stop the rescue
+        if (s.restore.ok) try { this.log.setState('noise.restore', ''); } catch (e) { console.error('noise scan:', (e as Error).message); }
       }
       this.release();
+      if (onAir) rescue(this.log, s.rig); // the lease goes straight on to it
       s.status = end;
       s.finished = clock().toISOString();
-      if (s.id) db.prepare('UPDATE noise_scans SET status = ?, finished = ?, done = ?, error = ?, restore = ? WHERE id = ?')
-        .run(end, s.finished, s.done, s.error ?? null, s.restore ? JSON.stringify(s.restore) : null, s.id);
+      if (s.id) try { db.prepare('UPDATE noise_scans SET status = ?, finished = ?, done = ?, error = ?, restore = ? WHERE id = ?')
+        .run(end, s.finished, s.done, s.error ?? null, s.restore ? JSON.stringify(s.restore) : null, s.id); } catch (e) { console.error('noise scan:', (e as Error).message); }
     }
   }
 }
@@ -350,10 +359,10 @@ export async function restoreLeftover(log: Log, link?: () => Promise<CommandLink
     const b = saved.before, stepped = saved.last !== undefined;
     // anywhere but where the scan left it (or, if it never retuned, where it started) means the operator has moved it
     if (stepped ? !near(saved.last) && !near(saved.prev) : !near(b.freq)) { log.setState('noise.restore', ''); return 'the radio was moved since the scan: left where it is'; }
-    let release: () => void;
+    let release: () => void, onAir = false;
     try { release = acquireRig(log, saved.rig, OWNER); } catch { return null; }
     try {
-      let r: { ok: boolean; warnings: string[] };
+      let r: PutBack;
       if (stepped) {
         if (!link) await rigHooks.quiet(log, saved.rig);
         r = await putBack(c, b);
@@ -361,12 +370,13 @@ export async function restoreLeftover(log: Log, link?: () => Promise<CommandLink
         // never retuned: only the preamp, attenuator and tuner were changed
         r = await putBack(c, b, undefined, false);
       }
+      onAir = !!r.onAir;
       if (r.ok) {
         log.setState('noise.restore', '');
         if (saved.scan) log.db.prepare('UPDATE noise_scans SET restore = ? WHERE id = ?').run(JSON.stringify(r), saved.scan);
       }
       return r.ok ? 'put back' : null;
-    } finally { release(); }
+    } finally { release(); if (onAir) rescue(log, saved.rig); }
   } catch { return null; } finally { own?.close(); }
 }
 

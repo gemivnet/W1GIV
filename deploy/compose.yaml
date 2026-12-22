@@ -9,6 +9,8 @@ services:
   w1giv:
     image: ghcr.io/gemivnet/w1giv:${W1GIV_VERSION:?set W1GIV_VERSION in .env}
     restart: unless-stopped
+    # time to take a carrier off the air over a slow link and save what is waiting
+    stop_grace_period: 20s
     env_file: .env
     environment:
       TZ: ${TZ:-UTC}
