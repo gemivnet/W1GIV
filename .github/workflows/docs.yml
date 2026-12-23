@@ -28,7 +28,7 @@ jobs:
       - name: social card libraries
         run: sudo apt-get update -q && sudo apt-get install -yq libcairo2 libfreetype6 libjpeg-turbo8 libpng16-16
       - run: uvx --from mkdocs --with-requirements requirements-docs.txt mkdocs build --strict
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: github.event_name != 'pull_request'
         with:
           path: site
