@@ -1997,7 +1997,8 @@ async fn stored_json_of_other_pages() {
             r#"{"fields":{"state":"CO","grid":"DM79","name":"cut \ud83c"}}"#,
         ],
     );
-    run(&mut p, &mut n, vec![forwarded(get("/api/awards"))]).await;
+    // read here as TypeScript reads it
+    run(&mut p, &mut n, vec![get("/api/awards")]).await;
 }
 
 /// A row only the TypeScript server can read, met by writes that would have succeeded: each is handed back with nothing

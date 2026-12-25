@@ -134,6 +134,10 @@ jobs:
           curl -sf http://127.0.0.1:8080/api/setup | grep -q '"needed":true'
           docker exec w1giv tqsl-crq list
           docker logs w1giv
+          docker rm -f w1giv
+      # the image holds the Rust server and the Leptos pages too (built with trunk in the Dockerfile)
+      - name: both ways of running (TypeScript alone, Rust in front), a contact written, clean stop, restart after a crash
+        run: scripts/image-smoke.sh w1giv:ci
       - name: no fixable high or critical vulnerability in the image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -196,6 +200,9 @@ jobs:
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:8080/healthz && break; sleep 1; done
           curl -sf http://127.0.0.1:8080/healthz
           docker exec w1giv tqsl-crq list
+          docker rm -f w1giv
+      - name: both ways of running on arm64
+        run: scripts/image-smoke.sh w1giv:arm64
       - name: headless WSJT-X (aarch64 build) decodes FT8 and takes the AT-SPI presses (Rig None, nothing keys)
         run: station/linux/smoke/run.sh w1giv-station:arm64
 
@@ -213,6 +220,9 @@ jobs:
           rustup toolchain install stable --profile minimal -c clippy,rustfmt
           rustup default stable
           rustup target add wasm32-unknown-unknown x86_64-pc-windows-gnu
+      - name: every Rust crate that ships has its license notice (served at /licenses)
+        run: node scripts/rust-notices.mjs --out "$RUNNER_TEMP/rust-notices.txt"
+        working-directory: .
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --exclude w1giv-web --all-targets -- -D warnings
       - name: the web app and core build for the browser

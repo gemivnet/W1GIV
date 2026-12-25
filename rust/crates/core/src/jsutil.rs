@@ -214,6 +214,25 @@ impl serde_json::ser::Formatter for JsFormatter {
         // serde_json writes null itself for NaN and the infinities and never gets here with one
         w.write_all(number_to_string(v).as_bytes())
     }
+
+    /// A kept half goes out as `JSON.stringify` writes a lone one: its escape.
+    fn write_string_fragment<W: ?Sized + std::io::Write>(
+        &mut self,
+        w: &mut W,
+        fragment: &str,
+    ) -> std::io::Result<()> {
+        // every kept half starts F4 8D in UTF-8
+        if !fragment.as_bytes().windows(2).any(|b| b == [0xf4, 0x8d]) {
+            return w.write_all(fragment.as_bytes());
+        }
+        for c in fragment.chars() {
+            match half_of(c) {
+                Some(h) => write!(w, "\\u{h:04x}")?,
+                None => w.write_all(c.encode_utf8(&mut [0; 4]).as_bytes())?,
+            }
+        }
+        Ok(())
+    }
 }
 
 /// `JSON.stringify(v)` as bytes. Every JSON text this program writes (a response, a stored or hashed value, a request
@@ -324,6 +343,64 @@ pub fn replace_halves(text: &str, with: impl Fn(u16) -> char) -> std::borrow::Co
     }
     out.push_str(&text[done..]);
     out.into()
+}
+
+// ── half a surrogate pair, kept ───────────────────────────────────────────────────────────────────────────────────
+// A QSO's text cut through an emoji is stored as `\ud83c`. `JSON.parse` reads it, `JSON.stringify` writes it back as
+// the same escape, and it becomes U+FFFD only where the text leaves as UTF-8. A Rust string cannot hold the half, so
+// each one is carried as one private-use character (U+10D800 to U+10DFFF): `from_js` puts it there, `to_json` writes
+// the escape back, `unhalf` gives the U+FFFD for everything that is not JSON. The one text this changes: a character of
+// U+10D800 to U+10DFFF itself (private use, no meaning assigned), which is taken for a half.
+
+const HALF: u32 = 0x10_0000;
+
+/// The character that stands for one half.
+pub fn mark(half: u16) -> char {
+    char::from_u32(HALF + u32::from(half)).unwrap_or('\u{fffd}')
+}
+
+/// The half a character stands for.
+pub fn half_of(c: char) -> Option<u16> {
+    let u = u32::from(c).checked_sub(HALF)?;
+    (0xd800..0xe000).contains(&u).then_some(u as u16)
+}
+
+/// JSON read as `JSON.parse` reads it, each lone half kept (see above).
+pub fn from_js<T: serde::de::DeserializeOwned>(text: &str) -> serde_json::Result<T> {
+    serde_json::from_str(text).or_else(|e| match replace_halves(text, mark) {
+        std::borrow::Cow::Owned(t) => serde_json::from_str(&t),
+        std::borrow::Cow::Borrowed(_) => Err(e),
+    })
+}
+
+/// The text as it is written where it is not JSON (ADIF, a form, an SQL column): U+FFFD for each half.
+pub fn unhalf(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.chars().any(|c| half_of(c).is_some()) {
+        return s.into();
+    }
+    s.chars()
+        .map(|c| if half_of(c).is_some() { '\u{fffd}' } else { c })
+        .collect::<String>()
+        .into()
+}
+
+/// The UTF-16 units of the text as JavaScript counts them: a kept half is one.
+pub fn utf16_units(s: &str) -> Vec<u16> {
+    let mut out = Vec::with_capacity(s.len());
+    for c in s.chars() {
+        match half_of(c) {
+            Some(h) => out.push(h),
+            None => out.extend_from_slice(c.encode_utf16(&mut [0; 2])),
+        }
+    }
+    out
+}
+
+/// The text of UTF-16 units, a lone half kept.
+pub fn from_utf16_keep(u: &[u16]) -> String {
+    char::decode_utf16(u.iter().copied())
+        .map(|c| c.unwrap_or_else(|e| mark(e.unpaired_surrogate())))
+        .collect()
 }
 
 /// Stored JSON as `JSON.parse` reads it (see `js_text`). For reading, never to write back. None when JavaScript could

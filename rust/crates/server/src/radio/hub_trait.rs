@@ -111,6 +111,24 @@ impl RadioSide for Hub {
         })
     }
 
+    fn on_air(&self) -> Option<&'static str> {
+        self.look(|i, cx| {
+            let live: Vec<_> = i
+                .listed()
+                .into_iter()
+                .map(|k| &i.slots[k].inst)
+                .filter(|x| cx.now - x.last_seen < QUIET_HEARD_MS)
+                .filter_map(|x| x.status.as_ref())
+                .collect();
+            if live.iter().any(|s| s.transmitting) {
+                return Some("WSJT-X is transmitting");
+            }
+            live.iter()
+                .any(|s| s.tx_enabled)
+                .then_some("WSJT-X has Enable Tx on")
+        })
+    }
+
     fn halt_auto(&self) {
         self.with(|i, cx, _| {
             for k in i.listed() {

@@ -472,7 +472,7 @@ impl<'a> Log<'a> {
                     fields,
                     record_json(&defaults),
                     status,
-                    rec.get("FREQ"),
+                    rec.get("FREQ").map(|f| jsutil::unhalf(f)),
                     sources.join(","),
                     now,
                     existing.id
@@ -500,7 +500,7 @@ impl<'a> Log<'a> {
                 c.submode,
                 c.mode_group,
                 c.ts,
-                rec.get("FREQ"),
+                rec.get("FREQ").map(|f| jsutil::unhalf(f)),
                 source,
                 source,
                 self.status_for(opts.lotw_status.unwrap_or("new"), st, rec),
@@ -1326,7 +1326,7 @@ impl<'a> Log<'a> {
                 c.submode,
                 mode_group(Some(&c.mode), Some(&c.submode)).as_str(),
                 c.ts,
-                next.get("FREQ"),
+                next.get("FREQ").map(|f| jsutil::unhalf(f)),
                 record_json(&sort_keys(&next)),
                 now,
                 id
@@ -1402,7 +1402,8 @@ impl<'a> Log<'a> {
                     .and_then(Value::as_str)
                     .ok_or(LogError::Unsupported)?;
                 // `JSON.parse`, as followContest reads it: any value goes; text it cannot read, or `null`, throws there
-                let x = db::js_value(held)
+                let x = jsutil::from_js::<Value>(held)
+                    .ok()
                     .filter(|v| !v.is_null())
                     .ok_or(LogError::Unsupported)?;
                 let Some(new) = after.get(key).filter(|v| !v.is_empty()) else {
@@ -1684,7 +1685,7 @@ impl<'a> Log<'a> {
             .flatten();
         // `JSON.parse` reads what serde may not (half a cut emoji): the TypeScript server puts such a QSO back
         let kept = match detail.as_deref().filter(|t| !t.is_empty()) {
-            Some(t) => Some(serde_json::from_str::<Value>(t).map_err(|_| LogError::Unsupported)?),
+            Some(t) => Some(jsutil::from_js::<Value>(t).map_err(|_| LogError::Unsupported)?),
             None => None,
         };
         let d: Option<Map<String, Value>> = match kept {

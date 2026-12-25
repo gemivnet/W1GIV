@@ -306,7 +306,7 @@ fn book_on(svc: &Svc, sid: &str) -> Option<String> {
 
 /// The contact as last sent.
 fn sent_before(p: &Prev) -> Value {
-    crate::db::js_value(&p.sent).unwrap_or(Value::Null)
+    w1giv_core::jsutil::from_js(&p.sent).unwrap_or(Value::Null)
 }
 
 /// Sent as it is now, to its profile's logbook (a copy with no logbook on record was sent before they were per profile).

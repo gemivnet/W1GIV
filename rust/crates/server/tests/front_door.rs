@@ -460,3 +460,51 @@ async fn owned_loops_wait_for_the_other_server_and_a_different_list_does_not_sto
         task.abort();
     }
 }
+
+/// Node closes a connection that was idle for some seconds. A Halt sent on one at that moment was lost with a 502, so
+/// no request passed on may use a connection that answered before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_halt_never_goes_out_on_a_connection_the_other_server_may_be_closing() {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    // answers the first request of a connection, keeps it open, and drops it when a second one comes
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = l.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 1 << 16];
+                let mut head = String::new();
+                while !head.contains("\r\n\r\n") {
+                    match s.read(&mut buf).await {
+                        Ok(n @ 1..) => head.push_str(&String::from_utf8_lossy(&buf[..n])),
+                        _ => return,
+                    }
+                }
+                let said = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"ok\":true}";
+                let _ = s.write_all(said.as_bytes()).await;
+                let _ = s.read(&mut buf).await;
+            });
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let (addr, _) = serve(
+        &options(dir.path(), port, &[]),
+        "127.0.0.1:0".parse().unwrap(),
+    )
+    .await
+    .unwrap();
+    let f = Front {
+        addr,
+        stand: Arc::default(),
+        dir,
+    };
+    for n in 0..5 {
+        let a = raw(
+            &f,
+            "POST /api/wsjtx/halt HTTP/1.1",
+            &["Host: x", "X-W1GIV: 1"],
+        )
+        .await;
+        assert_eq!(status(&a), 200, "halt {n}: {a}");
+    }
+}

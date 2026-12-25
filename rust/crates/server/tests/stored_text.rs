@@ -323,7 +323,7 @@ async fn every_reader_of_stored_json_reads_half_an_emoji() {
         )
         .unwrap();
     }
-    p.same("POST", &format!("/api/qsos/restore/{event}"), None, true)
+    p.same("POST", &format!("/api/qsos/restore/{event}"), None, false)
         .await;
     p.same_column("SELECT fields FROM qsos ORDER BY id");
 
@@ -347,7 +347,7 @@ async fn every_reader_of_stored_json_reads_half_an_emoji() {
         "INSERT OR REPLACE INTO lookup_cache (call, source, at, found, data) VALUES ('K1ABC', 'qrz', '2026-01-02T03:04:05.000Z', 1, ?)",
         &[r#"{"fields":{"state":"CO","grid":"DM79","name":"x\ud83c"}}"#],
     );
-    p.same("GET", "/api/awards", None, true).await;
+    p.same("GET", "/api/awards", None, false).await;
 
     // services.rs parse_state: the last run of each service
     let summary = format!(r#"{{"at":"{at}","ok":false,"error":"{CUT}"}}"#);
@@ -441,4 +441,160 @@ async fn locks_books_and_antennas() {
     log.set_state("lock.qrz", &format!(r#"{{"at":"{wall}","host":"{CUT}"}}"#))
         .unwrap();
     assert!(w1giv_server::services::qrz::busy(&svc, "qrz"));
+}
+
+/// Times are one value; everything else is compared byte for byte.
+fn masked(t: &str) -> String {
+    Regex::new(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z")
+        .unwrap()
+        .replace_all(t, "T")
+        .into_owned()
+}
+
+impl Pair {
+    async fn raw(&self, port: u16, method: &str, path: &str, body: &str) -> (u16, Vec<u8>) {
+        let mut r = self.client.request(
+            method.parse().unwrap(),
+            format!("http://127.0.0.1:{port}{path}"),
+        );
+        if method != "GET" {
+            r = r
+                .header("content-type", "application/json")
+                .header("x-w1giv", "1")
+                .body(body.to_string());
+        }
+        let r = r.send().await.unwrap();
+        (r.status().as_u16(), r.bytes().await.unwrap().to_vec())
+    }
+
+    /// The same request to both, the answers alike byte for byte (times aside), and answered here.
+    async fn exact(&mut self, method: &str, path: &str, body: &str) -> String {
+        let ts = self.raw(self.ts_port, method, path, body).await;
+        let rs = self.raw(self.rust_port, method, path, body).await;
+        let requests =
+            std::fs::read_to_string(self.work.path().join("b/requests.log")).unwrap_or_default();
+        let forwarded = requests.lines().count() > self.seen;
+        self.seen = requests.lines().count();
+        let text = |b: &[u8]| masked(std::str::from_utf8(b).expect("UTF-8"));
+        assert_eq!(
+            (ts.0, text(&ts.1)),
+            (rs.0, text(&rs.1)),
+            "{method} {path} {body}"
+        );
+        assert!(!forwarded, "{method} {path}: handed back");
+        text(&rs.1)
+    }
+
+    /// The stored bytes of a column are the same in both logs.
+    fn exact_column(&self, sql: &str) -> Vec<String> {
+        let read = |c: &Connection| -> Vec<String> {
+            let mut q = c.prepare(sql).unwrap();
+            q.query_map([], |r| {
+                Ok(match r.get_ref(0)? {
+                    rusqlite::types::ValueRef::Text(t) => masked(
+                        &String::from_utf8(t.to_vec()).unwrap_or_else(|_| format!("bytes {t:?}")),
+                    ),
+                    v => format!("{v:?}"),
+                })
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+        };
+        let (a, b) = (read(&self.a), read(&self.b));
+        assert_eq!(a, b, "{sql}");
+        b
+    }
+}
+
+/// A QSO whose stored text holds half an emoji is shown, exported, changed, deleted and put back as TypeScript does it,
+/// byte for byte, and no write is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_qso_with_half_an_emoji_is_read_changed_and_written_as_typescript_does() {
+    if std::env::var("W1GIV_SKIP_CONTRACT").as_deref() == Ok("1") {
+        eprintln!("W1GIV_SKIP_CONTRACT=1: the stored text contract did NOT run");
+        return;
+    }
+    let mut p = pair().await;
+    // halves in every free text a QSO holds, and in what the station filled in
+    for id in [1, 2, 3] {
+        let fields: String =
+            p.a.query_row("SELECT fields FROM qsos WHERE id = ?", [id], |r| r.get(0))
+                .unwrap();
+        let more = r#"{"COMMENT":"c\ud83c","NAME":"N\udf89","QTH":"q\ud83c","NOTES":"n\ud83c","STATE":"s\ud83c","APP_W1GIV_X\ud83c":"k","RST_SENT":"5\ud83c","#;
+        let fields = fields.replacen('{', more, 1);
+        let fields = if id == 2 {
+            // the seed's own halves are in this one already
+            continue;
+        } else {
+            fields
+        };
+        p.on_both(
+            "UPDATE qsos SET fields = ?, defaults = json_set(defaults, '$.ZZ', 'y') WHERE id = ?",
+            &[&fields, &id.to_string()],
+        );
+    }
+    for path in [
+        "/api/qsos",
+        "/api/qsos/1",
+        "/api/qsos/2",
+        "/api/qsos/4",
+        "/api/qsos.adi",
+        "/api/qsos.adi?internal=1",
+    ] {
+        let t = p.exact("GET", path, "").await;
+        if path == "/api/qsos/1" {
+            assert!(t.contains(r"c\ud83c"), "{t}");
+        }
+        if path == "/api/qsos.adi" {
+            assert!(t.contains("c\u{fffd}"), "{t}");
+        }
+    }
+    let q = "SELECT fields FROM qsos ORDER BY id";
+    // a change that keeps the text, one that sends the half back (as a page that showed it does), one that brings one
+    p.exact("PUT", "/api/qsos/1", r#"{"comment":"plain"}"#)
+        .await;
+    p.exact(
+        "PUT",
+        "/api/qsos/2",
+        r#"{"notes":"n\ud83c","comment":"x\ud83c again"}"#,
+    )
+    .await;
+    p.exact(
+        "PUT",
+        "/api/qsos/3",
+        r#"{"name":"A\ud83c","band":"40M","freq":"7.2"}"#,
+    )
+    .await;
+    let kept = p.exact_column(q);
+    assert!(kept.iter().any(|f| f.contains(r"q\ud83c")), "{kept:?}");
+    p.exact_column("SELECT defaults || '|' || call || band || mode || submode || IFNULL(freq,'') FROM qsos ORDER BY id");
+    p.exact_column("SELECT hex(comment) FROM (SELECT summary AS comment FROM events ORDER BY id)");
+    // deleted and put back
+    p.exact("DELETE", "/api/qsos/1", "").await;
+    let event: i64 =
+        p.a.query_row(
+            "SELECT MAX(id) FROM events WHERE kind = 'delete'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    p.exact("POST", &format!("/api/qsos/restore/{event}"), "")
+        .await;
+    p.exact_column(q);
+    // new ones: by the API (ADIF bytes, so U+FFFD) and merged into a held one
+    p.exact(
+        "POST",
+        "/api/qsos",
+        r#"{"CALL":"K9ZZZ","QSO_DATE":"20250512","TIME_ON":"120000","BAND":"20M","MODE":"SSB","FREQ":"14.250","STATION_CALLSIGN":"N0CALL","COMMENT":"z\ud83c"}"#,
+    )
+    .await;
+    p.exact(
+        "POST",
+        "/api/qsos",
+        r#"{"CALL":"K1ABD","QSO_DATE":"20250510","TIME_ON":"110000","BAND":"20M","MODE":"SSB","STATION_CALLSIGN":"N0CALL","GRIDSQUARE":"FM18"}"#,
+    )
+    .await;
+    p.exact_column(q);
+    p.exact("GET", "/api/qsos.adi", "").await;
 }

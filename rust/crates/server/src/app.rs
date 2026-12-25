@@ -41,6 +41,17 @@ async fn handle(
     }
 }
 
+/// What has a transmitter now, as this server sees it.
+fn on_air(app: &AppState) -> Option<String> {
+    if let Some(job) = crate::radio::keying(app) {
+        return Some(format!("{job} has the radio"));
+    }
+    app.radio
+        .wsjtx()
+        .and_then(|h| crate::radio::Hub::on_air(&*h))
+        .map(str::to_string)
+}
+
 async fn answer(app: Arc<AppState>, peer: SocketAddr, req: Request<Body>) -> Response {
     // no route reads more than this, here or in the server behind
     if req
@@ -98,6 +109,20 @@ async fn answer(app: Arc<AppState>, peer: SocketAddr, req: Request<Body>) -> Res
     // once for every other request, on the headers as they came: what is answered here and what is passed on
     if let Some((status, error)) = guard(req.method(), &url, req.headers(), &app.settings) {
         return refuse(status, &error);
+    }
+    // run by the supervisor, the image is healthy when both servers answer: this one is asked, so it passes on
+    if path == "/healthz" && app.settings.var("W1GIV_HEALTH_NEEDS_TS") == Some("1") {
+        return forward(&app, req).await;
+    }
+    // the TypeScript server restarts for new settings only when the station is idle; with the radio here it cannot
+    // see the link to WSJT-X or our jobs, so this is asked here first
+    if path == "/api/restart"
+        && req.method() == Method::POST
+        && crate::owns::configured(&app, "radio")
+        && let Some(why) = on_air(&app)
+    {
+        let error = format!("not now: {why}. Try again when the station is idle.");
+        return refuse(409, &error);
     }
     if crate::owns::owns(&app, "sync") {
         if path == "/api/sync" && req.method() == Method::POST {

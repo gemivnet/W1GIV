@@ -148,7 +148,7 @@ impl QsoRow {
             },
             &self.fields,
         ] {
-            if let Some(Value::Object(m)) = js_value(text) {
+            if let Ok(Value::Object(m)) = jsutil::from_js(text) {
                 for (k, v) in m {
                     out.insert(k, json_text(&v));
                 }
@@ -584,7 +584,7 @@ pub fn parse_record(text: &str) -> Result<AdifRecord, CorruptJson> {
     if text.is_empty() {
         return Ok(out);
     }
-    match serde_json::from_str::<Value>(text) {
+    match jsutil::from_js::<Value>(text) {
         Ok(Value::Object(m)) => {
             for (k, v) in m {
                 out.insert(k, json_text(&v));

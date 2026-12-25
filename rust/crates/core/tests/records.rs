@@ -1,5 +1,6 @@
 //! The upload records and their hashes against what the TypeScript produced for the same rows (made by running it).
 
+use w1giv_core::jsutil::{to_json, unhalf};
 use w1giv_core::records::*;
 
 fn entries(v: &serde_json::Value) -> Vec<(String, String)> {
@@ -88,7 +89,9 @@ fn stored_fields_holding_half_an_emoji_are_read_and_unreadable_ones_are_an_error
         call: "K1ABC",
     };
     let f = qrz_fields(&row(r#"{"CALL":"K1ABC","COMMENT":"x\ud83c"}"#), "n0call").unwrap();
-    assert_eq!(f.get("COMMENT").map(String::as_str), Some("x\u{fffd}"));
+    // the half is carried, and leaves as U+FFFD where the record is not JSON
+    assert_eq!(unhalf(&f["COMMENT"]), "x\u{fffd}");
+    assert_eq!(to_json(&f["COMMENT"]).unwrap(), r#""x\ud83c""#);
     // `{...null}` is no fields in JavaScript; these throw
     for bad in ["{not json", ""] {
         assert!(qrz_fields(&row(bad), "n0call").is_err(), "{bad}");
@@ -120,6 +123,9 @@ fn half_a_character_hashes_and_records_as_typescript_does() {
             r#"{{"call":"K1ABC","timestamp":"2025-05-10T12:00:00Z","band":"20m","mode":"SSB","stationCallsign":"N0CALL","name":"x\ud83c","qth":"{q}\ud83c"}}"#
         )
     );
-    // what is sent carries U+FFFD, as the bytes TypeScript sends do
-    assert_eq!(wrl_contact(&row, "N0CALL").unwrap()["name"], "x\u{fffd}");
+    // what is sent is that same text: TypeScript sends `JSON.stringify` of the contact
+    assert_eq!(
+        to_json(&wrl_contact(&row, "N0CALL").unwrap()).unwrap(),
+        wrl_sent(&row, "N0CALL").unwrap()
+    );
 }

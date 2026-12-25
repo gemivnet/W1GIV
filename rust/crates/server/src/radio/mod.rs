@@ -76,6 +76,11 @@ pub trait Hub: Send + Sync {
     fn status(&self) -> Option<WsjtxStatus>;
     /// Whether any WSJT-X instance says it is transmitting.
     fn transmitting(&self) -> bool;
+    /// Why the server must not be restarted for a setting now (`stationIdle` of `src/idle.ts`, the part that only the
+    /// process holding the link knows), or None.
+    fn on_air(&self) -> Option<&'static str> {
+        self.transmitting().then_some("WSJT-X is transmitting")
+    }
     /// Turn auto transmit off on every instance that has it on (before a tune carrier or the tuner).
     fn halt_auto(&self);
     /// Hold transmitting for `ms` (the analyzer is measuring), and let go again.

@@ -103,16 +103,23 @@ pub fn core(rec: &AdifRecord) -> Option<QsoCore> {
     while time_on.chars().count() < 6 {
         time_on.push('0');
     }
+    // these are columns of the log: half a character is stored as U+FFFD there
+    let clean = |s: String| match jsutil::unhalf(&s) {
+        std::borrow::Cow::Borrowed(_) => s,
+        std::borrow::Cow::Owned(o) => o,
+    };
+    let (call, band, mode, submode) = (clean(call), clean(band), clean(mode), clean(submode));
+    let time_on = clean(time_on);
     Some(QsoCore {
         mode_group: get(rec, "APP_LOTW_MODEGROUP")
-            .map(str::to_string)
+            .map(|g| clean(g.to_string()))
             .unwrap_or_else(|| mode_group(Some(&mode), Some(&submode)).as_str().to_string()),
         call,
         band,
         mode,
         submode,
         ts,
-        qso_date: jsutil::trim(get(rec, "QSO_DATE").unwrap_or("")).to_string(),
+        qso_date: clean(jsutil::trim(get(rec, "QSO_DATE").unwrap_or("")).to_string()),
         time_on,
     })
 }

@@ -13,3 +13,5 @@ VNA
 research
 qrz-bio.html
 THIRD_PARTY_NOTICES.txt
+rust/target
+rust/crates/web/dist

@@ -104,7 +104,7 @@ fn bad_json(e: &serde_json::Error) -> Out {
 pub(crate) fn body_of(ct: Option<&str>, body: &[u8]) -> Result<Value, Out> {
     let text = String::from_utf8_lossy(body);
     if is_json(ct) {
-        serde_json::from_str::<Value>(if text.is_empty() { "null" } else { &text })
+        w1giv_core::jsutil::from_js::<Value>(if text.is_empty() { "null" } else { &text })
             .map_err(|e| bad_json(&e))
     } else {
         Ok(Value::String(text.into_owned()))
@@ -310,7 +310,7 @@ fn budget(app: &AppState) -> std::time::Duration {
 fn forwards_early(req: &Req, ct: Option<&str>, body: &[u8]) -> bool {
     let text = String::from_utf8_lossy(body);
     let parsed = if is_json(ct) || req.path.starts_with("/api/qsos/") {
-        Some(serde_json::from_str::<Value>(if text.is_empty() {
+        Some(w1giv_core::jsutil::from_js::<Value>(if text.is_empty() {
             "null"
         } else {
             &text
@@ -657,8 +657,11 @@ fn run(app: &AppState, log: &Log, req: &Req, ct: Option<&str>, body: &[u8]) -> O
                 };
             }
             let text = String::from_utf8_lossy(body);
-            let b = match serde_json::from_str::<Value>(if text.is_empty() { "{}" } else { &text })
-            {
+            let b = match w1giv_core::jsutil::from_js::<Value>(if text.is_empty() {
+                "{}"
+            } else {
+                &text
+            }) {
                 Ok(b) => b,
                 Err(e) => return bad_json(&e),
             };
@@ -767,7 +770,7 @@ fn edit_route(
 fn post_qsos(log: &Log, ct: Option<&str>, body: &[u8]) -> Out {
     let text = String::from_utf8_lossy(body).into_owned();
     let adif = if is_json(ct) {
-        let parsed = match serde_json::from_str::<Value>(&text) {
+        let parsed = match w1giv_core::jsutil::from_js::<Value>(&text) {
             Ok(v) => v,
             Err(e) => return bad_json(&e),
         };

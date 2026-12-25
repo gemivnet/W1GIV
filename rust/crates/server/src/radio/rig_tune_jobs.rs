@@ -787,13 +787,21 @@ fn resume(app: &Arc<AppState>, rig: i64) {
     keep_unkeying(app, rig, lease, CARRIER, true, at, false);
 }
 
-/// The operator's license class: the one set in Settings, else what the FCC build says.
-pub(crate) fn class_of(app: &AppState) -> R<Option<String>> {
+/// The class set in Settings, or "not set". What cannot be read refuses: a settings file, or a class that is none of
+/// the list (nobody can say where this station may transmit).
+pub(crate) fn set_class(app: &AppState) -> R<ClassSetting> {
     let Ok(set) = app.settings.checked_now("W1GIV_LICENSE_CLASS") else {
         return bad(UNREADABLE_CLASS);
     };
     match class_setting(set.as_deref()) {
-        // set, but to nothing we know: nobody can say where this station may transmit
+        ClassSetting::Unreadable => bad(UNREADABLE_CLASS),
+        set => Ok(set),
+    }
+}
+
+/// The operator's license class: the one set in Settings, else what the FCC build says.
+pub(crate) fn class_of(app: &AppState) -> R<Option<String>> {
+    match set_class(app)? {
         ClassSetting::Unreadable => bad(UNREADABLE_CLASS),
         ClassSetting::Set(set) => Ok(match set {
             LicenseClass::Technician => Some("Technician".into()),
@@ -802,25 +810,48 @@ pub(crate) fn class_of(app: &AppState) -> R<Option<String>> {
             LicenseClass::Extra => Some("Amateur Extra".into()),
             LicenseClass::Other => None,
         }),
-        ClassSetting::NotSet => Ok(fcc_class(app)),
+        ClassSetting::NotSet => fcc_class(app),
     }
 }
 
-/// What the FCC license data on disk says, when there is any.
-fn fcc_class(app: &AppState) -> Option<String> {
-    let dir = app
+/// Why nothing may be keyed when the class would come from the FCC data and that cannot be worked out (the same words
+/// as the TypeScript server's).
+const UNREADABLE_FCC: &str = "the license class cannot be read from the FCC license data or stations.yaml, so the server cannot check where you may transmit. Choose your class in Settings.";
+
+/// What the FCC license data on disk says, when there is any. None: no data installed, no station profile, or the
+/// callsign is not in it. What is there and cannot be read refuses.
+fn fcc_class(app: &AppState) -> R<Option<String>> {
+    let Some(dir) = app
         .settings
         .var("W1GIV_LICENSES_DIR")
         .map(jsutil::trim)
-        .filter(|d| !d.is_empty())?;
-    let stations = app.stations()?;
-    let call = stations
-        .first()?
-        .callsign
-        .split('/')
-        .next()
-        .filter(|c| !c.is_empty())?;
-    crate::routes::lookup::fcc_license_class(dir, call)
+        .filter(|d| !d.is_empty())
+    else {
+        return Ok(None);
+    };
+    // a file that is not there holds no profiles; one that cannot be looked at or read is another matter
+    let there = match std::fs::metadata(&app.stations_path) {
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => return bad(UNREADABLE_FCC),
+    };
+    if !there {
+        return Ok(None);
+    }
+    let Some(stations) = app.stations() else {
+        return bad(UNREADABLE_FCC);
+    };
+    let Some(call) = stations
+        .first()
+        .and_then(|s| s.callsign.split('/').next())
+        .filter(|c| !c.is_empty())
+    else {
+        return Ok(None);
+    };
+    match crate::routes::lookup::fcc_license_class(dir, call) {
+        Ok(class) => Ok(class),
+        Err(()) => bad(UNREADABLE_FCC),
+    }
 }
 
 /// The watchdog: the carrier comes off even if the job hangs.

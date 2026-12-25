@@ -159,7 +159,8 @@ impl Reply {
             status,
             headers: vec![],
             content_type: format!("{ty}; charset=utf-8"),
-            body: text.into_bytes(),
+            // not JSON: half a character leaves as U+FFFD
+            body: w1giv_core::jsutil::unhalf(&text).into_owned().into_bytes(),
         }
     }
     pub fn header(mut self, k: &str, v: &str) -> Reply {

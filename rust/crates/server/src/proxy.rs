@@ -73,7 +73,11 @@ impl Proxy {
         c.set_nodelay(true);
         Proxy {
             base: base.trim_end_matches('/').to_string(),
-            client: Client::builder(TokioExecutor::new()).build(c),
+            // A connection per request. Node closes one that was idle for some seconds, and a request sent on it at that
+            // moment is lost (a POST is never repeated): a Halt must not depend on that. Over loopback this costs nothing.
+            client: Client::builder(TokioExecutor::new())
+                .pool_max_idle_per_host(0)
+                .build(c),
             end: FORWARD_END,
         }
     }

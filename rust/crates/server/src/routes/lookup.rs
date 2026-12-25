@@ -314,7 +314,10 @@ pub struct Licenses {
 #[allow(clippy::large_enum_variant)]
 enum Found {
     Hit(Option<Hit>),
-    /// "no license build in <dir>": the same words as the TypeScript server's.
+    /// There is no manifest: no license data is installed here.
+    Absent,
+    /// "no license build in <dir>": a manifest that is there and cannot be used. The same words as the TypeScript
+    /// server's for both.
     Missing,
     /// Anything else that went wrong: the TypeScript server words it.
     Unreadable,
@@ -386,7 +389,10 @@ impl Licenses {
 
     fn lookup(&mut self, dir: &Path, call: &str) -> Found {
         if !self.manifest(dir) {
-            return Found::Missing;
+            return match std::fs::metadata(dir.join("manifest.json")) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Found::Absent,
+                _ => Found::Missing,
+            };
         }
         match self.find(call) {
             Some(h) => Found::Hit(h),
@@ -700,16 +706,18 @@ fn encode_component(s: &str) -> String {
 
 static LICENSES: LazyLock<Mutex<Licenses>> = LazyLock::new(|| Mutex::new(Licenses::default()));
 
-/// The license class the FCC build in `dir` gives `call`.
-pub(crate) fn fcc_license_class(dir: &str, call: &str) -> Option<String> {
+/// The license class the FCC build in `dir` gives `call`. None: no data is installed there, or the call is not in it
+/// (or has no class). Err: the data is there and cannot be read, which is not the same as not having it.
+pub(crate) fn fcc_license_class(dir: &str, call: &str) -> Result<Option<String>, ()> {
     let mut l = LICENSES.lock().unwrap_or_else(|e| e.into_inner());
     match l.lookup(Path::new(dir), &call.to_uppercase()) {
-        Found::Hit(Some(h)) => h
+        Found::Hit(Some(h)) => Ok(h
             .fields
             .get("licenseClass")
             .and_then(Value::as_str)
-            .map(String::from),
-        _ => None,
+            .map(String::from)),
+        Found::Hit(None) | Found::Absent => Ok(None),
+        Found::Missing | Found::Unreadable => Err(()),
     }
 }
 
@@ -985,7 +993,7 @@ fn prepare(app: &AppState, input: &str, refresh: bool) -> Option<Prepared> {
                 fcc = h;
                 source("fcc", status, None, None)
             }
-            Found::Missing => source(
+            Found::Absent | Found::Missing => source(
                 "fcc",
                 "error",
                 None,

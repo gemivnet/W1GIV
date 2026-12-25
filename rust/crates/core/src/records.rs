@@ -9,7 +9,6 @@ use indexmap::IndexMap;
 use regex::Regex;
 use serde_json::{Map, Value};
 use sha1::{Digest, Sha1};
-use std::borrow::Cow;
 use std::sync::LazyLock;
 
 /// Fields never sent: services' own QSL state. Prefixes end with an underscore.
@@ -73,10 +72,10 @@ impl std::fmt::Display for Unreadable {
 impl std::error::Error for Unreadable {}
 
 fn parse_obj(t: &str) -> Result<Map<String, Value>, Unreadable> {
-    match crate::jsutil::js_value(t) {
-        Some(Value::Object(m)) => Ok(m),
-        Some(_) => Ok(Map::new()),
-        None => Err(Unreadable),
+    match jsutil::from_js(t) {
+        Ok(Value::Object(m)) => Ok(m),
+        Ok(_) => Ok(Map::new()),
+        Err(_) => Err(Unreadable),
     }
 }
 
@@ -129,7 +128,10 @@ pub fn qrz_fields(row: &Row, station_call: &str) -> Result<AdifRecord, Unreadabl
 pub fn qrz_adif(fields: &AdifRecord) -> String {
     let parts: Vec<String> = fields
         .iter()
-        .map(|(k, v)| format!("<{k}:{}>{v}", v.len()))
+        .map(|(k, v)| {
+            let (k, v) = (jsutil::unhalf(k), jsutil::unhalf(v));
+            format!("<{k}:{}>{v}", v.len())
+        })
         .collect();
     format!("{} <eor>", parts.join(" "))
 }
@@ -284,15 +286,8 @@ pub fn hamqth_hash_of(
     station_call: &str,
     card: Option<&Card>,
 ) -> Result<String, Unreadable> {
-    let (fields, defaults, halved) = marked(row);
-    let row = Row {
-        fields: &fields,
-        defaults: &defaults,
-        ..*row
-    };
-    let f = hamqth_fields(&row, lotw_qsl, lotw_qsl_date, station_call, card)?;
-    let json = hamqth_json(&f);
-    Ok(sha1_hex(&if halved { unmark(&json) } else { json }))
+    let f = hamqth_fields(row, lotw_qsl, lotw_qsl_date, station_call, card)?;
+    Ok(hamqth_hash(&f))
 }
 
 /// `JSON.stringify(Object.entries(f).sort(...))` hashed.
@@ -319,74 +314,26 @@ fn grid(g: Option<&String>) -> Option<String> {
         .map(|m| m.as_str().to_string())
 }
 
-// Where TypeScript records JSON.stringify text, half a surrogate pair is in it as `\udxxx`, not as the U+FFFD it is
-// sent as. To make the same text, each half is carried through as one private-use character (one UTF-16 unit, as the
-// half is) and written back as its escape. Only a record that holds or gets a half goes this way.
-const MARK: u32 = 0xe000;
-
-fn mark(half: u16) -> char {
-    char::from_u32(MARK + u32::from(half - 0xd800)).unwrap_or('\u{fffd}')
-}
-
-fn unmark(json: &str) -> String {
-    let mut out = String::with_capacity(json.len());
-    for c in json.chars() {
-        match u32::from(c).checked_sub(MARK) {
-            Some(k) if k < 0x800 => out.push_str(&format!("\\u{:04x}", 0xd800 + k)),
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
-/// The row's two JSON texts with their halves marked, and whether there was one.
-fn marked<'a>(row: &Row<'a>) -> (Cow<'a, str>, Cow<'a, str>, bool) {
-    let fields = jsutil::replace_halves(row.fields, mark);
-    let defaults = jsutil::replace_halves(row.defaults, mark);
-    let any = matches!(fields, Cow::Owned(_)) || matches!(defaults, Cow::Owned(_));
-    (fields, defaults, any)
-}
-
-/// `v?.trim().slice(0, n) || undefined` (n counts UTF-16 units). A cut through a character leaves its first half, which
-/// is given as `half` has it and noted in `halved`.
-fn cut(v: Option<&String>, n: usize, halved: &mut bool, half: fn(u16) -> char) -> Option<String> {
-    let t = jsutil::trim(v?);
-    let u: Vec<u16> = t.encode_utf16().take(n).collect();
-    let s: String = char::decode_utf16(u)
-        .map(|c| {
-            c.unwrap_or_else(|e| {
-                *halved = true;
-                half(e.unpaired_surrogate())
-            })
-        })
-        .collect();
+/// `v?.trim().slice(0, n) || undefined` (n counts UTF-16 units). A cut through a character keeps its first half.
+fn cut(v: Option<&String>, n: usize) -> Option<String> {
+    let mut u = jsutil::utf16_units(jsutil::trim(v?));
+    u.truncate(n);
+    let s = jsutil::from_utf16_keep(&u);
     (!s.is_empty()).then_some(s)
 }
 
-/// The World Radio League contact as JSON (keys in the TypeScript object's order, empty ones left out).
+/// The World Radio League contact as JSON (keys in the TypeScript object's order, empty ones left out). Written with
+/// `jsutil::to_json` it is the text TypeScript's `JSON.stringify` makes of it: what is sent, and what is kept as sent.
 pub fn wrl_contact(row: &Row, station_call: &str) -> Result<Value, Unreadable> {
-    contact(row, station_call, &mut false, |_| '\u{fffd}')
+    contact(row, station_call)
 }
 
-/// The same contact as it is recorded once sent: the text TypeScript's `JSON.stringify` makes of it.
+/// The same contact as it is recorded once sent.
 pub fn wrl_sent(row: &Row, station_call: &str) -> Result<String, Unreadable> {
-    let (fields, defaults, mut halved) = marked(row);
-    let row = Row {
-        fields: &fields,
-        defaults: &defaults,
-        ..*row
-    };
-    let c = contact(&row, station_call, &mut halved, mark)?;
-    let json = jsutil::to_json(&c).unwrap_or_default();
-    Ok(if halved { unmark(&json) } else { json })
+    Ok(jsutil::to_json(&contact(row, station_call)?).unwrap_or_default())
 }
 
-fn contact(
-    row: &Row,
-    station_call: &str,
-    halved: &mut bool,
-    half: fn(u16) -> char,
-) -> Result<Value, Unreadable> {
+fn contact(row: &Row, station_call: &str) -> Result<Value, Unreadable> {
     let f = qrz_fields(row, station_call)?;
     let d = f.get("QSO_DATE").cloned().unwrap_or_default();
     let mut t = f.get("TIME_ON").cloned().unwrap_or_default();
@@ -445,23 +392,18 @@ fn contact(
             m.insert(k.into(), v.into());
         }
     };
-    opt(&mut m, "rstSent", cut(f.get("RST_SENT"), 10, halved, half));
-    opt(&mut m, "rstRcvd", cut(f.get("RST_RCVD"), 10, halved, half));
-    opt(&mut m, "txPwr", cut(f.get("TX_PWR"), 20, halved, half));
+    opt(&mut m, "rstSent", cut(f.get("RST_SENT"), 10));
+    opt(&mut m, "rstRcvd", cut(f.get("RST_RCVD"), 10));
+    opt(&mut m, "txPwr", cut(f.get("TX_PWR"), 20));
     opt(&mut m, "myGridsquare", grid(f.get("MY_GRIDSQUARE")));
-    opt(&mut m, "name", cut(f.get("NAME"), 255, halved, half));
+    opt(&mut m, "name", cut(f.get("NAME"), 255));
     opt(&mut m, "gridsquare", grid(f.get("GRIDSQUARE")));
-    opt(&mut m, "qth", cut(f.get("QTH"), 100, halved, half));
-    opt(&mut m, "state", cut(f.get("STATE"), 50, halved, half));
+    opt(&mut m, "qth", cut(f.get("QTH"), 100));
+    opt(&mut m, "state", cut(f.get("STATE"), 50));
     opt(
         &mut m,
         "operator",
-        cut(
-            f.get("OPERATOR").map(|o| o.to_uppercase()).as_ref(),
-            100,
-            halved,
-            half,
-        ),
+        cut(f.get("OPERATOR").map(|o| o.to_uppercase()).as_ref(), 100),
     );
     Ok(Value::Object(m))
 }

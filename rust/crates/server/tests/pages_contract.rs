@@ -895,6 +895,8 @@ async fn card_advice_from_the_cache_like_typescript() {
     p.get(By::Rust, &labels).await;
 }
 
+const INLINE_HASH: &str = "'sha256-iR8Alp7OdIpdEAAeHtyxlb47XKPxYbt2sE7RG3X3b54='";
+
 struct Child(std::process::Child);
 impl Drop for Child {
     fn drop(&mut self) {
@@ -1021,6 +1023,98 @@ async fn the_web_app_files_like_typescript() {
         }
     }
     assert_eq!(n, 92);
+}
+
+/// The Leptos pages under /next/: files and deep links, the year-long cache only for names that hold their hash, the
+/// wider policy only there, and nothing of it at / or when they are not built.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_new_pages_under_next() {
+    let work = tempfile::tempdir().unwrap();
+    let app = work.path().join("app");
+    let (dist, next) = (app.join("web/dist"), app.join("web/next"));
+    std::fs::create_dir_all(&dist).unwrap();
+    std::fs::create_dir_all(next.join("maps")).unwrap();
+    std::fs::write(app.join("package.json"), "{}").unwrap();
+    std::fs::write(dist.join("index.html"), "<!doctype html><p>today's app</p>").unwrap();
+    let inline = "import init from '/next/w-0123456789abcdef.js';init();";
+    std::fs::write(
+        next.join("index.html"),
+        format!(
+            "<!doctype html><script type=\"module\">{inline}</script><p>{}</p>",
+            "new pages ".repeat(200)
+        ),
+    )
+    .unwrap();
+    std::fs::write(next.join("w-0123456789abcdef.js"), "// glue\n".repeat(300)).unwrap();
+    std::fs::write(next.join("w-0123456789abcdef_bg.wasm"), vec![1u8; 4000]).unwrap();
+    std::fs::write(next.join("maps/us.json"), "{}").unwrap();
+    let data = work.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let o = w1giv_server::Options {
+        env: [("W1GIV_DATA".to_string(), data.to_str().unwrap().to_string())].into(),
+        ts_url: NOWHERE.into(),
+        app_root: app.clone(),
+    };
+    let (addr, task) = w1giv_server::serve(&o, "127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    let _server = harness::Server(task);
+    let get = |line: &str| {
+        let r = raw(addr.port(), line, &["accept-encoding: br"]);
+        let body = unpack(r.1.get("content-encoding").map(String::as_str), &r.2);
+        (r.0, r.1, String::from_utf8_lossy(&body).into_owned())
+    };
+    for line in [
+        "GET /next",
+        "GET /next/",
+        "GET /next/grids",
+        "GET /next/a/b?c=1",
+    ] {
+        let (status, h, body) = get(line);
+        assert_eq!(status, 200, "{line}");
+        assert!(body.contains("new pages"), "{line}");
+        assert_eq!(h["cache-control"], "no-cache", "{line}");
+        let csp = &h["content-security-policy"];
+        // sha256 of the inline script, worked out outside this program
+        assert!(
+            csp.contains("script-src 'self' 'wasm-unsafe-eval' 'sha256-"),
+            "{csp}"
+        );
+        assert!(csp.contains(INLINE_HASH), "{csp}");
+        assert!(csp.contains("default-src 'self'"), "{csp}");
+    }
+    let (status, h, body) = get("GET /next/w-0123456789abcdef.js");
+    assert_eq!(status, 200);
+    assert!(body.starts_with("// glue"));
+    assert!(h["cache-control"].contains("immutable"), "{h:?}");
+    assert_eq!(h["content-encoding"], "br");
+    let (status, h, body) = get("GET /next/w-0123456789abcdef_bg.wasm");
+    assert_eq!((status, body.len()), (200, 4000));
+    assert_eq!(h["content-type"], "application/wasm");
+    assert_eq!(h["content-encoding"], "br");
+    assert!(h["cache-control"].contains("immutable"), "{h:?}");
+    let (_, h, body) = get("GET /next/maps/us.json");
+    assert_eq!(body, "{}");
+    assert!(
+        !h.get("cache-control")
+            .is_some_and(|c| c.contains("immutable")),
+        "{h:?}"
+    );
+    // nothing above /next/ changes
+    for line in ["GET /", "GET /grids", "GET /nextdoor"] {
+        let (status, h, body) = get(line);
+        assert_eq!(status, 200, "{line}");
+        assert!(body.contains("today's app"), "{line}");
+        assert!(!h["content-security-policy"].contains("wasm"), "{line}");
+    }
+    let (_, _, body) = get("GET /next/%2e%2e/dist/index.html");
+    assert!(
+        body.contains("today's app") || body.contains("new pages"),
+        "{body}"
+    );
+    // not built: /next is one more page of today's app
+    std::fs::remove_dir_all(&next).unwrap();
+    assert!(get("GET /next/grids").2.contains("today's app"));
 }
 
 /// A request written as it stands (no client tidies its path): status, headers but the date and lengths, body.

@@ -542,3 +542,110 @@ safety!(a_ptt_the_radio_will_not_give_keys_no_tuner, {
     refused(&o, "/api/tune/tuner", None, "could not tell").await;
     none_keyed(&o.side.rig);
 });
+
+/// A license build with one invented licensee, the fixture stations' N0CALL, a Technician.
+fn license_build() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let shard = |what: &str, body: Value| {
+        let d = dir.path().join("b1").join(what);
+        std::fs::create_dir_all(&d).unwrap();
+        let mut z = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+        std::io::Write::write_all(&mut z, body.to_string().as_bytes()).unwrap();
+        std::fs::write(d.join("0.json.gz"), z.finish().unwrap()).unwrap();
+    };
+    shard(
+        "ids",
+        json!({ "N0CALL": [["call", "pl-1", "p-1", "am", "r1"]] }),
+    );
+    shard(
+        "places",
+        json!({ "pl-1": { "a": {}, "people": [{ "p": "p-1", "n": { "first": "PAT" },
+            "r": [{ "s": "am", "d": { "call": "N0CALL", "cls": "T" } }] }] } }),
+    );
+    std::fs::write(
+        dir.path().join("manifest.json"),
+        r#"{"build":"b1","shards":{"ids":{"n":1},"places":{"n":1}}}"#,
+    )
+    .unwrap();
+    dir
+}
+
+/// One way to make the license data unreadable.
+type Spoil = fn(&std::path::Path);
+
+/// With no class set the FCC data says it. Data that is there and cannot be read refuses tune, the tuner and CW, on
+/// this server and on the TypeScript one, in the same words.
+#[tokio::test(flavor = "multi_thread")]
+async fn license_data_that_cannot_be_read_keys_nothing_on_either_server() {
+    if skip() {
+        return;
+    }
+    let spoils: [(&str, Spoil); 3] = [
+        ("manifest", |d| {
+            std::fs::write(d.join("manifest.json"), "{\"build\":").unwrap()
+        }),
+        ("ids shard", |d| {
+            std::fs::remove_file(d.join("b1/ids/0.json.gz")).unwrap()
+        }),
+        ("places shard", |d| {
+            std::fs::write(d.join("b1/places/0.json.gz"), "x").unwrap()
+        }),
+    ];
+    for (name, spoil) in spoils {
+        let lic = license_build();
+        spoil(lic.path());
+        let env = [
+            ("W1GIV_LICENSE_CLASS", ""),
+            ("W1GIV_LICENSES_DIR", lic.path().to_str().unwrap()),
+        ];
+        let o = cw_radio(&env).await;
+        let (them, _child, _work) = theirs_with(&env).await;
+        them.rig.set(|s| s.mode = "CW".into());
+        for (path, body) in three() {
+            let ours = o.side.call("POST", path, body.clone()).await;
+            let theirs = them.call("POST", path, body).await;
+            assert_ne!(ours.0, 200, "{name} {path}: {}", ours.1);
+            assert_eq!(ours, theirs, "{name} {path}");
+            assert!(
+                ours.1.contains("cannot be read from the FCC license data"),
+                "{name} {path}: {}",
+                ours.1
+            );
+        }
+        none_keyed(&o.side.rig);
+        none_keyed(&them.rig);
+    }
+}
+
+// What is read is kept to, and what is not there checks nothing, as before.
+safety!(
+    the_class_of_the_license_data_is_kept_to_and_no_data_checks_nothing,
+    {
+        let lic = license_build();
+        let dir = lic.path().to_str().unwrap().to_string();
+        let o = cw_radio(&[("W1GIV_LICENSE_CLASS", ""), ("W1GIV_LICENSES_DIR", &dir)]).await;
+        all_refused(&o, "outside a Technician license").await;
+        let none = format!("{dir}/nothing-here");
+        let o = cw_radio(&[("W1GIV_LICENSE_CLASS", ""), ("W1GIV_LICENSES_DIR", &none)]).await;
+        let send = Some(json!({ "text": "TEST" }));
+        let (status, text) = o.side.call("POST", "/api/rigs/1/morse", send).await;
+        assert_eq!(status, 200, "{text}");
+    }
+);
+
+safety!(a_station_file_that_cannot_be_read_keys_nothing, {
+    let lic = license_build();
+    let work = tempfile::tempdir().unwrap();
+    let file = work.path().join("stations.yaml");
+    let good = std::fs::read_to_string(root().join("test/fixtures/stations.yaml")).unwrap();
+    std::fs::write(&file, &good).unwrap();
+    let o = cw_radio(&[
+        ("W1GIV_LICENSE_CLASS", ""),
+        ("W1GIV_LICENSES_DIR", lic.path().to_str().unwrap()),
+        ("W1GIV_STATIONS", file.to_str().unwrap()),
+    ])
+    .await;
+    all_refused(&o, "outside a Technician license").await;
+    std::fs::write(&file, "stations: [").unwrap();
+    all_refused(&o, "cannot be read from the FCC license data").await;
+});

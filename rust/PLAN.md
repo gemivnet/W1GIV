@@ -190,7 +190,7 @@ TypeScript server can be removed, each needs what is named.
 | `POST /api/restart` | It restarts the TypeScript process. Decide how the one remaining program is supervised and restarted. |
 | `POST /api/setup/certificate/upload` without the unit `sync`, or over 256 KiB | Nothing: the unit is on by then; the Rust server has to answer the 413 itself. |
 | `GET /api/health` while a unit is held back, without `spots`, `solar` and `radio`, or when a query of the log fails | Nothing: there is one server. Drop the condition. |
-| Web app files when `web/dist` is not under `W1GIV_APP_ROOT` | The server image holds the built web app. Nothing serves `/next/` yet. |
+| Web app files when `web/dist` is not under `W1GIV_APP_ROOT` | The server image holds the built web app (and the Leptos one in `web/next`, served at `/next/`). |
 | Inputs and stored values this server does not read as JavaScript does (the `Forward` cases in `routes/`) | Each needs an answer of its own (a refusal, or the value read) before there is nothing behind. |
 | Radio database routes on a log TypeScript has not yet migrated (`routes/rigs.rs` `ready`) | The Rust server runs the lazy migrations of `src/features/rigs`. |
 
@@ -222,12 +222,13 @@ Also still the TypeScript server's, though no page route: the WSPR poll (its sta
 
 ## To settle before the Rust server takes over (found 2026-12-21)
 
-- A QSO whose stored text holds half an emoji (a lone surrogate from a cut): Rust answers with U+FFFD, and its write paths
-  (`parse_record`) refuse a change TypeScript accepts.
-- No class set, and the FCC license build or `stations.yaml` cannot be read: `fcc_class` (`radio/rig_tune_jobs.rs`) says "no
-  class", so tune and CW check nothing (TypeScript's `operatorClass` the same, read only). It has to refuse instead: what
-  cannot be read counts as no.
+- Half an emoji in a QSO (a lone surrogate from a cut): done 2026-12-25. Each half is carried in Rust as one private-use
+  character (U+10D800 to U+10DFFF, `jsutil::from_js`), written back to JSON as its escape and everywhere else as U+FFFD,
+  byte for byte as TypeScript (`tests/stored_text.rs`). The one difference: a character of that private range really
+  typed into a QSO would be taken for half an emoji.
 - Never beside a server older than the lock beat in another container: it deletes a live lock at its start.
-- Rust CI jobs as required checks; the server image with both programs; the order in which the units are switched on.
-- THIRD_PARTY notices for the crates and the ported maths (satellite.js, Sun's fdlibm as V8 has it).
+- The server image with both programs, the order in which the units are switched on and the way back: done
+  2026-12-25, see [SWITCH.md](SWITCH.md). Still open: the Rust CI jobs as required checks (a repository setting).
+- THIRD_PARTY notices for the crates and the ported maths: done 2026-12-25 (`scripts/rust-notices.mjs`,
+  `notices/ported.txt`); a crate without its notice stops the image build and the `rust` job.
 - With `sats` owned, the page and the Doppler tracker can differ by a second on AOS and LOS.

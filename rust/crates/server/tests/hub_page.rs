@@ -248,3 +248,30 @@ async fn psk_upload_of_a_log_with_contacts_is_the_same_as_typescript_has_it() {
     };
     assert_eq!(ask(&rs).await, ask(&ts).await);
 }
+
+/// The restart for new settings is the TypeScript server's, which cannot see a link this server holds: a station set to
+/// transmit or transmitting is refused here; an idle one is passed on to it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_restart_while_the_station_here_is_set_to_transmit() {
+    if skip() {
+        return;
+    }
+    let o = ours(&[], "").await;
+    o.connect(&idle()).await;
+    let passed_on = o.call("POST", "/api/restart", Some(json!({}))).await;
+    assert_ne!(passed_on.0, 409, "{passed_on:?}");
+    say(&o, &on(|s| s.tx_enabled = true)).await;
+    let (status, body) = o.call("POST", "/api/restart", Some(json!({}))).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(
+        body.contains("not now: WSJT-X has Enable Tx on. Try again when the station is idle."),
+        "{body}"
+    );
+    say(&o, &keyed()).await;
+    let (status, body) = o.call("POST", "/api/restart", Some(json!({}))).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(body.contains("WSJT-X is transmitting"), "{body}");
+    say(&o, &idle()).await;
+    let after = o.call("POST", "/api/restart", Some(json!({}))).await;
+    assert_eq!(after.0, passed_on.0, "{after:?}");
+}

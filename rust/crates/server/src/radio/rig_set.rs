@@ -3,7 +3,7 @@
 
 use super::rig_client::{Keying, Link, RigClient, RigErr, send_unheard};
 use super::rig_lease::lk;
-use super::rig_tune_jobs::class_of;
+use super::rig_tune_jobs::{class_of, set_class};
 use super::rig_vfo::{Live, read_live, read_ptt, read_shift};
 use super::rig_watch::{radio_on, watcher};
 use super::{
@@ -993,12 +993,12 @@ pub fn send_morse(app: &Arc<AppState>, id: i64, b: &Map<String, Value>, seen: u6
         return Ok(json!({ "stopped": true }));
     }
     let t = computer_rig(app, id)?;
-    // (the TypeScript's order: the warning, then the class, then a server that is stopping)
+    // (the TypeScript's order: the warning, then the class that is set, then a server that is stopping; what the FCC
+    // data says is asked once the radio has answered)
     if super::acknowledged(app) {
-        class_of(app)?;
+        set_class(app)?;
     }
     may_transmit(app)?;
-    let class = class_of(app)?;
     let upper = text(b.get("text"), 200).to_uppercase();
     let collapsed = collapse_space(&upper);
     let said = jsutil::trim(&collapsed).to_string();
@@ -1062,6 +1062,7 @@ pub fn send_morse(app: &Arc<AppState>, id: i64, b: &Map<String, Value>, seen: u6
             "the rig is in {shown}, not CW: switch it to CW before sending"
         ));
     }
+    let class = class_of(app)?;
     // CW keys at most 150 Hz each side of the dial
     let band = band_of_hz(f);
     if [f - 150.0, f + 150.0]
