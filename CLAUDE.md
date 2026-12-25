@@ -129,6 +129,9 @@ to the source of the version they run. Private-pattern check: the `PII_PATTERNS`
   of a slot (`lotw.resent.slot`) is one: a later catch-up of the same slot counts as automatic. A refused repeat leaves
   the earlier POST's time and count. Rust reads a write body over 1 MiB into bounded room, at 30
   KiB/s or faster after 60 s, works on one large one at a time, and on SIGTERM finishes writes whose body is in.
+- The image holds both servers: `W1GIV_SERVER=rust` makes `w1giv-server supervise` the first process (Rust on the port,
+  TypeScript behind it, a fresh token each start; `rust/SWITCH.md`), unset runs TypeScript alone. The Leptos pages are
+  built in the image into `web/next` (never `web/dist`). `scripts/image-smoke.sh <image>` tries both ways.
 - `W1GIV_RUST_OWNS` (comma list: `sync`, `services`, `solar`, `sats`, `lookup`, `psk`, `spots`; `src/owns.ts`, `rust/crates/server/src/owns.rs`): a unit the Rust server owns is not started
   here. `sync` = the LoTW sync (pull, upload, confirm pull, stuck check), the nightly schedule with `missedSync` and `sync.retry`,
   and the certificate inbox watcher (Rust: `rust/crates/server/src/lotw/`). What follows LoTW in the nightly run (QRZ, Club Log,

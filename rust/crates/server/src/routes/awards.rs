@@ -74,8 +74,9 @@ pub(crate) fn places(c: &Connection) -> Option<HashMap<String, Place>> {
         .map(|it| it.filter_map(|x| x.ok()).collect())
         .unwrap_or_default();
     let readable = |d: &String| serde_json::from_str::<serde::de::IgnoredAny>(d).is_ok();
-    let whole =
-        |d: &String| !d.contains("\\ud") || serde_json::from_str::<serde_json::Value>(d).is_ok();
+    let whole = |d: &String| {
+        !d.contains("\\ud") || w1giv_core::jsutil::from_js::<serde_json::Value>(d).is_ok()
+    };
     (rows.iter().all(|(_, d)| !readable(d) || whole(d))).then(|| awards::build_places(&rows))
 }
 
@@ -754,12 +755,13 @@ mod stored {
         )
         .unwrap();
         assert!(places(&c).is_some_and(|p| p.contains_key("K1ABC")));
-        // TypeScript reads this one, so the request is forwarded rather than answered without it
+        // half an emoji beside them does not hide the state, as in TypeScript
         c.execute(
             "UPDATE lookup_cache SET data = ?1",
             [r#"{"fields":{"state":"CO","name":"x\ud83c"}}"#],
         )
         .unwrap();
-        assert!(places(&c).is_none());
+        let p = places(&c).unwrap();
+        assert_eq!(p["K1ABC"].state.as_deref(), Some("CO"));
     }
 }

@@ -253,7 +253,8 @@ impl AppState {
             .as_ref()
             .and_then(|m| m.modified().ok().map(|t| (t, m.len())));
         let mut c = self.cache.lock().unwrap();
-        if c.stamp != stamp || (c.stations.is_none() && stamp.is_none()) {
+        // a file that could not be read is tried again: a permission put right changes no time stamp
+        if c.stamp != stamp || c.stations.is_none() {
             c.stations = if meta.is_some() {
                 std::fs::read_to_string(&self.stations_path)
                     .ok()

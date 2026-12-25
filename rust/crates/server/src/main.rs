@@ -4,6 +4,10 @@ use w1giv_server::{Options, serve_state, state};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "supervise") {
+        std::process::exit(w1giv_server::supervise::run(&args[1..]).await);
+    }
     tracing_subscriber::fmt::init();
     let o = Options::from_env()?;
     let host = o
@@ -16,7 +20,9 @@ async fn main() -> anyhow::Result<()> {
         .get("PORT")
         .and_then(|p| p.parse().ok())
         .unwrap_or(8080);
-    let addr: SocketAddr = format!("{host}:{port}").parse()?;
+    let ip = w1giv_server::supervise::host_ip(&host)
+        .ok_or_else(|| anyhow::anyhow!("HOST={host} is not an address"))?;
+    let addr = SocketAddr::new(ip, port);
     // before serving: a signal that arrives while starting is not lost
     let mut term = signal(SignalKind::terminate())?;
     let mut int = signal(SignalKind::interrupt())?;

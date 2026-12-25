@@ -1,5 +1,7 @@
 // Which part of a band the operator's license class may transmit a carrier or CW in (47 CFR 97.301). CW is allowed on
 // every frequency a class may use (97.305(a)) but 60 m, which rules60.ts judges.
+import { statSync } from 'node:fs';
+import { join } from 'node:path';
 import { bandFromFreq } from '../../qso.js';
 import { licenseClass } from '../../privileges.js';
 import { LicenseStore } from '../lookup.js';
@@ -21,12 +23,31 @@ export function classAllows(cls: string | undefined, hz: number, half = 500): bo
 }
 export const outsideClass = (cls: string | undefined, hz: number): string => `${(hz / 1e6).toFixed(4)} MHz is outside a ${cls} license's part of the band (47 CFR 97.301)`;
 
+/** Why nothing may be keyed: the FCC license data is there and cannot be read (the same words as the Rust server's). */
+export const UNREADABLE_FCC = 'the license class cannot be read from the FCC license data or stations.yaml, so the server cannot check where you may transmit. Choose your class in Settings.';
+export class ClassError extends Error {}
+
 let fccStore: LicenseStore | null = null;
-/** The class set in Settings; without one, what the FCC license data on disk says. Ask `unreadableClass` first. */
+/**
+ * The class set in Settings; without one, what the FCC license data on disk says. Ask `unreadableClass` first.
+ * Undefined: no data installed, or the callsign is not in it. Throws ClassError when the data is there and cannot be
+ * read: that is not the same as not having it, and whoever is about to key must refuse.
+ */
 export function operatorClass(cfg?: Config): string | undefined {
   const set = licenseClass();
   if (set) return ({ technician: 'Technician', general: 'General', advanced: 'Advanced', extra: 'Amateur Extra', other: undefined } as const)[set];
   const dir = process.env.W1GIV_LICENSES_DIR?.trim(), call = cfg?.stations[0]?.callsign.split('/')[0];
   if (!dir || !call) return undefined;
-  try { return (fccStore ??= new LicenseStore(dir)).lookup(call)?.fields.licenseClass; } catch { return undefined; }
+  try {
+    statSync(join(dir, 'manifest.json'));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined; // no license data installed
+    throw new ClassError(UNREADABLE_FCC);
+  }
+  try {
+    if (fccStore?.dir !== dir) fccStore = new LicenseStore(dir);
+    return fccStore.lookup(call)?.fields.licenseClass;
+  } catch {
+    throw new ClassError(UNREADABLE_FCC);
+  }
 }

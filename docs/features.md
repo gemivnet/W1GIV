@@ -769,6 +769,8 @@ receive audio to it and plays a picture into the radio's sound card. No SSTV pro
   connections until the radio is receiving, even after a restart. Then frequency, mode and power are put back.
 - **License and band checks**: refused outside the amateur bands and outside your license class's part of the band (a
   sweep skips those points), and checked against the 60 m rules.
+- **License class from FCC data**: with no class set it comes from local FCC license data when that is installed. Data
+  that is there but cannot be read refuses tune and CW until it is fixed or the class is set.
 - **The radio's own tuner**: press TUNE (hamlib) and follow SWR and power for up to 20 seconds.
 - **Auto-tune on band change** (can be turned off): when WSJT-X moves to another HF or 6 m band, TUNE is pressed once,
   never on 60 m, in WSPR or on voice frequencies.

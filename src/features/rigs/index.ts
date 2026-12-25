@@ -38,7 +38,7 @@ import { Reply } from '../types.js';
 import type { Log } from '../../db.js';
 import type { Config } from '../../config.js';
 import { unreadableClass } from '../../privileges.js';
-import { classAllows, operatorClass, outsideClass } from './license.js';
+import { classAllows, ClassError, operatorClass, outsideClass } from './license.js';
 import { RigWatcher, RigctldClient, RigctldError, first, parseAddress, UNSUPPORTED, type Reply as RigReply, type RigState, type RigTarget } from './rigctld.js';
 import { isRxOnly, noTransmit, parseChirp, writeChirp, RX_ONLY_NOTE, TONE_MODES, DUPLEXES, POLARITIES, CROSS_MODES, SKIPS, DTCS_CODES, type MemoryInput, MAX_HZ } from './chirp.js';
 import { readProfile, parseStoredProfile, UNREADABLE_TX, ProfileError, fitFor, shortName, channelLabel, channelFromLabel, bankIndex, readChannelSettings, levelWatts, wattsLevel, homePoint, fromHome, type RigProfile } from './fit.js';
@@ -1759,7 +1759,9 @@ export async function sendMorse(log: Log, id: number, b: Record<string, unknown>
       if (!bandFromFreq(String(f / 1e6))) throw new Bad(`the rig is on ${(f / 1e6).toFixed(4)} MHz, outside the amateur bands: tune into a band before sending CW`);
       const mode = live.mode ?? '';
       if (mode !== 'CW' && mode !== 'CWR') throw new Bad(`the rig is in ${mode || 'an unknown mode'}, not CW: switch it to CW before sending`);
-      const band = bandFromFreq(String(f / 1e6)), cls = operatorClass(cfg);
+      const band = bandFromFreq(String(f / 1e6));
+      let cls: string | undefined;
+      try { cls = operatorClass(cfg); } catch (e) { throw e instanceof ClassError ? new Bad(e.message) : e; }
       if ([f - 150, f + 150].some((x) => bandFromFreq(String(x / 1e6)) !== band)) throw new Bad(`${(f / 1e6).toFixed(4)} MHz is too close to the edge of the band for CW`);
       if (!classAllows(cls, f, 150)) throw new Bad(outsideClass(cls, f));
       if (is60m(f)) {

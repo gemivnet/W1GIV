@@ -89,16 +89,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "the check that hands the request back",
     ),
     (
-        "routes/awards.rs",
-        "!d.contains(",
-        "the check that hands the request back",
-    ),
-    (
-        "src/db.rs",
-        "match serde_json::from_str::<Value>(text) {",
-        "parse_record: unreadable is CorruptJson, an error",
-    ),
-    (
         "src/importer.rs",
         "IgnoredAny",
         "a syntax check only (it takes a lone surrogate); the text is kept as it is",
@@ -122,11 +112,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "core/src/jsutil.rs",
         ".or_else(|| serde_json::from_str(&js_text(text)).ok())",
         "js_value itself",
-    ),
-    (
-        "core/src/awards.rs",
-        "let Ok(v) = serde_json::from_str::<Value>(data) else",
-        "routes/awards.rs hands back first when a row is one TypeScript reads",
     ),
 ];
 

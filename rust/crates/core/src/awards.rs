@@ -217,7 +217,8 @@ fn grid_ok(g: &str) -> bool {
 pub fn build_places(rows: &[(String, String)]) -> HashMap<String, Place> {
     let mut map: HashMap<String, Place> = HashMap::new();
     for (call, data) in rows {
-        let Ok(v) = serde_json::from_str::<Value>(data) else {
+        // a name cut in the middle of an emoji does not cost the state and grid beside it
+        let Ok(v) = crate::jsutil::from_js::<Value>(data) else {
             continue;
         };
         let f = v.get("fields");

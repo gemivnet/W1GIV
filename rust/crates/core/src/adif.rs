@@ -128,6 +128,8 @@ pub fn parse_adif_str(input: &str) -> AdifFile {
 }
 
 fn field(name: &str, value: &str) -> String {
+    // half a character leaves as U+FFFD, and the length counts those bytes
+    let (name, value) = (jsutil::unhalf(name), jsutil::unhalf(value));
     format!("<{}:{}>{}", name.to_uppercase(), value.len(), value)
 }
 

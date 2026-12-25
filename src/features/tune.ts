@@ -12,7 +12,7 @@ import type { Feature } from './types.js';
 import { Reply } from './types.js';
 import { check60, is60m, RULE_60, spanOf } from '../rules60.js';
 import { acquireRig, activeRigId, addressLink, getRig, jobLink, readLive, readPtt, receivingNow, restoreVfo, snapshotVfo, stopAllMorse, target, unkeyConfirmed, type CommandLink } from './rigs/index.js';
-import { classAllows, operatorClass } from './rigs/license.js';
+import { classAllows, ClassError, operatorClass } from './rigs/license.js';
 import { bandMaxPower } from './rigs/power.js';
 import { bandEdges, bandFromFreq } from '../qso.js';
 import { bandOf, encode, hubFor, hubs } from './wsjtx.js';
@@ -228,7 +228,12 @@ export function sweepFreqs(lo: number, hi: number, n: number): number[] {
 function classOf(cfg: Config): string | undefined {
   const unread = unreadableClass();
   if (unread) throw new TuneError(unread);
-  return operatorClass(cfg);
+  try {
+    return operatorClass(cfg);
+  } catch (e) {
+    if (e instanceof ClassError) throw new TuneError(e.message);
+    throw e;
+  }
 }
 
 /** Why no tune may start on this rig now. A carrier being switched off on another radio is no reason. */
