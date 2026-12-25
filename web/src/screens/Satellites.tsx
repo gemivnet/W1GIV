@@ -20,9 +20,8 @@ const LOCKED = 'Manual tuning and the scanner are locked until the pass ends or 
 const MIN_EL = [{ value: '0', label: 'Any' }, { value: '15', label: '15°' }, { value: '30', label: '30°' }, { value: '45', label: '45°' }];
 // In use: the server's curated list of FM and linear satellites people actually work (sats.ts activeSet).
 const MODES = [{ value: 'use', label: 'In use' }, { value: 'fm', label: 'FM' }, { value: 'linear', label: 'Linear' }, { value: 'all', label: 'All' }];
-const SHOWS: Record<string, (p: SatPass) => boolean> = {
-  use: (p) => p.active && p.kind !== 'Other', fm: (p) => p.kind === 'FM', linear: (p) => p.kind === 'Linear', all: () => true,
-};
+const showsPass = (mode: string, p: SatPass) =>
+  mode === 'fm' ? p.kind === 'FM' : mode === 'linear' ? p.kind === 'Linear' : mode === 'all' || (p.active && p.kind !== 'Other');
 const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const dir = (az: number) => DIRS[Math.round(az / 45) % 8];
 const hhmm = (iso: string) => iso.slice(11, 16);
@@ -151,7 +150,7 @@ export default function Satellites() {
   const [elQ, setMinEl] = useQueryState('el', '15');
   const minEl = MIN_EL.some((x) => x.value === elQ) ? Number(elQ) : 15;
   const [modeQ, setModeF] = useQueryState('mode', 'use');
-  const modeF = SHOWS[modeQ] ? modeQ : 'use';
+  const modeF = MODES.some((x) => x.value === modeQ) ? modeQ : 'use';
   const [selId, setSel] = useState<string>();
   const [linkSel, setLink] = useState<{ norad: number; i: number }>();
   const setNote = (t: string) => say(t);
@@ -170,7 +169,7 @@ export default function Satellites() {
 
   const r = passesQ.data;
   const info = new Map<number, SatInfo>((satsQ.data?.sats ?? []).map((s) => [s.norad, s]));
-  const passes = (r?.passes ?? []).filter((p) => Date.parse(p.los) > now && p.maxEl >= minEl && SHOWS[modeF]!(p));
+  const passes = (r?.passes ?? []).filter((p) => Date.parse(p.los) > now && p.maxEl >= minEl && showsPass(modeF, p));
   const sel = passes.find((p) => p.id === selId) ?? passes[0];
   const si = sel ? info.get(sel.norad) : undefined;
   // The path of the picked pass only

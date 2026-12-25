@@ -201,7 +201,7 @@ async fn case(unit: &str, ts_has: bool, rust_has: bool, rust_first: bool, told: 
     let rust_up = rust.as_ref().is_some_and(|r| !r.task.is_finished());
     let ts_runs = ts.is_some() && !ts_list.iter().any(|u| u == unit);
     let rust_runs =
-        rust_up && rust.as_ref().is_some_and(&started) && rust_list.iter().any(|u| u == unit);
+        rust_up && rust.as_ref().is_some_and(started) && rust_list.iter().any(|u| u == unit);
     assert!(!(ts_runs && rust_runs), "{what}: both run it");
     if agree {
         assert!(rust_up && ts.is_some(), "{what}: both must run");
@@ -212,7 +212,7 @@ async fn case(unit: &str, ts_has: bool, rust_has: bool, rust_first: bool, told: 
     } else {
         // the Rust server may serve on, but runs nothing of its own while the lists differ
         assert!(
-            !(rust_up && ts.is_some() && rust.as_ref().is_some_and(&started)),
+            !(rust_up && ts.is_some() && rust.as_ref().is_some_and(started)),
             "{what}: both at work with different lists"
         );
     }
