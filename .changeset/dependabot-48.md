@@ -1,5 +1,0 @@
----
-"w1giv": patch
----
-
-Bump actions/upload-pages-artifact from 5.0.0 to 5.0.1

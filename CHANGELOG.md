@@ -1,5 +1,23 @@
 # w1giv
 
+## 1.15.0
+
+### Minor Changes
+
+- 80d62ab: New look, and a dark theme that follows your device. Buttons, fields, panels, tables and dialogs now come from the Stylesheet design system, labels are in sentence case, and the map, waterfall and band colors have dark versions. The web fonts are gone: the app uses your system's own.
+
+### Patch Changes
+
+- 4637d3c: Bump actions/upload-pages-artifact from 5.0.0 to 5.0.1
+- bb6f9e2: Bump the minor-and-patch group with 3 updates
+- 80d62ab: Uploads are no longer sent twice after a restart, a paused machine or two syncs at once. A sync that was held up and finds that another took over sends nothing, to LoTW, QRZ, Club Log, HamQTH or World Radio League. If LoTW was sent contacts and never answered (the server restarted or the connection broke), they wait an hour and for a later download that does not show them before they go again. The page says that they wait, the monitor is not told of a failure, and a sync runs by itself the same day to send them, at most twice; after that they go at the nightly sync or a sync by hand. A sync that stops half way because the server restarts is run again after the start, one that finds another running waits for it instead of being skipped, and a run that stopped frees its lock after 2 minutes instead of 2 hours. Uploads sent very slowly are given up on, many large ones at once no longer fill the memory, and a save already received is finished when the server is stopped.
+- 80d62ab: Radios and memories check what they are given. A number that is no radio frequency, offset or channel is refused instead of being saved and breaking the memory list; a list that already holds such an entry reads again, so it can be deleted. A CHIRP import for a radio that does not exist saves nothing, and a row with an offset that does not parse is listed as refused while the other rows are imported. A name that is not text is refused with a clear message. A DCS code kept only in an old entry's notes now keeps the channel receive only on a radio without DCS, and the export no longer writes the code back for it. The memory list and the virtual banks are read at one moment. A radio profile that would not read back as saved is refused, and a radio whose stored profile cannot be read keeps every channel receive only until the profile is saved again. Writing a channel that is receive only on one radio now warns that the radio can still transmit there.
+- 80d62ab: QRZ error texts no longer show the QRZ password or session key, and the Settings page shows no "last four" hint for a secret shorter than 8 characters.
+- 80d62ab: QSL settings are saved all together or not at all, and a scan that cannot be deleted keeps its picture.
+- 80d62ab: The Rust server can run the live spots (the DX cluster and Reverse Beacon Network logins, Parks on the Air, and the pages made from them) as its unit `spots`. It is off unless named in `W1GIV_RUST_OWNS`.
+- 80d62ab: Settings refuses a time zone written in a form that can be read two ways (`CST`, `est5edt`, `+05:00`): use a zone name such as America/Denver.
+- 80d62ab: Antenna analyzer: a marker on the very last frequency of a sweep now shows the impedance of that point, not of one near the start.
+
 ## 1.14.12
 
 ### Patch Changes
