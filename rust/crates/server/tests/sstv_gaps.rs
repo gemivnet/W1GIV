@@ -322,6 +322,23 @@ fn license(rs: &Ours, class: &str) {
     .unwrap();
 }
 
+safety!(a_license_file_that_broke_hands_no_picture_over, {
+    let rs = ours(&[("W1GIV_LICENSE_CLASS", "")], "").await;
+    license(&rs, "extra");
+    let app = App::pair(&rs).await;
+    let (c, v) = post(&rs, "/api/sstv/on", json!({})).await;
+    assert_eq!(c, 200, "{v}");
+    app.says(&rs, None).await;
+    let (c, v) = post(&rs, "/api/sstv/send", card("M2")).await;
+    assert_eq!(c, 200, "{v}");
+    let dir = std::path::Path::new(&rs.db).parent().unwrap();
+    std::fs::write(dir.join("settings.json"), r#"{"values":{"W1GIV_LIC"#).unwrap();
+    let v = app.says(&rs, None).await;
+    assert!(v.get("job").is_none(), "{v}");
+    let v = get(&rs, "/api/sstv").await;
+    assert!(error_of(&v).contains("cannot be read"), "{v}");
+});
+
 safety!(the_license_is_asked_again_as_the_job_is_handed_over, {
     let rs = ours(&[("W1GIV_LICENSE_CLASS", "")], "").await;
     license(&rs, "extra");

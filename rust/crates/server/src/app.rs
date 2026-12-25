@@ -170,7 +170,7 @@ async fn answer(app: Arc<AppState>, peer: SocketAddr, req: Request<Body>) -> Res
     if let Some(res) = crate::static_files::serve(&app, target, &asked).await {
         return res;
     }
-    app.proxy.forward(req).await
+    forward(&app, req).await
 }
 
 /// A request that may change the log (the guard has passed it): its body read (at most 20 MB, as the TypeScript server reads), then
@@ -211,7 +211,7 @@ async fn write(app: &Arc<AppState>, req: Request<Body>, path: String) -> Respons
         && !nets
         && !routes::write::is_write(&r)
     {
-        return app.proxy.forward(req).await;
+        return forward(app, req).await;
     }
     let asked = Asked::from_parts(req.method(), req.headers());
     let too_big = || {
@@ -299,11 +299,34 @@ async fn write(app: &Arc<AppState>, req: Request<Body>, path: String) -> Respons
             finish(&asked, reply)
         }
         routes::write::Out::Forward => {
-            app.proxy
-                .forward(Request::from_parts(parts, Body::from(bytes)))
-                .await
+            forward(app, Request::from_parts(parts, Body::from(bytes))).await
         }
     }
+}
+
+/// To the TypeScript server. A certificate upload it installs itself keeps this server's inbox watcher out until it
+/// has answered: on a task of its own, so a sender that goes away does not let the watcher in early; the proxy's time
+/// limit ends it, and whatever ends it lets the watcher in again.
+async fn forward(app: &Arc<AppState>, req: Request<Body>) -> Response {
+    let upload = req.method() == Method::POST
+        && req.uri().path_and_query().is_some_and(|p| {
+            url::Url::parse(&format!("http://local{p}"))
+                .is_ok_and(|u| u.path() == "/api/setup/certificate/upload")
+        });
+    if !upload {
+        return app.proxy.forward(req).await;
+    }
+    let a = app.clone();
+    tokio::spawn(async move {
+        let _out = a.inbox.clone().lock_owned().await;
+        a.proxy.forward(req).await
+    })
+    .await
+    .unwrap_or_else(|_| {
+        let mut res = Response::new(Body::empty());
+        *res.status_mut() = axum::http::StatusCode::BAD_GATEWAY;
+        res
+    })
 }
 
 /// The addresses `internalKickAllowed` of `src/server.ts` takes for this machine.

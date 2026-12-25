@@ -137,7 +137,9 @@ to the source of the version they run. Private-pattern check: the `PII_PATTERNS`
   nothing loops). Both need `W1GIV_INTERNAL_TOKEN` (loopback only) and `W1GIV_RUST_URL`; a server refuses to start when the
   other answers with a different list (`GET /api/internal/owns`). After its start nothing about the lists stops the Rust
   server (it is the front door; Halt goes through it): a different list seen twice holds back new work of the units that differ (`services` with `sync`) until they agree,
-  anything else is asked again. Each side shows what is wrong in `/api/health` (feed `units`; Rust leaves it in state `owns.rust`). `W1GIV_CONFIRM_DELAY_MS` shortens the 60 s wait before the confirm pull (tests).
+  anything else is asked again. Each side shows what is wrong in `/api/health` (feed `units`; Rust leaves it in state `owns.rust`).
+  The TypeScript server says its own verdict in the same answer (`problem`), which Rust's health shows beside its own; two
+  asks in a row without an answer alert there too. `W1GIV_CONFIRM_DELAY_MS` shortens the 60 s wait before the confirm pull (tests).
   `services` (only with `sync`; Rust: `rust/crates/server/src/services/`) = the QRZ, Club Log, HamQTH and WRL syncs, their 30 s kick
   timers and `POST /api/{qrz,clublog,hamqth,wrl}/sync`; Rust then runs them in its nightly run itself instead of calling `sync-rest`,
   and this server never starts its own timers. Tests shorten them with `W1GIV_SERVICE_GAP_MS` (pause between requests) and

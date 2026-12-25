@@ -108,6 +108,34 @@ impl Settings {
         Ok(self.file_values()?.remove(key))
     }
 
+    /// For what decides about transmitting: an earlier reading never permits more than the file does now. A file
+    /// that is there and cannot be read is unknown, whatever it held before. One that was there and is gone keeps
+    /// what it last held: "not set" would permit more.
+    pub fn checked_now(&self, key: &str) -> Result<Option<String>, Unknown> {
+        if let Some(v) = self.real_env(key) {
+            return Ok(Some(v.to_string()));
+        }
+        let mut kept = self.kept.lock().unwrap();
+        match read_file(&self.data_dir) {
+            File::Read(values) => {
+                kept.ever_there = true;
+                let v = values.get(key).cloned();
+                kept.good = Some(values);
+                Ok(v)
+            }
+            File::None if !kept.ever_there => Ok(None),
+            File::None => kept
+                .good
+                .as_ref()
+                .map(|g| g.get(key).cloned())
+                .ok_or(Unknown),
+            File::Unreadable => {
+                kept.ever_there = true;
+                Err(Unknown)
+            }
+        }
+    }
+
     /// A variable of the real environment, set and not empty (`(env[k] ?? '') !== ''`).
     pub fn real_env(&self, key: &str) -> Option<&str> {
         self.env
@@ -217,6 +245,31 @@ mod tests {
             URL_SAFE_NO_PAD.encode(tag),
             URL_SAFE_NO_PAD.encode(body)
         )
+    }
+
+    #[test]
+    fn an_old_reading_never_permits_more_than_the_file_does_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let s = Settings::new(HashMap::new(), dir.path().to_path_buf());
+        let now = || s.checked_now("W1GIV_LICENSE_CLASS");
+        assert_eq!(now(), Ok(None));
+        for last in [r#"{"values":{"W1GIV_LICENSE_CLASS":"extra"}}"#, "{}"] {
+            std::fs::write(&file, last).unwrap();
+            assert!(now().is_ok());
+            for broken in [r#"{"values":{"W1GIV_LIC"#, "", "null", r#"{"values":5}"#] {
+                std::fs::write(&file, broken).unwrap();
+                assert_eq!(now(), Err(Unknown), "{last} then {broken:?}");
+            }
+        }
+        std::fs::write(&file, r#"{"values":{"W1GIV_LICENSE_CLASS":"technician"}}"#).unwrap();
+        assert!(now().is_ok());
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(
+            now(),
+            Ok(Some("technician".into())),
+            "gone is not \"not set\""
+        );
     }
 
     #[test]

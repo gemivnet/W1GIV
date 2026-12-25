@@ -65,6 +65,8 @@ if (SERVE_ONLY) {
     const { FEATURES } = await import(join(root, 'src/features/index.ts'));
     for (const f of FEATURES) if (wanted.includes(f.name)) f.start?.(cfg, log);
   }
+  // W1GIV_SEED_WATCH (in W1GIV_SEED_ENV): ask after the Rust server, as `w1giv serve` does
+  if (SEED_ENV.W1GIV_SEED_WATCH) (await import(join(root, 'src/owns.ts'))).watchOwns();
   const only = createApp(cfg, log).listen(0, '127.0.0.1', () => {
     console.log(JSON.stringify({ port: (only.address() as AddressInfo).port, db: cfg.dbPath, tmp }));
   });

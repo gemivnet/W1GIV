@@ -69,6 +69,9 @@ async fn health_like_typescript() {
         ("CLUBLOG_TOKEN", "invented-clublog-token-0001"),
         ("W1GIV_NET_DIRECTORY_CSV", "https://example.org/nets.csv"),
         ("W1GIV_LICENSES_DIR", "/nonexistent/licenses"),
+        // the TypeScript servers ask after the Rust one, which they cannot reach: their words reach this one
+        ("W1GIV_SEED_WATCH", "1"),
+        ("W1GIV_OWNS_CHECK_MS", "200"),
     ];
     let p = pair_full(None, &owns, &[], &[("W1GIV_WSJTX_PORT", "off")]).await;
     // what the radio unit writes at start, as `w1giv serve` does in the TypeScript server
@@ -82,6 +85,10 @@ async fn health_like_typescript() {
         "INSERT OR REPLACE INTO state (k, v) VALUES ('solar.error', ?)",
         &[&error],
     );
+    // both have heard that the TypeScript server cannot reach the Rust one
+    for port in [p.ts.port, p.rs] {
+        units_feed(&p, port, "the Rust server does not answer").await;
+    }
     p.get(By::Rust, "/api/health").await;
     for (k, v) in [
         (
@@ -115,6 +122,111 @@ async fn health_like_typescript() {
     assert!(v["summary"].as_str().unwrap().starts_with("stale: "), "{v}");
     let (status, _) = p.get(By::Rust, "/api/health?strict=1").await;
     assert_eq!(status, 503);
+
+    // the Rust server's notice beside it, as TypeScript words the two
+    let now = w1giv_core::log::iso_from_ms(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64,
+    );
+    for alert in [true, false] {
+        let note =
+            json!({ "at": now, "error": "an invented difference", "alert": alert }).to_string();
+        p.sql(
+            "INSERT OR REPLACE INTO state (k, v) VALUES ('owns.rust', ?)",
+            &[&note],
+        );
+        let (_, v) = p.get(By::Rust, "/api/health").await;
+        assert!(v.to_string().contains("an invented difference"), "{v}");
+    }
+    p.sql("DELETE FROM state WHERE k = 'owns.rust'", &[]);
+
+    // a query that fails is not a feed with nothing wrong: the TypeScript server says what it says
+    // (the sheet's source is read with `SELECT *` there, so it answers without the column)
+    for (broken, mended, want) in [
+        (
+            "ALTER TABLE solar_cache RENAME TO solar_gone",
+            "ALTER TABLE solar_gone RENAME TO solar_cache",
+            500,
+        ),
+        (
+            "ALTER TABLE sats_meta RENAME COLUMN value TO gone",
+            "ALTER TABLE sats_meta RENAME COLUMN gone TO value",
+            500,
+        ),
+        (
+            "ALTER TABLE nets_sources RENAME COLUMN ok_at TO gone",
+            "ALTER TABLE nets_sources RENAME COLUMN gone TO ok_at",
+            200,
+        ),
+    ] {
+        p.sql(broken, &[]);
+        let (status, v) = p.get(By::Ts, "/api/health").await;
+        assert_eq!(status, want, "{broken}: {v}");
+        p.sql(mended, &[]);
+    }
+    p.get(By::Rust, "/api/health").await;
+}
+
+/// Wait until `/api/health` on `port` has a `units` feed saying `what`.
+async fn units_feed(p: &Pair, port: u16, what: &str) -> Value {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let a = p.ask(port, "GET", "/api/health", "", None).await;
+        let v: Value = serde_json::from_slice(&a.body).unwrap_or(Value::Null);
+        let found =
+            v["feeds"].as_array().into_iter().flatten().any(|f| {
+                f["id"] == "units" && f["error"].as_str().is_some_and(|e| e.contains(what))
+            });
+        if found {
+            return v;
+        }
+        assert!(Instant::now() < end, "no units feed saying {what:?}: {v}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// The TypeScript server goes after the two had agreed: this server's own health says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn health_alerts_when_the_typescript_server_is_gone() {
+    if skip() {
+        return;
+    }
+    let owns = [
+        ("W1GIV_RUST_OWNS", "solar,spots,radio"),
+        ("W1GIV_RUST_URL", NOWHERE),
+        ("W1GIV_INTERNAL_TOKEN", harness::TOKEN),
+        ("W1GIV_SOLAR_URL", NOWHERE),
+        ("W1GIV_RBN", "0"),
+    ];
+    let p = pair_full(None, &owns, &[], &[("W1GIV_OWNS_CHECK_MS", "200")]).await;
+    let a = p.ask(p.rs, "GET", "/api/health", "", None).await;
+    let v: Value = serde_json::from_slice(&a.body).unwrap();
+    assert!(!v.to_string().contains("\"units\""), "{v}");
+    let Pair { _ts2, rs, .. } = p;
+    drop(_ts2);
+    let p_client = reqwest::Client::new();
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let r = p_client
+            .get(format!("http://127.0.0.1:{rs}/api/health?strict=1"))
+            .send()
+            .await
+            .unwrap();
+        let status = r.status().as_u16();
+        let v: Value = serde_json::from_slice(&r.bytes().await.unwrap()).unwrap();
+        if v.to_string().contains("does not answer since 2") {
+            assert_eq!(status, 503, "{v}");
+            assert!(
+                v["stale"].as_array().unwrap().contains(&json!("units")),
+                "{v}"
+            );
+            break;
+        }
+        assert!(Instant::now() < end, "{v}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 /// The WSJT-X socket is this server's: its row says it listens.
@@ -397,6 +509,27 @@ async fn the_operator_warning_like_typescript() {
     ] {
         p.send(by, "POST", post, &body).await;
     }
+    // a settings file that broke or went after it was read: nothing is accepted on the strength of the old reading
+    let extra = json!({ "ack": true, "licenseClass": "extra" });
+    let files = [p.tsdir.join("settings.json"), p.rdir.join("settings.json")];
+    for now in [Some(r#"{"values":{"W1GIV_LIC"#), None] {
+        for f in &files {
+            std::fs::write(
+                f,
+                r#"{"values":{"W1GIV_LICENSE_CLASS":"extra"},"secrets":{}}"#,
+            )
+            .unwrap();
+        }
+        p.send(By::Rust, "POST", post, &extra).await;
+        p.sql("DELETE FROM state WHERE k = 'operator.ack'", &[]);
+        for f in &files {
+            match now {
+                Some(text) => std::fs::write(f, text).unwrap(),
+                None => std::fs::remove_file(f).unwrap(),
+            }
+        }
+        p.send(By::Ts, "POST", post, &extra).await;
+    }
     let p = pair_full(None, &[("W1GIV_LICENSE_CLASS", "general")], &[], &[]).await;
     p.send(
         By::Rust,
@@ -440,6 +573,10 @@ async fn certificate_requests_like_typescript() {
         with("notAfter", json!("soon")),
         with("notAfter", json!("2030-01-01")),
         with("email", json!("nobody")),
+        // JavaScript's white space: U+FEFF is some, U+0085 is not
+        with("email", json!("a\u{feff}b@example.org")),
+        with("email", json!("a\u{85}b@example.org")),
+        with("email", json!("a\u{a0}b@example.org")),
         with("dxcc", json!("0")),
         with("dxcc", json!(1.5)),
         with("dxcc", json!("110")),
@@ -541,6 +678,95 @@ async fn certificate_uploads_like_typescript() {
     assert!(went, "a passphrase to be kept is TypeScript's");
     let (status, _, went) = upload(&p, "big.tq6", None, &vec![1u8; 300 * 1024]).await;
     assert!(status == 413 && went, "{status}");
+}
+
+/// An upload the TypeScript server installs keeps this server's inbox watcher out until it has answered, also when
+/// the sender has gone, and lets it in again afterwards, also when the forward failed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_forwarded_upload_keeps_the_inbox_watcher_out() {
+    if skip() {
+        return;
+    }
+    // an import writes its file's name down, then waits for `go-<name>` (a dropped file needs none)
+    let (d, helper) = script(
+        r#"D=$(dirname "$0"); case "$1" in list) exit 0;; import) n=$(basename "$2"); echo "$n" >> "$D/calls"; case "$n" in drop*) exit 0;; esac; i=0; while [ ! -e "$D/go-$n" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done;; esac; exit 0"#,
+    );
+    let env = [
+        ("TQSL_CRQ_BIN", helper.as_str()),
+        ("TQSL_KEY_PASSWORD", "invented-pass-0001"),
+        ("W1GIV_RUST_OWNS", "sync"),
+        ("W1GIV_RUST_URL", NOWHERE),
+        ("W1GIV_INTERNAL_TOKEN", harness::TOKEN),
+        ("LOTW_BASE_URL", NOWHERE),
+    ];
+    let p = pair_full(None, &env, &[], &[("W1GIV_INBOX_MS", "100")]).await;
+    let calls = || std::fs::read_to_string(d.path().join("calls")).unwrap_or_default();
+    let count = |name: &str| calls().lines().filter(|l| l.ends_with(name)).count();
+    let until = async |name: &str| {
+        let end = Instant::now() + Duration::from_secs(60);
+        while count(name) == 0 {
+            assert!(Instant::now() < end, "never imported {name}: {:?}", calls());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let post = |name: &str, pass: Option<&str>, body: &str| {
+        let mut b = p
+            .client
+            .post(format!(
+                "http://127.0.0.1:{}/api/setup/certificate/upload?name={name}",
+                p.rs
+            ))
+            .header("X-W1GIV", "1")
+            .body(body.to_string());
+        if let Some(pass) = pass {
+            b = b.header("X-P12-Password", pass);
+        }
+        tokio::spawn(b.send())
+    };
+    // ten rounds of the watcher: an absence cannot be waited for any other way
+    let rounds = || tokio::time::sleep(Duration::from_secs(1));
+    let dropped = |name: &str| std::fs::write(p.rdir.join("inbox").join(name), name).unwrap();
+
+    // no backup passphrase yet: the upload is the TypeScript server's
+    let up = post("first.tq6", None, "invented certificate");
+    until("first.tq6").await;
+    rounds().await;
+    assert_eq!(count("first.tq6"), 1, "{:?}", calls());
+    std::fs::write(d.path().join("go-first.tq6"), "").unwrap();
+    assert_eq!(up.await.unwrap().unwrap().status().as_u16(), 200);
+    dropped("drop1.tq6");
+    until("drop1.tq6").await;
+
+    // the sender goes away while the TypeScript server is still at it
+    let up = post("gone.p12", Some("another passphrase"), "invented backup");
+    until("gone.p12").await;
+    up.abort();
+    assert!(up.await.is_err());
+    rounds().await;
+    assert_eq!(count("gone.p12"), 1, "{:?}", calls());
+    std::fs::write(d.path().join("go-gone.p12"), "").unwrap();
+    dropped("drop2.tq6");
+    until("drop2.tq6").await;
+
+    // a forward that fails lets the watcher in again
+    let Pair {
+        _ts2, client, rs, ..
+    } = p;
+    drop(_ts2);
+    let r = client
+        .post(format!(
+            "http://127.0.0.1:{rs}/api/setup/certificate/upload?name=late.p12"
+        ))
+        .header("X-W1GIV", "1")
+        .header("X-P12-Password", "a third passphrase")
+        .body("invented")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 502);
+    let inbox = p.rdir.join("inbox");
+    std::fs::write(inbox.join("drop3.tq6"), "drop3").unwrap();
+    until("drop3.tq6").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -672,13 +898,15 @@ async fn card_advice_from_the_cache_like_typescript() {
 struct Child(std::process::Child);
 impl Drop for Child {
     fn drop(&mut self) {
-        let _ = self.0.kill();
+        // the whole group: `tsx` is a wrapper, and killing it alone leaves its Node process
+        unsafe { libc::kill(-(self.0.id() as i32), libc::SIGKILL) };
         let _ = self.0.wait();
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_web_app_files_like_typescript() {
+    use std::os::unix::process::CommandExt;
     if skip() {
         return;
     }
@@ -709,6 +937,7 @@ async fn the_web_app_files_like_typescript() {
         .arg(&web)
         .current_dir(root())
         .stdout(std::process::Stdio::piped())
+        .process_group(0)
         .spawn()
         .unwrap();
     let ts_port = first_line(&mut ts)["port"].as_u64().unwrap() as u16;
