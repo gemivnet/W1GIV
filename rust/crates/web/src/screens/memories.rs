@@ -344,11 +344,11 @@ fn RadioLink(r: Rig, planned: Signal<usize>, on_imported: Callback<String>) -> i
     view! {
         <div style="display: flex; flex-direction: column; gap: 8px">
             <div style="display: flex; gap: 8px; flex-wrap: wrap">
-                <button class="btn" style="flex: 1; justify-content: center" disabled=move || !why1.is_empty() || running() on:click=move |_| go(false)>"Read from radio"</button>
-                <button class="btn bp" style="flex: 1; justify-content: center" disabled=move || !why2.is_empty() || running() || planned.get() == 0 on:click=move |_| go(true)>"Write to radio"</button>
+                <button class="ss-btn" style="flex: 1; justify-content: center" disabled=move || !why1.is_empty() || running() on:click=move |_| go(false)>"Read from radio"</button>
+                <button class="ss-btn ss-btn-primary" style="flex: 1; justify-content: center" disabled=move || !why2.is_empty() || running() || planned.get() == 0 on:click=move |_| go(true)>"Write to radio"</button>
             </div>
             {(!why3.is_empty()).then(|| view! { <div style="font-size: 12px; color: var(--muted)">{why3.clone()}" Export for CHIRP works without it."</div> })}
-            {move || (!err.get().is_empty()).then(|| view! { <div role="alert" style="font-size: 12px; color: #9A3D00">{err.get()}</div> })}
+            {move || (!err.get().is_empty()).then(|| view! { <div role="alert" style="font-size: 12px; color: var(--warn-ink)">{err.get()}</div> })}
             {move || job.get().map(|j| {
                 let failed: Vec<_> = if j.kind == "write" { j.results.iter().filter(|x| !x.ok).cloned().collect() } else { vec![] };
                 let warned: Vec<_> = if j.kind == "write" { j.results.iter().filter(|x| x.ok && !x.warnings.is_empty()).cloned().collect() } else { vec![] };
@@ -356,10 +356,10 @@ fn RadioLink(r: Rig, planned: Signal<usize>, on_imported: Callback<String>) -> i
                 let head: AnyView = if j.status == "running" {
                     view! {
                         <span>{if j.kind == "write" { "Writing" } else { "Reading" }}" channel "{j.done + 1}" of "{j.total}</span>
-                        <div style="height: 4px; background: var(--line2); border-radius: 2px"><div style=format!("height: 4px; width: {}%; background: var(--blue); border-radius: 2px", js_num(j.done as f64 / j.total as f64 * 100.0))></div></div>
+                        <div style="height: 4px; background: var(--line); border-radius: 2px"><div style=format!("height: 4px; width: {}%; background: var(--accent-ink); border-radius: 2px", js_num(j.done as f64 / j.total as f64 * 100.0))></div></div>
                     }.into_any()
                 } else if j.status == "error" {
-                    view! { <span style="color: #9A3D00">"Stopped after "{j.done}" of "{j.total}": "{j.error.clone().unwrap_or_default()}</span> }.into_any()
+                    view! { <span style="color: var(--warn-ink)">"Stopped after "{j.done}" of "{j.total}": "{j.error.clone().unwrap_or_default()}</span> }.into_any()
                 } else if j.kind == "write" {
                     view! { <span>"Wrote "{j.results.iter().filter(|x| x.ok).count()}" of "{j.total}" channels, "{j.results.iter().filter(|x| x.verified == Some(true)).count()}" read back and checked. Names stay as they were: hamlib cannot set them."</span> }.into_any()
                 } else {
@@ -375,14 +375,14 @@ fn RadioLink(r: Rig, planned: Signal<usize>, on_imported: Callback<String>) -> i
                     <div role="status" class="soft" style="padding: 8px 10px; font-size: 12px; display: flex; flex-direction: column; gap: 4px">
                         {head}
                         {j.note.clone().map(|n| view! { <span style="color: var(--muted)">{n}</span> })}
-                        {restore_bad.map(|t| view! { <span style="color: #9A3D00">{t}</span> })}
+                        {restore_bad.map(|t| view! { <span style="color: var(--warn-ink)">{t}</span> })}
                         {restore_warn.map(|t| view! { <span style="color: var(--muted)">{t}</span> })}
-                        {prev.into_iter().map(|t| view! { <span class="m" style="color: var(--ink2)">{t}</span> }).collect_view()}
-                        {failed.into_iter().map(|x| view! { <span style="color: #9A3D00">{format!("{:03} {}: {}", x.channel, x.name.clone().unwrap_or_default(), x.error.clone().unwrap_or_default())}</span> }).collect_view()}
+                        {prev.into_iter().map(|t| view! { <span class="m" style="color: var(--ink-2)">{t}</span> }).collect_view()}
+                        {failed.into_iter().map(|x| view! { <span style="color: var(--warn-ink)">{format!("{:03} {}: {}", x.channel, x.name.clone().unwrap_or_default(), x.error.clone().unwrap_or_default())}</span> }).collect_view()}
                         {warned.into_iter().map(|x| view! { <span style="color: var(--muted)">{format!("{:03} {}: {}", x.channel, x.name.clone().unwrap_or_default(), x.warnings.join(", "))}</span> }).collect_view()}
                         {reads.into_iter().map(|t| view! { <span class="m">{t}</span> }).collect_view()}
                         {more.map(|m| view! { <span style="color: var(--muted)">"and "{m}" more"</span> })}
-                        {can_import.then(|| { let label = label.clone(); view! { <button class="btn" style="align-self: flex-start; height: 26px; font-size: 12px" on:click=move |_| {
+                        {can_import.then(|| { let label = label.clone(); view! { <button class="ss-btn" style="align-self: flex-start; height: 26px; font-size: 12px" on:click=move |_| {
                             let label = label.clone();
                             spawn_local(async move {
                                 match mem::radio_import(id).await {
@@ -497,11 +497,11 @@ fn VBankEditor(r: Rig, banks: Memo<Vec<VBank>>, on_changed: Callback<()>) -> imp
                         let body = json!({ "name": v.0, "first": v.1, "last": v.2 });
                         run(Box::pin(async move { es(mem::update_vbank(id, &body).await).map(|_| ()) }), Some(format!("{} saved.", v.0)), Some(Box::new(move || { rows.update(|m| { m.remove(&id); }); })));
                     }>
-                        <input class="inp" aria-label="Virtual bank name" prop:value=move || v1().0 on:input=move |e| e1(0, value_of(&e)) style="height: 26px; font-size: 12px; flex: 1 1 120px" />
-                        <input class="inp m" aria-label=format!("{bn1} first channel") prop:value=move || v2().1 on:input=move |e| e2(1, value_of(&e)) style=cell(52) />
-                        <input class="inp m" aria-label=format!("{bn2} last channel") prop:value=move || v3().2 on:input=move |e| e3(2, value_of(&e)) style=cell(52) />
-                        {move || rows.with(|m| m.contains_key(&id)).then(|| view! { <button class="btn" type="submit" style=small>"Save"</button> })}
-                        <button class="btn" type="button" style=small aria-label=format!("Delete the virtual bank {bn3}") on:click={ let bn = bname.clone(); move |_| { let bn = bn.clone(); run(Box::pin(async move { es(mem::remove_vbank(id).await).map(|_| ()) }), Some(format!("{bn} deleted. Its channels stay as they are.")), None) } }>"Delete"</button>
+                        <input class="ss-input" aria-label="Virtual bank name" prop:value=move || v1().0 on:input=move |e| e1(0, value_of(&e)) style="height: 26px; font-size: 12px; flex: 1 1 120px" />
+                        <input class="ss-input m" aria-label=format!("{bn1} first channel") prop:value=move || v2().1 on:input=move |e| e2(1, value_of(&e)) style=cell(52) />
+                        <input class="ss-input m" aria-label=format!("{bn2} last channel") prop:value=move || v3().2 on:input=move |e| e3(2, value_of(&e)) style=cell(52) />
+                        {move || rows.with(|m| m.contains_key(&id)).then(|| view! { <button class="ss-btn" type="submit" style=small>"Save"</button> })}
+                        <button class="ss-btn" type="button" style=small aria-label=format!("Delete the virtual bank {bn3}") on:click={ let bn = bname.clone(); move |_| { let bn = bn.clone(); run(Box::pin(async move { es(mem::remove_vbank(id).await).map(|_| ()) }), Some(format!("{bn} deleted. Its channels stay as they are.")), None) } }>"Delete"</button>
                     </form>
                 }
             }).collect_view()}
@@ -511,27 +511,27 @@ fn VBankEditor(r: Rig, banks: Memo<Vec<VBank>>, on_changed: Callback<()>) -> imp
                 let body = json!({ "name": n, "first": f, "last": l });
                 run(Box::pin(async move { es(mem::create_vbank(rid, &body).await).map(|_| ()) }), Some(format!("{} added.", n.trim())), Some(Box::new(move || nu.set(Default::default()))));
             }>
-                <input class="inp" aria-label="New virtual bank name" placeholder="New virtual bank" prop:value=move || nu.get().0 on:input=move |e| nu.update(|x| x.0 = value_of(&e)) style="height: 26px; font-size: 12px; flex: 1 1 120px" />
-                <input class="inp m" aria-label="New virtual bank first channel" placeholder="First" prop:value=move || nu.get().1 on:input=move |e| nu.update(|x| x.1 = value_of(&e)) style=cell(52) />
-                <input class="inp m" aria-label="New virtual bank last channel" placeholder="Last" prop:value=move || nu.get().2 on:input=move |e| nu.update(|x| x.2 = value_of(&e)) style=cell(52) />
-                <button class="btn" type="submit" style=small disabled=move || { let n = nu.get(); n.0.trim().is_empty() || n.1.trim().is_empty() || n.2.trim().is_empty() }>"Add"</button>
+                <input class="ss-input" aria-label="New virtual bank name" placeholder="New virtual bank" prop:value=move || nu.get().0 on:input=move |e| nu.update(|x| x.0 = value_of(&e)) style="height: 26px; font-size: 12px; flex: 1 1 120px" />
+                <input class="ss-input m" aria-label="New virtual bank first channel" placeholder="First" prop:value=move || nu.get().1 on:input=move |e| nu.update(|x| x.1 = value_of(&e)) style=cell(52) />
+                <input class="ss-input m" aria-label="New virtual bank last channel" placeholder="Last" prop:value=move || nu.get().2 on:input=move |e| nu.update(|x| x.2 = value_of(&e)) style=cell(52) />
+                <button class="ss-btn" type="submit" style=small disabled=move || { let n = nu.get(); n.0.trim().is_empty() || n.1.trim().is_empty() || n.2.trim().is_empty() }>"Add"</button>
             </form>
             <div style="display: flex; gap: 6px; flex-wrap: wrap">
-                {move || banks.get().is_empty().then(|| { let rl = rl2.clone(); view! { <button class="btn" style=small on:click=move |_| {
+                {move || banks.get().is_empty().then(|| { let rl = rl2.clone(); view! { <button class="ss-btn" style=small on:click=move |_| {
                     let rl = rl.clone();
                     run(Box::pin(async move { let made = es(mem::seed_vbanks(rid).await)?; say(format!("{} virtual banks made from the categories on {rl}. Nothing moved.", made.len()), Tone::Ok); Ok(()) }), None, None)
                 }>"Make from categories"</button> } })}
-                {move || (!banks.get().is_empty()).then(|| view! { <button class="btn" style=small on:click=move |_| { spawn_local(async move { match mem::layout_vbanks(rid, false, None).await { Ok(p) => plan.sset(Some(p)), Err(e) => say(e.message, Tone::Bad) } }); }>"Lay out with 2 free in each"</button> })}
+                {move || (!banks.get().is_empty()).then(|| view! { <button class="ss-btn" style=small on:click=move |_| { spawn_local(async move { match mem::layout_vbanks(rid, false, None).await { Ok(p) => plan.sset(Some(p)), Err(e) => say(e.message, Tone::Bad) } }); }>"Lay out with 2 free in each"</button> })}
             </div>
             {move || plan.get().map(|p| {
                 let apply = apply.clone();
                 view! {
-                    <div role="status" style="display: flex; flex-direction: column; gap: 3px; border-top: 1px solid var(--line2); padding-top: 6px">
+                    <div role="status" style="display: flex; flex-direction: column; gap: 3px; border-top: 1px solid var(--line); padding-top: 6px">
                         {p.banks.iter().map(|b| view! { <span class="m">{format!("{}: {} to {}, {} entries{}", b.name, b.from, b.to, b.entries, if b.took_out.is_empty() { String::new() } else { format!("; off: {}", b.took_out.iter().map(|x| x.name.clone()).collect::<Vec<_>>().join(", ")) })}</span> }).collect_view()}
                         <span>{if p.moved != 0 { format!("{} channels change.", p.moved) } else { "Nothing moves.".into() }}{if p.took_out.is_empty() { String::new() } else { format!(" {} unverified entries come off to make room; verified ones never do.", p.took_out.len()) }}</span>
                         <div style="display: flex; gap: 6px">
-                            <button class="btn bp" style=small disabled=p.moved == 0 on:click=move |_| apply()>"Apply"</button>
-                            <button class="btn" style=small on:click=move |_| plan.set(None)>"Cancel"</button>
+                            <button class="ss-btn ss-btn-primary" style=small disabled=p.moved == 0 on:click=move |_| apply()>"Apply"</button>
+                            <button class="ss-btn" style=small on:click=move |_| plan.set(None)>"Cancel"</button>
                         </div>
                     </div>
                 }
@@ -638,8 +638,8 @@ fn AddToVBank(e: Memory, names: Vec<String>, on_done: Callback<()>) -> impl Into
     };
     view! {
         <div style="flex: 1 1 100%; display: flex; flex-direction: column; gap: 4px; font-size: 12px; padding-bottom: 3px">
-            <label style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap"><span class="lbl">"ADD TO VIRTUAL BANK"</span>
-                <select class="inp" on:change=move |ev| name.set(value_of(&ev)) style="height: 26px; font-size: 12px; width: auto">
+            <label style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap"><span class="ss-label">"Add to virtual bank"</span>
+                <select class="ss-input" on:change=move |ev| name.set(value_of(&ev)) style="height: 26px; font-size: 12px; width: auto">
                     {names.iter().map(|n| { let n2 = n.clone(); view! { <option value=n.clone() selected=move || name.get() == n2>{n.clone()}</option> } }).collect_view()}
                 </select></label>
             {move || match choices.get() {
@@ -651,12 +651,12 @@ fn AddToVBank(e: Memory, names: Vec<String>, on_done: Callback<()>) -> impl Into
                             let ok = usable(&c);
                             let rig = c.rig;
                             let st = status(&c);
-                            view! { <label style=format!("display: flex; gap: 6px; align-items: center; min-height: 26px; color: {}", if ok { "var(--ink)" } else { "var(--muted)" })>
+                            view! { <label class="ss-check" style=format!("display: flex; gap: 6px; align-items: center; min-height: 26px; color: {}", if ok { "var(--ink)" } else { "var(--muted)" })>
                                 <input type="checkbox" disabled=!ok prop:checked=move || ticked.get().contains(&rig) on:change=move |ev| { let on = checked_of(&ev); ticked.update(|t| { if on { t.insert(rig); } else { t.remove(&rig); } }); } />
                                 <span style="font-weight: 500">{c.rig_name.clone()}</span><span>{st}</span>
                             </label> }
                         }).collect_view()}
-                        {any.then(|| { let add = add.clone(); view! { <button class="btn" style="align-self: flex-start; height: 26px; font-size: 12px; padding: 0 10px" disabled=move || ticked.get().is_empty() || busy.get() on:click=move |_| add()>{move || { let n = ticked.get().len(); format!("Add to {} radio{}", if n == 0 { String::new() } else { n.to_string() }, if n == 1 { "" } else { "s" }) }}</button> } })}
+                        {any.then(|| { let add = add.clone(); view! { <button class="ss-btn" style="align-self: flex-start; height: 26px; font-size: 12px; padding: 0 10px" disabled=move || ticked.get().is_empty() || busy.get() on:click=move |_| add()>{move || { let n = ticked.get().len(); format!("Add to {} radio{}", if n == 0 { String::new() } else { n.to_string() }, if n == 1 { "" } else { "s" }) }}</button> } })}
                     }.into_any()
                 }
             }}
@@ -1137,73 +1137,73 @@ pub fn Memories() -> impl IntoView {
            {move || ready.get().then(|| view! {
            <PageHeader title="Memories" sub="One library, pushed to every radio">
                <input node_ref=file aria-label="CHIRP CSV file to import" type="file" accept=".csv,text/csv" hidden on:change=move |e| { let t = e.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()); if let Some(f) = t.and_then(|i| i.files()).and_then(|l| l.get(0)) { import_csv(f); } } />
-               <button class="btn" on:click=move |_| { if let Some(i) = file.get_untracked() { i.click(); } }>"Import CHIRP CSV"</button>
-               <a class="btn" href=mem::chirp_url(None) download style="text-decoration: none">"Export CHIRP CSV"</a>
-               <button class="btn bp" on:click=move |_| form.set(Some((None, blank())))>"New entry"</button>
+               <button class="ss-btn" on:click=move |_| { if let Some(i) = file.get_untracked() { i.click(); } }>"Import CHIRP CSV"</button>
+               <a class="ss-btn" href=mem::chirp_url(None) download style="text-decoration: none">"Export CHIRP CSV"</a>
+               <button class="ss-btn ss-btn-primary" on:click=move |_| form.set(Some((None, blank())))>"New entry"</button>
            </PageHeader>
            <div style="display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start">
                <nav aria-label="Library categories" style=move || format!("flex: {}; display: flex; flex-direction: column; gap: 2px", if narrow.get() { "1 1 100%" } else { "0 0 180px" })>
-                   <span class="lbl" style="padding: 0 10px 6px">"CATEGORIES"</span>
+                   <span class="ss-label" style="padding: 0 10px 6px">"Categories"</span>
                    {move || {
                        let l = lib.get();
                        std::iter::once(("All".to_string(), l.len())).chain(groups.get().into_iter().map(|g| { let c = l.iter().filter(|e| e.group == g).count(); (g, c) })).map(|(g, c)| {
                            let gl = g.to_lowercase();
     let (g1, g2, g3) = (g.clone(), g.clone(), g.clone());
                            view! { <a href=format!("#{}", gl) aria-current=move || (group.get() == g1).then_some("true") on:click=move |e| { e.prevent_default(); set_group.run(g2.clone()); }
-                               style=move || { let on = group.get() == g3; format!("display: flex; align-items: center; height: {}px; padding: 0 10px; margin: 0; border-radius: 7px; text-decoration: none; color: var(--ink); font-size: 13px; font-weight: {}; background: {}", if narrow.get() { 44 } else { 32 }, if on { 600 } else { 500 }, if on { "#E3E3E8" } else { "transparent" }) }>
+                               style=move || { let on = group.get() == g3; format!("display: flex; align-items: center; height: {}px; padding: 0 10px; margin: 0; border-radius: 7px; text-decoration: none; color: var(--ink); font-size: 13px; font-weight: {}; background: {}", if narrow.get() { 44 } else { 32 }, if on { 600 } else { 500 }, if on { "var(--accent-soft)" } else { "transparent" }) }>
                                <span style="flex: 1">{g}</span><span class="m" style="font-size: 12px; color: var(--muted)">{c}</span>
                            </a> }
                        }).collect_view()
                    }}
                </nav>
-               <section class="card" aria-label="Library entries" style="flex: 1 1 480px; min-width: 0; overflow: hidden">
+               <section class="ss-panel" aria-label="Library entries" style="flex: 1 1 480px; min-width: 0; overflow: hidden">
                    <div style="display: flex; align-items: center; gap: 8px; padding: 12px 14px 6px; flex-wrap: wrap">
                        <h2>{move || { let g = group.get(); if g == "All" { "All entries".to_string() } else { g } }}</h2><div style="flex: 1"></div>
-                       <input class="inp" type="search" aria-label="Search the library" placeholder="Search name, MHz, place, notes" prop:value=move || q.get() on:input=move |e| q.set(value_of(&e)) style="flex: 0 1 220px; height: 30px" />
-                       <select class="inp" aria-label="Sort" on:change=move |e| set_sort.run(value_of(&e)) style="height: 30px; flex: 0 0 auto; width: auto">{SORTS.iter().map(|(v, l)| view! { <option value=*v selected=move || sort.get() == *v>"Sort: "{*l}</option> }).collect_view()}</select>
-                       <select class="inp" aria-label="Verified" on:change=move |e| set_vf.run(value_of(&e)) style="height: 30px; flex: 0 0 auto; width: auto">{VFILTER.iter().map(|(v, l)| view! { <option value=*v selected=move || vf.get() == *v>{if *v == "all" { "Verified: all".to_string() } else { l.to_string() }}</option> }).collect_view()}</select>
+                       <input class="ss-input" type="search" aria-label="Search the library" placeholder="Search name, MHz, place, notes" prop:value=move || q.get() on:input=move |e| q.set(value_of(&e)) style="flex: 0 1 220px; height: 30px" />
+                       <select class="ss-input" aria-label="Sort" on:change=move |e| set_sort.run(value_of(&e)) style="height: 30px; flex: 0 0 auto; width: auto">{SORTS.iter().map(|(v, l)| view! { <option value=*v selected=move || sort.get() == *v>"Sort: "{*l}</option> }).collect_view()}</select>
+                       <select class="ss-input" aria-label="Verified" on:change=move |e| set_vf.run(value_of(&e)) style="height: 30px; flex: 0 0 auto; width: auto">{VFILTER.iter().map(|(v, l)| view! { <option value=*v selected=move || vf.get() == *v>{if *v == "all" { "Verified: all".to_string() } else { l.to_string() }}</option> }).collect_view()}</select>
                        {move || rsel.get().map(|r| view! { <span style="font-size: 12px; color: var(--muted)">{if narrow.get() { format!("Tap a row, then use Add to {}", radio_label(&r)) } else { format!("Drag rows onto a radio, or select a row and use Add to {}", radio_label(&r)) }}</span> })}
                    </div>
                    {move || form.get().is_some().then(|| view! {
-                       <form on:submit=save style="display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; padding: 8px 14px 12px; border-bottom: 1px solid var(--line2)">
-                           <label style="flex: 2 1 160px; display: flex; flex-direction: column; gap: 4px"><span class="lbl">"NAME"</span><input class="inp" autofocus prop:value=move || dget("n") on:input=dset("n") /></label>
-                           <label style="flex: 1 1 90px; display: flex; flex-direction: column; gap: 4px"><span class="lbl">"FREQ (MHZ)"</span><input class="inp m" inputmode="decimal" prop:value=move || dget("f") on:input=dset("f") placeholder="146.520" /></label>
-                           <label style="flex: 0 1 80px; display: flex; flex-direction: column; gap: 4px"><span class="lbl">"MODE"</span>
-                               <select class="inp" on:change=dset("mode")>{move || { let cur = dget("mode"); let mut l: Vec<String> = vec![cur.clone()]; for m in MODES { if *m != cur { l.push(m.to_string()); } } l.into_iter().map(|m| { let on = m == cur; let m2 = m.clone(); view! { <option value=m2 selected=on>{m}</option> } }).collect_view() }}</select></label>
-                           <label style="flex: 0 1 80px; display: flex; flex-direction: column; gap: 4px"><span class="lbl">"OFFSET"</span><input class="inp m" prop:value=move || dget("off") on:input=dset("off") placeholder="+0.6" /></label>
-                           <label style="flex: 0 1 80px; display: flex; flex-direction: column; gap: 4px"><span class="lbl">"TONE"</span><input class="inp m" prop:value=move || dget("tone") on:input=dset("tone") placeholder="100.0" /></label>
-                           <label style="flex: 1 1 110px; display: flex; flex-direction: column; gap: 4px"><span class="lbl">"CATEGORY"</span>
-                               <input class="inp" list="mem-groups" prop:value=move || dget("group") on:input=dset("group") />
+                       <form on:submit=save style="display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; padding: 8px 14px 12px; border-bottom: 1px solid var(--line)">
+                           <label style="flex: 2 1 160px; display: flex; flex-direction: column; gap: 4px"><span class="ss-label">"Name"</span><input class="ss-input" autofocus prop:value=move || dget("n") on:input=dset("n") /></label>
+                           <label style="flex: 1 1 90px; display: flex; flex-direction: column; gap: 4px"><span class="ss-label">"Freq (MHz)"</span><input class="ss-input m" inputmode="decimal" prop:value=move || dget("f") on:input=dset("f") placeholder="146.520" /></label>
+                           <label style="flex: 0 1 80px; display: flex; flex-direction: column; gap: 4px"><span class="ss-label">"Mode"</span>
+                               <select class="ss-input" on:change=dset("mode")>{move || { let cur = dget("mode"); let mut l: Vec<String> = vec![cur.clone()]; for m in MODES { if *m != cur { l.push(m.to_string()); } } l.into_iter().map(|m| { let on = m == cur; let m2 = m.clone(); view! { <option value=m2 selected=on>{m}</option> } }).collect_view() }}</select></label>
+                           <label style="flex: 0 1 80px; display: flex; flex-direction: column; gap: 4px"><span class="ss-label">"Offset"</span><input class="ss-input m" prop:value=move || dget("off") on:input=dset("off") placeholder="+0.6" /></label>
+                           <label style="flex: 0 1 80px; display: flex; flex-direction: column; gap: 4px"><span class="ss-label">"Tone"</span><input class="ss-input m" prop:value=move || dget("tone") on:input=dset("tone") placeholder="100.0" /></label>
+                           <label style="flex: 1 1 110px; display: flex; flex-direction: column; gap: 4px"><span class="ss-label">"Category"</span>
+                               <input class="ss-input" list="mem-groups" prop:value=move || dget("group") on:input=dset("group") />
                                <datalist id="mem-groups">{move || { let mut l: Vec<String> = GROUPS.iter().map(|g| g.to_string()).collect(); for g in groups.get() { if !l.contains(&g) { l.push(g); } } l.into_iter().map(|g| view! { <option value=g></option> }).collect_view() }}</datalist></label>
-                           <button type="button" class="btn" aria-expanded=move || more.get().to_string() on:click=move |_| more.update(|m| *m = !*m)>{move || if more.get() { "Fewer fields" } else { "All fields" }}</button>
+                           <button type="button" class="ss-btn" aria-expanded=move || more.get().to_string() on:click=move |_| more.update(|m| *m = !*m)>{move || if more.get() { "Fewer fields" } else { "All fields" }}</button>
                            {move || more.get().then(|| view! {
                                <div style="flex: 1 1 100%; display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end">
-                                   <label style=fld("120px")><span class="lbl">"TONE MODE"</span><select class="inp" on:change=dset("toneMode")>{TONE_MODES.iter().map(|(v, l)| view! { <option value=*v selected=move || dget("toneMode") == *v>{*l}</option> }).collect_view()}</select></label>
-                                   <label style=fld("80px")><span class="lbl">"RX TONE"</span><input class="inp m" prop:value=move || dget("ctone") on:input=dset("ctone") placeholder="same" /></label>
-                                   <label style=fld("70px")><span class="lbl">"DCS"</span><input class="inp m" prop:value=move || dget("dtcs") on:input=dset("dtcs") placeholder="023" /></label>
-                                   <label style=fld("70px")><span class="lbl">"RX DCS"</span><input class="inp m" prop:value=move || dget("rxDtcs") on:input=dset("rxDtcs") placeholder="same" /></label>
-                                   <label style=fld("70px")><span class="lbl">"POLARITY"</span><select class="inp" on:change=dset("pol")>{["", "NN", "NR", "RN", "RR"].iter().map(|v| view! { <option value=*v selected=move || dget("pol") == *v>{if v.is_empty() { "NN" } else { v }}</option> }).collect_view()}</select></label>
-                                   {move || (dget("toneMode") == "Cross").then(|| view! { <label style=fld("120px")><span class="lbl">"CROSS MODE"</span><select class="inp" on:change=dset("cross")>{std::iter::once("").chain(mem::CROSS_MODES.iter().copied()).map(|v| view! { <option value=v selected=move || dget("cross") == v>{if v.is_empty() { "Pick one" } else { v }}</option> }).collect_view()}</select></label> })}
-                                   <label style=fld("140px")><span class="lbl">"DUPLEX"</span><select class="inp" on:change=dset("duplex")>{DUPLEX.iter().map(|(v, l)| view! { <option value=*v selected=move || dget("duplex") == *v>{*l}</option> }).collect_view()}</select></label>
-                                   {move || (dget("duplex") == "split").then(|| view! { <label style=fld("100px")><span class="lbl">"TX FREQ (MHZ)"</span><input class="inp m" prop:value=move || dget("tx") on:input=dset("tx") /></label> })}
-                                   <label style=fld("70px")><span class="lbl">"STEP KHZ"</span><input class="inp m" prop:value=move || dget("tstep") on:input=dset("tstep") placeholder="5" /></label>
-                                   <label style=fld("70px")><span class="lbl">"FILTER"</span><select class="inp" on:change=dset("filter")>{["", "1", "2", "3"].iter().map(|v| view! { <option value=*v selected=move || dget("filter") == *v>{if v.is_empty() { "Default".to_string() } else { format!("FIL{v}") }}</option> }).collect_view()}</select></label>
-                                   <label style=fld("90px")><span class="lbl">"SKIP"</span><select class="inp" on:change=dset("skip")>{[("", "Scan it"), ("S", "Skip"), ("P", "Priority")].iter().map(|(v, l)| view! { <option value=*v selected=move || dget("skip") == *v>{*l}</option> }).collect_view()}</select></label>
-                                   <label style="display: flex; align-items: center; gap: 6px; height: 34px; font-size: 13px"><input type="checkbox" prop:checked=move || !dget("dataMode").is_empty() on:change=move |e| { let on = checked_of(&e); form.update(|f| if let Some((_, d)) = f { d.insert("dataMode", if on { "1".into() } else { String::new() }); }); } />"Data mode"</label>
+                                   <label style=fld("120px")><span class="ss-label">"Tone mode"</span><select class="ss-input" on:change=dset("toneMode")>{TONE_MODES.iter().map(|(v, l)| view! { <option value=*v selected=move || dget("toneMode") == *v>{*l}</option> }).collect_view()}</select></label>
+                                   <label style=fld("80px")><span class="ss-label">"RX tone"</span><input class="ss-input m" prop:value=move || dget("ctone") on:input=dset("ctone") placeholder="same" /></label>
+                                   <label style=fld("70px")><span class="ss-label">"DCS"</span><input class="ss-input m" prop:value=move || dget("dtcs") on:input=dset("dtcs") placeholder="023" /></label>
+                                   <label style=fld("70px")><span class="ss-label">"RX DCS"</span><input class="ss-input m" prop:value=move || dget("rxDtcs") on:input=dset("rxDtcs") placeholder="same" /></label>
+                                   <label style=fld("70px")><span class="ss-label">"Polarity"</span><select class="ss-input" on:change=dset("pol")>{["", "NN", "NR", "RN", "RR"].iter().map(|v| view! { <option value=*v selected=move || dget("pol") == *v>{if v.is_empty() { "NN" } else { v }}</option> }).collect_view()}</select></label>
+                                   {move || (dget("toneMode") == "Cross").then(|| view! { <label style=fld("120px")><span class="ss-label">"Cross mode"</span><select class="ss-input" on:change=dset("cross")>{std::iter::once("").chain(mem::CROSS_MODES.iter().copied()).map(|v| view! { <option value=v selected=move || dget("cross") == v>{if v.is_empty() { "Pick one" } else { v }}</option> }).collect_view()}</select></label> })}
+                                   <label style=fld("140px")><span class="ss-label">"Duplex"</span><select class="ss-input" on:change=dset("duplex")>{DUPLEX.iter().map(|(v, l)| view! { <option value=*v selected=move || dget("duplex") == *v>{*l}</option> }).collect_view()}</select></label>
+                                   {move || (dget("duplex") == "split").then(|| view! { <label style=fld("100px")><span class="ss-label">"TX freq (MHz)"</span><input class="ss-input m" prop:value=move || dget("tx") on:input=dset("tx") /></label> })}
+                                   <label style=fld("70px")><span class="ss-label">"Step kHz"</span><input class="ss-input m" prop:value=move || dget("tstep") on:input=dset("tstep") placeholder="5" /></label>
+                                   <label style=fld("70px")><span class="ss-label">"Filter"</span><select class="ss-input" on:change=dset("filter")>{["", "1", "2", "3"].iter().map(|v| view! { <option value=*v selected=move || dget("filter") == *v>{if v.is_empty() { "Default".to_string() } else { format!("FIL{v}") }}</option> }).collect_view()}</select></label>
+                                   <label style=fld("90px")><span class="ss-label">"Skip"</span><select class="ss-input" on:change=dset("skip")>{[("", "Scan it"), ("S", "Skip"), ("P", "Priority")].iter().map(|(v, l)| view! { <option value=*v selected=move || dget("skip") == *v>{*l}</option> }).collect_view()}</select></label>
+                                   <label class="ss-check" style="display: flex; align-items: center; gap: 6px; height: 34px; font-size: 13px"><input type="checkbox" prop:checked=move || !dget("dataMode").is_empty() on:change=move |e| { let on = checked_of(&e); form.update(|f| if let Some((_, d)) = f { d.insert("dataMode", if on { "1".into() } else { String::new() }); }); } />"Data mode"</label>
                                    {move || (dget("mode") == "DV").then(|| view! {
-                                       <label style=fld("60px")><span class="lbl">"DV CODE"</span><input class="inp m" prop:value=move || dget("dv") on:input=dset("dv") placeholder="0" /></label>
-                                       <label style=fld("90px")><span class="lbl">"UR"</span><input class="inp m" prop:value=move || dget("ur") on:input=dset("ur") placeholder="CQCQCQ" /></label>
-                                       <label style=fld("90px")><span class="lbl">"RPT1"</span><input class="inp m" prop:value=move || dget("r1") on:input=dset("r1") /></label>
-                                       <label style=fld("90px")><span class="lbl">"RPT2"</span><input class="inp m" prop:value=move || dget("r2") on:input=dset("r2") /></label>
+                                       <label style=fld("60px")><span class="ss-label">"DV code"</span><input class="ss-input m" prop:value=move || dget("dv") on:input=dset("dv") placeholder="0" /></label>
+                                       <label style=fld("90px")><span class="ss-label">"UR"</span><input class="ss-input m" prop:value=move || dget("ur") on:input=dset("ur") placeholder="CQCQCQ" /></label>
+                                       <label style=fld("90px")><span class="ss-label">"RPT1"</span><input class="ss-input m" prop:value=move || dget("r1") on:input=dset("r1") /></label>
+                                       <label style=fld("90px")><span class="ss-label">"RPT2"</span><input class="ss-input m" prop:value=move || dget("r2") on:input=dset("r2") /></label>
                                    })}
-                                   <label style=fld("90px")><span class="lbl">"LAT"</span><input class="inp m" prop:value=move || dget("lat") on:input=dset("lat") /></label>
-                                   <label style=fld("90px")><span class="lbl">"LON"</span><input class="inp m" prop:value=move || dget("lon") on:input=dset("lon") /></label>
-                                   <label style=fld("160px")><span class="lbl">"SITE"</span><input class="inp" prop:value=move || dget("site") on:input=dset("site") placeholder="what the position is" /></label>
-                                   <label style=format!("{}; flex: 1 1 260px", fld("260px"))><span class="lbl">"NOTES"</span><input class="inp" prop:value=move || dget("notes") on:input=dset("notes") /></label>
+                                   <label style=fld("90px")><span class="ss-label">"Lat"</span><input class="ss-input m" prop:value=move || dget("lat") on:input=dset("lat") /></label>
+                                   <label style=fld("90px")><span class="ss-label">"Lon"</span><input class="ss-input m" prop:value=move || dget("lon") on:input=dset("lon") /></label>
+                                   <label style=fld("160px")><span class="ss-label">"Site"</span><input class="ss-input" prop:value=move || dget("site") on:input=dset("site") placeholder="what the position is" /></label>
+                                   <label style=format!("{}; flex: 1 1 260px", fld("260px"))><span class="ss-label">"Notes"</span><input class="ss-input" prop:value=move || dget("notes") on:input=dset("notes") /></label>
                                </div>
                            })}
-                           <button type="button" class="btn" on:click=move |_| form.set(None)>"Cancel"</button>
-                           <button type="submit" class="btn bp" disabled=move || !valid()>{move || if form.get().and_then(|f| f.0).is_some() { "Save" } else { "Add" }}</button>
+                           <button type="button" class="ss-btn" on:click=move |_| form.set(None)>"Cancel"</button>
+                           <button type="submit" class="ss-btn ss-btn-primary" disabled=move || !valid()>{move || if form.get().and_then(|f| f.0).is_some() { "Save" } else { "Add" }}</button>
                        </form>
                    })}
                    {move || sel.get().map(|s| {
@@ -1229,22 +1229,22 @@ pub fn Memories() -> impl IntoView {
                        let heard_chip = s.heard.clone().filter(|_| s.verified.is_none()).map(|h| format!("Scanner heard activity {} on {}", day(&h.at), name_of(h.rig)));
                        let names = bank_names.get();
                        view! {
-                           <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 4px 14px 8px; background: #F3F8FE; border: 1px solid #D6E8FB; border-radius: 10px; padding: 5px 6px 5px 12px; font-size: 13px">
+                           <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 4px 14px 8px; background: var(--accent-soft); border: 1px solid var(--accent-soft); border-radius: 10px; padding: 5px 6px 5px 12px; font-size: 13px">
                                <span style=move || format!("font-weight: 600; flex: {}; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-top: {}px", if narrow.get() { "1 1 100%" } else { "1" }, if narrow.get() { 3 } else { 0 })>{s.name.clone()}</span>
-                               {rl.clone().map(|l| view! { <button class="btn" style=sel_style on:click=move |_| assign(sid)>"Add to "{l}</button> })}
-                               <button class="btn" style=sel_style on:click=move |_| { form.set(Some((Some(s1.id), to_draft(&s1)))); }>"Edit"</button>
-                               <button class="btn br" style=sel_style on:click=move |_| remove(s2.clone())>"Remove"</button>
-                               <button class="btn" style=sel_style on:click=move |_| sel_id.set(None)>"Clear"</button>
+                               {rl.clone().map(|l| view! { <button class="ss-btn" style=sel_style on:click=move |_| assign(sid)>"Add to "{l}</button> })}
+                               <button class="ss-btn" style=sel_style on:click=move |_| { form.set(Some((Some(s1.id), to_draft(&s1)))); }>"Edit"</button>
+                               <button class="ss-btn ss-btn-danger" style=sel_style on:click=move |_| remove(s2.clone())>"Remove"</button>
+                               <button class="ss-btn" style=sel_style on:click=move |_| sel_id.set(None)>"Clear"</button>
                                <div style="flex: 1 1 100%; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 12px">
-                                   <span class="lbl">"VERIFIED"</span>
+                                   <span class="ss-label">"Verified"</span>
                                    <span>{vtext}</span>
-                                   <button class="btn" style="height: 24px; font-size: 12px; padding: 0 8px" on:click=move |_| mark(s3.clone(), "rx")>"Heard"{rl.clone().map(|l| format!(" on {l}"))}</button>
-                                   <button class="btn" style="height: 24px; font-size: 12px; padding: 0 8px" on:click=move |_| mark(s4.clone(), "txrx")>"Worked"{rl.clone().map(|l| format!(" on {l}"))}</button>
-                                   {s.verified.is_some().then(|| view! { <button class="btn" style="height: 24px; font-size: 12px; padding: 0 8px" on:click=move |_| mark(s5.clone(), "")>"Clear mark"</button> })}
-                                   {heard_chip.map(|t| view! { <span class="chip info">{t}</span> })}
+                                   <button class="ss-btn" style="height: 24px; font-size: 12px; padding: 0 8px" on:click=move |_| mark(s3.clone(), "rx")>"Heard"{rl.clone().map(|l| format!(" on {l}"))}</button>
+                                   <button class="ss-btn" style="height: 24px; font-size: 12px; padding: 0 8px" on:click=move |_| mark(s4.clone(), "txrx")>"Worked"{rl.clone().map(|l| format!(" on {l}"))}</button>
+                                   {s.verified.is_some().then(|| view! { <button class="ss-btn" style="height: 24px; font-size: 12px; padding: 0 8px" on:click=move |_| mark(s5.clone(), "")>"Clear mark"</button> })}
+                                   {heard_chip.map(|t| view! { <span class="ss-tag ss-info">{t}</span> })}
                                </div>
                                {(!names.is_empty()).then(|| view! { <AddToVBank e=s6.clone() names=names.clone() on_done=Callback::new(move |_| cx.reload_all()) /> })}
-                               <div style="flex: 1 1 100%; font-size: 12px; color: var(--ink2); padding-bottom: 3px; white-space: pre-wrap; overflow-wrap: anywhere">{detail}</div>
+                               <div style="flex: 1 1 100%; font-size: 12px; color: var(--ink-2); padding-bottom: 3px; white-space: pre-wrap; overflow-wrap: anywhere">{detail}</div>
                            </div>
                        }
                    })}
@@ -1255,24 +1255,24 @@ pub fn Memories() -> impl IntoView {
                                let l = lib.get();
                                let qt = q.get(); let g = group.get();
                                let t = if l.is_empty() { "The library is empty. Add an entry or import a CHIRP CSV.".to_string() } else if !qt.trim().is_empty() { format!("Nothing in {} matches \"{}\".", if g == "All" { "the library".to_string() } else { g }, qt.trim()) } else { format!("No entries in {g}.") };
-                               return view! { <div class="empty">{t}</div> }.into_any();
+                               return view! { <div class="ss-empty">{t}</div> }.into_any();
                            }
                            view! {
-                               <table>
+                               <table class="ss-table">
                                    <thead><tr><th>"Name"</th><th>"Freq"</th><th>"Mode"</th><th>"Offset"</th><th>"Tone"</th><th>"Distance"</th><th>"In radios"</th></tr></thead>
                                    <tbody>
                                        {rws.into_iter().map(|e| {
                                            let id = e.id;
                                            let toggle = move || sel_id.update(|s| *s = if *s == Some(id) { None } else { Some(id) });
                                            let t2 = toggle.clone();
-                                           let chip = if e.verified.is_some() { Some(view! { <span class="chip ok" style="margin-left: 6px; font-size: 11px">{verified_text(&e)}</span> }.into_any()) } else if e.heard.is_some() { Some(view! { <span class="chip" style="margin-left: 6px; font-size: 11px" title="The scanner stopped on it: mark it Heard if it was">"Scanner heard"</span> }.into_any()) } else { None };
+                                           let chip = if e.verified.is_some() { Some(view! { <span class="ss-tag ss-good" style="margin-left: 6px; font-size: 11px">{verified_text(&e)}</span> }.into_any()) } else if e.heard.is_some() { Some(view! { <span class="ss-tag" style="margin-left: 6px; font-size: 11px" title="The scanner stopped on it: mark it Heard if it was">"Scanner heard"</span> }.into_any()) } else { None };
                                            let offs = if e.duplex == "off" { "RX only".to_string() } else if e.duplex == "split" { "Split".into() } else { mem::fmt_offset(e.offset) };
                                            view! {
                                                <tr class="click" draggable="true" aria-selected=move || (sel_id.get() == Some(id)).to_string() tabindex="0"
                                                    on:dragstart=move |ev: web_sys::DragEvent| { if let Some(dt) = ev.data_transfer() { let _ = dt.set_data("text/plain", &id.to_string()); dt.set_effect_allowed("copy"); } }
                                                    on:click=move |_| toggle()
                                                    on:keydown=move |ev: web_sys::KeyboardEvent| { if ev.key() == "Enter" || ev.key() == " " { ev.prevent_default(); t2(); } }
-                                                   style=move || format!("background: {}", if sel_id.get() == Some(id) { "#F3F8FE" } else { "transparent" })>
+                                                   style=move || format!("background: {}", if sel_id.get() == Some(id) { "var(--accent-soft)" } else { "transparent" })>
                                                    <td style="font-weight: 500">{e.name.clone()}{chip}</td><td class="m">{mem::fmt_mhz(e.freq, dec_for(e.freq))}</td><td>{e.mode.clone()}</td><td class="m">{offs}</td><td class="m">{mem::tone_text(&e)}</td>
                                                    <td class="m" style="font-size: 12px; white-space: nowrap" title=e.site.clone()>{mem::dist_text(&e)}</td>
                                                    <td style="color: var(--muted); font-size: 12px">{in_radios(&e)}</td>
@@ -1285,13 +1285,13 @@ pub fn Memories() -> impl IntoView {
                        }}
                    </div>
                </section>
-               <section class="card" aria-label="Radio memory"
+               <section class="ss-panel" aria-label="Radio memory"
                    on:dragover=move |e: web_sys::DragEvent| { e.prevent_default(); dropping.set(true); }
                    on:dragleave=move |_| dropping.set(false)
                    on:drop=move |e: web_sys::DragEvent| { e.prevent_default(); dropping.set(false); let id = e.data_transfer().and_then(|d| d.get_data("text/plain").ok()).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0); if id != 0 { assign(id); } }
-                   style=move || format!("flex: 0 1 380px; min-width: min(320px, 100%); padding: 14px 16px; display: flex; flex-direction: column; gap: 12px{}", if dropping.get() { "; outline: 2px dashed var(--blue); outline-offset: -4px" } else { "" })>
+                   style=move || format!("flex: 0 1 380px; min-width: min(320px, 100%); padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; outline-offset: -4px{}", if dropping.get() { "; outline: 2px dashed var(--accent-ink)" } else { "" })>
                    {move || match rsel.get() {
-                       None => view! { <div class="empty">"No radio with memory channels yet. Set the channel count for a radio on the Rigs page."</div> }.into_any(),
+                       None => view! { <div class="ss-empty">"No radio with memory channels yet. Set the channel count for a radio on the Rigs page."</div> }.into_any(),
                        Some(r) => {
                            let rid = r.id;
                            let rl = radio_label(&r);
@@ -1308,8 +1308,8 @@ pub fn Memories() -> impl IntoView {
                                <Seg label="Radio" value=Signal::derive(move || rid.to_string()) options=opts on_change=set_radio />
                                <div style="display: flex; align-items: center; gap: 8px">
                                    <h2>{rname}</h2><div style="flex: 1"></div>
-                                   <span class="chip info">{move || slots.get().len()}" used"</span>
-                                   <button class="btn" style="height: 26px; font-size: 12px; padding: 0 10px" aria-expanded=move || vb_edit.get().to_string() on:click=move |_| vb_edit.update(|v| *v = !*v)>{move || format!("Virtual banks{}", if my_banks.get().is_empty() { String::new() } else { format!(" ({})", my_banks.get().len()) })}</button>
+                                   <span class="ss-tag ss-info">{move || slots.get().len()}" used"</span>
+                                   <button class="ss-btn" style="height: 26px; font-size: 12px; padding: 0 10px" aria-expanded=move || vb_edit.get().to_string() on:click=move |_| vb_edit.update(|v| *v = !*v)>{move || format!("Virtual banks{}", if my_banks.get().is_empty() { String::new() } else { format!(" ({})", my_banks.get().len()) })}</button>
                                </div>
                                {move || vb_edit.get().then(|| view! { <VBankEditor r=r_vb.clone() banks=my_banks on_changed=Callback::new(move |_| cx.reload_all()) /> })}
                                <div style="font-size: 12px; color: var(--muted)">{move || {
@@ -1337,10 +1337,10 @@ pub fn Memories() -> impl IntoView {
                                                let last = rws.len().saturating_sub(1);
                                                let (bid, bname) = (b.id, b.name.clone());
                                                view! { <div role="group" aria-label=format!("Virtual bank {}", b.name)>
-                                                   <div style="display: flex; align-items: center; gap: 8px; min-height: 30px; border-top: 1px solid var(--line); font-size: 12px; background: var(--soft); padding: 0 6px">
+                                                   <div style="display: flex; align-items: center; gap: 8px; min-height: 30px; border-top: 1px solid var(--line); font-size: 12px; background: var(--sunken); padding: 0 6px">
                                                        <span style="font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{b.name.clone()}</span>
                                                        <span class="m" style="color: var(--muted)">{format!("{}-{}", b.first_label, b.last_label)}</span>
-                                                       {if b.full { view! { <span class="chip warn">"Full"</span> }.into_any() } else { view! { <span class="chip">{b.free}" free"</span> }.into_any() }}
+                                                       {if b.full { view! { <span class="ss-tag ss-warn">"Full"</span> }.into_any() } else { view! { <span class="ss-tag">{b.free}" free"</span> }.into_any() }}
                                                    </div>
                                                    {rws.iter().enumerate().map(|(i, s)| {
                                                        let (rws2, bname, bn2) = (rws.clone(), bname.clone(), bname.clone());
@@ -1348,8 +1348,8 @@ pub fn Memories() -> impl IntoView {
                                                        let bk = b.clone();
                                                        let (rws3, bk3, bname3) = (rws2.clone(), bk.clone(), bname.clone());
                                                        let ctl = view! { <span style="display: flex; gap: 2px">
-                                                           <button class="btn" style=arrow aria-label=format!("Move {n1} up in {bname}") disabled=i == 0 on:click=move |_| move_entry(cx, bk.clone(), rws2.clone(), i, -1)>"▲"</button>
-                                                           <button class="btn" style=arrow aria-label=format!("Move {n2} down in {bn2}") disabled=i == last on:click=move |_| move_entry(cx, bk3.clone(), rws3.clone(), i, 1)>"▼"</button>
+                                                           <button class="ss-btn" style=arrow aria-label=format!("Move {n1} up in {bname}") disabled=i == 0 on:click=move |_| move_entry(cx, bk.clone(), rws2.clone(), i, -1)>"▲"</button>
+                                                           <button class="ss-btn" style=arrow aria-label=format!("Move {n2} down in {bn2}") disabled=i == last on:click=move |_| move_entry(cx, bk3.clone(), rws3.clone(), i, 1)>"▼"</button>
                                                        </span> }.into_any();
                                                        let _ = (bid, bname3);
                                                        row(s, Some(ctl))
@@ -1363,15 +1363,15 @@ pub fn Memories() -> impl IntoView {
                                        }.into_any()
                                    }}
                                    {let pr = r.profile.clone(); move || (rchan.filter(|c| *c != 0).is_none() || (slots.get().len() as i64) < rchan.unwrap_or(0)).then(|| view! {
-                                       <div style="display: flex; align-items: center; gap: 10px; height: 34px; border-top: 1px solid var(--line2); font-size: 13px">
+                                       <div style="display: flex; align-items: center; gap: 10px; height: 34px; border-top: 1px solid var(--line); font-size: 13px">
                                            <span class="m" style="width: 30px; color: var(--muted); font-size: 12px">{mem::channel_label(&pr, next_free())}</span>
                                            <span style="flex: 1; color: var(--muted)">"Empty"</span>
                                        </div>
                                    })}
                                </div>
                                <div style="display: flex; gap: 8px; flex-wrap: wrap">
-                                   {move || { let g = group.get(); let n = in_group.get().len(); (g != "All" && n > 0).then(|| { let r = r.clone(); view! { <button class="btn" style="flex: 1; justify-content: center" on:click=move |_| add_group(r.clone())>{format!("Add all {n} in {}", if g.is_empty() { "Uncategorized".to_string() } else { g.clone() })}</button> } }) }}
-                                   <a class="btn" href=mem::chirp_url(Some(rid)) download style="flex: 1; justify-content: center; text-decoration: none">"Export for CHIRP"</a>
+                                   {move || { let g = group.get(); let n = in_group.get().len(); (g != "All" && n > 0).then(|| { let r = r.clone(); view! { <button class="ss-btn" style="flex: 1; justify-content: center" on:click=move |_| add_group(r.clone())>{format!("Add all {n} in {}", if g.is_empty() { "Uncategorized".to_string() } else { g.clone() })}</button> } }) }}
+                                   <a class="ss-btn" href=mem::chirp_url(Some(rid)) download style="flex: 1; justify-content: center; text-decoration: none">"Export for CHIRP"</a>
                                </div>
                                <RadioLink r=r_link planned=Signal::derive(move || slots.get().len()) on_imported=Callback::new(move |m: String| { say(m, Tone::Ok); mems.reload(); }) />
                                {let _ = rl_a; }
@@ -1454,7 +1454,7 @@ where
         let cs = c.settings.clone();
         let options: Vec<String> = r.profile.settings.get(k).cloned().unwrap_or_default();
         view! {
-            <select class="inp" aria-label=format!("{k} on channel {}", c.label) style="height: 24px; font-size: 11px; padding: 0 4px; width: auto"
+            <select class="ss-input" aria-label=format!("{k} on channel {}", c.label) style="height: 24px; font-size: 11px; padding: 0 28px 0 4px; width: auto"
                 on:change=move |ev| { let val = value_of(&ev); let mut v = cs.clone(); if val.is_empty() { v.remove(&k3); } else { v.insert(k3.clone(), val); } let m = m.clone(); spawn_local(channel_set(m, json!({ "settings": v }))); }>
                 <option value="" selected=cur.is_empty()>{k2.clone()}": default"</option>
                 {options.into_iter().map(|o| { let on = o == cur; let o2 = o.clone(); view! { <option value=o2 selected=on>{k2.clone()}": "{o}</option> } }).collect_view()}
@@ -1467,17 +1467,17 @@ where
         (c.name.clone(), c.settings.clone(), c.label.clone());
     let rl2 = rl.clone();
     view! {
-        <div style=format!("display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: {}px; border-top: 1px solid var(--line2); font-size: 13px; padding: 3px 0", if narrow { 50 } else { 34 })>
+        <div style=format!("display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: {}px; border-top: 1px solid var(--line); font-size: 13px; padding: 3px 0", if narrow { 50 } else { 34 })>
             {ctl}
             <span class="m" style="width: 30px; color: var(--muted); font-size: 12px">{label}</span>
-            {verified.then(|| view! { <span role="img" aria-label=vtext title=vtext style="width: 7px; height: 7px; border-radius: 4px; background: var(--green); flex: 0 0 7px"></span> })}
+            {verified.then(|| view! { <span role="img" aria-label=vtext title=vtext style="width: 7px; height: 7px; border-radius: 4px; background: var(--good-ink); flex: 0 0 7px"></span> })}
             {move || match rename.get() {
                 Some((id, _)) if id == mid => {
                     let m = m_for_rename.clone();
                     view! {
                         <form style="flex: 1; display: flex; gap: 4px" on:submit=move |ev| { ev.prevent_default(); let v = rename.get_untracked().map(|x| x.1).unwrap_or_default(); let m = m.clone(); spawn_local(async move { channel_set(m, json!({ "name": v.trim() })).await; rename.sset(None); }); }>
-                            <input class="inp" autofocus aria-label="Channel name" prop:value=move || rename.get().map(|x| x.1).unwrap_or_default() maxlength=rname_len.map(|x| x.to_string()) on:input=move |ev| rename.set(Some((mid, value_of(&ev)))) style="height: 26px; flex: 1" />
-                            <button class="btn" type="submit" style="height: 26px; font-size: 12px">"Save"</button>
+                            <input class="ss-input" autofocus aria-label="Channel name" prop:value=move || rename.get().map(|x| x.1).unwrap_or_default() maxlength=rname_len.map(|x| x.to_string()) on:input=move |ev| rename.set(Some((mid, value_of(&ev)))) style="height: 26px; flex: 1" />
+                            <button class="ss-btn" type="submit" style="height: 26px; font-size: 12px">"Save"</button>
                         </form>
                     }.into_any()
                 }
@@ -1486,12 +1486,12 @@ where
                         style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; text-align: left; background: none; border: 0; padding: 0; color: var(--ink); cursor: text">{shown}</button>
                 }.into_any() }
             }}
-            <span class="m" style="font-size: 12px; color: var(--ink2)">{freq}</span>
-            {c.rx_only.then(|| view! { <span class="chip" title=w1.clone()>"RX only"</span> })}
-            {c.no_tone.then(|| view! { <span class="chip warn" title=w2.clone()>"No tone"</span> })}
-            {c.misfit.clone().map(|m| view! { <span class="chip bad" title=m>"Does not fit"</span> })}
+            <span class="m" style="font-size: 12px; color: var(--ink-2)">{freq}</span>
+            {c.rx_only.then(|| view! { <span class="ss-tag" title=w1.clone()>"RX only"</span> })}
+            {c.no_tone.then(|| view! { <span class="ss-tag ss-warn" title=w2.clone()>"No tone"</span> })}
+            {c.misfit.clone().map(|m| view! { <span class="ss-tag ss-bad" title=m>"Does not fit"</span> })}
             {(!keys.is_empty()).then(|| view! { <span style="flex: 1 1 100%; display: flex; gap: 6px; flex-wrap: wrap; padding-left: 40px">{key_views}</span> })}
-            <button class="btn" aria-label=format!("Take {} out of {}", mname_btn, rl) style="height: 24px; padding: 0 8px; font-size: 12px" on:click=move |_| {
+            <button class="ss-btn" aria-label=format!("Take {} out of {}", mname_btn, rl) style="height: 24px; padding: 0 8px; font-size: 12px" on:click=move |_| {
                 let (m, rl, nm, label) = (m_for_remove.clone(), rl2.clone(), name_for_unassign.clone(), undo_label.clone());
                 let (un, us) = (undo_name.clone(), undo_settings.clone());
                 spawn_local(async move {

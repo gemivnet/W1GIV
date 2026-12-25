@@ -236,7 +236,7 @@ pub fn Palette(#[prop(into)] open: Signal<bool>, on_close: Callback<()>) -> impl
         }
     };
     view! {
-        <dialog node_ref=dlg class="palette" aria-label="Search" on:close=move |_| on_close.run(())
+        <dialog node_ref=dlg class="ss-dialog palette" aria-label="Search" on:close=move |_| on_close.run(())
             on:click=move |e| { if let (Some(t), Some(d)) = (e.target(), dlg.get()) { if t.dyn_ref::<web_sys::HtmlDialogElement>().is_some() { d.close(); } } }
             on:keydown=move |e: web_sys::KeyboardEvent| {
                 e.stop_propagation();
@@ -254,18 +254,18 @@ pub fn Palette(#[prop(into)] open: Signal<bool>, on_close: Callback<()>) -> impl
                     <input autofocus prop:value=move || text.get() on:input=move |e| { text.set(value_of(&e)); at.set(0); } placeholder="Page, callsign or name" aria-label="Page, callsign or name"
                         role="combobox" aria-expanded="true" aria-controls="pal-l" aria-autocomplete="list" autocapitalize="characters" spellcheck="false"
                         style="flex: 1; min-width: 0; height: 52px; border: 0; outline: none; font: inherit; font-size: 16px; background: none; color: var(--ink)" />
-                    <button type="button" class="btn" on:click=move |_| { if let Some(d) = dlg.get() { d.close(); } }>"Close"</button>
+                    <button type="button" class="ss-btn" on:click=move |_| { if let Some(d) = dlg.get() { d.close(); } }>"Close"</button>
                 </div>
                 <div role="listbox" id="pal-l" aria-label="Results" style="overflow-y: auto; padding: 6px">
-                    {move || items.get().is_empty().then(|| view! { <div class="empty">{if found.get().0 == text.get().trim() { "No page, call or name matches." } else { "Searching…" }}</div> })}
+                    {move || items.get().is_empty().then(|| view! { <div class="ss-empty">{if found.get().0 == text.get().trim() { "No page, call or name matches." } else { "Searching…" }}</div> })}
                     {move || items.get().into_iter().enumerate().map(|(i, x)| { let x2 = x.clone(); view! {
                         <div role="option" aria-selected=move || (i == cur()).to_string() class="pal-item" on:mousemove=move |_| { if i != cur() { at.set(i); } } on:click=move |_| run(Some(x2.clone()))>
                             <Icon name=x.icon color="var(--muted)" />
                             <span style="font-weight: 600; white-space: nowrap" class=x.call.then_some("m")>{x.label.clone()}</span>
-                            {(!x.sub.is_empty()).then(|| view! { <span class="dim" style="font-size: 12px; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0">{x.sub.clone()}</span> })}
+                            {(!x.sub.is_empty()).then(|| view! { <span class="ss-muted" style="font-size: 12px; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0">{x.sub.clone()}</span> })}
                         </div> } }).collect_view()}
                 </div>
-                <div class="dim pal-foot">"Enter opens, arrows move, Esc closes"</div>
+                <div class="ss-muted pal-foot">"Enter opens, arrows move, Esc closes"</div>
             </Show>
         </dialog>
     }

@@ -233,13 +233,13 @@ pub fn EditQso(
     let c3 = corrected.clone();
     let c4 = corrected.clone();
     view! {
-        <form class="card" aria-label="Edit QSO" on:submit=save style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px">
+        <form class="ss-panel" aria-label="Edit QSO" on:submit=save style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px">
             <div style=FIELD_GRID><QsoFields v=v set=set defaults=Signal::derive(|| None) /></div>
-            <div aria-live="polite" style=move || format!("font-size: 13px; color: {}", if c3() { "#9A3D00" } else { "var(--muted)" })>{what}</div>
-            {move || { let t = err.get(); (!t.is_empty()).then(|| view! { <div role="alert" style="font-size: 13px; color: #B0001A">{t}</div> }) }}
+            <div aria-live="polite" style=move || format!("font-size: 13px; color: {}", if c3() { "var(--warn-ink)" } else { "var(--muted)" })>{what}</div>
+            {move || { let t = err.get(); (!t.is_empty()).then(|| view! { <div role="alert" style="font-size: 13px; color: var(--bad-ink)">{t}</div> }) }}
             <div style="display: flex; gap: 8px; justify-content: flex-end">
-                <button class="btn" type="button" on:click=move |_| on_cancel.run(())>"Cancel"</button>
-                <button class="btn bp" type="submit" disabled=move || busy.get() || nchg() == 0 || refused()>{move || if busy.get() { "Saving…" } else if c4() { "Save as a corrected QSO" } else { "Save" }}</button>
+                <button class="ss-btn" type="button" on:click=move |_| on_cancel.run(())>"Cancel"</button>
+                <button class="ss-btn ss-btn-primary" type="submit" disabled=move || busy.get() || nchg() == 0 || refused()>{move || if busy.get() { "Saving…" } else if c4() { "Save as a corrected QSO" } else { "Save" }}</button>
             </div>
         </form>
     }

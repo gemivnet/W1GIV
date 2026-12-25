@@ -265,7 +265,7 @@ pub fn LogPass(sats: Vec<SatInfo>, start: Option<SatInfo>) -> impl IntoView {
             busy.sset(false);
         });
     };
-    let field = |label: &'static str, input: AnyView| view! { <label style="display: flex; flex-direction: column; gap: 4px; min-width: 0"><span class="lbl">{label}</span>{input}</label> };
+    let field = |label: &'static str, input: AnyView| view! { <label style="display: flex; flex-direction: column; gap: 4px; min-width: 0"><span class="ss-label">{label}</span>{input}</label> };
     let hint = move || {
         if live().is_none() {
             return "No live station to log from.".to_string();
@@ -293,19 +293,19 @@ pub fn LogPass(sats: Vec<SatInfo>, start: Option<SatInfo>) -> impl IntoView {
         }
     };
     view! {
-        <form class="card" aria-label="Log this pass" on:submit=save style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+        <form class="ss-panel" aria-label="Log this pass" on:submit=save style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
             <h2>"Log a satellite contact"</h2>
             <div style="display: grid; grid-template-columns: repeat(auto-fit,minmax(min(110px,100%),1fr)); gap: 10px">
-                {field("SATELLITE", view! { <select class="inp" on:change=move |e| held.set(value_of(&e).parse().ok())>{move || { let cur = current().map(|s| s.norad); sats.get_value().into_iter().map(|s| view! { <option value=s.norad.to_string() selected=Some(s.norad) == cur>{s.sat.clone()}</option> }).collect_view() }}</select> }.into_any())}
-                {field("CALL", view! { <input class="inp m" prop:value=move || call.get() autocomplete="off" spellcheck="false" required on:input=move |e| { call.set(value_of(&e).to_uppercase().split_whitespace().collect::<String>()); held.set(current().map(|s| s.norad)); } /> }.into_any())}
-                {field("THEIR GRID", view! { <input class="inp m" prop:value=move || grid.get() maxlength="8" autocomplete="off" placeholder="DM79" on:input=move |e| grid.set(value_of(&e).to_uppercase().trim().to_string()) /> }.into_any())}
-                {field("MODE", view! { <select class="inp" on:change=move |e| mode_s.set(value_of(&e))>{move || { let cur = md(); modes().into_iter().map(|m| view! { <option selected=m == cur>{m}</option> }).collect_view() }}</select> }.into_any())}
-                {field("SENT", view! { <input class="inp m" prop:value=move || sent.get() on:input=move |e| sent.set(value_of(&e)) /> }.into_any())}
-                {field("RCVD", view! { <input class="inp m" prop:value=move || rcvd.get() on:input=move |e| rcvd.set(value_of(&e)) /> }.into_any())}
-                {field("TIME (UTC)", view! { <input class="inp m" prop:value=move || time.get() inputmode="numeric" placeholder="Now" on:input=move |e| time.set(value_of(&e)) /> }.into_any())}
+                {field("Satellite", view! { <select class="ss-input" on:change=move |e| held.set(value_of(&e).parse().ok())>{move || { let cur = current().map(|s| s.norad); sats.get_value().into_iter().map(|s| view! { <option value=s.norad.to_string() selected=Some(s.norad) == cur>{s.sat.clone()}</option> }).collect_view() }}</select> }.into_any())}
+                {field("Call", view! { <input class="ss-input m" prop:value=move || call.get() autocomplete="off" spellcheck="false" required on:input=move |e| { call.set(value_of(&e).to_uppercase().split_whitespace().collect::<String>()); held.set(current().map(|s| s.norad)); } /> }.into_any())}
+                {field("Their grid", view! { <input class="ss-input m" prop:value=move || grid.get() maxlength="8" autocomplete="off" placeholder="DM79" on:input=move |e| grid.set(value_of(&e).to_uppercase().trim().to_string()) /> }.into_any())}
+                {field("Mode", view! { <select class="ss-input" on:change=move |e| mode_s.set(value_of(&e))>{move || { let cur = md(); modes().into_iter().map(|m| view! { <option selected=m == cur>{m}</option> }).collect_view() }}</select> }.into_any())}
+                {field("Sent", view! { <input class="ss-input m" prop:value=move || sent.get() on:input=move |e| sent.set(value_of(&e)) /> }.into_any())}
+                {field("Rcvd", view! { <input class="ss-input m" prop:value=move || rcvd.get() on:input=move |e| rcvd.set(value_of(&e)) /> }.into_any())}
+                {field("Time (UTC)", view! { <input class="ss-input m" prop:value=move || time.get() inputmode="numeric" placeholder="Now" on:input=move |e| time.set(value_of(&e)) /> }.into_any())}
             </div>
             <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
-                <button class="btn bp" type="submit" disabled=move || busy.get() || live().is_none()>"Log it"</button>
+                <button class="ss-btn ss-btn-primary" type="submit" disabled=move || busy.get() || live().is_none()>"Log it"</button>
                 <span style="font-size: 12px; color: var(--muted); flex: 1 1 220px">{hint}</span>
             </div>
         </form>

@@ -150,8 +150,8 @@ pub fn TuneWorkButtons(
     let small = "height: 28px; padding: 0 9px; font-size: 12px";
     view! {
         <span style="display: inline-flex; gap: 6px">
-            <button type="button" class="btn" disabled=move || !tw.no_ctl().is_empty() title=move || { let w = tw.no_ctl(); if w.is_empty() { "Set the active rig to this frequency".to_string() } else { w } } style=small on:click=move |_| tw.tune(c1.clone(), khz, m1.clone()) aria-label=format!("Tune to {c3}")>"Tune"</button>
-            <button type="button" class="btn bp" title=move || if tw.no_ctl().is_empty() { "Tune the rig and open the log form for this station" } else { "Open the log form for this station" } style=small on:click=move |_| tw.work(c2.clone(), khz, m2.clone()) aria-label=format!("Work {c4}")>"Work"</button>
+            <button type="button" class="ss-btn" disabled=move || !tw.no_ctl().is_empty() title=move || { let w = tw.no_ctl(); if w.is_empty() { "Set the active rig to this frequency".to_string() } else { w } } style=small on:click=move |_| tw.tune(c1.clone(), khz, m1.clone()) aria-label=format!("Tune to {c3}")>"Tune"</button>
+            <button type="button" class="ss-btn ss-btn-primary" title=move || if tw.no_ctl().is_empty() { "Tune the rig and open the log form for this station" } else { "Open the log form for this station" } style=small on:click=move |_| tw.work(c2.clone(), khz, m2.clone()) aria-label=format!("Work {c4}")>"Work"</button>
         </span>
     }
 }

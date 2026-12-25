@@ -123,7 +123,7 @@ fn QrzBooks(settings: Vec<Setting>, on_saved: Callback<Vec<Setting>>) -> impl In
         });
     };
     if env {
-        return view! { <p class="dim" style="margin: 0">"Set by the server's environment (QRZ_LOGBOOKS)."</p> }.into_any();
+        return view! { <p class="ss-muted" style="margin: 0">"Set by the server's environment (QRZ_LOGBOOKS)."</p> }.into_any();
     }
     view! {
         <div style="display: flex; flex-direction: column; gap: 10px">
@@ -136,15 +136,15 @@ fn QrzBooks(settings: Vec<Setting>, on_saved: Callback<Vec<Setting>>) -> impl In
                 let sv = save.clone(); let sv2 = save.clone();
                 view! {
                     <form on:submit=move |e| { e.prevent_default(); sv(id2.clone(), Some(keys.get_untracked().get(&id2).cloned().unwrap_or_default())); } style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
-                        <span style="flex: 0 0 180px; font-weight: 500">{s.name.clone()}" "<span class="dim">{s.callsign.clone()}</span></span>
-                        <span class=move || if is1() { "chip ok" } else { "chip" }>{move || if is2() { "Linked" } else { "Not linked" }}</span>
-                        <input class="inp m" type="password" autocomplete="new-password" aria-label=format!("QRZ Logbook API key for {}", s.name) placeholder=move || if is3() { "New key" } else { "API key from QRZ" } prop:value=val on:input=move |e| { let v = value_of(&e); keys.update(|k| { k.insert(id3.clone(), v); }); } style="flex: 1 1 200px" />
-                        <button class="btn" type="submit" disabled=move || val2().trim().is_empty()>"Save"</button>
-                        {move || is4().then(|| { let (sv2, id) = (sv2.clone(), id4.clone()); view! { <button class="btn" type="button" on:click=move |_| sv2(id.clone(), None)>"Unlink"</button> } })}
+                        <span style="flex: 0 0 180px; font-weight: 500">{s.name.clone()}" "<span class="ss-muted">{s.callsign.clone()}</span></span>
+                        <span class=move || if is1() { "ss-tag ss-good" } else { "ss-tag" }>{move || if is2() { "Linked" } else { "Not linked" }}</span>
+                        <input class="ss-input m" type="password" autocomplete="new-password" aria-label=format!("QRZ Logbook API key for {}", s.name) placeholder=move || if is3() { "New key" } else { "API key from QRZ" } prop:value=val on:input=move |e| { let v = value_of(&e); keys.update(|k| { k.insert(id3.clone(), v); }); } style="flex: 1 1 200px" />
+                        <button class="ss-btn" type="submit" disabled=move || val2().trim().is_empty()>"Save"</button>
+                        {move || is4().then(|| { let (sv2, id) = (sv2.clone(), id4.clone()); view! { <button class="ss-btn" type="button" on:click=move |_| sv2(id.clone(), None)>"Unlink"</button> } })}
                     </form> }
             }).collect_view()}
-            {move || a.stations.get().is_empty().then(|| view! { <p class="dim" style="margin: 0">"Make a station profile first."</p> })}
-            {move || { let e = err.get(); (!e.is_empty()).then(|| view! { <div role="alert" style="color: #C8102E; font-size: 13px">{e}</div> }) }}
+            {move || a.stations.get().is_empty().then(|| view! { <p class="ss-muted" style="margin: 0">"Make a station profile first."</p> })}
+            {move || { let e = err.get(); (!e.is_empty()).then(|| view! { <div role="alert" style="color: var(--bad-ink); font-size: 13px">{e}</div> }) }}
         </div> }.into_any()
 }
 
@@ -172,34 +172,34 @@ pub fn Settings() -> impl IntoView {
         <div style="display: flex; flex-direction: column; gap: 18px; max-width: 820px">
             <PageHeader title="Settings" sub="Logins, keys and server options. Values set in the server's environment win and are shown locked. " sub_node=view! { <A to="/setup">"Open the setup steps"</A> }.into_any() />
             {move || (!restart.get().is_empty()).then(|| { let l = list().unwrap_or_default(); view! {
-                <div class="card" role="status" style="padding: 12px 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; border-color: #B25000">
+                <div class="ss-panel" role="status" style="padding: 12px 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; border-color: var(--warn-ink)">
                     <span style="flex: 1">"A restart applies: "{restart.get().iter().map(|k| l.iter().find(|s| &s.key == k).map(|s| s.label.clone()).unwrap_or(k.clone())).collect::<Vec<_>>().join(", ")}"."</span>
-                    {if load.state.get().data.map_or(false, |d| d.supervised) { view! { <button class="btn bp" on:click=do_restart>"Restart now"</button> }.into_any() } else { view! { <span class="dim">"Restart the server to apply."</span> }.into_any() }}
+                    {if load.state.get().data.map_or(false, |d| d.supervised) { view! { <button class="ss-btn ss-btn-primary" on:click=do_restart>"Restart now"</button> }.into_any() } else { view! { <span class="ss-muted">"Restart the server to apply."</span> }.into_any() }}
                 </div> } })}
             {move || { let s = load.state.get(); s.error.filter(|_| s.data.is_none()).map(|e| view! { <Failed error=e retry=load.reloader() /> }) }}
             {move || (list().is_none() && load.state.get().error.is_none()).then(|| view! { <Loading /> })}
             {move || list().map(|l| view! {
                 {GROUPS.iter().map(|(title, sub, keys)| view! {
-                    <section class="card" aria-label=*title style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
-                        <div><h2 style="margin: 0; font-size: 15px">{*title}</h2><div class="dim" style="font-size: 13px">{*sub}</div></div>
+                    <section class="ss-panel" aria-label=*title style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+                        <div><h2 style="margin: 0; font-size: 15px">{*title}</h2><div class="ss-muted" style="font-size: 13px">{*sub}</div></div>
                         <SettingsForm settings=l.clone() keys=keys.to_vec() on_saved=Callback::new(move |(s, r): (Vec<Setting>, Vec<String>)| { settings.set(Some(s)); restart.update(|x| x.extend(r)); }) />
                     </section> }).collect_view()}
-                <section class="card" aria-label="QRZ Logbook keys" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
-                    <div><h2 style="margin: 0; font-size: 15px">"QRZ Logbook keys"</h2><div class="dim" style="font-size: 13px">"One QRZ logbook per station profile. The key is on QRZ.com, Logbook, Settings."</div></div>
+                <section class="ss-panel" aria-label="QRZ Logbook keys" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+                    <div><h2 style="margin: 0; font-size: 15px">"QRZ Logbook keys"</h2><div class="ss-muted" style="font-size: 13px">"One QRZ logbook per station profile. The key is on QRZ.com, Logbook, Settings."</div></div>
                     <QrzBooks settings=l.clone() on_saved=Callback::new(move |s| settings.set(Some(s))) />
                 </section> })}
-            <section class="card" aria-label="About this server" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 6px">
+            <section class="ss-panel" aria-label="About this server" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 6px">
                 <h2 style="margin: 0; font-size: 15px">"About"</h2>
                 {move || match version.state.get().data {
                     Some(v) => view! { <div>"W1GIV "{v.version.clone()}{v.commit.as_ref().map(|c| format!(" ({})", c.chars().take(7).collect::<String>())).unwrap_or_default()}" · database schema "{v.schema}</div> }.into_any(),
-                    None => view! { <div class="dim">"Checking the version…"</div> }.into_any() }}
+                    None => view! { <div class="ss-muted">"Checking the version…"</div> }.into_any() }}
                 <div style="display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px">
                     {move || version.state.get().data.filter(|v| setup::is_release(&v.version)).map(|v| view! { <a href=setup::release_url(&v.version) target="_blank" rel="noreferrer">"Release notes"</a> })}
                     <a href=setup::DOCS_URL target="_blank" rel="noreferrer">"Documentation"</a>
                     <a href=move || version.state.get().data.map(|v| v.source).filter(|s| !s.is_empty()).unwrap_or(setup::REPO_URL.into()) target="_blank" rel="noreferrer">"Source code of this version (AGPL-3.0)"</a>
                     <a href="/licenses" target="_blank" rel="noreferrer">"Third-party licenses"</a>
                 </div>
-                <div class="dim" style="font-size: 12px">"W1GIV is an independent project. It is not affiliated with or endorsed by ARRL, QRZ.com, Club Log, HamQTH, World Radio League, the WSJT-X developers, Icom or any other organization named here. Logbook of The World, LoTW and ARRL are marks of the American Radio Relay League. WSJT-X is free software by Joe Taylor, K1JT, and contributors, under the GNU GPL v3."</div>
+                <div class="ss-muted" style="font-size: 12px">"W1GIV is an independent project. It is not affiliated with or endorsed by ARRL, QRZ.com, Club Log, HamQTH, World Radio League, the WSJT-X developers, Icom or any other organization named here. Logbook of The World, LoTW and ARRL are marks of the American Radio Relay League. WSJT-X is free software by Joe Taylor, K1JT, and contributors, under the GNU GPL v3."</div>
             </section>
         </div>
     }

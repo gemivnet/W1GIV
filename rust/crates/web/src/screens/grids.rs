@@ -201,12 +201,12 @@ fn corner(g: &str) -> (f64, f64) {
     };
     (f(0) * 20.0 - 180.0 + d(2) * 2.0, f(1) * 10.0 - 90.0 + d(3))
 }
-const C_CONFIRMED: &str = "#0B7A3B";
-const C_WORKED: &str = "#2F7FE0";
-const C_OTHER: &str = "#C9D2DE";
-const C_RX: &str = "#F08A00";
-const C_TX: &str = "#8E5BD8";
-const C_NOW: &str = "#C2185B";
+const C_CONFIRMED: &str = "var(--map-confirmed)";
+const C_WORKED: &str = "var(--map-worked)";
+const C_OTHER: &str = "var(--map-other)";
+const C_RX: &str = "var(--map-rx)";
+const C_TX: &str = "var(--map-tx)";
+const C_NOW: &str = "var(--map-now)";
 
 /// A ring that steps over the date line carries on past 180 degrees, and is drawn again one turn over.
 fn ring_path(pts: &[(f64, f64)]) -> String {
@@ -440,7 +440,7 @@ fn MapSvg(
         .collect();
     view! {
         <svg node_ref=svg viewBox=move || { let v = view.get(); format!("{} {} {} {}", v.x, v.y, v.w, v.h) } role="img" aria-label=move || label.get()
-            style=move || { let v = view.get(); format!("display: block; width: 100%; aspect-ratio: {} / {}; background: #EEF4FB; border-radius: 10px; cursor: grab; touch-action: none", v.w, v.h) }
+            style=move || { let v = view.get(); format!("display: block; width: 100%; aspect-ratio: {} / {}; background: var(--map-sea); border-radius: 10px; cursor: grab; touch-action: none", v.w, v.h) }
             on:pointerdown=move |e: web_sys::PointerEvent| { *d1.lock().unwrap() = Some(Drag { x: e.client_x() as f64, y: e.client_y() as f64, v: view.get_untracked(), moved: false, id: e.pointer_id() }); }
             on:pointermove=move |e: web_sys::PointerEvent| {
                 let mut g = d2.lock().unwrap();
@@ -457,27 +457,27 @@ fn MapSvg(
             on:pointerup=move |_| { let d = d3.clone(); let cur = d.lock().unwrap().as_ref().map(|x| x.id); after(0, move || { if d.lock().unwrap().as_ref().map(|x| x.id) == cur { *d.lock().unwrap() = None; } }); }
             on:pointercancel=move |_| { *d4.lock().unwrap() = None; }
             on:pointerleave=move |_| { let moved = d5.lock().unwrap().as_ref().map_or(false, |d| d.moved); if !moved { *d5.lock().unwrap() = None; } }>
-            <path d=land fill="#FBFAF6" stroke="#A9B3BF" stroke-width=move || thin().to_string() />
-            <path d=borders fill="none" stroke="#D3D9E0" stroke-width=move || thin().to_string() />
+            <path d=land fill="var(--map-land)" stroke="var(--map-coast)" stroke-width=move || thin().to_string() />
+            <path d=borders fill="none" stroke="var(--map-border)" stroke-width=move || thin().to_string() />
             {move || { let pick_a = pick_a.clone(); let major = major.clone(); (kind.get() == "grid").then(move || view! {
-                <path d=grid_lines.clone() stroke="#DFE5EC" stroke-width=move || (thin() * 0.8).to_string() fill="none" pointer-events="none" />
-                <path d=major.clone() stroke="#BCC6D2" stroke-width=move || thin().to_string() fill="none" pointer-events="none" />
+                <path d=grid_lines.clone() stroke="var(--map-grid)" stroke-width=move || (thin() * 0.8).to_string() fill="none" pointer-events="none" />
+                <path d=major.clone() stroke="var(--map-grid-major)" stroke-width=move || thin().to_string() fill="none" pointer-events="none" />
                 {(0..18usize).flat_map(|i| (0..18usize).map(move |j| (i, j))).map(|(i, j)| view! {
-                    <text x=(i * 20 + 10).to_string() y=move || (yy((j * 10) as f64 - 85.0) + font() * 0.35).to_string() font-size=move || font().to_string() font-weight="600" fill="#7D8896" opacity="0.45" text-anchor="middle" pointer-events="none">{format!("{}{}", &FIELD[i..i + 1], &FIELD[j..j + 1])}</text>
+                    <text x=(i * 20 + 10).to_string() y=move || (yy((j * 10) as f64 - 85.0) + font() * 0.35).to_string() font-size=move || font().to_string() font-weight="600" fill="var(--map-text)" opacity="0.45" text-anchor="middle" pointer-events="none">{format!("{}{}", &FIELD[i..i + 1], &FIELD[j..j + 1])}</text>
                 }).collect_view()}
                 {move || marks.get().into_iter().map(|m| {
                     let (cx, cy) = corner(&m.id); let (x, y) = (xx(cx), yy(cy + 1.0));
                     let (id, id2, id3) = (m.id.clone(), m.id.clone(), m.id.clone());
                     let pick = pick_a.clone();
-                    let color = m.color; let txt = if color == C_OTHER { "#3D4652" } else { "#fff" };
+                    let color = m.color; let txt = if color == C_OTHER { "var(--map-strong)" } else { "var(--map-on-fill)" };
                     view! { <g on:click=move |_| pick(id.clone()) style="cursor: pointer">
                         <title>{m.title.clone()}</title>
                         <rect x=x.to_string() y=y.to_string() width="2" height=K.to_string() fill=color fill-opacity=m.opacity.unwrap_or(0.85).to_string()
-                            stroke=move || if picked.get() == id2 { "#111" } else { "#fff" } stroke-width=move || (if picked.get() == id3 { thin() * 3.0 } else { thin() }).to_string() />
+                            stroke=move || if picked.get() == id2 { "var(--ink)" } else { "var(--map-edge)" } stroke-width=move || (if picked.get() == id3 { thin() * 3.0 } else { thin() }).to_string() />
                         {let idt = m.id.clone(); move || near.get().then(|| view! { <text x=(x + 1.0).to_string() y=(y + K / 2.0 + 0.19).to_string() font-size="0.55" font-weight="700" fill=txt text-anchor="middle" pointer-events="none">{idt.clone()}</text> })}
                     </g> }
                 }).collect_view()}
-                {move || home.get().map(|h| { let (cx, cy) = corner(&h); view! { <rect x=xx(cx).to_string() y=yy(cy + 1.0).to_string() width="2" height=K.to_string() fill="none" stroke="#D6001C" stroke-width=move || (thin() * 2.5).max(0.12).to_string() pointer-events="none" /> } })}
+                {move || home.get().map(|h| { let (cx, cy) = corner(&h); view! { <rect x=xx(cx).to_string() y=yy(cy + 1.0).to_string() width="2" height=K.to_string() fill="none" stroke="var(--map-home)" stroke-width=move || (thin() * 2.5).max(0.12).to_string() pointer-events="none" /> } })}
             }) }}
             {move || (kind.get() != "grid").then(|| shapes.get().map(|sh| {
                 let k = kind.get();
@@ -487,7 +487,7 @@ fn MapSvg(
                     {marks.get().into_iter().filter_map(|m| {
                         let id = m.id.clone(); let (id2, id3) = (id.clone(), id.clone());
                         let pick = pick.clone();
-                        let stroke = move || if picked.get() == id2 { "#111" } else { "#fff" };
+                        let stroke = move || if picked.get() == id2 { "var(--ink)" } else { "var(--map-edge)" };
                         if let Some(d) = sh.paths.get(&m.id) {
                             return Some(view! { <path d=d.clone() fill=m.color fill-opacity=m.opacity.unwrap_or(0.75).to_string() stroke=stroke stroke-width=move || (if picked.get() == id3 { thin() * 3.0 } else { thin() }).to_string() on:click=move |_| pick(id.clone()) style="cursor: pointer"><title>{m.title.clone()}</title></path> }.into_any());
                         }
@@ -495,14 +495,14 @@ fn MapSvg(
                         let at = m.at?;
                         Some(view! { <circle cx=xx(at.0).to_string() cy=yy(at.1).to_string() r=move || (view.get().w / 260.0).max(0.25).to_string() fill=m.color stroke=stroke stroke-width=move || (thin() * 1.5).to_string() on:click=move |_| pick(id.clone()) style="cursor: pointer"><title>{m.title.clone()}</title></circle> }.into_any())
                     }).collect_view()}
-                    {(!sh2.lines.is_empty() && k1 != "dxcc").then(|| view! { <path d=sh2.lines.clone() fill="none" stroke=if k1 == "state" { "#9AA6B4" } else { "#6E7C8C" } stroke-width=move || (thin() * if k1 == "state" { 1.0 } else { 1.3 }).to_string() pointer-events="none" /> })}
+                    {(!sh2.lines.is_empty() && k1 != "dxcc").then(|| view! { <path d=sh2.lines.clone() fill="none" stroke=if k1 == "state" { "var(--map-region)" } else { "var(--map-zone)" } stroke-width=move || (thin() * if k1 == "state" { 1.0 } else { 1.3 }).to_string() pointer-events="none" /> })}
                     {let k2 = k3; move || (k2 == "cq" || k2 == "itu" || (k2 == "state" && close.get())).then(|| labels.iter().map(|(id, (lon, lat))| {
                         let lon = *lon; let lat = *lat;
                         let text = if k2 == "state" { id.chars().skip(3).collect::<String>() } else { id.clone() };
                         let st = k2 == "state";
-                        view! { <text x=xx(lon).to_string() y=move || (yy(lat) + font() * 0.35).to_string() font-size=move || (if st { font() * 0.6 } else { font() }).to_string() font-weight="700" fill="#3D4652" opacity="0.6" text-anchor="middle" pointer-events="none">{text}</text> }
+                        view! { <text x=xx(lon).to_string() y=move || (yy(lat) + font() * 0.35).to_string() font-size=move || (if st { font() * 0.6 } else { font() }).to_string() font-weight="700" fill="var(--map-strong)" opacity="0.6" text-anchor="middle" pointer-events="none">{text}</text> }
                     }).collect_view())}
-                    {move || home.get().and_then(|h| sh.paths.get(&h).cloned()).map(|d| view! { <path d=d fill="none" stroke="#D6001C" stroke-width=move || (thin() * 2.5).max(0.12).to_string() pointer-events="none" /> })}
+                    {move || home.get().and_then(|h| sh.paths.get(&h).cloned()).map(|d| view! { <path d=d fill="none" stroke="var(--map-home)" stroke-width=move || (thin() * 2.5).max(0.12).to_string() pointer-events="none" /> })}
                 }
             }))}
         </svg>
@@ -916,24 +916,24 @@ pub fn Grids() -> impl IntoView {
     view! {
         <header style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
             <h1>"Map"</h1>
-            <label class="btn" style="padding-right: 6px"><span style="color: var(--muted)">"Contacts from"</span>
+            <label class="ss-btn" style="padding-right: 6px"><span style="color: var(--muted)">"Contacts from"</span>
                 <select aria-label="Station" on:change=move |e| set_station.run(value_of(&e)) style="border: 0; background: transparent; font: inherit; font-size: 13px; font-weight: 500; color: var(--ink); max-width: 220px">
                     <option value="" selected=move || station.get().is_empty()>"Live station"{live_name}</option>
                     {stations_opts}
                     <option value="all" selected=move || station.get() == "all">"Every station"</option>
                 </select></label>
             <div style="flex: 1"></div>
-            {move || (kind.get() == "grid").then(|| view! { <button type="button" class="btn bp" on:click=find title=if band_sel.get().is_empty() { "Opens Digital showing only stations in a grid you have never contacted on any band" } else { "Opens Digital showing only stations in a grid you have not contacted on the band the radio is on" }>"Look for new grids in FT8"</button> })}
+            {move || (kind.get() == "grid").then(|| view! { <button type="button" class="ss-btn ss-btn-primary" on:click=find title=if band_sel.get().is_empty() { "Opens Digital showing only stations in a grid you have never contacted on any band" } else { "Opens Digital showing only stations in a grid you have not contacted on the band the radio is on" }>"Look for new grids in FT8"</button> })}
         </header>
-        <section class="card" aria-label="Map" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px">
+        <section class="ss-panel" aria-label="Map" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px">
             <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
                 <Seg label="Map" value=Signal::derive(move || kind.get()) options=kind_opts on_change=on_kind />
                 <span style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted)" title="Whose confirmations count as confirmed on this map. Either: LoTW or QRZ is enough.">"Confirmed by "<Seg label="Confirmed by" value=via options=via_opts.clone() on_change=pick_via /></span>
                 <div style="flex: 1"></div>
                 {move || station.get().is_empty().then(|| view! {
                     <span style="font-size: 13px; color: var(--muted)">"Heard"</span>
-                    <button type="button" class=move || if layers.get().iter().any(|x| x == "rx") { "btn bp" } else { "btn" } aria-pressed=move || layers.get().iter().any(|x| x == "rx").to_string() on:click=move |_| toggle("rx") title="Stations WSJT-X decoded here">"By me"</button>
-                    <button type="button" class=move || if layers.get().iter().any(|x| x == "tx") { "btn bp" } else { "btn" } aria-pressed=move || layers.get().iter().any(|x| x == "tx").to_string() on:click=move |_| toggle("tx") title="Stations that reported hearing you to PSK Reporter or WSPRnet">"Heard me"</button>
+                    <button type="button" class=move || if layers.get().iter().any(|x| x == "rx") { "ss-btn ss-btn-primary" } else { "ss-btn" } aria-pressed=move || layers.get().iter().any(|x| x == "rx").to_string() on:click=move |_| toggle("rx") title="Stations WSJT-X decoded here">"By me"</button>
+                    <button type="button" class=move || if layers.get().iter().any(|x| x == "tx") { "ss-btn ss-btn-primary" } else { "ss-btn" } aria-pressed=move || layers.get().iter().any(|x| x == "tx").to_string() on:click=move |_| toggle("tx") title="Stations that reported hearing you to PSK Reporter or WSPRnet">"Heard me"</button>
                     {move || (!layers.get().is_empty()).then(|| view! { <Seg label="Heard in the last" value=Signal::derive(move || span.get()) options=so.get_value() on_change=set_span /> })}
                 })}
             </div>
@@ -946,22 +946,22 @@ pub fn Grids() -> impl IntoView {
                     <div style="display: flex; gap: 6px; flex-wrap: wrap" role="group" aria-label="Band">
                         {move || { let d = d.get().unwrap_or_default(); let all = d.regions.iter().filter(|r| !r.contacts.is_empty()).count(); std::iter::once((String::new(), all)).chain(tally.get()).map(|(b, c)| {
                             let (b1, b2, b3) = (b.clone(), b.clone(), b.clone());
-                            view! { <button type="button" class=move || if b1 == band_sel.get() { "btn bp" } else { "btn" } aria-pressed=move || (b2 == band_sel.get()).to_string() on:click=move |_| set_band.run(b3.clone())>{if b.is_empty() { "All bands".to_string() } else { band(&b) }}" "<span class="m" style="opacity: 0.75">{n(c as i64)}</span></button> }
+                            view! { <button type="button" class=move || if b1 == band_sel.get() { "ss-btn ss-btn-primary" } else { "ss-btn" } aria-pressed=move || (b2 == band_sel.get()).to_string() on:click=move |_| set_band.run(b3.clone())>{if b.is_empty() { "All bands".to_string() } else { band(&b) }}" "<span class="m">{n(c as i64)}</span></button> }
                         }).collect_view() }}
                     </div>
                     <div style="display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap">
                         <span><b class="m" style="font-size: 20px">{move || n(counts.get().0 as i64)}</b>" "<span style="font-size: 13px; color: var(--muted)">{move || { let (c, f) = counts.get(); let b = band_sel.get(); format!("{}{}, {} confirmed{}", if c == 1 { meta.get().2 } else { meta.get().3 }, if b.is_empty() { String::new() } else { format!(" on {}", band(&b)) }, n(f as i64), if heard_on.get() { format!(", {} heard but {}", n(built.get().1 as i64), if b.is_empty() { "never contacted".to_string() } else { format!("not contacted on {}", band(&b)) }) } else { String::new() }) }}</span></span>
                         <div style="flex: 1"></div>
                         <Seg label="Area" value=area_value options=area_opts.clone() on_change=Callback::new(move |v: String| { if let Some(x) = views().iter().find(|x| x.0 == v) { view_sig.set(x.2); } }) />
-                        <button type="button" class="btn" aria-label="Zoom in" on:click=move |_| zoom(0.6)>"+"</button>
-                        <button type="button" class="btn" aria-label="Zoom out" on:click=move |_| zoom(1.0 / 0.6)>"−"</button>
+                        <button type="button" class="ss-btn" aria-label="Zoom in" on:click=move |_| zoom(0.6)>"+"</button>
+                        <button type="button" class="ss-btn" aria-label="Zoom out" on:click=move |_| zoom(1.0 / 0.6)>"−"</button>
                     </div>
                     <MapSvg kind=kind shapes=shapes view=view_sig marks=marks home=home picked=Signal::derive(move || picked.get()) on_pick=Callback::new(move |id: String| { let cur = picked.get_untracked(); set_picked.run(if id == cur { String::new() } else { id }); }) label=label />
-                    <div style="display: flex; gap: 6px 16px; flex-wrap: wrap; font-size: 12px; color: var(--ink2)">
+                    <div style="display: flex; gap: 6px 16px; flex-wrap: wrap; font-size: 12px; color: var(--ink-2)">
                         {move || { let v = via.get(); let b = band_sel.get(); let ho = heard_on.get(); let l = layers.get(); let (rx, tx) = (l.iter().any(|x| x == "rx"), l.iter().any(|x| x == "tx")); let k = kind.get(); let m = meta.get(); let d = d.get().unwrap_or_default(); view! {
                             {key(C_CONFIRMED, format!("Confirmed ({})", via_name(&v)), "")}{key(C_WORKED, "Contacted, not confirmed".to_string(), "")}{(!b.is_empty()).then(|| key(C_OTHER, "Contacted on other bands only".into(), ""))}
                             {(ho && rx).then(|| key(C_RX, "Heard here, not contacted".into(), ""))}{(ho && tx).then(|| key(C_TX, (if rx { "Only heard you, not contacted" } else { "Heard you, not contacted" }).to_string(), ""))}
-                            {(k == "grid" && station.get().is_empty()).then(|| key(C_NOW, "New, heard now".into(), ""))}{key("transparent", "You".into(), "border: 2px solid #D6001C")}
+                            {(k == "grid" && station.get().is_empty()).then(|| key(C_NOW, "New, heard now".into(), ""))}{key("transparent", "You".into(), "border: 2px solid var(--map-home)")}
                             {(d.unplaced > 0).then(|| view! { <span style="color: var(--muted)">{n(d.unplaced)}" of "{n(d.total)}" contacts "{if k == "grid" { "have no grid in the log".to_string() } else { format!("could not be placed in a {}", m.2) }}", so they are not on the map."</span> })}
                         } }}
                     </div>
@@ -977,11 +977,11 @@ pub fn Grids() -> impl IntoView {
             let rows = contacts.iter().map(|c| {
                         let by: Vec<String> = [(c.lotw, "LoTW"), (c.qrz, "QRZ"), (c.clublog, "Club Log")].into_iter().filter(|x| x.0).map(|x| x.1.to_string()).collect();
                         let dt = date(&c.at);
-                        view! { <div style="display: flex; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line2); font-size: 13px; flex-wrap: wrap"><CallLink call=c.call.clone() /><span>{band(&c.band)}" "{c.mode.clone()}</span><A to=format!("/qso/{}", c.id)>{dt}</A><span class=if c.confirmed { "chip ok" } else { "chip" }>{if by.is_empty() { "Not confirmed".to_string() } else { format!("Confirmed: {}", by.join(", ")) }}</span></div> }
+                        view! { <div style="display: flex; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; flex-wrap: wrap"><CallLink call=c.call.clone() /><span>{band(&c.band)}" "{c.mode.clone()}</span><A to=format!("/qso/{}", c.id)>{dt}</A><span class=if c.confirmed { "ss-tag ss-good" } else { "ss-tag" }>{if by.is_empty() { "Not confirmed".to_string() } else { format!("Confirmed: {}", by.join(", ")) }}</span></div> }
                     }).collect_view();
             view! {
-                <section class="card" aria-label=name.clone() style="padding: 14px 16px">
-                    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap"><h2 class=if k == "grid" { "m" } else { "" }>{name.clone()}</h2><span style="font-size: 13px; color: var(--muted)">{if nc > 0 { format!("{} contact{}", n(nc as i64), if nc == 1 { "" } else { "s" }) } else { "Never contacted".to_string() }}</span><div style="flex: 1"></div><button type="button" class="btn" on:click=move |_| set_picked.run(String::new())>"Close"</button></div>
+                <section class="ss-panel" aria-label=name.clone() style="padding: 14px 16px">
+                    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap"><h2 class=if k == "grid" { "m" } else { "" }>{name.clone()}</h2><span style="font-size: 13px; color: var(--muted)">{if nc > 0 { format!("{} contact{}", n(nc as i64), if nc == 1 { "" } else { "s" }) } else { "Never contacted".to_string() }}</span><div style="flex: 1"></div><button type="button" class="ss-btn" on:click=move |_| set_picked.run(String::new())>"Close"</button></div>
                     {(!now_calls.is_empty()).then(|| view! { <div style="font-size: 13px; padding-top: 6px">"Heard now on "{band(&air_band.get())}": "{now_calls.iter().map(|c| view! { <span style="margin-right: 8px"><CallLink call=c.clone() /></span> }).collect_view()}</div> })}
                     {[("rx", heard.rx.clone()), ("tx", heard.tx.clone())].into_iter().filter_map(|(s, h)| h.map(|h| (s, h))).map(|(s, h)| view! {
                         <div style="padding-top: 8px">
@@ -995,8 +995,8 @@ pub fn Grids() -> impl IntoView {
             }
         })}
         {move || { let nw = now.get(); (kind.get() == "grid" && station.get().is_empty() && !nw.is_empty()).then(|| view! {
-            <section class="card" aria-label="New grids heard now" style="padding: 14px 16px">
-                <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap"><h2>"New grids heard now"</h2><span class="chip">{band(&air_band.get())}</span></div>
+            <section class="ss-panel" aria-label="New grids heard now" style="padding: 14px 16px">
+                <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap"><h2>"New grids heard now"</h2><span class="ss-tag">{band(&air_band.get())}</span></div>
                 <div style=format!("display: grid; grid-template-columns: repeat(auto-fill, minmax({}px, 1fr)); gap: 4px 16px; padding-top: 8px; font-size: 13px", if narrow.get() { 140 } else { 180 })>
                     {nw.iter().map(|(g, calls)| view! { <div><b class="m">{g.clone()}</b>" "{calls.iter().map(|c| view! { <span style="margin-left: 6px"><CallLink call=c.clone() /></span> }).collect_view()}</div> }).collect_view()}
                 </div>

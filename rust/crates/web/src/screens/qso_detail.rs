@@ -121,10 +121,10 @@ fn strip_ns(e: &str) -> String {
     e.strip_prefix("Not sent: ").unwrap_or(e).to_string()
 }
 fn timeline(q: &Qso) -> Vec<Ev> {
-    const G: &str = "#28A745";
-    const B: &str = "#0071E3";
-    const N: &str = "#C7C7CC";
-    const R: &str = "#B0001A";
+    const G: &str = "var(--data-green)";
+    const B: &str = "var(--data-blue)";
+    const N: &str = "var(--line-strong)";
+    const R: &str = "var(--bad-ink)";
     let mut out = vec![ev("Logged", source(&q.source), date(&q.time), N)];
     let f = |k: &str| q.field(k).to_string();
     let busted = q.field("APP_W1GIV_BUSTED") == "Y";
@@ -200,7 +200,7 @@ fn timeline(q: &Qso) -> Vec<Ev> {
         ));
     }
     if let Some(z) = q.qrz.as_ref().filter(|z| z.linked != Some(false)) {
-        const Q: &str = "#7A5AF8";
+        const Q: &str = "var(--data-violet)";
         let logid = z.logid.clone().filter(|l| !l.is_empty());
         if let Some(u) = z.uploaded_at.as_ref().filter(|u| !u.is_empty()) {
             out.push(ev(
@@ -446,9 +446,9 @@ fn Crumb(id: i64, q: Option<Qso>, list: String) -> impl IntoView {
     let l2 = list.clone();
     let step = move |to: Option<i64>, text: &'static str| match to {
         None => {
-            view! { <button class="btn" type="button" disabled=true>{text}</button> }.into_any()
+            view! { <button class="ss-btn" type="button" disabled=true>{text}</button> }.into_any()
         }
-        Some(t) => view! { <A class="btn" to=qso_url(t, &l2)>{text}</A> }.into_any(),
+        Some(t) => view! { <A class="ss-btn" to=qso_url(t, &l2)>{text}</A> }.into_any(),
     };
     view! { <nav aria-label="Breadcrumb" style="font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
         <span><A to=book style="text-decoration: none">"Logbook"</A>" "<span aria-hidden="true">"›"</span>" "{match &q { Some(q) => q.call.clone(), None => format!("QSO {id}") }}</span>
@@ -485,18 +485,18 @@ pub fn QsoDetail(id: i64) -> impl IntoView {
             }
         );
         if let Some(e) = st.error.clone() {
-            return view! { <Crumb id=id q=None list=list.clone() /><section class="card"><Failed error=e retry=one.reloader() /></section> }.into_any();
+            return view! { <Crumb id=id q=None list=list.clone() /><section class="ss-panel"><Failed error=e retry=one.reloader() /></section> }.into_any();
         }
         match st.data.clone() {
-            None => view! { <Crumb id=id q=None list=list.clone() /><section class="card"><Loading /></section> }.into_any(),
-            Some(None) => view! { <Crumb id=id q=None list=list.clone() /><section class="card"><div class="empty">"This QSO does not exist. "<A to=book>"Back to the logbook"</A></div></section> }.into_any(),
+            None => view! { <Crumb id=id q=None list=list.clone() /><section class="ss-panel"><Loading /></section> }.into_any(),
+            Some(None) => view! { <Crumb id=id q=None list=list.clone() /><section class="ss-panel"><div class="ss-empty">"This QSO does not exist. "<A to=book>"Back to the logbook"</A></div></section> }.into_any(),
             Some(Some(q)) => view! { <Crumb id=id q=Some(q.clone()) list=list.clone() /><Detail q=q list=list.clone() on_changed=one.reloader() /> }.into_any(),
         }
     }
 }
 
 fn kv(rows: Vec<(&'static str, Option<AnyView>, bool)>) -> impl IntoView {
-    view! { <div class="kv">{rows.into_iter().filter_map(|(k, v, m)| v.map(|v| view! { <span>{k}</span><span class=m.then_some("m") style="min-width: 0; overflow-wrap: anywhere">{v}</span> })).collect_view()}</div> }
+    view! { <dl class="ss-kv">{rows.into_iter().filter_map(|(k, v, m)| v.map(|v| view! { <dt>{k}</dt><dd class=m.then_some("m") style="min-width: 0; overflow-wrap: anywhere">{v}</dd> })).collect_view()}</dl> }
 }
 fn s(x: impl Into<String>) -> Option<AnyView> {
     let x: String = x.into();
@@ -810,7 +810,7 @@ fn Detail(q: Qso, list: String, on_changed: Callback<()>) -> impl IntoView {
         })
     };
     let _ = titled;
-    let mine_profile = match &st2 { Some(s) => Some(view! { {s.name.clone()}" · "{s.grid.clone()}{s.archive.then(|| view! { " "<span class="chip">"Archive"</span> })} }.into_any()), None => s(q.station.clone()) };
+    let mine_profile = match &st2 { Some(s) => Some(view! { {s.name.clone()}" · "{s.grid.clone()}{s.archive.then(|| view! { " "<span class="ss-tag">"Archive"</span> })} }.into_any()), None => s(q.station.clone()) };
     let span_t = |lbl: String, t: String, extra: String| -> AnyView {
         view! { <span title=t>{lbl}{extra}</span> }.into_any()
     };
@@ -944,7 +944,12 @@ fn Detail(q: Qso, list: String, on_changed: Callback<()>) -> impl IntoView {
     let outlook_q = qrz_outlook(&q);
     let q_edit = q.clone();
     let archive = st.as_ref().map_or(false, |x| x.archive);
-    let (l_book, l_edit) = (list.clone(), list.clone());
+    let l_book = if list.is_empty() {
+        "/logbook".to_string()
+    } else {
+        format!("/logbook?{list}")
+    };
+    let l_edit = list.clone();
     let corrected_by = f("APP_W1GIV_CORRECTED_BY");
     let contest = f("CONTEST_ID");
     let call_for_others = q_call.clone();
@@ -979,22 +984,22 @@ fn Detail(q: Qso, list: String, on_changed: Callback<()>) -> impl IntoView {
         <header style="display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap">
             <div style="min-width: 0">
                 <h1 class="m" style="font-size: 38px; font-weight: 600; letter-spacing: -0.02em; line-height: 1"><CallLink call=q_call.clone() class="" /></h1>
-                {(!sub.is_empty()).then(|| view! { <div style="font-size: 15px; color: var(--ink2); margin-top: 6px">{sub.clone()}</div> })}
+                {(!sub.is_empty()).then(|| view! { <div style="font-size: 15px; color: var(--ink-2); margin-top: 6px">{sub.clone()}</div> })}
             </div>
             <div style="display: flex; gap: 6px; padding-bottom: 4px; flex-wrap: wrap">
                 <span class=chip_cls(lstate.kind)>{lstate.label}{if q.lotw.confirmed { " · LoTW" } else { "" }}</span>
                 {z.as_ref().map(|z| view! { <span class=chip_cls(z.kind) title=z.title.clone()>"QRZ · "{z.label}</span> })}
-                {archive.then(|| view! { <span class="chip">"Archive station"</span> })}
-                {(!contest.is_empty()).then(|| view! { <span class="chip info">{contest.clone()}</span> })}
+                {archive.then(|| view! { <span class="ss-tag">"Archive station"</span> })}
+                {(!contest.is_empty()).then(|| view! { <span class="ss-tag ss-info">{contest.clone()}</span> })}
             </div>
             <div style="flex: 1"></div>
-            {busted.then(|| { let ub = ub.clone(); view! { <button class="btn" type="button" on:click=move |_| ub()>"Undo busted"</button> } })}
-            {(!busted).then(|| view! { <button class="btn" type="button" on:click=move |_| editing.update(|e| *e = !*e)>{move || if editing.get() { "Close" } else { "Edit" }}</button> })}
-            {(!busted).then(|| { let rm = rm.clone(); view! { <button class="btn" type="button" on:click=move |_| rm()>{if sent { "Mark busted" } else { "Delete" }}</button> } })}
-            <A class="btn" to=l_book>"Back to logbook"</A>
+            {busted.then(|| { let ub = ub.clone(); view! { <button class="ss-btn" type="button" on:click=move |_| ub()>"Undo busted"</button> } })}
+            {(!busted).then(|| view! { <button class="ss-btn" type="button" on:click=move |_| editing.update(|e| *e = !*e)>{move || if editing.get() { "Close" } else { "Edit" }}</button> })}
+            {(!busted).then(|| { let rm = rm.clone(); view! { <button class="ss-btn" type="button" on:click=move |_| rm()>{if sent { "Mark busted" } else { "Delete" }}</button> } })}
+            <A class="ss-btn" to=l_book>"Back to logbook"</A>
         </header>
         {move || { let t = msg.get(); (!t.is_empty()).then(|| view! { <div class="soft" role="status" style="padding: 8px 12px; font-size: 13px">{t}</div> }) }}
-        {busted.then(|| view! { <div class="soft" role="status" style="padding: 8px 12px; font-size: 13px; color: #9A3D00">
+        {busted.then(|| view! { <div class="soft" role="status" style="padding: 8px 12px; font-size: 13px; color: var(--warn-ink)">
             "This QSO is marked busted. "{if sent { "It stays in LoTW as it was sent, but it" } else { "It" }}" no longer counts for awards and is off QRZ."
             {(!corrected_by.is_empty()).then(|| view! { " The corrected contact is "<A to=format!("/qso/{corrected_by}")>"QSO "{corrected_by.clone()}</A>"." })}</div> })}
         {move || editing.get().then(|| { let l = l_edit.clone(); view! { <EditQso q=q_edit.clone() archive=archive on_cancel=Callback::new(move |_| editing.set(false)) on_done=Callback::new(move |r: logentry::Edited| {
@@ -1003,20 +1008,20 @@ fn Detail(q: Qso, list: String, on_changed: Callback<()>) -> impl IntoView {
             else { msg.set("Saved.".into()); on_changed.run(()); } }) /> } })}
 
         <div class="qd-g3" style="display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px">
-            <section class="card" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
+            <section class="ss-panel" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
                 <h2>"Contact"</h2>
                 {move || kv(vec![
                     ("Date", s(date(&q_time)), true), ("Time on / off", s(time_txt.clone()), true), ("Frequency", s(freq_txt.clone()), true),
                     ("Band · mode", s(format!("{} · {}", band_name(&q.band), q_mode)), false), ("RST sent / rcvd", s(rst.clone()), true), ("Distance", s(dist.clone()), true),
                     ("DXCC", contact_dxcc(), false), ("County", s(cnty.clone()), false), ("Zones", s(zones.clone()), false)])}
             </section>
-            <section class="card" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
+            <section class="ss-panel" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
                 <h2>"My station"</h2>
                 {kv(mine_rows)}
             </section>
-            <section class="card" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
+            <section class="ss-panel" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
                 <h2>"Confirmations"</h2>
-                <div style="display: grid; grid-template-columns: 44px 1fr; gap: 6px 10px; font-size: 13px; background: var(--soft); border-radius: 10px; padding: 10px 12px">
+                <div style="display: grid; grid-template-columns: 44px 1fr; gap: 6px 10px; font-size: 13px; background: var(--sunken); border-radius: 10px; padding: 10px 12px">
                     <b style="font-weight: 600">"LoTW"</b><span>{outlook_l}</span>
                     {(!outlook_q.is_empty()).then(|| view! { <b style="font-weight: 600">"QRZ"</b><span>{outlook_q.clone()}</span> })}
                 </div>
@@ -1030,21 +1035,21 @@ fn Detail(q: Qso, list: String, on_changed: Callback<()>) -> impl IntoView {
         </div>
 
         <div class="qd-g2" style="display: grid; grid-template-columns: 2fr 1fr; gap: 16px; align-items: start">
-            <details class="card" aria-label="All fields" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
+            <details class="ss-panel" aria-label="All fields" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
                 <summary style="cursor: pointer; display: flex; align-items: center; gap: 8px; flex-wrap: wrap"><h2 style="display: inline">{rest_title}</h2><div style="flex: 1"></div><span style="font-size: 12px; color: var(--muted)">"Show the raw record, station defaults included"</span></summary>
                 {if rest_empty { view! { <div style="font-size: 13px; color: var(--muted)">"Every field is shown above."</div> }.into_any() } else {
-                    view! { <div class="kv qd-kv" style="grid-template-columns: minmax(120px,max-content) minmax(0,1fr)">
-                        {rest_rows.into_iter().map(|(k, v)| view! { <span class="m" style="font-size: 12px">{k}</span><span class="m" style="font-size: 12px; min-width: 0; overflow-wrap: anywhere">{v}</span> }).collect_view()}</div> }.into_any() }}
+                    view! { <dl class="ss-kv qd-kv" style="grid-template-columns: minmax(120px,max-content) minmax(0,1fr)">
+                        {rest_rows.into_iter().map(|(k, v)| view! { <dt class="m" style="font-size: 12px">{k}</dt><dd class="m" style="font-size: 12px; min-width: 0; overflow-wrap: anywhere">{v}</dd> }).collect_view()}</dl> }.into_any() }}
             </details>
             <div style="display: flex; flex-direction: column; gap: 16px; min-width: 0">
                 <LookupCard call=q_call.clone() state=lk />
                 <PaperCard qso_id=q.id />
-                <section class="card" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 8px">
+                <section class="ss-panel" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 8px">
                     <h2>"Notes"</h2>
                     {if notes.is_empty() { view! { <p style="margin: 0; font-size: 13px; color: var(--muted)">"No comment or notes on this contact."</p> }.into_any() }
-                     else { notes.iter().map(|t| view! { <p style="margin: 0; font-size: 13px; color: var(--ink2); line-height: 1.5">{t.clone()}</p> }).collect_view().into_any() }}
+                     else { notes.iter().map(|t| view! { <p style="margin: 0; font-size: 13px; color: var(--ink-2); line-height: 1.5">{t.clone()}</p> }).collect_view().into_any() }}
                 </section>
-                <section class="card" aria-label=format!("Other contacts with {}", q_call.clone()) style="overflow: hidden">
+                <section class="ss-panel" aria-label=format!("Other contacts with {}", q_call.clone()) style="overflow: hidden">
                     <div style="padding: 14px 16px 6px; display: flex; gap: 8px; align-items: center"><h2 style="flex: 1">"Other contacts with "{q_call.clone()}</h2><A to=format!("/logbook?q={}", enc(&call_for_others)) style="font-size: 12px">"Open in logbook"</A></div>
                     {let q_call_in = q_call.clone(); move || { let q_call = q_call_in.clone(); let st = others.state.get();
                         if let Some(e) = st.error.clone() { return view! { <Failed error=e retry=others.reloader() /> }.into_any(); }
@@ -1052,7 +1057,7 @@ fn Detail(q: Qso, list: String, on_changed: Callback<()>) -> impl IntoView {
                         let rows = other_rows();
                         view! {
                             {if rows.is_empty() { view! { <div style="padding: 6px 16px 16px; font-size: 13px; color: var(--muted)">"This is the only contact with "{q_call.clone()}"."</div> }.into_any() } else {
-                                view! { <table><tbody>{rows.into_iter().map(|r| { let id = r.id; let rl = logsvc::lotw_state(&r); let d0 = date(&r.time); view! {
+                                view! { <table class="ss-table"><tbody>{rows.into_iter().map(|r| { let id = r.id; let rl = logsvc::lotw_state(&r); let d0 = date(&r.time); view! {
                                     <tr class="click" on:click=move |_| go(&format!("/qso/{id}"))>
                                         <td class="m"><A to=format!("/qso/{id}") on_click=Callback::new(|_| ()) style="text-decoration: none">{d0}</A></td>
                                         <td>{band_name(&r.band)}" · "{r.mode_name()}</td>
@@ -1063,23 +1068,23 @@ fn Detail(q: Qso, list: String, on_changed: Callback<()>) -> impl IntoView {
             </div>
         </div>
         <style>"@media (max-width: 1180px) { .qd-g3, .qd-g2 { grid-template-columns: minmax(0,1fr) !important; } }
-            @media (max-width: 520px) { .qd-kv { grid-template-columns: minmax(0,1fr) !important; gap: 2px 0 !important; } .qd-kv > span:nth-child(even) { margin-bottom: 8px; } }"</style>
+            @media (max-width: 520px) { .qd-kv { grid-template-columns: minmax(0,1fr) !important; gap: 2px 0 !important; } .qd-kv > dd { margin-bottom: 8px; } }"</style>
     }
 }
 fn chip_cls(kind: &str) -> &'static str {
     match kind {
-        "confirmed" => "chip ok",
-        "waiting" => "chip warn",
-        "sent" | "there" | "matched" => "chip info",
-        "problem" => "chip bad",
-        _ => "chip",
+        "confirmed" => "ss-tag ss-good",
+        "waiting" => "ss-tag ss-warn",
+        "sent" | "there" | "matched" => "ss-tag ss-info",
+        "problem" => "ss-tag ss-bad",
+        _ => "ss-tag",
     }
 }
 
 #[component]
 fn LookupCard(call: String, state: Load<Lookup>) -> impl IntoView {
     let call2 = call.clone();
-    view! { <section class="card" aria-label=format!("Lookup for {}", call.clone()) style="padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; min-width: 0">
+    view! { <section class="ss-panel" aria-label=format!("Lookup for {}", call.clone()) style="padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; min-width: 0">
         {move || { let st = state.state.get(); let l = st.data.clone();
             view! {
                 <div style="display: flex; align-items: center; gap: 8px"><h2>"Lookup"</h2><div style="flex: 1"></div>
@@ -1195,10 +1200,10 @@ fn lookup_body(call: &str, l: Lookup) -> impl IntoView {
     let qsl_l = lookup::qsl_line(&l.qsl);
     view! {
         {(!l.found).then(|| view! { <div style="font-size: 13px; color: var(--muted)">"No license record found for "{l.home_call.clone().unwrap_or(call.to_string())}"."{if has_rows { " Country from the callsign prefix." } else { "" }}</div> })}
-        {has_rows.then(|| view! { <div class="kv" style="grid-template-columns: minmax(96px,max-content) minmax(0,1fr)">
-            {rows.into_iter().map(|(k, v, src)| view! { <span>{k}</span><span style="min-width: 0; overflow-wrap: anywhere">{v}<span style="display: block; font-size: 11px; color: var(--muted)">{src}</span></span> }).collect_view()}</div> })}
+        {has_rows.then(|| view! { <dl class="ss-kv" style="grid-template-columns: minmax(96px,max-content) minmax(0,1fr)">
+            {rows.into_iter().map(|(k, v, src)| view! { <dt>{k}</dt><dd style="min-width: 0; overflow-wrap: anywhere">{v}<span style="display: block; font-size: 11px; color: var(--muted)">{src}</span></dd> }).collect_view()}</dl> })}
         {qsl_l.map(|t| view! { <div style="font-size: 13px"><span style="color: var(--muted)">"QSL: "</span>{t}</div> })}
-        {l.address.as_ref().filter(|a| !a.lines.is_empty()).map(|a| view! { <div style="font-size: 13px; line-height: 1.45"><div class="lbl" style="margin-bottom: 2px">"Mailing address"</div>{a.lines.iter().map(|x| view! { <div>{x.clone()}</div> }).collect_view()}</div> })}
+        {l.address.as_ref().filter(|a| !a.lines.is_empty()).map(|a| view! { <div style="font-size: 13px; line-height: 1.45"><div class="ss-label" style="margin-bottom: 2px">"Mailing address"</div>{a.lines.iter().map(|x| view! { <div>{x.clone()}</div> }).collect_view()}</div> })}
         {l.found.then(|| view! { <a href=l.qrz_url.clone() target="_blank" rel="noreferrer" style="font-size: 13px">"Open on QRZ"</a> })}
         {(!failed.is_empty()).then(|| view! { <div style="font-size: 12px; color: var(--muted)">{failed.join(". ")}</div> })}
     }
@@ -1216,7 +1221,7 @@ fn PaperCard(qso_id: i64) -> impl IntoView {
         }
         Err(e) => err.sset(e.message),
     };
-    view! { <section class="card" aria-label="Paper card" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 10px">
+    view! { <section class="ss-panel" aria-label="Paper card" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 10px">
         <div style="display: flex; align-items: center; gap: 8px"><h2>"Paper card"</h2><div style="flex: 1"></div><A to="/qsl" style="font-size: 12px">"QSL Cards"</A></div>
         {move || { let s = st.state.get();
             if let Some(e) = s.error.clone() { return view! { <Failed error=e retry=st.reloader() /> }.into_any(); }
@@ -1224,12 +1229,12 @@ fn PaperCard(qso_id: i64) -> impl IntoView {
             match d.card {
                 None => { let w = d.warnings.clone(); let w2 = w.clone(); view! {
                     <div style="font-size: 13px; color: var(--muted)">"No card sent or received for this contact."</div>
-                    {(!w.is_empty()).then(|| view! { <ul style="margin: 0; padding-left: 18px; font-size: 12px; color: #9A3D00">{w.iter().map(|x| view! { <li>{x.clone()}</li> }).collect_view()}</ul> })}
+                    {(!w.is_empty()).then(|| view! { <ul style="margin: 0; padding-left: 18px; font-size: 12px; color: var(--warn-ink)">{w.iter().map(|x| view! { <li>{x.clone()}</li> }).collect_view()}</ul> })}
                     <div style="display: flex; gap: 8px; flex-wrap: wrap">
-                        <button class="btn" type="button" on:click=move |_| { let w = w2.clone(); spawn_local(async move {
+                        <button class="ss-btn" type="button" on:click=move |_| { let w = w2.clone(); spawn_local(async move {
                             if !w.is_empty() && !confirm(Ask { title: "Queue a card anyway?".into(), body: Some(w.join(" ")), action: Some("Queue it".into()), danger: false }).await { return; }
                             act(qsl::queue(&serde_json::json!({ "qsoId": qso_id })).await); }); }>"Queue a card"</button>
-                        <button class="btn" type="button" on:click=move |_| spawn_local(async move { act(qsl::received(qso_id, &serde_json::json!({})).await); })>"Their card arrived"</button>
+                        <button class="ss-btn" type="button" on:click=move |_| spawn_local(async move { act(qsl::received(qso_id, &serde_json::json!({})).await); })>"Their card arrived"</button>
                     </div> }.into_any() }
                 Some(c) => { let (id, sent, queued, rcvd) = (c.id, c.sent_at.is_some(), c.queued_at.is_some(), c.rcvd_at.is_some()); view! {
                     <div style="display: grid; grid-template-columns: 90px 1fr; gap: 6px 12px; font-size: 13px">
@@ -1237,12 +1242,12 @@ fn PaperCard(qso_id: i64) -> impl IntoView {
                         <span style="color: var(--muted)">"Sent"</span><span>{match &c.sent_at { Some(a) => format!("{}{}", a.chars().take(10).collect::<String>(), c.postage_cents.filter(|p| *p > 0).map(|p| format!(" · {}", qsl::dollars(p))).unwrap_or_default()), None => if queued { "Queued to send".into() } else { "Not sending".into() } }}</span>
                         <span style="color: var(--muted)">"Received"</span><span>{match &c.rcvd_at { Some(a) => a.chars().take(10).collect::<String>(), None => match c.waiting_days { Some(d) => format!("Waiting {d} days"), None => "No".into() } }}</span>
                     </div>
-                    {c.scans.first().map(|s| view! { <a href=qsl::scan_url(*s) target="_blank" rel="noreferrer"><img src=qsl::scan_url(*s) alt=format!("QSL card from {}", c.qso.call) style="width: 100%; border-radius: 8px; border: 1px solid var(--line2)" /></a> })}
+                    {c.scans.first().map(|s| view! { <a href=qsl::scan_url(*s) target="_blank" rel="noreferrer"><img src=qsl::scan_url(*s) alt=format!("QSL card from {}", c.qso.call) style="width: 100%; border-radius: 8px; border: 1px solid var(--line)" /></a> })}
                     <div style="display: flex; gap: 8px; flex-wrap: wrap">
-                        {(!sent && queued).then(|| view! { <button class="btn" type="button" on:click=move |_| spawn_local(async move { act(qsl::update(id, &serde_json::json!({ "sent": {} })).await); })>"Mark mailed"</button> })}
-                        {(!rcvd).then(|| view! { <button class="btn" type="button" on:click=move |_| spawn_local(async move { act(qsl::update(id, &serde_json::json!({ "rcvd": {} })).await); })>"Their card arrived"</button> })}
+                        {(!sent && queued).then(|| view! { <button class="ss-btn" type="button" on:click=move |_| spawn_local(async move { act(qsl::update(id, &serde_json::json!({ "sent": {} })).await); })>"Mark mailed"</button> })}
+                        {(!rcvd).then(|| view! { <button class="ss-btn" type="button" on:click=move |_| spawn_local(async move { act(qsl::update(id, &serde_json::json!({ "rcvd": {} })).await); })>"Their card arrived"</button> })}
                     </div> }.into_any() }
             } }}
-        {move || { let e = err.get(); (!e.is_empty()).then(|| view! { <div role="status" style="font-size: 12px; color: #9A3D00">{e}</div> }) }}
+        {move || { let e = err.get(); (!e.is_empty()).then(|| view! { <div role="status" style="font-size: 12px; color: var(--warn-ink)">{e}</div> }) }}
     </section> }
 }

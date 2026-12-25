@@ -868,14 +868,14 @@ pub fn Digital() -> impl IntoView {
                 <Seg label="Detail" value=Signal::derive(move || if advanced.get() { "a".to_string() } else { "s".to_string() }) options=pairs(&[("s", "Simple"), ("a", "Advanced")]) on_change=toggle_advanced />
                 <div style="flex: 1"></div>
                 {move || if !ws.err.get().is_empty() {
-                    view! { <span class="chip bad" role="alert" title=ws.err.get()>"Server not answering, this is the last it said"</span> }.into_any()
+                    view! { <span class="ss-tag ss-bad" role="alert" title=ws.err.get()>"Server not answering, this is the last it said"</span> }.into_any()
                 } else if let Some(i) = inst.get() {
                     if narrow.get() && i.online { ().into_any() } else {
-                        view! { <span class=if i.online { "chip ok" } else { "chip warn" }><span style=format!("width: 6px; height: 6px; border-radius: 50%; background: {}", if i.online { "var(--green)" } else { "#C77700" })></span>{format!("{}{}{}", i.id, if i.version.is_empty() { String::new() } else { format!(" {}", i.version) }, if i.online { "" } else { " · not heard for a minute" })}</span> }.into_any()
+                        view! { <span class=if i.online { "ss-tag ss-good" } else { "ss-tag ss-warn" }><span style=format!("width: 6px; height: 6px; border-radius: 50%; background: {}", if i.online { "var(--good-ink)" } else { "var(--warn-ink)" })></span>{format!("{}{}{}", i.id, if i.version.is_empty() { String::new() } else { format!(" {}", i.version) }, if i.online { "" } else { " · not heard for a minute" })}</span> }.into_any()
                     }
-                } else if data.get().is_some() { view! { <span class="chip">"WSJT-X not linked"</span> }.into_any() } else { ().into_any() }}
+                } else if data.get().is_some() { view! { <span class="ss-tag">"WSJT-X not linked"</span> }.into_any() } else { ().into_any() }}
                 {move || { let s = alerts.said.get(); s.first().cloned().filter(|x| !narrow.get() && now.get() - x.at < 120_000.0).map(|x| view! {
-                    <span class=if x.kind == AlertKind::Problem { "chip bad" } else { "chip info" } title=format!("The last sound: {}", x.kind.sound().to_lowercase()) style="min-width: 0; max-width: 420px; overflow: hidden; text-overflow: ellipsis">{x.text.clone()}</span> }) }}
+                    <span class=if x.kind == AlertKind::Problem { "ss-tag ss-bad" } else { "ss-tag ss-info" } title=format!("The last sound: {}", x.kind.sound().to_lowercase()) style="min-width: 0; max-width: 420px; overflow: hidden; text-overflow: ellipsis">{x.text.clone()}</span> }) }}
                 <SoundsButton said=alerts.said alerts=alerts audio=audio open=Signal::derive(move || pop.get() == 1) set_open=Callback::new(move |v: bool| pop.set(if v { 1 } else { 0 })) />
                 {move || (!narrow.get()).then(|| view! { <HelpButton open=Signal::derive(move || pop.get() == 2) set_open=Callback::new(move |v: bool| pop.set(if v { 2 } else { 0 })) /> })}
             })}
@@ -886,7 +886,7 @@ pub fn Digital() -> impl IntoView {
             <ActionBar inst=inst rig=rig bands=Signal::derive(move || advice.get().map(|a| a.bands).unwrap_or_default()) narrow=narrow tries=first_tries suggest=Signal::derive(move || advice.get().and_then(|a| a.power)) on_halt=halt on_cq=call_cq on_stop_cq=stop_cq cq_armed=cq_armed />
             {move || no_inst.get().then(|| view! { {move || setup_key.get().map(|(port, error, host, last_heard, helper)| view! { <Setup port=port error=error host=host last_heard=last_heard helper=helper /> })} })}
             {move || lost.get().then(|| view! {
-                <section class="card" role="status" aria-label="WSJT-X not sending" style="padding: 10px 14px; display: flex; flex-direction: column; gap: 6px">
+                <section class="ss-panel" role="status" aria-label="WSJT-X not sending" style="padding: 10px 14px; display: flex; flex-direction: column; gap: 6px">
                     <span style="font-size: 13px"><b>"WSJT-X has not been heard for a minute."</b>" It may have quit or hung on the station computer."</span>
                     <StartWsjtx />
                 </section> })}
@@ -903,10 +903,10 @@ pub fn Digital() -> impl IntoView {
                             on_reply=Callback::new(move |q: QsoStrip| { if let Some(r) = q.rescue.clone() { if guarded(&bare(&q.call)) { let said = format!("Picking the contact with {} back up.", q.call); reply_with(r.seq, q.call.clone(), r.message, said); } } })
                             on_log=log_it on_dismiss=Callback::new(move |q: QsoStrip| dismissed.set(qso_key(&q))) on_call=Callback::new(move |b: Best| answer.run(b.seq)) />
                         {move || queued.get().map(|(q, busy)| { view! {
-                            <div class="card" role="status" style="display: flex; align-items: center; gap: 10px; padding: 8px 12px; font-size: 13px">
+                            <div class="ss-panel" role="status" style="display: flex; align-items: center; gap: 10px; padding: 8px 12px; font-size: 13px">
                                 <span>"Next: "<b>{q.call.clone()}</b>{format!(", {}.", match (&q.busy_with, &busy) { (Some(w), _) => format!("once they finish with {w}"), (None, Some(b)) => format!("after your contact with {b}"), _ => "in their next free slot".to_string() })}</span>
                                 <div style="flex: 1"></div>
-                                <button type="button" class="btn" on:click=move |_| { let (id, call) = (inst.get_untracked().map(|i| i.id).unwrap_or_default(), q.call.clone()); act(async move { wsjtx::unqueue(&id).await }, move |_| format!("{call} is no longer next.")); }>"Cancel"</button>
+                                <button type="button" class="ss-btn" on:click=move |_| { let (id, call) = (inst.get_untracked().map(|i| i.id).unwrap_or_default(), q.call.clone()); act(async move { wsjtx::unqueue(&id).await }, move |_| format!("{call} is no longer next.")); }>"Cancel"</button>
                             </div> } })}
                         <BandActivity inst=inst advice=advice_sig awards=ws.awards busy=busy_sig stalled=stalled_sig armed=Signal::derive(move || armed_now.get()) advanced=advanced narrow=narrow radio_down=radio_down filters=filters on_pick=answer on_moved=on_moved />
                     </div>
@@ -918,7 +918,7 @@ pub fn Digital() -> impl IntoView {
                         {move || { let (b, m) = heard_key.get(); view! { <HeardCard band=b mode=m size=290 /> } }}
                         {move || (advanced.get() && has_status.get()).then(|| view! { <ModeCard mode=mode_now /> })}
                         {move || advanced.get().then(|| view! {
-                            <section class="card" aria-label="WSJT-X status" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 8px">
+                            <section class="ss-panel" aria-label="WSJT-X status" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 8px">
                                 <h2>"WSJT-X status"</h2>
                                 <WsjtxStatus inst=inst />
                             </section> })}

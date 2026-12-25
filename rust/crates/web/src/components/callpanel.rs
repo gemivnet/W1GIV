@@ -97,17 +97,17 @@ fn Worked(rows: Vec<Qso>) -> impl IntoView {
     view! {
         <div style="font-size: 13px">{head}</div>
         <div style="overflow-x: auto">
-            <table class="cp-table">
+            <table class="ss-table cp-table">
                 <thead><tr><th>"Band, last"</th><th>"QSL"</th></tr></thead>
                 <tbody>{lines.into_iter().map(|l| {
                     let q = l[0].clone();
                     let lotw = l.iter().any(|x| x.lotw.confirmed);
                     let qrz = l.iter().any(|x| x.qrz.as_ref().map_or(false, |z| z.status == "confirmed"));
                     view! { <tr>
-                        <td>{band(&q.band)}" "{q.mode_name()}{(l.len() > 1).then(|| view! { <span class="dim">" ×"{l.len()}</span> })}
+                        <td>{band(&q.band)}" "{q.mode_name()}{(l.len() > 1).then(|| view! { <span class="ss-muted">" ×"{l.len()}</span> })}
                             <div class="m" style="white-space: nowrap; font-size: 11px"><A to=format!("/qso/{}", q.id) title="Open this contact">{date(&q.time)}</A></div></td>
                         <td><span style="display: inline-flex; flex-direction: column; gap: 3px; align-items: flex-start">
-                            {lotw.then(|| view! { <span class="chip ok" style="padding: 0 5px">"LoTW"</span> })}{qrz.then(|| view! { <span class="chip ok" style="padding: 0 5px">"QRZ"</span> })}{(!lotw && !qrz).then(|| view! { <span class="dim">"no"</span> })}
+                            {lotw.then(|| view! { <span class="ss-tag ss-good" style="padding: 0 5px">"LoTW"</span> })}{qrz.then(|| view! { <span class="ss-tag ss-good" style="padding: 0 5px">"QRZ"</span> })}{(!lotw && !qrz).then(|| view! { <span class="ss-muted">"no"</span> })}
                         </span></td></tr> }
                 }).collect_view()}</tbody>
             </table>
@@ -182,15 +182,15 @@ fn Panel(info: CallInfo, path: String) -> impl IntoView {
             {move || (!narrow.get()).then(|| view! { <div style="display: flex; flex-direction: column; gap: 6px"><UtcClock size=30 /><TxMeter /></div> })}
             <div style="display: flex; align-items: center; gap: 10px">
                 <h2 class="m" style="font-size: 24px; flex: 1; min-width: 0; overflow-wrap: anywhere">{c_title}</h2>
-                {move || (narrow.get() && path_digital).then(|| view! { <button type="button" class="btn br" on:click=halt>"Halt TX"</button> })}
-                <button type="button" class="btn" aria-label=format!("Close {c_close}") on:click=move |_| close_call()>"Close"</button>
+                {move || (narrow.get() && path_digital).then(|| view! { <button type="button" class="ss-btn ss-btn-danger" on:click=halt>"Halt TX"</button> })}
+                <button type="button" class="ss-btn" aria-label=format!("Close {c_close}") on:click=move |_| close_call()>"Close"</button>
             </div>
             <div aria-live="polite" style="display: flex; flex-direction: column; gap: 4px">
                 {move || {
                     let st = look.state.get();
                     match (st.data, st.error) {
-                        (None, Some(e)) => view! { <div class="dim" style="font-size: 13px">"Lookup failed: "{e}" "<button type="button" class="btn" on:click=move |_| look.reload()>"Try again"</button></div> }.into_any(),
-                        (None, None) => view! { <div class="dim" style="font-size: 13px">"Looking up…"</div> }.into_any(),
+                        (None, Some(e)) => view! { <div class="ss-muted" style="font-size: 13px">"Lookup failed: "{e}" "<button type="button" class="ss-btn" on:click=move |_| look.reload()>"Try again"</button></div> }.into_any(),
+                        (None, None) => view! { <div class="ss-muted" style="font-size: 13px">"Looking up…"</div> }.into_any(),
                         (Some(l), _) => {
                             let place = [l.city.clone(), l.state.clone(), l.entity.clone().or(l.country.clone())].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
                             let qsl = lookup::qsl_line(&l.qsl);
@@ -199,8 +199,8 @@ fn Panel(info: CallInfo, path: String) -> impl IntoView {
                                 <div style="font-size: 16px; font-weight: 600">{l.name.clone().unwrap_or_else(|| if l.found { "No name listed".into() } else { "Name not known".into() })}</div>
                                 {(!place.is_empty()).then(|| view! { <div style="font-size: 13px">{place.clone()}</div> })}
                                 <PathLine l=l.clone() info=info_p.clone() logged=logged />
-                                {l.utc_offset.map(|o| view! { <div class="dim" style="font-size: 13px">"Their time "{lookup::local_time(o)}</div> })}
-                                {qsl.map(|q| view! { <div class="dim" style="font-size: 13px">"QSL: "{q}</div> })}
+                                {l.utc_offset.map(|o| view! { <div class="ss-muted" style="font-size: 13px">"Their time "{lookup::local_time(o)}</div> })}
+                                {qsl.map(|q| view! { <div class="ss-muted" style="font-size: 13px">"QSL: "{q}</div> })}
                             }.into_any()
                         }
                     }
@@ -209,11 +209,11 @@ fn Panel(info: CallInfo, path: String) -> impl IntoView {
             <section aria-label="Needed for" style="display: flex; flex-wrap: wrap; gap: 6px">
                 {move || {
                     let (Some(awd), Some(l), Some(at)) = (aw.state.get().data, look.state.get().data, at.get()) else {
-                        return (aw.state.get().error.is_some() || look.state.get().error.is_some()).then(|| view! { <span class="dim" style="font-size: 13px">"What it is needed for is not known right now."</span> }.into_any());
+                        return (aw.state.get().error.is_some() || look.state.get().error.is_some()).then(|| view! { <span class="ss-muted" style="font-size: 13px">"What it is needed for is not known right now."</span> }.into_any());
                     };
                     Some(match needs_for(&awd, l.dxcc, l.entity.as_deref(), at.as_deref(), band_name) {
-                        None => view! { <span class="dim" style="font-size: 13px">"Country not known, so no award check."</span> }.into_any(),
-                        Some(ns) => ns.into_iter().map(|x| view! { <span class=match x.tone { "new" => "chip info", "unconfirmed" => "chip warn", _ => "chip" } style="white-space: normal; height: auto; min-height: 22px">{x.text}</span> }).collect_view().into_any(),
+                        None => view! { <span class="ss-muted" style="font-size: 13px">"Country not known, so no award check."</span> }.into_any(),
+                        Some(ns) => ns.into_iter().map(|x| view! { <span class=match x.tone { "new" => "ss-tag ss-info", "unconfirmed" => "ss-tag ss-warn", _ => "ss-tag" } style="white-space: normal; height: auto; min-height: 22px">{x.text}</span> }).collect_view().into_any(),
                     })
                 }}
             </section>
@@ -221,22 +221,22 @@ fn Panel(info: CallInfo, path: String) -> impl IntoView {
                 {move || {
                     let st = past.state.get();
                     match (st.data, st.error) {
-                        (None, Some(e)) => view! { <div class="dim" style="font-size: 13px">"Log not loaded: "{e}</div> }.into_any(),
-                        (None, None) => view! { <div class="dim" style="font-size: 13px">"Checking the log…"</div> }.into_any(),
+                        (None, Some(e)) => view! { <div class="ss-muted" style="font-size: 13px">"Log not loaded: "{e}</div> }.into_any(),
+                        (None, None) => view! { <div class="ss-muted" style="font-size: 13px">"Checking the log…"</div> }.into_any(),
                         (Some(h), _) => {
                             let sts = a.stations.get();
                             let mut names: Vec<String> = vec![];
                             for q in h.old.iter().filter(|q| !busted(q)) { if let Some(s) = sts.iter().find(|s| s.id == q.station && s.archive) { if !names.contains(&s.name) { names.push(s.name.clone()); } } }
-                            view! { <Worked rows=h.rows.clone() />{(!names.is_empty()).then(|| view! { <div class="dim" style="font-size: 12px">"Also worked from "{names.join(" and ")}", not counted."</div> })} }.into_any()
+                            view! { <Worked rows=h.rows.clone() />{(!names.is_empty()).then(|| view! { <div class="ss-muted" style="font-size: 12px">"Also worked from "{names.join(" and ")}", not counted."</div> })} }.into_any()
                         }
                     }
                 }}
             </section>
             <div style="display: flex; flex-direction: column; gap: 8px">
-                <A class="btn bp" to=work_url(&info_w) style="justify-content: center" title="Fills in the log form. It does not tune or transmit.">"Open in log form"</A>
+                <A class="ss-btn ss-btn-primary" to=work_url(&info_w) style="justify-content: center" title="Fills in the log form. It does not tune or transmit.">"Open in log form"</A>
                 <div style="display: flex; gap: 8px; flex-wrap: wrap">
-                    <A class="btn" to=logbook_url(&base_call(&c_lb)) style="flex: 1; justify-content: center">"See in logbook"</A>
-                    <a class="btn" href=qrz_url(&c_link) target="_blank" rel="noreferrer" style="flex: 1; justify-content: center">"Open on QRZ"</a>
+                    <A class="ss-btn" to=logbook_url(&base_call(&c_lb)) style="flex: 1; justify-content: center">"See in logbook"</A>
+                    <a class="ss-btn" href=qrz_url(&c_link) target="_blank" rel="noreferrer" style="flex: 1; justify-content: center">"Open on QRZ"</a>
                 </div>
             </div>
         </aside>
@@ -318,7 +318,7 @@ fn PathLine(l: lookup::Lookup, info: CallInfo, logged: Option<String>) -> impl I
             String::new()
         };
         Some(
-            view! { <div style="font-size: 13px"><b class="m">{miles(km)}</b>" at "<b class="m">{bearing.round() as i64}"°"</b>" "<span class="dim">{note}</span></div> },
+            view! { <div style="font-size: 13px"><b class="m">{miles(km)}</b>" at "<b class="m">{bearing.round() as i64}"°"</b>" "<span class="ss-muted">{note}</span></div> },
         )
     }
 }

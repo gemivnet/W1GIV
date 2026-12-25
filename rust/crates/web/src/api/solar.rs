@@ -36,9 +36,9 @@ pub async fn get_solar() -> ApiResult<Solar> {
 }
 pub fn condition_cls(c: Option<&str>) -> &'static str {
     match c {
-        Some("Good") => "chip ok",
-        Some("Poor") => "chip warn",
-        _ => "chip",
+        Some("Good") => "ss-tag ss-good",
+        Some("Poor") => "ss-tag ss-warn",
+        _ => "ss-tag",
     }
 }
 pub fn vhf_label(v: &SolarVhf) -> String {

@@ -144,7 +144,7 @@ export default function Spots() {
           const s = st?.[x.key];
           const off = !!s && !s.enabled;
           const tip = !s ? '' : !s.enabled ? (x.key === 'rbn' ? 'RBN is off on the server (W1GIV_RBN=1 turns it on)' : 'Off on the server')
-            : s.connected ? `Connected to ${s.target}, last spot ${ago(s.lastSpot)}` : `Not connected${s.lastError ? `: ${s.lastError}` : ''}`;
+            : s.connected ? `Connected${s.target ? ` to ${s.target}` : ''}, last spot ${ago(s.lastSpot)}` : `Not connected${s.lastError ? `: ${s.lastError}` : ''}`;
           return (
             <label className="ss-check" key={x.key} title={tip} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: off ? 'var(--muted)' : undefined }}>
               <input type="checkbox" checked={src[x.key] && !off} disabled={off} onChange={(e) => setOff((e.target.checked ? offList.filter((k) => k !== x.key) : [...offList, x.key]).join(','))} />{x.label}

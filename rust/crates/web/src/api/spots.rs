@@ -209,63 +209,68 @@ pub fn why(s: &Spot) -> Why {
         .iter()
         .find(|n| n.status == "new" && (n.band.is_none() || n.award == "VUCC"))
     {
-        return t(need_label(f), "chip info");
+        return t(need_label(f), "ss-tag ss-info");
     }
     let needed = s.needed.as_deref();
     if needed == Some("entity") {
-        return t("New one".into(), "chip info");
+        return t("New one".into(), "ss-tag ss-info");
     }
     if let Some(u) = aw
         .iter()
         .find(|n| n.status == "unconfirmed" && n.band.is_none())
     {
-        return t(need_label(u), "chip warn");
+        return t(need_label(u), "ss-tag ss-warn");
     }
     let plain_ok = pota && s.awards.is_none();
     match needed {
         Some("call") => {
             return t(
                 "Never contacted".into(),
-                if pota { "chip ok" } else { "chip" },
+                if pota { "ss-tag ss-good" } else { "ss-tag" },
             );
         }
         Some("band") => {
             return t(
                 "Country new on band".into(),
-                if plain_ok { "chip ok" } else { "chip" },
+                if plain_ok { "ss-tag ss-good" } else { "ss-tag" },
             );
         }
-        Some("grid") => return t("New grid".into(), "chip info"),
-        Some("mode") => return t("New mode".into(), if plain_ok { "chip ok" } else { "chip" }),
+        Some("grid") => return t("New grid".into(), "ss-tag ss-info"),
+        Some("mode") => {
+            return t(
+                "New mode".into(),
+                if plain_ok { "ss-tag ss-good" } else { "ss-tag" },
+            );
+        }
         _ => {}
     }
     if let Some(f) = aw.first() {
-        return t(need_label(f), "chip warn");
+        return t(need_label(f), "ss-tag ss-warn");
     }
     if s.new_call {
         return Why {
             label: "Never contacted".into(),
-            cls: if pota { "chip ok" } else { "chip" },
+            cls: if pota { "ss-tag ss-good" } else { "ss-tag" },
             title: None,
         };
     }
     if s.entity_known == Some(true) {
         return Why {
             label: "Confirmed".into(),
-            cls: "chip ok",
+            cls: "ss-tag ss-good",
             title: Some("Entity, state, zone and grid are all confirmed in LoTW".into()),
         };
     }
     if pota {
         Why {
             label: "POTA".into(),
-            cls: "chip ok",
+            cls: "ss-tag ss-good",
             title: None,
         }
     } else {
         Why {
             label: "Worked".into(),
-            cls: "chip",
+            cls: "ss-tag",
             title: None,
         }
     }

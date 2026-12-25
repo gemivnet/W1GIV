@@ -139,61 +139,61 @@ pub fn WsjtxSettings(inst: Memo<Option<WInstance>>) -> impl IntoView {
                     {(sub.is_some() || per.is_some()).then(|| { let m1 = mode.clone(); let m2 = mode.clone(); let cur_sub = s.sub_mode.clone(); let tr = s.tr_period; view! {
                         <div style=ROW>
                             {sub.map(|list| { let m = m1.clone(); view! {
-                                <span class="lbl" style=LBL>"SUBMODE"</span>
-                                <select class="inp" aria-label="Submode" disabled=off on:change=move |e| { let v = value_of(&e); conf(json!({ "submode": v }), format!("{m} submode {v}.")); }>
+                                <span class="ss-label" style=LBL>"Submode"</span>
+                                <select class="ss-input" aria-label="Submode" disabled=off on:change=move |e| { let v = value_of(&e); conf(json!({ "submode": v }), format!("{m} submode {v}.")); }>
                                     {{ let mut all: Vec<String> = vec![cur_sub.clone()]; for x in list { if !all.contains(&x.to_string()) { all.push(x.to_string()); } } all.into_iter().filter(|x| !x.is_empty()).map(|x| { let sel = x == cur_sub; view! { <option selected=sel>{x}</option> } }).collect_view() }}
                                 </select> } })}
                             {per.map(|list| { let m = m2.clone(); view! {
-                                <span class="lbl">"PERIOD"</span>
-                                <select class="inp" aria-label="T/R period" disabled=off on:change=move |e| { let v = value_of(&e); conf(json!({ "trPeriod": v.parse::<f64>().unwrap_or(0.0) }), format!("{m} period {v} s.")); }>
+                                <span class="ss-label">"Period"</span>
+                                <select class="ss-input" aria-label="T/R period" disabled=off on:change=move |e| { let v = value_of(&e); conf(json!({ "trPeriod": v.parse::<f64>().unwrap_or(0.0) }), format!("{m} period {v} s.")); }>
                                     {tr.filter(|p| *p != 0.0).is_none().then(|| view! { <option value="" selected=true>"default"</option> })}
                                     {list.iter().map(|p| view! { <option value=p.to_string() selected=tr == Some(*p as f64)>{format!("{p} s")}</option> }).collect_view()}
                                 </select> } })}
                         </div> } })}
                     {["Q65", "JT65", "JT9", "FST4"].contains(&mode.as_str()).then(|| { let tol = s.freq_tolerance; view! {
-                        <div style=ROW><span class="lbl" style=LBL>"TOLERANCE"</span>
-                            <select class="inp" aria-label="Frequency tolerance" disabled=off on:change=move |e| { let v = value_of(&e); conf(json!({ "freqTolerance": v.parse::<f64>().unwrap_or(0.0) }), format!("Tolerance {v} Hz.")); }>
+                        <div style=ROW><span class="ss-label" style=LBL>"Tolerance"</span>
+                            <select class="ss-input" aria-label="Frequency tolerance" disabled=off on:change=move |e| { let v = value_of(&e); conf(json!({ "freqTolerance": v.parse::<f64>().unwrap_or(0.0) }), format!("Tolerance {v} Hz.")); }>
                                 {tol.filter(|t| *t != 0.0).is_none().then(|| view! { <option value="" selected=true>"not set"</option> })}
                                 {TOLERANCES.iter().map(|t| view! { <option value=t.to_string() selected=tol == Some(*t as f64)>{format!("{t} Hz")}</option> }).collect_view()}
                             </select></div> } })}
                     {["JT9", "MSK144"].contains(&mode.as_str()).then(|| { let fast = s.fast_mode; view! {
-                        <label style=format!("{ROW}; font-size: 13px")><input type="checkbox" prop:checked=fast disabled=off on:change=move |e| { let c = checked_of(&e); conf(json!({ "fastMode": c }), format!("Fast mode {}.", if c { "on" } else { "off" })); } />"Fast mode"</label> } })}
+                        <label class="ss-check" style=format!("{ROW}; font-size: 13px")><input type="checkbox" prop:checked=fast disabled=off on:change=move |e| { let c = checked_of(&e); conf(json!({ "fastMode": c }), format!("Fast mode {}.", if c { "on" } else { "off" })); } />"Fast mode"</label> } })}
                     <form style=ROW on:submit=move |e| { e.prevent_default(); let v = rx.get_untracked(); conf_then(json!({ "rxDf": v.parse::<f64>().unwrap_or(0.0) }), format!("Rx offset {v} Hz."), Box::new(move || rx.set(String::new()))); }>
-                        <span class="lbl" style=LBL>"RX OFFSET"</span>
-                        <input class="inp m" aria-label="Rx offset in Hz" inputmode="numeric" placeholder=num(s.rx_df) prop:value=move || rx.get() disabled=off on:input=move |e| rx.set(value_of(&e).chars().filter(|c| c.is_ascii_digit()).collect()) style="width: 80px" />
-                        <button class="btn" type="submit" disabled=move || off() || rx.get().is_empty()>"Set"</button>
+                        <span class="ss-label" style=LBL>"RX offset"</span>
+                        <input class="ss-input m" aria-label="Rx offset in Hz" inputmode="numeric" placeholder=num(s.rx_df) prop:value=move || rx.get() disabled=off on:input=move |e| rx.set(value_of(&e).chars().filter(|c| c.is_ascii_digit()).collect()) style="width: 80px" />
+                        <button class="ss-btn" type="submit" disabled=move || off() || rx.get().is_empty()>"Set"</button>
                         <span style="font-size: 11px; color: var(--muted)">"or click the passband"</span>
                     </form>
                     <form style=ROW on:submit=move |e| { e.prevent_default(); let (d, g) = (dx.get_untracked(), dx_grid.get_untracked()); let on = st().is_some_and(|s| s.tx_enabled); conf_then(json!({ "dxCall": d, "dxGrid": g, "generate": true }), format!("WSJT-X has its messages ready for {}. {}", d.to_uppercase(), if on { "Enable Tx is on, so it calls them in the next period." } else { "Nothing is sent until you turn Enable Tx on in WSJT-X, or click one of their rows here." }), Box::new(move || { dx.set(String::new()); dx_grid.set(String::new()); })); }>
-                        <span class="lbl" style=LBL>"WORK A CALL"</span>
-                        <input class="inp m" aria-label="DX call" placeholder="K1ABC" prop:value=move || dx.get() disabled=off on:input=move |e| dx.set(value_of(&e).to_uppercase()) style="width: 96px" />
-                        <input class="inp m" aria-label="DX grid" placeholder="FN42" prop:value=move || dx_grid.get() disabled=off on:input=move |e| dx_grid.set(value_of(&e)) style="width: 70px" />
-                        <button class="btn" type="submit" disabled=move || off() || dx.get().chars().count() < 3 title="Puts the call and grid in WSJT-X and makes its standard messages. To transmit, turn Enable Tx on in WSJT-X">"Set up"</button>
+                        <span class="ss-label" style=LBL>"Work a call"</span>
+                        <input class="ss-input m" aria-label="DX call" placeholder="K1ABC" prop:value=move || dx.get() disabled=off on:input=move |e| dx.set(value_of(&e).to_uppercase()) style="width: 96px" />
+                        <input class="ss-input m" aria-label="DX grid" placeholder="FN42" prop:value=move || dx_grid.get() disabled=off on:input=move |e| dx_grid.set(value_of(&e)) style="width: 70px" />
+                        <button class="ss-btn" type="submit" disabled=move || off() || dx.get().chars().count() < 3 title="Puts the call and grid in WSJT-X and makes its standard messages. To transmit, turn Enable Tx on in WSJT-X">"Set up"</button>
                     </form>
                     <div style="display: flex; flex-direction: column; gap: 6px">
-                        <span class="lbl">{format!("STANDARD MESSAGES ({})", if s.tx_enabled { "SENT FROM THE NEXT PERIOD" } else { "SET ONLY: ENABLE TX IS OFF" })}</span>
+                        <span class="ss-label">{format!("Standard messages ({})", if s.tx_enabled { "sent from the next period" } else { "set only: Enable TX is off" })}</span>
                         <div style="display: flex; gap: 6px; flex-wrap: wrap">
-                            {QUICK_TEXTS.iter().map(|t| { let t = t.to_string(); let tt = t.clone(); view! { <button class="btn m" style="height: 28px; font-size: 12px; padding: 0 8px" disabled=off on:click=move |_| { let id = id(); let on = st().is_some_and(|s| s.tx_enabled); let t = tt.clone(); act(async move { free_text(&id, &t, true).await.map(|_| t) }, move |t| free_text_said(t, on)); }>{t}</button> } }).collect_view()}
+                            {QUICK_TEXTS.iter().map(|t| { let t = t.to_string(); let tt = t.clone(); view! { <button class="ss-btn m" style="height: 28px; font-size: 12px; padding: 0 8px" disabled=off on:click=move |_| { let id = id(); let on = st().is_some_and(|s| s.tx_enabled); let t = tt.clone(); act(async move { free_text(&id, &t, true).await.map(|_| t) }, move |t| free_text_said(t, on)); }>{t}</button> } }).collect_view()}
                         </div>
                     </div>
                     <details>
-                        <summary style="font-size: 13px; cursor: pointer; color: var(--ink2)">"Band activity, location, configuration"</summary>
+                        <summary style="font-size: 13px; cursor: pointer; color: var(--ink-2)">"Band activity, location, configuration"</summary>
                         <div style="display: flex; flex-direction: column; gap: 8px; padding-top: 8px">
                             <div style=ROW>
-                                <button class="btn" disabled=off on:click=move |_| { let id = id(); act(async move { replay(&id).await }, |_| "WSJT-X is sending its band activity again.".into()); }>"Replay decodes"</button>
-                                <button class="btn" disabled=off on:click=move |_| { let id = id(); act(async move { crate::api::wsjtx::clear(&id, 0).await }, |_| "Band activity cleared.".into()); }>"Clear band activity"</button>
-                                <button class="btn" disabled=off on:click=move |_| { let id = id(); act(async move { crate::api::wsjtx::clear(&id, 2).await }, |_| "Both windows cleared in WSJT-X.".into()); }>"Clear both"</button>
+                                <button class="ss-btn" disabled=off on:click=move |_| { let id = id(); act(async move { replay(&id).await }, |_| "WSJT-X is sending its band activity again.".into()); }>"Replay decodes"</button>
+                                <button class="ss-btn" disabled=off on:click=move |_| { let id = id(); act(async move { crate::api::wsjtx::clear(&id, 0).await }, |_| "Band activity cleared.".into()); }>"Clear band activity"</button>
+                                <button class="ss-btn" disabled=off on:click=move |_| { let id = id(); act(async move { crate::api::wsjtx::clear(&id, 2).await }, |_| "Both windows cleared in WSJT-X.".into()); }>"Clear both"</button>
                             </div>
                             <form style=ROW on:submit=move |e| { e.prevent_default(); let g = grid.get_untracked(); let id = id(); spawn_local(async move { let g2 = g.clone(); act_async(crate::api::wsjtx::location(&id, &g), move |_| format!("WSJT-X grid set to {g2} for this session.")).await; grid.sset(String::new()); }); }>
-                                <span class="lbl" style=LBL>"GRID"</span>
-                                <input class="inp m" aria-label="My grid for this session" placeholder=s.de_grid.clone() prop:value=move || grid.get() disabled=off on:input=move |e| grid.set(value_of(&e)) style="width: 90px" />
-                                <button class="btn" type="submit" disabled=move || off() || grid.get().chars().count() < 4>"Set"</button>
+                                <span class="ss-label" style=LBL>"Grid"</span>
+                                <input class="ss-input m" aria-label="My grid for this session" placeholder=s.de_grid.clone() prop:value=move || grid.get() disabled=off on:input=move |e| grid.set(value_of(&e)) style="width: 90px" />
+                                <button class="ss-btn" type="submit" disabled=move || off() || grid.get().chars().count() < 4>"Set"</button>
                                 <span style="font-size: 11px; color: var(--muted)">"portable: QSOs go to the profile with that grid"</span>
                             </form>
                             <form style=ROW on:submit=move |e| { e.prevent_default(); let c = cfg.get_untracked(); let id = id(); spawn_local(async move { let c2 = c.clone(); act_async(configuration(&id, &c), move |_| format!("Switching WSJT-X to configuration \"{c2}\".")).await; cfg.sset(String::new()); }); }>
-                                <span class="lbl" style=LBL>"CONFIG"</span>
-                                <input class="inp" aria-label="WSJT-X configuration name" placeholder=if s.config.is_empty() { "Default".to_string() } else { s.config.clone() } prop:value=move || cfg.get() disabled=off on:input=move |e| cfg.set(value_of(&e)) style="width: 140px" />
-                                <button class="btn" type="submit" disabled=move || off() || cfg.get().trim().is_empty()>"Switch"</button>
+                                <span class="ss-label" style=LBL>"Config"</span>
+                                <input class="ss-input" aria-label="WSJT-X configuration name" placeholder=if s.config.is_empty() { "Default".to_string() } else { s.config.clone() } prop:value=move || cfg.get() disabled=off on:input=move |e| cfg.set(value_of(&e)) style="width: 140px" />
+                                <button class="ss-btn" type="submit" disabled=move || off() || cfg.get().trim().is_empty()>"Switch"</button>
                             </form>
                         </div>
                     </details>
@@ -207,17 +207,17 @@ pub fn WsjtxSettings(inst: Memo<Option<WInstance>>) -> impl IntoView {
 pub fn ModeCard(#[prop(into)] mode: Signal<String>) -> impl IntoView {
     view! {
         {move || mode_info(&mode.get()).map(|m| view! {
-            <section class="card" aria-label=format!("About {}", mode.get()) style="padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.45">
+            <section class="ss-panel" aria-label=format!("About {}", mode.get()) style="padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.45">
                 <div style="display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap"><h2>{m.name}</h2><span style="font-size: 12px; color: var(--muted)">{m.year}</span></div>
                 <div>{m.r#use}</div>
-                <div style="color: var(--ink2)">{m.how}</div>
+                <div style="color: var(--ink-2)">{m.how}</div>
                 <div class="m" style="display: grid; grid-template-columns: max-content minmax(0,1fr); column-gap: 12px; row-gap: 3px; font-size: 12px">
                     <span style="color: var(--muted)">"Period"</span><span>{m.period}</span>
                     <span style="color: var(--muted)">"Width"</span><span>{m.width}</span>
                     <span style="color: var(--muted)">"Decodes to"</span><span>{m.sensitivity}</span>
                     <span style="color: var(--muted)">"Dial"</span><span>{m.dials}</span>
                 </div>
-                <ul style="margin: 0; padding-left: 18px; color: var(--ink2)">{m.standard.iter().map(|x| view! { <li>{*x}</li> }).collect_view()}</ul>
+                <ul style="margin: 0; padding-left: 18px; color: var(--ink-2)">{m.standard.iter().map(|x| view! { <li>{*x}</li> }).collect_view()}</ul>
             </section>
         })}
     }

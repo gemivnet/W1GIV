@@ -134,10 +134,10 @@ pub fn RadioGate(children: Children) -> impl IntoView {
     let banner = move || {
         down.get().then(|| {
             view! {
-                <div class="card" role="status" aria-label="Radio" style="padding: 10px 14px; background: #F7F7F9; display: flex; gap: 6px 12px; align-items: center; flex-wrap: wrap; font-size: 13px">
+                <div class="ss-panel" role="status" aria-label="Radio" style="padding: 10px 14px; background: var(--sunken); display: flex; gap: 6px 12px; align-items: center; flex-wrap: wrap; font-size: 13px">
                     <span title=move || s.get().and_then(|s| s.error)><b>"The radio is off or not answering"</b>{down_for}"."</span>
-                    <span style=move || format!("color: {}; font-size: 12px; flex: 1 1 260px", if err.get().is_empty() { "var(--muted)" } else { "#B0001A" })>{note}</span>
-                    <button class="btn" on:click=restart disabled=move || asked.get().is_some() && waited() < 45.0>{move || if asked.get().is_some() && waited() < 45.0 { "Restarting…" } else { "Restart radio" }}</button>
+                    <span style=move || format!("color: {}; font-size: 12px; flex: 1 1 260px", if err.get().is_empty() { "var(--muted)" } else { "var(--bad-ink)" })>{note}</span>
+                    <button class="ss-btn" on:click=restart disabled=move || asked.get().is_some() && waited() < 45.0>{move || if asked.get().is_some() && waited() < 45.0 { "Restarting…" } else { "Restart radio" }}</button>
                 </div>
             }
         })

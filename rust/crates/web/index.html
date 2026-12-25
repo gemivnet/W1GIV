@@ -1,14 +1,16 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="crisp" data-accent="azure">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>W1GIV</title>
 <link data-trunk rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-<link data-trunk rel="copy-dir" href="assets/fonts">
 <link data-trunk rel="copy-dir" href="../../../web/public/maps">
-<link data-trunk rel="css" href="assets/fonts.css">
-<link data-trunk rel="css" href="assets/styles.css">
+<!-- The React app's own two stylesheets, taken where they are (no copy in this crate): the design system from node_modules
+     (yarn install first) and web/src/styles.css. trunk copies both into dist under hashed names. -->
+<link data-trunk rel="css" href="../../../node_modules/stylesheet/dist/stylesheet.css">
+<link data-trunk rel="css" href="../../../web/src/styles.css">
 <link data-trunk rel="rust" data-wasm-opt="0" />
 </head>
 <body>

@@ -426,9 +426,9 @@ pub fn TuneLog(
                 let title = if !n.is_empty() { n } else if let Some(c) = &ch { format!("Select memory channel {c} ({:.3} MHz) on the active rig", f.mhz) } else { format!("Set the active rig to {:.3} MHz {}", f.mhz, f.mode) };
                 let label = format!("Tune {}{:.3}", ch.as_ref().map(|c| format!("{c} · ")).unwrap_or_default(), f.mhz);
                 let tune = tune.clone();
-                view! { <button type="button" class="btn" disabled=move || busy.get() || !no_ctl().is_empty() title=title on:click=move |_| tune(f.clone(), ch.clone())>{label}</button> }
+                view! { <button type="button" class="ss-btn" disabled=move || busy.get() || !no_ctl().is_empty() title=title on:click=move |_| tune(f.clone(), ch.clone())>{label}</button> }
             }).collect_view()}
-            <button type="button" class="btn" title="Open the log form" on:click=move |_| go(&log_url)>{log_label}</button>
+            <button type="button" class="ss-btn" title="Open the log form" on:click=move |_| go(&log_url)>{log_label}</button>
             {(first.is_none() && had_freqs).then(|| view! { <span style="font-size: 12px; color: var(--muted)">"No radio frequency is listed, so there is nothing to tune."</span> })}
             {move || { let n = no_ctl(); (first.is_some() && !n.is_empty()).then(|| view! { <span style="font-size: 12px; color: var(--muted)">{n}</span> }) }}
         </div>

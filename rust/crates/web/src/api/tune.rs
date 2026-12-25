@@ -48,10 +48,10 @@ pub fn same_band(a: &str, b: &str) -> bool {
 }
 pub fn swr_tone(s: Option<f64>) -> &'static str {
     match s {
-        None => "chip warn",
-        Some(s) if s >= 3.0 => "chip bad",
-        Some(s) if s >= 2.0 => "chip warn",
-        _ => "chip ok",
+        None => "ss-tag ss-warn",
+        Some(s) if s >= 3.0 => "ss-tag ss-bad",
+        Some(s) if s >= 2.0 => "ss-tag ss-warn",
+        _ => "ss-tag ss-good",
     }
 }
 fn js(x: f64) -> String {

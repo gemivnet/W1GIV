@@ -23,11 +23,11 @@ fn Step(
     open: bool,
     children: Children,
 ) -> impl IntoView {
-    view! { <details class="card" open=open style="padding: 14px 18px">
+    view! { <details class="ss-panel" open=open style="padding: 14px 18px">
         <summary style="cursor: pointer; display: flex; gap: 10px; align-items: center; list-style: none">
-            <span aria-hidden="true" style=format!("width: 24px; height: 24px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; background: {}; color: {}", if done { "#1E8E3E" } else { "#E8E8ED" }, if done { "#fff" } else { "var(--ink)" })>{if done { "✓".to_string() } else { n.to_string() }}</span>
+            <span aria-hidden="true" style=format!("width: 24px; height: 24px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; background: {}; color: {}", if done { "var(--good-ink)" } else { "var(--sunken)" }, if done { "var(--surface)" } else { "var(--ink)" })>{if done { "✓".to_string() } else { n.to_string() }}</span>
             <span style="font-weight: 600; font-size: 15px; flex: 1">{title}</span>
-            <span class=if done { "chip ok" } else if optional { "chip" } else { "chip warn" }>{if done { "Done" } else if optional { "Optional" } else { "To do" }}</span>
+            <span class=if done { "ss-tag ss-good" } else if optional { "ss-tag" } else { "ss-tag ss-warn" }>{if done { "Done" } else if optional { "Optional" } else { "To do" }}</span>
         </summary>
         <div style="padding-top: 14px; display: flex; flex-direction: column; gap: 12px">{children()}</div>
     </details> }
@@ -42,14 +42,15 @@ fn field(
     required: bool,
     upper: bool,
 ) -> impl IntoView {
-    view! { <label style=format!("display: flex; flex-direction: column; gap: 4px; flex: 1 1 {w}px; min-width: 0")><span class="lbl">{label}</span>
-    <input class=if mono { "inp m" } else { "inp" } type=ty required=required placeholder=ph prop:value=move || value.get() on:input=move |e| { let v = value_of(&e); value.set(if upper { v.to_uppercase() } else { v }); } /></label> }
+    view! { <label style=format!("display: flex; flex-direction: column; gap: 4px; flex: 1 1 {w}px; min-width: 0")><span class="ss-label">{label}</span>
+    <input class=if mono { "ss-input m" } else { "ss-input" } type=ty required=required placeholder=ph prop:value=move || value.get() on:input=move |e| { let v = value_of(&e); value.set(if upper { v.to_uppercase() } else { v }); } /></label> }
 }
 fn alert(err: RwSignal<String>) -> impl IntoView {
     move || {
         let e = err.get();
-        (!e.is_empty())
-            .then(|| view! { <div role="alert" style="color: #C8102E; font-size: 13px">{e}</div> })
+        (!e.is_empty()).then(
+            || view! { <div role="alert" style="color: var(--bad-ink); font-size: 13px">{e}</div> },
+        )
     }
 }
 
@@ -73,8 +74,8 @@ fn ProfileStep(on_done: Callback<()>) -> impl IntoView {
             {field("Grid (6 characters)", grid, "DM79wa", true, 120, "text", true, false)}{field("State", state, "IL", false, 60, "text", false, true)}
         </div>
         <div style="display: flex; gap: 10px; flex-wrap: wrap">
-            <button class="btn bp" type="submit">"Save the profile"</button>
-            <button class="btn" type="button" on:click=move |_| spawn_local(async move { match profiles::gps_grid().await { Ok(g) => grid.sset(g), Err(x) => err.sset(x) } })>"Use my location for the grid"</button>
+            <button class="ss-btn ss-btn-primary" type="submit">"Save the profile"</button>
+            <button class="ss-btn" type="button" on:click=move |_| spawn_local(async move { match profiles::gps_grid().await { Ok(g) => grid.sset(g), Err(x) => err.sset(x) } })>"Use my location for the grid"</button>
         </div>
         {alert(err)}
     </form> }
@@ -97,15 +98,15 @@ fn OperatorStep(class0: String, psk0: bool, on_done: Callback<()>) -> impl IntoV
             if !ack.get_untracked() { err.set("Tick the box to say you have read this.".into()); return; }
             spawn_local(async move { match setup::operator(&cls.get_untracked(), psk.get_untracked()).await { Ok(_) => { say("Saved.", Tone::Ok); on_done.srun(()); } Err(x) => err.sset(x.message) } }); } style="display: flex; flex-direction: column; gap: 12px">
         <p style="margin: 0">{CONTROL_OPERATOR}</p><p style="margin: 0">{NO_LOGIN}</p>
-        <label style="display: flex; flex-direction: column; gap: 4px; max-width: 320px"><span class="lbl">"Your license class"</span>
-            <select class="inp" prop:value=move || cls.get() on:change=move |e| cls.set(value_of(&e))>
+        <label style="display: flex; flex-direction: column; gap: 4px; max-width: 320px"><span class="ss-label">"Your license class"</span>
+            <select class="ss-input" prop:value=move || cls.get() on:change=move |e| cls.set(value_of(&e))>
                 <option value="">"Not set: nothing is checked"</option>
                 {CLASSES.iter().map(|(v, l)| { let v = *v; view! { <option value=v selected=move || cls.get() == v>{*l}</option> } }).collect_view()}
             </select></label>
         {move || (cls.get() == "other").then(|| view! { <p style="margin: 0">{NOT_US}</p> })}
-        <label style="display: flex; gap: 8px; align-items: flex-start"><input type="checkbox" prop:checked=move || psk.get() on:change=move |e| psk.set(checked_of(&e)) /><span>{PSK_REPORTER}" You can change this on the Digital page."</span></label>
-        <label style="display: flex; gap: 8px; align-items: flex-start; font-weight: 600"><input type="checkbox" prop:checked=move || ack.get() on:change=move |e| ack.set(checked_of(&e)) /><span>"I have read this. I am the control operator of this station and responsible for what it transmits."</span></label>
-        <div><button class="btn bp" type="submit">"Save"</button></div>
+        <label class="ss-check" style="display: flex; gap: 8px; align-items: flex-start"><input type="checkbox" prop:checked=move || psk.get() on:change=move |e| psk.set(checked_of(&e)) /><span>{PSK_REPORTER}" You can change this on the Digital page."</span></label>
+        <label class="ss-check" style="display: flex; gap: 8px; align-items: flex-start; font-weight: 600"><input type="checkbox" prop:checked=move || ack.get() on:change=move |e| ack.set(checked_of(&e)) /><span>"I have read this. I am the control operator of this station and responsible for what it transmits."</span></label>
+        <div><button class="ss-btn ss-btn-primary" type="submit">"Save"</button></div>
         {alert(err)}
     </form> }
 }
@@ -115,9 +116,9 @@ fn LotwTest() -> impl IntoView {
     let r = RwSignal::new(None::<(bool, String)>);
     let busy = RwSignal::new(false);
     view! { <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
-        <button class="btn" type="button" disabled=move || busy.get() on:click=move |_| { busy.set(true); spawn_local(async move {
+        <button class="ss-btn" type="button" disabled=move || busy.get() on:click=move |_| { busy.set(true); spawn_local(async move {
             r.sset(Some(match setup::test_lotw().await { Ok(v) => (v.get("ok").and_then(|o| o.as_bool()).unwrap_or(false), v.get("error").and_then(|e| e.as_str()).unwrap_or("").to_string()), Err(e) => (false, e.message) })); busy.sset(false); }); }>{move || if busy.get() { "Asking LoTW…" } else { "Test the login" }}</button>
-        {move || r.get().map(|(ok, e)| view! { <span class=if ok { "chip ok" } else { "chip bad" }>{if ok { "LoTW accepted the login".to_string() } else { e }}</span> })}
+        {move || r.get().map(|(ok, e)| view! { <span class=if ok { "ss-tag ss-good" } else { "ss-tag ss-bad" }>{if ok { "LoTW accepted the login".to_string() } else { e }}</span> })}
     </div> }
 }
 
@@ -244,7 +245,7 @@ fn CertificateStep(steps: Value, on_done: Callback<()>) -> impl IntoView {
     let req2 = requests.clone();
     view! { <div style="display: flex; flex-direction: column; gap: 12px">
         <p style="margin: 0">"Uploads to LoTW are signed with your ARRL certificate. Its private key stays on this server."</p>
-        <div class="seg" role="tablist" style="align-self: flex-start">
+        <div class="ss-seg" role="tablist" style="align-self: flex-start">
             <button type="button" role="tab" aria-selected=move || have.get().to_string() class=move || have.get().then_some("on") on:click=move |_| have.set(true)>"I have a certificate"</button>
             <button type="button" role="tab" aria-selected=move || (!have.get()).to_string() class=move || (!have.get()).then_some("on") on:click=move |_| have.set(false)>"Request a new one"</button>
         </div>
@@ -253,13 +254,13 @@ fn CertificateStep(steps: Value, on_done: Callback<()>) -> impl IntoView {
                 <span>"A "<span class="m">".p12"</span>" backup from TQSL on another computer (TQSL, Callsign Certificates, Save), or the "<span class="m">".tq6"</span>" ARRL emailed for a request made on this server."</span>
                 <input type="file" accept=".p12,.tq6" aria-label="Certificate file" on:change=move |e| file.set(e.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()).and_then(|i| i.files()).and_then(|l| l.get(0))) />
                 {move || is_p12().then(|| field("Passphrase the .p12 was saved with", pass, "", false, 240, "password", false, false))}
-                <div><button class="btn bp" type="submit" disabled=move || file.with(|f| f.is_none())>"Install"</button></div>
+                <div><button class="ss-btn ss-btn-primary" type="submit" disabled=move || file.with(|f| f.is_none())>"Install"</button></div>
             </form> }.into_any()
         } else if made.get().is_some() || (!req2.is_empty() && !cleared.get()) {
             let list: Vec<String> = match made.get() { Some(m) => vec![m], None => req2.clone() };
             view! { <div style="display: flex; flex-direction: column; gap: 8px">
                 <span>"Request made. Upload it on the LoTW website (Your Account, Request a certificate, upload the .tq5). ARRL checks it, then emails a .tq6: install that here with \"I have a certificate\"."</span>
-                {list.into_iter().map(|r| view! { <a class="btn" style="align-self: flex-start" href=format!("/api/setup/certificate/request/{}", enc(&r))>"Download "{r.clone()}</a> }).collect_view()}
+                {list.into_iter().map(|r| view! { <a class="ss-btn" style="align-self: flex-start" href=format!("/api/setup/certificate/request/{}", enc(&r))>"Download "{r.clone()}</a> }).collect_view()}
                 <button type="button" class="linkbtn" style="align-self: flex-start" on:click=move |_| { made.set(None); cleared.set(true); have.set(false); }>"Make another request"</button>
             </div> }.into_any()
         } else { let f = f.clone(); let request = request.clone(); let callsign = callsign.clone(); view! {
@@ -268,7 +269,7 @@ fn CertificateStep(steps: Value, on_done: Callback<()>) -> impl IntoView {
                 <div style="display: flex; gap: 10px; flex-wrap: wrap">{field("Name", f[0], "", false, 220, "text", true, false)}{field("Email", f[6], "", false, 220, "email", true, false)}</div>
                 <div style="display: flex; gap: 10px; flex-wrap: wrap">{field("Address", f[1], "", false, 260, "text", true, false)}{field("Address line 2", f[2], "", false, 160, "text", false, false)}</div>
                 <div style="display: flex; gap: 10px; flex-wrap: wrap">{field("City", f[3], "", false, 160, "text", true, false)}{field("State", f[4], "", false, 60, "text", false, true)}{field("ZIP", f[5], "", false, 90, "text", true, false)}{field("First QSO date it covers", f[7], "", false, 160, "date", true, false)}</div>
-                <div><button class="btn bp" type="submit">"Make the request"</button></div>
+                <div><button class="ss-btn ss-btn-primary" type="submit">"Make the request"</button></div>
             </form> }.into_any() }}
         {alert(err)}
     </div> }.into_any()

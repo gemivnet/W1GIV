@@ -42,38 +42,38 @@ pub fn SessionCard(
             let missed = review.data().map(|r| r.items).unwrap_or_default();
             if s.is_none() && tries.is_empty() && missed.is_empty() { return None; }
             Some(view! {
-                <section class="card" aria-label="Session" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
-                    <div style="display: flex; align-items: baseline; gap: 8px"><h2>"This session"</h2><div style="flex: 1"></div>{s.as_ref().map(|s| view! { <span class="dim" style="font-size: 12px">{format!("since {} UTC", hm(&s.since))}</span> })}</div>
+                <section class="ss-panel" aria-label="Session" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+                    <div style="display: flex; align-items: baseline; gap: 8px"><h2>"This session"</h2><div style="flex: 1"></div>{s.as_ref().map(|s| view! { <span class="ss-muted" style="font-size: 12px">{format!("since {} UTC", hm(&s.since))}</span> })}</div>
                     {match &s {
                         Some(s) => view! {
                             <div style="font-size: 13px">
                                 <b>{plural(s.qsos, "QSO")}</b>{if s.per_hour > 0.0 { format!(", {} an hour", s.per_hour.round()) } else { String::new() }}
-                                {(s.new_ones != 0).then(|| view! { ", "<b style="color: #0058B0">{format!("{} new", s.new_ones)}</b> })}". "
-                                {(s.called > 0).then(|| view! { <span class="dim">{format!("Called {}, {}.", s.called, if s.unanswered != 0 { format!("{} did not answer", s.unanswered) } else { "everyone answered".to_string() })}</span> })}
+                                {(s.new_ones != 0).then(|| view! { ", "<b style="color: var(--info-ink)">{format!("{} new", s.new_ones)}</b> })}". "
+                                {(s.called > 0).then(|| view! { <span class="ss-muted">{format!("Called {}, {}.", s.called, if s.unanswered != 0 { format!("{} did not answer", s.unanswered) } else { "everyone answered".to_string() })}</span> })}
                             </div> }.into_any(),
-                        None => view! { <div class="dim" style="font-size: 13px">"Nothing yet."</div> }.into_any(),
+                        None => view! { <div class="ss-muted" style="font-size: 13px">"Nothing yet."</div> }.into_any(),
                     }}
                     {o.as_ref().filter(|o| o.tries > 0).map(|o| {
                         let text = if o.percent_ready {
                             format!("{}% of your calls get an answer ({} of {}).{}", (o.answered as f64 / o.tries as f64 * 100.0).round(), o.answered, o.tries, o.calibration.as_ref().map(|c| format!(" {c}")).unwrap_or_default())
                         } else { format!("{} of {} answered so far.", o.answered, plural(o.tries, "call")) };
                         let rec = o.record.as_ref().filter(|r| !r.is_empty()).map(|r| format!(" {r}")).unwrap_or_default();
-                        view! { <div class="dim" style="font-size: 12px" title=o.calibration.clone().unwrap_or_default()>{format!("{text}{rec}")}</div> }
+                        view! { <div class="ss-muted" style="font-size: 12px" title=o.calibration.clone().unwrap_or_default()>{format!("{text}{rec}")}</div> }
                     })}
-                    {o.as_ref().and_then(|o| o.tails.clone()).filter(|t| t.n > 0).map(|t| view! { <div class="dim" style="font-size: 12px" title="Calls to a station as its contact with someone else ended, counted apart from the calls above">{format!("Tail-ends: {} of {} worked.", t.worked, plural(t.n, "call"))}</div> })}
+                    {o.as_ref().and_then(|o| o.tails.clone()).filter(|t| t.n > 0).map(|t| view! { <div class="ss-muted" style="font-size: 12px" title="Calls to a station as its contact with someone else ended, counted apart from the calls above">{format!("Tail-ends: {} of {} worked.", t.worked, plural(t.n, "call"))}</div> })}
                     {(!tries.is_empty()).then(|| view! {
                         <div style="display: flex; flex-direction: column; gap: 5px; font-size: 12px">
-                            <span class="lbl">"LAST CALLS"</span>
+                            <span class="ss-label">"Last calls"</span>
                             {tries.iter().map(|t| {
                                 let call = t.call.clone();
                                 let log = t.text.contains("not in the log") && now_ms() - ms(&t.at) < 1_500_000.0;
                                 view! {
                                     <div style="display: grid; grid-template-columns: 38px minmax(0,1fr); gap: 8px" title=if t.confidence == "maybe" { "A guess" } else { "" }>
-                                        <span class="m dim">{hm(&t.at)}</span>
-                                        <span style=format!("color: {}", if t.outcome == "worked" { "#1E6B34" } else { "var(--ink2)" })>
-                                            {t.tail.unwrap_or(false).then(|| view! { <span class="chip" style=format!("background: {TAIL_COLOR}; color: #5B3A8C; margin-right: 6px; font-size: 11px") title="Called as their contact with someone else ended">"Tail"</span> })}
+                                        <span class="m ss-muted">{hm(&t.at)}</span>
+                                        <span style=format!("color: {}", if t.outcome == "worked" { "var(--good-ink)" } else { "var(--ink-2)" })>
+                                            {t.tail.unwrap_or(false).then(|| view! { <span class="ss-tag" style=format!("background: {TAIL_COLOR}; color: var(--tail-ink); margin-right: 6px; font-size: 11px") title="Called as their contact with someone else ended">"Tail"</span> })}
                                             {try_text(&t.call, &t.text)}
-                                            {log.then(|| view! { " "<button class="btn" style="min-height: 26px; padding: 0 8px; font-size: 12px" on:click=move |_| on_log.run(call.clone())>"Log it"</button> })}
+                                            {log.then(|| view! { " "<button class="ss-btn" style="min-height: 26px; padding: 0 8px; font-size: 12px" on:click=move |_| on_log.run(call.clone())>"Log it"</button> })}
                                         </span>
                                     </div> }
                             }).collect_view()}
@@ -84,10 +84,10 @@ pub fn SessionCard(
                             <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 8px">
                                 {missed.iter().take(12).map(|m| view! {
                                     <div>
-                                        <div><CallLink call=m.call.clone() />" "<span class="dim">{format!("{} · {} · {}", m.entity, m.band.to_lowercase(), m.why)}</span></div>
-                                        <div class="dim">{format!("{}.", [format!("heard {}, last {} UTC", plural(m.times, "time"), hm(&m.last)), m.hears.clone().unwrap_or_default(), m.usually.clone().unwrap_or_default()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(". "))}</div>
+                                        <div><CallLink call=m.call.clone() />" "<span class="ss-muted">{format!("{} · {} · {}", m.entity, m.band.to_lowercase(), m.why)}</span></div>
+                                        <div class="ss-muted">{format!("{}.", [format!("heard {}, last {} UTC", plural(m.times, "time"), hm(&m.last)), m.hears.clone().unwrap_or_default(), m.usually.clone().unwrap_or_default()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(". "))}</div>
                                     </div> }).collect_view()}
-                                {(n > 12).then(|| view! { <div class="dim">{format!("and {} more", n - 12)}</div> })}
+                                {(n > 12).then(|| view! { <div class="ss-muted">{format!("and {} more", n - 12)}</div> })}
                             </div>
                         </details> } })}
                 </section>
@@ -126,19 +126,19 @@ pub fn HistoryCard() -> impl IntoView {
         });
     };
     view! {
-        <section class="card" aria-label="Decode history" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
-            <div style="display: flex; align-items: baseline; gap: 8px"><h2>"Decode history"</h2><span class="dim" style="font-size: 12px">"Every decode kept"</span></div>
+        <section class="ss-panel" aria-label="Decode history" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+            <div style="display: flex; align-items: baseline; gap: 8px"><h2>"Decode history"</h2><span class="ss-muted" style="font-size: 12px">"Every decode kept"</span></div>
             <form style="display: flex; gap: 6px" on:submit=move |e| { e.prevent_default(); if !q.get_untracked().trim().is_empty() { find(); } }>
-                <input class="inp m" aria-label="Search saved decodes" placeholder="Call or text" prop:value=move || q.get() on:input=move |e| q.set(value_of(&e).to_uppercase()) style="flex: 1; min-width: 0" />
-                <button class="btn" type="submit" disabled=move || busy.get() || q.get().trim().is_empty()>{move || if busy.get() { "Searching" } else { "Search" }}</button>
+                <input class="ss-input m" aria-label="Search saved decodes" placeholder="Call or text" prop:value=move || q.get() on:input=move |e| q.set(value_of(&e).to_uppercase()) style="flex: 1; min-width: 0" />
+                <button class="ss-btn" type="submit" disabled=move || busy.get() || q.get().trim().is_empty()>{move || if busy.get() { "Searching" } else { "Search" }}</button>
             </form>
-            {move || (!err.get().is_empty()).then(|| view! { <div style="font-size: 12px; color: #9A3D00">{format!("Could not search: {}", err.get())}</div> })}
-            {move || res.get().and_then(|(_, _, to)| to).map(|to| view! { <div class="dim" style="font-size: 12px">{format!("Searched back to {} UTC; there are older decodes.", to.chars().take(16).collect::<String>().replace('T', " "))}</div> })}
+            {move || (!err.get().is_empty()).then(|| view! { <div style="font-size: 12px; color: var(--warn-ink)">{format!("Could not search: {}", err.get())}</div> })}
+            {move || res.get().and_then(|(_, _, to)| to).map(|to| view! { <div class="ss-muted" style="font-size: 12px">{format!("Searched back to {} UTC; there are older decodes.", to.chars().take(16).collect::<String>().replace('T', " "))}</div> })}
             {move || res.get().map(|(qq, rows, _)| if rows.is_empty() {
-                view! { <div class="dim" style="font-size: 12px">{format!("No saved decode has \"{qq}\" in it.")}</div> }.into_any()
+                view! { <div class="ss-muted" style="font-size: 12px">{format!("No saved decode has \"{qq}\" in it.")}</div> }.into_any()
             } else {
                 view! { <div class="m" style="font-size: 11.5px; max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px">
-                    {rows.into_iter().map(|r| view! { <div style="display: flex; gap: 8px"><span class="dim" style="white-space: nowrap">{r.at.chars().skip(5).take(11).collect::<String>().replace('T', " ")}</span><span class="dg-ell" style="flex: 1" title=r.message.clone()>{r.message.clone()}</span><span class="dim" style="white-space: nowrap">{format!("{} {}", r.band.to_lowercase(), if r.snr > 0.0 { format!("+{}", num(r.snr)) } else { num(r.snr) })}</span></div> }).collect_view()}
+                    {rows.into_iter().map(|r| view! { <div style="display: flex; gap: 8px"><span class="ss-muted" style="white-space: nowrap">{r.at.chars().skip(5).take(11).collect::<String>().replace('T', " ")}</span><span class="dg-ell" style="flex: 1" title=r.message.clone()>{r.message.clone()}</span><span class="ss-muted" style="white-space: nowrap">{format!("{} {}", r.band.to_lowercase(), if r.snr > 0.0 { format!("+{}", num(r.snr)) } else { num(r.snr) })}</span></div> }).collect_view()}
                 </div> }.into_any()
             })}
         </section>
@@ -193,9 +193,9 @@ pub fn RecentContacts(
     });
     let line = "font-size: 12px; color: var(--muted)";
     view! {
-        <section class="card" aria-label="Recent contacts" style=move || format!("padding: 10px 14px; display: flex; flex-direction: column; gap: 2px;{}", if inst.get().is_some() { "" } else { " max-width: 720px" })>
+        <section class="ss-panel" aria-label="Recent contacts" style=move || format!("padding: 10px 14px; display: flex; flex-direction: column; gap: 2px;{}", if inst.get().is_some() { "" } else { " max-width: 720px" })>
             <div style="display: flex; align-items: center"><h2 style="font-size: 13px; margin: 0">"Recent contacts"</h2><div style="flex: 1"></div><A to="/logbook" style="font-size: 12px">{move || match list.data() { Some((_, t)) => format!("All {} QSOs", n(t)), None => "Logbook".to_string() }}</A></div>
-            {move || inst.get().map(|i| i.logged.iter().filter(|l| l.id.is_none_or(|x| x == 0)).map(|l| view! { <div style="font-size: 12px; color: #9A3D00"><CallLink call=l.call.clone() />{format!(" held, not logged yet: {}", l.error.clone().unwrap_or_default())}</div> }).collect_view())}
+            {move || inst.get().map(|i| i.logged.iter().filter(|l| l.id.is_none_or(|x| x == 0)).map(|l| view! { <div style="font-size: 12px; color: var(--warn-ink)"><CallLink call=l.call.clone() />{format!(" held, not logged yet: {}", l.error.clone().unwrap_or_default())}</div> }).collect_view())}
             {move || {
                 let st = list.state.get();
                 match (st.data, st.error) {
@@ -212,7 +212,7 @@ pub fn RecentContacts(
                         view! {
                             <div role="link" tabindex="0" class=if is_new { "click qso-new" } else { "click" } on:click=move |_| go(&format!("/qso/{id}")) on:keydown=move |e: web_sys::KeyboardEvent| { if e.key() == "Enter" { go(&format!("/qso/{id}")); } }
                                 style="cursor: pointer; color: var(--ink); font-size: 12px; line-height: 18px; display: flex; justify-content: space-between; gap: 10px; padding: 0 6px; border-radius: 5px">
-                                <span style="white-space: nowrap"><CallLink call=q.call.clone() />{is_new.then(|| view! { <span class="chip ok" style="margin-left: 6px">"logged"</span> })}</span>
+                                <span style="white-space: nowrap"><CallLink call=q.call.clone() />{is_new.then(|| view! { <span class="ss-tag ss-good" style="margin-left: 6px">"logged"</span> })}</span>
                                 <span class="dg-ell" style="color: var(--muted)">{all.join(" · ")}</span>
                             </div> }
                     }).collect_view().into_any(),
