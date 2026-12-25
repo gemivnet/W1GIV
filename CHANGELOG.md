@@ -1,5 +1,12 @@
 # w1giv
 
+## 1.15.3
+
+### Patch Changes
+
+- 59a1165: With no license class set, FCC license data (or a station file) that cannot be read now refuses tune, the radio's
+  tuner and CW instead of checking nothing. No data installed, or a callsign that is not in it, works as before.
+
 ## 1.15.2
 
 ### Patch Changes
