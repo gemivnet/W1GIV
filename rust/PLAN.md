@@ -195,6 +195,12 @@ drive level, SSTV receive. The TypeScript app stays released and installable unt
 - `server/src/radio/rig_tune_jobs.rs` (`watch_late`): when a carrier that came on late also stops answering, the notice
   waits for the end of the watch.
 
+## Radio unit known limits
+
+- When no thread can be had and no WSJT-X is linked, the end of a Halt (`halt_ends`) runs on a server worker and can
+  hold that worker for up to 7 s. The Halt itself is counted and Halt Tx sent before that; only the answer, and other
+  requests on that worker, wait. Found by reading, not run.
+
 ## To settle before the Rust server takes over (found 2026-12-21)
 
 - A QSO whose stored text holds half an emoji (a lone surrogate from a cut): Rust answers with U+FFFD, and its write paths

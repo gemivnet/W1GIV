@@ -158,6 +158,8 @@ pub struct Inner {
     pub pressed: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Test hook: a Halt is pressed between the first and the second packet of the next answer.
     pub halt_between: bool,
+    /// For tests: the next packet cannot be sent.
+    pub fail_send: std::sync::atomic::AtomicBool,
 }
 
 impl Default for Inner {
@@ -209,6 +211,7 @@ impl Default for Inner {
             awards_sent: 0.0,
             pressed: Default::default(),
             halt_between: false,
+            fail_send: false.into(),
         }
     }
 }
@@ -386,6 +389,12 @@ impl Inner {
 
     /// Send bytes to an instance. Never blocks.
     pub fn send_bytes(&self, k: usize, bytes: &[u8]) -> Result<(), String> {
+        if self
+            .fail_send
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err("a test's send failure".into());
+        }
         let Some(sock) = &self.sock else {
             return Err(NOT_LISTENING.into());
         };

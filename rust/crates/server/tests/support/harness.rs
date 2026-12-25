@@ -169,9 +169,12 @@ pub fn table_rows(c: &Connection, t: &str) -> Vec<String> {
     } else {
         "rowid"
     };
-    let mut st = c
-        .prepare(&format!("SELECT * FROM \"{t}\" ORDER BY {order}"))
-        .unwrap();
+    rows_of(c, &format!("SELECT * FROM \"{t}\" ORDER BY {order}"))
+}
+
+/// The rows of a query, each value in its [`canon`] form.
+pub fn rows_of(c: &Connection, sql: &str) -> Vec<String> {
+    let mut st = c.prepare(sql).unwrap();
     let n = st.column_count();
     let mut q = st.query([]).unwrap();
     let mut out = vec![];
