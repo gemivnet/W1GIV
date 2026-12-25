@@ -1,10 +1,10 @@
 //! The Settings page and the setup wizard (`src/features/setup.ts`, `src/settings.ts`) and two routes of the station
 //! profiles (`src/features/profiles.ts`): what only reads, plus the LoTW login test and a mobile profile's position.
 //!
-//! Forwarded, because the TypeScript server holds what they change in its own process: `PUT /api/settings` and
-//! `POST /api/setup/operator` (settings go into its environment and config), the profile writes (its station list, and
-//! the YAML keeps its comments there), the certificate request and upload, and `POST /api/restart`. This server never
-//! writes `settings.json` or `secret.key`.
+//! Forwarded, because the TypeScript server holds what they change in its own process: `PUT /api/settings` (settings
+//! go into its environment and config), the profile writes (its station list, and the YAML keeps its comments there)
+//! and `POST /api/restart`. This server never writes `settings.json` or `secret.key`, so the operator acceptance that
+//! changes the license class, and a certificate request or upload that needs a passphrase made or kept, go there too.
 //!
 //! A secret's value is never sent: only its last four characters, as the TypeScript server does. Anything that cannot
 //! be read exactly (a stored file that does not parse, a secret that does not open with a good key) is forwarded, so no
@@ -14,6 +14,7 @@ use crate::db::has_table;
 use crate::lotw::{self, report};
 use crate::respond::Reply;
 use crate::routes::Req;
+use crate::routes::feature::{Stop, body_object, ok, write as write_in};
 use crate::routes::write::{Out, WRITE_LOCK};
 use crate::state::AppState;
 use axum::http::Method;
@@ -38,9 +39,16 @@ pub fn is_path(p: &str) -> bool {
         || REQUEST_FILE.is_match(p)
 }
 
-pub fn is_write(req: &Req) -> bool {
-    req.method == Method::PUT && POSITION.is_match(&req.path)
-        || req.method == Method::POST && req.path == "/api/settings/test/lotw"
+pub fn is_write(app: &AppState, req: &Req) -> bool {
+    let p = req.path.as_str();
+    req.method == Method::PUT && POSITION.is_match(p)
+        || req.method == Method::POST
+            && (matches!(
+                p,
+                "/api/settings/test/lotw"
+                    | "/api/setup/operator"
+                    | "/api/setup/certificate/request"
+            ) || p == "/api/setup/certificate/upload" && crate::owns::owns(app, "sync"))
 }
 
 pub async fn read(app: &Arc<AppState>, req: &Req) -> Option<Reply> {
@@ -424,12 +432,27 @@ fn text_or(b: &Map<String, Value>, k: &str, fallback: Option<String>) -> String 
     }
 }
 
-pub async fn write(app: &Arc<AppState>, req: &Req, ct: Option<String>, body: Vec<u8>) -> Out {
+pub async fn write(
+    app: &Arc<AppState>,
+    req: &Req,
+    ct: Option<String>,
+    p12: String,
+    body: Vec<u8>,
+) -> Out {
+    if req.path == "/api/setup/certificate/upload" {
+        return upload_certificate(app, &req.query, p12, body).await;
+    }
+    if req.path == "/api/setup/operator" {
+        return operator(app, ct, body).await;
+    }
     let Some(b) = object(ct.as_deref(), &body) else {
         return Out::Forward;
     };
     if req.path == "/api/settings/test/lotw" {
         return test_lotw(app, b).await;
+    }
+    if req.path == "/api/setup/certificate/request" {
+        return request_certificate(app, b).await;
     }
     let Some(id) = POSITION.captures(&req.path).and_then(|m| m.get(1)) else {
         return Out::Forward;
@@ -548,6 +571,302 @@ async fn test_lotw(app: &Arc<AppState>, b: Map<String, Value>) -> Out {
         }
         Err(_) => reply(500, json!({ "error": "the check stopped" })),
     }
+}
+
+// ── the operator warning ────────────────────────────────────────────────────────────────────────────────────────
+
+/// POST /api/setup/operator: the warning accepted, the license class, PSK Reporter on or off. A class that differs
+/// from the one set has to be written to `settings.json`, which is the TypeScript server's.
+async fn operator(app: &Arc<AppState>, ct: Option<String>, body: Vec<u8>) -> Out {
+    write_in(app, move |cx| {
+        let b = body_object(ct.as_deref(), &body)?;
+        let refuse = |e: &str| Ok(Reply::json(422, &json!({ "error": e })));
+        if b.get("ack") != Some(&Value::Bool(true)) {
+            return refuse("Tick that you have read it and are the control operator.");
+        }
+        if let Some(v) = b.get("licenseClass") {
+            let v = match v {
+                Value::Null => String::new(),
+                v => w1giv_core::log::js_string(v),
+            };
+            if !v.is_empty() && parse_license_class(Some(&v)).is_none() {
+                return refuse("Choose a license class from the list.");
+            }
+            if cx.app.settings.real_env("W1GIV_LICENSE_CLASS").is_some() {
+                return refuse(
+                    "Control operator license class is set by the server's environment (W1GIV_LICENSE_CLASS); change it there",
+                );
+            }
+            let now = cx
+                .app
+                .settings
+                .checked("W1GIV_LICENSE_CLASS")
+                .map_err(|_| Stop::Forward)?;
+            if now.unwrap_or_default() != jsutil::trim(&v) {
+                return Err(Stop::Forward);
+            }
+        }
+        if let Some(Value::Bool(on)) = b.get("psk") {
+            cx.log
+                .set_state("psk.upload", if *on { "on" } else { "off" })?;
+        }
+        cx.log
+            .set_state("operator.ack", &w1giv_core::log::iso_from_ms(lotw::now_ms()))?;
+        Ok(ok(json!({ "ok": true })))
+    })
+    .await
+}
+
+// ── the certificate ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/// `realDay`: YYYY-MM-DD and a day there is.
+fn real_day(s: &str) -> bool {
+    w1giv_core::nets::is_date(s) && {
+        let n = |a: usize, b: usize| s[a..b].parse::<u32>().unwrap_or(0);
+        chrono::NaiveDate::from_ymd_opt(n(0, 4) as i32, n(5, 7), n(8, 10)).is_some()
+    }
+}
+
+fn refused(e: String) -> Out {
+    reply(422, json!({ "error": e }))
+}
+
+/// POST /api/setup/certificate/request: a .tq5 made here by the helper. Without a key passphrase the TypeScript
+/// server makes and keeps one, so the request is its to do.
+async fn request_certificate(app: &Arc<AppState>, b: Map<String, Value>) -> Out {
+    let Some(stations) = app.stations() else {
+        return Out::Forward;
+    };
+    let home = stations.iter().find(|s| !s.archive).or(stations.first());
+    let call = jsutil::trim(&text_or(&b, "call", home.map(|s| s.callsign.clone()))).to_uppercase();
+    static CALL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[A-Z0-9]{3,}(/[A-Z0-9]{1,4})?$").unwrap());
+    if !CALL.is_match(&call) {
+        return refused("give the callsign the certificate is for".into());
+    }
+    let t = |k: &str| jsutil::trim(&text_or(&b, k, None)).to_string();
+    let (name, addr1, addr2, city, state) =
+        (t("name"), t("addr1"), t("addr2"), t("city"), t("state"));
+    let (zip, email) = (t("zip"), t("email"));
+    let country = Some(t("country")).filter(|c| !c.is_empty());
+    let country = country.unwrap_or_else(|| "USA".into());
+    let dxcc = match b.get("dxcc") {
+        None | Some(Value::Null) => home.map_or(291.0, |s| s.dxcc.0),
+        Some(Value::Bool(x)) => f64::from(u8::from(*x)),
+        Some(v) => jsutil::number(&w1giv_core::log::js_string(v)),
+    };
+    let (not_before, not_after) = (t("notBefore"), t("notAfter"));
+    for (k, v) in [
+        ("name", &name),
+        ("addr1", &addr1),
+        ("city", &city),
+        ("zip", &zip),
+        ("email", &email),
+        ("notBefore", &not_before),
+    ] {
+        if v.is_empty() {
+            return refused(format!("{k} is needed for the request"));
+        }
+    }
+    let fields = [
+        &call,
+        &name,
+        &addr1,
+        &addr2,
+        &city,
+        &state,
+        &zip,
+        &country,
+        &email,
+        &not_before,
+        &not_after,
+    ];
+    if fields.iter().any(|v| v.contains(['\r', '\n'])) {
+        return refused("one line per field".into());
+    }
+    if !real_day(&not_before) || !not_after.is_empty() && !real_day(&not_after) {
+        return refused("dates are YYYY-MM-DD".into());
+    }
+    static EMAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\S+@\S+\.\S+$").unwrap());
+    if !EMAIL.is_match(&email) {
+        return refused("the email address LoTW will write to".into());
+    }
+    if !(dxcc.fract() == 0.0 && (1.0..=600.0).contains(&dxcc)) {
+        return refused("dxcc is an entity number (291 is the USA)".into());
+    }
+    let cfg = lotw::Cfg::load(app);
+    let Some(pass) = cfg.key_password.clone().filter(|p| !p.is_empty()) else {
+        return Out::Forward;
+    };
+    // a NUL cannot go into the helper's environment
+    if fields.iter().any(|v| v.contains('\0')) {
+        return Out::Forward;
+    }
+    let dir = app.data_dir.join("requests");
+    let file = format!(
+        "{}-{}.tq5",
+        call.replace('/', "_"),
+        &w1giv_core::log::iso_from_ms(lotw::now_ms())[..10]
+    );
+    let out = dir.join(&file);
+    let dxcc = format!("{}", dxcc as i64);
+    tokio::task::spawn_blocking(move || {
+        if std::fs::create_dir_all(&dir).is_err() || std::fs::create_dir_all(&cfg.tqsl_dir).is_err()
+        {
+            return Out::Forward;
+        }
+        let env = lotw::tqsl::tqsl_env(
+            &cfg,
+            &[
+                ("CRQ_CALL", &call),
+                ("CRQ_NAME", &name),
+                ("CRQ_ADDR1", &addr1),
+                ("CRQ_ADDR2", &addr2),
+                ("CRQ_CITY", &city),
+                ("CRQ_STATE", &state),
+                ("CRQ_ZIP", &zip),
+                ("CRQ_COUNTRY", &country),
+                ("CRQ_EMAIL", &email),
+                ("CRQ_DXCC", &dxcc),
+                ("CRQ_NOT_BEFORE", &not_before),
+                ("CRQ_NOT_AFTER", &not_after),
+                ("TQSL_KEY_PASSWORD", &pass),
+            ],
+        );
+        let args = ["request".to_string(), out.to_string_lossy().into_owned()];
+        let timeout = std::time::Duration::from_secs(600);
+        match lotw::tqsl::run(&cfg.helper, &args, &env, timeout) {
+            Err(e) => reply(500, json!({ "error": e.0 })),
+            Ok(r) if r.code != 0 => {
+                let said = if r.stderr.is_empty() {
+                    &r.stdout
+                } else {
+                    &r.stderr
+                };
+                let said = lotw::tail(jsutil::trim(said), 500);
+                reply(
+                    500,
+                    json!({ "error": format!("the request could not be made: {said}") }),
+                )
+            }
+            Ok(_) => reply(
+                200,
+                json!({ "file": file, "download": format!("/api/setup/certificate/request/{file}") }),
+            ),
+        }
+    })
+    .await
+    .unwrap_or_else(|_| reply(500, json!({ "error": "the request stopped" })))
+}
+
+/// The upload written into the inbox, under a name of its own: a different file already there keeps its name and this
+/// one gets -2, -3, ... The name it got.
+fn put(dir: &std::path::Path, name: &str, bytes: &[u8]) -> std::io::Result<String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::create_dir_all(dir)?;
+    let mut target = name.to_string();
+    let dot = name.rfind('.').unwrap_or(name.len());
+    let mut i = 2;
+    while dir.join(&target).exists() && std::fs::read(dir.join(&target))? != bytes {
+        target = format!("{}-{i}{}", &name[..dot], &name[dot..]);
+        i += 1;
+    }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(dir.join(&target))?
+        .write_all(bytes)?;
+    Ok(target)
+}
+
+/// POST /api/setup/certificate/upload: a .tq6 from ARRL or a .p12 backup put in the inbox and installed. When a
+/// passphrase has to be made or kept, the TypeScript server does it.
+async fn upload_certificate(
+    app: &Arc<AppState>,
+    query: &[(String, String)],
+    pass: String,
+    bytes: Vec<u8>,
+) -> Out {
+    static UNSAFE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^A-Za-z0-9_.-]").unwrap());
+    let name = crate::db::query_get(query, "name").unwrap_or_default();
+    // one `_` for each UTF-16 unit, then the first 80
+    let name: String = UNSAFE
+        .replace_all(&name, |c: &regex::Captures| {
+            "_".repeat(c[0].encode_utf16().count())
+        })
+        .chars()
+        .take(80)
+        .collect();
+    let lower = name.to_ascii_lowercase();
+    let p12 = lower.ends_with(".p12");
+    if !p12 && !lower.ends_with(".tq6") {
+        return refused("send a .tq6 (from ARRL) or a .p12 (a certificate backup)".into());
+    }
+    // past the limit the TypeScript server words the refusal
+    if bytes.len() > 256 * 1024 {
+        return Out::Forward;
+    }
+    if bytes.is_empty() {
+        return refused("the file is empty".into());
+    }
+    let cfg = lotw::Cfg::load(app);
+    let have = |v: &Option<String>| v.as_deref().is_some_and(|v| !v.is_empty());
+    if p12 {
+        if pass.is_empty() {
+            return refused("a .p12 needs the passphrase it was saved with".into());
+        }
+        if cfg.p12_password.as_deref() != Some(pass.as_str()) || !have(&cfg.key_password) {
+            return Out::Forward;
+        }
+    } else {
+        if !have(&cfg.key_password) {
+            return refused(
+                "this .tq6 answers a request made with a key passphrase this server does not have: set TQSL_KEY_PASSWORD"
+                    .into(),
+            );
+        }
+        if !have(&cfg.p12_password) {
+            return Out::Forward;
+        }
+    }
+    let a = app.clone();
+    let done = tokio::task::spawn_blocking(move || -> Result<(bool, String), String> {
+        let dir = a.data_dir.join("inbox");
+        let (target, results) = crate::lotw::schedule::install_now(&a, || {
+            put(&dir, &name, &bytes).map_err(|e| e.to_string())
+        })?;
+        let mine = results
+            .iter()
+            .find(|r| r.file == target)
+            .or_else(|| results.last());
+        Ok((
+            mine.is_some_and(|r| r.ok),
+            mine.map_or_else(
+                || "this file was installed before".into(),
+                |r| r.detail.clone(),
+            ),
+        ))
+    })
+    .await;
+    let (installed, detail) = match done {
+        Ok(Ok(x)) => x,
+        Ok(Err(e)) => return reply(500, json!({ "error": e })),
+        Err(_) => return reply(500, json!({ "error": "the upload stopped" })),
+    };
+    if installed {
+        crate::lotw::schedule::sync_after_certificate(app);
+    }
+    let certificates = match super::status::certificates(app).await {
+        Some(Ok(list)) => list,
+        _ => json!([]),
+    };
+    reply(
+        200,
+        json!({ "installed": installed, "detail": detail, "certificates": certificates }),
+    )
 }
 
 #[cfg(test)]

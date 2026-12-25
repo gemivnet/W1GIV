@@ -50,9 +50,11 @@ pub async fn list(app: &Arc<AppState>) -> Option<Result<Vec<Contest>, String>> {
     match fetch(app, now).await {
         Ok(items) => {
             *app.contests.lock().unwrap() = Some((now, items.clone()));
+            *app.contests_health.lock().unwrap() = (Some(w1giv_core::log::iso_from_ms(now)), None);
             Some(Ok(items))
         }
         Err(e) => {
+            app.contests_health.lock().unwrap().1 = Some(e.clone());
             // the last good copy beats nothing for a while: the feed covers a week ahead
             if let Some((at, items)) = app.contests.lock().unwrap().as_ref()
                 && now - at < ttl.saturating_mul(8)

@@ -6,7 +6,7 @@ import { applySchemas } from '../src/features/index.ts';
 import { ensureRefColumns } from '../src/features/psk.ts';
 import { gridToLatLon } from '../src/geo.ts';
 import {
-  compare, daily, dayStart, feedPower, importAllTxt, judge, listVariants, pairedChange, parsePeriod, pct, recordTx, scorecard, senderOf, stationDay, wordFor, type Cell,
+  compare, daily, dayStart, feedPower, importAllTxt, judge, listVariants, pairedChange, parsePeriod, pct, perf, recordTx, scorecard, senderOf, stationDay, wordFor, type Cell,
 } from '../src/features/perf.ts';
 
 // Invented calls and grids throughout (the repository is public).
@@ -35,6 +35,14 @@ function seedPsk(log: Log, t0: number, hours: number, band: number, mine: number
 const variant = (log: Log, name: string, eff: number, bands = '') => log.db.prepare("INSERT INTO perf_variants (station, name, details, effective, notes, bands, created_at) VALUES ('home', ?, '', ?, '', ?, '2026-01-01T00:00:00Z')").run(name, new Date(eff).toISOString(), bands);
 const N6 = ['N1', 'N2', 'N3', 'N4', 'N5', 'N6'];
 const cell = (v: number, nbr: string, hour: number, far = 'K1AA'): Cell => ({ v, nbr, far, slot: hour * 6, hour, band: '40M', geo: null });
+
+test('the WSPR poll leaves its state in the log, for the Rust server, also when the poll is off', () => {
+  const { cfg, log } = setup();
+  const before = process.env.W1GIV_WSPR_POLL;
+  process.env.W1GIV_WSPR_POLL = 'off';
+  try { perf.start!(cfg, log); } finally { if (before === undefined) delete process.env.W1GIV_WSPR_POLL; else process.env.W1GIV_WSPR_POLL = before; }
+  assert.deepEqual(JSON.parse(log.getState('perf.wspr')!), { okAt: null, error: null });
+});
 
 test('senderOf: the station sending, and its grid', () => {
   assert.deepEqual(senderOf('CQ K1ABC FN42'), { call: 'K1ABC', grid: 'FN42' });

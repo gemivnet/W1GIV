@@ -13,10 +13,12 @@ use crate::db::{has_table, query_get};
 use crate::respond::Reply;
 use crate::state::AppState;
 use axum::http::Method;
+use regex::Regex;
 use rusqlite::{Connection, Row, TransactionBehavior, params, types::ValueRef};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::LazyLock;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use w1giv_core::config::Station;
@@ -37,7 +39,11 @@ fn now_ms() -> i64 {
 pub fn is_path(app: &AppState, p: &str) -> bool {
     matches!(
         p,
-        "/api/perf/variants" | "/api/perf/compare" | "/api/perf/score" | "/api/perf/daily"
+        "/api/perf/variants"
+            | "/api/perf/compare"
+            | "/api/perf/score"
+            | "/api/perf/daily"
+            | "/api/perf/status"
     ) || (p == "/api/psk" && crate::owns::owns(app, "psk"))
 }
 
@@ -51,7 +57,7 @@ fn variant_id(p: &str) -> Option<i64> {
 
 pub fn is_write(req: &Req) -> bool {
     let p = req.path.as_str();
-    (req.method == Method::POST && p == "/api/perf/variants")
+    (req.method == Method::POST && (p == "/api/perf/variants" || p == "/api/perf/import-all"))
         || ((req.method == Method::PUT || req.method == Method::DELETE) && variant_id(p).is_some())
 }
 
@@ -816,6 +822,7 @@ pub async fn read(app: &Arc<AppState>, req: &Req) -> Option<Reply> {
         "/api/perf/score" => heavy(app, Job::Score, &req.query).await,
         "/api/perf/daily" => heavy(app, Job::Daily, &req.query).await,
         "/api/psk" => psk(app, &req.query).await,
+        "/api/perf/status" => status(app).await,
         "/api/perf/variants" => {
             let a = app.clone();
             tokio::task::spawn_blocking(move || {
@@ -958,6 +965,9 @@ fn apply(c: &Connection, change: &Change) -> rusqlite::Result<(u16, Value)> {
 /// POST, PUT and DELETE of a variant.
 pub async fn write(app: &Arc<AppState>, req: &Req, ct: Option<&str>, body: Vec<u8>) -> Out {
     let reply = |status: u16, v: Value| Out::Reply(Reply::json(status, &v), false);
+    if req.path == "/api/perf/import-all" {
+        return import_all(app, ct, body).await;
+    }
     let change = if req.method == Method::DELETE {
         let Some(id) = variant_id(&req.path) else {
             return Out::Forward;
@@ -1027,4 +1037,259 @@ pub async fn write(app: &Arc<AppState>, req: &Req, ct: Option<&str>, body: Vec<u
     })
     .await
     .unwrap_or(Out::Forward)
+}
+
+// ── What has been collected ──────────────────────────────────────────────────────────────────────────────────
+
+/// GET /api/perf/status: per source the rows, the first and the latest (kept a minute, as the TypeScript server keeps
+/// it), and the WSPR poll's state (the TypeScript server runs that poll and leaves its state in `state`).
+async fn status(app: &Arc<AppState>) -> Option<Reply> {
+    let a = app.clone();
+    let sources = match app
+        .perf_kept
+        .get("status".into(), Duration::from_secs(60), move || {
+            sources(&a).ok_or(None)
+        })
+        .await
+    {
+        Ok(s) => s,
+        Err(reply) => return reply,
+    };
+    let a = app.clone();
+    let wspr = tokio::task::spawn_blocking(move || -> Option<Vec<u8>> {
+        let c = a.db.ready()?;
+        let v = match crate::db::get_state(&c, "perf.wspr") {
+            Some(t) => crate::db::js_value(&t)?,
+            None => json!({ "okAt": null, "error": null }),
+        };
+        jsutil::to_json_vec(&v).ok()
+    })
+    .await
+    .ok()??;
+    let mut out = b"{\"sources\":".to_vec();
+    out.extend_from_slice(&sources);
+    out.extend_from_slice(b",\"wspr\":");
+    out.extend(wspr);
+    out.push(b'}');
+    Some(whole(out))
+}
+
+/// `collectionStatus`. None: a table it makes on first use is not there yet.
+fn sources(app: &AppState) -> Option<Vec<u8>> {
+    let stations = app.stations()?;
+    let c = app.db.ready()?;
+    let call = live_station(&stations, &app.today())
+        .map(|s| s.callsign.clone())
+        .unwrap_or_default();
+    let tx = c.unchecked_transaction().ok()?;
+    #[rustfmt::skip]
+    let asked: [(&str, &str, bool, i64); 11] = [
+        ("PSK Reporter (who heard you)", "FROM psk_reports WHERE call = ?", true, 1000),
+        ("Reverse Beacon (CW skimmers)", "FROM perf_rbn", false, 1),
+        ("WSPR (wspr.live)", "FROM perf_wspr", false, 1),
+        ("Decodes you heard (WSJT-X)", "FROM perf_rx", false, 1),
+        ("Transmissions (power, SWR, ALC)", "FROM perf_tx", false, 1),
+        ("Tune checks", "FROM perf_tune", false, 1),
+        ("Neighbors heard by the same receivers (PSK)", "FROM psk_ref_tx", false, 1000),
+        ("Neighbor receivers (PSK)", "FROM psk_ref_rx", false, 1000),
+        ("Neighbor queries (time covered)", "FROM psk_ref_cov", false, 1000),
+        ("WSPR neighbors, same slot and receiver", "FROM perf_wspr_ref", false, 1),
+        ("Solar conditions (hourly)", "FROM perf_solar", false, 1),
+    ];
+    let mut sources = vec![];
+    for (name, from, mine, scale) in asked {
+        let (first, last) = match name {
+            "Transmissions (power, SWR, ALC)" => ("start", "start"),
+            "Neighbor queries (time covered)" => ("from_s", "to_s"),
+            _ => ("at", "at"),
+        };
+        let sql = format!("SELECT COUNT(*), MIN({first}), MAX({last}) {from}");
+        let mut st = tx.prepare(&sql).ok()?;
+        let args: &[&str] = if mine { &[&call] } else { &[] };
+        let (n, first, last): (i64, Option<i64>, Option<i64>) = st
+            .query_row(rusqlite::params_from_iter(args), |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .ok()?;
+        let iso = |x: Option<i64>| x.filter(|x| *x != 0).map(|x| iso_from_ms(x * scale));
+        sources.push(json!({ "source": name, "rows": n, "first": iso(first), "last": iso(last) }));
+    }
+    jsutil::to_json_vec(&Value::Array(sources)).ok()
+}
+
+// ── ALL.TXT ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// JavaScript's `\s`.
+const SPACE: &str = "[\\t\\n\\x0b\\x0c\\r \\u{a0}\\u{1680}\\u{2000}-\\u{200a}\\u{2028}\\u{2029}\\u{202f}\\u{205f}\\u{3000}\\u{feff}]";
+
+static ALL_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    let s = SPACE;
+    Regex::new(&format!(
+        "^([0-9]{{6}})_([0-9]{{6}}){s}+([0-9.]+){s}+(Rx|Tx){s}+([^{inner}]+){s}+(-?[0-9]+){s}+(-?[0-9.]+){s}+([0-9]+){s}+([^\\n\\r\\u{{2028}}\\u{{2029}}]*)$",
+        inner = &s[1..s.len() - 1]
+    ))
+    .unwrap()
+});
+
+/// `senderOf`: the sender of an FT8-style message, and its grid if it carries one.
+fn sender_of(msg: &str, me: &str) -> (Option<String>, Option<String>) {
+    static CALL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[A-Z0-9/]*[0-9][A-Z0-9/]*$").unwrap());
+    static REPORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[RS]?[+-]?[0-9]+$").unwrap());
+    static GRID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-R]{2}[0-9]{2}$").unwrap());
+    let upper = msg.to_uppercase();
+    let w: Vec<&str> = upper
+        .split(|c: char| c != '\u{85}' && (c.is_whitespace() || c == '\u{feff}'))
+        .filter(|w| !w.is_empty())
+        .collect();
+    if w.is_empty() {
+        return (None, None);
+    }
+    let is_call = |x: &str| {
+        CALL.is_match(x)
+            && x.bytes().any(|b| b.is_ascii_uppercase())
+            && x.len() >= 3
+            && !REPORT.is_match(x)
+    };
+    let mut i = 1;
+    if w[0] == "CQ" {
+        i = if w.len() > 2 && !is_call(w[1]) { 2 } else { 1 };
+    }
+    let call = w
+        .get(i)
+        .filter(|x| is_call(x))
+        .map(|x| x.replace(['<', '>'], ""));
+    let grid = w
+        .get(i + 1)
+        .filter(|g| GRID.is_match(g) && **g != "RR73")
+        .map(|g| (*g).to_string());
+    if let Some(c) = &call
+        && !me.is_empty()
+        && *c == me.to_uppercase()
+    {
+        return (None, None);
+    }
+    (call, grid)
+}
+
+/// One line of ALL.TXT into `perf_rx` or `perf_tx`; the rows added to (rx, tx).
+fn import_line(c: &Connection, line: &str, me: &str) -> rusqlite::Result<(usize, usize)> {
+    let Some(m) = ALL_LINE.captures(jsutil::trim(line)) else {
+        return Ok((0, 0));
+    };
+    let part = |i: usize| m.get(i).map_or("", |x| x.as_str());
+    let (d, t) = (part(1), part(2));
+    let n = |s: &str| jsutil::number(s);
+    let day = w1giv_core::nets::utc_of(&format!("20{}-{}-{}", &d[0..2], &d[2..4], &d[4..6]));
+    let at = day
+        + n(&t[0..2]) as i64 * 3_600_000
+        + n(&t[2..4]) as i64 * 60_000
+        + n(&t[4..6]) as i64 * 1000;
+    let mhz = n(part(3));
+    if !mhz.is_finite() {
+        return Ok((0, 0));
+    }
+    // `Math.round`
+    let dial = (mhz * 1e6 + 0.5).floor();
+    let Some(band) = w1giv_core::qso::band_from_freq(Some(&format!("{mhz}"))) else {
+        return Ok((0, 0));
+    };
+    let (dir, mode, msg) = (part(4), part(5), jsutil::trim(part(9)));
+    let freq = dial + n(part(8));
+    if dir == "Tx" {
+        // a transmission already there keeps its measured power
+        let added = c
+            .prepare_cached("INSERT OR IGNORE INTO perf_tx (start, end, band, freq, mode, msg) VALUES (?, ?, ?, ?, ?, ?)")?
+            .execute(params![at, at + 12_640, band.to_uppercase(), freq, mode, msg])?;
+        return Ok((0, added));
+    }
+    let (Some(call), grid) = sender_of(msg, me) else {
+        return Ok((0, 0));
+    };
+    let added = c
+        .prepare_cached("INSERT OR IGNORE INTO perf_rx (at, band, freq, mode, call, grid, snr, dt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")?
+        .execute(params![at, band.to_uppercase(), freq, mode, call, grid.unwrap_or_default(), n(part(6)), n(part(7))])?;
+    Ok((added, 0))
+}
+
+/// POST /api/perf/import-all: decodes and transmissions from WSJT-X's ALL.TXT, 500 lines to a transaction so other
+/// saves get in between.
+async fn import_all(app: &Arc<AppState>, ct: Option<&str>, body: Vec<u8>) -> Out {
+    let reply = |status: u16, v: Value| Out::Reply(Reply::json(status, &v), false);
+    let is_json = ct.is_some_and(|t| {
+        t.split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .eq_ignore_ascii_case("application/json")
+    });
+    let text = String::from_utf8_lossy(&body).into_owned();
+    let text = if is_json {
+        let parsed = serde_json::from_str::<Value>(if text.is_empty() { "null" } else { &text });
+        match parsed {
+            Ok(Value::String(s)) => s,
+            Ok(v) => match v.get("text") {
+                None | Some(Value::Null) => String::new(),
+                Some(v) => w1giv_core::log::js_string(v),
+            },
+            Err(_) => return Out::Forward,
+        }
+    } else {
+        text
+    };
+    if text.is_empty() {
+        return reply(400, json!({ "error": "send the text of ALL.TXT" }));
+    }
+    let Some(stations) = app.stations() else {
+        return Out::Forward;
+    };
+    let me = live_station(&stations, &app.today())
+        .map(|s| s.callsign.clone())
+        .unwrap_or_default();
+    // `split(/\r?\n/)`
+    let lines: Arc<Vec<String>> = Arc::new(
+        text.split('\n')
+            .map(|l| l.strip_suffix('\r').unwrap_or(l).to_string())
+            .collect(),
+    );
+    let (mut rx, mut tx) = (0, 0);
+    for first in (0..lines.len()).step_by(500) {
+        let _lock = WRITE_LOCK.lock().await;
+        let (a, lines, me) = (app.clone(), lines.clone(), me.clone());
+        let done = tokio::task::spawn_blocking(move || {
+            let mut c = a.db.open_write()?;
+            if !has_table(&c, "perf_rx") || !has_table(&c, "perf_tx") {
+                return None;
+            }
+            Some((|| {
+                let t = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let (mut rx, mut tx) = (0, 0);
+                for line in &lines[first..lines.len().min(first + 500)] {
+                    let (r, x) = import_line(&t, line, &me)?;
+                    rx += r;
+                    tx += x;
+                }
+                t.commit()?;
+                Ok::<_, rusqlite::Error>((rx, tx))
+            })())
+        })
+        .await;
+        match done {
+            Ok(Some(Ok((r, x)))) => {
+                rx += r;
+                tx += x;
+            }
+            Ok(None) if first == 0 => return Out::Forward,
+            Ok(Some(Err(e))) => {
+                let m = e.to_string();
+                return if m.contains("locked") {
+                    reply(503, json!({ "error": BUSY }))
+                } else {
+                    reply(500, json!({ "error": m }))
+                };
+            }
+            _ => return reply(500, json!({ "error": "the import stopped" })),
+        }
+    }
+    reply(200, json!({ "rx": rx, "tx": tx }))
 }

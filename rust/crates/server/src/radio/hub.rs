@@ -40,9 +40,6 @@ pub enum Msg {
 
 pub type HaltHook = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// Who holds a rig's lease while a picture goes out.
-const SSTV_SENDER: &str = "the SSTV sender";
-
 /// What a Halt did at once.
 pub struct Halted {
     /// `Err`: a Halt Tx could not be sent (the others went).
@@ -234,7 +231,7 @@ impl Hub {
     pub fn halt(&self, auto_only: bool) -> Halted {
         self.press_halt();
         // seen before anything stops: whether a picture is going out
-        let picture = self.app.radio.leases.held_by(SSTV_SENDER);
+        let picture = super::sstv_send::picture_on_air(&self.app);
         let (done, ends) = std::sync::mpsc::channel();
         let (sent, none) = self.with(|i, cx, _| {
             let sent = i.halt_all(cx, auto_only);
@@ -268,7 +265,7 @@ impl Hub {
             .then(|| h.ends.try_recv().ok())
             .flatten()
             .map(|halting| halting.ended(Duration::from_secs(7)));
-        let sstv = || self.app.radio.leases.held_by(SSTV_SENDER);
+        let sstv = || super::sstv_send::picture_on_air(&self.app);
         while h.picture && sstv() && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -957,6 +954,12 @@ impl Hub {
     #[doc(hidden)]
     pub fn test_halt_between(&self) {
         lk(&self.inner).halt_between = true;
+    }
+
+    /// The WSJT-X socket: its port, and why it could not be had.
+    pub fn listening(&self) -> (u16, Option<String>) {
+        let l = lk(&self.inner).listening.clone();
+        (l.port, l.error)
     }
 
     /// Point an instance at a port nothing can be sent to.

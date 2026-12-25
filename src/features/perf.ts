@@ -807,6 +807,9 @@ export const perf: Feature = {
     },
   ],
   start: (cfg, log) => {
+    // the Rust server answers /api/perf/status from this row: the poll's state since this server started
+    const keep = () => { try { log.setState('perf.wspr', JSON.stringify(wsprState)); } catch { /* a busy log: the next tick */ } };
+    keep();
     if (process.env.W1GIV_WSPR_POLL === 'off') return;
     let timer: NodeJS.Timeout | undefined, first = true;
     const tick = async () => {
@@ -819,6 +822,7 @@ export const perf: Feature = {
         if ((n || first) && grid) await pollWsprNeighbors(log, call, grid, from);
         first = false; wsprState.okAt = new Date().toISOString(); wsprState.error = null;
       } catch (e) { wsprState.error = (e as Error).message; }
+      keep();
       timer = setTimeout(() => void tick(), 30 * 60_000); timer.unref();
     };
     timer = setTimeout(() => void tick(), 20_000); timer.unref();

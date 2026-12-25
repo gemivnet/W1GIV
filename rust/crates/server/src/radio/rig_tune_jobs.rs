@@ -64,6 +64,8 @@ pub struct TuneState {
     stuck: Mutex<Vec<(i64, Option<At>)>>,
     /// Rigs another job has keyed (an SSTV picture with the station app): no tune starts meanwhile.
     others: Mutex<Vec<i64>>,
+    /// Rigs being switched off that are to be watched for a late carrier too, once they have said they receive.
+    watch_wanted: Mutex<Vec<i64>>,
     /// Rigs whose key command had no answer, watched a while: it may still be carried out.
     late: Mutex<Vec<Late>>,
     /// The marks in the log are read and written under this.
@@ -439,6 +441,10 @@ fn keep_unkeying(
     {
         let mut s = lk(&app.radio.tune.stuck);
         if s.iter().any(|s| s.0 == rig) {
+            // the one at it watches for a late carrier too
+            if late {
+                lk(&app.radio.tune.watch_wanted).push(rig);
+            }
             return;
         }
         s.push((rig, at.clone()));
@@ -558,14 +564,20 @@ fn keep_unkeying(
             nap(Duration::from_millis(1000), || app.radio.stopping());
         }
         // on the late list before it leaves the stuck one
-        let lease = match at.filter(|_| late && reached) {
-            Some(at) => {
-                watch_late(&app, rig, at, lease, false);
-                None
+        let mut lease = lease;
+        let mut watch = at.filter(|_| reached);
+        loop {
+            let mut stuck = lk(&app.radio.tune.stuck);
+            let wanted = late || lk(&app.radio.tune.watch_wanted).contains(&rig);
+            if let Some(at) = watch.take_if(|_| wanted) {
+                drop(stuck);
+                watch_late(&app, rig, at, lease.take(), false);
+                continue;
             }
-            None => lease,
-        };
-        lk(&app.radio.tune.stuck).retain(|r| r.0 != rig);
+            lk(&app.radio.tune.watch_wanted).retain(|r| *r != rig);
+            stuck.retain(|r| r.0 != rig);
+            break;
+        }
         unmark(&app, rig);
         drop(lease);
     });
@@ -581,7 +593,9 @@ fn watch_late(app: &Arc<AppState>, rig: i64, at: At, lease: Option<Lease>, tuner
         at: at.clone(),
         confirmed: false,
     });
-    if let Some(l) = &lease {
+    // (a rescue has the name of what it switches off already)
+    let picture = lease.as_ref().is_some_and(|l| l.is(PICTURE_RESCUE));
+    if let Some(l) = lease.as_ref().filter(|_| !picture) {
         l.rename(RESCUE);
     }
     let app = app.clone();
@@ -636,7 +650,8 @@ fn watch_late(app: &Arc<AppState>, rig: i64, at: At, lease: Option<Lease>, tuner
                     break;
                 }
                 // on the stuck list before it leaves this one
-                keep_unkeying(&app, rig, lease, CARRIER, false, Some(at.clone()), false);
+                let what = if picture { "its transmitter" } else { CARRIER };
+                keep_unkeying(&app, rig, lease, what, false, Some(at.clone()), false);
                 forget();
                 mark_stuck(&app, rig);
                 return;
@@ -666,17 +681,41 @@ pub fn rescue(app: &Arc<AppState>, rig: i64, at: Option<At>) {
 
 /// [`rescue`] by a job that still holds the rig: the rig is never free in between.
 pub(crate) fn rescue_with(app: &Arc<AppState>, rig: i64, at: Option<At>, lease: Option<Lease>) {
+    rescue_as(app, rig, at, lease, RESCUE, false);
+}
+
+/// [`rescue_with`] for an SSTV picture. `late`: its key command got no answer, so the radio is watched for a while
+/// after it has said it receives, as after a tune's.
+pub(crate) fn rescue_picture(
+    app: &Arc<AppState>,
+    rig: i64,
+    at: Option<At>,
+    lease: Option<Lease>,
+    late: bool,
+) {
+    rescue_as(app, rig, at, lease, PICTURE_RESCUE, late);
+}
+
+fn rescue_as(
+    app: &Arc<AppState>,
+    rig: i64,
+    at: Option<At>,
+    lease: Option<Lease>,
+    name: &'static str,
+    late: bool,
+) {
     // (someone else may have the rig by now: the carrier still has to come off)
-    let lease = lease.or_else(|| acquire_at(app, rig, at.clone(), RESCUE).ok());
+    let lease = lease.or_else(|| acquire_at(app, rig, at.clone(), name).ok());
     if let Some(l) = &lease {
-        l.rename(RESCUE);
+        l.rename(name);
     }
     // on the stuck list before the log is waited for: Halt has to find it
-    keep_unkeying(app, rig, lease, "its transmitter", false, at, false);
+    keep_unkeying(app, rig, lease, "its transmitter", false, at, late);
     mark_stuck(app, rig);
 }
 
 const RESCUE: &str = "switching a tune carrier off";
+const PICTURE_RESCUE: &str = "switching a picture off";
 
 /// A job that keys a radio some other way (an SSTV picture): no tune starts meanwhile, Halt's answer counts it, and the
 /// radio is remembered over a restart until [`keying_over`].

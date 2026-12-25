@@ -350,11 +350,10 @@ async fn a_mobile_position_is_written_like_typescript() {
     // what only the TypeScript server does goes there, the settings file untouched by this one
     for (method, path) in [
         ("PUT", "/api/settings"),
-        ("POST", "/api/setup/operator"),
         ("POST", "/api/stations"),
         ("PUT", "/api/stations/truck"),
         ("DELETE", "/api/stations/truck"),
-        ("POST", "/api/setup/certificate/request"),
+        // the upload is this server's only with the unit `sync`
         ("POST", "/api/setup/certificate/upload"),
         ("POST", "/api/restart"),
     ] {

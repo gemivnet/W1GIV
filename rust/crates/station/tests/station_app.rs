@@ -1057,9 +1057,11 @@ async fn agent_an_sstv_picture_keys_the_radio_plays_at_wsjtxs_level_unkeys_at_th
     c.a.sstv_step().await.unwrap();
     let r = reports.lock().unwrap().clone();
     assert_eq!(
-        r[..4].to_vec(),
+        r[..5].to_vec(),
         vec![
             None,
+            // asked once more just before keying, then the normal poll
+            Some(json!({ "id": 5, "state": "playing" })),
             Some(json!({ "id": 5, "state": "playing" })),
             Some(json!({ "id": 5, "state": "done" })),
             None
@@ -1122,20 +1124,23 @@ async fn agent_an_sstv_picture_stops_on_a_cancel_from_the_server_and_after_10_s_
 async fn agent_an_sstv_picture_unkeys_when_the_app_stops_and_when_it_runs_past_its_length() {
     let rig = fake_rigctld().await;
     let jobs = Arc::new(Mutex::new(2));
-    let c = agent_with(with_hello(rig_hello(rig.port), move |path, _| match path {
-        // the server hands out the picture twice (the second after the first was stopped), then nothing
-        "/api/sstv/agent" => {
-            let mut n = jobs.lock().unwrap();
-            if *n > 0 {
-                *n -= 1;
-                Reply::Json(json!({ "listen": false, "job": { "id": 11, "seconds": 3 } }))
-            } else {
-                Reply::Json(json!({ "listen": false }))
+    let c = agent_with(with_hello(
+        rig_hello(rig.port),
+        move |path, body| match path {
+            // the server hands out the picture twice (the second after the first was stopped), then nothing
+            "/api/sstv/agent" => {
+                let mut n = jobs.lock().unwrap();
+                if *n > 0 && body.and_then(|b| b.get("playing")).is_none() {
+                    *n -= 1;
+                    Reply::Json(json!({ "listen": false, "job": { "id": 11, "seconds": 3 } }))
+                } else {
+                    Reply::Json(json!({ "listen": false }))
+                }
             }
-        }
-        "/api/sstv/agent/wav/11" => Reply::Bytes(sstv_wav(100)),
-        _ => Reply::Json(json!({})),
-    }))
+            "/api/sstv/agent/wav/11" => Reply::Bytes(sstv_wav(100)),
+            _ => Reply::Json(json!({})),
+        },
+    ))
     .await;
     c.a.hello_step().await.unwrap();
     c.a.st().station_on = true;
@@ -1268,6 +1273,96 @@ async fn agent_an_sstv_picture_still_being_fetched_when_the_app_stops_never_keys
     assert!(
         !c.p.calls().iter().any(|x| x.starts_with("play ")),
         "nothing played"
+    );
+}
+
+/// A picture whose job is taken, with the site answering `last` to what the app asks after it has the file. Gives the
+/// case, the radio and every SSTV poll.
+async fn asked_before_keying(
+    last: impl Fn() -> Reply + Send + Sync + 'static,
+) -> (common::Ctx, common::FakeRigctld, Arc<Mutex<Vec<Value>>>) {
+    let rig = fake_rigctld().await;
+    let polls: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(vec![]));
+    let fetched = Arc::new(AtomicBool::new(false));
+    let (p2, f2) = (polls.clone(), fetched.clone());
+    let c = agent_with(with_hello(
+        rig_hello(rig.port),
+        move |path, body| match path {
+            "/api/sstv/agent" => {
+                p2.lock().unwrap().push(body.cloned().unwrap());
+                if f2.swap(false, Ordering::SeqCst) {
+                    last()
+                } else if p2.lock().unwrap().len() == 1 {
+                    Reply::Json(json!({ "listen": true, "job": { "id": 9, "seconds": 60 } }))
+                } else {
+                    Reply::Json(json!({ "listen": false }))
+                }
+            }
+            "/api/sstv/agent/wav/9" => {
+                fetched.store(true, Ordering::SeqCst);
+                Reply::Bytes(sstv_wav(100))
+            }
+            _ => Reply::Json(json!({})),
+        },
+    ))
+    .await;
+    c.a.hello_step().await.unwrap();
+    c.a.st().station_on = true;
+    // listening for pictures, as after a poll that asked for it
+    c.a.st().sstv_listen = true;
+    c.a.st().noise_started = true;
+    c.a.sstv_step().await.unwrap();
+    (c, rig, polls)
+}
+
+fn never_keyed(c: &common::Ctx, rig: &common::FakeRigctld) {
+    assert!(
+        !rig.log.lock().unwrap().iter().any(|l| l == "T 1"),
+        "never keyed"
+    );
+    assert!(
+        !c.p.calls().iter().any(|x| x.starts_with("play ")),
+        "nothing played"
+    );
+}
+
+#[tokio::test]
+async fn agent_a_stop_pressed_while_the_picture_was_fetched_keys_nothing() {
+    let (c, rig, polls) =
+        asked_before_keying(|| Reply::Json(json!({ "listen": false, "cancel": 9 }))).await;
+    never_keyed(&c, &rig);
+    c.a.sstv_step().await.unwrap();
+    assert_eq!(
+        polls.lock().unwrap().last().unwrap()["playing"],
+        json!({ "id": 9, "state": "stopped", "error": "stopped from the site" })
+    );
+}
+
+#[tokio::test]
+async fn agent_without_the_servers_word_just_before_keying_nothing_keys() {
+    let (c, rig, polls) = asked_before_keying(|| Reply::Err(502, "down".into())).await;
+    never_keyed(&c, &rig);
+    c.a.sstv_step().await.unwrap();
+    let said = polls.lock().unwrap().last().unwrap()["playing"].clone();
+    assert_eq!((&said["id"], &said["state"]), (&json!(9), &json!("error")));
+    let why = said["error"].as_str().unwrap();
+    assert!(
+        why.starts_with("the server did not say it may still go out"),
+        "{why}"
+    );
+}
+
+#[tokio::test]
+async fn agent_the_question_before_keying_says_what_a_normal_poll_says() {
+    let (_c, _rig, polls) = asked_before_keying(|| Reply::Json(json!({ "listen": false }))).await;
+    let all = polls.lock().unwrap().clone();
+    let (first, ask) = (&all[0], &all[1]);
+    for k in ["listening", "canPlay", "device"] {
+        assert_eq!(ask[k], first[k], "{k}");
+    }
+    assert_eq!(
+        (&ask["listening"], &ask["canPlay"]),
+        (&json!(true), &json!(true))
     );
 }
 

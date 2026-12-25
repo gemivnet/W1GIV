@@ -169,7 +169,7 @@ drive level, SSTV receive. The TypeScript app stays released and installable unt
 | server: log and sync | log writes native (2026-12-21): the whole write model (add, merge, assign, edit, delete, busted, restore, imports, undo), proven by a differential test (8000 ops seed 7, 4005 seed 1, 3000 seed 42: every table equal after every op) and 131 write requests byte-identical; uploads still started by TS through its internal kick route. Before it goes live: an Opus review of the write port. Next: reassign and the rest, the sync engine and scheduler under W1GIV_RUST_OWNS Opus review 2026-12-21, three rounds, all findings fixed: one write at a time inside `BEGIN IMMEDIATE`, the time zone read as Node reads it (other forms refused at start and in Settings), imports let other saves in between chunks, a panic never leaves a lock or a half-done transaction. |
 | server: radio data | native 2026-12-21: antennas, sweeps, the memory library, CHIRP, virtual banks (radio inventory: reads only), NanoVNA scans and analysis, satellites and passes (unit `sats`), reminders. Two Opus rounds on the radio data: all findings fixed; unreadable stored text is never read as a default (`tests/stored_json_guard.rs`), an unreadable profile transmits nowhere. Forwarded: adding or changing a radio (it touches the watchers), VNA measuring, Doppler |
 | server: the log services and the LoTW sync | native 2026-12-21/22, off until switched on: units `sync` (pull, upload, nightly schedule, inbox) and `services` (QRZ, Club Log, HamQTH, WRL). Opus review 2026-12-22, five rounds: a run that lost its lock sends nothing, an upload LoTW did not answer waits an hour and is posted again by itself at most twice before the next nightly run. The same rules are in the TypeScript server. |
-| server: QSL cards, contest log, performance, PSK Reporter, lookups, settings reads | native 2026-12-22 (units `psk`, `lookup`). Reviewed: QSL and contest in about 11,000 requests without a difference. Forwarded: contest band map (native with unit `spots`), card advice, address labels, settings and operator writes, profile writes, `/api/health` |
+| server: QSL cards, contest log, performance, PSK Reporter, lookups, settings reads | native 2026-12-22 (units `psk`, `lookup`). Reviewed: QSL and contest in about 11,000 requests without a difference. Card advice, address labels and `/api/health` native 2026-12-25; still forwarded: see "What still reaches the TypeScript server" |
 | server: the front door | native 2026-12-22: a differing unit list holds back only the units that differ and never stops the server (Halt goes through it); bounded request bodies; a save already received is finished on SIGTERM |
 | server: spots | native 2026-12-22 (unit `spots`): cluster, RBN, POTA, the band map, the self-spot. Two Opus rounds, all findings fixed; six faults were TypeScript's too, fixed live in v1.14.8 to v1.14.10 |
 | server: everything that commands the radio (one unit) | started 2026-12-22, see "The radio unit". "rigs" written (`server/src/radio/`), reviewed once 2026-12-22 and the findings fixed. The hub, SSTV and the station app's routes are written too, and the unit `radio` (off by default) starts. The same requests give the same answers and the same rigctld and NanoVNA commands as TypeScript (`tests/radio_rigs.rs`, Doppler tracking included); the safety rules are in `tests/radio_{rigs,refusals,safety,retune}.rs`. The rules for CW, late unkeys, the noise scan's tuner and the analyzer are being added to TypeScript in a change of its own: compare again once it is merged. |
@@ -177,6 +177,25 @@ drive level, SSTV receive. The TypeScript app stays released and installable unt
 | web at `/next/` | all 25 screens ported (2026-12-21), each within about 0.1% of React in screenshots at 1440 and 390. The transmit screens (Digital with SSTV, Operate, Tune, Rigs, Memories, Scanner, Noise) sent the same requests as React for every click tried on the simulated station; never run there: Call CQ and its confirmation, the band select, the passband click, SSTV Send. Opus review of the transmit screens running Opus review of the transmit screens 2026-12-21, three rounds: all findings fixed, none left (one `RadioGate` across the radio pages; missing radio state reads as off). |
 | switch UI, remove React | not started |
 | remove TypeScript server, 2.0.0 | not started |
+
+## What still reaches the TypeScript server (2026-12-25)
+
+With every unit owned, a page or the station app is answered by the Rust server on every route but these. Before the
+TypeScript server can be removed, each needs what is named.
+
+| Route | What has to happen first |
+|---|---|
+| `POST`, `PUT`, `DELETE /api/stations` | The Rust server writes `stations.yaml` keeping its comments, and reloads the station list, reassigns the log and rewrites TQSL's `station_data` itself. The TypeScript server holds that list in memory, so two writers would diverge. |
+| `PUT /api/settings`; `POST /api/setup/operator` when the license class changes; the certificate request or upload when a passphrase has to be made or kept | The Rust server writes `settings.json` and `secret.key` (sealing as `src/settings.ts` does) and applies restart settings itself. Not while the TypeScript server runs: it holds these in its environment. |
+| `POST /api/restart` | It restarts the TypeScript process. Decide how the one remaining program is supervised and restarted. |
+| `POST /api/setup/certificate/upload` without the unit `sync`, or over 256 KiB | Nothing: the unit is on by then; the Rust server has to answer the 413 itself. |
+| `GET /api/health` while a unit list differs, or without `spots`, `solar` and `radio` | Nothing: there is one server. Drop the condition. |
+| Web app files when `web/dist` is not under `W1GIV_APP_ROOT` | The server image holds the built web app. Nothing serves `/next/` yet. |
+| Inputs and stored values this server does not read as JavaScript does (the `Forward` cases in `routes/`) | Each needs an answer of its own (a refusal, or the value read) before there is nothing behind. |
+| Radio database routes on a log TypeScript has not yet migrated (`routes/rigs.rs` `ready`) | The Rust server runs the lazy migrations of `src/features/rigs`. |
+
+Also still the TypeScript server's, though no page route: the WSPR poll (its state reaches `/api/perf/status` through
+`state` key `perf.wspr`), the Part 97 and country file refreshes, and the other background fetches no unit names.
 
 ## Decided from the reviews (2026-12-21)
 

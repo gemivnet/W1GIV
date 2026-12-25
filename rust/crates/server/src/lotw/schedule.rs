@@ -1,7 +1,7 @@
 //! The nightly schedule, the catch-up after a restart, the retries after a network failure and the inbox timer:
 //! `schedule`, `catchUp`, `retryLater`, `missedSync` and `watchInbox` of `src/server.ts`.
 
-use super::inbox::process_inbox;
+use super::inbox::{InboxResult, process_inbox};
 use super::job::{Outcome, is_running, run_sync};
 use super::upload::{By, Waiting, only_capped, waiting_retry};
 use super::{Cfg, now_ms};
@@ -426,6 +426,37 @@ fn catch_up(app: &Arc<AppState>) {
     });
 }
 
+/// The QSOs that waited for a certificate go up now, not at night.
+fn sync_waiting(app: &Arc<AppState>, what: &str) {
+    let r = run_sync(app, None, By::Auto);
+    log_failure(what, &r);
+    retry_waiting(app, Some(&r));
+}
+
+/// A certificate uploaded on the page: `place` puts the file in the inbox and gives its name, then the inbox is read,
+/// with the watcher kept out so this request is the one that installs it. The name and what `processInbox` said.
+pub fn install_now(
+    app: &Arc<AppState>,
+    place: impl FnOnce() -> Result<String, String>,
+) -> Result<(String, Vec<InboxResult>), String> {
+    let cfg = Cfg::load(app);
+    let _one = app.inbox.lock().unwrap_or_else(|e| e.into_inner());
+    let name = place()?;
+    let done = with_log(app, |l| process_inbox(&cfg, l).map_err(|e| e.0))
+        .ok_or("the log cannot be opened")??;
+    Ok((name, done))
+}
+
+/// As [`sync_waiting`], on a thread of its own.
+pub fn sync_after_certificate(app: &Arc<AppState>) {
+    let a = app.clone();
+    std::thread::spawn(move || {
+        if !is_running(&a) {
+            sync_waiting(&a, "sync after certificate");
+        }
+    });
+}
+
 /// `watchInbox`: every 5 minutes install a certificate dropped in the inbox, then upload what was waiting for it.
 pub fn start_inbox(app: &Arc<AppState>) {
     let a = app.clone();
@@ -435,15 +466,17 @@ pub fn start_inbox(app: &Arc<AppState>) {
             crate::owns::wait_while_held(&a, "sync");
             let round = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let cfg = Cfg::load(&a);
-                match with_log(&a, |l| process_inbox(&cfg, l)) {
+                let done = {
+                    let _one = a.inbox.lock().unwrap_or_else(|e| e.into_inner());
+                    with_log(&a, |l| process_inbox(&cfg, l))
+                };
+                match done {
                     Some(Ok(res)) => {
                         for r in &res {
                             println!("inbox: {}: {}", r.file, r.detail);
                         }
                         if res.iter().any(|r| r.ok) && !is_running(&a) {
-                            let r = run_sync(&a, None, By::Auto);
-                            log_failure("sync after the inbox", &r);
-                            retry_waiting(&a, Some(&r));
+                            sync_waiting(&a, "sync after the inbox");
                         }
                     }
                     Some(Err(e)) => eprintln!("inbox check failed: {e}"),

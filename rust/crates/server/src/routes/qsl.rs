@@ -1,8 +1,10 @@
-//! Paper QSL cards: `src/features/qsl.ts`. Suggestions, advice, a card that needs advice and address labels ask QRZ and
-//! callook (over the network), so they stay with the TypeScript server.
+//! Paper QSL cards: `src/features/qsl.ts`. Suggestions, advice, a card that needs advice and address labels ask the
+//! callsign lookup (`routes/lookup.rs`, which goes to the TypeScript server only for QRZ without the unit `lookup`):
+//! what they read from the log is read first, then the lookup is asked with nothing held, then they answer or write.
 
 use super::Req;
-use super::feature::{Cx, R, Stop, bad, body_object, id_of, ok, read, write};
+use super::feature::{Cx, R, Stop, bad, body_object, id_of, ok, read, read_value, write};
+use super::lookup::lookup_value;
 use super::write::Out;
 use crate::db::{self, QsoRow};
 use crate::log::{next_id_sql, use_id};
@@ -37,6 +39,8 @@ pub fn is_read(p: &str) -> bool {
     matches!(p, "/api/qsl/summary" | "/api/qsl/cards" | "/api/qsl/scans")
         || item(p, "qso").is_some_and(|(_, t)| t.is_empty())
         || item(p, "scans").is_some_and(|(_, t)| t == "/image")
+        || p == "/api/qsl/suggest"
+        || item(p, "cards").is_some_and(|(_, t)| t == "/advice")
 }
 
 pub fn is_write(req: &Req) -> bool {
@@ -507,7 +511,11 @@ pub async fn route_read(app: &Arc<AppState>, req: &Req) -> Option<Reply> {
             read(app, move |cx| list_cards(cx, &tab)).await
         }
         "/api/qsl/scans" => read(app, unmatched).await,
+        "/api/qsl/suggest" => suggestions(app).await,
         _ => {
+            if let Some((id, "/advice")) = item(p, "cards") {
+                return card_advice(app, id).await;
+            }
             if let Some((id, "")) = item(p, "qso") {
                 return read(app, move |cx| for_qso(cx, id)).await;
             }
@@ -517,6 +525,270 @@ pub async fn route_read(app: &Arc<AppState>, req: &Req) -> Option<Reply> {
             read(app, move |cx| image(cx, id)).await
         }
     }
+}
+
+// ── route advice from the lookup ──────────────────────────────────────────────────────────────────────────────────
+
+/// `adviseCard`: how a station confirms, and the card route that fits. None: the TypeScript server's.
+struct Advice {
+    manager: Option<String>,
+    route: &'static str,
+    json: Map<String, Value>,
+}
+
+async fn advise(app: &Arc<AppState>, call: &str, dxcc: Option<f64>, via: &str) -> Option<Advice> {
+    let l = lookup_value(app, call, false).await?;
+    let upper = call.to_uppercase();
+    let log_via = jsutil::trim(via).to_uppercase();
+    let filled = |s: String| Some(s).filter(|s| !s.is_empty());
+    let manager = filled(log_via.clone()).or_else(|| {
+        l["qsl"]["manager"]
+            .as_str()
+            .and_then(|m| filled(m.to_uppercase()))
+    });
+    let flag = |k: &str| l["qsl"][k].as_bool();
+    let (paper, lotw, eqsl) = (flag("paper"), flag("lotw"), flag("eqsl"));
+    let route = match (&manager, paper) {
+        (Some(_), p) if p != Some(false) => "manager",
+        (_, Some(false)) => "bureau",
+        _ if dxcc.is_some_and(us_post) => "direct",
+        _ => "bureau",
+    };
+    let mut alternatives = vec![];
+    if lotw == Some(true) {
+        alternatives.push("LoTW");
+    }
+    if eqsl == Some(true) {
+        alternatives.push("eQSL");
+    }
+    let mut notes = vec![];
+    if paper == Some(false) {
+        notes.push("Does not return paper cards".to_string());
+    }
+    if let Some(m) = &manager {
+        notes.push(format!("QSL via {m}"));
+    }
+    if !alternatives.is_empty() {
+        notes.push(format!(
+            "Confirms on {}, an alternative to a card",
+            alternatives.join(" and ")
+        ));
+    }
+    let to = match &manager {
+        Some(m) if l["call"].as_str() != Some(m) => m.clone(),
+        _ => upper.clone(),
+    };
+    let address = if to == upper {
+        address_of(&to, &l)
+    } else {
+        address_of(&to, &lookup_value(app, &to, false).await?)
+    };
+    let manager_from = if !log_via.is_empty() {
+        json!("log")
+    } else if manager.is_some() {
+        l["from"]["qslVia"].clone()
+    } else {
+        Value::Null
+    };
+    let qrz_url = l.get("qrzUrl")?.clone();
+    let json = json!({
+        "call": upper, "manager": manager, "managerFrom": manager_from, "lotw": lotw, "eqsl": eqsl, "paper": paper,
+        "route": route, "direct": paper != Some(false), "address": address, "alternatives": alternatives, "notes": notes,
+        "qrzUrl": qrz_url,
+    });
+    let Value::Object(json) = json else {
+        return None;
+    };
+    Some(Advice {
+        manager,
+        route,
+        json,
+    })
+}
+
+fn address_of(to: &str, lookup: &Value) -> Value {
+    match lookup.get("address").filter(|a| a.is_object()) {
+        Some(a) => json!({ "to": to, "lines": a["lines"], "from": a["from"] }),
+        None => Value::Null,
+    }
+}
+
+/// What a suggestion says of its QSO.
+struct Pick {
+    dxcc: f64,
+    qso: QsoRow,
+    via: String,
+    entity: Option<String>,
+    n: i64,
+    from_call: bool,
+}
+
+/// One QSO per entity neither LoTW nor a card has confirmed, the newest, not already on a card: the first `limit`.
+fn picks(cx: &Cx, limit: usize) -> R<Vec<Pick>> {
+    let (home, scope) = w1giv_core::awards::award_scope(cx.stations, None, &cx.today());
+    let ids: Option<HashSet<String>> = home.map(|_| scope.dxcc.stations.into_iter().collect());
+    let conf = confirmed_entities(cx, None)?;
+    let carded: HashSet<i64> = cx
+        .c()
+        .prepare("SELECT qso_id FROM qsl_cards")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut carded_entities = HashSet::new();
+    let mut best: Vec<Pick> = vec![];
+    let mut at: HashMap<u64, usize> = HashMap::new();
+    let rows = cx
+        .c()
+        .prepare("SELECT * FROM qsos ORDER BY ts DESC")?
+        .query_map([], QsoRow::from_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    for q in rows {
+        if busted(&q)? || ids.as_ref().is_some_and(|i| !i.contains(&q.station)) {
+            continue;
+        }
+        let (Some(dxcc), entity) = entity_of(cx, &q)? else {
+            continue;
+        };
+        let key = dxcc.to_bits();
+        if conf.lotw.contains(&key) || conf.paper.contains(&key) {
+            continue;
+        }
+        if carded.contains(&q.id) {
+            carded_entities.insert(key);
+            continue;
+        }
+        let f = record(&q.fields)?;
+        let from_call = !field(&f, "DXCC")?.is_some_and(|x| jsutil::number(x) > 0.0);
+        if let Some(&i) = at.get(&key) {
+            let b = &mut best[i];
+            b.n += 1;
+            b.from_call &= from_call;
+        } else {
+            let via = field(&f, "QSL_VIA")?.unwrap_or("").to_string();
+            at.insert(key, best.len());
+            best.push(Pick {
+                dxcc,
+                qso: q,
+                via,
+                entity,
+                n: 1,
+                from_call,
+            });
+        }
+    }
+    best.retain(|b| !carded_entities.contains(&b.dxcc.to_bits()));
+    best.truncate(limit);
+    Ok(best)
+}
+
+/// GET /api/qsl/suggest: the lookups four at a time, as the TypeScript `pool` does.
+async fn suggestions(app: &Arc<AppState>) -> Option<Reply> {
+    let picks = match read_value(app, |cx| picks(cx, 30)).await? {
+        Ok(p) => p,
+        Err(refused) => return Some(refused),
+    };
+    let free = Arc::new(tokio::sync::Semaphore::new(4));
+    let mut asked = tokio::task::JoinSet::new();
+    for (i, p) in picks.iter().enumerate() {
+        let (app, free) = (app.clone(), free.clone());
+        let (call, dxcc, via) = (p.qso.call.clone(), p.dxcc, p.via.clone());
+        asked.spawn(async move {
+            let _turn = free.acquire().await.ok()?;
+            Some((i, advise(&app, &call, Some(dxcc), &via).await?))
+        });
+    }
+    let mut advice: Vec<Option<Advice>> = picks.iter().map(|_| None).collect();
+    while let Some(done) = asked.join_next().await {
+        let (i, a) = done.ok()??;
+        advice[i] = Some(a);
+    }
+    let mut out = vec![];
+    for (p, a) in picks.into_iter().zip(advice) {
+        let a = a?;
+        let q = p.qso;
+        let mode = if q.submode.is_empty() {
+            q.mode
+        } else {
+            q.submode
+        };
+        let entity = p.entity.as_deref().unwrap_or("Entity");
+        out.push(json!({
+            "qsoId": q.id, "call": q.call, "ts": q.ts, "band": q.band, "mode": mode, "entity": p.entity, "dxcc": Num(p.dxcc),
+            "qsos": p.n, "via": a.manager.clone().unwrap_or_default(), "route": a.route, "advice": a.json,
+            "reason": format!("{entity} not confirmed"), "fromCall": p.from_call,
+        }));
+    }
+    Some(Reply::json(200, &Value::Array(out)))
+}
+
+/// What the lookup needs of a QSO: its call, entity and QSL_VIA.
+fn advice_of(cx: &Cx, q: &QsoRow) -> R<(String, Option<f64>, String)> {
+    let f = record(&q.fields)?;
+    let via = field(&f, "QSL_VIA")?.unwrap_or("").to_string();
+    Ok((q.call.clone(), entity_of(cx, q)?.0, via))
+}
+
+/// GET /api/qsl/cards/:id/advice. The address is the one the address label prints.
+async fn card_advice(app: &Arc<AppState>, id: i64) -> Option<Reply> {
+    let asked = read_value(app, move |cx| {
+        let Some(c) = card_row(cx, id as f64)? else {
+            return bad("no such card");
+        };
+        let q = qso(cx, c.qso_id as f64)?.ok_or(Stop::Forward)?;
+        let (call, dxcc, logged) = advice_of(cx, &q)?;
+        let via = if c.via.is_empty() {
+            logged
+        } else {
+            c.via.clone()
+        };
+        let to = if c.route == "manager" && !c.via.is_empty() {
+            c.via
+        } else {
+            call.clone()
+        };
+        Ok((call, dxcc, via, to))
+    })
+    .await?;
+    let (call, dxcc, via, to) = match asked {
+        Ok(x) => x,
+        Err(refused) => return Some(refused),
+    };
+    let mut a = advise(app, &call, dxcc, &via).await?;
+    if a.json["address"]["to"].as_str() != Some(&to) {
+        let l = lookup_value(app, &to, false).await?;
+        a.json.insert("address".into(), address_of(&to, &l));
+    }
+    Some(Reply::json(200, &Value::Object(a.json)))
+}
+
+/// POST /api/qsl/cards for a QSO with no card yet: the route and via left out come from the lookup. The body to queue,
+/// or None when this server cannot say.
+async fn advised(app: &Arc<AppState>, mut b: Map<String, Value>) -> Option<Map<String, Value>> {
+    if b.contains_key("route") && b.contains_key("via") {
+        return Some(b);
+    }
+    let qso_id = number(b.get("qsoId"));
+    let asked = read_value(app, move |cx| {
+        let Some(q) = qso(cx, qso_id)? else {
+            return Ok(None);
+        };
+        if card_for(cx, q.id as f64)?.is_some() {
+            return Ok(None);
+        }
+        Ok(Some(advice_of(cx, &q)?))
+    })
+    .await?
+    .ok()?;
+    let Some((call, dxcc, via)) = asked else {
+        return Some(b);
+    };
+    let a = advise(app, &call, dxcc, &via).await?;
+    if matches!(b.get("route"), None | Some(Value::Null)) {
+        b.insert("route".into(), a.route.into());
+    }
+    if !b.contains_key("via") {
+        b.insert("via".into(), a.manager.unwrap_or_default().into());
+    }
+    Some(b)
 }
 
 // ── card labels ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -563,24 +835,76 @@ fn label_html(cx: &Cx, ids: &str) -> R<Reply> {
         };
         cells.push(qsl::qso_label(&my_call, &label).ok_or(Stop::Forward)?);
     }
-    Ok(Reply {
+    Ok(html(qsl::label_page(&cells, None)))
+}
+
+fn html(page: String) -> Reply {
+    Reply {
         status: 200,
         headers: vec![],
         content_type: "text/html; charset=utf-8".into(),
-        body: qsl::label_page(&cells).into_bytes(),
-    })
+        body: page.into_bytes(),
+    }
 }
 
-/// GET /api/qsl/labels (the card labels): sent as it is, with no ETag, cache or compression headers, as the TypeScript
-/// writes it. None: not this route, or the TypeScript server's (address labels need the lookup).
+/// The envelope labels: who each card goes to is read from the log, then looked up one after the other.
+async fn address_labels(app: &Arc<AppState>, ids: String) -> Option<Reply> {
+    let asked = read_value(app, move |cx| {
+        let mut to = vec![];
+        for id in ids.split(',').map(jsutil::number) {
+            if id == id.trunc()
+                && id > 0.0
+                && id.is_finite()
+                && let Some(row) = card_row(cx, id)?
+            {
+                let c = to_card(cx, row, None)?;
+                let manager = c.row.route == "manager" && !c.row.via.is_empty();
+                to.push(if manager { c.row.via } else { c.call });
+            }
+        }
+        let my_call = cx
+            .stations
+            .iter()
+            .find(|s| !s.archive)
+            .or(cx.stations.first())
+            .map_or(String::new(), |s| s.callsign.to_uppercase());
+        Ok((to, my_call, settings(cx).return_address))
+    })
+    .await?;
+    let (to, my_call, ret) = match asked {
+        Ok(x) => x,
+        Err(refused) => return Some(refused),
+    };
+    let mut cells = vec![];
+    for who in &to {
+        let l = lookup_value(app, who, false).await?;
+        cells.push(qsl::address_label(who, &address_lines(&l)));
+    }
+    Some(html(qsl::label_page(&cells, Some((&my_call, &ret)))))
+}
+
+fn address_lines(lookup: &Value) -> Vec<String> {
+    lookup["address"]["lines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(String::from)
+        .collect()
+}
+
+/// GET /api/qsl/labels: sent as it is, with no ETag, cache or compression headers, as the TypeScript writes it. None:
+/// not this route, or the TypeScript server's.
 pub async fn labels(app: &Arc<AppState>, req: &Req) -> Option<Response<Body>> {
-    if req.path != "/api/qsl/labels"
-        || db::query_get(&req.query, "kind").as_deref() == Some("address")
-    {
+    if req.path != "/api/qsl/labels" {
         return None;
     }
     let ids = db::query_get(&req.query, "ids").unwrap_or_default();
-    let reply = read(app, move |cx| label_html(cx, &ids)).await?;
+    let reply = if db::query_get(&req.query, "kind").as_deref() == Some("address") {
+        address_labels(app, ids).await?
+    } else {
+        read(app, move |cx| label_html(cx, &ids)).await?
+    };
     let mut res = Response::builder()
         .status(reply.status)
         .header(header::CONTENT_TYPE, reply.content_type)
@@ -1003,6 +1327,20 @@ fn delete_scan(cx: &Cx, id: i64) -> R<Reply> {
 pub async fn route_write(app: &Arc<AppState>, req: &Req, ct: Option<String>, body: Vec<u8>) -> Out {
     let p = req.path.clone();
     let method = req.method.clone();
+    let (mut ct, mut body) = (ct, body);
+    // a new card is filled from the lookup first, with nothing held
+    if method == Method::POST && p == "/api/qsl/cards" {
+        let Ok(b) = body_object(ct.as_deref(), &body) else {
+            return Out::Forward;
+        };
+        let Some(b) = advised(app, b).await else {
+            return Out::Forward;
+        };
+        let Ok(text) = serde_json::to_vec(&b) else {
+            return Out::Forward;
+        };
+        (ct, body) = (Some("application/json".into()), text);
+    }
     write(app, move |cx| {
         let p = p.as_str();
         let b = || body_object(ct.as_deref(), &body);

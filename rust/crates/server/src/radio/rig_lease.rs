@@ -173,6 +173,12 @@ impl Leases {
 }
 
 impl Lease {
+    /// Whether it is held under this name now.
+    pub fn is(&self, owner: &str) -> bool {
+        let h = lk(&self.held.0);
+        (h.holders.get(&self.rig)).is_some_and(|x| x.1 == self.token && x.0 == owner)
+    }
+
     /// The same hold under another name, with no moment in which the rig is free.
     pub fn rename(&self, owner: &str) {
         let mut h = lk(&self.held.0);

@@ -1911,6 +1911,39 @@ impl Agent {
             let _ = std::fs::remove_file(&path);
             return;
         }
+        // fetching took a while and nothing was asked meanwhile: Stop may have been pressed. Without the site's word
+        // nothing keys
+        let mut ask = self.sstv_report();
+        ask["playing"] = json!({ "id": job.id, "state": SstvState::Playing.word() });
+        match self
+            .client
+            .call_value("/api/sstv/agent", Body::Json(ask), 3000)
+            .await
+        {
+            Err(e) => {
+                return fail(&format!(
+                    "the server did not say it may still go out: {}",
+                    err_text(&e)
+                ));
+            }
+            Ok(v) if v["cancel"].as_f64() == Some(job.id as f64) => {
+                if let Some(s) = self.st().sstv.as_mut() {
+                    s.state = SstvState::Stopped;
+                    s.error = Some("stopped from the site".into());
+                }
+                log(
+                    "sstv",
+                    &format!("picture {} not sent: stopped from the site", job.id),
+                );
+                let _ = std::fs::remove_file(&path);
+                return;
+            }
+            Ok(_) => self.st().sstv_ok = self.now(),
+        }
+        if gone() {
+            let _ = std::fs::remove_file(&path);
+            return;
+        }
         let (keyed, unheard) = self.ptt_heard(true).await;
         if !keyed {
             // an error is never taken at its word by the server: it unkeys, reads back, and rescues if it must
@@ -1947,6 +1980,16 @@ impl Agent {
                 num(js_round(20.0 * g.log10() * 10.0) / 10.0)
             ),
         );
+    }
+
+    /// What every SSTV poll says of this app.
+    fn sstv_report(&self) -> Value {
+        let (listening, on) = {
+            let s = self.st();
+            (s.sstv_listen && s.noise_started, s.station_on)
+        };
+        let can_play = self.playback().is_some() && self.manage() && on;
+        json!({ "listening": listening, "canPlay": can_play, "device": self.capture().unwrap_or_default() })
     }
 
     pub async fn sstv_step(&self) -> Result<u64> {
@@ -1990,12 +2033,7 @@ impl Agent {
             Value::Object(m)
         });
         let playing_state = self.st().sstv.as_ref().map(|s| s.state);
-        let (listening, can_play) = {
-            let s = self.st();
-            (s.sstv_listen && s.noise_started, s.station_on)
-        };
-        let can_play = self.playback().is_some() && self.manage() && can_play;
-        let mut body = json!({ "listening": listening, "canPlay": can_play, "device": self.capture().unwrap_or_default() });
+        let mut body = self.sstv_report();
         if let Some(p) = &playing {
             body["playing"] = p.clone();
         }

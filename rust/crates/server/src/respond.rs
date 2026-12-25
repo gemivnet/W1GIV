@@ -27,6 +27,11 @@ static TEXTUAL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(text/|application/(json|javascript|xml|manifest\+json)|image/svg\+xml)").unwrap()
 });
 
+/// Whether a type is worth compressing.
+pub(crate) fn textual(content_type: &str) -> bool {
+    TEXTUAL.is_match(content_type)
+}
+
 /// What a request asked, as far as an answer depends on it.
 #[derive(Debug, Clone)]
 pub struct Asked {
@@ -97,7 +102,7 @@ fn w_trim(s: &str) -> f64 {
     w1giv_core::jsutil::number(s)
 }
 
-fn same_tag(header: Option<&str>, tag: &str) -> bool {
+pub(crate) fn same_tag(header: Option<&str>, tag: &str) -> bool {
     let strip = |t: &str| t.strip_prefix("W/").unwrap_or(t).to_string();
     header.is_some_and(|h| {
         h.split(',')
@@ -105,14 +110,14 @@ fn same_tag(header: Option<&str>, tag: &str) -> bool {
     })
 }
 
-fn tag_of(data: &[u8]) -> String {
+pub(crate) fn tag_of(data: &[u8]) -> String {
     use base64::Engine;
     let digest = Sha256::digest(data);
     let b = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest);
     b[..20].to_string()
 }
 
-fn compress(data: &[u8], e: Encoding, quality: u32) -> Option<Vec<u8>> {
+pub(crate) fn compress(data: &[u8], e: Encoding, quality: u32) -> Option<Vec<u8>> {
     match e {
         Encoding::Br => {
             let mut out = Vec::new();
