@@ -16,11 +16,11 @@ export function PeriodClock({ mode, periodS, transmitting }: { mode: string; per
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(t); }, []);
   const len = (periodS && periodS > 0 ? periodS : PERIOD_S[mode] ?? 15) * 1000;
   const into = now % len, left = Math.ceil((len - into) / 1000), even = Math.floor(now / len) % 2 === 0;
-  const color = transmitting ? '#D6001C' : '#0070E0';
+  const color = transmitting ? 'var(--bad-ink)' : 'var(--accent-ink)';
   return (
     <div title={`${mode} period: ${len / 1000} s. This one is ${even ? 'even (1st)' : 'odd (2nd)'}.`} style={{ display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 130px', minWidth: 120, maxWidth: 260 }}>
       <span className="m" style={{ fontSize: 13, fontWeight: 600, color, width: 30, textAlign: 'right' }}>{left}s</span>
-      <div style={{ flex: 1, height: 8, background: 'var(--soft)', borderRadius: 4, overflow: 'hidden', minWidth: 30 }}>
+      <div style={{ flex: 1, height: 8, background: 'var(--sunken)', borderRadius: 4, overflow: 'hidden', minWidth: 30 }}>
         <div style={{ width: '100%', height: '100%', background: color, transformOrigin: 'left', transform: `scaleX(${into / len})` }} />
       </div>
       <span className="m" style={{ fontSize: 11, color: 'var(--muted)', width: 24 }}>{transmitting ? 'TX' : even ? '1st' : '2nd'}</span>
@@ -47,11 +47,11 @@ function ModeBand({ inst, rigOk, act, bands }: { inst: WInstance; rigOk: boolean
   const hint = (b: string) => { const x = bands.find((y) => y.band.toLowerCase() === b.toLowerCase()); return x ? ` · ${x.text || `${x.hearYou} hear you, ${x.youHear} heard`}` : ''; };
   return (
     <>
-      <select className="inp" aria-label="WSJT-X mode" value={mode} disabled={!inst.online} style={{ fontWeight: 600, width: 86, padding: '0 6px' }}
+      <select className="ss-input" aria-label="WSJT-X mode" value={mode} disabled={!inst.online} style={{ fontWeight: 600, width: 86, padding: '0 28px 0 6px' }}
         onChange={(e) => void act(wsjtxApi.configure(inst.id, e.target.value), `WSJT-X switched to ${e.target.value}.`)}>
         {[...new Set([mode, ...WSJTX_MODES])].map((m) => <option key={m}>{m}</option>)}
       </select>
-      <select className="inp" aria-label="Band" value={band ?? ''} disabled={!rigOk} title={rigOk ? (bands.length ? `The last hour: ${bands.map((b) => `${b.band.toLowerCase()} ${b.text || `${b.hearYou} hear you, ${b.youHear} heard`}`).join('; ')}` : 'Band') : 'The radio is not connected, so the band cannot be changed from here'} style={{ fontWeight: 600, width: 86, padding: '0 6px' }} onChange={(e) => tune(e.target.value)}>
+      <select className="ss-input" aria-label="Band" value={band ?? ''} disabled={!rigOk} title={rigOk ? (bands.length ? `The last hour: ${bands.map((b) => `${b.band.toLowerCase()} ${b.text || `${b.hearYou} hear you, ${b.youHear} heard`}`).join('; ')}` : 'Band') : 'The radio is not connected, so the band cannot be changed from here'} style={{ fontWeight: 600, width: 86, padding: '0 28px 0 6px' }} onChange={(e) => tune(e.target.value)}>
         {!band && <option value="">{st?.dialHz ? dial(st.dialHz) : 'Band?'}</option>}
         {Object.keys(dials).map((b) => <option key={b} value={b}>{b}{b === band ? '' : hint(b)}</option>)}
       </select>
@@ -88,15 +88,15 @@ export function ActionBar({ inst, rig, bands, act, narrow, tries, suggest, onHal
   const clock = st ? <PeriodClock mode={st.mode} periodS={inst!.periodS ?? (st.mode === 'FT4' ? 7.5 : st.trPeriod)} transmitting={st.transmitting} /> : <div style={{ flex: 1 }} />;
   const power = inst && (
     <form className="dg-row" style={{ gap: 6 }} onSubmit={(e) => { e.preventDefault(); const w = Number(watts); if (w) setPower(w); }}>
-      <input className="inp m" aria-label="Power in watts" inputMode="numeric" placeholder={rigOk && rig?.power !== undefined ? `${rig.power} W` : 'W'} title="Power in watts: type a number and press Enter" value={watts} disabled={!rigOk}
+      <input className="ss-input m" aria-label="Power in watts" inputMode="numeric" placeholder={rigOk && rig?.power !== undefined ? `${rig.power} W` : 'W'} title="Power in watts: type a number and press Enter" value={watts} disabled={!rigOk}
         onChange={(e) => setWatts(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))} style={{ width: 66, padding: '0 8px' }} />
-      {suggest && rigOk && !watts && asking === null ? <button className="btn" type="button" title={`${suggest.why} Click to set ${suggest.watts} W.`} onClick={() => setPower(suggest.watts, suggest.why)} style={{ padding: '0 9px', color: '#0058B0', whiteSpace: 'nowrap' }}>Try {suggest.watts} W</button> :
-      <button className="btn" type="submit" disabled={!rigOk || !watts} style={{ padding: '0 9px' }}>Set</button>}
+      {suggest && rigOk && !watts && asking === null ? <button className="ss-btn" type="button" title={`${suggest.why} Click to set ${suggest.watts} W.`} onClick={() => setPower(suggest.watts, suggest.why)} style={{ padding: '0 9px', color: 'var(--info-ink)', whiteSpace: 'nowrap' }}>Try {suggest.watts} W</button> :
+      <button className="ss-btn" type="submit" disabled={!rigOk || !watts} style={{ padding: '0 9px' }}>Set</button>}
       {asking !== null && st?.transmitting && <span role="status" style={{ fontSize: 12, color: 'var(--muted)', whiteSpace: 'nowrap' }}>{asking} W after TX</span>}
     </form>
   );
   const triesBox = inst && tries !== undefined && (
-    <select className="inp" aria-label="Tries before giving up on a station" value={wantTries ?? tries} style={{ width: 'auto', padding: '0 6px' }} title="How many times a station is called before giving up if it does not answer, the first call included. It does not change Call CQ."
+    <select className="ss-input" aria-label="Tries before giving up on a station" value={wantTries ?? tries} style={{ width: 'auto', padding: '0 28px 0 6px' }} title="How many times a station is called before giving up if it does not answer, the first call included. It does not change Call CQ."
       onChange={(e) => {
         const n = Number(e.target.value);
         setWantTries(n);
@@ -106,12 +106,12 @@ export function ActionBar({ inst, rig, bands, act, narrow, tries, suggest, onHal
     </select>
   );
   const cqBtn = inst?.run && !cqArmed ? (
-    <button className="btn" onClick={onStopCq} style={{ borderColor: '#9A3D00', color: '#9A3D00', fontWeight: 600 }} title="Calling CQ again after each contact. This stops it; a contact under way is finished.">Stop CQ</button>
+    <button className="ss-btn" onClick={onStopCq} style={{ borderColor: 'var(--warn-ink)', color: 'var(--warn-ink)', fontWeight: 600 }} title="Calling CQ again after each contact. This stops it; a contact under way is finished.">Stop CQ</button>
   ) : (
-    <button className="btn bp" disabled={!inst?.online || !cq || rig?.status === 'offline'} onClick={onCq} style={cqArmed ? { background: '#9A3D00', borderColor: '#9A3D00' } : undefined}
+    <button className="ss-btn ss-btn-primary" disabled={!inst?.online || !cq || rig?.status === 'offline'} onClick={onCq} style={cqArmed ? { background: 'var(--warn-ink)', borderColor: 'var(--warn-ink)', color: 'var(--surface)' } : undefined}
       title={rig?.status === 'offline' ? 'The radio is off or not answering' : cqArmed ? `Click again to drop ${cqArmed} and call CQ` : cq ? `Sends "${cq}" from the next period, and again after each contact, until you click Stop CQ` : 'WSJT-X has not said its callsign yet'}>{cqArmed ? `Drop ${cqArmed}?` : 'Call CQ'}</button>
   );
-  const halt = <button className="btn dg-halt" onClick={onHalt} title="Stop transmitting now (Esc)" style={{ padding: '0 16px' }}>Halt TX</button>;
+  const halt = <button className="ss-btn ss-btn-delete dg-halt" onClick={onHalt} title="Stop transmitting now (Esc)" style={{ padding: '0 16px' }}>Halt TX</button>;
   return (
     <div ref={ref} className="dg-bar" role="toolbar" aria-label="Operating controls">
       {narrow ? (
@@ -122,7 +122,7 @@ export function ActionBar({ inst, rig, bands, act, narrow, tries, suggest, onHal
       ) : (
         <div className="dg-row" style={{ flexWrap: 'wrap' }}>
           {inst && <ModeBand inst={inst} rigOk={rigOk} act={act} bands={bands} />}
-          {st && st.dialHz > 0 && <span className="chip m" title="Dial frequency">{dial(st.dialHz)}</span>}
+          {st && st.dialHz > 0 && <span className="ss-tag m" title="Dial frequency">{dial(st.dialHz)}</span>}
           {clock}{triesBox}{power}<div style={{ flex: 1 }} />
           {cqBtn}{halt}
         </div>

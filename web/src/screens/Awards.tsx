@@ -24,15 +24,15 @@ const plural = (x: number, one: string) => `${n(x)} ${one}${x === 1 ? '' : 's'}`
 function Tile({ name, conf, worked, goal, tag, next, scope }: { name: string; conf: number; worked: number; goal: number; tag: React.ReactNode; next: string; scope?: string }) {
   const cp = Math.min(100, (conf / goal) * 100), wp = Math.min(100, (worked / goal) * 100);
   return (
-    <div className="card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span className="lbl">{name}</span><div style={{ flex: 1 }} />{tag}</div>
+    <div className="ss-panel" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span className="ss-label">{name}</span><div style={{ flex: 1 }} />{tag}</div>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
         <span className="m" style={{ fontSize: 28, fontWeight: 600 }}>{n(conf)}</span>
         <span style={{ fontSize: 13, color: 'var(--muted)' }}>of {n(goal)} · {n(worked)} worked</span>
       </div>
-      <div role="img" aria-label={`${conf} confirmed, ${worked} worked, of ${goal}`} style={{ height: 6, borderRadius: 3, background: '#EEEEF0', position: 'relative', overflow: 'hidden' }}>
-        <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${wp}%`, background: '#B9D5F6' }} />
-        <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${cp}%`, background: 'var(--blue)' }} />
+      <div role="img" aria-label={`${conf} confirmed, ${worked} worked, of ${goal}`} style={{ height: 6, borderRadius: 3, background: 'var(--sunken)', position: 'relative', overflow: 'hidden' }}>
+        <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${wp}%`, background: 'var(--worked)' }} />
+        <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${cp}%`, background: 'var(--accent-ink)' }} />
       </div>
       <div style={{ fontSize: 12, color: 'var(--muted)' }}>{next}</div>
       {scope && <div style={{ fontSize: 11, color: 'var(--muted)' }}>{scope}</div>}
@@ -42,7 +42,7 @@ function Tile({ name, conf, worked, goal, tag, next, scope }: { name: string; co
 
 
 const legend = (bg: string, label: string, border?: string) => (
-  <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}>
+  <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink-2)' }}>
     <span style={{ width: 10, height: 10, borderRadius: 3, background: bg, border, boxSizing: 'border-box' }} />{label}
   </span>
 );
@@ -125,14 +125,14 @@ export default function Awards() {
         @media (max-width: 560px) { .aw-states { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
         .aw-cell { height: 34px; min-width: 0; padding: 0; border-radius: 7px; font-size: 12px; font-weight: 600; box-sizing: border-box; cursor: pointer; }
         .aw-cell[aria-pressed=true] { outline: 2px solid var(--ink); outline-offset: 1px; }
-        .aw-link { border: 0; background: none; padding: 0; font: inherit; font-weight: 500; color: var(--link); cursor: pointer; text-align: left; }
+        .aw-link { border: 0; background: none; padding: 0; font: inherit; font-weight: 500; color: var(--accent-ink); cursor: pointer; text-align: left; }
         .aw-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
         @media (max-width: 1100px) { .aw-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
         @media (max-width: 560px) { .aw-tiles { grid-template-columns: minmax(0, 1fr); } }
       `}</style>
       <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <h1>Awards</h1>
-        <label className="btn" style={{ paddingRight: 6 }}>
+        <label className="ss-btn" style={{ paddingRight: 6 }}>
           <span style={{ color: 'var(--muted)' }}>Counting from</span>
           <select aria-label="Station" value={station} onChange={(e) => setStation(e.target.value)}
             style={{ border: 0, background: 'transparent', font: 'inherit', fontSize: 13, fontWeight: 500, color: 'var(--ink)', cursor: 'pointer', padding: 0, maxWidth: 240 }}>
@@ -145,19 +145,19 @@ export default function Awards() {
         {d && <span style={{ fontSize: 13, color: 'var(--muted)' }}>{n(d.totals.qsos)} contacts · {n(d.totals.confirmed)} confirmed · {plural(d.totals.bands, 'band')} · {plural(d.totals.modes, 'mode')}</span>}
       </header>
 
-      {aw.error ? <section className="card"><Failed error={aw.error} retry={aw.reload} /></section> : !d || !dx ? <section className="card"><Loading /></section> : (
+      {aw.error ? <section className="ss-panel"><Failed error={aw.error} retry={aw.reload} /></section> : !d || !dx ? <section className="ss-panel"><Loading /></section> : (
         <>
           <div className="aw-tiles">
-            <Tile name="DXCC MIXED" conf={dx.confirmed} worked={dx.worked} goal={DXCC_CURRENT}
-              tag={dx.confirmed >= 100 ? <span className="chip ok" title={enough}>{via === 'lotw' ? 'Qualifies' : 'Goal reached'}</span> : <span className="chip info">In progress</span>} next={`${nextDx}${dxWaiting ? `. ${n(dxWaiting)} worked and waiting for a confirmation` : ''}`} scope={scopeLine('dxcc')} />
-            <Tile name="WORKED ALL STATES" conf={wasConf} worked={wasWorked} goal={50}
-              tag={wasConf >= 50 ? <span className="chip ok" title={enough}>{via === 'lotw' ? 'Qualifies' : 'Goal reached'}</span> : <span className="chip warn">{50 - wasConf} to go</span>}
+            <Tile name="DXCC mixed" conf={dx.confirmed} worked={dx.worked} goal={DXCC_CURRENT}
+              tag={dx.confirmed >= 100 ? <span className="ss-tag ss-good" title={enough}>{via === 'lotw' ? 'Qualifies' : 'Goal reached'}</span> : <span className="ss-tag ss-info">In progress</span>} next={`${nextDx}${dxWaiting ? `. ${n(dxWaiting)} worked and waiting for a confirmation` : ''}`} scope={scopeLine('dxcc')} />
+            <Tile name="Worked All States" conf={wasConf} worked={wasWorked} goal={50}
+              tag={wasConf >= 50 ? <span className="ss-tag ss-good" title={enough}>{via === 'lotw' ? 'Qualifies' : 'Goal reached'}</span> : <span className="ss-tag ss-warn">{50 - wasConf} to go</span>}
               next={needed.length ? `${needed.slice(0, 6).join(', ')}${needed.length > 6 ? ` and ${needed.length - 6} more` : ''} still needed${waiting.length ? `. ${waiting.length} waiting for a confirmation` : ''}` : waiting.length ? `${waiting.join(', ')} worked, waiting for a confirmation` : 'All 50 states confirmed'} scope={scopeLine('was')} />
             <Tile name={`VUCC · ${band(vucc.band).toUpperCase()}`} conf={vucc.confirmed} worked={vucc.worked} goal={vucc.goal}
-              tag={vucc.confirmed >= vucc.goal ? <span className="chip ok" title={enough}>{via === 'lotw' ? 'Qualifies' : 'Goal reached'}</span> : <span className="chip info">{vucc.goal - vucc.confirmed} to go</span>}
+              tag={vucc.confirmed >= vucc.goal ? <span className="ss-tag ss-good" title={enough}>{via === 'lotw' ? 'Qualifies' : 'Goal reached'}</span> : <span className="ss-tag ss-info">{vucc.goal - vucc.confirmed} to go</span>}
               next={vucc.worked === 0 ? `No grids logged on ${band(vucc.band)} yet` : vuccWaiting ? `${vuccWaiting} ${vuccWaiting === 1 ? 'grid' : 'grids'} waiting for a confirmation` : 'Every worked grid confirmed'} scope={scopeLine('vucc')} />
             <Tile name="WAZ" conf={zConf.size} worked={zWorked.size} goal={40}
-              tag={zConf.size >= 40 ? <span className="chip ok" title={enough}>{via === 'lotw' ? 'Qualifies' : 'Goal reached'}</span> : <span className="chip warn">{40 - zConf.size} to go</span>}
+              tag={zConf.size >= 40 ? <span className="ss-tag ss-good" title={enough}>{via === 'lotw' ? 'Qualifies' : 'Goal reached'}</span> : <span className="ss-tag ss-warn">{40 - zConf.size} to go</span>}
               next={zNeeded.length ? `${zNeeded.length === 40 ? 'No zones worked yet' : `Zones ${list(zNeeded)} never worked${zWaiting.length ? `. ${n(zWaiting.length)} waiting for a confirmation` : ''}`}` : zWaiting.length ? `Zones ${list(zWaiting)} waiting for a confirmation` : 'All 40 zones confirmed'} scope={scopeLine('waz')} />
           </div>
 
@@ -167,41 +167,41 @@ export default function Awards() {
 
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
             <div style={{ flex: '1 1 520px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <section className="card" aria-label="Worked All States" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <section className="ss-panel" aria-label="Worked All States" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                   <h2>Worked All States</h2>
-                  <select className="inp" aria-label="WAS band" style={{ width: 'auto' }} value={wasBand} onChange={(e) => setWasBand(e.target.value)}><option value="">All bands</option>{wasBands.map((b) => <option key={b} value={b}>{b.toLowerCase()}</option>)}</select>
-                  <select className="inp" aria-label="WAS mode" style={{ width: 'auto' }} value={wasMode} onChange={(e) => setWasMode(e.target.value)}><option value="">All modes</option>{wasModes.map((m) => <option key={m} value={m}>{m === 'DATA' ? 'Digital' : m === 'PHONE' ? 'Phone' : m}</option>)}</select>
+                  <select className="ss-input" aria-label="WAS band" style={{ width: 'auto' }} value={wasBand} onChange={(e) => setWasBand(e.target.value)}><option value="">All bands</option>{wasBands.map((b) => <option key={b} value={b}>{b.toLowerCase()}</option>)}</select>
+                  <select className="ss-input" aria-label="WAS mode" style={{ width: 'auto' }} value={wasMode} onChange={(e) => setWasMode(e.target.value)}><option value="">All modes</option>{wasModes.map((m) => <option key={m} value={m}>{m === 'DATA' ? 'Digital' : m === 'PHONE' ? 'Phone' : m}</option>)}</select>
                   <div style={{ flex: 1 }} />
-                  {legend('var(--blue)', 'Confirmed')}{legend('#B9D5F6', 'Worked')}{legend('transparent', 'Needed', '1.5px solid #C7C7CC')}
+                  {legend('var(--accent-ink)', 'Confirmed')}{legend('var(--worked)', 'Worked')}{legend('transparent', 'Needed', '1.5px solid var(--line-strong)')}
                 </div>
                 <div className="aw-states">
                   {STATES.map((s) => {
-                    const st = conf.has(s) ? { background: 'var(--blue)', color: '#fff', border: '1.5px solid var(--blue)' }
-                      : worked.has(s) ? { background: '#B9D5F6', color: '#0B3E78', border: '1.5px solid #B9D5F6' }
-                        : { background: '#fff', color: 'var(--ink2)', border: '1.5px solid #C7C7CC' };
+                    const st = conf.has(s) ? { background: 'var(--accent-ink)', color: 'var(--surface)', border: '1.5px solid var(--accent-ink)' }
+                      : worked.has(s) ? { background: 'var(--worked)', color: 'var(--worked-ink)', border: '1.5px solid var(--worked)' }
+                        : { background: 'var(--surface)', color: 'var(--ink-2)', border: '1.5px solid var(--line-strong)' };
                     return <button type="button" key={s} aria-pressed={pick === `state:${s}`} onClick={() => setPick(`state:${s}`)} className="m aw-cell" title={`${s}: ${conf.has(s) ? 'confirmed' : worked.has(s) ? (derived.has(s) ? 'worked; the state comes from the callsign lookup, not the QSO' : 'worked, not confirmed') : 'needed'}`}
                       style={st}>{s}</button>;
                   })}
                 </div>
-                <div style={{ fontSize: 13, color: 'var(--ink2)' }}>
+                <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>
                   {derived.size > 0 && <span style={{ color: 'var(--muted)' }}>{[...derived].sort().join(', ')}: the state comes from the callsign lookup, so it counts as worked only.</span>}
                   {!!d.busted && <span style={{ color: 'var(--muted)' }}> {plural(d.busted, 'busted call')} left out.</span>}
                 </div>
               </section>
 
-              <section className="card" aria-label="DXCC entities" style={{ overflow: 'hidden' }}>
+              <section className="ss-panel" aria-label="DXCC entities" style={{ overflow: 'hidden' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px 8px', flexWrap: 'wrap' }}>
                   <h2>DXCC entities</h2>
                   <Seg label="DXCC status" value={DX_SHOW.some((x) => x.value === dxShow) ? dxShow : 'worked'} options={DX_SHOW} onChange={setDxShow} />
-                  <input className="inp" aria-label="Find an entity" placeholder="Find" value={find} onChange={(e) => setFind(e.target.value)} style={{ width: 120, height: 30 }} />
+                  <input className="ss-input" aria-label="Find an entity" placeholder="Find" value={find} onChange={(e) => setFind(e.target.value)} style={{ width: 120, height: 30 }} />
                   <div style={{ flex: 1 }} />
                   <span style={{ fontSize: 12, color: 'var(--muted)' }}>{n(missing ? missList.length : entities.length)} {(missing ? missList.length : entities.length) === 1 ? 'entity' : 'entities'}</span>
                 </div>
                 {missing ? (
-                  miss.error ? <Failed error={miss.error} retry={miss.reload} /> : !miss.data ? <Loading /> : missList.length === 0 ? <div className="empty">{find ? 'No missing entity matches.' : 'Every current entity is worked.'}</div> : (
+                  miss.error ? <Failed error={miss.error} retry={miss.reload} /> : !miss.data ? <Loading /> : missList.length === 0 ? <div className="ss-empty">{find ? 'No missing entity matches.' : 'Every current entity is worked.'}</div> : (
                     <div style={{ maxHeight: 420, overflowY: 'auto', overflowX: 'auto' }}>
-                      <table>
+                      <table className="ss-table">
                         <thead><tr><th>Entity</th><th>Prefix</th>{!narrow && <th>Continent</th>}<th>Zone</th></tr></thead>
                         <tbody>{missList.map((e) => (
                           <tr key={e.dxcc}><td style={{ whiteSpace: 'normal' }}><button type="button" className="aw-link" onClick={() => setPick(`dxcc:${e.dxcc}`)}>{e.country}</button></td><td className="m">{e.prefix}</td>{!narrow && <td>{e.cont}</td>}<td className="m">{e.cqz}</td></tr>
@@ -209,9 +209,9 @@ export default function Awards() {
                       </table>
                     </div>
                   )
-                ) : entities.length === 0 ? <div className="empty">{find ? 'No entity matches.' : dxShow === 'waiting' ? 'Every worked entity is confirmed.' : 'No entities for this station yet.'}</div> : (
+                ) : entities.length === 0 ? <div className="ss-empty">{find ? 'No entity matches.' : dxShow === 'waiting' ? 'Every worked entity is confirmed.' : 'No entities for this station yet.'}</div> : (
                   <div style={{ maxHeight: 420, overflowY: 'auto', overflowX: 'auto' }}>
-                    <table>
+                    <table className="ss-table">
                       <thead><tr><th>Entity</th><th>Bands</th><th>Status</th></tr></thead>
                       <tbody>
                         {entities.map((e) => {
@@ -219,25 +219,25 @@ export default function Awards() {
                           return (
                             <tr key={e.dxcc}>
                               <td style={{ whiteSpace: 'normal' }}><button type="button" className="aw-link" onClick={() => setPick(`dxcc:${e.dxcc}`)}>{e.country || `DXCC ${e.dxcc}`}</button></td>
-                              <td style={{ whiteSpace: 'normal', minWidth: narrow ? 90 : 160 }}>{e.bands.slice().sort((a, b) => bandIdx(a) - bandIdx(b)).map((b, i) => <span key={b} title={cb.includes(b) ? 'Confirmed' : 'Worked, not confirmed'} style={{ color: cb.includes(b) ? 'var(--ink)' : '#9A3D00' }}>{i ? ', ' : ''}{band(b)}</span>)}</td>
-                              <td style={{ whiteSpace: narrow ? 'normal' : 'nowrap' }}><span className={e.confirmed ? 'chip ok' : 'chip warn'}>{e.confirmed ? 'Confirmed' : 'Not confirmed'}</span>
-                                {!e.confirmed && e.fromCall && <span className="chip" style={{ margin: '2px 0' }} title="No QSO with this entity carries a DXCC field: it comes from the callsign prefix. Check the QSO.">From the call</span>}</td>
+                              <td style={{ whiteSpace: 'normal', minWidth: narrow ? 90 : 160 }}>{e.bands.slice().sort((a, b) => bandIdx(a) - bandIdx(b)).map((b, i) => <span key={b} title={cb.includes(b) ? 'Confirmed' : 'Worked, not confirmed'} style={{ color: cb.includes(b) ? 'var(--ink)' : 'var(--warn-ink)' }}>{i ? ', ' : ''}{band(b)}</span>)}</td>
+                              <td style={{ whiteSpace: narrow ? 'normal' : 'nowrap' }}><span className={e.confirmed ? 'ss-tag ss-good' : 'ss-tag ss-warn'}>{e.confirmed ? 'Confirmed' : 'Not confirmed'}</span>
+                                {!e.confirmed && e.fromCall && <span className="ss-tag" style={{ margin: '2px 0' }} title="No QSO with this entity carries a DXCC field: it comes from the callsign prefix. Check the QSO.">From the call</span>}</td>
                             </tr>
                           );
                         })}
                       </tbody>
                     </table>
-                    <div style={{ fontSize: 12, color: 'var(--muted)', padding: '8px 16px' }}>Bands in <span style={{ color: '#9A3D00' }}>brown</span> are worked, not confirmed.</div>
+                    <div style={{ fontSize: 12, color: 'var(--muted)', padding: '8px 16px' }}>Bands in <span style={{ color: 'var(--warn-ink)' }}>brown</span> are worked, not confirmed.</div>
                   </div>
                 )}
               </section>
             </div>
 
             <div style={{ flex: '0 1 420px', minWidth: 'min(320px, 100%)', display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <section className="card" aria-label="By band" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <section className="ss-panel" aria-label="By band" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <h2>By band</h2>
                 {bandRows.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>Nothing counted yet.</div> : (
-                  <table className="aw-t">
+                  <table className="ss-table aw-t">
                     <thead><tr><th></th><th colSpan={2} style={{ textAlign: 'center' }}>DXCC</th><th colSpan={2} style={{ textAlign: 'center' }}>States</th></tr>
                       <tr><th>Band</th><th>Worked</th><th>Conf.</th><th>Worked</th><th>Conf.</th></tr></thead>
                     <tbody>
@@ -256,23 +256,23 @@ export default function Awards() {
                 )}
               </section>
 
-              <section className="card" aria-label="CQ zones" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <section className="ss-panel" aria-label="CQ zones" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <h2>CQ zones</h2>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(8, minmax(0, 1fr))', gap: 5 }}>
                   {Array.from({ length: 40 }, (_, i) => i + 1).map((z) => (
                     <button key={z} type="button" className="m aw-cell" aria-pressed={pick === `zone:${z}`} onClick={() => setPick(`zone:${z}`)} title={`Zone ${z}: ${zConf.has(z) ? 'confirmed' : zWorked.has(z) ? 'worked, not confirmed' : 'needed'}`}
-                      style={zConf.has(z) ? { background: 'var(--blue)', color: '#fff', border: '1.5px solid var(--blue)' } : zWorked.has(z) ? { background: '#B9D5F6', color: '#0B3E78', border: '1.5px solid #B9D5F6' } : { background: '#fff', color: 'var(--ink2)', border: '1.5px solid #C7C7CC' }}>{z}</button>
+                      style={zConf.has(z) ? { background: 'var(--accent-ink)', color: 'var(--surface)', border: '1.5px solid var(--accent-ink)' } : zWorked.has(z) ? { background: 'var(--worked)', color: 'var(--worked-ink)', border: '1.5px solid var(--worked)' } : { background: 'var(--surface)', color: 'var(--ink-2)', border: '1.5px solid var(--line-strong)' }}>{z}</button>
                   ))}
                 </div>
               </section>
 
-              <section className="card" aria-label="Grids" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <section className="ss-panel" aria-label="Grids" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><h2>Grids</h2>
                   {Object.keys(d.vucc).length > 1 && <Seg label="VUCC band" value={vucc.band} options={Object.keys(d.vucc).sort((a, b) => bandIdx(a) - bandIdx(b)).map((b) => ({ value: b, label: band(b) }))} onChange={setVuccPick} />}</div>
                 {vucc.grids.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>No grids logged on 6m or up yet.</div> : (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, maxHeight: 190, overflowY: 'auto', padding: 2 }}>
                     {vucc.grids.map((g) => <button key={g.grid} type="button" className="m aw-cell" aria-pressed={pick === `grid:${g.grid}:${vucc.band}`} onClick={() => setPick(`grid:${g.grid}:${vucc.band}`)} title={g.confirmed ? 'Confirmed' : 'Worked, not confirmed'}
-                      style={{ width: 54, height: 30, ...(g.confirmed ? { background: 'var(--blue)', color: '#fff', border: 0 } : { background: '#B9D5F6', color: '#0B3E78', border: 0 }) }}>{g.grid}</button>)}
+                      style={{ width: 54, height: 30, ...(g.confirmed ? { background: 'var(--accent-ink)', color: 'var(--surface)', border: 0 } : { background: 'var(--worked)', color: 'var(--worked-ink)', border: 0 }) }}>{g.grid}</button>)}
                   </div>
                 )}
               </section>

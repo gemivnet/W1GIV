@@ -1,6 +1,7 @@
 // Small shared pieces: segmented control, mock-data marker, loading and error states, notes and confirmations.
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { settle } from '../callpanel';
+import { Icon, type IconName } from './Icon';
 
 const PHONE = '(max-width: 820px)';
 /** True below 820 px (the phone layout in styles.css), kept current as the window resizes. */
@@ -19,9 +20,9 @@ export function useNarrow(): boolean {
 export function Seg<T extends string>({ value, options, onChange, label, large }: { value: T; options: readonly T[] | { value: T; label: string }[]; onChange: (v: T) => void; label: string; large?: boolean }) {
   const opts = (options as (T | { value: T; label: string })[]).map((o) => (typeof o === 'string' ? { value: o, label: o } : o));
   return (
-    <div className={large ? 'seg lg' : 'seg'} role="group" aria-label={label}>
+    <div className={large ? 'ss-seg lg' : 'ss-seg'} role="group" aria-label={label}>
       {opts.map((o) => (
-        <button key={o.value} type="button" className={o.value === value ? 'on' : ''} aria-pressed={o.value === value} onClick={() => onChange(o.value)}>{o.label}</button>
+        <button key={o.value} type="button" aria-pressed={o.value === value} onClick={() => onChange(o.value)}>{o.label}</button>
       ))}
     </div>
   );
@@ -33,28 +34,26 @@ export function Seg<T extends string>({ value, options, onChange, label, large }
  * mock import together (and update web/src/sources.ts).
  */
 export function Mock({ what }: { what?: string }) {
-  return <span className="mock" title={what ? `${what} is not connected yet: this is mock data` : 'Not connected yet: this is mock data'}>Mock data</span>;
+  return <span className="ss-tag" title={what ? `${what} is not connected yet: this is mock data` : 'Not connected yet: this is mock data'}>Mock data</span>;
 }
 
 export function Loading({ what = 'Loading' }: { what?: string }) {
-  return <div className="empty">{what}…</div>;
+  return <div className="ss-empty">{what}…</div>;
 }
 
 export function Failed({ error, retry }: { error: string; retry?: () => void }) {
   return (
-    <div className="empty" role="alert">
-      Could not load: {error} {retry && <button className="btn" style={{ marginLeft: 8 }} onClick={retry}>Try again</button>}
+    <div className="ss-banner ss-bad" role="alert">
+      <p>Could not load: {error}</p>{retry && <button className="ss-btn" onClick={retry}>Try again</button>}
     </div>
   );
 }
 
 export function PageHeader({ title, sub, children }: { title: string; sub?: ReactNode; children?: ReactNode }) {
   return (
-    <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-      <h1>{title}</h1>
-      {sub && <span style={{ fontSize: 14, color: 'var(--muted)' }}>{sub}</span>}
-      <div style={{ flex: 1 }} />
-      {children}
+    <header className="ss-pagehead">
+      <div><h1>{title}</h1>{sub && <p>{sub}</p>}</div>
+      {children && <div className="ss-row">{children}</div>}
     </header>
   );
 }
@@ -68,7 +67,8 @@ export interface NoteOpts {
   undo?: () => unknown;
 }
 interface NoteItem extends NoteOpts { id: number; text: string }
-const NOTE_COLORS: Record<NoteTone, string> = { ok: '#0B7A3B', info: '#2B2F36', tx: '#B0001A', warn: '#9A4B00', bad: '#9B0013' };
+// a note is the same dark bar whatever happened; the drawing beside the words says which kind
+const NOTE_ICONS: Partial<Record<NoteTone, IconName>> = { ok: 'check', tx: 'digital', warn: 'warning', bad: 'warning' };
 
 /** A value components can subscribe to (the notes and the open question live outside any one page). */
 function store<T>(value: T) {
@@ -112,12 +112,12 @@ function Question({ ask, done }: { ask: Ask; done: (yes: boolean) => void }) {
   const dlg = useRef<HTMLDialogElement>(null);
   useEffect(() => { dlg.current?.showModal(); }, []);
   return (
-    <dialog ref={dlg} className="ask" aria-labelledby="ask-title" onClose={() => done(false)} onKeyDown={(e) => e.stopPropagation()}>
-      <div id="ask-title" style={{ fontSize: 17, fontWeight: 700 }}>{ask.title}</div>
-      {ask.body && <div style={{ fontSize: 14, color: 'var(--ink2)', lineHeight: 1.45 }}>{ask.body}</div>}
-      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-        <button type="button" className="btn" autoFocus onClick={() => dlg.current?.close()}>Cancel</button>
-        <button type="button" className={ask.danger ? 'btn br' : 'btn bp'} onClick={() => { const d = dlg.current; done(true); d?.close(); }}>{ask.action ?? 'OK'}</button>
+    <dialog ref={dlg} className="ss-dialog" aria-labelledby="ask-title" onClose={() => done(false)} onKeyDown={(e) => e.stopPropagation()}>
+      <h2 id="ask-title">{ask.title}</h2>
+      {ask.body && <p style={{ fontSize: 14, lineHeight: 1.45 }}>{ask.body}</p>}
+      <div className="ss-dialog-actions">
+        <button type="button" className="ss-btn" autoFocus onClick={() => dlg.current?.close()}>Cancel</button>
+        <button type="button" className={ask.danger ? 'ss-btn ss-btn-delete' : 'ss-btn ss-btn-primary'} onClick={() => { const d = dlg.current; done(true); d?.close(); }}>{ask.action ?? 'OK'}</button>
       </div>
     </dialog>
   );
@@ -134,9 +134,10 @@ export function Notes() {
   };
   return (
     <>
-      <div className="notes" aria-live="polite">
+      <div className="ss-notes" aria-live="polite">
         {list.map((x) => (
-          <div key={x.id} className="note" role={x.tone === 'bad' ? 'alert' : undefined} style={{ background: NOTE_COLORS[x.tone ?? 'info'] }}>
+          <div key={x.id} className="ss-note" role={x.tone === 'bad' ? 'alert' : undefined}>
+            {NOTE_ICONS[x.tone ?? 'info'] && <Icon name={NOTE_ICONS[x.tone ?? 'info']!} />}
             <span>{x.text}</span>
             {x.undo && <button type="button" onClick={() => void undo(x)}>Undo</button>}
           </div>

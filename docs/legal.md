@@ -25,8 +25,8 @@ Every release lists the licence of each piece in `THIRD_PARTY_NOTICES.txt` (also
 - **WSJT-X** 3.0.2 by Joe Taylor, K1JT, and contributors (GPL-3.0), with **Hamlib** 4.7.1 (LGPL-2.1 and GPL-2.0),
   in the headless station image. Their source is on the release
   [sources-wsjtx-3.0.2](https://github.com/gemivnet/W1GIV/releases/tag/sources-wsjtx-3.0.2).
-- **React**, **topojson-client**, **world-atlas**, **satellite.js**, **commander**, **yaml** and the fonts **Inter**
-  and **JetBrains Mono** (SIL Open Font License), served from your own server.
+- **React**, **topojson-client**, **world-atlas**, **satellite.js**, **commander**, **yaml** and the design system
+  **Stylesheet** (gemivnet/stylesheet, AGPL-3.0), served from your own server.
 - **Map data**: Natural Earth (public domain); the CQ and ITU zone outlines are simplified from
   [HB9HIL's hamradio-zones-geojson](https://github.com/HB9HIL/hamradio-zones-geojson) (MIT).
 - **Country data**: derived from the country files by Jim Reisert, AD1C ([country-files.com](https://www.country-files.com)),

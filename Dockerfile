@@ -25,11 +25,10 @@ COPY src/ ./src/
 COPY web/ ./web/
 COPY scripts/notices.mjs ./scripts/
 COPY notices/ ./notices/
-# THIRD_PARTY_NOTICES.txt: the server's dependencies, what the web bundle pulled in, the fonts, Node, TrustedQSL and the
-# map data, served at /licenses
+# THIRD_PARTY_NOTICES.txt: the server's dependencies, what the web bundle pulled in, the stylesheet, Node, TrustedQSL and
+# the map data, served at /licenses
 RUN yarn build \
-  && node scripts/notices.mjs --out THIRD_PARTY_NOTICES.txt --meta web/dist/meta.json --pkg @fontsource/inter \
-     --pkg @fontsource/jetbrains-mono --node --extra notices/trustedqsl-2.8.1.txt --extra notices/data.txt \
+  && node scripts/notices.mjs --out THIRD_PARTY_NOTICES.txt --meta web/dist/meta.json --pkg stylesheet --node --extra notices/trustedqsl-2.8.1.txt --extra notices/data.txt \
   && rm web/dist/meta.json \
   && yarn workspaces focus --production
 

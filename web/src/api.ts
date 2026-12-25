@@ -39,7 +39,7 @@ export interface Status {
   stations: StationSummary[];
   certificates: CertInfo[] | { error: string };
   watermarks: { qsos: string | null; qsls: string | null };
-  lastSync: { started: string; finished: string; ok: boolean; error?: string } | null;
+  lastSync: { started: string; finished: string; ok: boolean; error?: string; result?: { uploads?: { ok: boolean; count: number; meaning: string }[] } } | null;
   /** The last LoTW upload, and the retry the server set after a network failure. */
   lastUpload?: { at: string; ok: boolean; summary: string } | null;
   retry?: { at: string; attempt: number } | null;

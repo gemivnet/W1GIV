@@ -1,0 +1,5 @@
+---
+"w1giv": patch
+---
+
+Uploads are no longer sent twice after a restart, a paused machine or two syncs at once. A sync that was held up and finds that another took over sends nothing, to LoTW, QRZ, Club Log, HamQTH or World Radio League. If LoTW was sent contacts and never answered (the server restarted or the connection broke), they wait an hour and for a later download that does not show them before they go again. The page says that they wait, the monitor is not told of a failure, and a sync runs by itself the same day to send them, at most twice; after that they go at the nightly sync or a sync by hand. A sync that stops half way because the server restarts is run again after the start, one that finds another running waits for it instead of being skipped, and a run that stopped frees its lock after 2 minutes instead of 2 hours. Uploads sent very slowly are given up on, many large ones at once no longer fill the memory, and a save already received is finished when the server is stopped.

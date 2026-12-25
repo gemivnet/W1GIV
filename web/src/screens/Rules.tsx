@@ -53,7 +53,7 @@ function Text({ text, resolve }: { text: string; resolve: (ref: string) => strin
 function Table({ b, resolve }: { b: Extract<Block, { k: 'table' }>; resolve: (ref: string) => string | null }) {
   return (
     <div style={{ overflowX: 'auto', border: '1px solid var(--line)', borderRadius: 10, margin: '6px 0 10px' }}>
-      <table style={{ fontSize: 13 }}>
+      <table className="ss-table" style={{ fontSize: 13 }}>
         {b.head.length > 0 && <thead>{b.head.map((r, i) => <tr key={i}>{r.map((c, j) => <th key={j} style={{ whiteSpace: 'normal' }}><Text text={c} resolve={resolve} /></th>)}</tr>)}</thead>}
         <tbody>{b.rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j} className={j ? 'm' : undefined} style={{ whiteSpace: 'normal' }}><Text text={c} resolve={resolve} /></td>)}</tr>)}</tbody>
       </table>
@@ -90,19 +90,19 @@ export default function Rules() {
   const empty = !!d && d.subparts.length === 0;
 
   const left = (
-    <section className="card" aria-label="Sections" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10, ...(narrow ? {} : { position: 'sticky', top: 12, maxHeight: 'calc(100vh - 24px)' }) }}>
-      <input className="inp" style={{ flexShrink: 0 }} type="search" placeholder="Search the rules" aria-label="Search Part 97" value={q} onChange={(e) => setQ(e.target.value)} />
+    <section className="ss-panel" aria-label="Sections" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10, ...(narrow ? {} : { position: 'sticky', top: 12, maxHeight: 'calc(100vh - 24px)' }) }}>
+      <input className="ss-input" style={{ flexShrink: 0 }} type="search" placeholder="Search the rules" aria-label="Search Part 97" value={q} onChange={(e) => setQ(e.target.value)} />
       <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12, ...(narrow ? { maxHeight: 280 } : {}) }}>
         {term.length >= 2 ? (
-          !hits || hits.q !== term ? <div className="empty">Searching…</div>
-            : 'error' in hits ? <div className="empty" role="alert">Search failed: {hits.error}</div>
-            : hits.hits.length === 0 ? <div className="empty">No section mentions "{term}".</div>
+          !hits || hits.q !== term ? <div className="ss-empty">Searching…</div>
+            : 'error' in hits ? <div className="ss-empty" role="alert">Search failed: {hits.error}</div>
+            : hits.hits.length === 0 ? <div className="ss-empty">No section mentions "{term}".</div>
             : (
               <>
-                <div className="lbl">{hits.hits.length} {hits.hits.length === 1 ? 'SECTION' : 'SECTIONS'}</div>
+                <div className="ss-label">{hits.hits.length} {hits.hits.length === 1 ? 'section' : 'sections'}</div>
                 {hits.hits.map((h) => (
                   <Link key={h.num} to={`/rules?s=${encodeURIComponent(h.num)}&q=${encodeURIComponent(term)}`} aria-current={h.num === num ? 'true' : undefined}
-                    style={{ textDecoration: 'none', color: 'var(--ink)', display: 'block', padding: '6px 8px', borderRadius: 8, background: h.num === num ? '#E8F1FC' : 'transparent' }}>
+                    style={{ textDecoration: 'none', color: 'var(--ink)', display: 'block', padding: '6px 8px', borderRadius: 8, background: h.num === num ? 'var(--accent-soft)' : 'transparent' }}>
                     <div style={{ fontSize: 13, fontWeight: 600 }}><span className="m">{title(h.num)}</span> {h.heading}</div>
                     {h.snippet && <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>{h.snippet}</div>}
                   </Link>
@@ -111,13 +111,13 @@ export default function Rules() {
             )
         ) : list.loading && !d ? <Loading />
           : list.error ? <Failed error={list.error} retry={list.reload} />
-          : empty ? <div className="empty">No copy of Part 97 yet.</div>
+          : empty ? <div className="ss-empty">No copy of Part 97 yet.</div>
           : d!.subparts.map((p) => (
             <div key={p.id}>
-              <div className="lbl" style={{ marginBottom: 4 }}>{p.id === 'Appendix' ? 'APPENDIX' : `SUBPART ${p.id}`}: {p.title.toUpperCase()}</div>
+              <div className="ss-label" style={{ marginBottom: 4 }}>{p.id === 'Appendix' ? 'Appendix' : `Subpart ${p.id}`}: {p.title}</div>
               {p.sections.map((x) => (
                 <Link key={x.num} to={`/rules?s=${encodeURIComponent(x.num)}`} aria-current={x.num === num ? 'true' : undefined}
-                  style={{ display: 'flex', gap: 8, padding: '4px 8px', borderRadius: 7, textDecoration: 'none', fontSize: 13, color: x.reserved ? 'var(--muted)' : 'var(--ink)', fontWeight: x.num === num ? 600 : 400, background: x.num === num ? '#E8F1FC' : 'transparent' }}>
+                  style={{ display: 'flex', gap: 8, padding: '4px 8px', borderRadius: 7, textDecoration: 'none', fontSize: 13, color: x.reserved ? 'var(--muted)' : 'var(--ink)', fontWeight: x.num === num ? 600 : 400, background: x.num === num ? 'var(--accent-soft)' : 'transparent' }}>
                   <span className="m" style={{ flex: 'none', minWidth: x.num.startsWith('Appendix') ? 0 : 52 }}>{x.num.startsWith('Appendix') ? 'App. 1' : x.num}</span>
                   <span>{x.heading.replace(/\.$/, '')}</span>
                 </Link>
@@ -130,33 +130,33 @@ export default function Rules() {
 
   const sec = section.data;
   const right = (
-    <section className="card" aria-label="Section text" style={{ padding: '18px 22px', display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+    <section className="ss-panel" aria-label="Section text" style={{ padding: '18px 22px', display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
       {empty ? (
-        <div className="empty">
+        <div className="ss-empty">
           {d?.error ? `The server could not fetch Part 97 from the eCFR: ${d.error}. ` : ''}It fetches the rules from the eCFR when it starts and once a week, and shows them here.
         </div>
       ) : !num || (section.loading && !sec) ? <Loading />
-        : section.error ? (/^no section/.test(section.error) ? <div className="empty">{section.error}.</div> : <Failed error={section.error} retry={section.reload} />)
+        : section.error ? (/^no section/.test(section.error) ? <div className="ss-empty">{section.error}.</div> : <Failed error={section.error} retry={section.reload} />)
         : !sec ? null : (
           <>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
               <h2 style={{ fontSize: 20, fontWeight: 700 }}>{sec.reserved ? `${title(sec.num)} ${sec.heading}` : <><span className="m">{title(sec.num)}</span> {sec.heading}</>}</h2>
-              <span className="chip">{sec.subpart.id === 'Appendix' ? 'Appendix' : `Subpart ${sec.subpart.id}`}: {sec.subpart.title}</span>
+              <span className="ss-tag">{sec.subpart.id === 'Appendix' ? 'Appendix' : `Subpart ${sec.subpart.id}`}: {sec.subpart.title}</span>
               <div style={{ flex: 1 }} />
-              <a className="btn" href={sec.ecfrUrl} target="_blank" rel="noreferrer">View on ecfr.gov</a>
+              <a className="ss-btn" href={sec.ecfrUrl} target="_blank" rel="noreferrer">View on ecfr.gov</a>
             </div>
             {sec.note.trim() && (
-              <aside role="note" aria-label="Station note" style={{ background: '#FFF8E5', border: '1px solid #F1DDA0', borderRadius: 10, padding: '10px 14px', fontSize: 14, color: '#5A4300' }}>
-                <div className="lbl" style={{ color: '#7A5B00', marginBottom: 3 }}>FOR THIS STATION</div>
+              <aside role="note" aria-label="Station note" style={{ background: 'var(--info-soft)', border: '1px solid var(--info-ink)', borderRadius: 10, padding: '10px 14px', fontSize: 14, color: 'var(--ink)' }}>
+                <div className="ss-label" style={{ color: 'var(--info-ink)', marginBottom: 3 }}>For this station</div>
                 {sec.note}
               </aside>
             )}
             <div style={{ fontSize: 14, lineHeight: 1.55, color: 'var(--ink)' }}>
               {sec.blocks.map((b, i) => b.k === 'table' ? <Table key={i} b={b} resolve={resolve} />
-                : b.k === 'note' ? <div key={i} className="soft" style={{ padding: '8px 12px', margin: '6px 0', fontSize: 13, color: 'var(--ink2)' }}><Text text={b.text} resolve={resolve} /></div>
+                : b.k === 'note' ? <div key={i} className="soft" style={{ padding: '8px 12px', margin: '6px 0', fontSize: 13, color: 'var(--ink-2)' }}><Text text={b.text} resolve={resolve} /></div>
                 : <p key={i} style={{ margin: '0 0 8px', paddingLeft: b.level * 22 }}><Text text={b.text} resolve={resolve} /></p>)}
             </div>
-            {sec.citation && <div className="m" style={{ fontSize: 12, color: 'var(--muted)', borderTop: '1px solid var(--line2)', paddingTop: 10 }}>{sec.citation}</div>}
+            {sec.citation && <div className="m" style={{ fontSize: 12, color: 'var(--muted)', borderTop: '1px solid var(--line)', paddingTop: 10 }}>{sec.citation}</div>}
           </>
         )}
       {d && d.asOf && (

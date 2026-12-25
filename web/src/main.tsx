@@ -69,7 +69,7 @@ function Page() {
   const qso = p.match(/^\/qso\/(\d+)$/);
   if (qso) return <QsoDetail id={Number(qso[1])} />;
   const Screen = ROUTES[p];
-  if (!Screen) return <div className="empty">Nothing here. <Link to="/">Back to Operate</Link></div>;
+  if (!Screen) return <div className="ss-empty">Nothing here. <Link to="/">Back to Operate</Link></div>;
   return <Screen />;
 }
 
@@ -101,10 +101,10 @@ function Shell() {
     <div className={panel ? 'app with-call' : 'app'}>
       <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); setOpen(false); document.getElementById('main')?.focus(); }}>Skip to content</a>
       <div className="topbar">
-        <button ref={menu} className="btn" aria-label={open ? 'Close menu' : 'Open menu'} aria-expanded={open} onClick={() => setOpen(!open)} style={{ padding: '0 8px' }}><Icon name="menu" /></button>
-        <span className="brand" style={{ fontWeight: 700 }}>W1GIV</span>
+        <button ref={menu} className="ss-btn" aria-label={open ? 'Close menu' : 'Open menu'} aria-expanded={open} onClick={() => setOpen(!open)} style={{ padding: '0 8px' }}><Icon name="menu" /></button>
+        <span className="ss-brand">W1GIV</span>
         <span style={{ fontSize: 15, fontWeight: 600, minWidth: 0, flex: '0 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{current?.label}</span>
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}><TxMeter compact /><UtcClock size={18} label={false} /><button className="btn" aria-label="Search" onClick={() => { setOpen(false); setSearch(true); }} style={{ padding: '0 8px' }}><Icon name="search" /></button></div>
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}><TxMeter compact /><UtcClock size={18} label={false} /><button className="ss-btn" aria-label="Search" onClick={() => { setOpen(false); setSearch(true); }} style={{ padding: '0 8px' }}><Icon name="search" /></button></div>
       </div>
       <Sidebar status={status} open={open} onNavigate={() => setOpen(false)} onSearch={() => { setOpen(false); setSearch(true); }} />
       <Boundary name={route}><CallPanel /></Boundary>
@@ -112,7 +112,7 @@ function Shell() {
       <Palette open={search} onClose={() => setSearch(false)} />
       <Notes />
       {/* says the new page's name to a screen reader */}
-      <div className="sr" role="status">{name}</div>
+      <div className="ss-sr" role="status">{name}</div>
     </div>
   );
 }

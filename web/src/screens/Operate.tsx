@@ -324,31 +324,31 @@ export default function Operate() {
     <>
       <h1 style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)' }}>Operate</h1>
       <header style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <Link to="/rigs" className="btn" aria-label={`Rig ${rigName}, ${md}, ${linkText}`}>
-          <span style={{ width: 8, height: 8, borderRadius: '50%', background: online ? 'var(--green, #34C759)' : '#C7C7CC' }} />
+        <Link to="/rigs" className="ss-btn" aria-label={`Rig ${rigName}, ${md}, ${linkText}`}>
+          <span style={{ width: 8, height: 8, borderRadius: '50%', background: online ? 'var(--good-ink)' : 'var(--line-strong)' }} />
           <span style={{ fontWeight: 600 }}>{rigName}</span>
           <span style={muted}>{md} · {linkText}</span>
         </Link>
-        <Link to="/stations" className="btn"><Icon name="stations" size={14} color="var(--link)" width={2} />{stationLabel}</Link>
-        <Link to="/stations" className="btn"><span style={muted}>Session</span>{live?.antenna ?? 'No antenna set'}<span style={{ color: 'var(--link)' }}>Edit</span></Link>
+        <Link to="/stations" className="ss-btn"><Icon name="stations" size={14} color="var(--accent-ink)" width={2} />{stationLabel}</Link>
+        <Link to="/stations" className="ss-btn"><span style={muted}>Session</span>{live?.antenna ?? 'No antenna set'}<span style={{ color: 'var(--accent-ink)' }}>Edit</span></Link>
         <div style={{ flex: 1 }} />
         <div className="m" style={{ fontSize: 12, color: 'var(--muted)' }}>{localLabel}</div>
       </header>
-      {unreachable && <div role="alert" className="chip bad" style={{ height: 'auto', padding: '8px 12px', whiteSpace: 'normal' }}>The station server is not answering. The radio panel shows the last reading; it reconnects on its own.</div>}
+      {unreachable && <div role="alert" className="ss-tag ss-bad" style={{ height: 'auto', padding: '8px 12px', whiteSpace: 'normal' }}>The station server is not answering. The radio panel shows the last reading; it reconnects on its own.</div>}
 
       <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <div style={{ flex: '1 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 18 }}>
 
-          <section className="card" aria-label="Radio" style={{ padding: '18px 22px' }}><RadioPart style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <section className="ss-panel" aria-label="Radio" style={{ padding: '18px 22px' }}><RadioPart style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div style={{ display: 'flex', alignItems: 'flex-end', gap: 14, flexWrap: 'wrap' }}>
               <div style={{ minWidth: 0 }}>
-                <div className="lbl" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  VFO A · {bnd ? band(bnd.adif) : 'OUT OF BAND'} · {md}
+                <div className="ss-label" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  VFO A · {bnd ? band(bnd.adif) : 'Out of band'} · {md}
                 </div>
                 {editing ? (
                   <input className="m" autoFocus aria-label="Frequency in MHz" value={freqText} onChange={(e) => setFreqText(e.target.value)}
                     onBlur={commitFreq} onKeyDown={(e) => { if (e.key === 'Enter') commitFreq(); if (e.key === 'Escape') setEditing(false); }}
-                    style={{ ...bigFreq, width: '6em', maxWidth: '100%', border: 0, borderBottom: '2px solid var(--blue)', outline: 'none' }} />
+                    style={{ ...bigFreq, width: '6em', maxWidth: '100%', border: 0, borderBottom: '2px solid var(--accent-ink)', outline: 'none' }} />
                 ) : (
                   <button type="button" className="m" title="Click to type a frequency" aria-label={`Frequency ${freqLabel} MHz, click to change`}
                     onClick={() => { setFreqText(mhz.toFixed(3)); setEditing(true); }}
@@ -362,7 +362,7 @@ export default function Operate() {
               <div style={{ display: 'grid', gridTemplateColumns: 'auto auto auto auto', gap: '4px 14px', fontSize: 12, paddingBottom: 8 }}>
                 <span style={muted}>Power</span><span className="m">{online && rs!.power != null ? `${+rs!.power.toFixed(1)} W` : rig.data?.preset.power ? `${rig.data.preset.power} W` : '?'}</span>
                 <span style={muted}>Filter</span><span className="m">{online && rs!.passband ? `${(rs!.passband / 1000).toFixed(1)} kHz` : '?'}</span>
-                <span style={muted}>PTT</span><span className="m" style={online && rs!.ptt ? { color: '#C8102E', fontWeight: 700 } : undefined}>{online ? (rs!.ptt ? 'TX' : 'RX') : '?'}</span>
+                <span style={muted}>PTT</span><span className="m" style={online && rs!.ptt ? { color: 'var(--bad-ink)', fontWeight: 700 } : undefined}>{online ? (rs!.ptt ? 'TX' : 'RX') : '?'}</span>
                 {/* the meters only mean something while transmitting */}
                 {online && rs!.ptt ? <>
                   <span style={muted}>SWR</span><span className="m">{rs!.swr != null ? rs!.swr.toFixed(1) : '?'}</span>
@@ -372,9 +372,9 @@ export default function Operate() {
               </div>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <span className="lbl" style={{ width: 14 }}>S</span>
+              <span className="ss-label" style={{ width: 14 }}>S</span>
               <div style={{ flex: 1, display: 'flex', gap: 3 }} aria-hidden="true">
-                {Array.from({ length: 20 }, (_, i) => <div key={i} style={{ flex: 1, height: 8, borderRadius: 2, background: online && rs!.strength != null && i < segs(rs!.strength) ? 'var(--blue)' : 'var(--line)' }} />)}
+                {Array.from({ length: 20 }, (_, i) => <div key={i} style={{ flex: 1, height: 8, borderRadius: 2, background: online && rs!.strength != null && i < segs(rs!.strength) ? 'var(--accent-ink)' : 'var(--line)' }} />)}
               </div>
               <span className="m" style={{ fontSize: 12, width: 44, textAlign: 'right' }}>{online && rs!.strength != null ? fmtS(rs!.strength) : ''}</span>
             </div>
@@ -382,25 +382,25 @@ export default function Operate() {
               {linkNote}
               {!online && !unreachable && rs?.error && <details style={{ display: 'inline-block', marginLeft: 8 }}><summary style={{ cursor: 'pointer' }}>Details</summary>{rs.error}</details>}
             </div>
-            {tuneErr && <div role="alert" style={{ fontSize: 12, color: '#9A3D00', marginTop: -6 }}>Not tuned: {tuneErr}</div>}
+            {tuneErr && <div role="alert" style={{ fontSize: 12, color: 'var(--warn-ink)', marginTop: -6 }}>Not tuned: {tuneErr}</div>}
             {tuneNote && !tuneErr && <div role="status" style={{ fontSize: 12, color: 'var(--muted)', marginTop: -6 }}>{tuneNote}</div>}
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-              <div className="seg" role="group" aria-label="Mode">
+              <div className="ss-seg" role="group" aria-label="Mode">
                 {MODES.map((m) => <button key={m} type="button" className={m === md ? 'on' : ''} aria-pressed={m === md} onClick={() => pickMode(m)}>{m}</button>)}
               </div>
-              <div className="seg" role="group" aria-label="Band">
+              <div className="ss-seg" role="group" aria-label="Band">
                 {BANDS.map((b) => <button key={b.label} type="button" className={b === bnd ? 'on' : ''} aria-pressed={b === bnd} onClick={() => pickBand(b.label)}>{b.label.replace(' ', '')}</button>)}
               </div>
               {bnd?.adif === '60M' && (
                 // US 60 m: only these places; each sets the dial and the mode together
-                <div className="seg" role="group" aria-label="60m channels">
+                <div className="ss-seg" role="group" aria-label="60m channels">
                   {CHANNELS_60.map((c) => { const on = Math.abs(mhz - c.mhz) < 0.0001 && md === c.mode; return <button key={c.label} type="button" className={on ? 'on' : ''} aria-pressed={on} onClick={() => goTo(c.mhz, c.mode)}>{c.label}</button>; })}
                 </div>
               )}
             </div>
           </RadioPart></section>
 
-          <section className="card" aria-label="Log a contact" style={{ padding: '18px 22px', display: 'flex', gap: '14px 20px', flexWrap: 'wrap' }}>
+          <section className="ss-panel" aria-label="Log a contact" style={{ padding: '18px 22px', display: 'flex', gap: '14px 20px', flexWrap: 'wrap' }}>
             <div style={{ flexBasis: '100%', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <h2>Log a contact</h2><div style={{ flex: 1 }} />
               <Seg label="When" value={when} options={[{ value: 'now', label: 'Now' }, { value: 'past', label: 'Another time' }]} onChange={(w) => { setWhen(w); if (w === 'past') setPastOpen(true); }} />
@@ -411,67 +411,67 @@ export default function Operate() {
             </div>}
             <form hidden={when === 'past'} onSubmit={(e) => void submit(e)} style={{ ...(when === 'past' ? { display: 'none' } : { display: 'grid' }), flex: '1 1 380px', minWidth: 0, gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 12, alignItems: 'start' }}>
               {target && !tuned && !offAir && (
-                <div style={{ gridColumn: 'span 4', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', background: '#FFF1DF', border: '2px solid #E0A060', borderRadius: 10, padding: '12px 14px', fontSize: 15 }}>
-                  <button type="button" className="btn bp" style={{ height: 38, fontSize: 15 }} disabled={!online} onClick={() => tuneTo(target)}>Tune to {target.label}</button>
+                <div style={{ gridColumn: 'span 4', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', background: 'var(--warn-soft)', border: '2px solid var(--warn-ink)', borderRadius: 10, padding: '12px 14px', fontSize: 15 }}>
+                  <button type="button" className="ss-btn ss-btn-primary" style={{ height: 38, fontSize: 15 }} disabled={!online} onClick={() => tuneTo(target)}>Tune to {target.label}</button>
                   <span>{online ? <>The radio is on <b>{freqLabel} {md}</b>.{apart ? ' Nothing is logged until you tune or dismiss this.' : ''}</> : 'Waiting for the radio.'}</span><div style={{ flex: 1 }} />
-                  <button type="button" className="btn" style={{ height: 26 }} onClick={() => setTarget(undefined)}>Dismiss</button>
+                  <button type="button" className="ss-btn" style={{ height: 26 }} onClick={() => setTarget(undefined)}>Dismiss</button>
                 </div>
               )}
               {aside && (
                 <div style={{ gridColumn: 'span 4', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
                   <span style={muted}>What you had typed for {aside.f.call} was set aside.</span>
-                  <button type="button" className="btn" style={{ height: 26 }} onClick={() => { setF(aside.f); setSent(aside.sent); setRcvd(aside.rcvd); typed.current = true; auto.current = {}; setAside(undefined); }}>Put it back</button>
-                  <button type="button" className="btn" style={{ height: 26 }} onClick={() => setAside(undefined)}>Drop it</button>
+                  <button type="button" className="ss-btn" style={{ height: 26 }} onClick={() => { setF(aside.f); setSent(aside.sent); setRcvd(aside.rcvd); typed.current = true; auto.current = {}; setAside(undefined); }}>Put it back</button>
+                  <button type="button" className="ss-btn" style={{ height: 26 }} onClick={() => setAside(undefined)}>Drop it</button>
                 </div>
               )}
-              <label style={{ gridColumn: 'span 2', display: 'flex', flexDirection: 'column', gap: 5 }}><span className="lbl">CALLSIGN</span>
-                <input className="inp m" autoFocus autoComplete="off" spellCheck={false} value={f.call} onChange={set('call')} style={{ height: 42, fontSize: 20, fontWeight: 600 }} /></label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}><span className="lbl">SENT</span>
-                <input className="inp m" value={sent} onChange={(e) => setSent(e.target.value)} style={{ height: 42, fontSize: 16 }} /></label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}><span className="lbl">RCVD</span>
-                <input className="inp m" value={rcvd} onChange={(e) => setRcvd(e.target.value)} style={{ height: 42, fontSize: 16 }} /></label>
-              <label style={{ gridColumn: 'span 2', display: 'flex', flexDirection: 'column', gap: 5 }}><span className="lbl">NAME</span><input className="inp" value={f.name} onChange={set('name')} /></label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}><span className="lbl">GRID</span><input className="inp m" value={f.grid} onChange={set('grid')} /></label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}><span className="lbl">QTH</span><input className="inp" value={f.qth} onChange={set('qth')} /></label>
-              <label style={{ gridColumn: 'span 4', display: 'flex', flexDirection: 'column', gap: 5 }}><span className="lbl">NOTES</span><input className="inp" placeholder="Anything worth remembering" value={f.notes} onChange={set('notes')} /></label>
+              <label style={{ gridColumn: 'span 2', display: 'flex', flexDirection: 'column', gap: 5 }}><span className="ss-label">Callsign</span>
+                <input className="ss-input m" autoFocus autoComplete="off" spellCheck={false} value={f.call} onChange={set('call')} style={{ height: 42, fontSize: 20, fontWeight: 600 }} /></label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}><span className="ss-label">Sent</span>
+                <input className="ss-input m" value={sent} onChange={(e) => setSent(e.target.value)} style={{ height: 42, fontSize: 16 }} /></label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}><span className="ss-label">Rcvd</span>
+                <input className="ss-input m" value={rcvd} onChange={(e) => setRcvd(e.target.value)} style={{ height: 42, fontSize: 16 }} /></label>
+              <label style={{ gridColumn: 'span 2', display: 'flex', flexDirection: 'column', gap: 5 }}><span className="ss-label">Name</span><input className="ss-input" value={f.name} onChange={set('name')} /></label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}><span className="ss-label">Grid</span><input className="ss-input m" value={f.grid} onChange={set('grid')} /></label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}><span className="ss-label">QTH</span><input className="ss-input" value={f.qth} onChange={set('qth')} /></label>
+              <label style={{ gridColumn: 'span 4', display: 'flex', flexDirection: 'column', gap: 5 }}><span className="ss-label">Notes</span><input className="ss-input" placeholder="Anything worth remembering" value={f.notes} onChange={set('notes')} /></label>
               {mineOpen && <MineFields v={mine} set={(p) => setMine((x) => ({ ...x, ...p }))} defaults={{ rig: rig.data?.model || rig.data?.name || check?.defaults.rig || '', antenna: check?.defaults.antenna ?? '' }} />}
               <div style={{ gridColumn: 'span 4', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                {online && !otherRig ? <span className="chip m">{freqLabel}</span>
+                {online && !otherRig ? <span className="ss-tag m">{freqLabel}</span>
                   // no radio to read: the frequency and mode are set right here (the radio panel may be greyed out, or show another radio)
                   : <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
-                      <input className="inp m" aria-label="Frequency in MHz" placeholder="MHz" inputMode="decimal" value={mhzText ?? (logMhz === null ? '' : String(logMhz))}
+                      <input className="ss-input m" aria-label="Frequency in MHz" placeholder="MHz" inputMode="decimal" value={mhzText ?? (logMhz === null ? '' : String(logMhz))}
                         onChange={(e) => { setMhzText(e.target.value); const v = parseMhz(e.target.value); if (otherRig) { setHand((h) => ({ ...h, mhz: v })); return; } if (v !== null) setMhz(v); setKnown(v !== null ? 'hand' : false); }} onBlur={() => setMhzText(undefined)}
-                        style={{ height: 28, width: 96, fontSize: 13, ...(logMhz !== null ? {} : { borderColor: '#E0A060' }) }} />
-                      <select className="inp" aria-label="Mode to log" value={logMd} onChange={(e) => { const m = e.target.value as ModeKey; if (otherRig) setHand((h) => ({ ...h, md: m })); else pickMode(m); }} style={{ height: 28, width: 'auto', fontSize: 12, padding: '0 6px' }}>
+                        style={{ height: 28, width: 96, fontSize: 13, ...(logMhz !== null ? {} : { borderColor: 'var(--warn-ink)' }) }} />
+                      <select className="ss-input" aria-label="Mode to log" value={logMd} onChange={(e) => { const m = e.target.value as ModeKey; if (otherRig) setHand((h) => ({ ...h, md: m })); else pickMode(m); }} style={{ height: 28, width: 'auto', fontSize: 12, padding: '0 28px 0 6px' }}>
                         {MODES.map((m) => <option key={m}>{m}</option>)}
                       </select>
                     </span>}
-                <span className="chip">{logMhz === null ? 'No frequency yet' : logBand ? band(logBand.adif) : 'Out of band'}</span>
+                <span className="ss-tag">{logMhz === null ? 'No frequency yet' : logBand ? band(logBand.adif) : 'Out of band'}</span>
                 {logMd === 'DATA'
-                  ? <select className="inp" aria-label="Data mode" value={dataMode} onChange={(e) => { setDataMode(e.target.value); localStorage.setItem('operate.dataMode', e.target.value); }} style={{ height: 26, width: 'auto', fontSize: 12, padding: '0 6px' }}>
+                  ? <select className="ss-input" aria-label="Data mode" value={dataMode} onChange={(e) => { setDataMode(e.target.value); localStorage.setItem('operate.dataMode', e.target.value); }} style={{ height: 26, width: 'auto', fontSize: 12, padding: '0 28px 0 6px' }}>
                       {DATA_MODES.map((m) => <option key={m}>{m}</option>)}
                     </select>
-                  : online && !otherRig && <span className="chip">{md}</span>}
-                <button type="button" className="flt" style={{ height: 26 }} aria-expanded={mineOpen} onClick={() => setMineOpen(!mineOpen)}>{[mine.rig || rigName, mine.power && `${mine.power} W`, mine.antenna].filter(Boolean).join(' · ')}<Icon name="chevron" size={10} color="var(--muted)" width={2.4} /></button>
-                <span className="chip" title="Where this QSO is logged">{logTo}</span>
+                  : online && !otherRig && <span className="ss-tag">{md}</span>}
+                <button type="button" className="ss-btn ss-btn-sm" style={{ height: 26 }} aria-expanded={mineOpen} onClick={() => setMineOpen(!mineOpen)}>{[mine.rig || rigName, mine.power && `${mine.power} W`, mine.antenna].filter(Boolean).join(' · ')}<Icon name="chevron" size={10} color="var(--muted)" width={2.4} /></button>
+                <span className="ss-tag" title="Where this QSO is logged">{logTo}</span>
                 <div style={{ flex: 1 }} />
-                <button className="btn" type="button" onClick={() => { clear(); setNote(undefined); setTarget(undefined); }}>Clear</button>
-                <button className="btn bp" type="submit" disabled={busy || !f.call.trim() || dup.length > 0}>{busy ? 'Logging…' : 'Log QSO'}<span style={{ opacity: 0.75 }} aria-hidden="true">⏎</span></button>
+                <button className="ss-btn" type="button" onClick={() => { clear(); setNote(undefined); setTarget(undefined); }}>Clear</button>
+                <button className="ss-btn ss-btn-primary" type="submit" disabled={busy || !f.call.trim() || dup.length > 0}>{busy ? 'Logging…' : 'Log QSO'}<span style={{ opacity: 0.75 }} aria-hidden="true">⏎</span></button>
               </div>
               {dup.length > 0 && <div style={{ gridColumn: 'span 4' }}><Duplicates list={dup}>
-                <button type="button" className="btn" disabled={busy} onClick={() => void submit(null, true)}>Log it again as a new contact</button>
+                <button type="button" className="ss-btn" disabled={busy} onClick={() => void submit(null, true)}>Log it again as a new contact</button>
               </Duplicates></div>}
-              {check?.warnings.map((w) => <div key={w} style={{ gridColumn: 'span 4', fontSize: 12, color: '#9A3D00' }}>{w}</div>)}
+              {check?.warnings.map((w) => <div key={w} style={{ gridColumn: 'span 4', fontSize: 12, color: 'var(--warn-ink)' }}>{w}</div>)}
               {note && (
-                <div role="status" className={note.ok ? 'chip ok' : 'chip bad'} style={{ gridColumn: 'span 4', height: 'auto', minHeight: 28, padding: '5px 10px', whiteSpace: 'normal', justifySelf: 'start' }}>{note.text}{note.id !== undefined && <Link to={`/qso/${note.id}`}>Open it</Link>}</div>
+                <div role="status" className={note.ok ? 'ss-tag ss-good' : 'ss-tag ss-bad'} style={{ gridColumn: 'span 4', height: 'auto', minHeight: 28, padding: '5px 10px', whiteSpace: 'normal', justifySelf: 'start' }}>{note.text}{note.id !== undefined && <Link to={`/qso/${note.id}`}>Open it</Link>}</div>
               )}
             </form>
-            <div aria-live="polite" style={{ flex: '0 1 250px', minWidth: 0, background: 'var(--soft)', borderRadius: 12, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 9 }}>
+            <div aria-live="polite" style={{ flex: '0 1 250px', minWidth: 0, background: 'var(--sunken)', borderRadius: 12, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 9 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <span className="lbl">LOOKUP</span>
+                <span className="ss-label">Lookup</span>
                 {lookCall.length >= 3 && worked.data && (worked.data.total > 0
-                  ? <span className="chip ok">Worked {worked.data.total}×</span>
-                  : <span className="chip info">Never contacted</span>)}
+                  ? <span className="ss-tag ss-good">Worked {worked.data.total}×</span>
+                  : <span className="ss-tag ss-info">Never contacted</span>)}
               </div>
               {lookCall.length < 3 ? (
                 <div style={{ fontSize: 13, color: 'var(--muted)' }}>Type a callsign to see what the log knows about it.</div>
@@ -481,15 +481,15 @@ export default function Operate() {
                     {L?.photo && (
                       <a href={L.photo} target="_blank" rel="noreferrer" title="QRZ photo, full size" style={{ flex: 'none' }}>
                         <img src={L.photo} alt={`${lookCall} on QRZ`} referrerPolicy="no-referrer" loading="lazy"
-                          style={{ width: 48, height: 48, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--line2)', display: 'block', background: 'var(--line2)' }} />
+                          style={{ width: 48, height: 48, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--line)', display: 'block', background: 'var(--line)' }} />
                       </a>
                     )}
                     <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
                       <div style={{ fontSize: 17, fontWeight: 600, overflowWrap: 'anywhere' }}>{theirName || <CallLink call={lookCall} />}</div>
-                      {theirName && <CallLink call={lookCall} style={{ fontSize: 13, color: 'var(--link)' }} />}
+                      {theirName && <CallLink call={lookCall} style={{ fontSize: 13, color: 'var(--accent-ink)' }} />}
                     </div>
                   </div>
-                  {theirQth && <div style={{ fontSize: 13, color: 'var(--ink2)', marginTop: -4 }}>{theirQth}</div>}
+                  {theirQth && <div style={{ fontSize: 13, color: 'var(--ink-2)', marginTop: -4 }}>{theirQth}</div>}
                   {(theirGrid || prev || L) && (
                     <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '5px 12px', fontSize: 12 }}>
                       {L?.licenseClass && <><span style={muted}>License</span><span>{L.licenseClass}{L.licenseStatus && L.licenseStatus !== 'Active' ? ` · ${L.licenseStatus}` : ''}</span></>}
@@ -503,10 +503,10 @@ export default function Operate() {
                     </div>
                   )}
                   {L && qslLine(L.qsl) && (
-                    <div style={{ fontSize: 12 }}><span style={muted}>QSL: </span><span style={{ color: L.qsl.paper === false ? '#9A3D00' : 'var(--ink)' }}>{qslLine(L.qsl)}</span></div>
+                    <div style={{ fontSize: 12 }}><span style={muted}>QSL: </span><span style={{ color: L.qsl.paper === false ? 'var(--warn-ink)' : 'var(--ink)' }}>{qslLine(L.qsl)}</span></div>
                   )}
                   {L?.address && (
-                    <div aria-label="Mailing address" style={{ fontSize: 12, lineHeight: 1.4, color: 'var(--ink2)' }}>
+                    <div aria-label="Mailing address" style={{ fontSize: 12, lineHeight: 1.4, color: 'var(--ink-2)' }}>
                       {L.address.lines.map((line, i) => <div key={i} style={i === 0 && L.attn ? { color: 'var(--muted)' } : undefined}>{line}</div>)}
                     </div>
                   )}
@@ -530,14 +530,14 @@ export default function Operate() {
             </div>
           </section>
 
-          <section className="card" aria-label="Recent contacts" style={{ overflow: 'hidden' }}>
+          <section className="ss-panel" aria-label="Recent contacts" style={{ overflow: 'hidden' }}>
             <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px 6px' }}><h2>Recent</h2><div style={{ flex: 1 }} /><Link to={live ? `/logbook?station=${encodeURIComponent(live.id)}` : '/logbook'} style={{ fontSize: 13, textDecoration: 'none' }}>Open logbook</Link></div>
             {recent.error ? <Failed error={recent.error} retry={recent.reload} /> : !recent.data ? <Loading /> : recent.data.rows.length === 0 ? (
-              <div className="empty">{live ? 'Nothing logged from this station yet.' : 'No live station profile.'}</div>
+              <div className="ss-empty">{live ? 'Nothing logged from this station yet.' : 'No live station profile.'}</div>
             ) : (
               <div style={{ overflowX: 'auto' }}>
                 <style>{'@media (max-width: 820px) { .op-recent th, .op-recent td { padding: 8px 6px; } }'}</style>
-                <table className="op-recent">
+                <table className="ss-table op-recent">
                   <thead><tr>{!narrow && <th>UTC</th>}<th>Call</th><th>Band</th><th>Mode</th><th>RST</th>{!narrow && <><th>Rig</th><th>Antenna</th></>}{showPwr && <th>Power</th>}<th>LoTW</th></tr></thead>
                   <tbody>
                     {recent.data.rows.map((r) => {
@@ -561,9 +561,9 @@ export default function Operate() {
         </div>
 
         <aside style={{ flex: narrow ? '1 1 330px' : '0 1 330px', minWidth: 'min(280px, 100%)', display: 'flex', flexDirection: 'column', gap: 18 }}>
-          <section className="card" aria-label="Spots" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <section className="ss-panel" aria-label="Spots" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 4 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
-              <h2>Spots</h2><span className="chip">Needed only</span><div style={{ flex: 1 }} />
+              <h2>Spots</h2><span className="ss-tag">Needed only</span><div style={{ flex: 1 }} />
               <Link to="/spots" style={{ fontSize: 13, textDecoration: 'none' }}>All</Link>
             </div>
             {spots.error ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>Spot feed unavailable.</div>
@@ -575,9 +575,9 @@ export default function Operate() {
                 return (
                   // The frequency is the button, the call its own link; a click anywhere else on the row is the button too.
                   <div key={`${s.source}-${s.call}-${s.band}`} className="click" onClick={() => pickSpot(s)}
-                    style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderTop: '1px solid var(--line2)', color: 'var(--ink)', cursor: 'pointer' }}>
+                    style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderTop: '1px solid var(--line)', color: 'var(--ink)', cursor: 'pointer' }}>
                     <button type="button" className="m" aria-label={online ? `Tune to ${s.call} on ${spotFreq(s.freq)} and put the call in the log form` : `Put ${s.call} in the log form`} onClick={(e) => { e.stopPropagation(); pickSpot(s); }}
-                      style={{ fontSize: 12, width: 84, flex: 'none', border: 0, background: 'none', padding: 0, textAlign: 'left', color: 'var(--link)', cursor: 'pointer' }}>{spotFreq(s.freq)}</button>
+                      style={{ fontSize: 12, width: 84, flex: 'none', border: 0, background: 'none', padding: 0, textAlign: 'left', color: 'var(--accent-ink)', cursor: 'pointer' }}>{spotFreq(s.freq)}</button>
                     {/* the call and the mode never shrink; a long reason wraps onto two lines instead of sliding over them */}
                     <span style={{ fontSize: 13, flex: '1 0 auto' }}><CallLink call={s.call} freq={s.freq / 1000} mode={s.mode} /></span>
                     <span style={{ fontSize: 12, color: 'var(--muted)', flex: 'none' }}>{s.mode}</span>
@@ -587,18 +587,18 @@ export default function Operate() {
               })}
           </section>
 
-          <section className="card" aria-label="Conditions" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <section className="ss-panel" aria-label="Conditions" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><h2>Conditions</h2><div style={{ flex: 1 }} />
               {solar.data && <span style={{ fontSize: 11, color: 'var(--muted)' }}><a href="https://www.hamqsl.com/solar.html" target="_blank" rel="noreferrer" style={{ color: 'inherit' }}>N0NBH, hamqsl.com</a> · {solar.data.updatedText}</span>}</div>
             {!solar.data ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>{solar.error ? 'No solar data yet.' : 'Loading…'}</div> : (
               <>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 8 }}>
                   {([['SFI', solar.data.sfi], ['A', solar.data.a], ['K', solar.data.k]] as const).map(([k, v]) => (
-                    <div key={k} style={{ background: 'var(--soft)', borderRadius: 10, padding: '8px 10px' }}><div className="lbl">{k}</div><div className="m" style={{ fontSize: 20, fontWeight: 600 }}>{v ?? '?'}</div></div>
+                    <div key={k} style={{ background: 'var(--sunken)', borderRadius: 10, padding: '8px 10px' }}><div className="ss-label">{k}</div><div className="m" style={{ fontSize: 20, fontWeight: 600 }}>{v ?? '?'}</div></div>
                   ))}
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: '6px 10px', fontSize: 12, alignItems: 'center' }}>
-                  <span className="lbl" /><span className="lbl">DAY</span><span className="lbl">NIGHT</span>
+                  <span className="ss-label" /><span className="ss-label">Day</span><span className="ss-label">Night</span>
                   {solar.data.bands.map((b) => (
                     <span key={b.band} style={{ display: 'contents' }}><span>{bandRange(b.band)}</span><span className={conditionCls(b.day)}>{b.day ?? '?'}</span><span className={conditionCls(b.night)}>{b.night ?? '?'}</span></span>
                   ))}
@@ -607,7 +607,7 @@ export default function Operate() {
             )}
           </section>
 
-          <section className="card" aria-label="Up next" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <section className="ss-panel" aria-label="Up next" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
             <h2>Up next</h2>
             {nextContest ? (() => {
               const s = new Date(nextContest.start!);
@@ -631,7 +631,7 @@ export default function Operate() {
               const a = new Date(pass.data.aos);
               const on = a.getTime() <= now.getTime();
               return (
-                <Link to="/satellites" style={{ display: 'flex', gap: 10, textDecoration: 'none', color: 'var(--ink)', borderTop: '1px solid var(--line2)', paddingTop: 8 }}>
+                <Link to="/satellites" style={{ display: 'flex', gap: 10, textDecoration: 'none', color: 'var(--ink)', borderTop: '1px solid var(--line)', paddingTop: 8 }}>
                   <span className="m" style={{ fontSize: 12, color: 'var(--muted)', width: 44, flex: '0 0 44px', paddingTop: 1 }}>{on ? 'now' : a.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span>
                   <span style={{ fontSize: 13 }}><span style={{ fontWeight: 600 }}>{pass.data.sat} pass</span><br /><span style={muted}>Max {Math.round(pass.data.maxEl)}° · {pass.data.mode || pass.data.kind}</span></span>
                 </Link>
@@ -641,7 +641,7 @@ export default function Operate() {
               const st = new Date(net.data.start!);
               const sameDay = st.toDateString() === now.toDateString();
               return (
-                <Link to="/nets" style={{ display: 'flex', gap: 10, textDecoration: 'none', color: 'var(--ink)', borderTop: '1px solid var(--line2)', paddingTop: 8 }}>
+                <Link to="/nets" style={{ display: 'flex', gap: 10, textDecoration: 'none', color: 'var(--ink)', borderTop: '1px solid var(--line)', paddingTop: 8 }}>
                   <span className="m" style={{ fontSize: 12, color: 'var(--muted)', width: 44, flex: '0 0 44px', paddingTop: 1 }}>{sameDay ? net.data!.time : st.toLocaleDateString('en-US', { weekday: 'short' })}</span>
                   <span style={{ fontSize: 13 }}><span style={{ fontWeight: 600 }}>{net.data!.title}</span><br /><span style={muted}>{[net.data!.time + ' local', net.data!.freq, net.data!.mode].filter(Boolean).join(' · ')}</span></span>
                 </Link>

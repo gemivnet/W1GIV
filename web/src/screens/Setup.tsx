@@ -14,11 +14,11 @@ import { CONTROL_OPERATOR, NO_LOGIN, NOT_US, PSK_REPORTER } from '../legal/texts
 
 function Step({ n, title, done, optional, children, open }: { n: number; title: string; done: boolean; optional?: boolean; children: ReactNode; open: boolean }) {
   return (
-    <details className="card" open={open} style={{ padding: '14px 18px' }}>
+    <details className="ss-panel" open={open} style={{ padding: '14px 18px' }}>
       <summary style={{ cursor: 'pointer', display: 'flex', gap: 10, alignItems: 'center', listStyle: 'none' }}>
-        <span aria-hidden="true" style={{ width: 24, height: 24, borderRadius: 12, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, background: done ? '#1E8E3E' : '#E8E8ED', color: done ? '#fff' : 'var(--ink)' }}>{done ? '✓' : n}</span>
+        <span aria-hidden="true" style={{ width: 24, height: 24, borderRadius: 12, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, background: done ? 'var(--good-ink)' : 'var(--sunken)', color: done ? 'var(--surface)' : 'var(--ink)' }}>{done ? '✓' : n}</span>
         <span style={{ fontWeight: 600, fontSize: 15, flex: 1 }}>{title}</span>
-        <span className={done ? 'chip ok' : optional ? 'chip' : 'chip warn'}>{done ? 'Done' : optional ? 'Optional' : 'To do'}</span>
+        <span className={done ? 'ss-tag ss-good' : optional ? 'ss-tag' : 'ss-tag ss-warn'}>{done ? 'Done' : optional ? 'Optional' : 'To do'}</span>
       </summary>
       <div style={{ paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>{children}</div>
     </details>
@@ -26,8 +26,8 @@ function Step({ n, title, done, optional, children, open }: { n: number; title: 
 }
 
 const field = (label: string, value: string, set: (v: string) => void, opts: { ph?: string; mono?: boolean; w?: number; type?: string; required?: boolean } = {}) => (
-  <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: `1 1 ${opts.w ?? 160}px`, minWidth: 0 }}><span className="lbl">{label}</span>
-    <input className={opts.mono ? 'inp m' : 'inp'} type={opts.type ?? 'text'} required={opts.required} placeholder={opts.ph} value={value} onChange={(e) => set(e.target.value)} /></label>
+  <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: `1 1 ${opts.w ?? 160}px`, minWidth: 0 }}><span className="ss-label">{label}</span>
+    <input className={opts.mono ? 'ss-input m' : 'ss-input'} type={opts.type ?? 'text'} required={opts.required} placeholder={opts.ph} value={value} onChange={(e) => set(e.target.value)} /></label>
 );
 
 function ProfileStep({ onDone }: { onDone: () => void }) {
@@ -48,10 +48,10 @@ function ProfileStep({ onDone }: { onDone: () => void }) {
         {field('State', state, (v) => setState(v.toUpperCase()), { ph: 'IL', w: 60 })}
       </div>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-        <button className="btn bp" type="submit">Save the profile</button>
-        <button className="btn" type="button" onClick={() => gpsGrid().then(setGrid, (x: Error) => setErr(x.message))}>Use my location for the grid</button>
+        <button className="ss-btn ss-btn-primary" type="submit">Save the profile</button>
+        <button className="ss-btn" type="button" onClick={() => gpsGrid().then(setGrid, (x: Error) => setErr(x.message))}>Use my location for the grid</button>
       </div>
-      {err && <div role="alert" style={{ color: '#C8102E', fontSize: 13 }}>{err}</div>}
+      {err && <div role="alert" style={{ color: 'var(--bad-ink)', fontSize: 13 }}>{err}</div>}
     </form>
   );
 }
@@ -77,19 +77,19 @@ function OperatorStep({ s, onDone }: { s: SetupState; onDone: () => void }) {
     <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <p style={{ margin: 0 }}>{CONTROL_OPERATOR}</p>
       <p style={{ margin: 0 }}>{NO_LOGIN}</p>
-      <label style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 320 }}><span className="lbl">Your license class</span>
-        <select className="inp" value={cls} onChange={(e) => setCls(e.target.value)}>
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 320 }}><span className="ss-label">Your license class</span>
+        <select className="ss-input" value={cls} onChange={(e) => setCls(e.target.value)}>
           <option value="">Not set: nothing is checked</option>
           {CLASSES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
         </select>
       </label>
       {cls === 'other' && <p style={{ margin: 0 }}>{NOT_US}</p>}
-      <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}><input type="checkbox" checked={psk} onChange={(e) => setPsk(e.target.checked)} />
+      <label className="ss-check" style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}><input type="checkbox" checked={psk} onChange={(e) => setPsk(e.target.checked)} />
         <span>{PSK_REPORTER} You can change this on the Digital page.</span></label>
-      <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontWeight: 600 }}><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
+      <label className="ss-check" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontWeight: 600 }}><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />
         <span>I have read this. I am the control operator of this station and responsible for what it transmits.</span></label>
-      <div><button className="btn bp" type="submit">Save</button></div>
-      {err && <div role="alert" style={{ color: '#C8102E', fontSize: 13 }}>{err}</div>}
+      <div><button className="ss-btn ss-btn-primary" type="submit">Save</button></div>
+      {err && <div role="alert" style={{ color: 'var(--bad-ink)', fontSize: 13 }}>{err}</div>}
     </form>
   );
 }
@@ -99,8 +99,8 @@ function LotwTest() {
   const [busy, setBusy] = useState(false);
   return (
     <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-      <button className="btn" type="button" disabled={busy} onClick={() => { setBusy(true); setupApi.testLotw().then(setR, (e: Error) => setR({ ok: false, error: e.message })).finally(() => setBusy(false)); }}>{busy ? 'Asking LoTW…' : 'Test the login'}</button>
-      {r && <span className={r.ok ? 'chip ok' : 'chip bad'}>{r.ok ? 'LoTW accepted the login' : r.error}</span>}
+      <button className="ss-btn" type="button" disabled={busy} onClick={() => { setBusy(true); setupApi.testLotw().then(setR, (e: Error) => setR({ ok: false, error: e.message })).finally(() => setBusy(false)); }}>{busy ? 'Asking LoTW…' : 'Test the login'}</button>
+      {r && <span className={r.ok ? 'ss-tag ss-good' : 'ss-tag ss-bad'}>{r.ok ? 'LoTW accepted the login' : r.error}</span>}
     </div>
   );
 }
@@ -128,7 +128,7 @@ function CertificateStep({ s, onDone }: { s: SetupState; onDone: () => void }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <p style={{ margin: 0 }}>Uploads to LoTW are signed with your ARRL certificate. Its private key stays on this server.</p>
-      <div className="seg" role="tablist" style={{ alignSelf: 'flex-start' }}>
+      <div className="ss-seg" role="tablist" style={{ alignSelf: 'flex-start' }}>
         <button type="button" role="tab" aria-selected={mode === 'have'} className={mode === 'have' ? 'on' : undefined} onClick={() => setMode('have')}>I have a certificate</button>
         <button type="button" role="tab" aria-selected={mode === 'request'} className={mode === 'request' ? 'on' : undefined} onClick={() => setMode('request')}>Request a new one</button>
       </div>
@@ -137,12 +137,12 @@ function CertificateStep({ s, onDone }: { s: SetupState; onDone: () => void }) {
           <span>A <span className="m">.p12</span> backup from TQSL on another computer (TQSL, Callsign Certificates, Save), or the <span className="m">.tq6</span> ARRL emailed for a request made on this server.</span>
           <input type="file" accept=".p12,.tq6" onChange={(e) => setFile(e.target.files?.[0] ?? null)} aria-label="Certificate file" />
           {file && /\.p12$/i.test(file.name) && field('Passphrase the .p12 was saved with', pass, setPass, { type: 'password', w: 240 })}
-          <div><button className="btn bp" type="submit" disabled={!file}>Install</button></div>
+          <div><button className="ss-btn ss-btn-primary" type="submit" disabled={!file}>Install</button></div>
         </form>
       ) : made || c.requests.length ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <span>Request made. Upload it on the LoTW website (Your Account, Request a certificate, upload the .tq5). ARRL checks it, then emails a .tq6: install that here with "I have a certificate".</span>
-          {(made ? [made.file] : c.requests).map((r) => <a key={r} className="btn" style={{ alignSelf: 'flex-start' }} href={`/api/setup/certificate/request/${encodeURIComponent(r)}`}>Download {r}</a>)}
+          {(made ? [made.file] : c.requests).map((r) => <a key={r} className="ss-btn" style={{ alignSelf: 'flex-start' }} href={`/api/setup/certificate/request/${encodeURIComponent(r)}`}>Download {r}</a>)}
           <button type="button" className="linkbtn" style={{ alignSelf: 'flex-start' }} onClick={() => { setMade(null); s.steps.certificate.requests = []; setMode('request'); }}>Make another request</button>
         </div>
       ) : (
@@ -162,10 +162,10 @@ function CertificateStep({ s, onDone }: { s: SetupState; onDone: () => void }) {
             {field('ZIP', f.zip!, set('zip'), { required: true, w: 90 })}
             {field('First QSO date it covers', f.notBefore!, set('notBefore'), { type: 'date', required: true, w: 160 })}
           </div>
-          <div><button className="btn bp" type="submit">Make the request</button></div>
+          <div><button className="ss-btn ss-btn-primary" type="submit">Make the request</button></div>
         </form>
       )}
-      {err && <div role="alert" style={{ color: '#C8102E', fontSize: 13 }}>{err}</div>}
+      {err && <div role="alert" style={{ color: 'var(--bad-ink)', fontSize: 13 }}>{err}</div>}
     </div>
   );
 }

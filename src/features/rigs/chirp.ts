@@ -104,6 +104,8 @@ export function csvSplit(line: string): string[] {
 }
 
 const MHZ = (s: string) => Math.round(Number(s) * 1e6);
+/** The highest frequency kept, Hz: the radio spectrum ends here, and the contest log takes no higher either. */
+export const MAX_HZ = 300e9;
 
 /**
  * Parse a CHIRP CSV export. Rows without a usable frequency are skipped; rows that cannot be kept safely (a split
@@ -127,6 +129,9 @@ export function parseChirp(text: string, rejected: string[] = []): MemoryInput[]
     else if (dup === '-') offset = -off;
     else if (dup === 'split' && off > 0) offset = off - freq;
     const name = unq(col('name')) || (freq / 1e6).toFixed(3);
+    if (freq > MAX_HZ) { rejected.push(`${name}: its frequency is not a radio frequency (up to 300 GHz)`); continue; }
+    // only a row that uses its offset: CHIRP writes something in the column of a simplex one too
+    if ((dup === '+' || dup === '-' || dup === 'split') && !(Math.abs(off) <= MAX_HZ)) { rejected.push(`${name}: its offset is not a frequency in MHz`); continue; }
     if (dup === 'split' && off > 0 && !inBand(off)) {
       rejected.push(`${name}: its split TX frequency ${(off / 1e6).toFixed(4)} MHz is outside the amateur bands`);
       continue;
@@ -190,7 +195,7 @@ const unq = (s: string) => (/^'['=+\-@]/.test(s) ? s.slice(1) : s);
  * maximum when known): CHIRP refuses a row whose Power is empty ("Invalid power specification"), so without one it gets
  * CHIRP's own default, 50 W, which an importing radio maps to its nearest level.
  */
-export function writeChirp(rows: (MemoryInput & { location: number; rxOnly?: boolean; power?: string })[], watts?: number | null): string {
+export function writeChirp(rows: (MemoryInput & { location: number; rxOnly?: boolean; noTone?: boolean; power?: string })[], watts?: number | null): string {
   const lines = [HEAD.join(',')];
   const dflt = `${watts && watts > 0 ? +watts.toFixed(1) : 50}W`;
   for (const r of rows) {
@@ -199,7 +204,7 @@ export function writeChirp(rows: (MemoryInput & { location: number; rxOnly?: boo
     const duplex = off ? 'off' : split ? 'split' : r.offset > 0 ? '+' : r.offset < 0 ? '-' : '';
     const offCol = off ? 0 : split ? (r.freq + r.offset) / 1e6 : Math.abs(r.offset) / 1e6;
     // entries from before the DCS fields kept the code in their notes ("CHIRP tone mode DTCS 432 NN")
-    const legacy = !r.toneMode ? chirpToneNote(r.notes)?.match(/^DTCS (\d{3}) ?([NR]{2})?$/) : null;
+    const legacy = !r.toneMode && !r.noTone ? chirpToneNote(r.notes)?.match(/^DTCS (\d{3}) ?([NR]{2})?$/) : null;
     const tone = legacy ? 'DTCS' : r.toneMode === 'DTCS' || r.toneMode === 'Cross' ? r.toneMode : r.tone && r.toneMode ? r.toneMode : '';
     const rt = (r.tone ?? 88.5).toFixed(1);
     const ct = (r.ctone ?? r.tone ?? 88.5).toFixed(1);

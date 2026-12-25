@@ -1,6 +1,7 @@
 // The nightly job: pull from LoTW, fold it into the local log, upload what LoTW is missing, pull again.
 
-import { inTx } from './dbsafe.js';
+import { inTx, writable } from './dbsafe.js';
+import { isStopping } from './locks.js';
 import type { Config, Station } from './config.js';
 import { gunzipSync } from 'node:zlib';
 import { isBusted, Log, NOT_BUSTED, uploadProblem, type QsoRow } from './db.js';
@@ -44,6 +45,7 @@ export async function pull(cfg: Config, log: Log, fetchImpl: typeof fetch = fetc
   if (!username || !password) throw new Error('LOTW_USERNAME / LOTW_PASSWORD are not set');
   const creds = { username, password, baseUrl };
   const sum: PullSummary = { qsos: 0, qsls: 0, newToLog: 0, newQsls: 0 };
+  const asked = new Date().toISOString();
   for (const kind of ['qsos', 'qsls'] as const) {
     const stateKey = `lotw.${kind}.since`;
     const since = log.getState(stateKey);
@@ -59,8 +61,137 @@ export async function pull(cfg: Config, log: Log, fetchImpl: typeof fetch = fetc
     });
     sum[kind] = r.records.length;
   }
+  log.setState(PULLED, asked);
+  await writable(log);
+  pruneUnanswered(log);
   log.event('pull', true, `LoTW: ${sum.qsos} QSOs and ${sum.qsls} QSLs downloaded, ${sum.newToLog} new to the log, ${sum.newQsls} new confirmations`, sum);
   return sum;
+}
+
+// A POST to LoTW that no answer came back for (the server stopped, the connection broke) may have arrived. What it held
+// is not sent again for an hour, and then only once a download made after it has not shown it.
+const UNANSWERED = 'lotw.unanswered';
+const PULLED = 'lotw.pulled';
+export const UNANSWERED_WAIT_MS = 3_600_000;
+/** The same, shortened for tests. */
+const waitMs = () => Number(process.env.W1GIV_UNANSWERED_WAIT_MS ?? UNANSWERED_WAIT_MS);
+
+/** How far ahead of this clock a kept time may be before it is taken for a wrong clock's. */
+const AHEAD_MS = 2 * 60_000;
+/** The start of every `meaning` and event about contacts that wait. */
+export const WAITING_WORDS = 'waiting for LoTW to show them';
+
+/** QSO id to the time of the POST that had it and got no answer. What does not read as a time is dropped, and a time
+ *  from a clock that ran ahead counts from now, so nothing waits for that clock's date. */
+function unanswered(log: Log, now = Date.now()): Record<string, string> {
+  let v: unknown;
+  try { v = JSON.parse(log.getState(UNANSWERED) ?? '{}'); } catch { return {}; }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  const out: Record<string, string> = {};
+  let changed = false;
+  for (const [id, at] of Object.entries(v)) {
+    const t = typeof at === 'string' ? Date.parse(at) : NaN;
+    if (!Number.isFinite(t)) { changed = true; continue; }
+    if (t > now + AHEAD_MS) { out[id] = new Date(now).toISOString(); changed = true; } else out[id] = at as string;
+  }
+  if (changed) saveUnanswered(log, out);
+  return out;
+}
+function saveUnanswered(log: Log, m: Record<string, string>): void {
+  if (Object.keys(m).length) log.setState(UNANSWERED, JSON.stringify(m));
+  else log.db.prepare('DELETE FROM state WHERE k = ?').run(UNANSWERED);
+}
+/** QSO id to how often a POST of it was made again by itself (not by hand, not the nightly run) after one that got no
+ *  answer, since the last nightly run. */
+const RESENT = 'lotw.resent';
+/** So many and no more, until the next nightly run: LoTW may have each of them. */
+const RESENDS = 2;
+function resent(log: Log): Record<string, number> {
+  let v: unknown;
+  try { v = JSON.parse(log.getState(RESENT) ?? '{}'); } catch { return {}; }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  return Object.fromEntries(Object.entries(v).filter((e): e is [string, number] => typeof e[1] === 'number'));
+}
+function saveResent(log: Log, m: Record<string, number>): void {
+  if (Object.keys(m).length) log.setState(RESENT, JSON.stringify(m));
+  else log.db.prepare('DELETE FROM state WHERE k = ?').run(RESENT);
+}
+const utc = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+/** What sends a contact that has had its tries, posted last at `at`. */
+function nightlyAfter(cfg: Config, at: number): string {
+  const now = Date.now(), open = at + waitMs(), next = now + msUntil(cfg.syncAt ?? '03:30', new Date(now));
+  // a nightly run within the hour cannot send it: it gives the tries back, and the first sync after the hour does
+  return next < open ? `sent again by the first sync after ${utc(open)}` : `sent again by the nightly sync at ${utc(next)}`;
+}
+/** The most recent `HH:MM` local time at or before `now`. */
+export function lastSlot(hhmm: string, now = new Date()): Date {
+  const [h, m] = hhmm.split(':').map(Number);
+  for (let back = 0; back <= 2; back++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back, h!, m!, 0, 0);
+    if (d <= now) return d;
+  }
+  return new Date(now.getTime() - 24 * 3600 * 1000);
+}
+/** Where the date of the nightly slot whose run cleared the counts is kept. */
+const RESENT_SLOT = 'lotw.resent.slot';
+/** The first nightly run of a slot gives the tries back. A later one for the same slot (the server was stopped in it
+ *  and caught up again) is like any other run that starts by itself, or stops would post every hour. */
+function firstOfSlot(cfg: Config, log: Log): boolean {
+  // a minute on: a timer that fires a moment early is still its own slot
+  const slot = lastSlot(cfg.syncAt ?? '03:30', new Date(Date.now() + 60_000)).toISOString();
+  if (log.getState(RESENT_SLOT) === slot) return false;
+  // the slot last: when only one of the two gets written, the tries are given back again, not lost for a night
+  saveResent(log, {});
+  log.setState(RESENT_SLOT, slot);
+  return true;
+}
+/** Contacts wait and all of them have had their tries: a sync before the nightly one only looks. */
+export function onlyCapped(log: Log): boolean {
+  const at = unanswered(log), n = resent(log);
+  const queued = log.qsos({ lotwStatus: 'new' }).filter((r) => !isBusted(r));
+  return queued.length > 0 && queued.every((r) => at[r.id] !== undefined && (n[r.id] ?? 0) >= RESENDS);
+}
+/** `HH:MM` local time: how long until the next one. */
+export function msUntil(hhmm: string, now = new Date()): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  // Pick the day first, then the time, so a DST jump on one day does not shift the next day's run.
+  for (let add = 0; add <= 2; add++) {
+    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + add, h!, m!, 0, 0);
+    if (next > now) return next.getTime() - now.getTime();
+  }
+  return 24 * 3600 * 1000;
+}
+
+/** Take out what needs no waiting any more: a contact LoTW has shown (or that was marked uploaded), and one that is gone. */
+function pruneUnanswered(log: Log): void {
+  const m = unanswered(log), n = resent(log);
+  let changed = false;
+  for (const id of Object.keys(m)) {
+    const q = log.qso(Number(id));
+    if (!q || q.lotw_status !== 'new' || isBusted(q)) { delete m[id]; changed = true; }
+  }
+  if (changed) saveUnanswered(log, m);
+  const kept = Object.fromEntries(Object.entries(n).filter(([id]) => m[id] !== undefined));
+  if (Object.keys(kept).length !== Object.keys(n).length) saveResent(log, kept);
+}
+
+/** When the sync should look again at contacts that wait: `inMs` until the first of them may go, `due` when one could
+ *  have gone already and did not. Null when nothing waits. */
+export function waitingRetry(log: Log, now = Date.now()): { inMs: number; due: boolean; count: number } | null {
+  const n = resent(log);
+  // what has had its tries goes at the nightly run: no retry is set for it
+  const sent = Object.entries(unanswered(log, now)).filter(([id]) => (n[id] ?? 0) < RESENDS && log.qso(Number(id))?.lotw_status === 'new').map(([, at]) => Date.parse(at));
+  if (!sent.length) return null;
+  const later = sent.map((t) => t + waitMs() - now).filter((ms) => ms > 0);
+  return later.length ? { inMs: Math.min(...later) + Math.min(1000, waitMs()), due: false, count: sent.length } : { inMs: waitMs(), due: true, count: sent.length };
+}
+
+/** When each QSO that still has to wait was sent. */
+function stillWaiting(log: Log, now = Date.now()): Map<number, string> {
+  const pulled = Date.parse(log.getState(PULLED) ?? '');
+  return new Map(Object.entries(unanswered(log))
+    .filter(([, at]) => now - Date.parse(at) < waitMs() || !(pulled > Date.parse(at)))
+    .map(([id, at]) => [Number(id), at]));
 }
 
 export interface UploadSummary {
@@ -84,9 +215,16 @@ export function transientFailure(r: { uploads?: UploadSummary[] } | Error): bool
   return (r.uploads ?? []).some((u) => !u.ok && u.code !== undefined && TRANSIENT_CODES.has(u.code));
 }
 
-export async function upload(cfg: Config, log: Log, opts: { dryRun?: boolean; fetchImpl?: typeof fetch } = {}): Promise<UploadSummary[]> {
+/** `auto`: a run that started by itself and is not the nightly one. */
+export async function upload(cfg: Config, log: Log, opts: { dryRun?: boolean; fetchImpl?: typeof fetch; auto?: boolean } = {}): Promise<UploadSummary[]> {
+  // never without the sync lock: what it guards is that nothing is sent twice
+  if (!opts.dryRun && !log.holdsLock('sync')) {
+    if (!log.tryLock('sync')) throw new Error('another sync is running (lock in the state table)');
+    try { return await upload(cfg, log, opts); } finally { log.unlock('sync'); }
+  }
   const out: UploadSummary[] = [];
   const certs = opts.dryRun ? [] : await listCertificates(cfg);
+  if (!opts.dryRun) { await writable(log); pruneUnanswered(log); }
   // An archived profile has upload off, but QSOs it still had queued (dated up to its `to`) go out under its old
   // TQSL location; reassign() leaves only those as 'new'.
   for (const st of cfg.stations.filter((s) => s.upload || s.archive)) {
@@ -94,7 +232,20 @@ export async function upload(cfg: Config, log: Log, opts: { dryRun?: boolean; fe
     const all = log.qsos({ station: st.id, lotwStatus: 'new' }).filter((r) => !isBusted(r));
     const wrong = all.flatMap((r) => { const why = uploadProblem(Log.fullFields(r)); return why ? [{ id: r.id, call: r.call, why }] : []; });
     if (wrong.length && !opts.dryRun) log.event('upload', false, `${st.id}: ${wrong.length} QSOs do not add up and are not sent to LoTW, for example ${wrong[0]!.call}: ${wrong[0]!.why}`, { wrong: wrong.slice(0, 20) });
-    const queued = all.filter((r) => !wrong.some((w) => w.id === r.id));
+    let queued = all.filter((r) => !wrong.some((w) => w.id === r.id));
+    const waits = stillWaiting(log), at = unanswered(log), tries = resent(log);
+    const capped = (id: number) => at[id] !== undefined && (tries[id] ?? 0) >= RESENDS;
+    const held = queued.filter((r) => waits.has(r.id) || (opts.auto && capped(r.id)));
+    queued = queued.filter((r) => !held.includes(r));
+    for (const night of [false, true]) {
+      const these = held.filter((r) => capped(r.id) === night);
+      if (!these.length) continue;
+      const last = Date.parse(these.map((r) => at[r.id]!).sort().at(-1)!);
+      const meaning = `${WAITING_WORDS}; sent ${utc(last)}, ${night ? nightlyAfter(cfg, last) : `sent again by the first sync after ${utc(last + waitMs())}`}`;
+      if (!opts.dryRun) log.event('upload', true, `${st.id}: ${these.length} QSOs ${meaning}`);
+      // no failure: nothing is wrong that a person could put right, and a retry or the nightly run sends them
+      out.push({ station: st.id, count: these.length, ok: true, sent: false, meaning });
+    }
     if (queued.length === 0) continue;
     if (!st.upload && !st.tqslLocation) {
       log.event('upload', false, `${st.id}: ${queued.length} QSOs queued on an archived profile with no tqsl_location stay queued`);
@@ -138,15 +289,38 @@ export async function upload(cfg: Config, log: Log, opts: { dryRun?: boolean; fe
       const loc: Station = { ...g.loc, callsign: cert.call, upload: true };
       // Only this hand-off to LoTW cannot be taken back, so it is written down first: the answer may never come. A QSO
       // that changed while it was being signed stops it; the next try sends what is right.
-      let changed = '', signed: number[] | null = null;
+      let changed = '', signed: number[] | null = null, marked: number[] = [];
+      // what was so before the POST, for the contacts that had one without an answer already
+      let before: { at: Record<string, string>; tries: Record<string, number> } = { at: {}, tries: {} };
       const post = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
         signed = await signedRows(init?.body, g.rows);
-        const other = g.rows.find((r) => {
-          const cur = log.qso(r.id);
-          return !cur || isBusted(cur) || cur.call !== r.call || cur.band !== r.band || cur.mode !== r.mode || cur.submode !== r.submode || cur.ts !== r.ts || cur.station !== r.station;
-        });
-        if (other) { changed = `stopped, nothing sent: QSO ${other.id} (${other.call}) changed while it was being signed`; throw new Error(changed); }
-        log.markAttempted(signed ?? g.rows.map((r) => r.id));
+        // waited for first: between the check and the POST nothing else may come
+        await writable(log);
+        try {
+          inTx(log.db, () => {
+            if (isStopping()) throw new Error('stopped, nothing sent: the server is stopping');
+            if (!log.stillMine('sync')) throw new Error('stopped, nothing sent: this sync lost its lock, another may be at work');
+            const other = g.rows.find((r) => {
+              const cur = log.qso(r.id);
+              return !cur || cur.lotw_status !== 'new' || isBusted(cur) || cur.call !== r.call || cur.band !== r.band || cur.mode !== r.mode || cur.submode !== r.submode || cur.ts !== r.ts || cur.station !== r.station;
+            });
+            if (other) throw new Error(`stopped, nothing sent: QSO ${other.id} (${other.call}) changed while it was being signed`);
+            const ids = signed ?? g.rows.map((r) => r.id), sentAt = new Date().toISOString(), m = unanswered(log);
+            log.markAttempted(ids);
+            const n = resent(log);
+            before = { at: { ...m }, tries: { ...n } };
+            for (const id of ids) {
+              if (opts.auto && m[id] !== undefined) n[id] = (n[id] ?? 0) + 1;
+              m[id] = sentAt;
+            }
+            saveUnanswered(log, m);
+            saveResent(log, n);
+            marked = ids;
+          });
+        } catch (e) {
+          if ((e as Error).message.startsWith('stopped, nothing sent')) changed = (e as Error).message;
+          throw e;
+        }
         return (opts.fetchImpl ?? fetch)(url, init);
       };
       const res = await signAndUpload(cfg, loc, g.rows.map((r) => Log.fullFields(r)), post as typeof fetch);
@@ -156,7 +330,33 @@ export async function upload(cfg: Config, log: Log, opts: { dryRun?: boolean; fe
       // stays queued; so do all of a 9 whose file could not be read (the confirm pull finds the ones LoTW has).
       const went = new Set(res.code === 0 ? g.rows.map((r) => r.id) : res.code === 9 ? signed ?? [] : []);
       // A correction made while it was going out left this row as it was sent (editQso: it counts as sent already).
-      if (res.ok) for (const id of went) log.setLotw(id, { status: 'uploaded', uploadedAt: now });
+      await writable(log);
+      inTx(log.db, () => {
+        // only a row still waiting: one LoTW has meanwhile shown stays in_lotw. (The busted copy a correction made of
+        // a row while it was going out was taken out of the queue by that correction, and it is what LoTW got.)
+        if (res.ok) for (const id of went) {
+          const cur = log.qso(id);
+          if (cur && (cur.lotw_status === 'new' || (cur.lotw_status === 'not_for_upload' && isBusted(cur)))) log.setLotw(id, { status: 'uploaded', uploadedAt: now });
+        }
+        // answered one way or the other: nothing left to wait for
+        if (marked.length && (res.ok || res.refused)) {
+          const m = unanswered(log), n = resent(log);
+          // a refusal (never reached, 503, 4xx, not accepted) says nothing about an earlier POST: that one stays as it was
+          for (const id of marked) {
+            if (!res.ok && before.at[id] !== undefined) {
+              m[id] = before.at[id]!;
+              if (before.tries[id] !== undefined) n[id] = before.tries[id]!; else delete n[id];
+            } else { delete m[id]; delete n[id]; }
+          }
+          saveUnanswered(log, m);
+          saveResent(log, n);
+        }
+      });
+      // no answer and no tries left: say when it goes instead
+      if (marked.length && !res.ok && !res.refused) {
+        const n = resent(log);
+        if (marked.some((id) => (n[id] ?? 0) >= RESENDS)) res.meaning = `${res.meaning}; ${nightlyAfter(cfg, Date.now())}`;
+      }
       const left = res.code === 8 || res.code === 9 ? g.rows.length - went.size : 0;
       const ok = res.ok && res.code !== 8;
       const label = g.loc === st ? st.id : `${st.id} ${g.loc.grid}`;
@@ -213,6 +413,9 @@ export function stuckUploads(log: Log, hours = STUCK_HOURS): number {
   return r.n;
 }
 
+/** How long after an upload the confirm pull waits (LoTW takes a little while; W1GIV_CONFIRM_DELAY_MS is for tests). */
+const confirmDelayMs = () => Number(process.env.W1GIV_CONFIRM_DELAY_MS ?? 60_000);
+
 /** How long LoTW gets to show an upload before the QSO goes back in the queue. */
 export const STUCK_HOURS = 72;
 
@@ -232,38 +435,42 @@ export interface SyncSummary {
   wrl?: WrlRun | { error: string };
 }
 
-/** LoTW, then (opts.qrz, the nightly run) the QRZ logbooks, Club Log, HamQTH and World Radio League, whether or not LoTW worked. */
-export async function sync(cfg: Config, log: Log, opts: { upload?: boolean; fetchImpl?: typeof fetch; qrz?: boolean } = {}): Promise<SyncSummary> {
-  let res: SyncSummary | undefined, failed: unknown;
-  try { res = await lotwSync(cfg, log, opts); } catch (e) { failed = e; }
-  let qrz: SyncSummary['qrz'];
-  if (opts.qrz && linkedStations(cfg).length) {
-    try { qrz = await qrzSync(cfg, log, { fetchImpl: opts.fetchImpl }); } catch (e) {
-      qrz = { error: (e as Error).message };
+/** The services after LoTW (the nightly run): the QRZ logbooks, Club Log, HamQTH and World Radio League, each whether or not the one before worked. */
+export async function syncRest(cfg: Config, log: Log, fetchImpl?: typeof fetch): Promise<Pick<SyncSummary, 'qrz' | 'clublog' | 'hamqth' | 'wrl'>> {
+  const out: Pick<SyncSummary, 'qrz' | 'clublog' | 'hamqth' | 'wrl'> = {};
+  if (linkedStations(cfg).length) {
+    try { out.qrz = await qrzSync(cfg, log, { fetchImpl }); } catch (e) {
+      out.qrz = { error: (e as Error).message };
       log.event('qrz', false, `QRZ sync: ${(e as Error).message}`);
     }
   }
-  let clublog: SyncSummary['clublog'];
-  if (opts.qrz && cfg.clublogToken) {
-    try { clublog = await clublogSync(cfg, log, { fetchImpl: opts.fetchImpl }); } catch (e) {
-      clublog = { error: (e as Error).message };
+  if (cfg.clublogToken) {
+    try { out.clublog = await clublogSync(cfg, log, { fetchImpl }); } catch (e) {
+      out.clublog = { error: (e as Error).message };
       log.event('clublog', false, `Club Log sync: ${(e as Error).message}`);
     }
   }
-  let hamqth: SyncSummary['hamqth'];
-  if (opts.qrz && cfg.hamqth) {
-    try { hamqth = await hamqthSync(cfg, log, { fetchImpl: opts.fetchImpl, checks: CHECKS }); } catch (e) {
-      hamqth = { error: (e as Error).message };
+  if (cfg.hamqth) {
+    try { out.hamqth = await hamqthSync(cfg, log, { fetchImpl, checks: CHECKS }); } catch (e) {
+      out.hamqth = { error: (e as Error).message };
       log.event('hamqth', false, `HamQTH sync: ${(e as Error).message}`);
     }
   }
-  let wrl: SyncSummary['wrl'];
-  if (opts.qrz && cfg.wrlKey) {
-    try { wrl = await wrlSync(cfg, log, { fetchImpl: opts.fetchImpl }); } catch (e) {
-      wrl = { error: (e as Error).message };
+  if (cfg.wrlKey) {
+    try { out.wrl = await wrlSync(cfg, log, { fetchImpl }); } catch (e) {
+      out.wrl = { error: (e as Error).message };
       log.event('wrl', false, `World Radio League sync: ${(e as Error).message}`);
     }
   }
+  return out;
+}
+
+/** LoTW, then (opts.qrz, the nightly run) the rest (syncRest), whether or not LoTW worked. */
+export async function sync(cfg: Config, log: Log, opts: { upload?: boolean; fetchImpl?: typeof fetch; qrz?: boolean; auto?: boolean } = {}): Promise<SyncSummary> {
+  let res: SyncSummary | undefined, failed: unknown;
+  try { res = await lotwSync(cfg, log, opts); } catch (e) { failed = e; }
+  // a server that is stopping starts nothing more
+  const rest = opts.qrz && !isStopping() ? await syncRest(cfg, log, opts.fetchImpl) : {};
   // a daytime pull (a button, a retry): a QSO new to the log goes to QRZ and Club Log, a new confirmation to Club Log
   // (its record carries LoTW's), within a minute instead of at the nightly run. Only while serving.
   if (res && !opts.qrz) {
@@ -272,20 +479,23 @@ export async function sync(cfg: Config, log: Log, opts: { upload?: boolean; fetc
     else if (got.some((p) => p.newQsls > 0)) kickClublog(cfg, log);
   }
   if (failed) throw failed;
-  return { ...res!, ...(qrz ? { qrz } : {}), ...(clublog ? { clublog } : {}), ...(hamqth ? { hamqth } : {}), ...(wrl ? { wrl } : {}) };
+  return { ...res!, ...(rest.qrz ? { qrz: rest.qrz } : {}), ...(rest.clublog ? { clublog: rest.clublog } : {}), ...(rest.hamqth ? { hamqth: rest.hamqth } : {}), ...(rest.wrl ? { wrl: rest.wrl } : {}) };
 }
 
-async function lotwSync(cfg: Config, log: Log, opts: { upload?: boolean; fetchImpl?: typeof fetch }): Promise<SyncSummary> {
+async function lotwSync(cfg: Config, log: Log, opts: { upload?: boolean; fetchImpl?: typeof fetch; qrz?: boolean; auto?: boolean }): Promise<SyncSummary> {
   try {
+    // the nightly run: what had its tries since the last one has them again
+    let auto = opts.auto;
+    if (opts.qrz) { await writable(log); auto = !firstOfSlot(cfg, log); }
     const first = await pull(cfg, log, opts.fetchImpl);
     let uploads: UploadSummary[] = [];
     let confirm: PullSummary | undefined;
     const canUpload = opts.upload !== false && Boolean(cfg.tqsl.keyPassword);
     if (canUpload) {
-      uploads = await upload(cfg, log, { fetchImpl: opts.fetchImpl });
+      uploads = await upload(cfg, log, { fetchImpl: opts.fetchImpl, auto });
       // LoTW takes a little while to process an upload; tomorrow's pull will see anything this one misses.
       if (uploads.some((u) => u.sent)) {
-        await new Promise((r) => setTimeout(r, 60_000));
+        await new Promise((r) => setTimeout(r, confirmDelayMs()));
         confirm = await pull(cfg, log, opts.fetchImpl);
       }
     }

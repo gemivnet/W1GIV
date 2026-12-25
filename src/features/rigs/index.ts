@@ -29,7 +29,8 @@
 //   GET    /api/rigs/memories.csv            CHIRP CSV export (?rig= for one radio's channel plan, ?group=)
 //   GET    /api/rigs/sweeps?antenna=         NanoVNA sweeps; POST /api/rigs/antennas/:id/sweeps (.s1p body, ?name=)
 //   GET    /api/rigs/sweeps/:id.s1p, DELETE /api/rigs/sweeps/:id
-import { rollback } from '../../dbsafe.js';
+import { rustOwns } from '../../owns.js';
+import { rollback, inSnapshot } from '../../dbsafe.js';
 import { bandMaxPower } from './power.js';
 import { check60, is60m, radioWatts, RULE_60, SEGMENT_60, spanOf, where60 } from '../../rules60.js';
 import type { Feature, Route, Ctx } from '../types.js';
@@ -39,8 +40,8 @@ import type { Config } from '../../config.js';
 import { unreadableClass } from '../../privileges.js';
 import { classAllows, operatorClass, outsideClass } from './license.js';
 import { RigWatcher, RigctldClient, RigctldError, first, parseAddress, UNSUPPORTED, type Reply as RigReply, type RigState, type RigTarget } from './rigctld.js';
-import { isRxOnly, noTransmit, parseChirp, writeChirp, RX_ONLY_NOTE, TONE_MODES, DUPLEXES, POLARITIES, CROSS_MODES, SKIPS, DTCS_CODES, type MemoryInput } from './chirp.js';
-import { readProfile, parseStoredProfile, ProfileError, fitFor, shortName, channelLabel, channelFromLabel, bankIndex, readChannelSettings, levelWatts, wattsLevel, homePoint, fromHome, type RigProfile } from './fit.js';
+import { isRxOnly, noTransmit, parseChirp, writeChirp, RX_ONLY_NOTE, TONE_MODES, DUPLEXES, POLARITIES, CROSS_MODES, SKIPS, DTCS_CODES, type MemoryInput, MAX_HZ } from './chirp.js';
+import { readProfile, parseStoredProfile, UNREADABLE_TX, ProfileError, fitFor, shortName, channelLabel, channelFromLabel, bankIndex, readChannelSettings, levelWatts, wattsLevel, homePoint, fromHome, type RigProfile } from './fit.js';
 import { bandFromFreq } from '../../qso.js';
 import { parseS1p } from './lab.js';
 import { clock } from '../../extras.js';
@@ -188,6 +189,11 @@ const parseJsonBody = async (ctx: Ctx): Promise<unknown> => {
   if (typeof b !== 'string') return b;
   try { return JSON.parse(b || 'null'); } catch { throw new Bad('expected a JSON body'); }
 };
+/** A name is text: a number, a list or an object is refused rather than turned into one. */
+const nameText = (v: unknown, max: number) => {
+  if (v !== undefined && v !== null && typeof v !== 'string') throw new Bad('name must be text');
+  return str(v, max);
+};
 /** Frequencies arrive in Hz; a number under 100000 is taken as MHz (146.52). */
 const hz = (v: unknown, what: string): number => {
   const n = num(v);
@@ -196,6 +202,7 @@ const hz = (v: unknown, what: string): number => {
   // 7074 (kHz) would read as 7 GHz and 144174 as 144 kHz: ask instead of tuning somewhere else
   if (f > 1.4e9 && n < 1e5 && n > 1400) throw new Bad(`${what}: ${n} is outside 100 kHz to 10 GHz, or is in kHz: give MHz or Hz`);
   if (n >= 1e5 && n < 1e6 && bandFromFreq(String(n / 1e3))) throw new Bad(`${what}: ${n} is outside 100 kHz to 10 GHz, or is in kHz: give MHz or Hz`);
+  if (!(f >= 1 && f <= MAX_HZ)) throw new Bad(`${what}: ${n} is not a radio frequency (up to 300 GHz)`);
   return f;
 };
 
@@ -253,7 +260,7 @@ function ensureRigColumns(log: Log): void {
     if (cols.length && !cols.includes(col)) { log.db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`); added.push(`${table}.${col}`); }
   }
   if (!added.includes('rigs_memories.duplex')) return;
-  const rows = log.db.prepare("SELECT id, notes, offset_hz FROM rigs_memories WHERE notes LIKE '%CHIRP tone mode%' OR notes LIKE 'RX only (CHIRP Duplex off)%' OR offset_hz != 0").all() as { id: number; notes: string; offset_hz: number }[];
+  const rows = log.db.prepare("SELECT id, notes, CAST(offset_hz AS REAL) AS offset_hz FROM rigs_memories WHERE notes LIKE '%CHIRP tone mode%' OR notes LIKE 'RX only (CHIRP Duplex off)%' OR offset_hz != 0").all() as { id: number; notes: string; offset_hz: number }[];
   const upd = log.db.prepare('UPDATE rigs_memories SET notes = ?, duplex = ?, tone_mode = CASE WHEN ? != \'\' THEN ? ELSE tone_mode END, dtcs = COALESCE(?, dtcs), rx_dtcs = COALESCE(?, rx_dtcs), dtcs_polarity = CASE WHEN ? != \'\' THEN ? ELSE dtcs_polarity END, cross_mode = CASE WHEN ? != \'\' THEN ? ELSE cross_mode END WHERE id = ?');
   for (const r of rows) {
     let notes = r.notes;
@@ -327,11 +334,21 @@ export function rigAddressError(a: string): string | null {
 const normCoverage = (t: string) => parseCoverage(t).map(([lo, hi]) => `${lo / 1e6}-${hi / 1e6}`).join(', ');
 
 const profileOf = (v: unknown, base: RigProfile) => { try { return readProfile(v, base); } catch (e) { if (e instanceof ProfileError) throw new Bad(e.message); throw e; } };
+/** The profile to store. One that would not read back the same is refused; a stored one that cannot be read stays as it
+ * is unless the request carries a new profile. */
+function profileText(sent: unknown, stored: string | undefined): string {
+  const had = parseStoredProfile(stored), unreadable = had.tx === UNREADABLE_TX;
+  const none = sent === undefined || sent === null;
+  if (none && unreadable) return stored!;
+  const text = JSON.stringify(none ? had : profileOf(sent, unreadable ? parseStoredProfile(undefined) : had));
+  if (!none && JSON.stringify(parseStoredProfile(text)) !== text) throw new Bad('this profile would not read back as sent: shorten its lists (transmit ranges take 300 characters) and make each range at least 1 Hz wide');
+  return text;
+}
 
 function rigFields(b: Record<string, unknown>, base?: RigRow, opts: { checkAddress?: boolean } = {}) {
   const has = (k: string) => k in b;
   const preset = obj(b.preset);
-  const name = has('name') ? str(b.name, 120) : base?.name ?? '';
+  const name = has('name') ? nameText(b.name, 120) : base?.name ?? '';
   if (!name) throw new Bad('name is required');
   const control = has('control') ? oneOf(b.control, CONTROLS, 'manual', 'control') : (base?.control ?? 'manual');
   const rigctld = has('rigctld') ? str(b.rigctld, 200) : base?.rigctld ?? '';
@@ -359,7 +376,7 @@ function rigFields(b: Record<string, unknown>, base?: RigRow, opts: { checkAddre
     serial: has('serial') ? str(b.serial, 80) : base?.serial ?? '',
     cable: has('cable') ? str(b.cable, 300) : base?.cable ?? '',
     service_notes: has('serviceNotes') ? str(b.serviceNotes, 4000) : base?.service_notes ?? '',
-    profile: JSON.stringify(has('profile') ? profileOf(b.profile, parseStoredProfile(base?.profile)) : parseStoredProfile(base?.profile)),
+    profile: profileText(has('profile') ? b.profile : undefined, base?.profile),
     sort: has('sort') ? Math.trunc(num(b.sort) ?? 0) : base?.sort ?? 0,
     preset_antenna: 'antennaId' in preset ? num(preset.antennaId) : base?.preset_antenna ?? null,
     preset_power: 'power' in preset ? num(preset.power) : base?.preset_power ?? null,
@@ -457,11 +474,16 @@ export function listAntennas(log: Log) {
   return (log.db.prepare(`SELECT a.*, (SELECT COUNT(*) FROM rigs_sweeps s WHERE s.antenna_id = a.id) AS sweeps FROM rigs_antennas a ORDER BY a.sort, a.id`)
     .all() as unknown as AntRow[]).map(antJson);
 }
+const sortOf = (v: unknown) => {
+  const n = Math.trunc(num(v) ?? 0);
+  if (Math.abs(n) > 1e9) throw new Bad('sort must be from -1000000000 to 1000000000');
+  return n;
+};
 export function saveAntenna(log: Log, b: Record<string, unknown>, id?: number) {
   const base = id === undefined ? undefined : log.db.prepare('SELECT * FROM rigs_antennas WHERE id = ?').get(id) as unknown as AntRow | undefined;
   if (id !== undefined && !base) throw new NotFound();
   const has = (k: string) => k in b;
-  const name = has('name') ? str(b.name, 120) : base?.name ?? '';
+  const name = has('name') ? nameText(b.name, 120) : base?.name ?? '';
   if (!name) throw new Bad('name is required');
   const type = has('type') ? str(b.type, 120) : base?.type ?? '';
   const bands = JSON.stringify(has('bands') ? list(b.bands) : JSON.parse(base?.bands ?? '[]'));
@@ -469,10 +491,10 @@ export function saveAntenna(log: Log, b: Record<string, unknown>, id?: number) {
   const notes = has('notes') ? str(b.notes, 4000) : base?.notes ?? '';
   const t = now();
   if (base) {
-    const sort = has('sort') ? Math.trunc(num(b.sort) ?? 0) : base.sort;
+    const sort = has('sort') ? sortOf(b.sort) : base.sort;
     log.db.prepare('UPDATE rigs_antennas SET name=?, type=?, bands=?, status=?, notes=?, sort=?, updated_at=? WHERE id=?').run(name, type, bands, status, notes, sort, t, id!);
   } else {
-    const sort = has('sort') ? Math.trunc(num(b.sort) ?? 0) : (log.db.prepare('SELECT COALESCE(MAX(sort), 0) + 1 AS s FROM rigs_antennas').get() as { s: number }).s;
+    const sort = has('sort') ? sortOf(b.sort) : (log.db.prepare('SELECT COALESCE(MAX(sort), 0) + 1 AS s FROM rigs_antennas').get() as { s: number }).s;
     id = Number(log.db.prepare('INSERT INTO rigs_antennas (name, type, bands, status, notes, sort, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)')
       .run(name, type, bands, status, notes, sort, t, t).lastInsertRowid);
   }
@@ -546,8 +568,19 @@ function memJson(m: MemRow): Omit<MemoryJson, 'radios' | 'distanceMi' | 'bearing
   };
 }
 
+/** Every column of the matching library rows. An older version let in numbers past what JavaScript reads as an integer
+ * (over 2^53), and one such row failed every read; they are read as near as a number gets, to be seen and deleted. */
+function memRows(log: Log, tail: string, ...args: number[]): MemRow[] {
+  const st = log.db.prepare(`SELECT * FROM rigs_memories ${tail}`);
+  st.setReadBigInts(true);
+  return st.all(...args).map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'bigint' ? Number(v) : v])) as unknown as MemRow);
+}
+
 export function listMemories(log: Log): MemoryJson[] {
   ensureRigColumns(log);
+  return inSnapshot(log.db, () => memoryList(log));
+}
+function memoryList(log: Log): MemoryJson[] {
   const rigsBy = new Map((log.db.prepare('SELECT id, kind, modes, coverage, profile, channels FROM rigs_rigs').all() as unknown as FitRigRow[]).map((r) => [r.id, fitRig(r)]));
   const slots = log.db.prepare('SELECT memory_id, rig_id, channel, name, settings FROM rigs_memory_slots ORDER BY rig_id, channel').all() as unknown as SlotRow[];
   const by = new Map<number, SlotRow[]>();
@@ -555,7 +588,7 @@ export function listMemories(log: Log): MemoryJson[] {
   const heard = lastHeard(log);
   const home = homePoint(log);
   const vbankAt = vbankLookup(log);
-  return (log.db.prepare('SELECT * FROM rigs_memories ORDER BY grp, freq_hz, id').all() as unknown as MemRow[]).map((m) => {
+  return memRows(log, 'ORDER BY grp, freq_hz, id').map((m) => {
     const j = memJson(m);
     const at = m.lat !== null && m.lon !== null ? { lat: m.lat, lon: m.lon } : null;
     const d = fromHome(home, at);
@@ -609,7 +642,7 @@ const latLon = (b: Record<string, unknown>, base?: MemRow) => {
 
 function memFields(b: Record<string, unknown>, base?: MemRow): Located {
   const has = (k: string) => k in b;
-  const name = has('name') ? str(b.name, 120) : base?.name ?? '';
+  const name = has('name') ? nameText(b.name, 120) : base?.name ?? '';
   if (!name) throw new Bad('name is required');
   const tone = has('tone') ? ctcssHz(b.tone, 'tone') : base?.tone ?? null;
   let toneMode: string = has('toneMode') ? pick(b.toneMode, TONE_MODES, 'toneMode') : base?.tone_mode ?? '';
@@ -622,6 +655,9 @@ function memFields(b: Record<string, unknown>, base?: MemRow): Located {
   let duplex: string = has('duplex') ? pick(b.duplex, DUPLEXES, 'duplex', true) : has('offset') || has('txFreq') ? '' : base?.duplex ?? '';
   if (duplex === '' || duplex === '+' || duplex === '-') duplex = off > 0 ? '+' : off < 0 ? '-' : '';
   if ((duplex === '+' && off < 0) || (duplex === '-' && off > 0)) off = -off;
+  // also what a row already holds: saving it again needs a frequency that can be read back
+  if (!(freq >= 1 && freq <= MAX_HZ)) throw new Bad(`freq: ${freq} is not a radio frequency (up to 300 GHz)`);
+  if (!(Math.abs(off) <= MAX_HZ)) throw new Bad(`offset: ${off} is not a radio frequency offset (up to 300 GHz)`);
   if (duplex === 'split' && !off) throw new Bad('a split needs its transmit frequency (txFreq) or an offset');
   const filter = has('filter') ? num(b.filter) : base?.filter ?? null;
   if (filter !== null && ![1, 2, 3].includes(filter)) throw new Bad('filter must be 1, 2 or 3');
@@ -685,7 +721,7 @@ export function memoryProblem(m: { freq: number; mode?: string; offset?: number;
 }
 export function saveMemory(log: Log, b: Record<string, unknown>, id?: number): MemoryJson {
   ensureRigColumns(log);
-  const base = id === undefined ? undefined : log.db.prepare('SELECT * FROM rigs_memories WHERE id = ?').get(id) as unknown as MemRow | undefined;
+  const base = id === undefined ? undefined : memRows(log, 'WHERE id = ?', id)[0];
   if (id !== undefined && !base) throw new NotFound();
   const m = memFields(b, base);
   if (base) {
@@ -709,7 +745,7 @@ function insertMemory(log: Log, m: MemoryInput & Partial<Located>): number {
  * transmit: an entry outside the amateur bands, or receive only, can only be heard. */
 export function setVerified(log: Log, id: number, b: Record<string, unknown>) {
   ensureRigColumns(log);
-  const m = log.db.prepare('SELECT * FROM rigs_memories WHERE id = ?').get(id) as unknown as MemRow | undefined;
+  const m = memRows(log, 'WHERE id = ?', id)[0];
   if (!m) throw new NotFound();
   const state = pick(b.state, VERIFIED, 'state');
   const rig = num(b.rig);
@@ -741,7 +777,7 @@ const settingsFor = (v: unknown, p: RigProfile) => { try { return readChannelSet
  */
 export function assignSlot(log: Log, memoryId: number, rigId: number, channel?: number | null, opts: { name?: string; settings?: unknown } = {}): ChannelJson {
   ensureRigColumns(log);
-  const mem = log.db.prepare('SELECT * FROM rigs_memories WHERE id = ?').get(memoryId) as unknown as MemRow | undefined;
+  const mem = memRows(log, 'WHERE id = ?', memoryId)[0];
   if (!mem) throw new NotFound();
   const { fit, channels } = rigFitInfo(log, rigId);
   const f = fitFor(fit, memJson(mem));
@@ -750,7 +786,7 @@ export function assignSlot(log: Log, memoryId: number, rigId: number, channel?: 
   const taken = new Set((log.db.prepare('SELECT channel FROM rigs_memory_slots WHERE rig_id = ? AND memory_id != ?').all(rigId, memoryId) as { channel: number }[]).map((r) => r.channel));
   let ch = channel ?? have?.channel ?? 1;
   if (channel === undefined || channel === null) { if (!have) while (taken.has(ch)) ch++; }
-  else if (!Number.isInteger(ch) || ch < 1) throw new Bad(`channel ${ch} is not a channel number: channels start at 1`);
+  else if (!Number.isSafeInteger(ch) || ch < 1) throw new Bad(`channel ${ch} is not a channel number: channels start at 1`);
   else if (taken.has(ch)) throw new Bad(`channel ${channelLabel(fit.profile, ch)} is already used on that radio`);
   if (!(ch >= 1) || (channels && ch > channels)) throw new Bad(`channel ${ch} is outside the radio's ${channels} channels`);
   const p = fit.profile;
@@ -829,9 +865,12 @@ export function vbankChoices(log: Log, memoryId: number, name: string) {
 /** Import a CHIRP CSV. With a rig, each row keeps its CSV Location as the channel when that is a free channel on the
  * radio (1 and up); rows whose Location cannot be used get the next free channel and are listed in `moved`. */
 export function importChirp(log: Log, text: string, opts: { group?: string; rig?: number } = {}) {
+  // a rig that is not there refuses the whole import, before a row is kept
+  ensureRigColumns(log);
+  if (opts.rig !== undefined) rigFitInfo(log, opts.rig);
   const rejected: string[] = [];
   const got = parseChirp(text, rejected);
-  const existing = new Set((log.db.prepare('SELECT name, freq_hz FROM rigs_memories').all() as { name: string; freq_hz: number }[]).map((r) => `${r.name.toUpperCase()}|${r.freq_hz}`));
+  const existing = new Set((log.db.prepare('SELECT name, CAST(freq_hz AS REAL) AS freq_hz FROM rigs_memories').all() as { name: string; freq_hz: number }[]).map((r) => `${r.name.toUpperCase()}|${r.freq_hz}`));
   let added = 0, skipped = 0;
   const placed: { id: number; m: MemoryInput }[] = [];
   for (const m of got) {
@@ -845,7 +884,7 @@ export function importChirp(log: Log, text: string, opts: { group?: string; rig?
     added++;
   }
   const moved: { name: string; location: number | null; channel: number }[] = [];
-  if (opts.rig) {
+  if (opts.rig !== undefined) {
     // Rows with a usable Location first, so a row without one cannot take a channel another row asked for
     const later: typeof placed = [];
     const { fit } = rigFitInfo(log, opts.rig);
@@ -875,7 +914,7 @@ export function exportChirp(log: Log, opts: { rig?: number; group?: string } = {
     const rows = mems.flatMap((m) => m.radios.filter((r) => r.rig === opts.rig).map((r) => ({
       ...m, name: r.shown, location: r.channel, rxOnly: r.rxOnly, power: levelWatts(r.settings.power, profile.powers),
       // a tone the radio does not have would make CHIRP refuse the row: the channel goes in without it
-      ...(r.noTone ? { toneMode: '' as const, tone: null, ctone: null, dtcs: null, rxDtcs: null, crossMode: '' } : {}),
+      ...(r.noTone ? { noTone: true, toneMode: '' as const, tone: null, ctone: null, dtcs: null, rxDtcs: null, crossMode: '' } : {}),
     })));
     const rig = log.db.prepare('SELECT max_power FROM rigs_rigs WHERE id = ?').get(opts.rig) as { max_power: number | null } | undefined;
     return writeChirp(rows.sort((a, b) => a.location - b.location), rig?.max_power);
@@ -897,7 +936,7 @@ export function importInventory(log: Log, body: unknown, opts: { checkAddress?: 
   log.db.exec('BEGIN');
   try {
     for (const a of ants) {
-      const hit = log.db.prepare('SELECT id FROM rigs_antennas WHERE LOWER(name) = LOWER(?)').get(str(a.name)) as { id: number } | undefined;
+      const hit = log.db.prepare('SELECT id FROM rigs_antennas WHERE LOWER(name) = LOWER(?)').get(nameText(a.name, 500)) as { id: number } | undefined;
       saveAntenna(log, a, hit?.id);
       out.antennas[hit ? 'updated' : 'added']++;
     }
@@ -909,7 +948,7 @@ export function importInventory(log: Log, body: unknown, opts: { checkAddress?: 
         if (!a) throw new Bad(`rig ${str(r.name)}: no antenna named ${p.antenna}`);
         b.preset = { ...p, antennaId: a.id };
       }
-      const hit = log.db.prepare('SELECT id FROM rigs_rigs WHERE LOWER(name) = LOWER(?)').get(str(r.name)) as { id: number } | undefined;
+      const hit = log.db.prepare('SELECT id FROM rigs_rigs WHERE LOWER(name) = LOWER(?)').get(nameText(r.name, 500)) as { id: number } | undefined;
       saveRig(log, b, hit?.id, opts);
       out.rigs[hit ? 'updated' : 'added']++;
     }
@@ -944,6 +983,7 @@ export function addSweep(log: Log, antenna: number, text: string, opts: { name?:
   if (!log.db.prepare('SELECT 1 FROM rigs_antennas WHERE id = ?').get(antenna)) throw new NotFound();
   const points = parseS1p(text);
   if (points.length < 2) throw new Bad('no S11 data found: expected a Touchstone .s1p file');
+  if (points.some(([mhz]) => !(mhz >= 0 && mhz <= MAX_HZ / 1e6))) throw new Bad('a point of this sweep is not a radio frequency (up to 300 GHz)');
   const taken = opts.taken && /^\d{4}-\d{2}-\d{2}/.test(opts.taken) ? opts.taken : now();
   const label = str(opts.label, 60) || new Date(taken).toLocaleDateString('en-US', { month: 'short', day: '2-digit', timeZone: 'UTC' });
   const id = Number(log.db.prepare('INSERT INTO rigs_sweeps (antenna_id, taken, label, filename, points, raw, created_at) VALUES (?,?,?,?,?,?,?)')
@@ -1008,6 +1048,7 @@ export const rigFreedAt = (log: Log, rigId: number): number => freed.get(log)?.g
 
 /** Take the rig for `owner` ("the scanner"); throws RigBusy if someone else has it. The returned release is idempotent. */
 export function acquireRig(log: Log, rigId: number, owner: string): () => void {
+  if (rustOwns('radio')) throw new RigBusy('the Rust server');
   const m = leaseMap(log);
   const cur = m.get(rigId);
   if (cur) throw new RigBusy(cur.owner);
@@ -1514,6 +1555,7 @@ export async function tuneMemory(log: Log, id: number, b: Record<string, unknown
   if (!parseAddress(t.address)) throw new Bad('set the rigctld address (the shack Pi) for this rig first');
   const r = rigRows(log, 'WHERE r.id = ?', id)[0];
   const p = parseStoredProfile(r?.profile);
+  if (p.tx === UNREADABLE_TX) throw new Bad('this radio\'s stored profile cannot be read: save its profile again');
   const ch = typeof b.channel === 'string' && !/^\d+$/.test(b.channel) ? channelFromLabel(p, b.channel) : Number(b.channel);
   if (!ch || !Number.isInteger(ch) || ch < 1 || (r?.channels && ch > r.channels)) throw new Bad('send the channel to select (its number or its label, like A23)');
   // a radio that numbers straight through (the IC-R7100's 000-899) is sent its plain number
@@ -1810,15 +1852,15 @@ const routes: Route[] = ([
     const b = obj(await parseJsonBody(c));
     const rig = num(b.rig);
     if (rig === null) throw new Bad('rig is required');
-    if (b.vbank !== undefined && b.vbank !== null && b.vbank !== '') return assignToVBank(c.log, idOf(c), rig, str(b.vbank, 40), { makeRoom: b.makeRoom === true, name: 'name' in b ? str(b.name, 64) : undefined, settings: b.settings });
-    return assignSlot(c.log, idOf(c), rig, channelArg(c.log, rig, b.channel), { name: 'name' in b ? str(b.name, 64) : undefined, settings: b.settings });
+    if (b.vbank !== undefined && b.vbank !== null && b.vbank !== '') return assignToVBank(c.log, idOf(c), rig, str(b.vbank, 40), { makeRoom: b.makeRoom === true, name: 'name' in b ? nameText(b.name, 64) : undefined, settings: b.settings });
+    return assignSlot(c.log, idOf(c), rig, channelArg(c.log, rig, b.channel), { name: 'name' in b ? nameText(b.name, 64) : undefined, settings: b.settings });
   } },
   { method: 'GET', path: R('/memories/(?<id>\\d+)/vbanks'), handle: (c) => vbankChoices(c.log, idOf(c), c.url.searchParams.get('name') ?? '') },
   { method: 'PUT', path: R('/memories/(?<id>\\d+)/radios/(?<rig>\\d+)'), handle: async (c) => {
     const b = obj(await parseJsonBody(c));
     const rig = idOf(c, 'rig');
     if (!c.log.db.prepare('SELECT 1 FROM rigs_memory_slots WHERE memory_id = ? AND rig_id = ?').get(idOf(c), rig)) throw new NotFound();
-    return assignSlot(c.log, idOf(c), rig, channelArg(c.log, rig, b.channel), { name: 'name' in b ? str(b.name, 64) : undefined, settings: b.settings });
+    return assignSlot(c.log, idOf(c), rig, channelArg(c.log, rig, b.channel), { name: 'name' in b ? nameText(b.name, 64) : undefined, settings: b.settings });
   } },
   { method: 'PUT', path: R('/memories/(?<id>\\d+)/verified'), handle: async (c) => setVerified(c.log, idOf(c), obj(await parseJsonBody(c))) },
   { method: 'DELETE', path: R('/memories/(?<id>\\d+)/radios/(?<rig>\\d+)'), handle: (c) => {
@@ -1835,7 +1877,9 @@ const routes: Route[] = ([
     const b = await c.body();
     const q = c.url.searchParams;
     const text = typeof b === 'string' ? b : str(obj(b).csv, 5_000_000);
-    return importChirp(c.log, text, { group: q.get('group') ?? undefined, rig: Number(q.get('rig')) || undefined });
+    const rig = q.get('rig');
+    if (rig && !(Number(rig) > 0)) throw new Bad(`no rig ${rig}`);
+    return importChirp(c.log, text, { group: q.get('group') ?? undefined, rig: rig ? Number(rig) : undefined });
   } },
   { method: 'GET', path: '/api/rigs/memories.csv', handle: (c) => {
     const q = c.url.searchParams;

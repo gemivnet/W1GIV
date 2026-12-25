@@ -533,13 +533,16 @@ ${idHighSchema('qsl_scans')}`,
     {
       method: 'PUT', path: '/api/qsl/settings', handle: wrap(async (c) => {
         const b = await obj(c);
-        if (b.returnAddress !== undefined) c.log.setState('qsl.return', String(b.returnAddress).slice(0, 300));
+        // everything is checked before anything is saved
+        const save: [string, string][] = [];
+        if (b.returnAddress !== undefined) save.push(['qsl.return', String(b.returnAddress ?? '').slice(0, 300)]);
         for (const [k, key] of [['postageUs', 'qsl.postage.us'], ['postageIntl', 'qsl.postage.intl']] as const) {
           if (b[k] === undefined) continue;
           const v = Math.round(Number(b[k]));
           if (!(v > 0 && v < 10_000)) throw new Bad(`${k} is in cents`);
-          c.log.setState(key, String(v));
+          save.push([key, String(v)]);
         }
+        inTx(c.log.db, () => { for (const [k, v] of save) c.log.setState(k, v); });
         return settings(c.log);
       }),
     },
@@ -578,8 +581,9 @@ ${idHighSchema('qsl_scans')}`,
       method: 'DELETE', path: /^\/api\/qsl\/scans\/(?<id>\d+)$/, handle: wrap(({ log, cfg, params }) => {
         const s = log.db.prepare('SELECT * FROM qsl_scans WHERE id = ?').get(Number(params.id)) as unknown as ScanRow | undefined;
         if (!s) throw new Bad('no such scan');
-        if (s.file) rmSync(join(scanDir(cfg.dataDir), s.file), { force: true });
         log.db.prepare('DELETE FROM qsl_scans WHERE id = ?').run(s.id);
+        // the file only once the row is gone: a row never points at a missing picture
+        try { if (s.file) rmSync(join(scanDir(cfg.dataDir), s.file), { force: true }); } catch (e) { console.error(`qsl scan ${s.id}:`, (e as Error).message); }
         return { deleted: s.id };
       }),
     },

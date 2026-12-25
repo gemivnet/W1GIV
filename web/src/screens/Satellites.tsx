@@ -71,16 +71,16 @@ function SkyPlot({ p, now }: { p: Drawn; now: number }) {
   const [cx, cy] = cur ? xy(cur.az, cur.el) : [0, 0];
   return (
     <svg viewBox="0 0 240 240" role="img" aria-label={`Sky plot: ${p.sat} rises in the ${dir(p.aosAz)}, peaks at ${Math.round(p.maxEl)} degrees, sets in the ${dir(p.losAz)}`} style={{ width: 240, height: 240, flex: 'none', maxWidth: '100%' }}>
-      <circle cx="120" cy="120" r="108" fill="#F5F7FA" stroke="#D2D2D7" />
-      <circle cx="120" cy="120" r="72" fill="none" stroke="#E5E5EA" />
-      <circle cx="120" cy="120" r="36" fill="none" stroke="#E5E5EA" />
-      <path d="M120 12V228 M12 120H228" stroke="#E5E5EA" />
-      <g fontSize="11" fill="#6E6E73" fontFamily="Inter,system-ui"><text x="116" y="10">N</text><text x="230" y="124">E</text><text x="116" y="239">S</text><text x="0" y="124">W</text></g>
-      <path d={d} fill="none" stroke="#0071E3" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx={rx} cy={ry} r="5" fill="#28A745" />
-      <circle cx={sx} cy={sy} r="5" fill="#fff" stroke="#6E6E73" strokeWidth="2" />
-      <circle cx={px} cy={py} r="4" fill="#0071E3" />
-      {cur && <circle cx={cx} cy={cy} r="7" fill="none" stroke="#0071E3" strokeWidth="2.5"><title>{`Now: ${Math.round(cur.az)}° az, ${Math.round(cur.el)}° el`}</title></circle>}
+      <circle cx="120" cy="120" r="108" fill="var(--map-sea)" stroke="var(--line-strong)" />
+      <circle cx="120" cy="120" r="72" fill="none" stroke="var(--map-grid-major)" />
+      <circle cx="120" cy="120" r="36" fill="none" stroke="var(--map-grid-major)" />
+      <path d="M120 12V228 M12 120H228" stroke="var(--map-grid-major)" />
+      <g fontSize="11" fill="var(--muted)" fontFamily="Inter,system-ui"><text x="116" y="10">N</text><text x="230" y="124">E</text><text x="116" y="239">S</text><text x="0" y="124">W</text></g>
+      <path d={d} fill="none" stroke="var(--data-blue)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx={rx} cy={ry} r="5" fill="var(--data-green)" />
+      <circle cx={sx} cy={sy} r="5" fill="var(--surface)" stroke="var(--muted)" strokeWidth="2" />
+      <circle cx={px} cy={py} r="4" fill="var(--data-blue)" />
+      {cur && <circle cx={cx} cy={cy} r="7" fill="none" stroke="var(--data-blue)" strokeWidth="2.5"><title>{`Now: ${Math.round(cur.az)}° az, ${Math.round(cur.el)}° el`}</title></circle>}
     </svg>
   );
 }
@@ -95,8 +95,8 @@ function LinkCard({ label, l, p, now, up }: { label: string; l?: LinkInfo; p: Sa
   // How fast the Doppler moves, Hz/s, from the change in range rate (km/s per second).
   const drift = l ? ((up ? 1 : -1) * l.hz * rate * 1000) / 299_792_458 : 0;
   return (
-    <section className="card" aria-label={label} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><span className="lbl">{label.toUpperCase()}</span><div style={{ flex: 1 }} />{l?.mode && <span className="chip ok">{l.mode}</span>}</div>
+    <section className="ss-panel" aria-label={label} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><span className="ss-label">{label}</span><div style={{ flex: 1 }} />{l?.mode && <span className="ss-tag ss-good">{l.mode}</span>}</div>
       <div className="m" style={{ fontSize: 30, fontWeight: 500, letterSpacing: '-0.02em' }}>{l ? (p.track ? tuned(f) : mhz(l.hz)) : ''}</div>
       <div style={{ fontSize: 12, color: 'var(--muted)' }}>
         {l
@@ -108,7 +108,7 @@ function LinkCard({ label, l, p, now, up }: { label: string; l?: LinkInfo; p: Sa
 }
 
 const TRACK_LABEL: Record<TrackState['status'], [string, string]> = {
-  waiting: ['Armed, waiting for AOS', 'chip info'], tracking: ['Tracking', 'chip ok'], done: ['Pass over', 'chip'], stopped: ['Stopped', 'chip'], error: ['Stopped on an error', 'chip bad'],
+  waiting: ['Armed, waiting for AOS', 'ss-tag ss-info'], tracking: ['Tracking', 'ss-tag ss-good'], done: ['Pass over', 'ss-tag'], stopped: ['Stopped', 'ss-tag'], error: ['Stopped on an error', 'ss-tag ss-bad'],
 };
 
 /** What the Doppler tracker is doing to the rig right now. */
@@ -116,30 +116,30 @@ function TrackPanel({ t, reload }: { t: TrackState; reload: () => void }) {
   const [l, cls] = TRACK_LABEL[t.status];
   const side = (label: string, s: TrackState['down']) => s && (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-      <span className="lbl">{label}{s.mode ? ` · ${s.mode}` : ''}</span>
+      <span className="ss-label">{label}{s.mode ? ` · ${s.mode}` : ''}</span>
       <span className="m" style={{ fontSize: 18, fontWeight: 600 }}>{(s.hz / 1e6).toFixed(4)}</span>
       <span style={{ fontSize: 12, color: 'var(--muted)' }}>{s.hz - s.nominalHz >= 0 ? '+' : ''}{((s.hz - s.nominalHz) / 1000).toFixed(2)} kHz from {(s.nominalHz / 1e6).toFixed(4)}{s.set === null && t.status === 'tracking' ? ' · not set' : ''}</span>
     </div>
   );
   const nudge = (d: number) => void trackApi.offset(t.offsetHz + d).then(reload);
   return (
-    <section className="card" aria-label="Doppler tracking" style={{ padding: '14px 18px', display: 'flex', gap: 20, flexWrap: 'wrap', alignItems: 'center' }}>
+    <section className="ss-panel" aria-label="Doppler tracking" style={{ padding: '14px 18px', display: 'flex', gap: 20, flexWrap: 'wrap', alignItems: 'center' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><span style={{ fontWeight: 700 }}>{t.sat}</span><span className={cls}>{l}</span></div>
         <span style={{ fontSize: 12, color: 'var(--muted)' }}>{t.status === 'waiting' ? `AOS ${hhmm(t.aos)} UTC, LOS ${hhmm(t.los)} UTC, peak ${Math.round(t.maxEl)}°` : t.el !== null ? `Az ${t.az}° · El ${t.el}° · ${t.updates} updates` : ''}</span>
       </div>
-      {side('RECEIVE', t.down)}
-      {t.split !== false && side('TRANSMIT', t.up)}
+      {side('Receive', t.down)}
+      {t.split !== false && side('Transmit', t.up)}
       {t.up && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <span className="lbl">PASSBAND OFFSET {t.offsetHz >= 0 ? '+' : ''}{t.offsetHz} HZ</span>
-          <span style={{ display: 'flex', gap: 4 }}>{[-1000, -100, 100, 1000].map((d) => <button key={d} className="btn" type="button" style={{ height: 26, padding: '0 8px', fontSize: 12 }} onClick={() => nudge(d)}>{d > 0 ? '+' : ''}{d}</button>)}</span>
+          <span className="ss-label">Passband offset {t.offsetHz >= 0 ? '+' : ''}{t.offsetHz} Hz</span>
+          <span style={{ display: 'flex', gap: 4 }}>{[-1000, -100, 100, 1000].map((d) => <button key={d} className="ss-btn" type="button" style={{ height: 26, padding: '0 8px', fontSize: 12 }} onClick={() => nudge(d)}>{d > 0 ? '+' : ''}{d}</button>)}</span>
         </div>
       )}
       <div style={{ flex: 1 }} />
-      {t.tx && tracking(t) && <span className="chip warn">Holding while you transmit</span>}
-      {(t.note || t.error) && <span style={{ fontSize: 12, color: t.error ? '#9A3D00' : 'var(--ink2)', maxWidth: 360 }}>{t.error ?? t.note}</span>}
-      {tracking(t) && <button className="btn" type="button" onClick={() => void trackApi.stop().then(reload)}>Stop</button>}
+      {t.tx && tracking(t) && <span className="ss-tag ss-warn">Holding while you transmit</span>}
+      {(t.note || t.error) && <span style={{ fontSize: 12, color: t.error ? 'var(--warn-ink)' : 'var(--ink-2)', maxWidth: 360 }}>{t.error ?? t.note}</span>}
+      {tracking(t) && <button className="ss-btn" type="button" onClick={() => void trackApi.stop().then(reload)}>Stop</button>}
     </section>
   );
 }
@@ -208,8 +208,8 @@ export default function Satellites() {
         <h1>Satellites</h1>
         <span style={{ fontSize: 14, color: 'var(--muted)' }}>Passes over {r?.grid ?? 'your grid'} · elements updated {ago(r?.tleUpdated ?? null, now)}</span>
         <div style={{ flex: 1 }} />
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><span className="lbl">PEAK AT LEAST</span><Seg label="Lowest peak elevation" value={String(minEl)} options={MIN_EL} onChange={setMinEl} /></span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><span className="lbl">SATELLITES</span><Seg label="Satellites" value={modeF} options={MODES} onChange={setModeF} /></span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><span className="ss-label">Peak at least</span><Seg label="Lowest peak elevation" value={String(minEl)} options={MIN_EL} onChange={setMinEl} /></span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><span className="ss-label">Satellites</span><Seg label="Satellites" value={modeF} options={MODES} onChange={setModeF} /></span>
       </header>
 
       {track && track.status !== 'stopped' && <TrackPanel t={track} reload={loadTrack} />}
@@ -218,28 +218,28 @@ export default function Satellites() {
         <div className="soft" style={{ padding: '8px 12px', fontSize: 13, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           {setRems.length === 0 ? <span>No pass reminders set. The bell beside a pass reminds you 5 minutes before it rises.</span> : <>
             <span style={{ fontWeight: 600 }}>Reminders</span>
-            {setRems.map((x) => <span key={x.id} className="chip info" style={{ paddingRight: 3 }}>{x.sat} {hhmm(x.aos)} UTC <button type="button" aria-label={`Remove the reminder for ${x.sat}`} onClick={() => void remindersApi.removeSat(x.id).then(rem.reload)} style={{ border: 0, background: 'none', cursor: 'pointer', color: 'inherit', font: 'inherit', padding: '0 5px' }}>×</button></span>)}
+            {setRems.map((x) => <span key={x.id} className="ss-tag ss-info" style={{ paddingRight: 3 }}>{x.sat} {hhmm(x.aos)} UTC <button type="button" aria-label={`Remove the reminder for ${x.sat}`} onClick={() => void remindersApi.removeSat(x.id).then(rem.reload)} style={{ border: 0, background: 'none', cursor: 'pointer', color: 'inherit', font: 'inherit', padding: '0 5px' }}>×</button></span>)}
           </>}
         </div>
       )}
 
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-        <section className="card sat-passes" aria-label="Upcoming passes" style={{ flex: '0 1 330px', minWidth: 'min(280px, 100%)', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <section className="ss-panel sat-passes" aria-label="Upcoming passes" style={{ flex: '0 1 330px', minWidth: 'min(280px, 100%)', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 2 }}>
           <div style={{ display: 'flex', alignItems: 'center', padding: '2px 2px 8px' }}><h2>Next {HOURS} hours</h2></div>
           {passesQ.loading && !r && <Loading what="Predicting passes" />}
           {passesQ.error && <Failed error={passesQ.error} retry={reload} />}
-          {r && passes.length === 0 && <div className="empty">{empty}</div>}
+          {r && passes.length === 0 && <div className="ss-empty">{empty}</div>}
           <div className="sat-list" style={{ display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 'min(760px, calc(100vh - 170px))', overflowY: 'auto' }}>
           {passes.map((p) => (
-            <div key={p.id} style={{ display: 'flex', alignItems: 'center', borderRadius: 8, flex: 'none', background: p.id === sel?.id ? '#E8F1FC' : 'transparent' }}>
+            <div key={p.id} style={{ display: 'flex', alignItems: 'center', borderRadius: 8, flex: 'none', background: p.id === sel?.id ? 'var(--accent-soft)' : 'transparent' }}>
             <button type="button" aria-pressed={p.id === sel?.id} onClick={() => setSel(p.id)}
               style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 12, padding: '9px 4px 9px 10px', border: 0, font: 'inherit', textAlign: 'left', cursor: 'pointer', color: 'var(--ink)', background: 'transparent' }}>
               <div style={{ width: 46 }}><div className="m" style={{ fontSize: 13, fontWeight: 600 }}>{hhmm(p.aos)}</div><div style={{ fontSize: 11, color: 'var(--muted)' }}>UTC</div></div>
               <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 13, fontWeight: 600 }}>{p.sat}</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>{p.mode || 'No transmitter data'} · {Math.round(p.durationS / 60)} min</div></div>
-              <span className="m" title="Highest point of the pass" style={{ fontSize: 13, fontWeight: 600, color: p.maxEl >= 45 ? '#1E6B34' : p.maxEl >= 25 ? 'var(--ink)' : 'var(--muted)' }}>{Math.round(p.maxEl)}°</span>
+              <span className="m" title="Highest point of the pass" style={{ fontSize: 13, fontWeight: 600, color: p.maxEl >= 45 ? 'var(--good-ink)' : p.maxEl >= 25 ? 'var(--ink)' : 'var(--muted)' }}>{Math.round(p.maxEl)}°</span>
             </button>
             {Date.parse(p.aos) > now ? <button type="button" aria-pressed={!!reminderOf(p)} aria-label={`${reminderOf(p) ? 'Remove the reminder' : 'Remind me 5 minutes before'}: ${p.sat} at ${hhmm(p.aos)} UTC`} title={reminderOf(p) ? 'Reminder set. Click to remove it.' : 'Remind me 5 minutes before'} onClick={() => remind(p)}
-              style={{ width: 36, height: 36, border: 0, background: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: reminderOf(p) ? 'var(--blue)' : '#A1A1A6', flex: 'none' }}>
+              style={{ width: 36, height: 36, border: 0, background: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: reminderOf(p) ? 'var(--accent-ink)' : 'var(--line-strong)', flex: 'none' }}>
               <svg width="17" height="17" viewBox="0 0 24 24" fill={reminderOf(p) ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 6 2 7 2 7H4s2-1 2-7z M10 20a2 2 0 0 0 4 0" /></svg>
             </button> : <span style={{ width: 36, flex: 'none' }} />}
             </div>
@@ -249,22 +249,22 @@ export default function Satellites() {
 
         {sel && (
           <div style={{ flex: '1 1 620px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <section className="card" aria-label={`${sel.sat} pass`} style={{ padding: '18px 20px', display: 'flex', gap: 24, flexWrap: 'wrap', alignItems: 'center' }}>
+            <section className="ss-panel" aria-label={`${sel.sat} pass`} style={{ padding: '18px 20px', display: 'flex', gap: 24, flexWrap: 'wrap', alignItems: 'center' }}>
               {drawn ? <SkyPlot p={drawn} now={now} /> : <div style={{ width: 240, height: 240, maxWidth: '100%' }}>{trackQ.error ? <Failed error={trackQ.error} retry={trackQ.reload} /> : <Loading />}</div>}
               <div style={{ flex: 1, minWidth: 'min(260px, 100%)', display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><span style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.01em' }}>{sel.sat}</span>{voice.length > 1 ? <select className="inp" aria-label="Transponder" style={{ width: 'auto', maxWidth: '100%' }} value={voice.indexOf(lk!)} onChange={(e) => setLink({ norad: sel.norad, i: Number(e.target.value) })}>{voice.map((v, i) => <option key={i} value={i}>{v.description}</option>)}</select>
-                  : lk && <span className="chip" style={{ whiteSpace: 'normal', height: 'auto', minHeight: 22, padding: '3px 8px' }}>{lk.description}</span>}</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><span style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.01em' }}>{sel.sat}</span>{voice.length > 1 ? <select className="ss-input" aria-label="Transponder" style={{ width: 'auto', maxWidth: '100%' }} value={voice.indexOf(lk!)} onChange={(e) => setLink({ norad: sel.norad, i: Number(e.target.value) })}>{voice.map((v, i) => <option key={i} value={i}>{v.description}</option>)}</select>
+                  : lk && <span className="ss-tag" style={{ whiteSpace: 'normal', height: 'auto', minHeight: 22, padding: '3px 8px' }}>{lk.description}</span>}</div>
                 <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
-                  <div><div className="lbl">{inPass ? 'LOS' : 'AOS'}</div><div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}><span className="m" style={{ fontSize: 26, fontWeight: 600 }}>{countdown(secsTo)}</span><span className="m" style={{ fontSize: 15, color: 'var(--ink2)' }}>{hhmm(inPass ? sel.los : sel.aos)} UTC</span></div></div>
-                  <div><div className="lbl">{inPass ? 'ROSE AT' : 'RISES'}</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{inPass ? `${hhmm(sel.aos)} · ` : ''}{sel.aosAz}° {dir(sel.aosAz)}</div></div>
-                  <div><div className="lbl">PEAK</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{Math.round(sel.maxEl)}° · {hhmm(sel.tca)}</div></div>
-                  <div><div className="lbl">LENGTH</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{Math.round(sel.durationS / 60)} min</div></div>
+                  <div><div className="ss-label">{inPass ? 'LOS' : 'AOS'}</div><div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}><span className="m" style={{ fontSize: 26, fontWeight: 600 }}>{countdown(secsTo)}</span><span className="m" style={{ fontSize: 15, color: 'var(--ink-2)' }}>{hhmm(inPass ? sel.los : sel.aos)} UTC</span></div></div>
+                  <div><div className="ss-label">{inPass ? 'Rose at' : 'Rises'}</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{inPass ? `${hhmm(sel.aos)} · ` : ''}{sel.aosAz}° {dir(sel.aosAz)}</div></div>
+                  <div><div className="ss-label">Peak</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{Math.round(sel.maxEl)}° · {hhmm(sel.tca)}</div></div>
+                  <div><div className="ss-label">Length</div><div className="m" style={{ fontSize: 18, fontWeight: 600, paddingTop: 8 }}>{Math.round(sel.durationS / 60)} min</div></div>
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   {tracking(track) && track!.norad === sel.norad
-                    ? <button className="btn" onClick={() => trackApi.stop().then(loadTrack, (e: Error) => setNote(e.message))}>Stop Doppler tracking</button>
-                    : <button className="btn bp" disabled={!!noCtl || tooEarly} title={noCtl || (tooEarly ? armNote : undefined)} onClick={() => trackApi.arm(sel.norad, sel.aos, lk?.description).then((t) => { setTrack(t); setNote(inPass ? `Doppler tracking armed for ${sel.sat}: the rig follows it from now to LOS at ${hhmm(sel.los)} UTC. ${LOCKED}` : `Doppler tracking armed for ${sel.sat}: the rig follows it from AOS at ${hhmm(sel.aos)} UTC to LOS. ${LOCKED}`); }, (e: Error) => setNote(e.message.startsWith('busy:') ? e.message : `Not armed: ${e.message}`))}>Arm Doppler tracking</button>}
-                  {!inPass && <button className="btn" aria-pressed={!!reminderOf(sel)} onClick={() => remind(sel)}>{reminderOf(sel) ? 'Reminder set · remove' : 'Remind me 5 min before'}</button>}
+                    ? <button className="ss-btn" onClick={() => trackApi.stop().then(loadTrack, (e: Error) => setNote(e.message))}>Stop Doppler tracking</button>
+                    : <button className="ss-btn ss-btn-primary" disabled={!!noCtl || tooEarly} title={noCtl || (tooEarly ? armNote : undefined)} onClick={() => trackApi.arm(sel.norad, sel.aos, lk?.description).then((t) => { setTrack(t); setNote(inPass ? `Doppler tracking armed for ${sel.sat}: the rig follows it from now to LOS at ${hhmm(sel.los)} UTC. ${LOCKED}` : `Doppler tracking armed for ${sel.sat}: the rig follows it from AOS at ${hhmm(sel.aos)} UTC to LOS. ${LOCKED}`); }, (e: Error) => setNote(e.message.startsWith('busy:') ? e.message : `Not armed: ${e.message}`))}>Arm Doppler tracking</button>}
+                  {!inPass && <button className="ss-btn" aria-pressed={!!reminderOf(sel)} onClick={() => remind(sel)}>{reminderOf(sel) ? 'Reminder set · remove' : 'Remind me 5 min before'}</button>}
                   {!noCtl && tooEarly && !(tracking(track) && track!.norad === sel.norad) && <span style={{ fontSize: 12, color: 'var(--muted)', flexBasis: '100%' }}>{armNote}</span>}
                   {noCtl && !(tracking(track) && track!.norad === sel.norad) && <span style={{ fontSize: 12, color: 'var(--muted)', flexBasis: '100%' }}>{noCtl}</span>}
                 </div>

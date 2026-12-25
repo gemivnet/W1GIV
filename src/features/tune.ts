@@ -3,6 +3,7 @@
 // had (frequency, mode, power) is put back afterwards, and the carrier is always unkeyed: in a finally block and by
 // a watchdog timer, whatever fails in between. Refuses while the radio is already transmitting, and stops WSJT-X
 // auto TX first so it does not start sending in the middle.
+import { rustOwns } from '../owns.js';
 import { recordTune } from './perf.js';
 import { unreadableClass } from '../privileges.js';
 import type { Log } from '../db.js';
@@ -417,11 +418,11 @@ export const tuneFeature: Feature = {
     const hub = hubFor(log, cfg);
     // the last run died in the middle of a tune: its carrier may still be on
     const left = Number(log.getState('tune.keyed') || 0);
-    // nothing else gets the rig until it is off
+    // nothing else gets the rig until it is off; not here when the Rust server has the radios
     let free = () => {};
-    if (left) { try { const give = acquireRig(log, left, 'switching a tune carrier off'); begin(log, left); free = () => { end(log, left); give(); }; } catch { /* someone has it: the carrier still has to come off */ } }
+    if (left && !rustOwns('radio')) { try { const give = acquireRig(log, left, 'switching a tune carrier off'); begin(log, left); free = () => { end(log, left); give(); }; } catch { /* someone has it: the carrier still has to come off */ } }
     if (left && !getRig(log, left)) free();
-    if (left && getRig(log, left)) void keepUnkeying(log, left, () => { end(log, left); free(); }, teller(log), { atStart: true });
+    if (left && !rustOwns('radio') && getRig(log, left)) void keepUnkeying(log, left, () => { end(log, left); free(); }, teller(log), { atStart: true });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const listener = (inst: Parameters<typeof hub.bandListeners[number]>[0], band: string, mode: string) => {
       if (!autoTuneWanted(band, mode, log.getState('tune.auto') !== '0')) return;

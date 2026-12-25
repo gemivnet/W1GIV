@@ -37,13 +37,13 @@ export function SettingsForm({ settings, keys, onSaved, submitLabel = 'Save' }: 
         const status = locked ? 'Set by the server\'s environment' : s.source === 'unreadable' ? 'Stored, but cannot be read (the key file changed): enter it again' : s.secret && s.source === 'app' ? `Set (${s.hint})` : s.secret ? 'Not set' : '';
         return (
           <label key={s.key} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span className="lbl">{s.label}{s.restart ? ' · applies after a restart' : ''}</span>
+            <span className="ss-label">{s.label}{s.restart ? ' · applies after a restart' : ''}</span>
             {s.choices
-              ? <select className="inp" disabled={locked} value={locked ? s.value ?? '' : val} onChange={(e) => setDraft({ ...draft, [s.key]: e.target.value })}>
+              ? <select className="ss-input" disabled={locked} value={locked ? s.value ?? '' : val} onChange={(e) => setDraft({ ...draft, [s.key]: e.target.value })}>
                   <option value="">Not set</option>
                   {s.choices.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
                 </select>
-              : <input className={s.secret ? 'inp m' : 'inp'} type={s.secret ? 'password' : 'text'} autoComplete={s.secret ? 'new-password' : 'off'} disabled={locked}
+              : <input className={s.secret ? 'ss-input m' : 'ss-input'} type={s.secret ? 'password' : 'text'} autoComplete={s.secret ? 'new-password' : 'off'} disabled={locked}
                   placeholder={locked ? (s.secret ? s.hint ?? 'set' : s.value ?? '') : s.secret && s.source === 'app' ? 'Leave empty to keep it' : ''}
                   value={locked ? (s.secret ? '' : s.value ?? '') : val} onChange={(e) => setDraft({ ...draft, [s.key]: e.target.value })} />}
             <span style={{ fontSize: 12, color: 'var(--muted)' }}>{s.help}{status ? ` ${status}.` : ''}
@@ -54,8 +54,8 @@ export function SettingsForm({ settings, keys, onSaved, submitLabel = 'Save' }: 
           </label>
         );
       })}
-      {err && <div role="alert" style={{ color: '#C8102E', fontSize: 13 }}>{err}</div>}
-      <div><button className="btn bp" type="submit" disabled={busy}>{busy ? 'Saving…' : submitLabel}</button></div>
+      {err && <div role="alert" style={{ color: 'var(--bad-ink)', fontSize: 13 }}>{err}</div>}
+      <div><button className="ss-btn ss-btn-primary" type="submit" disabled={busy}>{busy ? 'Saving…' : submitLabel}</button></div>
     </form>
   );
 }

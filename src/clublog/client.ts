@@ -7,6 +7,7 @@
 // 429 = a limit was reached: wait for Retry-After. 422 = the request needs correcting. The token is a secret: it goes
 // in the header only, and redact() takes it out of any message that is kept.
 
+import { LockLost } from '../locks.js';
 import { USER_AGENT } from '../qrzlog/client.js';
 
 export const CLUBLOG_API = process.env.CLUBLOG_API_URL || 'https://clublog.org/api/v1';
@@ -30,6 +31,7 @@ export async function clublogRequest<T>(token: string, method: 'GET' | 'POST' | 
       signal: AbortSignal.timeout(60_000),
     });
   } catch (e) {
+    if (e instanceof LockLost) throw e;
     throw new ClublogError(`Club Log did not answer: ${redact((e as Error).message, token)}`, 0);
   }
   const text = await res.text();

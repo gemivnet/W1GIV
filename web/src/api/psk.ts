@@ -20,8 +20,8 @@ export async function getPsk(o: { minutes?: number; band?: string; mode?: string
   return res.json() as Promise<PskView>;
 }
 /** SNR as one blue scale, weak (light) to strong (dark): the map's dots and the legend. */
-export const SNR_STEPS: [number, string, string][] = [[-99, '#B9D3F5', 'below -20'], [-20, '#7EAEEC', '-20 to -15'], [-15, '#3D86E0', '-15 to -10'], [-10, '#1764C4', '-10 to 0'], [0, '#0B3F85', 'above 0']];
-export const snrColor = (snr: number | null) => (snr === null ? '#C7CBD1' : [...SNR_STEPS].reverse().find(([lo]) => snr > lo || lo === -99)![1]);
+export const SNR_STEPS: [number, string, string][] = [[-99, 'var(--snr-1)', 'below -20'], [-20, 'var(--snr-2)', '-20 to -15'], [-15, 'var(--snr-3)', '-15 to -10'], [-10, 'var(--snr-4)', '-10 to 0'], [0, 'var(--snr-5)', 'above 0']];
+export const snrColor = (snr: number | null) => (snr === null ? 'var(--line-strong)' : [...SNR_STEPS].reverse().find(([lo]) => snr > lo || lo === -99)![1]);
 export const fmtSnr = (s: number | null) => (s === null ? '–' : `${s > 0 ? '+' : ''}${s} dB`);
 
 /** Our own reports to PSK Reporter: the server sends what WSJT-X decodes (src/features/pskupload.ts). */

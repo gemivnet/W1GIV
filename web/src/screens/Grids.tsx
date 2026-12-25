@@ -73,7 +73,7 @@ const VIEWS: { value: string; label: string; v: View }[] = [
 const FIELD = 'ABCDEFGHIJKLMNOPQR';
 /** South-west corner of a 4-character grid. */
 const corner = (g: string) => ({ lon: FIELD.indexOf(g[0]!) * 20 - 180 + Number(g[2]) * 2, lat: FIELD.indexOf(g[1]!) * 10 - 90 + Number(g[3]) });
-const COLOR = { confirmed: '#0B7A3B', worked: '#2F7FE0', other: '#C9D2DE', rx: '#F08A00', tx: '#8E5BD8', now: '#C2185B' };
+const COLOR = { confirmed: 'var(--map-confirmed)', worked: 'var(--map-worked)', other: 'var(--map-other)', rx: 'var(--map-rx)', tx: 'var(--map-tx)', now: 'var(--map-now)' };
 
 // a ring that steps over the date line carries on past 180 degrees, and is drawn again one turn over
 function ringPath(pts: number[][]): string {
@@ -142,7 +142,7 @@ function MapSvg({ kind, shapes, view, setView, marks, home, picked, onPick, labe
   const pick = (id: string) => { if (!drag.current?.moved) onPick(id); };
   return (
     <svg ref={ref} viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} role="img" aria-label={label}
-      style={{ display: 'block', width: '100%', aspectRatio: `${view.w} / ${view.h}`, background: '#EEF4FB', borderRadius: 10, cursor: 'grab', touchAction: 'none' }}
+      style={{ display: 'block', width: '100%', aspectRatio: `${view.w} / ${view.h}`, background: 'var(--map-sea)', borderRadius: 10, cursor: 'grab', touchAction: 'none' }}
       onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY, v: view, moved: false, id: e.pointerId }; }}
       onPointerMove={(e) => {
         const d = drag.current, el = ref.current;
@@ -155,13 +155,13 @@ function MapSvg({ kind, shapes, view, setView, marks, home, picked, onPick, labe
       }}
       onPointerUp={() => { const d = drag.current; setTimeout(() => { if (drag.current === d) drag.current = null; }, 0); }}
       onPointerCancel={() => { drag.current = null; }} onPointerLeave={() => { if (!drag.current?.moved) drag.current = null; }}>
-      <path d={land} fill="#FBFAF6" stroke="#A9B3BF" strokeWidth={thin} />
-      <path d={borders} fill="none" stroke="#D3D9E0" strokeWidth={thin} />
+      <path d={land} fill="var(--map-land)" stroke="var(--map-coast)" strokeWidth={thin} />
+      <path d={borders} fill="none" stroke="var(--map-border)" strokeWidth={thin} />
       {kind === 'grid' && <>
-        {close && <path d={lons.map((x) => `M${x},0V${180 * K}`).join('') + lats.map((l) => `M0,${l * K}H360`).join('')} stroke="#DFE5EC" strokeWidth={thin * 0.8} fill="none" pointerEvents="none" />}
-        <path d={Array.from({ length: 19 }, (_, i) => `M${i * 20},0V${180 * K}M0,${i * 10 * K}H360`).join('')} stroke="#BCC6D2" strokeWidth={thin} fill="none" pointerEvents="none" />
+        {close && <path d={lons.map((x) => `M${x},0V${180 * K}`).join('') + lats.map((l) => `M0,${l * K}H360`).join('')} stroke="var(--map-grid)" strokeWidth={thin * 0.8} fill="none" pointerEvents="none" />}
+        <path d={Array.from({ length: 19 }, (_, i) => `M${i * 20},0V${180 * K}M0,${i * 10 * K}H360`).join('')} stroke="var(--map-grid-major)" strokeWidth={thin} fill="none" pointerEvents="none" />
         {Array.from({ length: 18 }, (_, i) => Array.from({ length: 18 }, (_, j) => (
-          <text key={`${i}${j}`} x={i * 20 + 10} y={Y(j * 10 - 85) + font * 0.35} fontSize={font} fontWeight={600} fill="#7D8896" opacity={0.45} textAnchor="middle" pointerEvents="none">{FIELD[i]}{FIELD[j]}</text>
+          <text key={`${i}${j}`} x={i * 20 + 10} y={Y(j * 10 - 85) + font * 0.35} fontSize={font} fontWeight={600} fill="var(--map-text)" opacity={0.45} textAnchor="middle" pointerEvents="none">{FIELD[i]}{FIELD[j]}</text>
         )))}
         {marks.map((m) => {
           const c = corner(m.id), x = X(c.lon), y = Y(c.lat + 1);
@@ -169,26 +169,26 @@ function MapSvg({ kind, shapes, view, setView, marks, home, picked, onPick, labe
           return (
             <g key={m.id} onClick={() => pick(m.id)} style={{ cursor: 'pointer' }}>
               <title>{m.title}</title>
-              <rect x={x} y={y} width={2} height={K} fill={m.color} fillOpacity={m.opacity ?? 0.85} stroke={picked === m.id ? '#111' : '#fff'} strokeWidth={picked === m.id ? thin * 3 : thin} />
-              {view.w < 90 && <text x={x + 1} y={y + K / 2 + 0.19} fontSize={0.55} fontWeight={700} fill={m.color === COLOR.other ? '#3D4652' : '#fff'} textAnchor="middle" pointerEvents="none">{m.id}</text>}
+              <rect x={x} y={y} width={2} height={K} fill={m.color} fillOpacity={m.opacity ?? 0.85} stroke={picked === m.id ? 'var(--ink)' : 'var(--map-edge)'} strokeWidth={picked === m.id ? thin * 3 : thin} />
+              {view.w < 90 && <text x={x + 1} y={y + K / 2 + 0.19} fontSize={0.55} fontWeight={700} fill={m.color === COLOR.other ? 'var(--map-strong)' : 'var(--map-on-fill)'} textAnchor="middle" pointerEvents="none">{m.id}</text>}
             </g>
           );
         })}
-        {home && (() => { const c = corner(home); return <rect x={X(c.lon)} y={Y(c.lat + 1)} width={2} height={K} fill="none" stroke="#D6001C" strokeWidth={Math.max(thin * 2.5, 0.12)} pointerEvents="none" />; })()}
+        {home && (() => { const c = corner(home); return <rect x={X(c.lon)} y={Y(c.lat + 1)} width={2} height={K} fill="none" stroke="var(--map-home)" strokeWidth={Math.max(thin * 2.5, 0.12)} pointerEvents="none" />; })()}
       </>}
       {kind !== 'grid' && rp && <>
         {marks.map((m) => {
           const d = rp.get(m.id);
-          if (d) return <path key={m.id} d={d} fill={m.color} fillOpacity={m.opacity ?? 0.75} stroke={picked === m.id ? '#111' : '#fff'} strokeWidth={picked === m.id ? thin * 3 : thin} onClick={() => pick(m.id)} style={{ cursor: 'pointer' }}><title>{m.title}</title></path>;
+          if (d) return <path key={m.id} d={d} fill={m.color} fillOpacity={m.opacity ?? 0.75} stroke={picked === m.id ? 'var(--ink)' : 'var(--map-edge)'} strokeWidth={picked === m.id ? thin * 3 : thin} onClick={() => pick(m.id)} style={{ cursor: 'pointer' }}><title>{m.title}</title></path>;
           // an entity too small for an outline: a dot where the country file puts it
           if (!m.at) return null;
-          return <circle key={m.id} cx={X(m.at[0])} cy={Y(m.at[1])} r={Math.max(view.w / 260, 0.25)} fill={m.color} stroke={picked === m.id ? '#111' : '#fff'} strokeWidth={thin * 1.5} onClick={() => pick(m.id)} style={{ cursor: 'pointer' }}><title>{m.title}</title></circle>;
+          return <circle key={m.id} cx={X(m.at[0])} cy={Y(m.at[1])} r={Math.max(view.w / 260, 0.25)} fill={m.color} stroke={picked === m.id ? 'var(--ink)' : 'var(--map-edge)'} strokeWidth={thin * 1.5} onClick={() => pick(m.id)} style={{ cursor: 'pointer' }}><title>{m.title}</title></circle>;
         })}
-        {lines && <path d={lines} fill="none" stroke={kind === 'state' ? '#9AA6B4' : '#6E7C8C'} strokeWidth={thin * (kind === 'state' ? 1 : 1.3)} pointerEvents="none" />}
+        {lines && <path d={lines} fill="none" stroke={kind === 'state' ? 'var(--map-region)' : 'var(--map-zone)'} strokeWidth={thin * (kind === 'state' ? 1 : 1.3)} pointerEvents="none" />}
         {(kind === 'cq' || kind === 'itu' || (kind === 'state' && close)) && Object.entries(shapes!.labels).map(([id, [lon, lat]]) => (
-          <text key={id} x={X(lon)} y={Y(lat) + font * 0.35} fontSize={kind === 'state' ? font * 0.6 : font} fontWeight={700} fill="#3D4652" opacity={0.6} textAnchor="middle" pointerEvents="none">{kind === 'state' ? id.slice(3) : id}</text>
+          <text key={id} x={X(lon)} y={Y(lat) + font * 0.35} fontSize={kind === 'state' ? font * 0.6 : font} fontWeight={700} fill="var(--map-strong)" opacity={0.6} textAnchor="middle" pointerEvents="none">{kind === 'state' ? id.slice(3) : id}</text>
         ))}
-        {home && rp.get(home) && <path d={rp.get(home)} fill="none" stroke="#D6001C" strokeWidth={Math.max(thin * 2.5, 0.12)} pointerEvents="none" />}
+        {home && rp.get(home) && <path d={rp.get(home)} fill="none" stroke="var(--map-home)" strokeWidth={Math.max(thin * 2.5, 0.12)} pointerEvents="none" />}
       </>}
     </svg>
   );
@@ -261,24 +261,24 @@ export default function Grids() {
     <>
       <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <h1>Map</h1>
-        <label className="btn" style={{ paddingRight: 6 }}><span style={{ color: 'var(--muted)' }}>Contacts from</span>
+        <label className="ss-btn" style={{ paddingRight: 6 }}><span style={{ color: 'var(--muted)' }}>Contacts from</span>
           <select aria-label="Station" value={station} onChange={(e) => setStation(e.target.value)} style={{ border: 0, background: 'transparent', font: 'inherit', fontSize: 13, fontWeight: 500, color: 'var(--ink)', maxWidth: 220 }}>
             <option value="">Live station{live ? ` (${live.name})` : ''}</option>
             {stations.filter((s) => s.id !== live?.id).map((s) => <option key={s.id} value={s.id}>{s.name} · {s.grid}</option>)}
             <option value="all">Every station</option>
           </select></label>
         <div style={{ flex: 1 }} />
-        {kind === 'grid' && <button type="button" className="btn bp" onClick={find} title={band ? 'Opens Digital showing only stations in a grid you have not contacted on the band the radio is on' : 'Opens Digital showing only stations in a grid you have never contacted on any band'}>Look for new grids in FT8</button>}
+        {kind === 'grid' && <button type="button" className="ss-btn ss-btn-primary" onClick={find} title={band ? 'Opens Digital showing only stations in a grid you have not contacted on the band the radio is on' : 'Opens Digital showing only stations in a grid you have never contacted on any band'}>Look for new grids in FT8</button>}
       </header>
-      <section className="card" aria-label="Map" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <section className="ss-panel" aria-label="Map" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <Seg label="Map" value={kind} options={KINDS.map(({ value, label }) => ({ value, label }))} onChange={(v) => { setKind(v); setPicked(''); if (v === 'state' && view === FULL) setView(VIEWS[1]!.v); else if (v !== 'state' && view === VIEWS[1]!.v) setView(FULL); }} />
           <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--muted)' }} title="Whose confirmations count as confirmed on this map. Either: LoTW or QRZ is enough.">Confirmed by <Seg label="Confirmed by" value={via} options={VIA} onChange={pickVia} /></span>
           <div style={{ flex: 1 }} />
           {!station && <>
             <span style={{ fontSize: 13, color: 'var(--muted)' }}>Heard</span>
-            <button type="button" className={layers.includes('rx') ? 'btn bp' : 'btn'} aria-pressed={layers.includes('rx')} onClick={() => toggle('rx')} title="Stations WSJT-X decoded here">By me</button>
-            <button type="button" className={layers.includes('tx') ? 'btn bp' : 'btn'} aria-pressed={layers.includes('tx')} onClick={() => toggle('tx')} title="Stations that reported hearing you to PSK Reporter or WSPRnet">Heard me</button>
+            <button type="button" className={layers.includes('rx') ? 'ss-btn ss-btn-primary' : 'ss-btn'} aria-pressed={layers.includes('rx')} onClick={() => toggle('rx')} title="Stations WSJT-X decoded here">By me</button>
+            <button type="button" className={layers.includes('tx') ? 'ss-btn ss-btn-primary' : 'ss-btn'} aria-pressed={layers.includes('tx')} onClick={() => toggle('tx')} title="Stations that reported hearing you to PSK Reporter or WSPRnet">Heard me</button>
             {layers.length > 0 && <Seg label="Heard in the last" value={span} options={SPANS} onChange={setSpan} />}
           </>}
         </div>
@@ -286,21 +286,21 @@ export default function Grids() {
           <>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }} role="group" aria-label="Band">
               {[{ b: '', n: d.regions.filter((r) => r.contacts.length).length }, ...tally].map((x) => (
-                <button key={x.b} type="button" className={x.b === band ? 'btn bp' : 'btn'} aria-pressed={x.b === band} onClick={() => setBand(x.b)}>{x.b ? bandName(x.b) : 'All bands'} <span className="m" style={{ opacity: 0.75 }}>{n(x.n)}</span></button>
+                <button key={x.b} type="button" className={x.b === band ? 'ss-btn ss-btn-primary' : 'ss-btn'} aria-pressed={x.b === band} onClick={() => setBand(x.b)}>{x.b ? bandName(x.b) : 'All bands'} <span className="m">{n(x.n)}</span></button>
               ))}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px 12px', flexWrap: 'wrap' }}>
               <span><b className="m" style={{ fontSize: 20 }}>{n(count)}</b> <span style={{ fontSize: 13, color: 'var(--muted)' }}>{count === 1 ? meta.one : meta.many}{band ? ` on ${bandName(band)}` : ''}, {n(conf)} confirmed{heardOn ? `, ${n(heardNew)} heard but ${band ? `not contacted on ${bandName(band)}` : 'never contacted'}` : ''}</span></span>
               <div style={{ flex: 1 }} />
               <Seg label="Area" value={VIEWS.find((x) => x.v === view)?.value ?? ''} options={VIEWS.map(({ value, label }) => ({ value, label }))} onChange={(v) => setView(VIEWS.find((x) => x.value === v)!.v)} />
-              <button type="button" className="btn" aria-label="Zoom in" onClick={() => zoom(0.6)}>+</button>
-              <button type="button" className="btn" aria-label="Zoom out" onClick={() => zoom(1 / 0.6)}>−</button>
+              <button type="button" className="ss-btn" aria-label="Zoom in" onClick={() => zoom(0.6)}>+</button>
+              <button type="button" className="ss-btn" aria-label="Zoom out" onClick={() => zoom(1 / 0.6)}>−</button>
             </div>
             <MapSvg kind={kind} shapes={shapes} view={view} setView={setView} marks={marks} home={d.home} picked={picked} onPick={(id) => setPicked(id === picked ? '' : id)} label={`World map of ${meta.many}: ${count} contacted${heardOn ? `, ${heardNew} heard and not contacted` : ''}`} />
-            <div style={{ display: 'flex', gap: '6px 16px', flexWrap: 'wrap', fontSize: 12, color: 'var(--ink2)' }}>
+            <div style={{ display: 'flex', gap: '6px 16px', flexWrap: 'wrap', fontSize: 12, color: 'var(--ink-2)' }}>
               {key(COLOR.confirmed, `Confirmed (${VIA_NAME[via]})`)}{key(COLOR.worked, 'Contacted, not confirmed')}{band && key(COLOR.other, 'Contacted on other bands only')}
               {heardOn && layers.includes('rx') && key(COLOR.rx, 'Heard here, not contacted')}{heardOn && layers.includes('tx') && key(COLOR.tx, layers.includes('rx') ? 'Only heard you, not contacted' : 'Heard you, not contacted')}
-              {kind === 'grid' && !station && key(COLOR.now, 'New, heard now')}{key('transparent', 'You', { border: '2px solid #D6001C' })}
+              {kind === 'grid' && !station && key(COLOR.now, 'New, heard now')}{key('transparent', 'You', { border: '2px solid var(--map-home)' })}
               {d.unplaced > 0 && <span style={{ color: 'var(--muted)' }}>{n(d.unplaced)} of {n(d.total)} contacts {kind === 'grid' ? 'have no grid in the log' : `could not be placed in a ${meta.one}`}, so they are not on the map.</span>}
             </div>
             {station && <div style={{ fontSize: 12, color: 'var(--muted)' }}>Heard stations show on the live station's map only: they were heard from where the station is now.</div>}
@@ -309,8 +309,8 @@ export default function Grids() {
         )}
       </section>
       {sel && d && (
-        <section className="card" aria-label={sel.name} style={{ padding: '14px 16px' }}>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}><h2 className={kind === 'grid' ? 'm' : undefined}>{sel.name}</h2><span style={{ fontSize: 13, color: 'var(--muted)' }}>{sel.contacts.length ? `${n(sel.contacts.length)} contact${sel.contacts.length === 1 ? '' : 's'}` : 'Never contacted'}</span><div style={{ flex: 1 }} /><button type="button" className="btn" onClick={() => setPicked('')}>Close</button></div>
+        <section className="ss-panel" aria-label={sel.name} style={{ padding: '14px 16px' }}>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}><h2 className={kind === 'grid' ? 'm' : undefined}>{sel.name}</h2><span style={{ fontSize: 13, color: 'var(--muted)' }}>{sel.contacts.length ? `${n(sel.contacts.length)} contact${sel.contacts.length === 1 ? '' : 's'}` : 'Never contacted'}</span><div style={{ flex: 1 }} /><button type="button" className="ss-btn" onClick={() => setPicked('')}>Close</button></div>
           {sel.now.length > 0 && <div style={{ fontSize: 13, paddingTop: 6 }}>Heard now on {bandName(airBand)}: {sel.now.map((c) => <span key={c} style={{ marginRight: 8 }}><CallLink call={c} /></span>)}</div>}
           {(['rx', 'tx'] as const).map((s) => {
             const h = sel.heard[s];
@@ -325,13 +325,13 @@ export default function Grids() {
             );
           })}
           <div style={{ maxHeight: 300, overflowY: 'auto', paddingTop: 6 }}>{sel.contacts.map((c) => (
-            <div key={c.id} style={{ display: 'flex', gap: 12, padding: '6px 0', borderTop: '1px solid var(--line2)', fontSize: 13, flexWrap: 'wrap' }}><CallLink call={c.call} /><span>{bandName(c.band)} {c.mode}</span><Link to={`/qso/${c.id}`}>{date(c.at)}</Link><span className={c.confirmed ? 'chip ok' : 'chip'}>{c.lotw || c.qrz || c.clublog ? `Confirmed: ${[c.lotw && 'LoTW', c.qrz && 'QRZ', c.clublog && 'Club Log'].filter(Boolean).join(', ')}` : 'Not confirmed'}</span></div>
+            <div key={c.id} style={{ display: 'flex', gap: 12, padding: '6px 0', borderTop: '1px solid var(--line)', fontSize: 13, flexWrap: 'wrap' }}><CallLink call={c.call} /><span>{bandName(c.band)} {c.mode}</span><Link to={`/qso/${c.id}`}>{date(c.at)}</Link><span className={c.confirmed ? 'ss-tag ss-good' : 'ss-tag'}>{c.lotw || c.qrz || c.clublog ? `Confirmed: ${[c.lotw && 'LoTW', c.qrz && 'QRZ', c.clublog && 'Club Log'].filter(Boolean).join(', ')}` : 'Not confirmed'}</span></div>
           ))}</div>
         </section>
       )}
       {kind === 'grid' && !station && now.size > 0 && (
-        <section className="card" aria-label="New grids heard now" style={{ padding: '14px 16px' }}>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}><h2>New grids heard now</h2><span className="chip">{bandName(airBand)}</span></div>
+        <section className="ss-panel" aria-label="New grids heard now" style={{ padding: '14px 16px' }}>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}><h2>New grids heard now</h2><span className="ss-tag">{bandName(airBand)}</span></div>
           <div style={{ display: 'grid', gridTemplateColumns: `repeat(auto-fill, minmax(${narrow ? 140 : 180}px, 1fr))`, gap: '4px 16px', paddingTop: 8, fontSize: 13 }}>
             {[...now].sort(([a], [b]) => a.localeCompare(b)).map(([g, calls]) => <div key={g}><b className="m">{g}</b> {calls.map((c) => <span key={c} style={{ marginLeft: 6 }}><CallLink call={c} /></span>)}</div>)}
           </div>

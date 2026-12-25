@@ -43,11 +43,14 @@ import { importAdif } from './importer.js';
 import { parseAdif } from './adif.js';
 import { assignStation, newQsoProblems } from './stations.js';
 export { newQsoProblems };
-import { sync, transientFailure } from './sync.js';
+import { lastSlot, msUntil, onlyCapped, sync, syncRest, transientFailure, waitingRetry } from './sync.js';
 import { listCertificates, type CertInfo } from './lotw/tqsl.js';
 import { processInbox } from './inbox.js';
 import { qrzStatus, qrzSync, type QrzRunSummary } from './qrzlog/sync.js';
-import { kickUploads } from './kick.js';
+import { kickUploads, kickUploadsHere } from './kick.js';
+import { lockLive, rowOf, isStopping } from './locks.js';
+import { ownedUnits } from './owns.js';
+import { kickClublog } from './clublog/sync.js';
 import { timingSafeEqual } from 'node:crypto';
 import { clublogFor, clublogForRows, clublogStatus, clublogSync, type ClublogRun } from './clublog/sync.js';
 import { hamqthForRows, hamqthStatus, hamqthSync, type HamqthRun } from './hamqth/sync.js';
@@ -55,6 +58,7 @@ import { wrlForRows, wrlStatus, wrlSync, type WrlRun } from './wrl/sync.js';
 import { COMMIT, LICENSE_FILE, NOTICES_FILE, SOURCE_URL, VERSION } from './version.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { SCHEMA_VERSION } from './schema.js';
+import { serviceWaitMs } from './gap.js';
 
 /** `linked`: station ids with a QRZ logbook (QRZ_LOGBOOKS); omitted, QRZ state is shown without it. */
 export function qsoJson(r: QsoRow, linked?: Record<string, string>) {
@@ -130,8 +134,15 @@ export async function statusReport(cfg: Config, log: Log) {
 
 let running: Promise<unknown> | null = null;
 
+/** A run holds this lock just now, here or in another process. */
+function lockedNow(log: Log, name: string): boolean {
+  const v = log.getState(`lock.${name}`), row = v ? rowOf(v) : null;
+  return !!row && lockLive(row);
+}
+
 /** Run one sync at a time; record the result and ping the heartbeat monitor. */
-export async function runSync(cfg: Config, log: Log, opts: { upload?: boolean; qrz?: boolean } = {}) {
+/** `qrz`: the nightly run. `auto`: any other run nobody asked for by hand. */
+export async function runSync(cfg: Config, log: Log, opts: { upload?: boolean; qrz?: boolean; auto?: boolean } = {}) {
   if (running) throw new Error('a sync is already running');
   await writable(log);
   return withLock(log, 'sync', () => runSyncLocked(cfg, log, opts));
@@ -143,16 +154,32 @@ export async function withLock<T>(log: Log, name: string, fn: () => Promise<T>):
   try { return await fn(); } finally { log.unlock(name); }
 }
 
-async function runSyncLocked(cfg: Config, log: Log, opts: { upload?: boolean; qrz?: boolean }) {
+/** Results and errors of runs that found their lock taken over: what they say is the other run's business now. */
+const lostRuns = new WeakSet<object>();
+/** Whether this run is no longer the holder of the sync lock; if so its outcome is remembered as such. */
+async function lost(log: Log, outcome: unknown): Promise<boolean> {
+  await writable(log);
+  if (log.stillMine('sync')) return false;
+  if (outcome && typeof outcome === 'object') lostRuns.add(outcome);
+  return true;
+}
+
+async function runSyncLocked(cfg: Config, log: Log, opts: { upload?: boolean; qrz?: boolean; auto?: boolean }) {
   const started = new Date().toISOString();
   const p = sync(cfg, log, { ...opts, fetchImpl: patientFetch(log) });
   running = p;
   try {
     const res = await p;
+    // stopped part way through the nightly run: not written down, so the start after this one runs what is left
+    if (opts.qrz && isStopping()) return res;
+    // another run took over: it writes down and reports what happened, not this one
+    if (await lost(log, res)) return res;
     log.setState('sync.last', JSON.stringify({ started, finished: new Date().toISOString(), ok: res.ok, result: res }));
     await heartbeat(cfg, res.ok, res.ok ? 'ok' : 'upload problem');
     return res;
   } catch (e) {
+    if (opts.qrz && isStopping()) throw e;
+    if (await lost(log, e)) throw e;
     log.setState('sync.last', JSON.stringify({ started, finished: new Date().toISOString(), ok: false, error: (e as Error).message }));
     await heartbeat(cfg, false, (e as Error).message);
     throw e;
@@ -174,16 +201,14 @@ let qrzRunning: Promise<QrzRunSummary> | null = null;
 /** Whether a QRZ run holds its lock (this process or the CLI, or the nightly chain). */
 function qrzBusy(log: Log): boolean {
   if (qrzRunning) return true;
-  const v = log.getState('lock.qrz');
-  if (!v) return false;
-  try { return Date.now() - Date.parse((JSON.parse(v) as { at: string }).at) < 120 * 60_000; } catch { return false; }
+  return lockedNow(log, 'qrz');
 }
 
 /**
  * POST /api/qrz/sync: start a run; answer with its result when it finishes within `waitMs`, else 202 and the page
  * polls GET /api/qrz (a first run of a large log takes minutes).
  */
-async function startQrz(cfg: Config, log: Log, opts: { station?: string; retryErrors?: boolean }, waitMs = 20_000): Promise<{ status: number; body: unknown }> {
+async function startQrz(cfg: Config, log: Log, opts: { station?: string; retryErrors?: boolean }, waitMs = serviceWaitMs()): Promise<{ status: number; body: unknown }> {
   if (qrzBusy(log)) return { status: 409, body: { error: 'a QRZ sync is already running' } };
   const linked = cfg.qrzLogbooks ?? {};
   if (!Object.keys(linked).length) return { status: 400, body: { error: 'no QRZ logbook is linked: set QRZ_LOGBOOKS (stationId=APIKEY, comma separated)' } };
@@ -203,13 +228,11 @@ let clublogRunning: Promise<ClublogRun> | null = null;
 
 function clublogBusy(log: Log): boolean {
   if (clublogRunning) return true;
-  const v = log.getState('lock.clublog');
-  if (!v) return false;
-  try { return Date.now() - Date.parse((JSON.parse(v) as { at: string }).at) < 120 * 60_000; } catch { return false; }
+  return lockedNow(log, 'clublog');
 }
 
 /** POST /api/clublog/sync: as startQrz. A first run of a large log takes about a minute (batches of 100). */
-async function startClublog(cfg: Config, log: Log, opts: { retryErrors?: boolean }, waitMs = 20_000): Promise<{ status: number; body: unknown }> {
+async function startClublog(cfg: Config, log: Log, opts: { retryErrors?: boolean }, waitMs = serviceWaitMs()): Promise<{ status: number; body: unknown }> {
   if (!cfg.clublogToken) return { status: 400, body: { error: 'Club Log is not linked: set CLUBLOG_TOKEN' } };
   if (clublogBusy(log)) return { status: 409, body: { error: 'a Club Log sync is already running' } };
   await writable(log);
@@ -230,13 +253,11 @@ let hamqthRunning: Promise<HamqthRun> | null = null;
 
 function hamqthBusy(log: Log): boolean {
   if (hamqthRunning) return true;
-  const v = log.getState('lock.hamqth');
-  if (!v) return false;
-  try { return Date.now() - Date.parse((JSON.parse(v) as { at: string }).at) < 120 * 60_000; } catch { return false; }
+  return lockedNow(log, 'hamqth');
 }
 
 /** POST /api/hamqth/sync: as startQrz. A large first run goes as one file; up to 200 changes go one a second. */
-async function startHamqth(cfg: Config, log: Log, opts: { retryErrors?: boolean }, waitMs = 20_000): Promise<{ status: number; body: unknown }> {
+async function startHamqth(cfg: Config, log: Log, opts: { retryErrors?: boolean }, waitMs = serviceWaitMs()): Promise<{ status: number; body: unknown }> {
   if (!cfg.hamqth) return { status: 400, body: { error: 'HamQTH is not linked: set HAMQTH_API_KEY, or HAMQTH_USERNAME and HAMQTH_PASSWORD' } };
   if (hamqthBusy(log)) return { status: 409, body: { error: 'a HamQTH sync is already running' } };
   await writable(log);
@@ -257,13 +278,11 @@ let wrlRunning: Promise<WrlRun> | null = null;
 
 function wrlBusy(log: Log): boolean {
   if (wrlRunning) return true;
-  const v = log.getState('lock.wrl');
-  if (!v) return false;
-  try { return Date.now() - Date.parse((JSON.parse(v) as { at: string }).at) < 120 * 60_000; } catch { return false; }
+  return lockedNow(log, 'wrl');
 }
 
 /** POST /api/wrl/sync: as startQrz. A large first run goes as one file they import in their own time. */
-async function startWrl(cfg: Config, log: Log, opts: { retryErrors?: boolean }, waitMs = 20_000): Promise<{ status: number; body: unknown }> {
+async function startWrl(cfg: Config, log: Log, opts: { retryErrors?: boolean }, waitMs = serviceWaitMs()): Promise<{ status: number; body: unknown }> {
   if (!cfg.wrlKey) return { status: 400, body: { error: 'World Radio League is not linked: set WRL_API_KEY' } };
   if (wrlBusy(log)) return { status: 409, body: { error: 'a World Radio League sync is already running' } };
   await writable(log);
@@ -280,16 +299,7 @@ async function startWrl(cfg: Config, log: Log, opts: { retryErrors?: boolean }, 
   } finally { clearTimeout(timer); }
 }
 
-/** Milliseconds until the next HH:MM local time. */
-export function msUntil(hhmm: string, now = new Date()): number {
-  const [h, m] = hhmm.split(':').map(Number);
-  // Pick the day first, then the time, so a DST jump on one day does not shift the next day's run.
-  for (let add = 0; add <= 2; add++) {
-    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + add, h!, m!, 0, 0);
-    if (next > now) return next.getTime() - now.getTime();
-  }
-  return 24 * 3600 * 1000;
-}
+export { lastSlot, msUntil };
 
 /** Every 5 minutes: install a certificate dropped in the inbox, then upload what was waiting for it. */
 /** The inbox folder and <data>/inbox (uploads from the setup page): a certificate found there is installed. */
@@ -298,7 +308,9 @@ export function watchInbox(cfg: Config, log: Log): void {
     try {
       const res = await processInbox(cfg, log, { p12Password: cfg.p12Password });
       for (const r of res) console.log(`inbox: ${r.file}: ${r.detail}`);
-      if (res.some((r) => r.ok) && !running) await runSync(cfg, log);
+      if (res.some((r) => r.ok) && !running) await retryWaiting(cfg, log, await runSync(cfg, log, { auto: true }));
+      // contacts another process left waiting (the command line, the other server) get their retry too
+      if (!retryTimer && waitingRetry(log)?.due === false) await retryWaiting(cfg, log);
     } catch (e) {
       console.error('inbox check failed:', (e as Error).message);
     }
@@ -318,34 +330,72 @@ export function retryDelay(result: unknown, attempt: number): number | null {
   return RETRY_DELAYS_MS[attempt]!;
 }
 
-/** Run the sync again later when it failed for a reason that fixes itself; the status page shows when. */
-async function retryLater(cfg: Config, log: Log, result: unknown, attempt: number): Promise<void> {
-  const ms = retryDelay(result, attempt), at = new Date(Date.now() + (ms ?? 0)).toISOString();
-  // the timer first: a log another program holds just now may cost the note about it, never the retry
-  if (ms !== null) {
-    setTimeout(async () => {
-      let r: unknown;
-      try { r = await runSync(cfg, log, {}); } catch (e) { r = e; console.error('sync retry failed:', (e as Error).message); }
-      await retryLater(cfg, log, r, attempt + 1);
-    }, ms).unref();
-  }
+let retryTimer: NodeJS.Timeout | null = null;
+/** Which retry is the current one: one that fired just as a newer took its place stops there, so there is one chain. */
+let retryGen = 0;
+function dropRetry(): void {
+  retryGen++;
+  if (retryTimer) clearTimeout(retryTimer);
+  retryTimer = null;
+}
+
+/** A sync by hand (or after a certificate) left contacts waiting: see that they go today. */
+async function retryWaiting(cfg: Config, log: Log, result?: object): Promise<void> {
+  // a run that lost its lock sets nothing over the winner's
+  if (result && lostRuns.has(result)) return;
+  // the sync itself went well: a log another program holds just now must not turn that into an error
   try {
     await writable(log);
+    if (waitingRetry(log)) await retryLater(cfg, log, null, 0);
+  } catch (e) { console.error('contacts that wait for LoTW: no retry set yet:', (e as Error).message); }
+}
+
+/** Run the sync again later, when it failed for a reason that fixes itself or contacts wait for LoTW to show them; the
+ *  status page shows when. Never throws, and sets the timer before it writes anything: a log another program holds just
+ *  now may cost the note about a retry, never the retry. */
+async function retryLater(cfg: Config, log: Log, result: unknown, attempt: number): Promise<void> {
+  // a run that lost its lock leaves the retry to the winner, and a stopping server to the next start
+  if (isStopping() || (result && typeof result === 'object' && lostRuns.has(result))) return;
+  const failed = retryDelay(result, attempt);
+  let waits: ReturnType<typeof waitingRetry> = null, capped = false;
+  try {
+    await writable(log);
+    waits = waitingRetry(log);
+    capped = onlyCapped(log);
+  } catch (e) { console.error('contacts that wait for LoTW could not be read:', (e as Error).message); }
+  // one that could have gone already and did not is tried as often as a failure, no more
+  const waiting = waits && (!waits.due || attempt < RETRY_DELAYS_MS.length) ? waits : null;
+  dropRetry();
+  const ms = failed === null && !waiting ? null : Math.min(failed ?? Infinity, waiting?.inMs ?? Infinity);
+  // waiting for its hour does not use up the tries
+  const next = failed !== null || waiting?.due ? attempt + 1 : attempt;
+  const at = new Date(Date.now() + (ms ?? 0)).toISOString();
+  if (ms !== null) {
+    const my = retryGen;
+    const again = async () => {
+      if (my !== retryGen) return;
+      let r: unknown;
+      try { r = await runSync(cfg, log, { auto: true }); } catch (e) {
+        if (lockHeld(e)) { if (my === retryGen) retryTimer = setTimeout(again, lockedRetryMs()).unref(); return; }
+        r = e; console.error('sync retry failed:', (e as Error).message);
+      }
+      if (my !== retryGen) return;
+      retryTimer = null;
+      await retryLater(cfg, log, r, next);
+    };
+    retryTimer = setTimeout(again, ms).unref();
+  }
+  try {
     if (ms === null) { log.db.prepare("DELETE FROM state WHERE k = 'sync.retry'").run(); return; }
-    log.setState('sync.retry', JSON.stringify({ at, attempt: attempt + 1 }));
-    log.event('sync', false, `LoTW could not be reached; trying again at ${at.slice(11, 16)} UTC (retry ${attempt + 1} of ${RETRY_DELAYS_MS.length})`);
+    log.setState('sync.retry', JSON.stringify({ at, attempt: next }));
+    log.event('sync', failed === null, failed !== null
+      ? `LoTW could not be reached; ${capped ? 'looking' : 'trying'} again at ${at.slice(11, 16)} UTC (retry ${next} of ${RETRY_DELAYS_MS.length})`
+      : `${waiting!.count} QSOs wait for LoTW to show them; syncing again at ${at.slice(11, 16)} UTC`);
   } catch (e) { console.error('the retry could not be written down:', (e as Error).message); }
 }
 
-/** The most recent HH:MM local time at or before `now`. */
-export function lastSlot(hhmm: string, now = new Date()): Date {
-  const [h, m] = hhmm.split(':').map(Number);
-  for (let back = 0; back <= 2; back++) {
-    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back, h!, m!, 0, 0);
-    if (d <= now) return d;
-  }
-  return new Date(now.getTime() - 24 * 3600 * 1000);
-}
+/** The run did not start because one is going on already. */
+const lockHeld = (e: unknown): boolean => /is running|already running/.test((e as Error).message);
 
 /** How long after a start the server waits before a catch-up sync: past the busy first minute, and a deploy that restarts twice runs it once. */
 export const CATCH_UP_DELAY_MS = 2 * 60_000;
@@ -373,13 +423,18 @@ function stateJson(log: Log, k: string): Record<string, unknown> | null {
 
 export function schedule(cfg: Config, log: Log): void {
   const arm = () => {
-    setTimeout(async () => {
+    const night = async () => {
       // the QRZ logbooks, Club Log, HamQTH and World Radio League follow LoTW every night (src/sync.ts), even when LoTW failed
       let r: unknown;
-      try { r = await runSync(cfg, log, { qrz: true }); } catch (e) { r = e; console.error('nightly sync failed:', (e as Error).message); }
+      try { r = await runSync(cfg, log, { qrz: true }); } catch (e) {
+        // another sync holds the lock (the command line, the other server): this run waits for it, it is not dropped
+        if (lockHeld(e)) { setTimeout(night, lockedRetryMs()).unref(); return; }
+        r = e; console.error('nightly sync failed:', (e as Error).message);
+      }
       // whatever goes wrong here, the next night is set
       try { await retryLater(cfg, log, r, 0); } finally { arm(); }
-    }, msUntil(cfg.syncAt));
+    };
+    setTimeout(night, msUntil(cfg.syncAt));
   };
   arm();
   catchUp(cfg, log);
@@ -395,16 +450,23 @@ function catchUp(cfg: Config, log: Log): void {
   console.log(due.nightly
     ? `the ${cfg.syncAt} sync did not run since it was last due: running it at ${at.toISOString().slice(11, 16)} UTC`
     : `a LoTW retry was waiting when the server stopped: running it at ${at.toISOString().slice(11, 16)} UTC`);
-  setTimeout(async () => {
+  const run = async () => {
+    // a sync going on here or in another process: look again when it may be over, not tomorrow
+    if (running) { setTimeout(run, lockedRetryMs()).unref(); return; }
     // things may have moved on meanwhile (a start just before the nightly run, a sync by hand): only what is still due
-    if (running) return;
     const still = missedSync(cfg.syncAt, stateJson(log, 'sync.last'), stateJson(log, 'sync.retry'));
     if (!still || still.nightly !== due.nightly || (!due.nightly && log.getState('sync.retry') !== retryAtStart)) return;
     let r: unknown;
-    try { r = await runSync(cfg, log, due.nightly ? { qrz: true } : {}); } catch (e) { r = e; console.error('catch-up sync failed:', (e as Error).message); }
+    try { r = await runSync(cfg, log, due.nightly ? { qrz: true } : { auto: true }); } catch (e) {
+      if (lockHeld(e)) { setTimeout(run, lockedRetryMs()).unref(); return; }
+      r = e; console.error('catch-up sync failed:', (e as Error).message);
+    }
     await retryLater(cfg, log, r, due.attempt);
-  }, due.inMs).unref();
+  };
+  setTimeout(run, Number(process.env.W1GIV_CATCH_UP_MS) || due.inMs).unref();
 }
+
+const lockedRetryMs = () => Number(process.env.W1GIV_CATCH_UP_MS) || CATCH_UP_DELAY_MS;
 
 /**
  * On every response: no framing (clickjacking), no MIME sniffing, no referrer to other sites, and a CSP that allows
@@ -517,10 +579,17 @@ export function createApp(cfg: Config, log: Log) {
       try { url = new URL(`http://local${req.url ?? '/'}`); } catch { return send(res, 400, { error: 'bad address' }); }
       const p = url.pathname, method = req.method === 'HEAD' ? 'GET' : req.method;
       // the Rust server tells this one that a QSO changed, so uploads start here (loopback and a shared token only)
-      if (method === 'POST' && p === '/api/internal/kick-uploads') {
+      if (p.startsWith('/api/internal/') && (p === '/api/internal/kick-uploads' || p === '/api/internal/sync-rest' || p === '/api/internal/owns')) {
         if (!internalKickAllowed(req.socket.remoteAddress, req.headers['x-w1giv-internal'], process.env.W1GIV_INTERNAL_TOKEN)) return send(res, 403, { error: 'refused' });
-        kickUploads(cfg, log);
-        return send(res, 200, { ok: true });
+        // the timers start HERE, whoever asked: with the Rust server owning the sync, kickUploads would send it back
+        if (method === 'POST' && p === '/api/internal/kick-uploads') {
+          const d = url.searchParams.get('delay'), delay = d !== null && /^\d+$/.test(d) ? Number(d) : undefined;
+          if (url.searchParams.get('only') === 'clublog') kickClublog(cfg, log, delay); else kickUploadsHere(cfg, log, delay);
+          return send(res, 200, { ok: true });
+        }
+        // the part of the nightly run after LoTW, for the Rust server that runs LoTW's part
+        if (method === 'POST' && p === '/api/internal/sync-rest') return send(res, 200, await syncRest(cfg, log, patientFetch(log)));
+        if (method === 'GET' && p === '/api/internal/owns') return send(res, 200, { owns: ownedUnits() });
       }
       const refused = guard(req);
       if (refused) return send(res, refused.status, { error: refused.error });
@@ -640,6 +709,7 @@ export function createApp(cfg: Config, log: Log) {
       if (req.method === 'POST' && p === '/api/sync') {
         if (running) return send(res, 409, { error: 'a sync is already running' });
         const r = await runSync(cfg, log, { upload: url.searchParams.get('upload') !== 'false' });
+        await retryWaiting(cfg, log, r);
         return send(res, 200, r);
       }
       if (method === 'GET' && p === '/api/qrz') return send(res, 200, qrzStatus(cfg, log, qrzBusy(log)));

@@ -11,8 +11,8 @@ type SortKey = 'at' | 'name' | 'freq' | 'seconds' | 'peak';
 const mhz = (hz: number) => (hz / 1e6).toFixed(hz % 1000 ? 4 : 3);
 const dur = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 const STATUS: Record<string, { label: string; cls: string }> = {
-  scanning: { label: 'Scanning', cls: 'chip info' }, holding: { label: 'Signal', cls: 'chip ok' }, paused: { label: 'Paused', cls: 'chip warn' },
-  stopped: { label: 'Stopped', cls: 'chip' }, error: { label: 'Stopped on an error', cls: 'chip bad' },
+  scanning: { label: 'Scanning', cls: 'ss-tag ss-info' }, holding: { label: 'Signal', cls: 'ss-tag ss-good' }, paused: { label: 'Paused', cls: 'ss-tag ss-warn' },
+  stopped: { label: 'Stopped', cls: 'ss-tag' }, error: { label: 'Stopped on an error', cls: 'ss-tag ss-bad' },
 };
 
 function useScanner() {
@@ -49,9 +49,9 @@ function Setup({ lists, onStarted }: { lists: ScannerView['lists']; onStarted: (
       setErr(''); onStarted();
     } catch (x) { setErr((x as Error).message); }
   }
-  const lbl = (t: string, el: React.ReactNode, w = 120) => <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: `1 1 ${w}px`, minWidth: 0 }}><span className="lbl">{t}</span>{el}</label>;
+  const lbl = (t: string, el: React.ReactNode, w = 120) => <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: `1 1 ${w}px`, minWidth: 0 }}><span className="ss-label">{t}</span>{el}</label>;
   return (
-    <form className="card" aria-label="Start a scan" onSubmit={start} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <form className="ss-panel" aria-label="Start a scan" onSubmit={start} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <h2>Start a scan</h2>
         <Seg label="Scan" value={src} options={[{ value: 'memories', label: 'Memory groups' }, { value: 'range', label: 'Frequency range' }]} onChange={setSrc} />
@@ -59,14 +59,14 @@ function Setup({ lists, onStarted }: { lists: ScannerView['lists']; onStarted: (
         {rigs.error ? <span style={{ fontSize: 12, color: 'var(--muted)' }}>Rigs unavailable</span> : ctl.length === 0 && rigs.data ? (
           <span style={{ fontSize: 12, color: 'var(--muted)' }}>No rig is under rig control. Set one up on the <Link to="/rigs">Rigs</Link> page.</span>
         ) : (
-          <select className="inp" aria-label="Rig" value={rig} onChange={(e) => setRig(Number(e.target.value))} style={{ width: 'auto' }}>{ctl.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
+          <select className="ss-input" aria-label="Rig" value={rig} onChange={(e) => setRig(Number(e.target.value))} style={{ width: 'auto' }}>{ctl.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
         )}
       </div>
       {src === 'memories' ? (
         lists.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>No memories yet. Add channels on the <Link to="/memories">Memories</Link> page; each group becomes a scan list.</div> : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 8 }}>
             {lists.map((l) => (
-              <label key={l.group} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 12px', borderRadius: 10, border: '1px solid var(--line2)', background: groups.has(l.group) ? '#F3F8FE' : '#fff', cursor: l.channels ? 'pointer' : 'default', opacity: l.channels ? 1 : 0.55 }}>
+              <label className="ss-check" key={l.group} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 12px', borderRadius: 10, border: '1px solid var(--line)', background: groups.has(l.group) ? 'var(--accent-soft)' : 'var(--surface)', cursor: l.channels ? 'pointer' : 'default', opacity: l.channels ? 1 : 0.55 }}>
                 <input type="checkbox" disabled={!l.channels} checked={groups.has(l.group)} onChange={(e) => { const n = new Set(groups); if (e.target.checked) n.add(l.group); else n.delete(l.group); setGroups(n); }} />
                 <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                   <span style={{ fontWeight: 600, fontSize: 13 }}>{l.group || 'Ungrouped'}</span>
@@ -78,21 +78,21 @@ function Setup({ lists, onStarted }: { lists: ScannerView['lists']; onStarted: (
         )
       ) : (
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-          {lbl('FROM MHZ', <input className="inp m" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} />)}
-          {lbl('TO MHZ', <input className="inp m" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} />)}
-          {lbl('STEP KHZ', <input className="inp m" value={range.step} onChange={(e) => setRange({ ...range, step: e.target.value })} />, 90)}
-          {lbl('MODE', <select className="inp" value={range.mode} onChange={(e) => setRange({ ...range, mode: e.target.value })}>{['FM', 'AM', 'USB', 'LSB', 'CW', 'WFM'].map((m) => <option key={m}>{m}</option>)}</select>, 90)}
+          {lbl('From MHz', <input className="ss-input m" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} />)}
+          {lbl('To MHz', <input className="ss-input m" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} />)}
+          {lbl('Step kHz', <input className="ss-input m" value={range.step} onChange={(e) => setRange({ ...range, step: e.target.value })} />, 90)}
+          {lbl('Mode', <select className="ss-input" value={range.mode} onChange={(e) => setRange({ ...range, mode: e.target.value })}>{['FM', 'AM', 'USB', 'LSB', 'CW', 'WFM'].map((m) => <option key={m}>{m}</option>)}</select>, 90)}
         </div>
       )}
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-        {lbl(`STOP AT ${fmtS(threshold)} (${threshold < 0 ? `${-threshold} dB below S9` : threshold > 0 ? `${threshold} dB over S9` : 'S9'})`, <input type="range" min={-54} max={30} step={6} value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} />, 220)}
-        {lbl('LISTEN PER CHANNEL (ms)', <input className="inp m" value={dwell} onChange={(e) => setDwell(e.target.value)} />, 110)}
-        {lbl('HANG TIME (s)', <input className="inp m" value={hang} onChange={(e) => setHang(e.target.value)} />, 90)}
-        <button className="btn bp" type="submit" disabled={ctl.length === 0 || !!why || nothing}>Start scanning</button>
+        {lbl(`Stop at ${fmtS(threshold)} (${threshold < 0 ? `${-threshold} dB below S9` : threshold > 0 ? `${threshold} dB over S9` : 'S9'})`, <input type="range" min={-54} max={30} step={6} value={threshold} onChange={(e) => setThreshold(Number(e.target.value))} />, 220)}
+        {lbl('Listen per channel (ms)', <input className="ss-input m" value={dwell} onChange={(e) => setDwell(e.target.value)} />, 110)}
+        {lbl('Hang time (s)', <input className="ss-input m" value={hang} onChange={(e) => setHang(e.target.value)} />, 90)}
+        <button className="ss-btn ss-btn-primary" type="submit" disabled={ctl.length === 0 || !!why || nothing}>Start scanning</button>
       </div>
       {why && <div style={{ fontSize: 12, color: 'var(--muted)' }}>{why}</div>}
       <div style={{ fontSize: 12, color: 'var(--muted)' }}>The scan runs on the server and keeps going with this page closed. It retunes the radio, so stop it before you operate.</div>
-      {err && <div role="alert" className="chip bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{err}</div>}
+      {err && <div role="alert" className="ss-tag ss-bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{err}</div>}
     </form>
   );
 }
@@ -112,28 +112,28 @@ function NowHearing({ v, reload }: { v: ScannerView; reload: () => void }) {
     return { db, hot: chunk.some((c) => c.freq === s.current?.freq), locked: chunk.every((c) => s.lockouts.includes(c.freq)), label: chunk[0]!.name };
   });
   return (
-    <section className="card" aria-label="Now hearing" style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <section className="ss-panel" aria-label="Now hearing" style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <h2>Now hearing</h2><span className={st.cls}>{st.label}</span>
         <span style={{ fontSize: 12, color: 'var(--muted)' }}>{s.label} · {s.channels.length} channels · stop at {fmtS(s.threshold)}</span>
         <div style={{ flex: 1 }} />
-        {live && (s.status === 'paused' ? <button className="btn" type="button" onClick={() => act(scannerApi.resume())}>Resume</button> : <button className="btn" type="button" onClick={() => act(scannerApi.pause())}>Hold</button>)}
-        {live && <button className="btn" type="button" onClick={() => act(scannerApi.skip())}>Skip</button>}
-        {live && <button className="btn" type="button" onClick={() => act(scannerApi.lockout())}>Lock out</button>}
-        {live ? <button className="btn bp" type="button" onClick={() => act(scannerApi.stop())}>Stop</button> : null}
+        {live && (s.status === 'paused' ? <button className="ss-btn" type="button" onClick={() => act(scannerApi.resume())}>Resume</button> : <button className="ss-btn" type="button" onClick={() => act(scannerApi.pause())}>Hold</button>)}
+        {live && <button className="ss-btn" type="button" onClick={() => act(scannerApi.skip())}>Skip</button>}
+        {live && <button className="ss-btn" type="button" onClick={() => act(scannerApi.lockout())}>Lock out</button>}
+        {live ? <button className="ss-btn ss-btn-primary" type="button" onClick={() => act(scannerApi.stop())}>Stop</button> : null}
       </div>
       {s.current && (
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flexWrap: 'wrap' }}>
           {s.source === 'range' ? <span className="m" style={{ fontSize: 26, fontWeight: 700 }}>{mhz(s.current.freq)} MHz</span> : <>
             <span style={{ fontSize: 26, fontWeight: 700 }}>{s.current.name}</span>
-            <span className="m" style={{ fontSize: 20, color: 'var(--ink2)' }}>{mhz(s.current.freq)} MHz</span>
+            <span className="m" style={{ fontSize: 20, color: 'var(--ink-2)' }}>{mhz(s.current.freq)} MHz</span>
           </>}
-          <span className="chip">{s.current.mode}</span>
+          <span className="ss-tag">{s.current.mode}</span>
           {s.level !== null && <span className="m" style={{ fontSize: 14 }}>{fmtS(s.level)}</span>}
           {s.status === 'holding' && <span className="m" style={{ fontSize: 14, color: 'var(--muted)' }}>for {dur(held)}</span>}
         </div>
       )}
-      {(s.tx || s.note) && live && <div role="status" className={s.tx ? 'chip warn' : 'chip'} style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{s.tx ? `Holding while you transmit.${s.note ? ` ${s.note}` : ''}` : s.note}</div>}
+      {(s.tx || s.note) && live && <div role="status" className={s.tx ? 'ss-tag ss-warn' : 'ss-tag'} style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{s.tx ? `Holding while you transmit.${s.note ? ` ${s.note}` : ''}` : s.note}</div>}
       {(s.untunable?.length ?? 0) > 0 && (() => {
         const out = s.untunable!.filter((u) => u.why === 'coverage'), ref = s.untunable!.filter((u) => u.why === 'refused');
         const names = (l: typeof out) => l.slice(0, 6).map((u) => u.name).join(', ') + (l.length > 6 ? ` and ${l.length - 6} more` : '');
@@ -142,18 +142,18 @@ function NowHearing({ v, reload }: { v: ScannerView; reload: () => void }) {
           {ref.length > 0 && <div>Locked out, the radio would not tune them: {names(ref)}.</div>}
         </div>;
       })()}
-      {s.error && <div role="alert" className="chip bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{s.error}</div>}
-      <div role="img" aria-label={`Signal per channel, ${bars.length} bars`} style={{ display: 'flex', alignItems: 'flex-end', gap: 2, height: 90, borderBottom: '1px solid var(--line2)' }}>
+      {s.error && <div role="alert" className="ss-tag ss-bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{s.error}</div>}
+      <div role="img" aria-label={`Signal per channel, ${bars.length} bars`} style={{ display: 'flex', alignItems: 'flex-end', gap: 2, height: 90, borderBottom: '1px solid var(--line)' }}>
         {bars.map((b, i) => (
           <div key={i} title={`${b.label}: ${b.db <= -60 ? 'not read yet' : fmtS(b.db)}${b.locked ? ' · locked out' : ''}`}
-            style={{ flex: 1, minWidth: 1, height: `${Math.max(3, Math.round(((b.db + 60) / 90) * 100))}%`, borderRadius: '2px 2px 0 0', background: b.locked ? '#E5E5EA' : b.hot ? 'var(--blue)' : b.db >= s.threshold ? '#34C759' : '#B9D5F6' }} />
+            style={{ flex: 1, minWidth: 1, height: `${Math.max(3, Math.round(((b.db + 60) / 90) * 100))}%`, borderRadius: '2px 2px 0 0', background: b.locked ? 'var(--line)' : b.hot ? 'var(--accent-ink)' : b.db >= s.threshold ? 'var(--data-green)' : 'var(--worked)' }} />
         ))}
       </div>
       <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12, color: 'var(--muted)' }}>
         <span>{s.steps} steps · {s.hits} hits since {new Date(s.startedAt).toLocaleTimeString()}</span>
         {s.lockouts.length > 0 && <span>{s.lockouts.length} locked out: {s.lockouts.slice(0, 6).map(mhz).join(', ')}{s.lockouts.length > 6 ? '…' : ''} <button type="button" onClick={() => act(scannerApi.clearLockouts())} className="linkbtn" aria-label="Clear the lockouts">Clear</button></span>}
       </div>
-      {err && <div role="alert" style={{ fontSize: 12, color: '#9A3D00' }}>{err}</div>}
+      {err && <div role="alert" style={{ fontSize: 12, color: 'var(--warn-ink)' }}>{err}</div>}
     </section>
   );
 }
@@ -177,16 +177,16 @@ function Hits({ hits, scanning, onClear }: { hits: ScanHit[]; scanning: boolean;
     </th>
   );
   return (
-    <section className="card" aria-label="Activity" style={{ overflow: 'hidden' }}>
+    <section className="ss-panel" aria-label="Activity" style={{ overflow: 'hidden' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px 6px' }}><h2>Activity</h2><div style={{ flex: 1 }} />
-        {hits.length > 0 && <button className="btn" type="button" style={{ height: 28 }} onClick={() => void confirm({ title: 'Clear the activity log?', body: `${hits.length} stop${hits.length === 1 ? '' : 's'} on a signal will be forgotten. The log of contacts is not touched.`, action: 'Clear', danger: true }).then((yes) => { if (yes) onClear(); })}>Clear</button>}</div>
-      {hits.length === 0 ? <div className="empty">Nothing heard yet. Each stop on a signal is logged here with how long it lasted.</div> : (
-        <div style={{ overflowX: 'auto', maxHeight: 480, overflowY: 'auto' }}><table>
-          <thead><tr>{th('at', 'Local')}{th('name', 'Channel')}{th('freq', 'MHz')}<th>Mode</th>{th('seconds', 'Length')}{th('peak', 'Peak')}<th><span className="sr">Action</span></th></tr></thead>
+        {hits.length > 0 && <button className="ss-btn" type="button" style={{ height: 28 }} onClick={() => void confirm({ title: 'Clear the activity log?', body: `${hits.length} stop${hits.length === 1 ? '' : 's'} on a signal will be forgotten. The log of contacts is not touched.`, action: 'Clear', danger: true }).then((yes) => { if (yes) onClear(); })}>Clear</button>}</div>
+      {hits.length === 0 ? <div className="ss-empty">Nothing heard yet. Each stop on a signal is logged here with how long it lasted.</div> : (
+        <div style={{ overflowX: 'auto', maxHeight: 480, overflowY: 'auto' }}><table className="ss-table">
+          <thead><tr>{th('at', 'Local')}{th('name', 'Channel')}{th('freq', 'MHz')}<th>Mode</th>{th('seconds', 'Length')}{th('peak', 'Peak')}<th><span className="ss-sr">Action</span></th></tr></thead>
           <tbody>{sorted.map((h) => (
             <tr key={h.id}><td className="m">{new Date(h.at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td>
               <td style={{ fontWeight: 600 }}>{h.name}</td><td className="m">{mhz(h.freq)}</td><td>{h.mode}</td><td className="m">{dur(h.seconds)}</td><td className="m">{h.peak === null ? '' : fmtS(h.peak)}</td>
-              <td style={{ textAlign: 'right' }}><button className="btn" type="button" style={{ height: 26, fontSize: 12, padding: '0 9px' }} disabled={scanning} title={scanning ? 'Stop the scan first: it would move the radio away again' : 'Tunes the radio there and opens the log form. It does not transmit.'} aria-label={`Work ${h.name}`} onClick={() => void tune(h)}>Work</button></td></tr>
+              <td style={{ textAlign: 'right' }}><button className="ss-btn" type="button" style={{ height: 26, fontSize: 12, padding: '0 9px' }} disabled={scanning} title={scanning ? 'Stop the scan first: it would move the radio away again' : 'Tunes the radio there and opens the log form. It does not transmit.'} aria-label={`Work ${h.name}`} onClick={() => void tune(h)}>Work</button></td></tr>
           ))}</tbody>
         </table></div>
       )}
@@ -205,9 +205,9 @@ export default function Scanner() {
         <h1>Scanner</h1>
         <span style={{ fontSize: 13, color: 'var(--muted)' }}>Steps the radio over rig control and stops where it hears something</span>
         <div style={{ flex: 1 }} />
-        {v?.scan && !live && !setup && <button className="btn bp" type="button" onClick={() => setSetup(true)}>New scan</button>}
+        {v?.scan && !live && !setup && <button className="ss-btn ss-btn-primary" type="button" onClick={() => setSetup(true)}>New scan</button>}
       </header>
-      {err && !v ? <div className="card"><Failed error={err.message} retry={load} /></div> : !v ? <div className="card"><Loading /></div> : (
+      {err && !v ? <div className="ss-panel"><Failed error={err.message} retry={load} /></div> : !v ? <div className="ss-panel"><Loading /></div> : (
         <>
           {(!v.scan || setup) && !live && <Setup lists={v.lists} onStarted={() => { setSetup(false); void load(); }} />}
           {v.scan && <NowHearing v={v} reload={load} />}

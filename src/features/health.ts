@@ -7,6 +7,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import type { Config } from '../config.js';
 import type { Log } from '../db.js';
 import { clock, contestsHealth } from '../extras.js';
+import { ownsProblem } from '../owns.js';
 import { ctyInfo } from './dxcc.js';
 import { sourceState } from './nets.js';
 import { satsStatus } from './sats.js';
@@ -65,7 +66,7 @@ export function feeds(cfg: Config, log: Log, now = clock().getTime()): FeedHealt
   const wrl = wrlLast ? JSON.parse(wrlLast) as { finished?: string; ok?: boolean; error?: string } : null;
   add({ id: 'wrl', label: 'World Radio League sync', enabled: !!cfg.wrlKey, okAt: wrl?.ok ? wrl.finished ?? null : null, error: wrl && !wrl.ok ? wrl.error ?? 'last run failed' : null, maxAgeH: 30, alert: false });
 
-  const sol = solarHealth();
+  const sol = solarHealth(log);
   add({ id: 'solar', label: 'Solar (HamQSL)', enabled: true, okAt: sol.okAt, error: sol.error, maxAgeH: 4, alert: true });
 
   const sp = spotSources();
@@ -97,7 +98,20 @@ export function feeds(cfg: Config, log: Log, now = clock().getTime()): FeedHealt
   const w = env.W1GIV_WSJTX_PORT === 'off' || env.W1GIV_WSJTX_PORT === '0' ? null : hubFor(log, cfg).listening;
   add({ id: 'wsjtx', label: 'WSJT-X UDP listener', enabled: !!w, okAt: w && !w.error && w.port ? clock().toISOString() : null, error: w?.error ?? null, maxAgeH: null, alert: true, down: !!w?.error });
 
+  // W1GIV_RUST_OWNS: this server's view (watchOwns) and the Rust server's (it leaves it in the log while it lasts).
+  // Without the variables there is neither, and no entry
+  const here = ownsProblem(), rust = rustOwnsNotice(log);
+  if (here || rust) add({ id: 'units', label: 'Which server runs what', enabled: true, okAt: null, error: [here, rust?.error].filter(Boolean).join('. '), maxAgeH: null, alert: !!here || rust!.alert !== false, down: true });
+
   return out;
+}
+
+/** The Rust server's notice (state `owns.rust`), which it renews while the trouble lasts. */
+function rustOwnsNotice(log: Log): { error: string; alert?: boolean } | null {
+  try {
+    const n = JSON.parse(log.getState('owns.rust') ?? 'null') as { at: string; error: string; alert?: boolean } | null;
+    return n && Date.now() - Date.parse(n.at) < 3 * 60_000 ? n : null;
+  } catch { return null; }
 }
 
 export const health: Feature = {

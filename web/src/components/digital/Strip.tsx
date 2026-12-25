@@ -35,37 +35,37 @@ export function Strip({ qso, best, idle, note, narrow, transmitting, txOn, armed
   useLayoutEffect(() => { if (swap.current.btns !== btns) swap.current = { btns, at: Date.now() }; }, [btns]);
   const settled = () => Date.now() - swap.current.at > 600;
   const stalled = qso?.stage === 'stalled';
-  const bg = !qso ? '#F7F7F9' : stalled ? '#FFF4E5' : transmitting ? '#FFF0F0' : qso.stage === 'done' ? '#EFF9F1' : '#F0F6FE';
+  const bg = !qso ? 'var(--sunken)' : stalled ? 'var(--warn-soft)' : transmitting ? 'var(--bad-soft)' : qso.stage === 'done' ? 'var(--good-soft)' : 'var(--info-soft)';
   const left = qso && qso.triesLimit > 0 && qso.stage === 'calling' ? Math.max(0, qso.triesLimit - qso.tries) : null;
   return (
     <div className="dg-strip">
-      <section className="dg-strip-in" aria-label="Contact now" style={{ background: bg, borderColor: stalled ? '#F3C98B' : transmitting && qso ? '#F0B9BF' : undefined, ...(qso || best ? {} : narrow ? { gridTemplateRows: '1fr 0' } : {}) }}>
+      <section className="dg-strip-in" aria-label="Contact now" style={{ background: bg, borderColor: stalled ? 'var(--warn-ink)' : transmitting && qso ? 'var(--bad-ink)' : undefined, ...(qso || best ? {} : narrow ? { gridTemplateRows: '1fr 0' } : {}) }}>
         {qso ? (
           <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4, justifyContent: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flexWrap: narrow ? 'wrap' : 'nowrap', rowGap: 2 }}>
               <span className="m" style={{ fontSize: 17, fontWeight: 700, whiteSpace: 'nowrap' }}>{qso.stage === 'cq' ? 'CQ' : qso.call}</span>
               {qso.stage !== 'cq' && <Steps step={qso.step} short={narrow} stalled={stalled} />}
-              {left !== null && <span className="dim" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{qso.tries === 0 ? `${qso.triesLimit} ${qso.triesLimit === 1 ? 'try' : 'tries'}` : left ? `${left} ${left === 1 ? 'try' : 'tries'} left` : 'last try'}</span>}
-              {!narrow && qso.stage === 'calling' && qso.hears && qso.hears.kind !== 'weak' && <span className="chip ok dg-ell" title={qso.hears.text}>{qso.hears.text}</span>}
+              {left !== null && <span className="ss-muted" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{qso.tries === 0 ? `${qso.triesLimit} ${qso.triesLimit === 1 ? 'try' : 'tries'}` : left ? `${left} ${left === 1 ? 'try' : 'tries'} left` : 'last try'}</span>}
+              {!narrow && qso.stage === 'calling' && qso.hears && qso.hears.kind !== 'weak' && <span className="ss-tag ss-good dg-ell" title={qso.hears.text}>{qso.hears.text}</span>}
             </div>
-            <div className="dg-ell" role="status" style={{ fontSize: 13 }} title={`${qso.now}. ${qso.next}`}>
-              <b style={{ fontWeight: 600, color: stalled ? '#9A3D00' : transmitting ? '#B0001A' : undefined }}>{qso.now.replace(/\.$/, '')}.</b>{qso.next && <span className="dim"> {qso.next.replace(/\.$/, '')}.</span>}
+            <div className={narrow ? undefined : 'dg-ell'} role="status" style={{ fontSize: 13, ...(narrow ? { overflow: 'hidden', maxHeight: 38 } : {}) }} title={`${qso.now}. ${qso.next}`}>
+              <b style={{ fontWeight: 600, color: stalled ? 'var(--warn-ink)' : transmitting ? 'var(--bad-ink)' : undefined }}>{qso.now.replace(/\.$/, '')}.</b>{qso.next && <span className="ss-muted"> {qso.next.replace(/\.$/, '')}.</span>}
             </div>
           </div>
         ) : (
           <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4, justifyContent: 'center' }}>
             <div className={narrow ? undefined : 'dg-ell'} style={{ fontSize: shown ? 14 : 13, ...(narrow ? { overflow: 'hidden', maxHeight: 38 } : {}) }} title={shown ? `${shown.call}: ${shown.reason}` : idle}>
-              {shown ? <><span className="dim" style={{ fontSize: 12 }}>Call next </span><b className="m" style={{ fontSize: 15 }}>{shown.call}</b>: {shown.reason}</> : <span className="dim">{idle}</span>}
+              {shown ? <><span className="ss-muted" style={{ fontSize: 12 }}>Call next </span><b className="m" style={{ fontSize: 15 }}>{shown.call}</b>: {shown.reason}</> : <span className="ss-muted">{idle}</span>}
             </div>
-            {note && <div className="dg-ell" role="status" title={note.text} style={{ fontSize: 12, color: note.tone === 'bad' ? '#9B0013' : note.tone === 'warn' ? '#9A3D00' : 'var(--ink2)' }}>{note.text}</div>}
+            {note && <div className="dg-ell" role="status" title={note.text} style={{ fontSize: 12, color: note.tone === 'bad' ? 'var(--bad-ink)' : note.tone === 'warn' ? 'var(--warn-ink)' : 'var(--ink-2)' }}>{note.text}</div>}
           </div>
         )}
         <div className="dg-strip-btns" onPointerEnter={() => { over.current = true; }} onPointerLeave={() => { over.current = false; }}>
-          {qso && armed && <span className="chip warn" role="alert" style={{ fontWeight: 600 }}>Click again to drop {armed.drop}</span>}
-          {qso && qso.rescue && <button className="btn bp" title={`Answers "${qso.rescue.message}"`} onClick={() => { if (settled()) onReply(qso); }}>Pick it back up</button>}
-          {qso?.canLog && <button className="btn" title="Both reports went across: put it in the log" onClick={() => onLog(qso.call)}>Log it</button>}
-          {qso && (stalled || (qso.stage === 'done' && qso.canLog)) && !txOn && <button className="btn" title="Stop showing this contact" onClick={() => onDismiss(qso)}>Let it go</button>}
-          {!qso && shown && <button className="btn bp" onClick={() => { if (settled() && Date.now() - changedAt.current > 400) onCall(shown); }}>Call {shown.call}</button>}
+          {qso && armed && <span className="ss-tag ss-warn" role="alert" style={{ fontWeight: 600 }}>Click again to drop {armed.drop}</span>}
+          {qso && qso.rescue && <button className="ss-btn ss-btn-primary" title={`Answers "${qso.rescue.message}"`} onClick={() => { if (settled()) onReply(qso); }}>Pick it back up</button>}
+          {qso?.canLog && <button className="ss-btn" title="Both reports went across: put it in the log" onClick={() => onLog(qso.call)}>Log it</button>}
+          {qso && (stalled || (qso.stage === 'done' && qso.canLog)) && !txOn && <button className="ss-btn" title="Stop showing this contact" onClick={() => onDismiss(qso)}>Let it go</button>}
+          {!qso && shown && <button className="ss-btn ss-btn-primary" onClick={() => { if (settled() && Date.now() - changedAt.current > 400) onCall(shown); }}>Call {shown.call}</button>}
         </div>
       </section>
     </div>

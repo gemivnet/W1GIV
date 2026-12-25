@@ -102,11 +102,13 @@ export async function writePlan(job: Job, c: ScanLink, plan: PlanEntry[], wait?:
       const why = memoryProblem({ freq: p.freq, mode, offset: p.offset, notes: p.notes });
       if (why) throw new Bad(why);
       await waitRx(c, wait);
-      // A CHIRP channel with Duplex off is receive only; written here it would become a normal simplex channel
-      // (a channel receive only on this radio alone, outside its transmit ranges or without the tone, is safe to write:
-      // the radio itself does not transmit there, or only on an amateur frequency the entry allows)
+      // A CHIRP channel with Duplex off is receive only; written here it would become a normal simplex channel.
+      // A channel receive only on this radio alone (outside its transmit ranges, without the tone) is written with a
+      // warning: the entry allows the frequency, but hamlib cannot set a receive only mark, so whether the radio keys
+      // there is up to the radio's own limits
       if (isRxOnly(p.notes, p.duplex)) throw new Bad('this channel is receive only (duplex off), which hamlib cannot set: program it with CHIRP');
       if (p.duplex === 'split') throw new Bad('this channel has its own transmit frequency (split), which hamlib cannot set: program it with CHIRP');
+      if (p.rxOnly) warn.push('this radio can still transmit here: W1GIV\'s receive only mark is not written');
       const toneNote = p.toneMode === 'DTCS' ? `DCS ${String(p.dtcs ?? '').padStart(3, '0')} ${p.dtcsPolarity || 'NN'}` : p.toneMode === 'Cross' ? `Cross ${p.crossMode}` : chirpToneNote(p.notes);
       if (toneNote) warn.push(`it has ${toneNote}, which is not written: set that tone on the radio or with CHIRP`);
       await c.command('V VFOA');

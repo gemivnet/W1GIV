@@ -14,7 +14,7 @@ export async function loadTune(): Promise<Record<string, Result>> {
 /** "40m" and "40M" are one band. */
 export const sameBand = (a: string, b: string) => a.trim().toUpperCase() === b.trim().toUpperCase();
 
-export const swrTone = (s: number | null) => (s === null ? 'chip warn' : s >= 3 ? 'chip bad' : s >= 2 ? 'chip warn' : 'chip ok');
+export const swrTone = (s: number | null) => (s === null ? 'ss-tag ss-warn' : s >= 3 ? 'ss-tag ss-bad' : s >= 2 ? 'ss-tag ss-warn' : 'ss-tag ss-good');
 
 /** A check as a chip: "1.32", "1.10 to 2.40", or that no SWR was read. */
 export function tuneWords(r: Result): { text: string; cls: string } {

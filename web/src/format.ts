@@ -22,12 +22,12 @@ export const rst = (q: Qso) => {
 export type StateKind = 'confirmed' | 'matched' | 'there' | 'sent' | 'waiting' | 'off' | 'problem';
 export interface ServiceState { label: string; kind: StateKind; cls: string; title: string }
 export function lotw(q: Qso): ServiceState {
-  if (q.lotw.confirmed) return { label: 'Confirmed', kind: 'confirmed', cls: 'chip ok', title: `${q.call} confirmed it${q.lotw.confirmedOn ? ` ${q.lotw.confirmedOn}` : ''}` };
+  if (q.lotw.confirmed) return { label: 'Confirmed', kind: 'confirmed', cls: 'ss-tag ss-good', title: `${q.call} confirmed it${q.lotw.confirmedOn ? ` ${q.lotw.confirmedOn}` : ''}` };
   const m: Record<LotwStatus, ServiceState> = {
-    new: { label: 'To upload', kind: 'waiting', cls: 'chip warn', title: 'Goes to LoTW with the next upload' },
-    uploaded: { label: 'Uploaded', kind: 'sent', cls: 'chip info', title: 'Sent, not seen in LoTW yet' },
-    in_lotw: { label: 'In LoTW', kind: 'there', cls: 'chip info', title: `${q.call} has not confirmed it` },
-    not_for_upload: { label: 'Held', kind: 'off', cls: 'chip', title: q.lotw.problem ?? 'Not sent to LoTW' },
+    new: { label: 'To upload', kind: 'waiting', cls: 'ss-tag ss-warn', title: 'Goes to LoTW with the next upload' },
+    uploaded: { label: 'Uploaded', kind: 'sent', cls: 'ss-tag ss-info', title: 'Sent, not seen in LoTW yet' },
+    in_lotw: { label: 'In LoTW', kind: 'there', cls: 'ss-tag ss-info', title: `${q.call} has not confirmed it` },
+    not_for_upload: { label: 'Held', kind: 'off', cls: 'ss-tag', title: q.lotw.problem ?? 'Not sent to LoTW' },
   };
   return m[q.lotw.status];
 }

@@ -257,90 +257,90 @@ export default function Logbook() {
         <label style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
           <span style={{ position: 'absolute', left: 10, display: 'flex' }}><Icon name="search" size={14} color="var(--muted)" width={2} /></span>
           <input aria-label="Search log" placeholder="Call, grid, state, note" value={text} onChange={(e) => setText(e.target.value)}
-            style={{ height: 32, width: 240, border: '1px solid var(--field)', borderRadius: 8, padding: '0 10px 0 30px', font: 'inherit', fontSize: 13 }} />
+            style={{ height: 32, width: 240, border: '1px solid var(--line-strong)', borderRadius: 8, padding: '0 10px 0 30px', font: 'inherit', fontSize: 13 }} />
         </label>
-        <button className="btn bp" type="button" aria-expanded={!!add} onClick={() => setAdd(add ? '' : '1')}>{add ? 'Close the form' : 'Add QSO'}</button>
+        <button className="ss-btn ss-btn-primary" type="button" aria-expanded={!!add} onClick={() => setAdd(add ? '' : '1')}>{add ? 'Close the form' : 'Add QSO'}</button>
         <input ref={file} type="file" accept=".adi,.adif,.txt" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
-        <button className="btn" disabled={!!busy} onClick={() => file.current?.click()}>{busy === 'import' ? 'Importing…' : 'Import ADIF'}</button>
-        <a className="btn" href={exportAll} download>Export ADIF</a>
+        <button className="ss-btn" disabled={!!busy} onClick={() => file.current?.click()}>{busy === 'import' ? 'Importing…' : 'Import ADIF'}</button>
+        <a className="ss-btn" href={exportAll} download>Export ADIF</a>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginLeft: narrow ? undefined : 'auto' }}>
-        <button className="btn" disabled={!!busy} onClick={pull}>{busy === 'pull' ? 'Pulling…' : 'Pull from LoTW'}</button>
-        <button className="btn" disabled={!!busy || !waiting} title={waiting ? 'Sign and send what is waiting to LoTW' : 'Nothing is waiting for LoTW'} onClick={() => void upload()}>{busy === 'upload' ? 'Uploading…' : waiting ? `Upload ${n(waiting)} now` : 'Upload now'}</button>
-        {qrzOn && <button className="btn" disabled={!!busy || qrzState.data?.running} onClick={() => void syncQrz()}>{busy === 'qrz' ? 'Syncing…' : 'Sync QRZ'}</button>}
-        {clState.data?.linked && <button className="btn" disabled={!!busy || clState.data.running} title="Send what Club Log is missing, including QSOs it refused before" onClick={() => void syncClublog()}>{busy === 'clublog' ? 'Syncing…' : 'Sync Club Log'}</button>}
-        {hqState.data?.linked && <button className="btn" disabled={!!busy || hqState.data.running} title="Send what HamQTH is missing, including QSOs it refused before. HamQTH emails you when more than 200 go at once" onClick={() => void syncHamqth()}>{busy === 'hamqth' ? 'Syncing…' : 'Sync HamQTH'}</button>}
-        {wrlState.data?.linked && <button className="btn" disabled={!!busy || wrlState.data.running} title="Send what World Radio League is missing, including QSOs it refused before" onClick={() => void syncWrl()}>{busy === 'wrl' ? 'Syncing…' : 'Sync WRL'}</button>}
+        <button className="ss-btn" disabled={!!busy} onClick={pull}>{busy === 'pull' ? 'Pulling…' : 'Pull from LoTW'}</button>
+        <button className="ss-btn" disabled={!!busy || !waiting} title={waiting ? 'Sign and send what is waiting to LoTW' : 'Nothing is waiting for LoTW'} onClick={() => void upload()}>{busy === 'upload' ? 'Uploading…' : waiting ? `Upload ${n(waiting)} now` : 'Upload now'}</button>
+        {qrzOn && <button className="ss-btn" disabled={!!busy || qrzState.data?.running} onClick={() => void syncQrz()}>{busy === 'qrz' ? 'Syncing…' : 'Sync QRZ'}</button>}
+        {clState.data?.linked && <button className="ss-btn" disabled={!!busy || clState.data.running} title="Send what Club Log is missing, including QSOs it refused before" onClick={() => void syncClublog()}>{busy === 'clublog' ? 'Syncing…' : 'Sync Club Log'}</button>}
+        {hqState.data?.linked && <button className="ss-btn" disabled={!!busy || hqState.data.running} title="Send what HamQTH is missing, including QSOs it refused before. HamQTH emails you when more than 200 go at once" onClick={() => void syncHamqth()}>{busy === 'hamqth' ? 'Syncing…' : 'Sync HamQTH'}</button>}
+        {wrlState.data?.linked && <button className="ss-btn" disabled={!!busy || wrlState.data.running} title="Send what World Radio League is missing, including QSOs it refused before" onClick={() => void syncWrl()}>{busy === 'wrl' ? 'Syncing…' : 'Sync WRL'}</button>}
         </div>
       </PageHeader>
 
       <StatusCard stamp={cardStamp} />
 
-      {add && <section className="card" aria-label="Add a QSO" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {add && <section className="ss-panel" aria-label="Add a QSO" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
         <h2>Add a QSO</h2><AddQso draft="logbook.add" onSaved={reload} />
       </section>}
 
       {undo > 0 && (
         <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13, display: 'flex', gap: 10, alignItems: 'center' }}>QSO deleted.
-          <button className="btn" type="button" onClick={() => void api.restoreQso(undo).then((r) => { refresh(); go(`/qso/${r.id}`); }, (e: Error) => { setNote(e.message); setUndo(''); })}>Undo</button>
+          <button className="ss-btn" type="button" onClick={() => void api.restoreQso(undo).then((r) => { refresh(); go(`/qso/${r.id}`); }, (e: Error) => { setNote(e.message); setUndo(''); })}>Undo</button>
         </div>
       )}
       <Imports stamp={stamp} onUndone={reload} />
       {note && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{note}</div>}
       {!!held.data && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>
         {held.data} QSO{held.data === 1 ? '' : 's'} from WSJT-X {held.data === 1 ? 'is' : 'are'} held for review and not in the log yet. <Link to="/digital">Review on the Digital page</Link>.</div>}
-      {view === 'upload' && lastUp && !lastUp.ok && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13, color: '#9A3D00' }}>
-        The last LoTW upload failed ({date(lastUp.at)} {utc(lastUp.at)} UTC): {lastUp.summary}.{status?.retry ? ` The server tries again at ${utc(status.retry.at)} UTC.` : ' It tries again with the nightly sync.'}</div>}
+      {view === 'upload' && lastUp && !lastUp.ok && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13, color: 'var(--warn-ink)' }}>
+        The last LoTW upload failed ({date(lastUp.at)} {utc(lastUp.at)} UTC): {lastUp.summary}.{status?.retry ? ` The server ${lastUp.summary.includes('sent again by the nightly sync') ? 'looks' : 'tries'} again at ${utc(status.retry.at)} UTC.` : ' It tries again with the nightly sync.'}</div>}
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <Seg label="Saved views" value={view as View} options={VIEWS} onChange={filter(setViewQ)} />
         <div style={{ width: 1, height: 20, background: 'var(--line)', margin: '0 4px' }} />
-        <select className="flt" aria-label="Station" value={station} onChange={(e) => filter(setStationQ)(e.target.value)}>
+        <select className="ss-input flt" aria-label="Station" value={station} onChange={(e) => filter(setStationQ)(e.target.value)}>
           <option value="">Station: All</option>
           {stations.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           {station && !stName(station) && <option value={station}>{station === 'unassigned' ? 'No station' : station}</option>}
         </select>
-        <select className="flt" aria-label="Band" value={bandF} onChange={(e) => filter(setBandQ)(e.target.value)}>
+        <select className="ss-input flt" aria-label="Band" value={bandF} onChange={(e) => filter(setBandQ)(e.target.value)}>
           <option value="">Band: All</option>
           {facets.data?.bands.map((b) => <option key={b} value={b}>{band(b)}</option>)}
         </select>
-        <select className="flt" aria-label="Mode" value={modeF} onChange={(e) => filter(setModeQ)(e.target.value)}>
+        <select className="ss-input flt" aria-label="Mode" value={modeF} onChange={(e) => filter(setModeQ)(e.target.value)}>
           <option value="">Mode: All</option>
           {facets.data?.modes.map((m) => <option key={m} value={m}>{m}</option>)}
         </select>
-        <select className="flt" aria-label="Confirmed" value={confirmed} onChange={(e) => filter(setConfirmedQ)(e.target.value)} disabled={view === 'unconfirmed'}>
+        <select className="ss-input flt" aria-label="Confirmed" value={confirmed} onChange={(e) => filter(setConfirmedQ)(e.target.value)} disabled={view === 'unconfirmed'}>
           <option value="">Confirmed: Any</option><option value="yes">Confirmed</option><option value="no">Not confirmed</option>
         </select>
-        {qrzOn && <select className="flt" aria-label="QRZ logbook" value={qrzF} onChange={(e) => filter(setQrzQ)(e.target.value)}>
+        {qrzOn && <select className="ss-input flt" aria-label="QRZ logbook" value={qrzF} onChange={(e) => filter(setQrzQ)(e.target.value)}>
           {QRZ_F.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>}
-        {clOn && <select className="flt" aria-label="Club Log" value={clF} onChange={(e) => filter(setClQ)(e.target.value)}>
+        {clOn && <select className="ss-input flt" aria-label="Club Log" value={clF} onChange={(e) => filter(setClQ)(e.target.value)}>
           {CL_F.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>}
-        {hqOn && <select className="flt" aria-label="HamQTH" value={hqF} onChange={(e) => filter(setHqQ)(e.target.value)}>
+        {hqOn && <select className="ss-input flt" aria-label="HamQTH" value={hqF} onChange={(e) => filter(setHqQ)(e.target.value)}>
           {HQ_F.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>}
-        {wrlOn && <select className="flt" aria-label="World Radio League" value={wrlF} onChange={(e) => filter(setWrlQ)(e.target.value)}>
+        {wrlOn && <select className="ss-input flt" aria-label="World Radio League" value={wrlF} onChange={(e) => filter(setWrlQ)(e.target.value)}>
           {WRL_F.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>}
         <div style={{ flex: 1 }} />
-        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}>
+        <label className="ss-check" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink-2)' }}>
           <input type="checkbox" checked={archive} onChange={(e) => filter(setArchiveQ)(e.target.checked ? '1' : '0')} />Show archive stations
         </label>
       </div>
 
       {sel.size > 0 && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, background: 'var(--ink)', color: '#fff', borderRadius: 10, padding: '8px 10px 8px 14px', fontSize: 13, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, background: 'var(--ink)', color: 'var(--page)', borderRadius: 10, padding: '8px 10px 8px 14px', fontSize: 13, flexWrap: 'wrap' }}>
           <span style={{ fontWeight: 600 }}>{n(sel.size)} selected</span>
-          {allOn && sel.size < matches && <button className="btn" style={{ background: 'var(--ink2)', borderColor: 'var(--ink2)', color: '#fff', height: 28 }} disabled={!!busy} onClick={() => void selectAll()}>Select all {n(matches)} that match</button>}
+          {allOn && sel.size < matches && <button className="ss-btn" style={{ background: 'var(--ink-2)', borderColor: 'var(--ink-2)', color: 'var(--page)', height: 28 }} disabled={!!busy} onClick={() => void selectAll()}>Select all {n(matches)} that match</button>}
           <div style={{ flex: 1 }} />
-          <button className="btn" style={{ background: 'var(--ink2)', borderColor: 'var(--ink2)', color: '#fff', height: 28 }} onClick={() => setSel(new Set())}>Clear</button>
-          <button className="btn" style={{ background: 'var(--ink2)', borderColor: 'var(--ink2)', color: '#fff', height: 28 }} onClick={exportSelected}>Export ADIF</button>
+          <button className="ss-btn" style={{ background: 'var(--ink-2)', borderColor: 'var(--ink-2)', color: 'var(--page)', height: 28 }} onClick={() => setSel(new Set())}>Clear</button>
+          <button className="ss-btn" style={{ background: 'var(--ink-2)', borderColor: 'var(--ink-2)', color: 'var(--page)', height: 28 }} onClick={exportSelected}>Export ADIF</button>
         </div>
       )}
 
-      <section className="card" aria-label="Contacts" style={{ overflow: 'hidden' }}>
+      <section className="ss-panel" aria-label="Contacts" style={{ overflow: 'hidden' }}>
         {list.error ? <Failed error={list.error} retry={list.reload} /> : !list.data ? <Loading /> : rows.length === 0 ? (
-          <div className="empty">{page > 0 ? <>Nothing on this page. <button className="btn" onClick={() => setPage(0)}>First page</button></> : 'No contacts match.'}</div>
+          <div className="ss-empty">{page > 0 ? <>Nothing on this page. <button className="ss-btn" onClick={() => setPage(0)}>First page</button></> : 'No contacts match.'}</div>
         ) : (
           <div style={{ overflowX: 'auto' }}>
             <style>{`
@@ -350,7 +350,7 @@ export default function Logbook() {
               @media (max-width: 1240px) { .lb-t .lb2 { display: none; } }
               @media (max-width: 820px) { .lb-t th, .lb-t td { padding: 8px 4px; font-size: 12px; } .lb-t th:first-child, .lb-t td:first-child { padding-left: 8px; } .lb-t th:last-child, .lb-t td:last-child { padding-right: 8px; } }
             `}</style>
-            <table className="lb-t">
+            <table className="ss-table lb-t">
               <thead><tr>
                 <th style={{ width: 20 }}><input type="checkbox" aria-label="Select all on this page" checked={allOn} onChange={() => setSel(allOn ? new Set() : new Set(rows.map((r) => r.id)))} /></th>
                 <th>{wide ? 'Date' : 'UTC'}</th>{wide && <th>UTC</th>}<th>Call</th>{wide && <><th style={{ width: '34%' }}>Name · place</th><th className="lb2" style={{ textAlign: 'right' }}>Distance</th></>}{wide ? <><th>Band</th><th>Mode</th><th className="lb2">RST</th>{showRig && <th className="lb3">Rig</th>}{showAnt && <th className="lb3">Antenna</th>}</> : <th>Band</th>}{showPwr && <th className="lb3">Power</th>}{showStation && <th className="lb2">Station</th>}<th className="sv">LoTW</th>{qrzOn && <th className="sv">QRZ</th>}{clOn && <th className="sv" title="Club Log">{wide ? 'Club Log' : 'CL'}</th>}{hqOn && <th className="sv" title="HamQTH">{wide ? 'HamQTH' : 'HQ'}</th>}{wrlOn && <th className="sv" title="World Radio League">WRL</th>}
@@ -368,13 +368,13 @@ export default function Logbook() {
                   const w = wide ? whoOf(r) : null;
                   const bust = r.fields.APP_W1GIV_BUSTED === 'Y';
                   return (
-                    <tr key={r.id} className="click" tabIndex={0} aria-label={`${r.call}, ${band(r.band)} ${mode(r)}, ${date(r.time)} ${utc(r.time)} UTC`} onKeyDown={(e) => rowKey(e, r.id)} style={{ background: sel.has(r.id) ? '#F3F8FE' : old ? '#FAFAFB' : undefined }} onClick={() => open(r.id)}>
+                    <tr key={r.id} className="click" tabIndex={0} aria-label={`${r.call}, ${band(r.band)} ${mode(r)}, ${date(r.time)} ${utc(r.time)} UTC`} onKeyDown={(e) => rowKey(e, r.id)} style={{ background: sel.has(r.id) ? 'var(--accent-soft)' : old ? 'var(--sunken)' : undefined }} onClick={() => open(r.id)}>
                       <td onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${r.call}`} checked={sel.has(r.id)} onChange={() => toggle(r.id)} /></td>
                       <td className="m" title={st ? `${st.name} · ${st.grid}` : undefined} style={{ color: dim, whiteSpace: 'nowrap' }}><Link to={qsoUrl(r.id, search)} tabIndex={-1} onClick={(e) => e.stopPropagation()} style={{ color: 'inherit', textDecoration: 'none' }}>{wide ? date(r.time) : `${shortDate(r.time)} ${utc(r.time)}`}</Link></td>
                       {wide && <td className="m" style={{ color: dim }}>{utc(r.time)}</td>}
-                      <td className="m" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}><CallLink call={r.call} style={{ color: 'var(--ink)', textDecoration: bust ? 'line-through' : 'none' }} />{bust && <span className="chip bad" style={{ marginLeft: 6 }} title="A busted call: it does not count for awards">Busted</span>}</td>
+                      <td className="m" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}><CallLink call={r.call} style={{ color: 'var(--ink)', textDecoration: bust ? 'line-through' : 'none' }} />{bust && <span className="ss-tag ss-bad" style={{ marginLeft: 6 }} title="A busted call: it does not count for awards">Busted</span>}</td>
                       {wide && w && <>
-                        <td style={{ fontSize: 12, color: w.holder ? 'var(--muted)' : 'var(--ink2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 0 }} title={[w.text, w.title].filter(Boolean).join('\n')}>{w.text}</td>
+                        <td style={{ fontSize: 12, color: w.holder ? 'var(--muted)' : 'var(--ink-2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 0 }} title={[w.text, w.title].filter(Boolean).join('\n')}>{w.text}</td>
                         <td className="m lb2" style={{ fontSize: 12, color: dim, whiteSpace: 'nowrap', textAlign: 'right' }} title={r.fields.GRIDSQUARE}>{gridPath(stName(r.station)?.grid, r.fields.GRIDSQUARE)}</td>
                       </>}
                       {wide ? <><td>{band(r.band)}</td><td>{mode(r)}</td></> : <td>{band(r.band)} {mode(r)}</td>}
@@ -382,7 +382,7 @@ export default function Logbook() {
                       {showRig && <td className="lb3 cut" title={r.fields.MY_RIG} style={{ color: dim, whiteSpace: 'nowrap' }}>{r.fields.MY_RIG ?? ''}</td>}
                       {showAnt && <td className="lb3 cut" title={r.fields.MY_ANTENNA} style={{ color: dim, whiteSpace: 'nowrap' }}>{r.fields.MY_ANTENNA ?? ''}</td>}</>}
                       {showPwr && <td className="m lb3" style={{ color: dim }}>{r.fields.TX_PWR ? `${Math.round(Number(r.fields.TX_PWR))} W` : ''}</td>}
-                      {showStation && <td className="lb2" style={{ whiteSpace: 'nowrap' }}><span className={old ? 'chip' : 'chip info'}>{st ? `${st.grid}${old ? ' · archive' : ''}` : r.station}</span></td>}
+                      {showStation && <td className="lb2" style={{ whiteSpace: 'nowrap' }}><span className={old ? 'ss-tag' : 'ss-tag ss-info'}>{st ? `${st.grid}${old ? ' · archive' : ''}` : r.station}</span></td>}
                       <td className="sv"><StatusIcon service="LoTW" state={l} /></td>
                       {qrzOn && <td className="sv"><StatusIcon service="QRZ" state={z} /></td>}
                       {clOn && <td className="sv"><StatusIcon service="Club Log" state={k} /></td>}
@@ -401,8 +401,8 @@ export default function Logbook() {
             <span>Showing {n(page * PAGE + 1)}–{n(Math.min((page + 1) * PAGE, list.data.total))} of {n(list.data.total)}</span>
             <div style={{ flex: 1 }} />
             <span>Archive rows are history: nothing new is logged or uploaded there.</span>
-            <button className="btn" style={{ height: 28 }} disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
-            <button className="btn" style={{ height: 28 }} disabled={(page + 1) * PAGE >= list.data.total} onClick={() => setPage(page + 1)}>Next</button>
+            <button className="ss-btn" style={{ height: 28 }} disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
+            <button className="ss-btn" style={{ height: 28 }} disabled={(page + 1) * PAGE >= list.data.total} onClick={() => setPage(page + 1)}>Next</button>
           </div>
         )}
       </section>

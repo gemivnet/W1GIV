@@ -58,7 +58,9 @@ export function zAt(run: Run, f: number): rf.Cx | null {
   if (!s?.g) return null;
   // magnitude and phase separately: through a long line the reflection turns 40-60 degrees between points, and a straight
   // line between them in the complex plane cuts the corner (the 1090 MHz marker read SWR 1.58 beside a curve at 1.62)
-  const i = Math.max(0, Math.min(s.f.length - 2, s.f.findIndex((x) => x > f) - 1));
+  // no point lies above f at the last frequency of the sweep: that is the last interval, not the first
+  const above = s.f.findIndex((x) => x > f);
+  const i = above < 0 ? s.f.length - 2 : Math.max(0, above - 1);
   const t = Math.max(0, Math.min(1, (f - s.f[i]!) / (s.f[i + 1]! - s.f[i]!)));
   const m0 = Math.hypot(s.g.re[i]!, s.g.im[i]!), m1 = Math.hypot(s.g.re[i + 1]!, s.g.im[i + 1]!);
   const p0 = Math.atan2(s.g.im[i]!, s.g.re[i]!);

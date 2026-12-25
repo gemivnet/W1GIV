@@ -1,0 +1,42 @@
+[package]
+name = "w1giv-station"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["full"] }
+async-trait = "0.1"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+ed25519-dalek = "2"
+gethostname = "1"
+if-addrs = "0.13"
+regex = "1"
+sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+
+[target.'cfg(windows)'.dependencies]
+# Windows talks TLS through the system (schannel, the Windows certificate store): no C toolchain, no aws-lc
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "native-tls"] }
+serialport = { version = "4", default-features = false }
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
+windows = { version = "0.62", features = [
+  "Win32_Devices_FunctionDiscovery", "Win32_Foundation", "Win32_Media", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints",
+  "Win32_Security", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Registry", "Win32_System_Threading",
+  "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+  "Win32_System_Diagnostics_ToolHelp", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_Devices_Properties", "Win32_UI_Shell_PropertiesSystem",
+  "Win32_System_Memory", "Win32_Storage_FileSystem", "Win32_System_Console",
+] }
+
+[dev-dependencies]
+tempfile = "3"

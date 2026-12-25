@@ -32,8 +32,6 @@
   "devDependencies": {
     "@changesets/cli": "^3.2.0",
     "@eslint/js": "^9",
-    "@fontsource/inter": "^5",
-    "@fontsource/jetbrains-mono": "^5",
     "@types/node": "^24.0.0",
     "@types/react": "^19",
     "@types/react-dom": "^19",
@@ -46,6 +44,7 @@
     "postject": "1.0.0-alpha.6",
     "react": "^19",
     "react-dom": "^19",
+    "stylesheet": "https://github.com/gemivnet/stylesheet/archive/refs/tags/v1.0.2.tar.gz",
     "tsx": "^4.23.16",
     "typescript": "^5.9.0",
     "typescript-eslint": "^8"

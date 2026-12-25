@@ -733,9 +733,10 @@ receive audio to it and plays a picture into the radio's sound card. No SSTV pro
     - Cells that a spreadsheet could run as a formula are written safely.
 - **Write memories into a radio** over rigctld: frequency, mode, repeater shift and offset, tone or tone squelch, each
   channel read back and reported verified, with its previous contents kept. Names are not written (hamlib has no
-  portable way), channels go into the bank selected on the radio, and receive-only, split, DCS and cross tone channels
-  are left to CHIRP, each named in the job's report. A radio whose profile lacks the tone gets the channel without
-  it.
+  portable way), channels go into the bank selected on the radio, and receive-only entries, split, DCS and cross tone
+  channels are left to CHIRP, each named in the job's report. A radio whose profile lacks the tone gets the channel
+  without it. A channel that is receive only on that radio alone (outside its transmit ranges, or without its tone) is
+  written with a warning that the radio can still transmit there.
 - **Read memories from a radio**, up to 1000 channels at a time, into the library and the radio's channels.
 - **Memory jobs run on the server**, one per radio, with WSJT-X taken off transmit first and a wait for the radio to
   stop transmitting before each channel.

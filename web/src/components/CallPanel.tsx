@@ -45,7 +45,7 @@ const whereIs = (i: CallInfo): Promise<{ state: string | null } | null> =>
 function Archived({ rows }: { rows: Qso[] }) {
   const { stations } = useApp();
   const names = [...new Set(rows.filter((q) => !busted(q)).map((q) => q.station))].filter((id) => stations.some((s) => s.id === id && s.archive)).map((id) => stations.find((s) => s.id === id)!.name);
-  return names.length ? <div className="dim" style={{ fontSize: 12 }}>Also worked from {names.join(' and ')}, not counted.</div> : null;
+  return names.length ? <div className="ss-muted" style={{ fontSize: 12 }}>Also worked from {names.join(' and ')}, not counted.</div> : null;
 }
 
 const busted = (q: Qso) => q.fields.APP_W1GIV_BUSTED === 'Y';
@@ -67,7 +67,7 @@ function Path({ l, info, logged }: { l: Lookup | undefined; info: CallInfo; logg
   if (!to) return null;
   const p = pathTo(from, to);
   const rough = !heard && !home && (point ? l?.from.lat === 'cty' : !log);
-  return <div style={{ fontSize: 13 }}><b className="m">{miles(p.km)}</b> at <b className="m">{Math.round(p.bearing)}°</b> {rough ? <span className="dim">to the middle of {l?.entity ?? 'the country'}</span> : <span className="dim">{heard ? `to ${info.grid!.toUpperCase()}, as heard` : !home && !point && log ? `to ${logged}, from your log` : ''}</span>}</div>;
+  return <div style={{ fontSize: 13 }}><b className="m">{miles(p.km)}</b> at <b className="m">{Math.round(p.bearing)}°</b> {rough ? <span className="ss-muted">to the middle of {l?.entity ?? 'the country'}</span> : <span className="ss-muted">{heard ? `to ${info.grid!.toUpperCase()}, as heard` : !home && !point && log ? `to ${logged}, from your log` : ''}</span>}</div>;
 }
 
 function Worked({ rows }: { rows: Qso[] }) {
@@ -81,14 +81,14 @@ function Worked({ rows }: { rows: Qso[] }) {
     <>
       <div style={{ fontSize: 13 }}>Worked {good.length === 1 ? 'once' : `${good.length} times`}, last {date(good[0]!.time)}.{good.some((q) => q.lotw.confirmed) ? '' : ' Not confirmed on LoTW.'}</div>
       <div style={{ overflowX: 'auto' }}>
-        <table className="cp-table">
+        <table className="ss-table cp-table">
           <thead><tr><th>Band, last</th><th>QSL</th></tr></thead>
           <tbody>{lines.map((l) => {
             const q = l[0]!, lotw = l.some((x) => x.lotw.confirmed), qrz = l.some((x) => x.qrz?.status === 'confirmed');
             return (
               <tr key={`${q.band}${modeName(q)}`}>
-                <td>{bandName(q.band)} {modeName(q)}{l.length > 1 ? <span className="dim"> ×{l.length}</span> : null}<div className="m" style={{ whiteSpace: 'nowrap', fontSize: 11 }}><Link to={`/qso/${q.id}`} title="Open this contact">{date(q.time)}</Link></div></td>
-                <td><span style={{ display: 'inline-flex', flexDirection: 'column', gap: 3, alignItems: 'flex-start' }}>{lotw ? <span className="chip ok" style={{ padding: '0 5px' }}>LoTW</span> : null}{qrz ? <span className="chip ok" style={{ padding: '0 5px' }}>QRZ</span> : null}{!lotw && !qrz ? <span className="dim">no</span> : null}</span></td>
+                <td>{bandName(q.band)} {modeName(q)}{l.length > 1 ? <span className="ss-muted"> ×{l.length}</span> : null}<div className="m" style={{ whiteSpace: 'nowrap', fontSize: 11 }}><Link to={`/qso/${q.id}`} title="Open this contact">{date(q.time)}</Link></div></td>
+                <td><span style={{ display: 'inline-flex', flexDirection: 'column', gap: 3, alignItems: 'flex-start' }}>{lotw ? <span className="ss-tag ss-good" style={{ padding: '0 5px' }}>LoTW</span> : null}{qrz ? <span className="ss-tag ss-good" style={{ padding: '0 5px' }}>QRZ</span> : null}{!lotw && !qrz ? <span className="ss-muted">no</span> : null}</span></td>
               </tr>
             );
           })}</tbody>
@@ -130,38 +130,38 @@ function Panel({ info, path }: { info: CallInfo; path: string }) {
       {!narrow && <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}><UtcClock size={30} /><TxMeter /></div>}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <h2 className="m" style={{ fontSize: 24, flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{info.call}</h2>
-        {narrow && path === '/digital' && <button type="button" className="btn br" onClick={() => void halt()}>Halt TX</button>}
-        <button type="button" className="btn" aria-label={`Close ${info.call}`} onClick={closeCall}>Close</button>
+        {narrow && path === '/digital' && <button type="button" className="ss-btn ss-btn-danger" onClick={() => void halt()}>Halt TX</button>}
+        <button type="button" className="ss-btn" aria-label={`Close ${info.call}`} onClick={closeCall}>Close</button>
       </div>
 
       <div aria-live="polite" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-        {look.error && !l ? <div className="dim" style={{ fontSize: 13 }}>Lookup failed: {look.error} <button type="button" className="btn" onClick={look.reload}>Try again</button></div>
-          : !l ? <div className="dim" style={{ fontSize: 13 }}>Looking up…</div> : (
+        {look.error && !l ? <div className="ss-muted" style={{ fontSize: 13 }}>Lookup failed: {look.error} <button type="button" className="ss-btn" onClick={look.reload}>Try again</button></div>
+          : !l ? <div className="ss-muted" style={{ fontSize: 13 }}>Looking up…</div> : (
             <>
               <div style={{ fontSize: 16, fontWeight: 600 }}>{l.name ?? (l.found ? 'No name listed' : 'Name not known')}</div>
               {place && <div style={{ fontSize: 13 }}>{place}</div>}
               <Path l={l} info={info} logged={[...(rows ?? []), ...old].find((q) => q.fields.GRIDSQUARE)?.fields.GRIDSQUARE} />
-              {l.utcOffset !== undefined && <div className="dim" style={{ fontSize: 13 }}>Their time {localTime(l.utcOffset)}</div>}
-              {qsl && <div className="dim" style={{ fontSize: 13 }}>QSL: {qsl}</div>}
+              {l.utcOffset !== undefined && <div className="ss-muted" style={{ fontSize: 13 }}>Their time {localTime(l.utcOffset)}</div>}
+              {qsl && <div className="ss-muted" style={{ fontSize: 13 }}>QSL: {qsl}</div>}
             </>
           )}
       </div>
 
       <section aria-label="Needed for" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-        {needs === undefined ? (aw.error || look.error ? <span className="dim" style={{ fontSize: 13 }}>What it is needed for is not known right now.</span> : null)
-          : needs === null ? <span className="dim" style={{ fontSize: 13 }}>Country not known, so no award check.</span>
-          : needs.map((x) => <span key={x.text} className={x.tone === 'new' ? 'chip info' : x.tone === 'unconfirmed' ? 'chip warn' : 'chip'} style={{ whiteSpace: 'normal', height: 'auto', minHeight: 22 }}>{x.text}</span>)}
+        {needs === undefined ? (aw.error || look.error ? <span className="ss-muted" style={{ fontSize: 13 }}>What it is needed for is not known right now.</span> : null)
+          : needs === null ? <span className="ss-muted" style={{ fontSize: 13 }}>Country not known, so no award check.</span>
+          : needs.map((x) => <span key={x.text} className={x.tone === 'new' ? 'ss-tag ss-info' : x.tone === 'unconfirmed' ? 'ss-tag ss-warn' : 'ss-tag'} style={{ whiteSpace: 'normal', height: 'auto', minHeight: 22 }}>{x.text}</span>)}
       </section>
 
       <section aria-label="Contacts" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {past.error ? <div className="dim" style={{ fontSize: 13 }}>Log not loaded: {past.error}</div> : !rows ? <div className="dim" style={{ fontSize: 13 }}>Checking the log…</div> : <><Worked rows={rows} /><Archived rows={old} /></>}
+        {past.error ? <div className="ss-muted" style={{ fontSize: 13 }}>Log not loaded: {past.error}</div> : !rows ? <div className="ss-muted" style={{ fontSize: 13 }}>Checking the log…</div> : <><Worked rows={rows} /><Archived rows={old} /></>}
       </section>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <Link className="btn bp" to={workUrl(info)} style={{ justifyContent: 'center' }} title="Fills in the log form. It does not tune or transmit.">Open in log form</Link>
+        <Link className="ss-btn ss-btn-primary" to={workUrl(info)} style={{ justifyContent: 'center' }} title="Fills in the log form. It does not tune or transmit.">Open in log form</Link>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <Link className="btn" to={logbookUrl(baseCall(info.call))} style={{ flex: 1, justifyContent: 'center' }}>See in logbook</Link>
-          <a className="btn" href={qrzUrl(info.call)} target="_blank" rel="noreferrer" style={{ flex: 1, justifyContent: 'center' }}>Open on QRZ</a>
+          <Link className="ss-btn" to={logbookUrl(baseCall(info.call))} style={{ flex: 1, justifyContent: 'center' }}>See in logbook</Link>
+          <a className="ss-btn" href={qrzUrl(info.call)} target="_blank" rel="noreferrer" style={{ flex: 1, justifyContent: 'center' }}>Open on QRZ</a>
         </div>
       </div>
     </aside>

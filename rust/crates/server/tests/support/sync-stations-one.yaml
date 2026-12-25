@@ -1,0 +1,16 @@
+# One profile, for the World Radio League default-logbook cases. Invented data only.
+callsign: N0CALL
+stations:
+  - id: home
+    name: New home
+    grid: DM79wa
+    from: 2024-01-01
+    dxcc: 291
+    state: CO
+    county: Denver
+    cq_zone: 4
+    itu_zone: 7
+    rig: Example 100
+    antenna: Dipole
+    upload: true
+    tqsl_location: Home DM79wa

@@ -17,6 +17,7 @@ import { gunzipSync } from 'node:zlib';
 import type { Log } from '../db.js';
 import { resolveCall, usCqZone, type Resolved } from './dxcc.js';
 import { lookupChanged } from '../extras.js';
+import { rustInternal, rustOwns } from '../owns.js';
 import { Reply, type Feature } from './types.js';
 
 export type LookupSource = 'qrz' | 'fcc' | 'callook' | 'cty';
@@ -242,14 +243,15 @@ export function parseCallook(json: unknown): Hit | null {
 }
 
 async function callook(call: string, f: typeof fetch): Promise<Hit | null> {
-  const res = await f(`https://callook.info/${encodeURIComponent(call)}/json`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15_000) });
+  const base = process.env.W1GIV_CALLOOK_URL || 'https://callook.info';
+  const res = await f(`${base}/${encodeURIComponent(call)}/json`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15_000) });
   if (!res.ok) throw new Error(`callook HTTP ${res.status}`);
   return parseCallook(await res.json());
 }
 
 // ── QRZ XML ────────────────────────────────────────────────────────────
 
-const QRZ_URL = 'https://xmldata.qrz.com/xml/current/';
+const QRZ_URL = () => process.env.W1GIV_QRZ_XML_URL || 'https://xmldata.qrz.com/xml/current/';
 
 export interface QrzParsed { key?: string; error?: string; message?: string; callsign?: Record<string, string> }
 
@@ -328,20 +330,36 @@ export function qrzFields(c: Record<string, string>): Hit {
   return { fields, raw: c, notes: fields.grid && geo && geo !== 'user' ? { grid: `QRZ location from ${geo}` } : undefined };
 }
 
+/**
+ * An error text of QRZ's with the password and the session key taken out, however they are written: it is shown on the
+ * page, kept and logged, and QRZ (or whatever answers in its place) can repeat back what it was sent.
+ */
+export function redact(text: string, secrets: (string | null)[]): string {
+  const forms = new Set<string>();
+  for (const s of secrets) {
+    if (!s) continue;
+    for (const f of [s, new URLSearchParams({ s }).toString().slice(2), encodeURIComponent(s)]) {
+      forms.add(f);
+      forms.add(f.replace(/%[0-9A-F]{2}/g, (x) => x.toLowerCase()));
+    }
+  }
+  return [...forms].sort((a, b) => b.length - a.length).reduce((t, f) => t.split(f).join('[hidden]'), text);
+}
+
 /** QRZ XML client: logs in once, keeps the session key, logs in again when QRZ says the session is gone. */
 export class Qrz {
   private key: string | null = null;
   constructor(private user: string, private pass: string, private f: typeof fetch = fetch) {}
 
   private async get(params: Record<string, string>): Promise<QrzParsed> {
-    const res = await this.f(`${QRZ_URL}?${new URLSearchParams(params)}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15_000) });
+    const res = await this.f(`${QRZ_URL()}?${new URLSearchParams(params)}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15_000) });
     if (!res.ok) throw new Error(`QRZ HTTP ${res.status}`);
     return parseQrz(await res.text());
   }
 
   private async login(): Promise<void> {
     const p = await this.get({ username: this.user, password: this.pass, agent: UA });
-    if (!p.key) throw new Error(`QRZ login: ${p.error ?? 'no session key'}`);
+    if (!p.key) throw new Error(`QRZ login: ${redact(p.error ?? 'no session key', [this.pass])}`);
     this.key = p.key;
   }
 
@@ -356,7 +374,7 @@ export class Qrz {
     }
     if (p.callsign) return qrzFields(p.callsign);
     if (p.error && /not found/i.test(p.error)) return null;
-    throw new Error(`QRZ: ${p.error ?? 'no record and no error'}`);
+    throw new Error(`QRZ: ${redact(p.error ?? 'no record and no error', [this.pass, this.key])}`);
   }
 }
 
@@ -365,6 +383,22 @@ let qrzCreds = '';
 function qrzFor(user: string, pass: string, f: typeof fetch): Qrz {
   if (!qrzClient || qrzCreds !== `${user}\n${pass}` || f !== fetch) { qrzClient = new Qrz(user, pass, f); qrzCreds = `${user}\n${pass}`; }
   return qrzClient;
+}
+
+/**
+ * QRZ asked through the Rust server, which holds the one session when it owns `lookup` (W1GIV_RUST_OWNS). Never falls
+ * back to asking here: that would be a second session.
+ */
+async function rustQrz(call: string): Promise<Hit | null> {
+  const r = rustInternal();
+  if (!r) throw new Error('the Rust server asks QRZ, and W1GIV_RUST_URL is not set');
+  // longer than a login, a query, a new login and the query again (15 s each)
+  const res = await fetch(`${r.url}/api/internal/qrz-lookup?call=${encodeURIComponent(call)}`,
+    { method: 'POST', headers: { 'x-w1giv-internal': r.token }, signal: AbortSignal.timeout(75_000) });
+  if (!res.ok) throw new Error(`the Rust server answered ${res.status}`);
+  const b = (await res.json()) as { hit?: Hit | null; error?: string };
+  if (b.error !== undefined) throw new Error(b.error);
+  return b.hit ?? null;
 }
 
 // ── cty ────────────────────────────────────────────────────────────────
@@ -493,7 +527,8 @@ export async function lookupCall(log: Log, input: string, opts: LookupOptions = 
   const homeEntity = home === call ? resolved : resolveCall(log, home);
   const usCall = homeEntity ? FCC_DXCC.has(homeEntity.dxcc) : /^[AKNW]/.test(home);
 
-  const qrzP = qrz ? cached(log, home, 'qrz', now, refresh, () => qrzFor(qrz.user, qrz.pass, f).lookup(home), (h) => (h.raw ? qrzFields(h.raw) : null))
+  const viaRust = opts.qrz === undefined && !opts.fetch && rustOwns('lookup');
+  const qrzP = qrz ? cached(log, home, 'qrz', now, refresh, () => (viaRust ? rustQrz(home) : qrzFor(qrz.user, qrz.pass, f).lookup(home)), (h) => (h.raw ? qrzFields(h.raw) : null))
     : Promise.resolve({ hit: null, status: { source: 'qrz', status: 'skipped', detail: 'QRZ_USERNAME and QRZ_PASSWORD not set' } as SourceStatus });
 
   let fcc: SourceStatus;

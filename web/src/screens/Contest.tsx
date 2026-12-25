@@ -40,7 +40,7 @@ function until(start: string, now: number) {
 /** Open this contest's log, or the form for a new one filled in from its title. */
 function StartLog({ title }: { title: string }) {
   const { go } = useRouter();
-  return <button type="button" className="btn" style={{ height: 28, fontSize: 12, padding: '0 9px' }} aria-label={`Log ${title}`} onClick={() => {
+  return <button type="button" className="ss-btn" style={{ height: 28, fontSize: 12, padding: '0 9px' }} aria-label={`Log ${title}`} onClick={() => {
     go(`/contest?start=${encodeURIComponent(title)}`);
     setTimeout(() => document.getElementById('contest-log')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
   }}>Log it</button>;
@@ -49,7 +49,7 @@ function StartLog({ title }: { title: string }) {
 function ContestRow({ c, now, live }: { c: ContestItem; now: number; live?: boolean }) {
   const t = span(c);
   return (
-    <li style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: '9px 0', borderTop: '1px solid var(--line2)' }}>
+    <li style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: '9px 0', borderTop: '1px solid var(--line)' }}>
       <div style={{ flex: 1, minWidth: 0 }}>
         <a href={c.link} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13, fontWeight: 600, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
           {c.title}<Icon name="external" size={12} width={2} />
@@ -58,7 +58,7 @@ function ContestRow({ c, now, live }: { c: ContestItem; now: number; live?: bool
           {t.local && <span>{t.local}</span>}{t.local && <span aria-hidden="true"> · </span>}<span className="m" style={{ whiteSpace: 'nowrap' }}>{t.utc}</span>
         </div>
       </div>
-      {live ? <span className="chip ok">{left(c.end, now) || 'On now'}</span> : c.start ? <span className="chip">{until(c.start, now)}</span> : null}
+      {live ? <span className="ss-tag ss-good">{left(c.end, now) || 'On now'}</span> : c.start ? <span className="ss-tag">{until(c.start, now)}</span> : null}
       <StartLog title={c.title} />
     </li>
   );
@@ -77,7 +77,7 @@ function Calendar() {
     .sort((a, b) => (a.start ? Date.parse(a.start) : Infinity) - (b.start ? Date.parse(b.start) : Infinity));
 
   return (
-    <section className="card" aria-label="Contest calendar" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <section className="ss-panel" aria-label="Contest calendar" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <h2>Contest calendar</h2>
         <Seg label="Contests" value={major ? 'Major' : 'All'} options={['Major', 'All'] as const} onChange={(v) => setMajor(v === 'Major')} />
@@ -88,14 +88,14 @@ function Calendar() {
       {cal.error ? <Failed error={`contest calendar unavailable (${cal.error})`} retry={cal.reload} /> : !cal.data ? <Loading what="Loading the contest calendar" /> : (
         <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', alignItems: 'flex-start' }}>
           <div style={{ flex: '1 1 300px', minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2 }}><span className="lbl">ON NOW</span><span className="chip ok" style={{ height: 18, fontSize: 11 }}>{onNow.length}</span></div>
-            {onNow.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)', padding: '9px 0', borderTop: '1px solid var(--line2)' }}>Nothing running right now.</div> : (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2 }}><span className="ss-label">On now</span><span className="ss-tag ss-good" style={{ height: 18, fontSize: 11 }}>{onNow.length}</span></div>
+            {onNow.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)', padding: '9px 0', borderTop: '1px solid var(--line)' }}>Nothing running right now.</div> : (
               <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>{onNow.map((c) => <ContestRow key={c.link + c.title} c={c} now={now} live />)}</ul>
             )}
           </div>
           <div style={{ flex: '2 1 420px', minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2 }}><span className="lbl">COMING UP</span><span className="chip" style={{ height: 18, fontSize: 11 }}>{next.length}</span></div>
-            {next.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)', padding: '9px 0', borderTop: '1px solid var(--line2)' }}>No contests listed for the next few days.</div> : (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2 }}><span className="ss-label">Coming up</span><span className="ss-tag" style={{ height: 18, fontSize: 11 }}>{next.length}</span></div>
+            {next.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)', padding: '9px 0', borderTop: '1px solid var(--line)' }}>No contests listed for the next few days.</div> : (
               <ul style={{ listStyle: 'none', margin: 0, padding: 0, ...(narrow ? {} : { maxHeight: 340, overflowY: 'auto' as const }) }}>{next.map((c) => <ContestRow key={c.link + c.title} c={c} now={now} />)}</ul>
             )}
           </div>
@@ -147,8 +147,8 @@ function NewSession({ onMade, startTitle }: { onMade: (s: Session) => void; star
   const fields = d?.sent.filter((f) => f.kind !== 'rst' && f.kind !== 'serial') ?? [];
   // Readable labels; the value sent is the Cabrillo CATEGORY-* keyword.
   const sel = (k: string, opts: [string, string][]) => (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">{k.toUpperCase()}</span>
-      <select className="inp" value={cat[k] ?? ''} onChange={(e) => setCat({ ...cat, [k]: e.target.value })}>{opts.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="ss-label">{k[0]!.toUpperCase() + k.slice(1)}</span>
+      <select className="ss-input" value={cat[k] ?? ''} onChange={(e) => setCat({ ...cat, [k]: e.target.value })}>{opts.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
   );
   async function start(e: FormEvent) {
     e.preventDefault();
@@ -159,23 +159,23 @@ function NewSession({ onMade, startTitle }: { onMade: (s: Session) => void; star
     try { onMade(await contestApi.create({ def: d.id, title: title || d.name, sent, category: cat, ...(cabName ? { cabrillo: cabName } : {}) })); } catch (x) { setErr((x as Error).message); }
   }
   return (
-    <form className="card" aria-label="Start a contest" onSubmit={start} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <form className="ss-panel" aria-label="Start a contest" onSubmit={start} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><h2>{startTitle ? `Log ${startTitle}` : 'Log a contest'}</h2>
         {!startTitle && sug.data?.length ? <span style={{ fontSize: 12, color: 'var(--muted)' }}>On now or soon: {sug.data.map((x) => (x.sessions > 1 ? `${x.title}, ${x.sessions} sessions` : x.title)).join('; ')}</span> : null}</div>
       {defs.error ? <Failed error={defs.error} retry={defs.reload} /> : !defs.data ? <Loading /> : (
         <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 12 }}>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">CONTEST RULES</span>
-              <select className="inp" value={def || 'GENERIC'} onChange={(e) => { setDef(e.target.value); setSent({}); }}>{defs.data.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">NAME</span>
-              <input className="inp" value={title} placeholder={d?.name} onChange={(e) => setTitle(e.target.value)} /></label>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">CABRILLO CONTEST NAME</span>
-              <input className="inp m" value={cabName} placeholder="Automatic" aria-invalid={!nameOk} maxLength={32}
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="ss-label">Contest rules</span>
+              <select className="ss-input" value={def || 'GENERIC'} onChange={(e) => { setDef(e.target.value); setSent({}); }}>{defs.data.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="ss-label">Name</span>
+              <input className="ss-input" value={title} placeholder={d?.name} onChange={(e) => setTitle(e.target.value)} /></label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="ss-label">Cabrillo contest name</span>
+              <input className="ss-input m" value={cabName} placeholder="Automatic" aria-invalid={!nameOk} maxLength={32}
                 title="Leave it empty and the name follows the contest and the mode you work. Type the sponsor's name for a state QSO party (OH-QSO-PARTY)."
                 onChange={(e) => setCabName(e.target.value.toUpperCase().replace(/\s+/g, '-'))} /></label>
             {fields.map((f) => (
-              <label key={f.key} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="lbl">YOU SEND: {f.label.toUpperCase()}</span>
-                <input className="inp m" value={sent[f.key] ?? ''} onChange={(e) => setSent({ ...sent, [f.key]: e.target.value.toUpperCase() })} /></label>
+              <label key={f.key} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}><span className="ss-label">You send: {f.label}</span>
+                <input className="ss-input m" value={sent[f.key] ?? ''} onChange={(e) => setSent({ ...sent, [f.key]: e.target.value.toUpperCase() })} /></label>
             ))}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 12 }}>
@@ -186,8 +186,8 @@ function NewSession({ onMade, startTitle }: { onMade: (s: Session) => void; star
           </div>
           {d?.note && <div className={d.generic ? 'soft' : undefined} style={d.generic ? { fontSize: 13, padding: '8px 12px' } : { fontSize: 12, color: 'var(--muted)' }}>{d.generic && <b>Generic scoring. </b>}{d.note}</div>}
           {begins && Date.parse(begins) > Date.now() && <div className="soft" style={{ fontSize: 13, padding: '8px 12px' }}>It starts {stampZ(begins)}, {until(begins, Date.now())}. You can set the log up now; a QSO before then would not count.</div>}
-          {err && <div role="status" className="chip bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{err}</div>}
-          <div><button className="btn bp" type="submit">Start logging</button></div>
+          {err && <div role="status" className="ss-tag ss-bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{err}</div>}
+          <div><button className="ss-btn ss-btn-primary" type="submit">Start logging</button></div>
         </>
       )}
     </form>
@@ -332,13 +332,13 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
   return (
     <div onKeyDown={onKey} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <span className="btn" style={{ cursor: 'default' }}><span style={{ fontWeight: 600 }}>{s.title}</span>
+        <span className="ss-btn" style={{ cursor: 'default' }}><span style={{ fontWeight: 600 }}>{s.title}</span>
           <span style={{ color: 'var(--muted)' }}>{[s.category.operator, s.category.power, s.category.mode].filter(Boolean).map((x) => x.toLowerCase().replace(/-/g, ' ')).join(' · ')}</span></span>
-        <span className={s.endedAt ? 'chip' : 'chip ok'}>{s.endedAt ? 'Ended' : 'Logging'}</span>
+        <span className={s.endedAt ? 'ss-tag' : 'ss-tag ss-good'}>{s.endedAt ? 'Ended' : 'Logging'}</span>
         <div style={{ flex: 1 }} />
-        <span className="chip m">{online ? `${rigFreq(rs!.freq ?? 0)} · ${mode}` : 'Rig not connected: band and mode set here'}</span>
-        <a className="btn" href={contestApi.cabrilloUrl(id)} download title={`CONTEST: ${s.cabrillo}`}>Export Cabrillo</a>
-        {!s.endedAt && <button className="btn" type="button" onClick={() => void end()}>End contest</button>}
+        <span className="ss-tag m">{online ? `${rigFreq(rs!.freq ?? 0)} · ${mode}` : 'Rig not connected: band and mode set here'}</span>
+        <a className="ss-btn" href={contestApi.cabrilloUrl(id)} download title={`CONTEST: ${s.cabrillo}`}>Export Cabrillo</a>
+        {!s.endedAt && <button className="ss-btn" type="button" onClick={() => void end()}>End contest</button>}
       </div>
 
       {wait > 0 && !s.endedAt && <div className="soft" role="status" style={{ fontSize: 13, padding: '10px 14px' }}><b>Not started.</b> {s.title} starts {stampZ(s.from!)}, {until(s.from!, Date.now())}. A QSO before then does not count.</div>}
@@ -347,47 +347,47 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
       {offBand && !s.endedAt && (
         <div className="soft" role="status" style={{ fontSize: 13, padding: '10px 14px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           <span style={{ flex: '1 1 220px' }}><b>The radio is on {band.toLowerCase()}.</b> This contest uses {d.bands.map((b) => b.toLowerCase()).join(', ')}.</span>
-          <button type="button" className="btn" onClick={goBand}>Go to {d.bands[0]!.toLowerCase()}</button>
+          <button type="button" className="ss-btn" onClick={goBand}>Go to {d.bands[0]!.toLowerCase()}</button>
         </div>
       )}
       {d.generic && <div className="soft" style={{ fontSize: 13, padding: '10px 14px' }}><b>Generic scoring.</b> {d.note}</div>}
 
       <div className="ct-stats" style={{ display: 'grid', gridTemplateColumns: 'repeat(5,minmax(0,1fr))', gap: 12 }}>
-        <div className="card" style={{ padding: '12px 14px' }}><div className="lbl">QSOS</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{n(stats.qsos)}</div></div>
-        <div className="card" style={{ padding: '12px 14px' }}><div className="lbl">MULTS</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{d.multName ? stats.mults : '·'}</div></div>
-        <div className="card" style={{ padding: '12px 14px' }}><div className="lbl">{d.generic ? 'POINTS (GENERIC)' : 'CLAIMED SCORE'}</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{n(stats.score)}</div></div>
-        <div className="card" style={{ padding: '12px 14px' }}><div className="lbl">RATE · LAST 10</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{stats.rate10}<span style={{ fontSize: 13, color: 'var(--muted)', fontWeight: 500 }}> /hr</span></div></div>
-        <div className="card" style={{ padding: '12px 14px' }}><div className="lbl">RATE · LAST 60</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{stats.rate60}<span style={{ fontSize: 13, color: 'var(--muted)', fontWeight: 500 }}> /hr</span></div></div>
+        <div className="ss-panel" style={{ padding: '12px 14px' }}><div className="ss-label">QSOs</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{n(stats.qsos)}</div></div>
+        <div className="ss-panel" style={{ padding: '12px 14px' }}><div className="ss-label">Mults</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{d.multName ? stats.mults : '·'}</div></div>
+        <div className="ss-panel" style={{ padding: '12px 14px' }}><div className="ss-label">{d.generic ? 'Points (generic)' : 'Claimed score'}</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{n(stats.score)}</div></div>
+        <div className="ss-panel" style={{ padding: '12px 14px' }}><div className="ss-label">Rate · last 10</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{stats.rate10}<span style={{ fontSize: 13, color: 'var(--muted)', fontWeight: 500 }}> /hr</span></div></div>
+        <div className="ss-panel" style={{ padding: '12px 14px' }}><div className="ss-label">Rate · last 60</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{stats.rate60}<span style={{ fontSize: 13, color: 'var(--muted)', fontWeight: 500 }}> /hr</span></div></div>
       </div>
 
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <div style={{ flex: '1 1 600px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <form className="card" aria-label="Entry" onSubmit={submit} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <form className="ss-panel" aria-label="Entry" onSubmit={submit} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
             {!online && (
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                <select className="inp" aria-label="Band" value={manBand} onChange={(e) => setManBand(e.target.value)} style={{ width: 'auto' }}>{d.bands.map((b) => <option key={b} value={b}>{b.toLowerCase()}</option>)}</select>
-                <select className="inp" aria-label="Mode" value={manMode} onChange={(e) => setManMode(e.target.value)} style={{ width: 'auto' }}>{d.modes.filter((m) => m !== 'SSB').map((m) => <option key={m}>{m}</option>)}</select>
-                <input className="inp m" aria-label="Frequency in kHz" placeholder="kHz (optional)" value={manFreq} onChange={(e) => setManFreq(e.target.value.replace(/[^\d.]/g, ''))} style={{ width: 140 }} />
+                <select className="ss-input" aria-label="Band" value={manBand} onChange={(e) => setManBand(e.target.value)} style={{ width: 'auto' }}>{d.bands.map((b) => <option key={b} value={b}>{b.toLowerCase()}</option>)}</select>
+                <select className="ss-input" aria-label="Mode" value={manMode} onChange={(e) => setManMode(e.target.value)} style={{ width: 'auto' }}>{d.modes.filter((m) => m !== 'SSB').map((m) => <option key={m}>{m}</option>)}</select>
+                <input className="ss-input m" aria-label="Frequency in kHz" placeholder="kHz (optional)" value={manFreq} onChange={(e) => setManFreq(e.target.value.replace(/[^\d.]/g, ''))} style={{ width: 140 }} />
               </div>
             )}
             {radioMode === 'DATA' && digital.length > 1 && (
               <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, flexWrap: 'wrap' }}>The radio is on a data mode. Which one?
-                <select className="inp" value={mode === 'DATA' ? '' : mode} onChange={(e) => setDataMode(e.target.value)} style={{ width: 'auto' }}><option value="">Pick one</option>{digital.map((m) => <option key={m}>{m}</option>)}</select></label>
+                <select className="ss-input" value={mode === 'DATA' ? '' : mode} onChange={(e) => setDataMode(e.target.value)} style={{ width: 'auto' }}><option value="">Pick one</option>{digital.map((m) => <option key={m}>{m}</option>)}</select></label>
             )}
             <div className="ct-entry" style={{ display: 'grid', gridTemplateColumns: `2fr ${rf.map(() => '1fr').join(' ')}`, gap: 12 }}>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}><span className="lbl">CALL</span>
-                <input ref={callRef} className="inp m" autoFocus autoComplete="off" spellCheck={false} value={call} onChange={(e) => setCall(e.target.value.toUpperCase().replace(/\s/g, ''))}
-                  style={{ ...inp, ...(dupe ? { borderColor: '#C93400', boxShadow: '0 0 0 3px #FBE3D3' } : {}) }} /></label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}><span className="ss-label">Call</span>
+                <input ref={callRef} className="ss-input m" autoFocus autoComplete="off" spellCheck={false} value={call} onChange={(e) => setCall(e.target.value.toUpperCase().replace(/\s/g, ''))}
+                  style={{ ...inp, ...(dupe ? { borderColor: 'var(--warn-ink)', boxShadow: '0 0 0 3px var(--warn-soft)' } : {}) }} /></label>
               {rf.map((f) => (
-                <label key={f.key} style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}><span className="lbl">{f.label.toUpperCase()}</span>
-                  <input className="inp m" autoComplete="off" value={rcvd[f.key] ?? ''} placeholder={f.kind === 'rst' ? rstOf(mode) : chk?.hints?.[f.key] ? `${chk.hints[f.key]}?` : ''}
+                <label key={f.key} style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}><span className="ss-label">{f.label}</span>
+                  <input className="ss-input m" autoComplete="off" value={rcvd[f.key] ?? ''} placeholder={f.kind === 'rst' ? rstOf(mode) : chk?.hints?.[f.key] ? `${chk.hints[f.key]}?` : ''}
                     title={chk?.hints?.[f.key] ? 'A guess from the call area. Type the zone they send.' : undefined}
                     onChange={(e) => setRcvd({ ...rcvd, [f.key]: e.target.value.toUpperCase() })} style={inp} /></label>
               ))}
             </div>
             {dupe ? (
-              <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#FFF0E0', borderRadius: 10, padding: '10px 12px', fontSize: 13, color: '#7A3100' }}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9A3D00" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 3l10 18H2z M12 10v5 M12 18h.01" /></svg>
+              <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 10, background: 'var(--warn-soft)', borderRadius: 10, padding: '10px 12px', fontSize: 13, color: 'var(--warn-ink)' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--warn-ink)" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 3l10 18H2z M12 10v5 M12 18h.01" /></svg>
                 <span><span style={{ fontWeight: 600 }}>Dupe.</span> <CallLink call={C} /> worked on {dupe.band.toLowerCase()} {dupe.mode} at {hhmmZ(dupe.ts)} UTC. Press Enter to log anyway (0 points).</span>
               </div>
             ) : chk && C.length >= 3 ? (
@@ -395,32 +395,32 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
                 {[chk.entity, chk.points ? `${chk.points} pts` : '', chk.newMults.length ? `new mult ${chk.newMults.join(', ')}` : '', chk.worked.length ? `worked on ${chk.worked.map((w) => w.band.toLowerCase()).join(', ')}` : ''].filter(Boolean).join(' · ') || 'Not worked yet.'}
               </div>
             ) : null}
-            {chk && chk.problems.length > 0 && C.length >= 3 && <div role="alert" style={{ background: '#FFF0E0', borderRadius: 10, padding: '10px 12px', fontSize: 13, color: '#7A3100' }}><b>Check:</b> {chk.problems.join('; ')}.</div>}
-            {msg && <div role="status" aria-live="polite" style={{ fontSize: 13, color: msg.startsWith('Not logged') ? '#9A3D00' : 'var(--ink2)' }}>{msg}</div>}
+            {chk && chk.problems.length > 0 && C.length >= 3 && <div role="alert" style={{ background: 'var(--warn-soft)', borderRadius: 10, padding: '10px 12px', fontSize: 13, color: 'var(--warn-ink)' }}><b>Check:</b> {chk.problems.join('; ')}.</div>}
+            {msg && <div role="status" aria-live="polite" style={{ fontSize: 13, color: msg.startsWith('Not logged') ? 'var(--warn-ink)' : 'var(--ink-2)' }}>{msg}</div>}
             {editing && <div style={{ fontSize: 12, color: 'var(--muted)' }}>Fixing QSO {editing.n}. Enter saves, Esc cancels.</div>}
             <button type="submit" hidden>Log</button>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {KEYS.map(([k, label, text]) => (
-                <button key={k} type="button" className="fk" title={text} onClick={() => fkey(k, text)}><span className="lbl">{k}</span><span style={{ fontSize: 13, fontWeight: 500 }}>{label}</span></button>
+                <button key={k} type="button" className="ss-btn fk" title={text} onClick={() => fkey(k, text)}><span className="ss-label">{k}</span><span style={{ fontSize: 13, fontWeight: 500 }}>{label}</span></button>
               ))}
             </div>
             <div style={{ fontSize: 12, color: 'var(--muted)' }}>You send: <span className="m">{sentText || 'nothing set'}</span>. F-keys key CW on the radio, Esc stops and clears.</div>
           </form>
 
-          <section className="card" aria-label="Contest log" style={{ overflow: 'hidden' }}>
+          <section className="ss-panel" aria-label="Contest log" style={{ overflow: 'hidden' }}>
             <div style={{ display: 'flex', alignItems: 'center', padding: '12px 14px 6px', gap: 8, flexWrap: 'wrap' }}><h2>Log</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>Also written to the main logbook, tagged {s.cabrillo}</span></div>
-            {view.qsos.length === 0 ? <div className="empty">No QSOs yet. Type a call and press Enter.</div> : (
-              <div style={{ overflowX: 'auto', maxHeight: 520, overflowY: 'auto' }}><table className="ct-t">
+            {view.qsos.length === 0 ? <div className="ss-empty">No QSOs yet. Type a call and press Enter.</div> : (
+              <div style={{ overflowX: 'auto', maxHeight: 520, overflowY: 'auto' }}><table className="ss-table ct-t">
                 <thead><tr><th>#</th><th>UTC</th><th>Call</th><th>Freq</th><th>Mode</th><th>Sent</th><th>Rcvd</th><th>Mult</th><th>Pts</th><th></th></tr></thead>
                 <tbody>
                   {view.qsos.slice(0, 200).map((q) => (
-                    <tr key={q.id} style={{ opacity: q.dupe || q.out ? 0.55 : 1 }}>
+                    <tr key={q.id} style={{ opacity: q.dupe || q.out ? 0.85 : 1 }}>
                       <td className="m" style={{ color: 'var(--muted)' }}>{q.n}</td><td className="m">{hhmmZ(q.ts)}</td><td><CallLink call={q.call} /></td>
                       <td className="m">{q.freq ? rigFreq(q.freq * 1000) : q.band.toLowerCase()}</td><td>{q.mode}</td><td className="m">{exch(d, q.sent, 'sent')}</td><td className="m">{exch(d, q.rcvd, 'rcvd')}</td>
-                      <td>{q.out ? <span className="chip warn" title={`Does not count: ${q.out}`}>{q.out.startsWith('deleted') ? 'Deleted' : 'No credit'}</span> : q.problems.length ? <span className="chip warn" title={q.problems.join('; ')} style={{ marginRight: 3 }}>Check</span> : null}{q.dupe ? <span className="chip">Dupe</span> : q.newMults.map((m) => <span key={m} className="chip info" style={{ marginRight: 3 }}>{m.replace(/^[^:]*:/, '')}</span>)}</td><td className="m">{q.points}</td>
+                      <td>{q.out ? <span className="ss-tag ss-warn" title={`Does not count: ${q.out}`}>{q.out.startsWith('deleted') ? 'Deleted' : 'No credit'}</span> : q.problems.length ? <span className="ss-tag ss-warn" title={q.problems.join('; ')} style={{ marginRight: 3 }}>Check</span> : null}{q.dupe ? <span className="ss-tag">Dupe</span> : q.newMults.map((m) => <span key={m} className="ss-tag ss-info" style={{ marginRight: 3 }}>{m.replace(/^[^:]*:/, '')}</span>)}</td><td className="m">{q.points}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>
-                        <button className="btn" type="button" title={q.out?.startsWith('deleted') ? 'Deleted in the logbook. Fix, then Enter, puts it back.' : undefined} style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => { setEditing(q); setCall(q.call); setRcvd(q.rcvd); callRef.current?.focus(); }}>Fix</button>{' '}
-                        <button className="btn" type="button" style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => void (async () => { if (await confirmAsk({ title: `Delete ${q.call} (QSO ${q.n})?`, action: 'Delete', danger: true })) await contestApi.remove(id, q.id).then((r) => { setMsg(r.mainLog.startsWith('kept') ? `QSO ${q.n} deleted from the contest log. The main logbook ${r.mainLog.replace('kept: ', 'keeps it: ')}.` : `QSO ${q.n} deleted.`); return reload(); }); })()}>Delete</button>
+                        <button className="ss-btn" type="button" title={q.out?.startsWith('deleted') ? 'Deleted in the logbook. Fix, then Enter, puts it back.' : undefined} style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => { setEditing(q); setCall(q.call); setRcvd(q.rcvd); callRef.current?.focus(); }}>Fix</button>{' '}
+                        <button className="ss-btn" type="button" style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => void (async () => { if (await confirmAsk({ title: `Delete ${q.call} (QSO ${q.n})?`, action: 'Delete', danger: true })) await contestApi.remove(id, q.id).then((r) => { setMsg(r.mainLog.startsWith('kept') ? `QSO ${q.n} deleted from the contest log. The main logbook ${r.mainLog.replace('kept: ', 'keeps it: ')}.` : `QSO ${q.n} deleted.`); return reload(); }); })()}>Delete</button>
                       </td>
                     </tr>
                   ))}
@@ -431,35 +431,35 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
         </div>
 
         <div style={{ flex: '0 1 340px', minWidth: 'min(290px, 100%)', display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <section className="card" aria-label="Rate" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <section className="ss-panel" aria-label="Rate" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center' }}><h2>QSOs per hour</h2><div style={{ flex: 1 }} /><span style={{ fontSize: 12, color: 'var(--muted)' }}>UTC</span></div>
             <div role="img" aria-label={`QSOs per hour: ${stats.hourly.map((h) => `${h.hour}Z ${h.qsos}`).join(', ')}`} style={{ display: 'flex', alignItems: 'flex-end', gap: 5, height: 100 }}>
-              {stats.hourly.map((h, i) => <div key={h.hour} title={`${h.hour}Z: ${h.qsos}`} style={{ flex: 1, height: Math.max(2, Math.round((h.qsos / maxRate) * 92)), borderRadius: '3px 3px 0 0', background: i === stats.hourly.length - 1 ? 'var(--blue)' : '#B9D5F6' }} />)}
+              {stats.hourly.map((h, i) => <div key={h.hour} title={`${h.hour}Z: ${h.qsos}`} style={{ flex: 1, height: Math.max(2, Math.round((h.qsos / maxRate) * 92)), borderRadius: '3px 3px 0 0', background: i === stats.hourly.length - 1 ? 'var(--accent-ink)' : 'var(--worked)' }} />)}
             </div>
             <div className="m" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--muted)' }}>{[0, 3, 6, 9, 11].map((i) => <span key={i}>{stats.hourly[i]!.hour}</span>)}</div>
           </section>
 
-          <section className="card" aria-label="Band map" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <section className="ss-panel" aria-label="Band map" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 2 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}><h2>{assisted ? `Band map · ${band.toLowerCase()}` : 'Spotting help'}</h2><div style={{ flex: 1 }} />
-              {s.endedAt ? <span className="chip">{assisted ? 'Assisted' : 'Not assisted'}</span> : <Seg label="Spotting help" value={assisted ? 'Shown' : 'Hidden'} options={['Hidden', 'Shown'] as const} onChange={(v) => void setHelp(v)} />}</div>
+              {s.endedAt ? <span className="ss-tag">{assisted ? 'Assisted' : 'Not assisted'}</span> : <Seg label="Spotting help" value={assisted ? 'Shown' : 'Hidden'} options={['Hidden', 'Shown'] as const} onChange={(v) => void setHelp(v)} />}</div>
             <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: assisted ? 4 : 0 }}>{assisted ? 'Your entry is in the Assisted category.' : 'Your entry is not assisted, so the band map, the Spots page and spot alerts stay hidden. Show them and the entry becomes Assisted.'}</div>
             {!assisted ? null : bm.error ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>Spots unavailable.</div> : !bm.data ? <Loading /> : bm.data.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>No spots on {band.toLowerCase()} right now.</div> : bm.data.map((b) => (
               // A row, not a button: the call inside is its own QRZ link. The row puts the call in the entry and tunes.
               <div key={b.call} role="button" tabIndex={0} onClick={() => pickSpot(b)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickSpot(b); } }}
-                style={{ display: 'flex', alignItems: 'center', gap: 10, height: 30, borderTop: '1px solid var(--line2)', fontSize: 13, color: 'var(--ink)', opacity: b.tag === 'Dupe' ? 0.6 : 1, cursor: 'pointer' }}>
+                style={{ display: 'flex', alignItems: 'center', gap: 10, height: 30, borderTop: '1px solid var(--line)', fontSize: 13, color: 'var(--ink)', opacity: b.tag === 'Dupe' ? 0.75 : 1, cursor: 'pointer' }}>
                 <span className="m" style={{ fontSize: 12, color: 'var(--muted)', width: 62 }}>{(b.freq / 1000).toFixed(3)}</span>
                 <span style={{ flex: 1, minWidth: 0 }}><CallLink call={b.call} freq={b.freq / 1000} mode={b.mode} /></span>
-                <span className={b.tag === 'Mult' ? 'chip info' : b.tag === 'New' ? 'chip ok' : 'chip'}>{b.tag}</span>
+                <span className={b.tag === 'Mult' ? 'ss-tag ss-info' : b.tag === 'New' ? 'ss-tag ss-good' : 'ss-tag'}>{b.tag}</span>
               </div>
             ))}
           </section>
 
           {d.multName && (
-            <section className="card" aria-label="Needed" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <section className="ss-panel" aria-label="Needed" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
               <h2>{view.needed ? 'Mults still needed' : 'Multipliers'}</h2>
               {view.needed ? (
                 view.needed.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>Every one worked.</div>
-                  : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{view.needed.map((m) => <span key={m} className="chip">{m}</span>)}</div>
+                  : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{view.needed.map((m) => <span key={m} className="ss-tag">{m}</span>)}</div>
               ) : <div style={{ fontSize: 13, color: 'var(--muted)' }}>{d.multName}: {stats.mults} so far. The list is open ended, so there is no needed list.</div>}
             </section>
           )}
@@ -478,8 +478,8 @@ function SentForm({ id, session, fields, done }: { id: number; session: Session;
     <form className="soft" aria-label="What you send" style={{ fontSize: 13, padding: '10px 14px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}
       onSubmit={(e) => { e.preventDefault(); if (full) contestApi.update(id, { sent: { ...session.sent, ...v } }).then(done, (x: Error) => setErr(x.message)); }}>
       <span><b>What do you send?</b> This log has no {fields.map((f) => f.label.toLowerCase()).join(', ')} yet.</span>
-      {fields.map((f) => <input key={f.key} className="inp m" aria-label={f.label} placeholder={f.label} value={v[f.key] ?? ''} onChange={(e) => setV({ ...v, [f.key]: e.target.value.toUpperCase() })} style={{ width: 110 }} />)}
-      <button className="btn" disabled={!full}>Save</button>
+      {fields.map((f) => <input key={f.key} className="ss-input m" aria-label={f.label} placeholder={f.label} value={v[f.key] ?? ''} onChange={(e) => setV({ ...v, [f.key]: e.target.value.toUpperCase() })} style={{ width: 110 }} />)}
+      <button className="ss-btn" disabled={!full}>Save</button>
       {err && <span role="alert">{err}</span>}
     </form>
   );
@@ -502,15 +502,15 @@ function Logging({ onLogging }: { onLogging: (on: boolean) => void }) {
   return (
     <>
       <div id="contest-log" style={{ display: 'flex', flexDirection: 'column', gap: 16, scrollMarginTop: 70 }}>
-      {start && !id && active && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}><span style={{ flex: '1 1 220px' }}>Your {active.title} log is still running.</span><button type="button" className="btn" onClick={() => setStart('')}>Back to it</button></div>}
+      {start && !id && active && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}><span style={{ flex: '1 1 220px' }}>Your {active.title} log is still running.</span><button type="button" className="ss-btn" onClick={() => setStart('')}>Back to it</button></div>}
       {id ? <Logger key={id} id={id} onEnded={() => { setPick(null); setFresh(true); setStart(''); list.reload(); }} />
         : <NewSession key={start} startTitle={start || undefined} onMade={(s) => { setFresh(false); setPick(s.id); setStart(''); list.reload(); }} />}
       </div>
       {past.length > 0 && (
-        <section className="card" aria-label="Earlier contests" style={{ padding: '12px 16px', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <span className="lbl">EARLIER</span>
-          {past.slice(0, 8).map((s) => <button key={s.id} type="button" className="btn" onClick={() => { setStart(''); setPick(s.id); }} style={{ height: 28, fontSize: 12 }}>{s.title} · {s.startedAt.slice(0, 10)} · {s.qsos ?? 0} QSOs</button>)}
-          {id && <button type="button" className="btn" onClick={() => { setStart(''); setPick(null); setFresh(true); }} style={{ height: 28, fontSize: 12 }}>New contest</button>}
+        <section className="ss-panel" aria-label="Earlier contests" style={{ padding: '12px 16px', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <span className="ss-label">Earlier</span>
+          {past.slice(0, 8).map((s) => <button key={s.id} type="button" className="ss-btn" onClick={() => { setStart(''); setPick(s.id); }} style={{ height: 28, fontSize: 12 }}>{s.title} · {s.startedAt.slice(0, 10)} · {s.qsos ?? 0} QSOs</button>)}
+          {id && <button type="button" className="ss-btn" onClick={() => { setStart(''); setPick(null); setFresh(true); }} style={{ height: 28, fontSize: 12 }}>New contest</button>}
         </section>
       )}
     </>
@@ -525,7 +525,7 @@ export default function Contest() {
     <>
       <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <h1>Contest</h1><div style={{ flex: 1 }} />
-        {logging && <button type="button" className="btn" aria-expanded={cal} onClick={() => setCal(!cal)}>{cal ? 'Hide the calendar' : 'Contest calendar'}</button>}
+        {logging && <button type="button" className="ss-btn" aria-expanded={cal} onClick={() => setCal(!cal)}>{cal ? 'Hide the calendar' : 'Contest calendar'}</button>}
       </header>
       {(!logging || cal) && <Calendar />}
       <Logging onLogging={setLogging} />

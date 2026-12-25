@@ -11,7 +11,7 @@ import { useApp } from '../app';
 import { clublogWords, hamqthWords, qrzWords, lotwWords, staleWords, wrlWords, type Feed } from '../status';
 
 type Tone = 'ok' | 'warn' | 'bad' | 'off';
-const DOT: Record<Tone, string> = { ok: 'var(--green)', warn: '#E8A400', bad: '#C8102E', off: '#8E8E93' };
+const DOT: Record<Tone, string> = { ok: 'var(--good-ink)', warn: 'var(--warn-ink)', bad: 'var(--bad-ink)', off: 'var(--line-strong)' };
 /** Color is never the only sign: the words say it, and a problem is bold. */
 function Line({ tone, children }: { tone: Tone; children: ReactNode }) {
   return (
@@ -58,7 +58,7 @@ export function StatusCard({ stamp = 0 }: { stamp?: number }) {
   const certs = status && Array.isArray(status.certificates) ? status.certificates : [];
   const badCert = status && !certs.some((c) => c.status === 'active') ? (certs[0] ? `LoTW certificate for ${certs[0].call} is ${certs[0].status.replace(/-/g, ' ')}` : 'No LoTW certificate') : '';
   return (
-    <section aria-label="Status" className="card" style={{ padding: '10px 14px', display: 'flex', flexWrap: 'wrap', gap: '4px 22px', fontSize: 12 }}>
+    <section aria-label="Status" className="ss-panel" style={{ padding: '10px 14px', display: 'flex', flexWrap: 'wrap', gap: '4px 22px', fontSize: 12 }}>
       <Line tone={down ? 'bad' : status ? 'ok' : 'off'}>{down ? 'Server not answering' : status ? 'Server online' : 'Connecting'}</Line>
       {lotw && <Line tone={lotw.tone}>{lotw.text}</Line>}
       {badCert && <Line tone="warn">{badCert}</Line>}

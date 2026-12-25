@@ -8,6 +8,7 @@
 // Secrets are never sent back: the page sees whether one is set and its last four characters. Losing secret.key loses
 // the secrets (they read as unset and the page asks for them again); nothing else depends on it.
 import { LICENSE_CLASSES, parseLicenseClass } from './privileges.js';
+import { TZ_NAMES } from './tz-names.js';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -31,7 +32,20 @@ export interface SettingDef {
 const hhmm = (v: string) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? null : 'a time as HH:MM, 24-hour');
 const url = (v: string) => { try { const u = new URL(v); return /^https?:$/.test(u.protocol) ? null : 'an http or https address'; } catch { return 'an http or https address'; } };
 const urlOrFile = (v: string) => (v.startsWith('/') ? null : url(v));
-const zone = (v: string) => { try { new Intl.DateTimeFormat('en-US', { timeZone: v }); return null; } catch { return 'a time zone name such as Europe/London or America/Denver'; } };
+const ZONES = new Set(TZ_NAMES), ZONES_LOWER = new Set(TZ_NAMES.map((n) => n.toLowerCase()));
+/**
+ * The time zone forms the Rust server reads exactly as Node does (`tz_supported` in rust/crates/core/src/stations.rs):
+ * an IANA name as written, or in another letter case unless it holds a digit and no slash (then it is a POSIX string);
+ * one leading colon only with the name as written. The Rust server will not start on any other, so no other is stored.
+ */
+export const tzOk = (v: string): boolean => {
+  // ASCII only, as tz_supported compares: JS toLowerCase would turn the Kelvin sign into k
+  if (!/^[\x20-\x7e]*$/.test(v)) return false;
+  const c = v.startsWith(':') ? v.slice(1) : v;
+  if (ZONES.has(c)) return true;
+  return !v.startsWith(':') && !(/\d/.test(v) && !v.includes('/')) && ZONES_LOWER.has(v.toLowerCase());
+};
+const zone = (v: string) => (tzOk(v) ? null : `the time zone ${JSON.stringify(v)} is not one W1GIV can use: set an IANA zone name such as America/Denver`);
 const flag = (v: string) => (v === '0' || v === '1' ? null : '1 (on) or 0 (off)');
 const hostPort = (v: string) => (v === 'off' || /^[\w.-]+:\d{1,5}$/.test(v) ? null : 'host:port, or off');
 const hosts = (v: string) => (v.split(',').every((h) => /^[\w.-]+$/.test(h.trim())) ? null : 'host names separated by commas');
@@ -175,7 +189,8 @@ export class SettingsStore {
       return {
         key: d.key, group: d.group, label: d.label, help: d.help, secret: !!d.secret, restart: !!d.restart, choices: d.choices, source,
         value: d.secret ? undefined : v || undefined,
-        hint: d.secret && v ? `…${v.slice(-4)}` : undefined,
+        // the last four of a short one would be most of it
+        hint: d.secret && v.length >= 8 ? `…${v.slice(-4)}` : undefined,
       };
     });
   }

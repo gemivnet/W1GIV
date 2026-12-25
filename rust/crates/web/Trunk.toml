@@ -1,0 +1,17 @@
+# Built and served under /next/ while the React app stays at /. After the switch: public_url = "/".
+[build]
+target = "index.html"
+dist = "dist"
+public_url = "/next/"
+
+[serve]
+port = 18590
+address = "127.0.0.1"
+
+# The data comes from a running W1GIV server (scripts/dev.ts gives a simulated one).
+[[proxy]]
+backend = "http://127.0.0.1:18500/api/"
+
+# The map outlines (web/public/maps) are served by the server beside the app.
+[[proxy]]
+backend = "http://127.0.0.1:18500/maps/"

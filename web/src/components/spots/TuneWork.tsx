@@ -36,8 +36,8 @@ export function useTuneWork() {
   const small = { height: 28, padding: '0 9px', fontSize: 12 } as const;
   const buttons = (s: S) => (
     <span style={{ display: 'inline-flex', gap: 6 }}>
-      <button type="button" className="btn" disabled={!!noCtl} title={noCtl || 'Set the active rig to this frequency'} style={small} onClick={() => tune(s)} aria-label={`Tune to ${s.call}`}>Tune</button>
-      <button type="button" className="btn bp" title={noCtl ? 'Open the log form for this station' : 'Tune the rig and open the log form for this station'} style={small} onClick={() => work(s)} aria-label={`Work ${s.call}`}>Work</button>
+      <button type="button" className="ss-btn" disabled={!!noCtl} title={noCtl || 'Set the active rig to this frequency'} style={small} onClick={() => tune(s)} aria-label={`Tune to ${s.call}`}>Tune</button>
+      <button type="button" className="ss-btn ss-btn-primary" title={noCtl ? 'Open the log form for this station' : 'Tune the rig and open the log form for this station'} style={small} onClick={() => work(s)} aria-label={`Work ${s.call}`}>Work</button>
     </span>
   );
   return { rigs: rigs.data, noCtl, buttons };

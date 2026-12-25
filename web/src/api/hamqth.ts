@@ -42,13 +42,13 @@ export function hamqthChip(q: Qso): ServiceState | null {
   if (!c || !c.linked) return null;
   switch (c.status) {
     case 'uploaded': return c.matchedAt
-      ? { label: 'Matched', kind: 'matched', cls: 'chip info', title: `${q.call} has a QSO with you on this date and band in their HamQTH log (shown only: awards never count it)` }
-      : { label: 'Uploaded', kind: 'there', cls: 'chip info', title: `In the HamQTH log, not found in a HamQTH log of ${q.call}` };
+      ? { label: 'Matched', kind: 'matched', cls: 'ss-tag ss-info', title: `${q.call} has a QSO with you on this date and band in their HamQTH log (shown only: awards never count it)` }
+      : { label: 'Uploaded', kind: 'there', cls: 'ss-tag ss-info', title: `In the HamQTH log, not found in a HamQTH log of ${q.call}` };
     case 'error': return /^Not sent/.test(c.error ?? '')
-      ? { label: 'Not sent', kind: 'problem', cls: 'chip bad', title: c.error! }
-      : { label: 'Refused', kind: 'problem', cls: 'chip bad', title: `HamQTH refused it: ${c.error ?? 'no reason given'}` };
-    case 'skip': return { label: 'Not sent', kind: 'off', cls: 'chip', title: `Stays off HamQTH: ${c.why ?? ''}`.replace(/: $/, '') };
-    case 'changed': return { label: 'To upload', kind: 'waiting', cls: 'chip warn', title: 'Changed since it went up: HamQTH gets the new version with the nightly sync' };
-    default: return { label: 'To upload', kind: 'waiting', cls: 'chip warn', title: 'Goes to HamQTH with the nightly sync' };
+      ? { label: 'Not sent', kind: 'problem', cls: 'ss-tag ss-bad', title: c.error! }
+      : { label: 'Refused', kind: 'problem', cls: 'ss-tag ss-bad', title: `HamQTH refused it: ${c.error ?? 'no reason given'}` };
+    case 'skip': return { label: 'Not sent', kind: 'off', cls: 'ss-tag', title: `Stays off HamQTH: ${c.why ?? ''}`.replace(/: $/, '') };
+    case 'changed': return { label: 'To upload', kind: 'waiting', cls: 'ss-tag ss-warn', title: 'Changed since it went up: HamQTH gets the new version with the nightly sync' };
+    default: return { label: 'To upload', kind: 'waiting', cls: 'ss-tag ss-warn', title: 'Goes to HamQTH with the nightly sync' };
   }
 }

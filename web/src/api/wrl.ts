@@ -38,12 +38,12 @@ export function wrlChip(q: Qso): ServiceState | null {
   const c = q.wrl;
   if (!c || !c.linked) return null;
   switch (c.status) {
-    case 'uploaded': return { label: 'Uploaded', kind: 'there', cls: 'chip info', title: 'In the World Radio League log. Whether it is confirmed there shows only on its own site' };
+    case 'uploaded': return { label: 'Uploaded', kind: 'there', cls: 'ss-tag ss-info', title: 'In the World Radio League log. Whether it is confirmed there shows only on its own site' };
     case 'error': return /^Not sent/.test(c.error ?? '')
-      ? { label: 'Not sent', kind: 'problem', cls: 'chip bad', title: c.error! }
-      : { label: 'Refused', kind: 'problem', cls: 'chip bad', title: `World Radio League refused it: ${c.error ?? 'no reason given'}` };
-    case 'skip': return { label: 'Not sent', kind: 'off', cls: 'chip', title: `Stays off World Radio League: ${c.why ?? ''}`.replace(/: $/, '') };
-    case 'changed': return { label: 'To upload', kind: 'waiting', cls: 'chip warn', title: 'Changed since it went up: World Radio League gets the new version with the nightly sync' };
-    default: return { label: 'To upload', kind: 'waiting', cls: 'chip warn', title: 'Goes to World Radio League with the nightly sync' };
+      ? { label: 'Not sent', kind: 'problem', cls: 'ss-tag ss-bad', title: c.error! }
+      : { label: 'Refused', kind: 'problem', cls: 'ss-tag ss-bad', title: `World Radio League refused it: ${c.error ?? 'no reason given'}` };
+    case 'skip': return { label: 'Not sent', kind: 'off', cls: 'ss-tag', title: `Stays off World Radio League: ${c.why ?? ''}`.replace(/: $/, '') };
+    case 'changed': return { label: 'To upload', kind: 'waiting', cls: 'ss-tag ss-warn', title: 'Changed since it went up: World Radio League gets the new version with the nightly sync' };
+    default: return { label: 'To upload', kind: 'waiting', cls: 'ss-tag ss-warn', title: 'Goes to World Radio League with the nightly sync' };
   }
 }

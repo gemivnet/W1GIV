@@ -264,8 +264,8 @@ test('digital: rows are coloured and ordered by worth (2026-12-15)', () => {
   assert.equal(rowTier(dec('CQ K9ZZA EN51', 20), 'answer', a('worth')), 'worth');
   assert.equal(rowTier(dec('CQ JA1ZZC PM95', 20, { needed: 'entity' }), 'answer', undefined), 'must', 'before the server has judged it');
   assert.deepEqual((['busy', 'skip', 'plain', 'worth', 'must', 'you'] as const).slice().sort((x, y) => TIER_RANK[x] - TIER_RANK[y]), ['you', 'must', 'worth', 'plain', 'skip', 'busy']);
-  assert.equal(rowColor('must', 0), '#E4EEFD'); assert.equal(rowColor('plain', 1), '#F7F7F8'); assert.equal(rowColor('plain', 0), undefined);
-  assert.deepEqual([rowColor('must', 0, true), rowColor('plain', 1, true), rowColor('you', 0, true)], ['#EEE5FA', '#EEE5FA', '#FAD4D4'], 'a tail-end is purple, never blue (2026-12-15)');
+  assert.equal(rowColor('must', 0), 'var(--row-must)'); assert.equal(rowColor('plain', 1), 'var(--row-alt)'); assert.equal(rowColor('plain', 0), undefined);
+  assert.deepEqual([rowColor('must', 0, true), rowColor('plain', 1, true), rowColor('you', 0, true)], ['var(--row-tail)', 'var(--row-tail)', 'var(--row-you)'], 'a tail-end is purple, never blue (2026-12-15)');
 });
 
 test('digital: a new station makes one sound, by what it is and whether it can be called', () => {
