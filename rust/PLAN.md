@@ -92,7 +92,10 @@ Built in two steps:
      to a `Link` trait, so every test counts the exact commands a radio would get.
    - **advice** (`server/src/digital/`): what the Digital page reads from the log (awards, chance, hears, messages, power, rank,
      strip, tries, review).
-2. **The hub** (`server/src/radio/hub.rs`) on top of them, by one helper, then SSTV, the station app's routes and the pages' routes.
+2. **The hub** (`server/src/radio/hub*.rs`) on top of them: written 2026-12-22. Then SSTV, the station app's routes and the
+   pages' routes. What they call: `Hub::audio_poll`, `hold_feature`, `release_feature`, `hold_reason`, `on_halt`,
+   `taken`. Tests with real sockets: `tests/hub_live.rs` and `hub_radio.rs` (both servers), `hub_replay.rs` (the
+   simulation's sessions), `hub_safety.rs` (the rules below, each shown to fail when broken).
 
 Rules every part keeps, each with a test that fails without it:
 
@@ -105,6 +108,27 @@ Rules every part keeps, each with a test that fails without it:
 - One owner of the radio at a time (the lease); a crash of its holder frees it after the unkey.
 - The commands sent to the radio and to WSJT-X are the same bytes in the same order as TypeScript sends, shown by running
   both against the same fake radio and the same fake WSJT-X. Where TypeScript is wrong, it is fixed there first.
+
+**Receiving, as the radio says it.** Hamlib answers PTT from its memory for 500 ms after it set or read it, so a
+reading counts only 600 ms after the last keying command. A `T` command that got no answer may be carried out later and
+put a false "0" there, so with N of them outstanding "receiving" takes N+1 readings, 600 ms apart, five at most
+(`rig_vfo::own_word`). Not closed, and it cannot be: another program sending `T 0` on the same rigctld fools this the
+same way.
+
+**What the hub calls:** `radio::halt` after it has stopped WSJT-X (it starts every unkey and CW stop and does not wait);
+what it returns says, with `ended`, whether a tune or CW of this server was stopped and what went wrong, which Halt's
+answer reports when no WSJT-X is linked (`ended` waits for the tune's end); then `radio::unconfirmed` says whether a
+carrier of this server is still not confirmed off, which that answer, also the one about a picture, has to say. "Stop auto TX" calls `radio::halt_auto_only` instead: CW and a tune go on.
+Also `rig_tune_jobs::band_changed` on a band change, and `radio::keying` to know whether a job here has a radio on the
+air. Called from here: `quiet`, `halt_auto`, `transmitting`, `held_reason`, `hold_tx`, `release_tx`, `note`, `status`
+and `calls` (the clicks that call someone now; the hub must count them, the default of 0 protects no call).
+
+**SSTV pictures (`radio/sstv_send.rs`), where this server does more than TypeScript:** a "done" from the station app
+ends a picture without a second look only from a released app of 1.14.12 or later (older ones read PTT out of Hamlib's
+memory of their own `T 0`). A picture ended here that the app was handed keeps the rig until the app says it is over,
+10 s at most, reading PTT and unkeying meanwhile, so a Send, a tune or Back to FT8 right after Stop waits that long at
+most. The restart note is written before the app hears of the job, or there is no job. A radio keyed for a picture
+counts as a tune going on. Halt and Stop wait for neither the app nor the log.
 
 **For the hub, found while the parts were joined:** `Boost::restored` returns Err when something is stored that cannot be
 read: the radio may still be at the raised power, so show the operator a notice and go on with the default.
@@ -148,8 +172,8 @@ drive level, SSTV receive. The TypeScript app stays released and installable unt
 | server: QSL cards, contest log, performance, PSK Reporter, lookups, settings reads | native 2026-12-22 (units `psk`, `lookup`). Reviewed: QSL and contest in about 11,000 requests without a difference. Forwarded: contest band map (native with unit `spots`), card advice, address labels, settings and operator writes, profile writes, `/api/health` |
 | server: the front door | native 2026-12-22: a differing unit list holds back only the units that differ and never stops the server (Halt goes through it); bounded request bodies; a save already received is finished on SIGTERM |
 | server: spots | native 2026-12-22 (unit `spots`): cluster, RBN, POTA, the band map, the self-spot. Two Opus rounds, all findings fixed; six faults were TypeScript's too, fixed live in v1.14.8 to v1.14.10 |
-| server: everything that commands the radio (one unit) | started 2026-12-22, see "The radio unit". "rigs" written (`server/src/radio/`), not reviewed: the unit `radio` exists and the server refuses to start with it until the hub is there. The same requests give the same answers and the same rigctld and NanoVNA commands as TypeScript (`tests/radio_rigs.rs`, which also holds the safety rules); Doppler tracking has no comparison yet. TypeScript faults that can touch a keyed radio were found and are not yet fixed there (seen against the fake radio: a tune sweep keys again after an unkey that did not take, a tuner that does not answer is not unkeyed, a stopped scanner retunes a keyed radio, keying is accepted without `operator.ack`). Still to do: the hub, messages and advice wired to it, the review |
-| server: radio unit, advice | ported 2026-12-22 (`server/src/digital/`): contract tests on a seeded log, a differential fuzz, speed on a million decodes. Native: messages search and the pending QSOs (list, retry, log). Advice, review and log by hand wait for the hub |
+| server: everything that commands the radio (one unit) | started 2026-12-22, see "The radio unit". "rigs" written (`server/src/radio/`), reviewed once 2026-12-22 and the findings fixed. The hub, SSTV and the station app's routes are written too, and the unit `radio` (off by default) starts. The same requests give the same answers and the same rigctld and NanoVNA commands as TypeScript (`tests/radio_rigs.rs`, Doppler tracking included); the safety rules are in `tests/radio_{rigs,refusals,safety,retune}.rs`. The rules for CW, late unkeys, the noise scan's tuner and the analyzer are being added to TypeScript in a change of its own: compare again once it is merged. |
+| server: radio unit, advice | ported 2026-12-22 (`server/src/digital/`): contract tests on a seeded log, a differential fuzz, speed on a million decodes. Native: messages search and the pending QSOs (list, retry, log). Advice, review and log by hand are native with the hub |
 | web at `/next/` | all 25 screens ported (2026-12-21), each within about 0.1% of React in screenshots at 1440 and 390. The transmit screens (Digital with SSTV, Operate, Tune, Rigs, Memories, Scanner, Noise) sent the same requests as React for every click tried on the simulated station; never run there: Call CQ and its confirmation, the band select, the passband click, SSTV Send. Opus review of the transmit screens running Opus review of the transmit screens 2026-12-21, three rounds: all findings fixed, none left (one `RadioGate` across the radio pages; missing radio state reads as off). |
 | switch UI, remove React | not started |
 | remove TypeScript server, 2.0.0 | not started |
@@ -162,6 +186,14 @@ drive level, SSTV receive. The TypeScript app stays released and installable unt
   (server: transmit), with tests; the TypeScript server is not changed for it now (the owner's page enforces both).
 - Every write route of the Rust server runs alone and inside one `BEGIN IMMEDIATE` from its check to its write, because
   two processes share one SQLite file during the migration.
+
+## Radio unit follow-ups (from the reviews, 2026-12-23)
+
+- `server/src/radio/rig_set.rs` (`note_end`, `is_old`): a CW end is only ever raised while the server runs, so after a
+  clock that was ahead is set right, an entry stays warned of longer than it should (a false alarm, never a missed one;
+  a restart caps it).
+- `server/src/radio/rig_tune_jobs.rs` (`watch_late`): when a carrier that came on late also stops answering, the notice
+  waits for the end of the watch.
 
 ## To settle before the Rust server takes over (found 2026-12-21)
 

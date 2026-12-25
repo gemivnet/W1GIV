@@ -330,7 +330,7 @@ pub fn on_phone(hz: f64) -> bool {
 }
 
 /// What a license class (by its FCC name) may use of the HF bands it has only part of (`classAllows`).
-pub fn class_allows(class: Option<&str>, hz: f64) -> bool {
+pub fn class_allows(class: Option<&str>, hz: f64, half_hz: f64) -> bool {
     type Part = (&'static str, &'static [(f64, f64)]);
     const GENERAL: &[Part] = &[
         ("80M", &[(3525.0, 3600.0), (3800.0, 4000.0)]),
@@ -345,6 +345,8 @@ pub fn class_allows(class: Option<&str>, hz: f64) -> bool {
         ("15M", &[(21025.0, 21200.0), (21225.0, 21450.0)]),
     ];
     const TECH: &[Part] = &[
+        ("2190M", &[]),
+        ("630M", &[]),
         ("160M", &[]),
         ("80M", &[(3525.0, 3600.0)]),
         ("60M", &[]),
@@ -356,6 +358,25 @@ pub fn class_allows(class: Option<&str>, hz: f64) -> bool {
         ("12M", &[]),
         ("10M", &[(28000.0, 28500.0)]),
     ];
+    // a Novice has the Technician's part of HF, 222 to 225 MHz and 1270 to 1295 MHz, and nothing else (97.301(e), (f))
+    const NOVICE: &[Part] = &[
+        ("6M", &[]),
+        ("4M", &[]),
+        ("2M", &[]),
+        ("70CM", &[]),
+        ("33CM", &[]),
+        ("23CM", &[(1_270_000.0, 1_295_000.0)]),
+        ("13CM", &[]),
+        ("9CM", &[]),
+        ("6CM", &[]),
+        ("3CM", &[]),
+        ("1.25CM", &[]),
+        ("6MM", &[]),
+        ("4MM", &[]),
+        ("2.5MM", &[]),
+        ("2MM", &[]),
+        ("1MM", &[]),
+    ];
     let table = match class {
         Some("General") => GENERAL,
         Some("Advanced") => ADVANCED,
@@ -365,11 +386,16 @@ pub fn class_allows(class: Option<&str>, hz: f64) -> bool {
     let Some(band) = band_of_hz(hz) else {
         return true;
     };
-    match table.iter().find(|(b, _)| b.eq_ignore_ascii_case(band)) {
+    let more = if class == Some("Novice") { NOVICE } else { &[] };
+    match table
+        .iter()
+        .chain(more)
+        .find(|(b, _)| b.eq_ignore_ascii_case(band))
+    {
         None => true,
         Some((_, r)) => r
             .iter()
-            .any(|(lo, hi)| hz / 1000.0 - 0.5 >= *lo && hz / 1000.0 + 0.5 <= *hi),
+            .any(|(lo, hi)| (hz - half_hz) / 1000.0 >= *lo && (hz + half_hz) / 1000.0 <= *hi),
     }
 }
 
@@ -450,5 +476,14 @@ mod tests {
             Some(10.0)
         );
         assert_eq!(band_max_power("x", None, Some(1.0)), None);
+    }
+
+    #[test]
+    fn a_novice_and_a_technician_have_no_more_than_theirs() {
+        assert!(!class_allows(Some("Technician"), 475_000.0, 150.0));
+        assert!(!class_allows(Some("Novice"), 146_000_000.0, 150.0));
+        assert!(class_allows(Some("Novice"), 223_000_000.0, 150.0));
+        assert!(class_allows(Some("Technician"), 146_000_000.0, 150.0));
+        assert!(!class_allows(Some("Novice"), 1_296_000_000.0, 150.0));
     }
 }

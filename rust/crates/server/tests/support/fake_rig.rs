@@ -21,6 +21,12 @@ pub enum How {
     Half,
     /// The connection ends with no answer.
     Close,
+    /// No answer, and it is carried out this long after it arrived, without holding anything else up.
+    Late(u64),
+    /// Slow for every connection but the one that keyed (`T 1`, TUNE), and holding nobody else up.
+    Others(u64),
+    /// Slow only for the connection that keyed, holding nobody else up.
+    Keyer(u64),
 }
 
 #[derive(Debug, Clone)]
@@ -40,7 +46,9 @@ pub struct State {
     pub tuning: u32,
     /// `T 0` is accepted and ignored.
     pub stuck: bool,
-    /// What PTT was last set to and when: Hamlib answers from that for 500 ms, whatever the radio does.
+    /// A command that starts like this puts the radio on the air, whatever else becomes of it.
+    pub keys_on: Option<&'static str>,
+    /// What PTT was last set to or read as, and when: Hamlib answers from that for 500 ms, whatever the radio does.
     pub said: Option<(u8, Instant)>,
     pub swr: f64,
     pub watts: f64,
@@ -57,6 +65,7 @@ impl Default for State {
             ptt: 0,
             tuning: 0,
             stuck: false,
+            keys_on: None,
             said: None,
             swr: 1.2,
             watts: 10.0,
@@ -82,6 +91,8 @@ struct Inner {
 pub struct FakeRig {
     pub port: u16,
     inner: Arc<(Mutex<Inner>, Condvar)>,
+    /// rigctld carries out one command at a time, whichever connection it came on.
+    one: Arc<Mutex<()>>,
 }
 
 impl FakeRig {
@@ -90,14 +101,27 @@ impl FakeRig {
         let me = FakeRig {
             port: listener.local_addr().unwrap().port(),
             inner: Default::default(),
+            one: Default::default(),
         };
         let rig = me.clone();
         std::thread::spawn(move || {
             for (n, s) in listener.incoming().enumerate() {
                 let Ok(s) = s else { break };
                 rig.lock().conns.push(s.try_clone().unwrap());
-                let rig = rig.clone();
-                std::thread::spawn(move || rig.serve(n, s));
+                let (rig, here) = (rig.clone(), rig.clone());
+                let shared = Arc::new(Mutex::new(Some(s)));
+                let theirs = shared.clone();
+                let spawned = std::thread::Builder::new().spawn(move || {
+                    if let Some(s) = theirs.lock().unwrap().take() {
+                        rig.serve(n, s);
+                    }
+                });
+                // a test that allows no thread: served here, one connection at a time
+                if spawned.is_err()
+                    && let Some(s) = shared.lock().unwrap().take()
+                {
+                    here.serve(n, s);
+                }
             }
         });
         me
@@ -109,9 +133,11 @@ impl FakeRig {
 
     fn serve(&self, conn: usize, s: TcpStream) {
         let mut out = s.try_clone().unwrap();
+        let mut pressed = false;
         for line in BufReader::new(s).lines() {
             let Ok(line) = line else { return };
             let cmd = line.strip_prefix('+').unwrap_or(&line).to_string();
+            pressed |= cmd == "G TUNE" || cmd == "T 1";
             let how = {
                 let mut i = self.lock();
                 i.log.push(Sent {
@@ -120,6 +146,14 @@ impl FakeRig {
                     cmd: cmd.clone(),
                 });
                 self.inner.1.notify_all();
+                if i.state.keys_on.is_some_and(|k| cmd.starts_with(k)) {
+                    i.state.ptt = 1;
+                    // a tuner that keys leaves what Hamlib remembers: the server has to wait for it to run out.
+                    // For anything else the memory is taken as long gone.
+                    if !cmd.starts_with("U TUNER") {
+                        i.state.said = None;
+                    }
+                }
                 let at = i
                     .rules
                     .iter()
@@ -147,10 +181,37 @@ impl FakeRig {
                     return;
                 }
                 Some(How::Slow(ms)) => {
+                    let _one = self.one.lock().unwrap_or_else(|e| e.into_inner());
                     std::thread::sleep(Duration::from_millis(ms));
                     self.carry_out(&cmd)
                 }
-                None => self.carry_out(&cmd),
+                Some(How::Late(ms)) => {
+                    let (rig, cmd) = (self.clone(), cmd.clone());
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(ms));
+                        let _one = rig.one.lock().unwrap_or_else(|e| e.into_inner());
+                        rig.carry_out(&cmd);
+                    });
+                    continue;
+                }
+                Some(How::Keyer(ms)) => {
+                    if pressed {
+                        std::thread::sleep(Duration::from_millis(ms));
+                    }
+                    let _one = self.one.lock().unwrap_or_else(|e| e.into_inner());
+                    self.carry_out(&cmd)
+                }
+                Some(How::Others(ms)) => {
+                    if !pressed {
+                        std::thread::sleep(Duration::from_millis(ms));
+                    }
+                    let _one = self.one.lock().unwrap_or_else(|e| e.into_inner());
+                    self.carry_out(&cmd)
+                }
+                None => {
+                    let _one = self.one.lock().unwrap_or_else(|e| e.into_inner());
+                    self.carry_out(&cmd)
+                }
             };
             if out.write_all(answer.as_bytes()).is_err() {
                 return;
@@ -177,11 +238,16 @@ impl FakeRig {
             ["t"] => {
                 let p = if let Some((p, _)) = s.said.filter(|x| x.1.elapsed().as_millis() < 500) {
                     p
-                } else if s.tuning > 0 {
-                    s.tuning -= 1;
-                    1
                 } else {
-                    s.ptt
+                    // only an answer from the radio is kept: one out of memory does not renew it
+                    let p = if s.tuning > 0 {
+                        s.tuning -= 1;
+                        1
+                    } else {
+                        s.ptt
+                    };
+                    s.said = Some((p, Instant::now()));
+                    p
                 };
                 format!("get_ptt:\nPTT: {p}\n")
             }
@@ -194,7 +260,21 @@ impl FakeRig {
             }
             ["v"] => "get_vfo:\nVFO: VFOA\n".into(),
             ["s"] => "get_split_vfo:\nSplit: 0\nTX VFO: VFOA\n".into(),
-            ["\\get_rptr_shift"] => "get_rptr_shift:\nRepeater Shift: None\n".into(),
+            ["\\get_rptr_shift"] => format!(
+                "get_rptr_shift:\nRepeater Shift: {}\n",
+                s.funcs.get("SHIFT").map_or("None", String::as_str)
+            ),
+            ["R" | "\\set_rptr_shift", x] => {
+                s.funcs.insert(
+                    "SHIFT".into(),
+                    if x.eq_ignore_ascii_case("none") || *x == "0" {
+                        "None".into()
+                    } else {
+                        x.to_string()
+                    },
+                );
+                format!("set_rptr_shift: {x}\n")
+            }
             ["l", "SWR"] => format!("get_level: SWR\n{}\n", s.swr),
             ["l", "RFPOWER_METER_WATTS"] => {
                 format!("get_level: RFPOWER_METER_WATTS\n{}\n", s.watts)

@@ -1379,6 +1379,10 @@ pub struct Worked {
     entities: HashSet<String>,
     grids: HashSet<String>,
     entity_band: HashSet<String>,
+    call_band: HashSet<String>,
+    call_band_mode: HashSet<String>,
+    /// CALL|BAND (the call as logged, suffix and all) to the mode group and grid of each contact.
+    qth: HashMap<String, Vec<(String, Option<String>)>>,
 }
 
 /// What `needed` and `awards` ask of the log besides.
@@ -1397,7 +1401,15 @@ impl Worked {
         let mut w = Worked::default();
         for c in contacts {
             let band = c.band.to_uppercase();
-            w.calls.insert(split_call(&c.call).0);
+            let base = split_call(&c.call).0;
+            w.qth
+                .entry(format!("{}|{band}", c.call.to_uppercase()))
+                .or_default()
+                .push((c.mode_group.clone(), c.grid.clone()));
+            w.call_band.insert(format!("{base}|{band}"));
+            w.call_band_mode
+                .insert(format!("{base}|{band}|{}", c.mode_group));
+            w.calls.insert(base);
             // what the sponsors do not count leaves the entity and the grid still needed
             if c.use_dxcc {
                 let number = c
@@ -1522,6 +1534,81 @@ impl Worked {
             needs,
             entity_known: r.is_some() && spot.band != "60M",
         }
+    }
+
+    /// Worked from where they are now: the same call, suffix and all, on this band, and its logged grid the one they
+    /// send now. Either grid unknown counts as the same place. `group`: only contacts of this mode group.
+    pub fn worked_from(
+        &self,
+        call: &str,
+        band: &str,
+        grid: Option<&str>,
+        group: Option<&str>,
+    ) -> bool {
+        let g = grid
+            .filter(|g| {
+                let b = g.as_bytes();
+                b.len() >= 4
+                    && b[..2]
+                        .iter()
+                        .all(|c| (b'A'..=b'R').contains(&c.to_ascii_uppercase()))
+                    && b[2..4].iter().all(u8::is_ascii_digit)
+            })
+            .map(|g| g[..4].to_uppercase());
+        let key = format!(
+            "{}|{}",
+            call.to_uppercase().replace(['<', '>'], ""),
+            band.to_uppercase()
+        );
+        self.qth.get(&key).is_some_and(|l| {
+            l.iter().any(|(m, q)| {
+                group.is_none_or(|x| x == m)
+                    && g.as_ref()
+                        .is_none_or(|g| q.as_ref().filter(|q| !q.is_empty()).is_none_or(|q| q == g))
+            })
+        })
+    }
+
+    /// `neededCall`, per call (a WSJT-X decode): a new entity or VHF grid, then a new call, call on a band, or call
+    /// on a mode. `band` in capitals; `comment` is where the grid is read from.
+    pub fn needed_call(
+        &self,
+        call: &str,
+        band: &str,
+        mode: &str,
+        comment: &str,
+        cty: &Cty,
+    ) -> Option<&'static str> {
+        let base = split_call(call).0;
+        if band != "60M"
+            && let Some(e) = entity_of(cty, call)
+        {
+            let k = if e.dxcc != 0.0 {
+                format!("#{}", jsutil::number_to_string(e.dxcc))
+            } else {
+                e.entity
+            };
+            if !self.entities.contains(&k) {
+                return Some("entity");
+            }
+        }
+        if is_vhf(band)
+            && comment_grid(comment).is_some_and(|g| !self.grids.contains(&format!("{band}|{g}")))
+        {
+            return Some("grid");
+        }
+        if !self.calls.contains(&base) {
+            return Some("call");
+        }
+        if !self.call_band.contains(&format!("{base}|{band}")) {
+            return Some("band");
+        }
+        let group = crate::qso::mode_group(Some(mode), None);
+        (!mode.is_empty()
+            && !self
+                .call_band_mode
+                .contains(&format!("{base}|{band}|{}", group.as_str())))
+        .then_some("mode")
     }
 
     /// A call never worked (any band). Beacons and WSPR never count.

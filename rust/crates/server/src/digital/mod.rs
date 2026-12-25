@@ -171,12 +171,21 @@ const LOCK_WAIT: Duration = Duration::from_millis(500);
 /// `SERVER_BUSY_MS`: how long it waits for another program.
 const BUSY_WAIT: Duration = Duration::from_millis(40);
 
+/// Longer waits than the two above, for a test that compares both servers on a loaded machine (`W1GIV_LOG_BUSY_MS`):
+/// a write that gives up takes another road than the TypeScript's, which has one connection and no rival in itself.
+fn patience(app: &AppState, usual: Duration) -> Duration {
+    app.settings
+        .var("W1GIV_LOG_BUSY_MS")
+        .and_then(|v| v.parse().ok())
+        .map_or(usual, Duration::from_millis)
+}
+
 /// The connection of one write, which waits [`BUSY_WAIT`] for another program.
 fn writer(app: &AppState) -> R<Option<Connection>> {
     let Some(c) = app.db.open_write() else {
         return Ok(None);
     };
-    c.busy_timeout(BUSY_WAIT)?;
+    c.busy_timeout(patience(app, BUSY_WAIT))?;
     Ok(Some(c))
 }
 
@@ -187,7 +196,9 @@ pub(crate) fn write<T>(app: &AppState, f: impl FnOnce(&Connection) -> R<T>) -> R
     let _held = loop {
         match WRITE_LOCK.try_lock() {
             Ok(g) => break g,
-            Err(_) if started.elapsed() < LOCK_WAIT => std::thread::sleep(Duration::from_millis(2)),
+            Err(_) if started.elapsed() < patience(app, LOCK_WAIT) => {
+                std::thread::sleep(Duration::from_millis(2))
+            }
             Err(_) => return Ok(None),
         }
     };

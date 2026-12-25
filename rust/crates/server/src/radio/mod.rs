@@ -1,11 +1,24 @@
-//! The unit `radio` (`W1GIV_RUST_OWNS`), its "rigs" half: everything that sends commands to a radio over rigctld, plus
+//! The unit `radio` (`W1GIV_RUST_OWNS`). Its "rigs" half is everything that sends commands to a radio over rigctld, plus
 //! the NanoVNA measuring. The ports of `src/features/rigs/` (the client, the lease, the watchers, set and read, morse,
 //! memory channels), `tune.ts`, `scanner.ts`, `noise.ts`, `noiseaudio.ts`, `doppler.ts`, `radio-memories.ts` and
 //! `vna/`. Rules every part keeps: rust/PLAN.md, "The radio unit".
 //!
-//! What the WSJT-X side knows comes through [`Hub`]. The hub is not written yet, so the server refuses to start with
-//! this unit (`lib.rs`); tests give [`Radio::provide_hub`] a stand-in.
+//! The rest of the unit is the WSJT-X link ([`hub`]), SSTV ([`sstv`], `sstv_send.rs`) and the station app's routes
+//! ([`station`]). What this half needs of the link comes through [`Hub`], which [`hub::Hub`] is; `lib.rs` installs it
+//! ([`hub::install`]), and tests may give [`Radio::provide_hub`] a stand-in first.
 
+pub mod hub;
+pub mod hub_answer;
+pub mod hub_app;
+pub mod hub_jobs;
+pub mod hub_json;
+pub mod hub_log;
+pub mod hub_psk;
+pub mod hub_routes;
+pub mod hub_rules;
+pub mod hub_state;
+pub mod hub_trait;
+pub mod hub_who;
 pub mod rig_client;
 pub mod rig_doppler;
 pub mod rig_lease;
@@ -22,13 +35,18 @@ pub mod rig_vfo;
 pub mod rig_vna;
 pub mod rig_vna_jobs;
 pub mod rig_watch;
+pub mod sstv;
+pub mod sstv_routes;
+pub mod sstv_send;
+mod sstv_store;
+pub mod station;
 
 use crate::state::AppState;
 use rig_client::{RigClient, RigErr};
 use rig_lease::{Fifo, Gate, Lease, Leases, lk};
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use w1giv_core::radio::parse_address;
@@ -43,6 +61,9 @@ pub struct WsjtxStatus {
 
 /// What this half asks of the other (`wsjtx.ts`, `boost.ts`, SSTV): the `rigHooks` of the TypeScript and the few things
 /// the jobs do to WSJT-X. The hub must provide all of it.
+///
+/// No method may need a lock that its caller holds, and none may wait for the radio or the log: they are called from
+/// Halt, from unkeying threads and from jobs that hold a rig.
 pub trait Hub: Send + Sync {
     /// Why transmitting is held now (the analyzer, SSTV, a job with the radio), or None. `for_wsjtx` false leaves out
     /// the holds that keep only WSJT-X quiet.
@@ -62,6 +83,9 @@ pub trait Hub: Send + Sync {
     fn release_tx(&self);
     /// Say something on the Digital page.
     fn note(&self, text: &str, level: Option<&str>);
+    /// Counts the clicks that call someone now (`hub.calls`): the last-resort unkey of a CW stop never cuts a call
+    /// started after the Halt.
+    fn calls(&self) -> u64;
 }
 
 /// Why a request is not carried out.
@@ -145,9 +169,17 @@ pub struct Radio {
     /// Rigs W1GIV put on a memory channel.
     pub(crate) in_memory: Mutex<HashSet<i64>>,
     pub(crate) morse: Mutex<HashMap<i64, rig_set::Morse>>,
+    /// The list of rigs sent CW is read from and written to the log under this; true once it has been read.
+    pub(crate) keyers: Mutex<bool>,
     pub(crate) power_ask: Mutex<HashMap<i64, u64>>,
     hub: Mutex<Option<Arc<dyn Hub>>>,
+    /// The link to WSJT-X, when this server has one.
+    wsjtx: Mutex<Option<Arc<hub::Hub>>>,
+    /// SSTV: the picture going out and the one coming in.
+    pub sstv: sstv::Sstv,
     pub(crate) stopping: AtomicBool,
+    /// Radio streams being served now.
+    pub(crate) streams: std::sync::atomic::AtomicUsize,
     pub(crate) scan: Mutex<Option<Arc<rig_scanner::Scanner>>>,
     pub(crate) noise: Mutex<Option<Arc<rig_noise::NoiseScan>>>,
     pub(crate) audio: rig_noise_audio::Audio,
@@ -168,12 +200,21 @@ impl Radio {
         lk(&self.hub).clone()
     }
 
+    pub fn provide_wsjtx(&self, hub: Arc<hub::Hub>) {
+        *lk(&self.wsjtx) = Some(hub);
+    }
+
+    pub fn wsjtx(&self) -> Option<Arc<hub::Hub>> {
+        lk(&self.wsjtx).clone()
+    }
+
     pub fn stopping(&self) -> bool {
         self.stopping.load(Ordering::SeqCst)
     }
 
     pub fn holder(&self, rig: i64) -> Option<String> {
-        self.leases.holder(rig)
+        let at = self.cached(rig).and_then(|t| t.rigctld());
+        self.leases.holder(rig, at.as_ref())
     }
 
     pub fn cached(&self, rig: i64) -> Option<Target> {
@@ -278,18 +319,19 @@ pub fn acknowledged(app: &AppState) -> bool {
         .is_some_and(|v| !v.is_empty())
 }
 
-/// Refuse what transmits while the warning is not accepted (the TypeScript server leaves this to the page).
+/// Refuse what transmits while the warning is not accepted, before anything else is looked at.
 pub fn may_transmit(app: &AppState) -> R<()> {
+    if !acknowledged(app) {
+        return Err(Fail::Refused(
+            "accept the operator warning first (Settings, Setup): nothing transmits before that"
+                .into(),
+        ));
+    }
     if app.radio.stopping() {
         return Err(Fail::Refused("the server is stopping".into()));
     }
     if crate::owns::held(app, "radio") {
         return Err(Fail::Refused("the two servers disagree about which of them runs the radio, so nothing is transmitted".into()));
-    }
-    if !acknowledged(app) {
-        return Err(Fail::Refused(
-            "accept the control operator notice on the setup page before transmitting".into(),
-        ));
     }
     Ok(())
 }
@@ -385,10 +427,21 @@ impl JobLink {
 
 /// `acquireRig`.
 pub fn acquire(app: &Arc<AppState>, rig: i64, owner: &str) -> R<Lease> {
+    let at = target(app, rig).ok().flatten().and_then(|t| t.rigctld());
+    acquire_at(app, rig, at, owner)
+}
+
+/// [`acquire`] by the address already known: the log is not waited for.
+pub(crate) fn acquire_at(
+    app: &Arc<AppState>,
+    rig: i64,
+    at: Option<(String, u32)>,
+    owner: &str,
+) -> R<Lease> {
     let a = app.clone();
     app.radio
         .leases
-        .acquire(rig, owner, Arc::new(move || clock_ms(&a)))
+        .acquire(rig, at, owner, Arc::new(move || clock_ms(&a)))
         .map_err(Fail::Busy)
 }
 
@@ -410,49 +463,270 @@ pub fn fresh_link(app: &AppState, rig: i64) -> R<RigClient> {
     Ok(RigClient::new(&host, port, timeout(app)))
 }
 
-/// Halt, as far as this half keys anything: nothing asked before it is keyed after it, morse stops and tune carriers
-/// come off. Waits for no lease, no queue and no job. The hub's `haltAll` calls it.
-pub fn halt(app: &Arc<AppState>) {
-    app.radio.gate.halt();
-    let morse: Vec<i64> = lk(&app.radio.morse)
-        .iter()
-        .filter(|(_, m)| m.recent())
-        .map(|(i, _)| *i)
-        .collect();
-    let mut threads = vec![];
-    for rig in morse {
-        let a = app.clone();
-        threads.push(std::thread::spawn(move || {
-            if let Err(e) = rig_set::stop_morse(&a, rig) {
-                tracing::error!(
-                    "halt: the morse on rig {rig} could not be stopped: {}",
-                    e.message()
-                );
+/// A thread for `f`, or here and now when no thread is to be had: what stops the radio is never skipped.
+pub(crate) fn aside(
+    name: &str,
+    f: impl FnOnce() + Send + 'static,
+) -> Option<std::thread::JoinHandle<()>> {
+    let f = Arc::new(Mutex::new(Some(f)));
+    let theirs = f.clone();
+    let spawned = std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            let f = lk(&theirs).take();
+            if let Some(f) = f {
+                f();
             }
-        }));
+        });
+    match spawned {
+        Ok(t) => Some(t),
+        Err(e) => {
+            tracing::error!("{name}: no thread ({e}), so it is done here");
+            let f = lk(&f).take();
+            if let Some(f) = f {
+                f();
+            }
+            None
+        }
     }
-    let a = app.clone();
-    threads.push(std::thread::spawn(move || {
-        rig_tune_jobs::stop_tunes(&a, Duration::from_millis(100))
-    }));
-    for t in threads {
-        let _ = t.join();
+}
+
+/// What a halt started and may not have finished.
+pub struct Halting {
+    unkeys: Vec<Arc<Done>>,
+    cw: Vec<Arc<Done>>,
+    /// The tune jobs that were on the air.
+    jobs: Vec<Arc<Done>>,
+    /// A tune, a sweep or the tuner was at work (not only a carrier being switched off).
+    tuning: bool,
+    stopped: Arc<AtomicUsize>,
+    bad: Arc<Mutex<Option<String>>>,
+}
+
+impl Halting {
+    /// True when every unkey and CW stop has ended within `within`.
+    pub fn wait(&self, within: Duration) -> bool {
+        wait_all(self.unkeys.iter().chain(&self.cw), within)
     }
+
+    /// What Halt's answer says about what this server itself had on the air (`hub.haltEnds`): whether it ended any CW
+    /// or a tune, and what went wrong. Waits for the CW stops and the tunes' ends, `within` at most; whether the radio
+    /// confirmed those is [`unconfirmed`], asked afterwards.
+    pub fn ended(&self, within: Duration) -> (bool, Option<String>) {
+        wait_all(self.cw.iter().chain(&self.unkeys).chain(&self.jobs), within);
+        (
+            self.tuning || self.stopped.load(Ordering::SeqCst) > 0,
+            lk(&self.bad).clone(),
+        )
+    }
+}
+
+fn wait_all<'a>(mut done: impl Iterator<Item = &'a Arc<Done>>, within: Duration) -> bool {
+    let end = Instant::now() + within;
+    done.all(|d| d.wait(end.saturating_duration_since(Instant::now())))
+}
+
+/// `other` beside `this` where there is a thread for it, else after it: neither is ever skipped.
+pub(crate) fn beside<T>(other: impl FnOnce() + Send, this: impl FnOnce() -> T) -> T {
+    let other = Mutex::new(Some(other));
+    let run = || {
+        let f = lk(&other).take();
+        if let Some(f) = f {
+            f();
+        }
+    };
+    std::thread::scope(|s| {
+        let spawned = std::thread::Builder::new().spawn_scoped(s, run).is_ok();
+        let out = this();
+        if !spawned {
+            run();
+        }
+        out
+    })
+}
+
+/// Halt, as far as this half keys anything: nothing asked before it is keyed after it, tune carriers come off and CW
+/// stops on every radio that was sent any. Each on a thread and a connection of its own, all started at once, and none
+/// waited for: it does not hold its caller. Waits for no lease, no queue and no job.
+///
+/// The hub's `haltAll` stops WSJT-X first and then calls this; for "Stop auto TX" it calls [`halt_auto_only`] instead.
+pub fn halt(app: &Arc<AppState>) -> Halting {
+    app.radio.gate.halt();
+    let mut out = Halting {
+        tuning: app.radio.tune.going(),
+        jobs: rig_tune_jobs::running_done(app),
+        unkeys: rig_tune_jobs::unkey_all(app),
+        cw: vec![],
+        stopped: Arc::default(),
+        bad: Arc::default(),
+    };
+    // the hub is asked only now, and not by the caller's thread: nothing here may wait for it
+    let calls: Arc<(Done, Mutex<Option<u64>>)> = Arc::default();
+    if let Some(h) = app.radio.hub() {
+        let calls = calls.clone();
+        let spawned = std::thread::Builder::new().spawn(move || {
+            *lk(&calls.1) = Some(h.calls());
+            calls.0.set();
+        });
+        if let Err(e) = spawned {
+            tracing::error!("halt-calls: no thread ({e})");
+        }
+    }
+    // every radio known to have been sent CW, at once
+    let known = rig_set::unstopped(app);
+    let stop = {
+        let (app, calls) = (app.clone(), calls.clone());
+        let (stopped, bad) = (out.stopped.clone(), out.bad.clone());
+        move |rig: i64| {
+            let d = Arc::new(Done::default());
+            let (a, finished) = (app.clone(), rig_tune_jobs::Finished(d.clone()));
+            let (stopped, bad, calls) = (stopped.clone(), bad.clone(), calls.clone());
+            let spawned = std::thread::Builder::new()
+                .name("halt-morse".into())
+                .spawn(move || {
+                    let _finished = finished;
+                    let stale = rig_set::take_old(&a, rig);
+                    let listed = rig_set::unstopped(&a).contains(&rig);
+                    let quietly = || {
+                        if !stale.is_empty() {
+                            rig_set::stop_stale(&a, rig, &stale);
+                            rig_set::save_keyers_later(&a);
+                        }
+                    };
+                    if !stale.is_empty() && !listed {
+                        return quietly();
+                    }
+                    // (a hub that cannot be asked holds no unkey back)
+                    let no_newer_call = || {
+                        calls.0.wait(Duration::from_secs(2));
+                        let then = *lk(&calls.1);
+                        then.is_none_or(|n| a.radio.hub().is_none_or(|h| h.calls() == n))
+                    };
+                    // an address long over is stopped beside the live ones, and says nothing
+                    match beside(quietly, || rig_set::stop_morse_if(&a, rig, &no_newer_call)) {
+                        Ok(()) => {
+                            stopped.fetch_add(1, Ordering::SeqCst);
+                        }
+                        Err(e) => {
+                            let text = rig_set::not_stopped(&e.message());
+                            tracing::error!("halt, rig {rig}: {text}");
+                            if let Some(h) = a.radio.hub() {
+                                h.note(&text, Some("bad"));
+                            }
+                            *lk(&bad) = Some(text);
+                        }
+                    }
+                });
+            if let Err(e) = spawned {
+                // (the closure is dropped unrun, which sets the flag: the stop goes out here, waited for by nobody)
+                tracing::error!(
+                    "halt, rig {rig}: no thread ({e}), so the stop is sent and not waited for"
+                );
+                rig_set::stop_unheard(&app, rig);
+            }
+            d
+        }
+    };
+    out.cw.extend(known.iter().map(|rig| stop(*rig)));
+    // right after a start the list in the log may not have been read yet: read it on the side, and stop those too
+    if !app.radio.keyers.try_lock().is_ok_and(|read| *read) {
+        let d = Arc::new(Done::default());
+        let (a, finished) = (app.clone(), rig_tune_jobs::Finished(d.clone()));
+        aside("halt-keyers", move || {
+            let _finished = finished;
+            rig_set::load_keyers(&a);
+            let more: Vec<Arc<Done>> = rig_set::unstopped(&a)
+                .into_iter()
+                .filter(|rig| !known.contains(rig))
+                .map(&stop)
+                .collect();
+            wait_all(more.iter(), Duration::from_secs(30));
+        });
+        out.cw.push(d);
+    }
+    out
+}
+
+/// Is there a transmission of this server's own that no radio has confirmed is off (`hub.mayBeKeyed`)? A tune or tuner
+/// carrier, one being switched off, an SSTV picture that has not said [`rig_tune_jobs::keying_over`], or CW whose stop
+/// the radio did not take. A Halt's answer with no WSJT-X linked, and the one about a picture, ask this after the
+/// picture and [`Halting::ended`] have been waited for, and then say: "The radio did not confirm that it stopped, and
+/// it may still be transmitting. Switch it off at the radio. The site keeps trying to stop it."
+pub fn unconfirmed(app: &AppState) -> bool {
+    !app.radio.tune.stuck().is_empty()
+        || app.radio.tune.late_unheard()
+        || !app.radio.tune.others().is_empty()
+        || !rig_tune_jobs::running_done(app).is_empty()
+        || lk(&app.radio.morse)
+            .values()
+            .any(|m| m.refused && m.unstopped.iter().any(|a| !rig_set::old_at(app, m, a)))
+}
+
+/// "Stop auto TX": what is on the air (CW, a tune) may finish; only a pending auto-tune is dropped.
+pub fn halt_auto_only(app: &AppState) {
+    app.radio.tune.cancel_auto();
+}
+
+/// The jobs that key a transmitter, by the name their lease has.
+const KEYING: [&str; 4] = [
+    "the tune carrier",
+    "the tuner",
+    "switching a tune carrier off",
+    "the SSTV sender",
+];
+
+/// A job that keys a radio, and unkeys it, itself has one now.
+pub(crate) fn keying_job(app: &AppState) -> Option<String> {
+    if !app.radio.tune.stuck().is_empty() {
+        return Some("the tune carrier".into());
+    }
+    app.radio
+        .leases
+        .holders()
+        .into_iter()
+        .find(|h| KEYING.contains(&h.as_str()))
+}
+
+/// A job that keys a radio itself has this one, by rig or by the address it is reached at.
+pub(crate) fn keying_on(app: &AppState, rig: i64, at: &(String, u32)) -> bool {
+    app.radio.tune.stuck_on(rig, at)
+        || app.radio.tune.others().contains(&rig)
+        || app
+            .radio
+            .holder(rig)
+            .is_some_and(|h| KEYING.contains(&h.as_str()))
+}
+
+/// Which of our own jobs holds a radio that it keys, if any.
+pub fn keying(app: &AppState) -> Option<String> {
+    if lk(&app.radio.morse).values().any(|m| m.busy) {
+        return Some("a morse send".into());
+    }
+    keying_job(app)
 }
 
 /// What runs from the start (`start` of the TypeScript features).
 pub fn start(app: &Arc<AppState>) {
+    // CW the last run sent and never stopped: Halt stops it
+    rig_set::load_keyers(app);
     // the last run died in the middle of a tune: its carrier may still be on
     rig_tune_jobs::resume_unkeying(app);
     rig_noise::start(app);
+    // before the link hears anything: a restart with SSTV on keeps WSJT-X held
+    sstv::start(app);
+    if let Some(h) = app.radio.wsjtx() {
+        h.start();
+    }
 }
 
 /// The server is stopping: everything keyed is unkeyed first, then the jobs put the radio back, for at most `wait`.
 pub fn shutdown(app: &Arc<AppState>, wait: Duration) {
     let end = Instant::now() + wait;
     app.radio.stopping.store(true, Ordering::SeqCst);
-    halt(app);
-    rig_tune_jobs::stop_tunes(app, wait.min(Duration::from_secs(4)));
+    // a picture going out ends first, and the radio is seen to receive
+    sstv_send::shutdown(app, wait.min(Duration::from_secs(4)));
+    let halting = halt(app);
+    rig_tune_jobs::wait_tunes(app, end.min(Instant::now() + Duration::from_secs(4)));
     let scan = lk(&app.radio.scan).clone();
     let noise = lk(&app.radio.noise).clone();
     let track = lk(&app.radio.track).clone();
@@ -479,7 +753,11 @@ pub fn shutdown(app: &Arc<AppState>, wait: Duration) {
     while Instant::now() < end && rig_memjob::any_running(app) {
         std::thread::sleep(Duration::from_millis(20));
     }
+    halting.wait(left());
     rig_watch::stop_all(app);
+    if let Some(h) = app.radio.wsjtx() {
+        h.stop_link_by(end);
+    }
 }
 
 /// A flag a waiter can block on.

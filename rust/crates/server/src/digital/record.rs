@@ -285,6 +285,12 @@ pub fn flush(app: &AppState) {
     flush_perf(app);
 }
 
+/// Whether anything still waits to be written.
+pub fn any_waiting(app: &AppState) -> bool {
+    let w = lock(&app.digital.recorder);
+    !w.perf.q.is_empty() || !w.messages.q.is_empty()
+}
+
 /// The hub's once-a-second call: writes what is due.
 pub fn tick(app: &AppState) {
     let (messages, perf) = {

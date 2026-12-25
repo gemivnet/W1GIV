@@ -178,19 +178,20 @@ to the source of the version they run. Private-pattern check: the `PII_PATTERNS`
   `W1GIV_SATS_TLE_EVERY_MS`, `W1GIV_SATS_TX_EVERY_MS`, `W1GIV_SATS_RETRY_MS`.
 - The Digital page's advice in Rust (`rust/crates/server/src/digital/`, sums in `rust/crates/core/src/digital/`; part of
   the unit `radio`, no unit of its own). Native now: `GET /api/digital/messages`, `GET /api/wsjtx/pending`,
-  `POST /api/wsjtx/pending/retry` and `/log`. `GET /api/digital/advice`, `/review`, `POST /api/digital/log` and the
-  pending DELETE stay here until the Rust hub exists (they read what only the hub knows). Nothing in it starts by itself:
+  `POST /api/wsjtx/pending/retry` and `/log`, and with the hub `GET /api/digital/advice`, `/review`, `POST /api/digital/log` and the
+  pending DELETE. Nothing in it starts by itself:
   the hub calls `advice::settle_now` (every 60 s), `advice::log_finished` (every 10 s), `record::tick` (about once a
   second) and `record::flush` when it stops, and hands in what it knows as `view::View`. A change to
   `src/features/digital/`, `unlogged.ts`, the pending QSOs or the writers of `perf.ts` changes the Rust too
   (`tests/digital_*.rs` compare them; speed: `digital_speed.rs`, `--release -- --ignored`).
-  `radio` (Rust: `rust/crates/server/src/radio/`, the unit is off by default and not usable yet: the Rust server refuses to
-  start with it until the WSJT-X hub is in Rust) = everything that reaches a radio. With it this server opens no rigctld
+  `radio` (Rust: `rust/crates/server/src/radio/`, off by default, reviewed but never run on a real radio) = everything that
+  reaches a radio, the WSJT-X link, SSTV (`radio/sstv*.rs`, codec `core/src/sstv/`) and the station app's routes
+  (`radio/station.rs`; tokens stored as the TypeScript stores them, so an app stays paired either way). With it this server opens no rigctld
   connection (`RigctldClient.connect` refuses) and no WSJT-X socket, and starts no scan, watcher or tune. Rust keeps the
   routes even while the lists differ (unkey and Halt), starts nothing that transmits then, and refuses anything that
   transmits without `operator.ack` or with the radio known to be off. What the WSJT-X side knows comes through the
-  `Hub` trait (`radio/mod.rs`); the hub must also call `radio::halt`, `rig_tune_jobs::band_changed`, and provide
-  `unkey_orphan` and the receive filter watch itself. Radio routes run on their own threads, a halt bumps `Gate` and a
+  `Hub` trait (`radio/mod.rs`), which the hub is (`radio/hub*.rs`: one thread for events, one each for the log, the advice's
+  clocks, the radio, and the Halt repeats with the SWR guard; state under one lock held for sums; Halt counts itself before any lock). Radio routes run on their own threads, a halt bumps `Gate` and a
   keying command is written under its lock, unkeying uses a fresh connection and is read back (`unkey_confirmed`).
   `tests/radio_rigs.rs` drives both servers against a fake rigctld (`tests/support/fake_rig.rs`) and compares every
   command; `W1GIV_RADIO_DIFF=<file>` writes what differs. Where Rust differs on purpose: PTT is read back after every

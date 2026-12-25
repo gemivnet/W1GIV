@@ -61,7 +61,8 @@ impl Job {
 /// Raw readings of the standards so far, per grid, for the calibration in progress.
 struct Cal {
     grids: Vec<Sweep>,
-    raw: HashMap<&'static str, HashMap<String, Scan>>,
+    /// Held by a standard's job too: cancelled meanwhile, it still ends as it would have.
+    raw: Arc<Mutex<HashMap<&'static str, HashMap<String, Scan>>>>,
 }
 
 #[derive(Default)]
@@ -113,6 +114,19 @@ fn idle(app: &AppState) -> R<()> {
     Ok(())
 }
 
+/// None of our own jobs that key may hold a radio: the analyzer may be on its coax.
+fn not_keying(app: &AppState) -> R<()> {
+    if let Some(who) = super::keying(app) {
+        return bad(format!(
+            "{who} has the radio, which may be transmitting: wait for it to stop"
+        ));
+    }
+    if !super::rig_set::morse_left(app).is_zero() {
+        return bad("the radio may still be sending CW: wait for it, or press Stop");
+    }
+    Ok(())
+}
+
 fn not_transmitting(app: &AppState) -> R<()> {
     if app.radio.hub().is_some_and(|h| h.transmitting()) {
         return bad("WSJT-X is transmitting: wait for it to stop");
@@ -132,6 +146,7 @@ fn start_job(
 ) -> R<Value> {
     idle(app)?;
     not_transmitting(app)?;
+    not_keying(app)?;
     let job = {
         let mut s = lk(&app.radio.vna.s);
         if s.job.as_ref().is_some_and(|j| j.finished.is_none()) || s.live_busy {
@@ -155,6 +170,14 @@ fn start_job(
     };
     if let Some(h) = app.radio.hub() {
         h.hold_tx(HOLD_REASON, 15 * 60_000);
+    }
+    // one that started between the first look and the hold
+    if let Err(e) = not_keying(app) {
+        lk(&app.radio.vna.s).job = None;
+        if let Some(h) = app.radio.hub() {
+            h.release_tx();
+        }
+        return Err(e);
     }
     let answer = job.json();
     let app = app.clone();
@@ -337,14 +360,16 @@ pub fn calibrate(app: &Arc<AppState>, b: &Map<String, Value>) -> R<Value> {
         }
         lk(&app.radio.vna.s).cal = Some(Cal {
             grids,
-            raw: HashMap::new(),
+            raw: Arc::default(),
         });
     }
-    let grids = lk(&app.radio.vna.s)
+    let Some((grids, taken)) = lk(&app.radio.vna.s)
         .cal
         .as_ref()
-        .map(|c| c.grids.clone())
-        .unwrap_or_default();
+        .map(|c| (c.grids.clone(), c.raw.clone()))
+    else {
+        return bad("start with the OPEN standard");
+    };
     let total = grids.len();
     let first = format!(
         "{}: {}",
@@ -368,13 +393,10 @@ pub fn calibrate(app: &Arc<AppState>, b: &Map<String, Value>) -> R<Value> {
             progress(app, |j| j.done += 1);
         }
         let raw = {
-            let mut s = lk(&app.radio.vna.s);
-            let Some(c) = s.cal.as_mut() else {
-                return Err("the calibration was cancelled".into());
-            };
-            c.raw.insert(std, got);
-            (std == "load" && c.raw.contains_key("open") && c.raw.contains_key("short"))
-                .then(|| c.raw.clone())
+            let mut all = lk(&taken);
+            all.insert(std, got);
+            (std == "load" && all.contains_key("open") && all.contains_key("short"))
+                .then(|| all.clone())
         };
         match raw {
             Some(raw) => finish_cal(app, &grids, &raw),
@@ -562,6 +584,7 @@ pub fn live(app: &Arc<AppState>, b: &Map<String, Value>) -> R<Value> {
         }
     };
     not_transmitting(app)?;
+    not_keying(app)?;
     {
         let mut s = lk(&app.radio.vna.s);
         if s.live_busy {
@@ -580,6 +603,8 @@ pub fn live(app: &Arc<AppState>, b: &Map<String, Value>) -> R<Value> {
     if let Some(h) = app.radio.hub() {
         h.hold_tx(HOLD_REASON, 20_000);
     }
+    // one that started between the first look and the hold
+    not_keying(app)?;
     let raw = app
         .radio
         .vna
@@ -632,7 +657,7 @@ pub fn status(app: &AppState) -> R<Value> {
     let calibrating = s.cal.as_ref().map(|c| {
         let done: Vec<&str> = STANDARDS
             .into_iter()
-            .filter(|x| c.raw.contains_key(x))
+            .filter(|x| lk(&c.raw).contains_key(x))
             .collect();
         json!({ "done": done, "grids": c.grids.len() })
     });

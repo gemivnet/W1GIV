@@ -1,8 +1,7 @@
 //! SSTV codec tests, ported from test/sstv.test.ts (the codec parts): the mode table against the Dayton paper,
 //! pictures through the encoder and decoder (noise, a sound card's clock error, a mistuned sender), the FSK ID, the PNG.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use w1giv_core::sstv::decode::{Decoder, Event, Picture};
 use w1giv_core::sstv::encode::{EncodeOpts, Rgb, encode, transmission_seconds};
 use w1giv_core::sstv::modes::{fsk_id, header, image_seconds, mode_by_id, modes};
@@ -56,14 +55,14 @@ struct Out {
 }
 
 fn decode(pcm: &[i16], tail_s: usize) -> Out {
-    let out = Rc::new(RefCell::new(Out {
+    let out = Arc::new(Mutex::new(Out {
         pic: None,
         call: None,
     }));
     let o = out.clone();
     let mut d = Decoder::with_events(move |e| match e {
-        Event::Done(p) => o.borrow_mut().pic = Some(p.clone()),
-        Event::Id(_, c) => o.borrow_mut().call = Some(c.to_string()),
+        Event::Done(p) => o.lock().unwrap().pic = Some(p.clone()),
+        Event::Id(_, c) => o.lock().unwrap().call = Some(c.to_string()),
         _ => {}
     });
     for c in pcm.chunks(1200) {
@@ -71,7 +70,7 @@ fn decode(pcm: &[i16], tail_s: usize) -> Out {
     }
     d.push(&received(&vec![0i16; RATE * tail_s], 20.0, 1.0));
     drop(d);
-    Rc::try_unwrap(out).ok().unwrap().into_inner()
+    Arc::try_unwrap(out).ok().unwrap().into_inner().unwrap()
 }
 
 fn mean_error(a: &[u8], b: &[u8]) -> f64 {

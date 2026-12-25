@@ -145,6 +145,8 @@ pub struct FakeRigctld {
     /// The next this-many 'T 1' lines are logged but never answered.
     pub drop_keys: Arc<std::sync::atomic::AtomicU32>,
     pub delay_t1_ms: Arc<std::sync::atomic::AtomicU64>,
+    /// The radio takes `T 0` and goes on transmitting, while `t` answers from memory for 500 ms, as Hamlib does.
+    pub deaf: Arc<std::sync::atomic::AtomicBool>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -161,6 +163,9 @@ pub async fn fake_rigctld() -> FakeRigctld {
     let delay = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let drops = Arc::new(std::sync::atomic::AtomicU32::new(0));
     let dr2 = drops.clone();
+    let deaf = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let de2 = deaf.clone();
+    let said = Arc::new(Mutex::new(None::<std::time::Instant>));
     let (p2, l2, d2) = (ptt.clone(), log.clone(), delay.clone());
     let task = tokio::spawn(async move {
         loop {
@@ -168,6 +173,7 @@ pub async fn fake_rigctld() -> FakeRigctld {
                 return;
             };
             let (ptt, log, delay, drops) = (p2.clone(), l2.clone(), d2.clone(), dr2.clone());
+            let (deaf, said) = (de2.clone(), said.clone());
             tokio::spawn(async move {
                 let mut chunk = [0u8; 1024];
                 let mut pending = String::new();
@@ -200,10 +206,23 @@ pub async fn fake_rigctld() -> FakeRigctld {
                             }
                         }
                         let reply = if line == "T 1" || line == "T 0" {
-                            ptt.store(if line == "T 1" { 1 } else { 0 }, Ordering::SeqCst);
+                            if line == "T 0" && deaf.load(Ordering::SeqCst) {
+                                *said.lock().unwrap() = Some(std::time::Instant::now());
+                            } else {
+                                ptt.store(if line == "T 1" { 1 } else { 0 }, Ordering::SeqCst);
+                            }
                             "RPRT 0\n".to_string()
                         } else if line == "t" {
-                            format!("{}\n", ptt.load(Ordering::SeqCst))
+                            let remembered = said
+                                .lock()
+                                .unwrap()
+                                .is_some_and(|at| at.elapsed().as_millis() < 500);
+                            let p = if remembered {
+                                0
+                            } else {
+                                ptt.load(Ordering::SeqCst)
+                            };
+                            format!("{p}\n")
                         } else {
                             "RPRT -1\n".to_string()
                         };
@@ -219,6 +238,7 @@ pub async fn fake_rigctld() -> FakeRigctld {
         log,
         drop_keys: drops,
         delay_t1_ms: delay,
+        deaf,
         task,
     }
 }

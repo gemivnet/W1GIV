@@ -1156,6 +1156,46 @@ fn finish(p: Prepared, qrz: (Option<Hit>, Value), callook: (Option<Hit>, Value))
     merge(&call, &hits, status, &home)
 }
 
+/// `lookupCached`: what QRZ said last, from the cache, without asking anybody; and whether it is due again. None when
+/// there is nothing, or in a demo, which shows no real record.
+pub(crate) fn lookup_cached(
+    app: &AppState,
+    c: &rusqlite::Connection,
+    input: &str,
+) -> Option<(Value, bool)> {
+    if app
+        .settings
+        .var("W1GIV_FAKE_NOW")
+        .is_some_and(|v| !v.is_empty())
+    {
+        return None;
+    }
+    let call = jsutil::trim(&input.to_uppercase()).to_string();
+    let home = home_call(&call);
+    let (at, data): (String, Option<String>) = c
+        .query_row(
+            "SELECT at, data FROM lookup_cache WHERE call = ? AND source = 'qrz' AND found = 1",
+            [&home],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .ok()??;
+    let h = hit_from_json(&serde_json::from_str::<Value>(data.as_deref()?).ok()?)?;
+    let hit = h.raw.as_ref().map(qrz_fields).unwrap_or(h);
+    let stale = w1giv_core::adif::iso_ms(&at).is_some_and(|t| now_ms() - t > TTL_FOUND);
+    let p = Prepared {
+        resolved: app.cty(c).resolve(&call),
+        fcc: None,
+        fcc_status: Value::Null,
+        qrz: Plan::Ask(None),
+        callook: Plan::Ask(None),
+        call,
+        home,
+    };
+    let status = source("qrz", "found", Some(&at), None);
+    Some((finish(p, (Some(hit), status), (None, Value::Null)), stale))
+}
+
 /// `lookupCall`: None when the TypeScript server has to answer (nothing has then been asked or written).
 ///
 /// Runs to its end even when whoever asked goes away, as the TypeScript handler does: an answer a provider gave is

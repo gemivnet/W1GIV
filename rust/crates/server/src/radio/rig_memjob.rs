@@ -1,10 +1,10 @@
 //! Writing a radio's channel plan into its memories over rigctld, or reading them back (`src/features/radio-memories.ts`).
-//! One difference from the TypeScript: a PTT that cannot be read is not taken as receiving, unless the radio says it
-//! has no such reading at all.
+//! It reads and switches the VFO only on a receiving radio: a PTT that cannot be read is not taken as receiving,
+//! unless the radio says it has no such reading at all.
 
 use super::rig_client::{Link, RigErr};
 use super::rig_lease::{Lease, lk};
-use super::rig_vfo::{Restored, Snap, read_ptt, restore, snapshot};
+use super::rig_vfo::{Restored, Snap, believed, read_ptt, restore, snapshot, wait_receiving};
 use super::{Fail, JobLink, R, acquire, bad, clock_ms, db, nap, quiet, target};
 use crate::routes::rigs::{PlanEntry, channel_plan, import_channel};
 use crate::state::AppState;
@@ -79,10 +79,12 @@ fn wait_rx(app: &AppState, c: &dyn Link) -> Result<(), RigErr> {
             Err(e) if e.code.is_some_and(unsupported) => return Ok(()),
             Ok(r) => {
                 let v = r.value("PTT").map_or_else(|| r.first(), String::from);
-                if jsutil::trim(&v) == "0" {
+                if jsutil::trim(&v) == "0" && believed(c) {
                     return Ok(());
                 }
             }
+            // the link is gone: the job ends with that
+            Err(e) if !e.said_no() => return Err(e),
             Err(_) => {}
         }
         if Instant::now() >= end {
@@ -97,6 +99,10 @@ fn wait_rx(app: &AppState, c: &dyn Link) -> Result<(), RigErr> {
             return Err(RigErr::link("the server is stopping"));
         }
     }
+}
+
+fn no_ptt(c: &dyn Link) -> bool {
+    matches!(c.command("t"), Err(e) if e.code.is_some_and(unsupported))
 }
 
 /// A command whose failure (the rig does not do it) is a warning; a lost link still fails.
@@ -427,7 +433,7 @@ fn run(app: &Arc<AppState>, job: Shared, rig: i64, lease: Lease, work: Work) {
         quiet(app, rig)?;
         let c = link.link()?;
         client = Some(c.clone());
-        // reading the VFO switches it (`V VFOA`), so never on a keyed radio (TypeScript does not wait here)
+        // reading the VFO switches it (`V VFOA`), so never on a keyed radio
         wait_rx(app, &*c)?;
         snap = Some(snapshot(
             &*c,
@@ -450,11 +456,13 @@ fn run(app: &Arc<AppState>, job: Shared, rig: i64, lease: Lease, work: Work) {
     };
     if let (Some(c), Some(snap)) = (client, snap) {
         // put the VFO back only on a receiving radio
-        let back = if wait_rx(app, &*c).is_ok() {
+        let max = super::env_ms(app, "W1GIV_RECEIVE_WAIT_MS", 60_000.0, 300.0);
+        // (a radio with no PTT reading at all is taken as receiving; one that only failed to answer is not)
+        let back = if wait_receiving(&*c, max, Duration::from_millis(500).min(max)) || no_ptt(&*c) {
             restore(&*c, &snap, false)
         } else {
             Restored::failed(
-                "the radio was transmitting, so the VFO was not put back: check the radio",
+                "the radio was transmitting or did not answer, so the VFO was not put back: check the radio",
             )
         };
         if !back.ok && status == "done" {
@@ -561,9 +569,16 @@ pub fn start_read(app: &Arc<AppState>, rig: i64, b: &Map<String, Value>) -> R<Va
         None | Some(Value::Null) => d,
         Some(v) => js_number(v),
     };
-    let from = n("from", 1.0).trunc().max(1.0);
-    let to = n("to", channels.unwrap_or(99.0)).trunc().min(from + 999.0);
-    if to.is_nan() || from.is_nan() || to < from {
+    let (from, to) = (
+        n("from", 1.0).trunc(),
+        n("to", channels.unwrap_or(99.0)).trunc(),
+    );
+    // (checked before `max` and `min`, which drop a NaN)
+    if from.is_nan() || to.is_nan() {
+        return bad("read needs from <= to");
+    }
+    let (from, to) = (from.max(1.0), to.min(from.max(1.0) + 999.0));
+    if to < from {
         return bad("read needs from <= to");
     }
     start(app, rig, to - from + 1.0, Work::Read(from, to))

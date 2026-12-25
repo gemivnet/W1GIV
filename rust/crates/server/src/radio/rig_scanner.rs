@@ -1,7 +1,6 @@
 //! The scanner (`src/features/scanner.ts`): steps a rig through memory groups or a frequency range, stops on a signal,
-//! logs each hit. It never retunes while the rig transmits or PTT cannot be read, and puts the radio back at the end.
-//! One difference from the TypeScript: putting it back also waits until the radio says it is receiving (the TypeScript
-//! retunes under a transmission the operator started before pressing Stop).
+//! logs each hit. It never retunes while the rig transmits or PTT cannot be read, and puts the radio back at the end,
+//! once it says it is receiving.
 
 use super::rig_client::{Link, RigErr};
 use super::rig_lease::{Lease, lk};
@@ -387,7 +386,7 @@ impl Scanner {
                 restore(&*c, &snap, false)
             } else {
                 Restored::failed(
-                    "the radio may still be transmitting, so its frequency and mode were left as they are: check the radio",
+                    "the radio was transmitting (or PTT could not be read), so it was not put back: check the radio",
                 )
             };
             lk(&self.s).restore = Some(r);

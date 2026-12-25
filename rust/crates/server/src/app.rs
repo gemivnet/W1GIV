@@ -112,6 +112,21 @@ async fn answer(app: Arc<AppState>, peer: SocketAddr, req: Request<Body>) -> Res
             return services_route(&app, req, service).await;
         }
     }
+    // the link to WSJT-X, when it is this server's: its Halt first of all
+    if plain_path(&path)
+        && crate::owns::configured(&app, "radio")
+        && let Some(hub) = app.radio.wsjtx()
+        && let Some(route) = crate::radio::hub_routes::route(req.method(), &path)
+    {
+        return crate::radio::hub_routes::serve(hub, req, route).await;
+    }
+    // SSTV and the station app's routes: they are the radio's side too
+    if plain_path(&path)
+        && crate::owns::configured(&app, "radio")
+        && let Some(route) = crate::radio::sstv_routes::route(req.method(), &path)
+    {
+        return crate::radio::sstv_routes::serve(app, req, route).await;
+    }
     // held back or not: Halt, Stop and unkeying stay here
     if plain_path(&path)
         && crate::owns::configured(&app, "radio")

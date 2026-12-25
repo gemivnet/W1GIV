@@ -11,6 +11,8 @@ export const DATA_HZ = 3000;
 export const DIAL_JOBS = new Set(['the scanner', 'the noise scan', 'the Doppler tracker', 'a memory write', 'a memory read']);
 export const activeRigId = () => F.rig ?? undefined;
 export const rigHolder = () => F.holder ?? undefined;
+export const rigHolders = () => (F.holder ? [F.holder] : []);
+export const KEYING_JOBS = new Set(['the SSTV sender', 'the tune carrier', 'the tuner', 'switching a tune carrier off']);
 export const rigFreedAt = () => F.freed ?? -Infinity;
 export const watcher = () => ({ get state() { return F.reading; }, touch: async () => F.reading, link: async () => ({}) });
 export const getRig = () => null;
