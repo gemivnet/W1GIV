@@ -86,10 +86,10 @@ pub fn SstvOnBanner(on_open: Callback<()>) -> impl IntoView {
     let (s, _) = use_sstv();
     view! {
         {move || s.get().and_then(|s| s.on).map(|on| view! {
-            <section class="card" role="status" aria-label="SSTV is on" style="padding: 10px 14px; display: flex; align-items: center; gap: 10px; font-size: 13px">
+            <section class="ss-panel" role="status" aria-label="SSTV is on" style="padding: 10px 14px; display: flex; align-items: center; gap: 10px; font-size: 13px">
                 <span><b>"SSTV is on"</b>{format!(" ({}, {} MHz): WSJT-X will not transmit until you go back to FT8.", on.band.to_lowercase(), mhz(on.freq))}</span>
                 <div style="flex: 1"></div>
-                <button type="button" class="btn" on:click=move |_| on_open.run(())>"Open SSTV"</button>
+                <button type="button" class="ss-btn" on:click=move |_| on_open.run(())>"Open SSTV"</button>
             </section> })}
     }
 }
@@ -203,12 +203,12 @@ pub fn SstvTab(#[prop(into)] narrow: Signal<bool>) -> impl IntoView {
             .is_some_and(|t| t.status == "waiting" || t.status == "tracking")
     });
     view! {
-        {move || if !ready.get() { view! { <section class="card" style="padding: 16px; font-size: 13px">"Loading SSTV."</section> }.into_any() } else { view! {
+        {move || if !ready.get() { view! { <section class="ss-panel" style="padding: 16px; font-size: 13px">"Loading SSTV."</section> }.into_any() } else { view! {
             <div class="dg-cols">
                 <div class="dg-main" style="gap: 16px">
                     <SwitchCard s=s runner=runner />
                     <LiveCard s=s />
-                    <section class="card" aria-label="Pictures" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+                    <section class="ss-panel" aria-label="Pictures" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
                         <div style="display: flex; align-items: center; gap: 10px">
                             <h2 style="margin: 0">"Pictures"</h2>
                             <div style="flex: 1"></div>
@@ -243,35 +243,35 @@ fn SwitchCard(s: Memo<SstvState>, runner: Runner) -> impl IntoView {
     let busy = runner.busy;
     let pick = Memo::new(move |_| s.get().bands.into_iter().find(|b| b.band == band.get()));
     view! {
-        <section class="card" aria-label="SSTV" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+        <section class="ss-panel" aria-label="SSTV" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
                 <h2 style="margin: 0">"SSTV"</h2>
-                <span class=move || if s.get().on.is_some() { "chip ok" } else { "chip" }>{move || match s.get().on { Some(on) => format!("On, {} {} MHz", on.band.to_lowercase(), mhz(on.freq)), None => "Off: the radio is with WSJT-X".to_string() }}</span>
-                <span class=move || { let s = s.get(); if s.station.online { if s.listening && !s.station.audio { "chip warn" } else { "chip" } } else { "chip warn" } }>
+                <span class=move || if s.get().on.is_some() { "ss-tag ss-good" } else { "ss-tag" }>{move || match s.get().on { Some(on) => format!("On, {} {} MHz", on.band.to_lowercase(), mhz(on.freq)), None => "Off: the radio is with WSJT-X".to_string() }}</span>
+                <span class=move || { let s = s.get(); if s.station.online { if s.listening && !s.station.audio { "ss-tag ss-warn" } else { "ss-tag" } } else { "ss-tag ss-warn" } }>
                     {move || { let s = s.get(); if !s.station.online { "Station app not connected" } else if s.listening { if s.station.audio { "Hearing the radio" } else { "No receive audio yet" } } else { "Station app connected" } }}
                 </span>
-                {move || s.get().rig.map(|r| view! { <span class="chip">{format!("Radio: {} MHz {}", mhz(r.freq), r.mode.clone().unwrap_or_default())}</span> })}
+                {move || s.get().rig.map(|r| view! { <span class="ss-tag">{format!("Radio: {} MHz {}", mhz(r.freq), r.mode.clone().unwrap_or_default())}</span> })}
             </div>
-            {move || s.get().station.error.map(|e| view! { <p role="alert" style="margin: 0; font-size: 13px; color: #B0001A">{format!("Station app: {e}")}</p> })}
+            {move || s.get().station.error.map(|e| view! { <p role="alert" style="margin: 0; font-size: 13px; color: var(--bad-ink)">{format!("Station app: {e}")}</p> })}
             {move || match s.get().on {
                 Some(on) => view! {
                     <p style="margin: 0; font-size: 13px">{format!("Listening on {} MHz USB. WSJT-X is held: it will not transmit until you go back.{}", mhz(on.freq), on.back.as_ref().map(|b| format!(" Back to FT8 returns the radio to {} MHz {}.", mhz(b.freq), b.mode)).unwrap_or_default())}</p>
                     <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
                         <span style="font-size: 13px">"Another band:"</span>
                         {s.get().bands.into_iter().map(|b| { let (cur, name, freq) = (b.band == on.band, b.band.clone(), b.freq); view! {
-                            <button type="button" class=if cur { "btn bp" } else { "btn" } disabled=move || !busy.get().is_empty() || cur title=b.refused.clone().unwrap_or(format!("{} MHz", mhz(b.freq)))
+                            <button type="button" class=if cur { "ss-btn ss-btn-primary" } else { "ss-btn" } disabled=move || !busy.get().is_empty() || cur title=b.refused.clone().unwrap_or(format!("{} MHz", mhz(b.freq)))
                                 on:click=move |_| { let n2 = name.clone(); runner.run("band", async move { crate::api::sstv::on(Some(&n2)).await }, Some(format!("SSTV on {}, {} MHz.", name.to_lowercase(), mhz(freq)))); }>{b.band.to_lowercase()}</button> } }).collect_view()}
                         <div style="flex: 1"></div>
-                        <button type="button" class="btn" disabled=move || !busy.get().is_empty() on:click=move |_| runner.run("off", crate::api::sstv::off(), Some("Back to FT8: the radio and WSJT-X are as they were.".into()))>"Back to FT8"</button>
+                        <button type="button" class="ss-btn" disabled=move || !busy.get().is_empty() on:click=move |_| runner.run("off", crate::api::sstv::off(), Some("Back to FT8: the radio and WSJT-X are as they were.".into()))>"Back to FT8"</button>
                     </div> }.into_any(),
                 None => view! {
                     <p style="margin: 0; font-size: 13px">"Switching stops WSJT-X from transmitting and tunes the band's SSTV frequency in USB data. Back to FT8 puts everything back."</p>
                     <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
                         <Seg label="SSTV band" value=band options={s.get().bands.iter().map(|b| (b.band.clone(), format!("{} {}", b.band.to_lowercase(), mhz(b.freq)))).collect::<Vec<_>>()} on_change=Callback::new(move |v| band.set(v)) />
-                        <button type="button" class="btn bp" disabled=move || !busy.get().is_empty() || s.get().held.is_some() on:click=move |_| { let b = band.get_untracked(); let b2 = b.clone(); runner.run("on", async move { crate::api::sstv::on(Some(&b2)).await }, Some(format!("SSTV on {}. WSJT-X is held.", b.to_lowercase()))); }>"Switch to SSTV"</button>
+                        <button type="button" class="ss-btn ss-btn-primary" disabled=move || !busy.get().is_empty() || s.get().held.is_some() on:click=move |_| { let b = band.get_untracked(); let b2 = b.clone(); runner.run("on", async move { crate::api::sstv::on(Some(&b2)).await }, Some(format!("SSTV on {}. WSJT-X is held.", b.to_lowercase()))); }>"Switch to SSTV"</button>
                     </div>
                     {s.get().held.map(|h| view! { <p style="margin: 0; font-size: 13px">{format!("The radio is busy with {h}.")}</p> })}
-                    {move || pick.get().and_then(|p| p.refused.map(|r| view! { <p style="margin: 0; font-size: 13px; color: #8A5A00">{format!("Receive only on {} MHz: {r}.", mhz(p.freq))}</p> }))}
+                    {move || pick.get().and_then(|p| p.refused.map(|r| view! { <p style="margin: 0; font-size: 13px; color: var(--warn-ink)">{format!("Receive only on {} MHz: {r}.", mhz(p.freq))}</p> }))}
                 }.into_any(),
             }}
         </section>
@@ -282,10 +282,10 @@ fn SwitchCard(s: Memo<SstvState>, runner: Runner) -> impl IntoView {
 fn LiveCard(s: Memo<SstvState>) -> impl IntoView {
     view! {
         {move || { let st = s.get(); let p = st.live.clone(); (st.listening || p.is_some()).then(|| view! {
-            <section class="card" aria-label="Coming in" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 8px">
+            <section class="ss-panel" aria-label="Coming in" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 8px">
                 <div style="display: flex; align-items: center; gap: 10px">
                     <h2 style="margin: 0">"Coming in"</h2>
-                    {p.as_ref().map(|p| view! { <span class="chip info">{format!("{}, line {} of {}{}", p.name, p.lines, p.height, if p.shift.abs() >= 20.0 { format!(", {}{} Hz off", if p.shift > 0.0 { "+" } else { "" }, num(p.shift)) } else { String::new() })}</span> })}
+                    {p.as_ref().map(|p| view! { <span class="ss-tag ss-info">{format!("{}, line {} of {}{}", p.name, p.lines, p.height, if p.shift.abs() >= 20.0 { format!(", {}{} Hz off", if p.shift > 0.0 { "+" } else { "" }, num(p.shift)) } else { String::new() })}</span> })}
                 </div>
                 {match p {
                     Some(p) => view! { <img src=format!("/api/sstv/live.png?l={}", p.lines) alt=format!("{} picture coming in", p.name) width=p.width.to_string() height=p.height.to_string() style="width: 100%; max-width: 640px; height: auto; image-rendering: pixelated; background: #111; border-radius: 6px" /> }.into_any(),
@@ -360,22 +360,22 @@ fn Thumb(
             <figcaption style="font-size: 12px; display: flex; flex-direction: column; gap: 4px">
                 <span><b>{who}</b>{format!(" · {} · {} UTC{}", im.name, hhmm(&im.at), im.freq.filter(|f| *f != 0.0).map(|f| format!(" · {}", mhz(f))).unwrap_or_default())}</span>
                 <span style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center">
-                    {im.partial.then(|| view! { <span class="chip warn">{format!("Partial, {} lines", im.lines)}</span> })}
-                    {(im.dir == "tx").then(|| im.state.clone().filter(|s| s != "done").map(|s| view! { <span class=if s == "error" { "chip bad" } else { "chip warn" }>{match s.as_str() { "stopped" => "Stopped".to_string(), "error" => "Did not go out".to_string(), o => o.to_string() }}</span> })).flatten()}
+                    {im.partial.then(|| view! { <span class="ss-tag ss-warn">{format!("Partial, {} lines", im.lines)}</span> })}
+                    {(im.dir == "tx").then(|| im.state.clone().filter(|s| s != "done").map(|s| view! { <span class=if s == "error" { "ss-tag ss-bad" } else { "ss-tag ss-warn" }>{match s.as_str() { "stopped" => "Stopped".to_string(), "error" => "Did not go out".to_string(), o => o.to_string() }}</span> })).flatten()}
                     {match im.qso_id.filter(|q| *q != 0) {
-                        Some(q) => view! { <A to=format!("/qso/{q}") class="chip ok">"Logged"</A> }.into_any(),
-                        None if rx => view! { {move || (!logging.get()).then(|| view! { <button type="button" class="btn" style=SM on:click=move |_| logging.set(true)>"Log"</button> })} }.into_any(),
+                        Some(q) => view! { <A to=format!("/qso/{q}") class="ss-tag ss-good">"Logged"</A> }.into_any(),
+                        None if rx => view! { {move || (!logging.get()).then(|| view! { <button type="button" class="ss-btn" style=SM on:click=move |_| logging.set(true)>"Log"</button> })} }.into_any(),
                         None => ().into_any(),
                     }}
-                    {rx.then(|| view! { <button type="button" class="btn" style=SM on:click=move |_| reply.run(imc.clone())>"Reply"</button> })}
+                    {rx.then(|| view! { <button type="button" class="ss-btn" style=SM on:click=move |_| reply.run(imc.clone())>"Reply"</button> })}
                 </span>
                 {move || logging.get().then(|| { let log = log.clone(); view! {
                     <span style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center">
-                        <input class="inp" aria-label="Their call" placeholder="Call" prop:value=move || call.get() on:input=move |e| call.set(value_of(&e)) style="width: 90px; height: 28px" />
-                        <input class="inp" aria-label="Report sent" title="Report sent" prop:value=move || sent.get() on:input=move |e| sent.set(value_of(&e)) style="width: 52px; height: 28px" />
-                        <input class="inp" aria-label="Report received" title="Report received" prop:value=move || rcvd.get() on:input=move |e| rcvd.set(value_of(&e)) style="width: 52px; height: 28px" />
-                        <button type="button" class="btn bp" style=SM disabled=move || !valid_call(&call.get()) || call.get().trim().to_uppercase() == my_call.get() on:click=move |_| log()>"Log"</button>
-                        <button type="button" class="btn" style=SM on:click=move |_| logging.set(false)>"Cancel"</button>
+                        <input class="ss-input" aria-label="Their call" placeholder="Call" prop:value=move || call.get() on:input=move |e| call.set(value_of(&e)) style="width: 90px; height: 28px" />
+                        <input class="ss-input" aria-label="Report sent" title="Report sent" prop:value=move || sent.get() on:input=move |e| sent.set(value_of(&e)) style="width: 52px; height: 28px" />
+                        <input class="ss-input" aria-label="Report received" title="Report received" prop:value=move || rcvd.get() on:input=move |e| rcvd.set(value_of(&e)) style="width: 52px; height: 28px" />
+                        <button type="button" class="ss-btn ss-btn-primary" style=SM disabled=move || !valid_call(&call.get()) || call.get().trim().to_uppercase() == my_call.get() on:click=move |_| log()>"Log"</button>
+                        <button type="button" class="ss-btn" style=SM on:click=move |_| logging.set(false)>"Cancel"</button>
                     </span> } })}
             </figcaption>
         </figure>
@@ -584,26 +584,26 @@ fn CardMaker(
         }
     });
     view! {
-        <section id="sstv-card" class="card" aria-label="Send a picture" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+        <section id="sstv-card" class="ss-panel" aria-label="Send a picture" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
             <h2 style="margin: 0">"Send a picture"</h2>
             <Seg label="Card" value=kind options=pairs(&[("cq", "CQ"), ("reply", "Reply"), ("73", "73"), ("photo", "Photo")]) on_change=Callback::new(move |v| kind.set(v)) />
             <canvas node_ref=canvas width=move || m.get().width.to_string() height=move || m.get().height.to_string() aria-label="The picture to send" style="width: 100%; height: auto; border-radius: 6px; background: #111"></canvas>
             {move || { let k = kind.get(); (k == "reply" || k == "73").then(|| view! {
-                <label style="display: flex; gap: 8px; align-items: center; font-size: 13px">"To "<input class="inp" prop:value=move || to.get() on:input=move |e| to.set(value_of(&e)) placeholder="Their call" style="width: 110px" />
-                    {(k == "reply").then(|| view! { "Report "<input class="inp" prop:value=move || rst.get() on:input=move |e| rst.set(value_of(&e)) style="width: 60px" /> })}</label> }) }}
-            {(0..3).map(|i| view! { <input class="inp" aria-label=format!("Line {}", i + 1) prop:value=move || lines.get()[i].clone() placeholder=format!("Line {}", i + 1) on:input=move |e| { let v = value_of(&e); lines.update(|l| l[i] = v); } /> }).collect_view()}
+                <label style="display: flex; gap: 8px; align-items: center; font-size: 13px">"To "<input class="ss-input" prop:value=move || to.get() on:input=move |e| to.set(value_of(&e)) placeholder="Their call" style="width: 110px" />
+                    {(k == "reply").then(|| view! { "Report "<input class="ss-input" prop:value=move || rst.get() on:input=move |e| rst.set(value_of(&e)) style="width: 60px" /> })}</label> }) }}
+            {(0..3).map(|i| view! { <input class="ss-input" aria-label=format!("Line {}", i + 1) prop:value=move || lines.get()[i].clone() placeholder=format!("Line {}", i + 1) on:input=move |e| { let v = value_of(&e); lines.update(|l| l[i] = v); } /> }).collect_view()}
             <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center">
-                <button type="button" class=move || if photo.get().is_none() { "btn bp" } else { "btn" } style=SM on:click=move |_| photo.set(None)>"Plain"</button>
+                <button type="button" class=move || if photo.get().is_none() { "ss-btn ss-btn-primary" } else { "ss-btn" } style=SM on:click=move |_| photo.set(None)>"Plain"</button>
                 {move || photos.get().into_iter().map(|ph| { let id = ph.id; let name = ph.name.clone(); let name2 = ph.name.clone(); view! {
                     <span style="position: relative">
-                        <img src=photo_url(id) alt=ph.name.clone() title=ph.name.clone() on:click=move |_| photo.set(Some(id)) style=move || format!("width: 48px; height: 38px; object-fit: cover; border-radius: 4px; cursor: pointer; outline: {}", if photo.get() == Some(id) { "2px solid var(--blue)" } else { "none" }) />
-                        {move || (photo.get() == Some(id)).then(|| { let n = name.clone(); let n2 = name2.clone(); view! { <button type="button" class="btn" aria-label=format!("Delete {n}") style="position: absolute; top: -8px; right: -8px; height: 20px; padding: 0 6px; font-size: 11px"
+                        <img src=photo_url(id) alt=ph.name.clone() title=ph.name.clone() on:click=move |_| photo.set(Some(id)) style=move || format!("width: 48px; height: 38px; object-fit: cover; border-radius: 4px; cursor: pointer; outline: {}", if photo.get() == Some(id) { "2px solid var(--accent-ink)" } else { "none" }) />
+                        {move || (photo.get() == Some(id)).then(|| { let n = name.clone(); let n2 = name2.clone(); view! { <button type="button" class="ss-btn" aria-label=format!("Delete {n}") style="position: absolute; top: -8px; right: -8px; height: 20px; padding: 0 6px; font-size: 11px"
                             on:click=move |_| { let n = n2.clone(); spawn_local(async move { if confirm(Ask { title: format!("Delete {n}?"), body: None, action: Some("Delete".into()), danger: true }).await { match delete_photo(id).await { Ok(_) => { photo.sset(None); load_photos.srun(()); } Err(e) => say(err_text(&e), Tone::Warn) } } }); }>"x"</button> } })}
                     </span> } }).collect_view()}
-                <label class="btn" style=format!("{SM}; cursor: pointer")>"Add photo"<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden on:change=move |e| { let i: web_sys::HtmlInputElement = e.target().unwrap().unchecked_into(); let f = i.files().and_then(|l| l.get(0)); upload(f); i.set_value(""); } /></label>
+                <label class="ss-btn" style=format!("{SM}; cursor: pointer")>"Add photo"<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden on:change=move |e| { let i: web_sys::HtmlInputElement = e.target().unwrap().unchecked_into(); let f = i.files().and_then(|l| l.get(0)); upload(f); i.set_value(""); } /></label>
             </div>
             <label style="display: flex; gap: 8px; align-items: center; font-size: 13px">"Mode"
-                <select class="flt" on:change=move |e| mode.set(value_of(&e))>
+                <select class="ss-input flt" on:change=move |e| mode.set(value_of(&e))>
                     {move || s.get().modes.into_iter().filter(|x| x.send).map(|x| { let sel = x.id == m.get().id; view! { <option value=x.id.clone() selected=sel>{format!("{}, {} s, {}x{}", x.name, num(x.seconds), x.width, x.height)}</option> } }).collect_view()}
                 </select>
             </label>
@@ -614,12 +614,12 @@ fn CardMaker(
                         <div style="display: flex; align-items: center; gap: 8px; font-size: 13px">
                             <span>{if sd.state == "queued" { "Handing it to the station app".to_string() } else { format!("Sending {}: {} of {} s", sd.name, sd.elapsed_s.round(), sd.seconds.round()) }}</span>
                             <div style="flex: 1"></div>
-                            <button type="button" class="btn br" on:click=move |_| runner.run("stop", crate::api::sstv::stop(), Some("Stopped. The radio is back on receive.".into()))>"Stop"</button>
+                            <button type="button" class="ss-btn ss-btn-danger" on:click=move |_| runner.run("stop", crate::api::sstv::stop(), Some("Stopped. The radio is back on receive.".into()))>"Stop"</button>
                         </div>
                     </div> }.into_any(),
                 None => view! {
-                    {move || s.get().send.filter(|x| x.state == "error").map(|x| view! { <p role="alert" style="margin: 0; font-size: 13px; color: #B0001A">{format!("The last picture did not go out: {}", x.error.clone().unwrap_or_default())}</p> })}
-                    <button type="button" class="btn bp" disabled=move || why.get().is_some() || !busy.get().is_empty() on:click=move |_| send()>"Send"</button>
+                    {move || s.get().send.filter(|x| x.state == "error").map(|x| view! { <p role="alert" style="margin: 0; font-size: 13px; color: var(--bad-ink)">{format!("The last picture did not go out: {}", x.error.clone().unwrap_or_default())}</p> })}
+                    <button type="button" class="ss-btn ss-btn-primary" disabled=move || why.get().is_some() || !busy.get().is_empty() on:click=move |_| send()>"Send"</button>
                     {move || why.get().map(|w| view! { <p style="margin: 0; font-size: 13px; color: var(--muted)">{w}</p> })}
                     <p style="margin: 0; font-size: 12px; color: var(--muted)">"The picture ends with your call as an FSK ID, as MMSSTV and QSSTV send it."</p>
                 }.into_any(),
@@ -652,26 +652,26 @@ fn IssCard(s: Memo<SstvState>, runner: Runner, iss_busy: Memo<bool>) -> impl Int
         })
     });
     view! {
-        <section class="card" aria-label="The ISS" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 8px">
+        <section class="ss-panel" aria-label="The ISS" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 8px">
             <h2 style="margin: 0">"The ISS"</h2>
             <p style="margin: 0; font-size: 13px">"ARISS sends SSTV from the ISS during events: in 2026 on 437.550 MHz FM in Robot 36, before that on 145.800 MHz in PD 120. Receive only; the radio follows the Doppler shift and is put back after the pass."</p>
             <p style="margin: 0; font-size: 13px">{move || match when.get() { Some(w) => format!("Next pass: {w}."), None => "No pass in the next 48 hours, or no satellite data yet.".to_string() }}</p>
             {move || match (iss_busy.get(), s.get().iss.track) {
                 (true, Some(t)) => view! {
                     <div style="display: flex; align-items: center; gap: 8px; font-size: 13px">
-                        <span class="chip info">{if t.status == "waiting" { format!("Waiting for the pass at {} UTC", hhmm(&t.aos)) } else { format!("Listening, {}{}", t.el.map(|e| format!("{}° up", e.round())).unwrap_or("tracking".into()), t.down.as_ref().map(|d| format!(", {:.4} MHz", d.hz / 1e6)).unwrap_or_default()) }}</span>
+                        <span class="ss-tag ss-info">{if t.status == "waiting" { format!("Waiting for the pass at {} UTC", hhmm(&t.aos)) } else { format!("Listening, {}{}", t.el.map(|e| format!("{}° up", e.round())).unwrap_or("tracking".into()), t.down.as_ref().map(|d| format!(", {:.4} MHz", d.hz / 1e6)).unwrap_or_default()) }}</span>
                         <div style="flex: 1"></div>
-                        <button type="button" class="btn" disabled=move || !busy.get().is_empty() on:click=move |_| runner.run("iss", crate::api::sstv::iss_stop(), Some("Stopped listening to the ISS. The radio is put back.".into()))>"Stop"</button>
+                        <button type="button" class="ss-btn" disabled=move || !busy.get().is_empty() on:click=move |_| runner.run("iss", crate::api::sstv::iss_stop(), Some("Stopped listening to the ISS. The radio is put back.".into()))>"Stop"</button>
                     </div> }.into_any(),
                 _ => view! {
                     <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
                         <Seg label="ISS downlink" value=hz options={s.get().iss.freqs.iter().map(|f| (num(*f), mhz(*f))).collect::<Vec<_>>()} on_change=Callback::new(move |v| hz.set(v)) />
-                        <button type="button" class="btn bp" disabled=move || !busy.get().is_empty() || s.get().iss.next.is_none() || s.get().send.is_some_and(|x| x.state == "queued" || x.state == "playing")
+                        <button type="button" class="ss-btn ss-btn-primary" disabled=move || !busy.get().is_empty() || s.get().iss.next.is_none() || s.get().send.is_some_and(|x| x.state == "queued" || x.state == "playing")
                             on:click=move |_| runner.run("iss", crate::api::sstv::iss(hz.get_untracked().parse().unwrap_or(0.0)), Some("Listening to the ISS at its next pass.".into()))>"Listen to the ISS"</button>
                     </div> }.into_any(),
             }}
-            {move || s.get().iss.track.filter(|t| t.status == "error").map(|t| view! { <p role="alert" style="margin: 0; font-size: 13px; color: #B0001A">{t.error.clone().unwrap_or_default()}</p> })}
-            {move || s.get().iss.track.filter(|t| t.status == "done" && t.restore.as_ref().is_some_and(|r| !r.ok)).map(|t| view! { <p role="alert" style="margin: 0; font-size: 13px; color: #8A5A00">{format!("After the pass: {}", t.restore.map(|r| r.warnings.join(" ")).unwrap_or_default())}</p> })}
+            {move || s.get().iss.track.filter(|t| t.status == "error").map(|t| view! { <p role="alert" style="margin: 0; font-size: 13px; color: var(--bad-ink)">{t.error.clone().unwrap_or_default()}</p> })}
+            {move || s.get().iss.track.filter(|t| t.status == "done" && t.restore.as_ref().is_some_and(|r| !r.ok)).map(|t| view! { <p role="alert" style="margin: 0; font-size: 13px; color: var(--warn-ink)">{format!("After the pass: {}", t.restore.map(|r| r.warnings.join(" ")).unwrap_or_default())}</p> })}
         </section>
     }
 }

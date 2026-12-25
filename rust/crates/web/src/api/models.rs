@@ -37,7 +37,7 @@ pub struct Station {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Lotw {
     pub status: String,
     pub uploaded_at: Option<String>,
@@ -49,7 +49,7 @@ pub struct Lotw {
 
 /// QRZ, Club Log, HamQTH and World Radio League state on a QSO share one loose shape.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Svc {
     pub status: String,
     pub linked: Option<bool>,

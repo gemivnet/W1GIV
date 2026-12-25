@@ -69,21 +69,21 @@ pub async fn get_psk(minutes: i64, band: &str, mode: &str) -> ApiResult<PskView>
 }
 /// SNR as one blue scale, weak (light) to strong (dark): the map's dots and the legend.
 pub const SNR_STEPS: [(i64, &str, &str); 5] = [
-    (-99, "#B9D3F5", "below -20"),
-    (-20, "#7EAEEC", "-20 to -15"),
-    (-15, "#3D86E0", "-15 to -10"),
-    (-10, "#1764C4", "-10 to 0"),
-    (0, "#0B3F85", "above 0"),
+    (-99, "var(--snr-1)", "below -20"),
+    (-20, "var(--snr-2)", "-20 to -15"),
+    (-15, "var(--snr-3)", "-15 to -10"),
+    (-10, "var(--snr-4)", "-10 to 0"),
+    (0, "var(--snr-5)", "above 0"),
 ];
 pub fn snr_color(snr: Option<f64>) -> &'static str {
     match snr {
-        None => "#C7CBD1",
+        None => "var(--line-strong)",
         Some(s) => SNR_STEPS
             .iter()
             .rev()
             .find(|(lo, _, _)| s > *lo as f64 || *lo == -99)
             .map(|x| x.1)
-            .unwrap_or("#C7CBD1"),
+            .unwrap_or("var(--line-strong)"),
     }
 }
 pub fn fmt_snr(s: Option<f64>) -> String {

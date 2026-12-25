@@ -19,10 +19,10 @@ use leptos::task::spawn_local;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
-const G: &str = "#28A745";
-const N: &str = "#C7C7CC";
-const Y: &str = "#E8A400";
-const TILE: &str = "background: #F5F5F7; border-radius: 10px; padding: 10px 12px";
+const G: &str = "var(--data-green)";
+const N: &str = "var(--line-strong)";
+const Y: &str = "var(--data-orange)";
+const TILE: &str = "background: var(--sunken); border-radius: 10px; padding: 10px 12px";
 const FLD: &str = "display: flex; flex-direction: column; gap: 4px";
 const MODES: &[&str] = &[
     "USB", "LSB", "CW", "CWR", "AM", "FM", "RTTY", "PKTUSB", "PKTLSB", "PKTFM",
@@ -35,9 +35,9 @@ enum Group {
     Acc,
 }
 const GROUPS: [(Group, &str, &str); 3] = [
-    (Group::Ctl, "COMPUTER CONTROLLED", "rigctld on the shack Pi"),
-    (Group::Manual, "MANUAL", "Picked when logging"),
-    (Group::Acc, "ACCESSORIES", "Logged as part of chain"),
+    (Group::Ctl, "Computer controlled", "rigctld on the shack Pi"),
+    (Group::Manual, "Manual", "Picked when logging"),
+    (Group::Acc, "Accessories", "Logged as part of chain"),
 ];
 fn group_of(r: &Rig) -> Group {
     if r.kind == "accessory" {
@@ -333,7 +333,7 @@ fn select_view(
     disabled: Signal<bool>,
 ) -> impl IntoView {
     view! {
-        <select class="inp" on:change=move |e| d.update(|m| { m.insert(k, value_of(&e)); }) disabled=move || disabled.get()>
+        <select class="ss-input" on:change=move |e| d.update(|m| { m.insert(k, value_of(&e)); }) disabled=move || disabled.get()>
             {options.iter().map(|(v, l)| { let v = *v; view! { <option value=v selected=move || d.with(|m| m.get(k).map(|x| x.as_str()) == Some(v))>{*l}</option> } }).collect_view()}
         </select>
     }
@@ -376,8 +376,8 @@ fn RigForm(
                       mode: &'static str| {
         let r = (k == focus).then_some(focus_ref);
         view! {
-            <label style=format!("{FLD}; flex: 1 1 140px")><span class="lbl">{label}</span>
-                <input class="inp" node_ref=r.unwrap_or_default() prop:value=move || get(k) on:input=move |e| d.update(|m| { m.insert(k, value_of(&e)); }) placeholder=ph inputmode=(!mode.is_empty()).then_some(mode) /></label>
+            <label style=format!("{FLD}; flex: 1 1 140px")><span class="ss-label">{label}</span>
+                <input class="ss-input" node_ref=r.unwrap_or_default() prop:value=move || get(k) on:input=move |e| d.update(|m| { m.insert(k, value_of(&e)); }) placeholder=ph inputmode=(!mode.is_empty()).then_some(mode) /></label>
         }
     };
     let never = Signal::stored(false);
@@ -389,97 +389,97 @@ fn RigForm(
         && initial["hardware"].is_empty()
         && initial["serial"].is_empty());
     view! {
-        <form class="card" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px" on:submit=submit>
+        <form class="ss-panel" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px" on:submit=submit>
             <h2>{title}</h2>
             <div style="display: flex; gap: 10px; flex-wrap: wrap">
-                {input("name", "NAME", "Yaesu FT-101E", "")}
-                {input("maker", "MAKER", "Yaesu", "")}
-                {input("model", "MODEL", "FT-101E", "")}
+                {input("name", "Name", "Yaesu FT-101E", "")}
+                {input("maker", "Maker", "Yaesu", "")}
+                {input("model", "Model", "FT-101E", "")}
             </div>
             <div style="display: flex; gap: 10px; flex-wrap: wrap">
-                <label style=format!("{FLD}; flex: 1 1 140px")><span class="lbl">"KIND"</span>
+                <label style=format!("{FLD}; flex: 1 1 140px")><span class="ss-label">"Kind"</span>
                     {select_view(d, "kind", &[("transceiver", "Transceiver"), ("receiver", "Receiver"), ("accessory", "Accessory")], never)}</label>
-                <label style=format!("{FLD}; flex: 1 1 140px")><span class="lbl">"CONTROL"</span>
+                <label style=format!("{FLD}; flex: 1 1 140px")><span class="ss-label">"Control"</span>
                     {select_view(d, "control", &[("rigctld", "Computer"), ("manual", "Manual"), ("none", "None")], never)}</label>
-                {input("maxPower", "MAX POWER (W)", "100", "decimal")}
+                {input("maxPower", "Max power (W)", "100", "decimal")}
             </div>
             {move || ctl().then(|| view! {
                 <div style="display: flex; gap: 10px; flex-wrap: wrap">
-                    {input("rigctld", "RIGCTLD ADDRESS", "shack-pi.lan:4532", "")}
-                    {input("hamlibModel", "HAMLIB MODEL", "3070", "numeric")}
-                    {input("civ", "SERIAL / CI-V", "CI-V 88h, 19200 baud", "")}
+                    {input("rigctld", "rigctld address", "shack-pi.lan:4532", "")}
+                    {input("hamlibModel", "Hamlib model", "3070", "numeric")}
+                    {input("civ", "Serial / CI-V", "CI-V 88h, 19200 baud", "")}
                 </div>
             })}
             <div style="display: flex; gap: 10px; flex-wrap: wrap">
-                {input("bands", "BANDS", "80m, 40m, 20m", "")}
-                {input("modes", "MODES", "SSB, CW", "")}
-                {input("channels", "MEMORY CHANNELS", "99", "numeric")}
+                {input("bands", "Bands", "80m, 40m, 20m", "")}
+                {input("modes", "Modes", "SSB, CW", "")}
+                {input("channels", "Memory channels", "99", "numeric")}
             </div>
             <div style="display: flex; gap: 10px; flex-wrap: wrap">
-                {input("coverage", "RECEIVES (MHZ)", "0.03-199.999, 400-470", "")}
-                {input("tx", "TRANSMITS (MHZ)", "144-148, 420-450", "")}
+                {input("coverage", "Receives (MHz)", "0.03-199.999, 400-470", "")}
+                {input("tx", "Transmits (MHz)", "144-148, 420-450", "")}
             </div>
             <details open=open_profile>
-                <summary class="lbl" style="cursor: pointer; padding: 4px 0">"PROFILE: WHAT ITS CHANNELS CAN HOLD"</summary>
+                <summary class="ss-label" style="cursor: pointer; padding: 4px 0">"Profile: what its channels can hold"</summary>
                 <div style="display: flex; flex-direction: column; gap: 10px; padding-top: 8px">
                     <div style="display: flex; gap: 10px; flex-wrap: wrap">
-                        {input("nameLen", "NAME LENGTH", "10", "numeric")}
-                        {input("memModes", "MODES A CHANNEL STORES", "FM, NFM, AM, USB", "")}
-                        {input("steps", "STEPS (KHZ)", "2.5, 5, 12.5, 25", "")}
+                        {input("nameLen", "Name length", "10", "numeric")}
+                        {input("memModes", "Modes a channel stores", "FM, NFM, AM, USB", "")}
+                        {input("steps", "Steps (kHz)", "2.5, 5, 12.5, 25", "")}
                     </div>
                     <div style="display: flex; gap: 10px; flex-wrap: wrap">
-                        {[("ctcss", "CTCSS"), ("dcs", "DCS"), ("split", "SPLIT TX")].into_iter().map(|(k, l)| view! {
-                            <label style=format!("{FLD}; flex: 1 1 100px")><span class="lbl">{l}</span>
+                        {[("ctcss", "CTCSS"), ("dcs", "DCS"), ("split", "Split TX")].into_iter().map(|(k, l)| view! {
+                            <label style=format!("{FLD}; flex: 1 1 100px")><span class="ss-label">{l}</span>
                                 {select_view(d, k, &[("", "Not known"), ("yes", "Yes"), ("no", "No")], never)}</label>
                         }).collect_view()}
-                        {input("maxOffsetMhz", "LARGEST OFFSET (MHZ)", "10", "decimal")}
+                        {input("maxOffsetMhz", "Largest offset (MHz)", "10", "decimal")}
                     </div>
                     {move || (get("ctcss") == "yes").then(|| view! {
                         <div style="display: flex; gap: 10px; flex-wrap: wrap">
-                            {input("tones", "CTCSS TONES IT HAS (EMPTY: ALL 50)", "67.0, 71.9, 74.4", "")}
+                            {input("tones", "CTCSS tones it has (empty: all 50)", "67.0, 71.9, 74.4", "")}
                         </div>
                     })}
                     <div style="display: flex; gap: 10px; flex-wrap: wrap">
-                        {input("banks", "BANKS", "A-E", "")}
-                        {input("bankSize", "CHANNELS PER BANK", "99", "numeric")}
-                        {input("bankWord", "MAKER'S WORD FOR BANK", "memory group", "")}
-                        {input("scanLists", "SCAN LISTS", "3", "numeric")}
+                        {input("banks", "Banks", "A-E", "")}
+                        {input("bankSize", "Channels per bank", "99", "numeric")}
+                        {input("bankWord", "Maker's word for bank", "memory group", "")}
+                        {input("scanLists", "Scan lists", "3", "numeric")}
                     </div>
                     <div style="display: flex; gap: 10px; flex-wrap: wrap">
-                        <label style=format!("{FLD}; flex: 1 1 160px")><span class="lbl">"FIRST CHANNEL SHOWS AS"</span>
+                        <label style=format!("{FLD}; flex: 1 1 160px")><span class="ss-label">"First channel shows as"</span>
                             {select_view(d, "numberFrom", &[("1", "1 (001)"), ("0", "0 (000)")], never)}</label>
-                        <label style=format!("{FLD}; flex: 1 1 220px")><span class="lbl">"THE RADIO SHOWS A CHANNEL AS"</span>
+                        <label style=format!("{FLD}; flex: 1 1 220px")><span class="ss-label">"The radio shows a channel as"</span>
                             {select_view(d, "bankInLabel", &[("yes", "Bank and number (A23)"), ("no", "Plain number (345)")], Signal::derive(move || get("banks").trim().is_empty()))}</label>
                     </div>
                     <div style="display: flex; gap: 10px; flex-wrap: wrap">
-                        {input("powers", "POWER LEVELS", "High 5 W, Low 1 W", "")}
-                        {input("programming", "HOW CHANNELS GET IN", "CHIRP, CI-V, front panel only", "")}
+                        {input("powers", "Power levels", "High 5 W, Low 1 W", "")}
+                        {input("programming", "How channels get in", "CHIRP, CI-V, front panel only", "")}
                     </div>
-                    <label style=FLD><span class="lbl">"CHANNEL SETTINGS (ONE PER LINE: NAME: VALUE, VALUE)"</span>
-                        <textarea class="inp" rows="3" prop:value=move || get("settings") on:input=move |e| d.update(|m| { m.insert("settings", value_of(&e)); }) placeholder="power: High, Low\nscanLists: 1, 2, 3, 1+2" style="height: auto; font-family: inherit"></textarea></label>
+                    <label style=FLD><span class="ss-label">"Channel settings (one per line: name: value, value)"</span>
+                        <textarea class="ss-input" rows="3" prop:value=move || get("settings") on:input=move |e| d.update(|m| { m.insert("settings", value_of(&e)); }) placeholder="power: High, Low\nscanLists: 1, 2, 3, 1+2" style="height: auto; font-family: inherit"></textarea></label>
                 </div>
             </details>
             <details open=open_ref>
-                <summary class="lbl" style="cursor: pointer; padding: 4px 0">"FOR REFERENCE: HARDWARE AND FIRMWARE"</summary>
+                <summary class="ss-label" style="cursor: pointer; padding: 4px 0">"For reference: hardware and firmware"</summary>
                 <div style="display: flex; flex-direction: column; gap: 10px; padding-top: 8px">
                     <div style="display: flex; gap: 10px; flex-wrap: wrap">
-                        {input("hardware", "HARDWARE", "board or revision", "")}
-                        {input("firmware", "FIRMWARE", "name and version", "")}
-                        {input("firmwareDate", "FLASHED", "YYYY-MM-DD", "")}
+                        {input("hardware", "Hardware", "board or revision", "")}
+                        {input("firmware", "Firmware", "name and version", "")}
+                        {input("firmwareDate", "Flashed", "YYYY-MM-DD", "")}
                     </div>
                     <div style="display: flex; gap: 10px; flex-wrap: wrap">
-                        {input("bootloader", "BOOTLOADER", "", "")}
-                        {input("serial", "SERIAL NUMBER", "", "")}
-                        {input("cable", "PROGRAMMING CABLE AND PORT", "", "")}
+                        {input("bootloader", "Bootloader", "", "")}
+                        {input("serial", "Serial number", "", "")}
+                        {input("cable", "Programming cable and port", "", "")}
                     </div>
-                    <label style=FLD><span class="lbl">"SERVICE NOTES"</span><textarea class="inp" rows="2" prop:value=move || get("serviceNotes") on:input=move |e| d.update(|m| { m.insert("serviceNotes", value_of(&e)); }) style="height: auto; font-family: inherit"></textarea></label>
+                    <label style=FLD><span class="ss-label">"Service notes"</span><textarea class="ss-input" rows="2" prop:value=move || get("serviceNotes") on:input=move |e| d.update(|m| { m.insert("serviceNotes", value_of(&e)); }) style="height: auto; font-family: inherit"></textarea></label>
                 </div>
             </details>
-            <label style=FLD><span class="lbl">"NOTES"</span><input class="inp" prop:value=move || get("notes") on:input=move |e| d.update(|m| { m.insert("notes", value_of(&e)); }) /></label>
-            {move || (!err.get().is_empty()).then(|| view! { <div role="alert" style="font-size: 12px; color: #B0001A">{err.get()}</div> })}
+            <label style=FLD><span class="ss-label">"Notes"</span><input class="ss-input" prop:value=move || get("notes") on:input=move |e| d.update(|m| { m.insert("notes", value_of(&e)); }) /></label>
+            {move || (!err.get().is_empty()).then(|| view! { <div role="alert" style="font-size: 12px; color: var(--bad-ink)">{err.get()}</div> })}
             <div style="display: flex; gap: 8px; justify-content: flex-end">
-                <button type="button" class="btn" on:click=move |_| on_cancel.run(())>"Cancel"</button>
-                <button type="submit" class="btn bp" disabled=move || get("name").trim().is_empty() || busy.get()>{move || if busy.get() { "Saving…" } else { "Save" }}</button>
+                <button type="button" class="ss-btn" on:click=move |_| on_cancel.run(())>"Cancel"</button>
+                <button type="submit" class="ss-btn ss-btn-primary" disabled=move || get("name").trim().is_empty() || busy.get()>{move || if busy.get() { "Saving…" } else { "Save" }}</button>
             </div>
         </form>
     }
@@ -579,15 +579,15 @@ fn TuneBox(rig: Rig, live: RwSignal<std::collections::HashMap<i64, RigState>>) -
     };
     view! {
         <form on:submit=tune_go style="display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap">
-            <label style=format!("{FLD}; flex: 1 1 120px")><span class="lbl">"TUNE TO (MHZ)"</span><input class="inp m" inputmode="decimal" prop:value=move || f.get() on:input=move |e| f.set(value_of(&e)) placeholder="14.074" /></label>
-            <label style=format!("{FLD}; flex: 0 1 110px")><span class="lbl">"MODE"</span>
-                <select class="inp" on:change=move |e| m.set(value_of(&e))>
+            <label style=format!("{FLD}; flex: 1 1 120px")><span class="ss-label">"Tune to (MHz)"</span><input class="ss-input m" inputmode="decimal" prop:value=move || f.get() on:input=move |e| f.set(value_of(&e)) placeholder="14.074" /></label>
+            <label style=format!("{FLD}; flex: 0 1 110px")><span class="ss-label">"Mode"</span>
+                <select class="ss-input" on:change=move |e| m.set(value_of(&e))>
                     <option value="" selected=move || m.get().is_empty()>{move || keep()}</option>
                     {MODES.iter().map(|x| view! { <option value=*x selected=move || m.get() == *x>{*x}</option> }).collect_view()}
                 </select></label>
-            {max_power.map(|_| view! { <label style=format!("{FLD}; flex: 0 1 90px")><span class="lbl">"POWER (W)"</span><input class="inp m" inputmode="decimal" prop:value=move || w.get() on:input=move |e| w.set(value_of(&e).chars().filter(|c| c.is_ascii_digit() || *c == '.' || *c == ',').collect()) placeholder=ph /></label> })}
-            <button type="submit" class="btn">"Set"</button>
-            {move || (!msg.get().is_empty()).then(|| view! { <span role="alert" style="font-size: 12px; color: #B0001A; flex-basis: 100%">{msg.get()}</span> })}
+            {max_power.map(|_| view! { <label style=format!("{FLD}; flex: 0 1 90px")><span class="ss-label">"Power (W)"</span><input class="ss-input m" inputmode="decimal" prop:value=move || w.get() on:input=move |e| w.set(value_of(&e).chars().filter(|c| c.is_ascii_digit() || *c == '.' || *c == ',').collect()) placeholder=ph /></label> })}
+            <button type="submit" class="ss-btn">"Set"</button>
+            {move || (!msg.get().is_empty()).then(|| view! { <span role="alert" style="font-size: 12px; color: var(--bad-ink); flex-basis: 100%">{msg.get()}</span> })}
             {move || (!note.get().is_empty() && msg.get().is_empty()).then(|| view! { <span role="status" style="font-size: 12px; color: var(--muted); flex-basis: 100%">{note.get()}</span> })}
         </form>
     }
@@ -814,7 +814,7 @@ pub fn Rigs() -> impl IntoView {
             let list_for_groups = list.clone();
             view! {
                 <PageHeader title="Rigs" sub=sub>
-                    <button class="btn bp" on:click=move |_| { adding.set(true); editing.set(Editing::No); }>"Add rig"</button>
+                    <button class="ss-btn ss-btn-primary" on:click=move |_| { adding.set(true); editing.set(Editing::No); }>"Add rig"</button>
                 </PageHeader>
                 <div style="display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start">
                     <section aria-label="Rig list" style="flex: 0 1 400px; min-width: min(320px, 100%); display: flex; flex-direction: column; gap: 16px">
@@ -833,9 +833,9 @@ pub fn Rigs() -> impl IntoView {
                             let rows: Vec<Rig> = list_for_groups.iter().filter(|r| group_of(r) == *g).cloned().collect();
                             if rows.is_empty() { return ().into_any(); }
                             view! {
-                                <div class="card" style="overflow: hidden">
-                                    <div style="display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #FAFAFB; border-bottom: 1px solid var(--line2)">
-                                        <span class="lbl">{*label}</span><div style="flex: 1"></div><span style="font-size: 12px; color: var(--muted)">{*subl}</span>
+                                <div class="ss-panel" style="overflow: hidden">
+                                    <div style="display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: var(--sunken); border-bottom: 1px solid var(--line)">
+                                        <span class="ss-label">{*label}</span><div style="flex: 1"></div><span style="font-size: 12px; color: var(--muted)">{*subl}</span>
                                     </div>
                                     {rows.into_iter().map(|r| {
                                         let id = r.id;
@@ -849,13 +849,13 @@ pub fn Rigs() -> impl IntoView {
                                         let href = format!("#rig-{id}");
                                         view! {
                                             <a href=href aria-current=on.then_some("true") on:click=move |e| { e.prevent_default(); pick(id); }
-                                                style=format!("display: flex; align-items: center; gap: 12px; padding: 10px 14px; margin: 0; border-top: 1px solid var(--line2); text-decoration: none; color: var(--ink); background: {}", if on { "#F3F8FE" } else { "transparent" })>
+                                                style=format!("display: flex; align-items: center; gap: 12px; padding: 10px 14px; margin: 0; border-top: 1px solid var(--line); text-decoration: none; color: var(--ink); background: {}", if on { "var(--accent-soft)" } else { "transparent" })>
                                                 <span style=move || format!("width: 8px; height: 8px; border-radius: 50%; flex: none; background: {}", ls.get().1) aria-hidden="true"></span>
                                                 <div style="flex: 1; min-width: 0">
-                                                    <div style="font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 6px">{r.name.clone()}{r.active.then(|| view! { <span class="chip info" style="height: 18px; font-size: 11px">"Active"</span> })}</div>
+                                                    <div style="font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 6px">{r.name.clone()}{r.active.then(|| view! { <span class="ss-tag ss-info" style="height: 18px; font-size: 11px">"Active"</span> })}</div>
                                                     <div style="font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{sub}</div>
                                                 </div>
-                                                <span class="m" style="font-size: 12px; color: var(--ink2)">{move || ls.get().0}</span>
+                                                <span class="m" style="font-size: 12px; color: var(--ink-2)">{move || ls.get().0}</span>
                                             </a>
                                         }
                                     }).collect_view()}
@@ -864,7 +864,7 @@ pub fn Rigs() -> impl IntoView {
                         }).collect_view()}
                     </section>
                     {match sel {
-                        None => view! { <div class="card empty" style="flex: 1 1 520px">"No rigs yet. Add one, or send your inventory to POST /api/rigs/import."</div> }.into_any(),
+                        None => view! { <div class="ss-panel ss-empty" style="flex: 1 1 520px">"No rigs yet. Add one, or send your inventory to POST /api/rigs/import."</div> }.into_any(),
                         Some(sel) => view! { {move || detail_view(sel.clone(), editing, preset_edit, adding, detail, live, antennas.clone(), rigs, act, remove, to_detail)} }.into_any(),
                     }}
                 </div>
@@ -922,21 +922,21 @@ fn detail_view(
         let sel = &sel_a;
         let st = st();
         if sel.kind == "accessory" {
-            view! { <span class="chip">"Accessory"</span> }.into_any()
+            view! { <span class="ss-tag">"Accessory"</span> }.into_any()
         } else if sel.control != "rigctld" {
-            view! { <span class="chip">"Manual · not controlled"</span> }.into_any()
+            view! { <span class="ss-tag">"Manual · not controlled"</span> }.into_any()
         } else if sel.rigctld.is_empty()
             || st.as_ref().map_or(false, |s| s.status == "unconfigured")
         {
-            view! { <button type="button" class="chip warn" title="Open the Edit form to enter the rigctld address" style="border: 0; cursor: pointer; font: inherit; font-size: 12px; font-weight: 500" on:click=move |_| { editing.set(Editing::Rigctld); adding.set(false); to_detail(); }>"Set its address"</button> }.into_any()
+            view! { <button type="button" class="ss-tag ss-warn" title="Open the Edit form to enter the rigctld address" style="border: 0; cursor: pointer; font: inherit; font-size: 12px; font-weight: 500" on:click=move |_| { editing.set(Editing::Rigctld); adding.set(false); to_detail(); }>"Set its address"</button> }.into_any()
         } else if st.as_ref().map_or(false, |s| s.unreachable) {
-            view! { <span class="chip warn" role="alert">"Server not answering, this is the last reading"</span> }.into_any()
+            view! { <span class="ss-tag ss-warn" role="alert">"Server not answering, this is the last reading"</span> }.into_any()
         } else if st.as_ref().map_or(false, |s| s.status == "online") {
-            view! { <span class="chip ok">{if st.unwrap().ptt == Some(true) { "Transmitting" } else { "Live · polled every second" }}</span> }.into_any()
+            view! { <span class="ss-tag ss-good">{if st.unwrap().ptt == Some(true) { "Transmitting" } else { "Live · polled every second" }}</span> }.into_any()
         } else if st.as_ref().map_or(false, |s| s.status == "offline") {
-            view! { <span class="chip warn">"Offline"</span> }.into_any()
+            view! { <span class="ss-tag ss-warn">"Offline"</span> }.into_any()
         } else {
-            view! { <span class="chip">"Connecting"</span> }.into_any()
+            view! { <span class="ss-tag">"Connecting"</span> }.into_any()
         }
     };
     let sel_c = sel.clone();
@@ -1029,13 +1029,13 @@ fn detail_view(
             let big = "font-size: 18px; font-weight: 600; padding-bottom: 4px";
             let g = move || st().unwrap_or_default();
             view! {
-                <div style="display: flex; flex-direction: column; gap: 12px; background: #F5F5F7; border-radius: 12px; padding: 14px 16px">
+                <div style="display: flex; flex-direction: column; gap: 12px; background: var(--sunken); border-radius: 12px; padding: 14px 16px">
                     <div style="display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap">
-                        <div><div class="lbl">"FREQUENCY"</div><div class="m" style="font-size: 36px; font-weight: 500; letter-spacing: -0.02em">{move || fmt_freq(g().freq.unwrap_or(0.0))}</div></div>
-                        {move || g().mode.filter(|m| !m.is_empty()).map(|m| view! { <div><div class="lbl">"MODE"</div><div style=big>{m}</div></div> })}
-                        {move || g().strength.map(|x| view! { <div><div class="lbl">"S METER"</div><div class="m" style=big>{rigs::fmt_s(x)}</div></div> })}
-                        {move || g().power_level.map(|pl| view! { <div><div class="lbl">"POWER SET"</div><div class="m" style=big>{match g().power { Some(p) => format!("{} W", js_num(p)), None => format!("{}%", (pl * 100.0).round()) }}</div></div> })}
-                        {move || g().swr.map(|x| view! { <div><div class="lbl">"SWR"</div><div class="m" style=big>{format!("{x:.1}")}</div></div> })}
+                        <div><div class="ss-label">"Frequency"</div><div class="m" style="font-size: 36px; font-weight: 500; letter-spacing: -0.02em">{move || fmt_freq(g().freq.unwrap_or(0.0))}</div></div>
+                        {move || g().mode.filter(|m| !m.is_empty()).map(|m| view! { <div><div class="ss-label">"Mode"</div><div style=big>{m}</div></div> })}
+                        {move || g().strength.map(|x| view! { <div><div class="ss-label">"S meter"</div><div class="m" style=big>{rigs::fmt_s(x)}</div></div> })}
+                        {move || g().power_level.map(|pl| view! { <div><div class="ss-label">"Power set"</div><div class="m" style=big>{match g().power { Some(p) => format!("{} W", js_num(p)), None => format!("{}%", (pl * 100.0).round()) }}</div></div> })}
+                        {move || g().swr.map(|x| view! { <div><div class="ss-label">"SWR"</div><div class="m" style=big>{format!("{x:.1}")}</div></div> })}
                     </div>
                     <TuneBox rig=sel live=live />
                 </div>
@@ -1063,14 +1063,14 @@ fn detail_view(
                     format!("Connecting to rigctld at {}.", sel.rigctld)
                 }
             };
-            view! { <div style="background: #F5F5F7; border-radius: 12px; padding: 14px 16px; font-size: 13px; color: var(--ink2); line-height: 1.5">{text}</div> }.into_any()
+            view! { <div style="background: var(--sunken); border-radius: 12px; padding: 14px 16px; font-size: 13px; color: var(--ink-2); line-height: 1.5">{text}</div> }.into_any()
         }
     };
     let (s1, s2, s3, s4) = (sel.clone(), sel.clone(), sel.clone(), sel.clone());
     let name = sel.name.clone();
     view! {
         <section node_ref=detail aria-label=name.clone() style="scroll-margin-top: 64px; flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
-            <div class="card" style="padding: 18px 20px; display: flex; flex-direction: column; gap: 14px">
+            <div class="ss-panel" style="padding: 18px 20px; display: flex; flex-direction: column; gap: 14px">
                 <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
                     <div>
                         <h2 style="font-size: 22px; font-weight: 700; letter-spacing: -0.01em">{name.clone()}</h2>
@@ -1079,28 +1079,28 @@ fn detail_view(
                     <div style="flex: 1"></div>
                     {status}
                     {(sel.kind != "accessory").then(|| if sel.active {
-                        view! { <button class="btn" disabled>"Active"</button> }.into_any()
+                        view! { <button class="ss-btn" disabled>"Active"</button> }.into_any()
                     } else {
                         let nm = s1.name.clone();
-                        view! { <button class="btn bp" on:click=move |_| act(Box::pin(async move { rigs::activate(id).await.map(|_| ()).map_err(|e| e.message) }), Some(format!("{nm} is the active rig.")), None)>"Make active"</button> }.into_any()
+                        view! { <button class="ss-btn ss-btn-primary" on:click=move |_| act(Box::pin(async move { rigs::activate(id).await.map(|_| ()).map_err(|e| e.message) }), Some(format!("{nm} is the active rig.")), None)>"Make active"</button> }.into_any()
                     })}
-                    <button class="btn" on:click=move |_| { editing.set(Editing::Name); adding.set(false); }>"Edit"</button>
-                    <button class="btn br" on:click=move |_| remove(s2.clone())>"Remove"</button>
+                    <button class="ss-btn" on:click=move |_| { editing.set(Editing::Name); adding.set(false); }>"Edit"</button>
+                    <button class="ss-btn ss-btn-danger" on:click=move |_| remove(s2.clone())>"Remove"</button>
                 </div>
                 {live_box}
-                {(!sel.notes.is_empty()).then(|| view! { <div style="font-size: 13px; color: var(--ink2)">{sel.notes.clone()}</div> })}
+                {(!sel.notes.is_empty()).then(|| view! { <div style="font-size: 13px; color: var(--ink-2)">{sel.notes.clone()}</div> })}
             </div>
             <div style="display: grid; grid-template-columns: repeat(auto-fit,minmax(260px,1fr)); gap: 16px">
-                <div class="card" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+                <div class="ss-panel" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
                     <h2>"Connection"</h2>
-                    <div class="kv" style="grid-template-columns: 130px 1fr">
-                        {conn.into_iter().flat_map(|(k, v, mono)| [view! { <span>{k}</span> }.into_any(), view! { <span class=mono.then_some("m")>{v}</span> }.into_any()]).collect_view()}
-                    </div>
+                    <dl class="ss-kv" style="grid-template-columns: 130px 1fr">
+                        {conn.into_iter().flat_map(|(k, v, mono)| [view! { <dt>{k}</dt> }.into_any(), view! { <dd class=mono.then_some("m")>{v}</dd> }.into_any()]).collect_view()}
+                    </dl>
                 </div>
-                <div class="card" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+                <div class="ss-panel" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
                     <h2>"Can do"</h2>
                     <div style="display: flex; flex-wrap: wrap; gap: 6px">
-                        {move || can().into_iter().map(|(l, ok)| view! { <span class=if ok { "chip ok" } else { "chip" }>{l}</span> }).collect_view()}
+                        {move || can().into_iter().map(|(l, ok)| view! { <span class=if ok { "ss-tag ss-good" } else { "ss-tag" }>{l}</span> }).collect_view()}
                     </div>
                     <div style="font-size: 12px; color: var(--muted); line-height: 1.5">"Unsupported values come from your session presets when you log."</div>
                 </div>
@@ -1112,13 +1112,13 @@ fn detail_view(
                 let (qc, ql) = (s3.qsos.count, s3.qsos.last.clone());
                 let ants = antennas.clone();
                 view! {
-                <div class="card" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 10px">
+                <div class="ss-panel" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 10px">
                     <div style="display: flex; align-items: center; gap: 8px">
                         <h2>"Logging presets"</h2><div style="flex: 1"></div>
                         {move || if preset_edit.get().is_some() {
                             view! {
-                                <button class="btn" style="height: 28px" on:click=move |_| preset_edit.set(None)>"Cancel"</button>
-                                <button class="btn bp" style="height: 28px" on:click=move |_| {
+                                <button class="ss-btn" style="height: 28px" on:click=move |_| preset_edit.set(None)>"Cancel"</button>
+                                <button class="ss-btn ss-btn-primary" style="height: 28px" on:click=move |_| {
                                     let Some((a, p)) = preset_edit.get_untracked() else { return };
                                     act(Box::pin(async move {
                                         let body = json!({ "preset": { "antennaId": if a.is_empty() { Value::Null } else { num(&a) }, "power": if p.is_empty() { Value::Null } else { num(&p) } } });
@@ -1130,29 +1130,29 @@ fn detail_view(
                             }.into_any()
                         } else {
                             let (ca, cp) = (cur_ant.clone(), cur_pow.clone());
-                            view! { <button class="btn" style="height: 28px" on:click=move |_| preset_edit.set(Some((ca.clone(), cp.clone())))>"Edit"</button> }.into_any()
+                            view! { <button class="ss-btn" style="height: 28px" on:click=move |_| preset_edit.set(Some((ca.clone(), cp.clone())))>"Edit"</button> }.into_any()
                         }}
                     </div>
                     <div style="display: grid; grid-template-columns: repeat(auto-fit,minmax(140px,1fr)); gap: 10px">
                         {move || if let Some((a, p)) = preset_edit.get() {
                             let ants = ants.clone();
                             view! {
-                                <label style=format!("{TILE}; {FLD}")><span class="lbl">"ANTENNA"</span>
-                                    <select class="inp" style="height: 30px; font-size: 13px" on:change=move |e| preset_edit.update(|x| if let Some(x) = x { x.0 = value_of(&e); })>
+                                <label style=format!("{TILE}; {FLD}")><span class="ss-label">"Antenna"</span>
+                                    <select class="ss-input" style="height: 30px; font-size: 13px" on:change=move |e| preset_edit.update(|x| if let Some(x) = x { x.0 = value_of(&e); })>
                                         <option value="" selected=a.is_empty()>"None"</option>
                                         {ants.into_iter().map(|an| { let v = an.id.to_string(); let on = v == a; view! { <option value=v selected=on>{an.name}</option> } }).collect_view()}
                                     </select></label>
-                                <label style=format!("{TILE}; {FLD}")><span class="lbl">"POWER (W)"</span>
-                                    <input class="inp m" style="height: 30px; font-size: 13px" inputmode="decimal" prop:value=p on:input=move |e| preset_edit.update(|x| if let Some(x) = x { x.1 = value_of(&e); }) /></label>
+                                <label style=format!("{TILE}; {FLD}")><span class="ss-label">"Power (W)"</span>
+                                    <input class="ss-input m" style="height: 30px; font-size: 13px" inputmode="decimal" prop:value=p on:input=move |e| preset_edit.update(|x| if let Some(x) = x { x.1 = value_of(&e); }) /></label>
                             }.into_any()
                         } else {
                             let an = match (a_id, a_name.clone()) { (Some(i), Some(n)) => view! { <A to=format!("/antenna-lab?antenna={i}") title="Its NanoVNA scans">{n}</A> }.into_any(), _ => "None".into_any() };
                             view! {
-                                <div style=TILE><div class="lbl">"ANTENNA"</div><div style="font-size: 14px; font-weight: 600">{an}</div></div>
-                                <div style=TILE><div class="lbl">"POWER"</div><div class="m" style="font-size: 14px; font-weight: 600">{match pw.filter(|p| *p != 0.0) { Some(p) => format!("{} W", js_num(p)), None => "Not set".into() }}</div></div>
+                                <div style=TILE><div class="ss-label">"Antenna"</div><div style="font-size: 14px; font-weight: 600">{an}</div></div>
+                                <div style=TILE><div class="ss-label">"Power"</div><div class="m" style="font-size: 14px; font-weight: 600">{match pw.filter(|p| *p != 0.0) { Some(p) => format!("{} W", js_num(p)), None => "Not set".into() }}</div></div>
                             }.into_any()
                         }}
-                        <div style=TILE><div class="lbl">"QSOS"</div><div class="m" style="font-size: 14px; font-weight: 600">{format!("{}{}", n(qc), ql.as_deref().map(|l| format!(" · last {}", short_date(l))).unwrap_or_default())}</div></div>
+                        <div style=TILE><div class="ss-label">"QSOs"</div><div class="m" style="font-size: 14px; font-weight: 600">{format!("{}{}", n(qc), ql.as_deref().map(|l| format!(" · last {}", short_date(l))).unwrap_or_default())}</div></div>
                     </div>
                 </div>
             }})}

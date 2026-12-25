@@ -1101,32 +1101,32 @@ pub fn Operate() -> impl IntoView {
     view! {
         <h1 style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)">"Operate"</h1>
         <header style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
-            <A to="/rigs" class="btn" aria_label=Signal::derive(move || format!("Rig {}, {}, {}", rig_name(), md.get(), link_text()))>
-                <span style=move || format!("width: 8px; height: 8px; border-radius: 50%; background: {}", if online.get() { "var(--green, #34C759)" } else { "#C7C7CC" })></span>
+            <A to="/rigs" class="ss-btn" aria_label=Signal::derive(move || format!("Rig {}, {}, {}", rig_name(), md.get(), link_text()))>
+                <span style=move || format!("width: 8px; height: 8px; border-radius: 50%; background: {}", if online.get() { "var(--good-ink)" } else { "var(--line-strong)" })></span>
                 <span style="font-weight: 600">{rig_name}</span>
                 <span style=MUTED>{move || md.get()}" · "{link_text}</span>
             </A>
-            <A to="/stations" class="btn"><Icon name="stations" size=14 color="var(--link)" width=2.0 />{move || station_label.get()}</A>
-            <A to="/stations" class="btn"><span style=MUTED>"Session"</span>{move || live.get().and_then(|l| l.antenna).unwrap_or("No antenna set".into())}<span style="color: var(--link)">"Edit"</span></A>
+            <A to="/stations" class="ss-btn"><Icon name="stations" size=14 color="var(--accent-ink)" width=2.0 />{move || station_label.get()}</A>
+            <A to="/stations" class="ss-btn"><span style=MUTED>"Session"</span>{move || live.get().and_then(|l| l.antenna).unwrap_or("No antenna set".into())}<span style="color: var(--accent-ink)">"Edit"</span></A>
             <div style="flex: 1"></div>
             <div class="m" style="font-size: 12px; color: var(--muted)">{local_label}</div>
         </header>
-        {move || unreachable.get().then(|| view! { <div role="alert" class="chip bad" style="height: auto; padding: 8px 12px; white-space: normal">"The station server is not answering. The radio panel shows the last reading; it reconnects on its own."</div> })}
+        {move || unreachable.get().then(|| view! { <div role="alert" class="ss-tag ss-bad" style="height: auto; padding: 8px 12px; white-space: normal">"The station server is not answering. The radio panel shows the last reading; it reconnects on its own."</div> })}
 
         <div style="display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-start">
             <div style="flex: 1 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 18px">
 
-                <section class="card" aria-label="Radio" style="padding: 18px 22px"><RadioPart style="display: flex; flex-direction: column; gap: 14px">
+                <section class="ss-panel" aria-label="Radio" style="padding: 18px 22px"><RadioPart style="display: flex; flex-direction: column; gap: 14px">
                     <div style="display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap">
                         <div style="min-width: 0">
-                            <div class="lbl" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-                                "VFO A · "{move || bnd.get().map(|b| band_name(b.adif)).unwrap_or("OUT OF BAND".into())}" · "{move || md.get()}
+                            <div class="ss-label" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+                                "VFO A · "{move || bnd.get().map(|b| band_name(b.adif)).unwrap_or("Out of band".into())}" · "{move || md.get()}
                             </div>
                             {move || if editing.get() {
                                 view! { <input class="m" autofocus aria-label="Frequency in MHz" prop:value=move || freq_text.get() on:input=move |e| freq_text.set(value_of(&e))
                                     on:blur=move |_| commit_freq()
                                     on:keydown=move |e: web_sys::KeyboardEvent| { if e.key() == "Enter" { commit_freq(); } if e.key() == "Escape" { editing.set(false); } }
-                                    style=format!("{big_freq}; width: 6em; max-width: 100%; border: 0; border-bottom: 2px solid var(--blue); outline: none") node_ref={let n = NodeRef::<leptos::html::Input>::new(); n.on_load(|el| { let _ = el.focus(); }); n} /> }.into_any()
+                                    style=format!("{big_freq}; width: 6em; max-width: 100%; border: 0; border-bottom: 2px solid var(--accent-ink); outline: none") node_ref={let n = NodeRef::<leptos::html::Input>::new(); n.on_load(|el| { let _ = el.focus(); }); n} /> }.into_any()
                             } else {
                                 view! { <button type="button" class="m" title="Click to type a frequency" aria-label=move || format!("Frequency {} MHz, click to change", freq_label())
                                     on:click=move |_| { freq_text.set(format!("{:.3}", mhz.get_untracked())); editing.set(true); }
@@ -1138,7 +1138,7 @@ pub fn Operate() -> impl IntoView {
                         <div style="display: grid; grid-template-columns: auto auto auto auto; gap: 4px 14px; font-size: 12px; padding-bottom: 8px">
                             <span style=MUTED>"Power"</span><span class="m">{move || match rs.get().filter(|_| online.get()).and_then(|r| r.power) { Some(p) => format!("{} W", js((p * 10.0).round() / 10.0)), None => match rig_data.get().and_then(|r| r.preset.power).filter(|p| *p != 0.0) { Some(p) => format!("{} W", js(p)), None => "?".into() } }}</span>
                             <span style=MUTED>"Filter"</span><span class="m">{move || rs.get().filter(|_| online.get()).and_then(|r| r.passband).filter(|p| *p != 0.0).map(|p| format!("{:.1} kHz", p / 1000.0)).unwrap_or("?".into())}</span>
-                            <span style=MUTED>"PTT"</span><span class="m" style=move || if online.get() && rs.get().and_then(|r| r.ptt) == Some(true) { "color: #C8102E; font-weight: 700" } else { "" }>{move || if online.get() { if rs.get().and_then(|r| r.ptt) == Some(true) { "TX" } else { "RX" } } else { "?" }}</span>
+                            <span style=MUTED>"PTT"</span><span class="m" style=move || if online.get() && rs.get().and_then(|r| r.ptt) == Some(true) { "color: var(--bad-ink); font-weight: 700" } else { "" }>{move || if online.get() { if rs.get().and_then(|r| r.ptt) == Some(true) { "TX" } else { "RX" } } else { "?" }}</span>
                             // the meters only mean something while transmitting
                             {move || (online.get() && rs.get().and_then(|r| r.ptt) == Some(true)).then(|| { let s = rs.get().unwrap_or_default(); view! {
                                 <span style=MUTED>"SWR"</span><span class="m">{s.swr.map(|x| format!("{x:.1}")).unwrap_or("?".into())}</span>
@@ -1148,9 +1148,9 @@ pub fn Operate() -> impl IntoView {
                         </div>
                     </div>
                     <div style="display: flex; align-items: center; gap: 12px">
-                        <span class="lbl" style="width: 14px">"S"</span>
+                        <span class="ss-label" style="width: 14px">"S"</span>
                         <div style="flex: 1; display: flex; gap: 3px" aria-hidden="true">
-                            {(0..20).map(|i| view! { <div style=move || format!("flex: 1; height: 8px; border-radius: 2px; background: {}", if online.get() && rs.get().and_then(|r| r.strength).map_or(false, |s| i < segs(s)) { "var(--blue)" } else { "var(--line)" })></div> }).collect_view()}
+                            {(0..20).map(|i| view! { <div style=move || format!("flex: 1; height: 8px; border-radius: 2px; background: {}", if online.get() && rs.get().and_then(|r| r.strength).map_or(false, |s| i < segs(s)) { "var(--accent-ink)" } else { "var(--line)" })></div> }).collect_view()}
                         </div>
                         <span class="m" style="font-size: 12px; width: 44px; text-align: right">{move || rs.get().filter(|_| online.get()).and_then(|r| r.strength).map(rigs::fmt_s).unwrap_or_default()}</span>
                     </div>
@@ -1158,25 +1158,25 @@ pub fn Operate() -> impl IntoView {
                         {link_note}
                         {move || { let e = rs.get().and_then(|r| r.error).filter(|e| !e.is_empty()); (!online.get() && !unreachable.get()).then_some(e).flatten().map(|e| view! { <details style="display: inline-block; margin-left: 8px"><summary style="cursor: pointer">"Details"</summary>{e}</details> }) }}
                     </div>
-                    {move || (!tune_err.get().is_empty()).then(|| view! { <div role="alert" style="font-size: 12px; color: #9A3D00; margin-top: -6px">"Not tuned: "{tune_err.get()}</div> })}
+                    {move || (!tune_err.get().is_empty()).then(|| view! { <div role="alert" style="font-size: 12px; color: var(--warn-ink); margin-top: -6px">"Not tuned: "{tune_err.get()}</div> })}
                     {move || (!tune_note.get().is_empty() && tune_err.get().is_empty()).then(|| view! { <div role="status" style="font-size: 12px; color: var(--muted); margin-top: -6px">{tune_note.get()}</div> })}
                     <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center">
-                        <div class="seg" role="group" aria-label="Mode">
+                        <div class="ss-seg" role="group" aria-label="Mode">
                             {MODES.into_iter().map(|m| view! { <button type="button" class=move || if md.get() == m { "on" } else { "" } aria-pressed=move || (md.get() == m).to_string() on:click=move |_| pick_mode(m.to_string())>{m}</button> }).collect_view()}
                         </div>
-                        <div class="seg" role="group" aria-label="Band">
+                        <div class="ss-seg" role="group" aria-label="Band">
                             {BANDS.iter().map(|b| { let on = move || bnd.get() == Some(b); view! { <button type="button" class=move || if on() { "on" } else { "" } aria-pressed=move || on().to_string() on:click=move |_| pick_band(b.label)>{b.label.replace(' ', "")}</button> } }).collect_view()}
                         </div>
                         {move || bnd.get().map_or(false, |b| b.adif == "60M").then(|| view! {
                             // US 60 m: only these places; each sets the dial and the mode together
-                            <div class="seg" role="group" aria-label="60m channels">
+                            <div class="ss-seg" role="group" aria-label="60m channels">
                                 {CHANNELS_60.into_iter().map(|(label, c_mhz, c_mode)| { let on = move || (mhz.get() - c_mhz).abs() < 0.0001 && md.get() == c_mode; view! { <button type="button" class=move || if on() { "on" } else { "" } aria-pressed=move || on().to_string() on:click=move |_| go_to(c_mhz, c_mode.to_string())>{label}</button> } }).collect_view()}
                             </div>
                         })}
                     </div>
                 </RadioPart></section>
 
-                <section class="card" aria-label="Log a contact" style="padding: 18px 22px; display: flex; gap: 14px 20px; flex-wrap: wrap">
+                <section class="ss-panel" aria-label="Log a contact" style="padding: 18px 22px; display: flex; gap: 14px 20px; flex-wrap: wrap">
                     <div style="flex-basis: 100%; display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
                         <h2>"Log a contact"</h2><div style="flex: 1"></div>
                         <Seg label="When" value=Signal::derive(move || when.get()) options=pairs(&[("now", "Now"), ("past", "Another time")]) on_change=move |w: String| { if w == "past" { past_open.set(true); } when.set(w); } />
@@ -1186,64 +1186,64 @@ pub fn Operate() -> impl IntoView {
                     </div> })}
                     <form hidden=move || when.get() == "past" on:submit=move |e: SubmitEvent| { e.prevent_default(); submit(false); } style=move || format!("{} flex: 1 1 380px; min-width: 0; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; align-items: start", if when.get() == "past" { "display: none;" } else { "display: grid;" })>
                         {move || { let t = target.get(); (t.is_some() && !tuned.get() && !off_air.get()).then(|| { let t = t.unwrap(); let t2 = t.clone(); view! {
-                            <div style="grid-column: span 4; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: #FFF1DF; border: 2px solid #E0A060; border-radius: 10px; padding: 12px 14px; font-size: 15px">
-                                <button type="button" class="btn bp" style="height: 38px; font-size: 15px" disabled=move || !online.get() on:click=move |_| tune_to(t2.mhz, t2.mode.clone())>"Tune to "{t.label.clone()}</button>
+                            <div style="grid-column: span 4; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: var(--warn-soft); border: 2px solid var(--warn-ink); border-radius: 10px; padding: 12px 14px; font-size: 15px">
+                                <button type="button" class="ss-btn ss-btn-primary" style="height: 38px; font-size: 15px" disabled=move || !online.get() on:click=move |_| tune_to(t2.mhz, t2.mode.clone())>"Tune to "{t.label.clone()}</button>
                                 <span>{move || if online.get() { view! { "The radio is on "<b>{freq_label()}" "{md.get()}</b>"."{if apart.get() { " Nothing is logged until you tune or dismiss this." } else { "" }} }.into_any() } else { "Waiting for the radio.".into_any() }}</span><div style="flex: 1"></div>
-                                <button type="button" class="btn" style="height: 26px" on:click=move |_| wanted.set(None)>"Dismiss"</button>
+                                <button type="button" class="ss-btn" style="height: 26px" on:click=move |_| wanted.set(None)>"Dismiss"</button>
                             </div> } }) }}
                         {move || aside.get().map(|s| { let call = s.f.call.clone(); view! {
                             <div style="grid-column: span 4; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px">
                                 <span style=MUTED>"What you had typed for "{call}" was set aside."</span>
-                                <button type="button" class="btn" style="height: 26px" on:click=move |_| { let s = s.clone(); f.set(s.f); sent.set(s.sent); rcvd.set(s.rcvd); typed.set(true); auto.set(BTreeMap::new()); aside.set(None); }>"Put it back"</button>
-                                <button type="button" class="btn" style="height: 26px" on:click=move |_| aside.set(None)>"Drop it"</button>
+                                <button type="button" class="ss-btn" style="height: 26px" on:click=move |_| { let s = s.clone(); f.set(s.f); sent.set(s.sent); rcvd.set(s.rcvd); typed.set(true); auto.set(BTreeMap::new()); aside.set(None); }>"Put it back"</button>
+                                <button type="button" class="ss-btn" style="height: 26px" on:click=move |_| aside.set(None)>"Drop it"</button>
                             </div> } })}
-                        <label style="grid-column: span 2; display: flex; flex-direction: column; gap: 5px"><span class="lbl">"CALLSIGN"</span>
-                            <input class="inp m" node_ref=call_box autocomplete="off" spellcheck="false" prop:value=move || f.get().call on:input=move |e| set_field("call", value_of(&e)) style="height: 42px; font-size: 20px; font-weight: 600" /></label>
-                        <label style="display: flex; flex-direction: column; gap: 5px"><span class="lbl">"SENT"</span>
-                            <input class="inp m" prop:value=move || sent.get() on:input=move |e| sent.set(value_of(&e)) style="height: 42px; font-size: 16px" /></label>
-                        <label style="display: flex; flex-direction: column; gap: 5px"><span class="lbl">"RCVD"</span>
-                            <input class="inp m" prop:value=move || rcvd.get() on:input=move |e| rcvd.set(value_of(&e)) style="height: 42px; font-size: 16px" /></label>
-                        <label style="grid-column: span 2; display: flex; flex-direction: column; gap: 5px"><span class="lbl">"NAME"</span><input class="inp" prop:value=move || f.get().name on:input=move |e| set_field("name", value_of(&e)) /></label>
-                        <label style="display: flex; flex-direction: column; gap: 5px"><span class="lbl">"GRID"</span><input class="inp m" prop:value=move || f.get().grid on:input=move |e| set_field("grid", value_of(&e)) /></label>
-                        <label style="display: flex; flex-direction: column; gap: 5px"><span class="lbl">"QTH"</span><input class="inp" prop:value=move || f.get().qth on:input=move |e| set_field("qth", value_of(&e)) /></label>
-                        <label style="grid-column: span 4; display: flex; flex-direction: column; gap: 5px"><span class="lbl">"NOTES"</span><input class="inp" placeholder="Anything worth remembering" prop:value=move || f.get().notes on:input=move |e| set_field("notes", value_of(&e)) /></label>
+                        <label style="grid-column: span 2; display: flex; flex-direction: column; gap: 5px"><span class="ss-label">"Callsign"</span>
+                            <input class="ss-input m" node_ref=call_box autocomplete="off" spellcheck="false" prop:value=move || f.get().call on:input=move |e| set_field("call", value_of(&e)) style="height: 42px; font-size: 20px; font-weight: 600" /></label>
+                        <label style="display: flex; flex-direction: column; gap: 5px"><span class="ss-label">"Sent"</span>
+                            <input class="ss-input m" prop:value=move || sent.get() on:input=move |e| sent.set(value_of(&e)) style="height: 42px; font-size: 16px" /></label>
+                        <label style="display: flex; flex-direction: column; gap: 5px"><span class="ss-label">"Rcvd"</span>
+                            <input class="ss-input m" prop:value=move || rcvd.get() on:input=move |e| rcvd.set(value_of(&e)) style="height: 42px; font-size: 16px" /></label>
+                        <label style="grid-column: span 2; display: flex; flex-direction: column; gap: 5px"><span class="ss-label">"Name"</span><input class="ss-input" prop:value=move || f.get().name on:input=move |e| set_field("name", value_of(&e)) /></label>
+                        <label style="display: flex; flex-direction: column; gap: 5px"><span class="ss-label">"Grid"</span><input class="ss-input m" prop:value=move || f.get().grid on:input=move |e| set_field("grid", value_of(&e)) /></label>
+                        <label style="display: flex; flex-direction: column; gap: 5px"><span class="ss-label">"QTH"</span><input class="ss-input" prop:value=move || f.get().qth on:input=move |e| set_field("qth", value_of(&e)) /></label>
+                        <label style="grid-column: span 4; display: flex; flex-direction: column; gap: 5px"><span class="ss-label">"Notes"</span><input class="ss-input" placeholder="Anything worth remembering" prop:value=move || f.get().notes on:input=move |e| set_field("notes", value_of(&e)) /></label>
                         {move || mine_open.get().then(|| view! { <MineFields v=mine set=set_mine defaults=mine_defaults /> })}
                         <div style="grid-column: span 4; display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
-                            {move || if online.get() && !other_rig.get() { view! { <span class="chip m">{freq_label()}</span> }.into_any() }
+                            {move || if online.get() && !other_rig.get() { view! { <span class="ss-tag m">{freq_label()}</span> }.into_any() }
                                 // no radio to read: the frequency and mode are set right here (the radio panel may be greyed out, or show another radio)
                                 else { view! { <span style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px">
-                                    <input class="inp m" aria-label="Frequency in MHz" placeholder="MHz" inputmode="decimal" prop:value=move || mhz_text.get().unwrap_or_else(|| log_mhz.get().map(|x| x.to_string()).unwrap_or_default())
+                                    <input class="ss-input m" aria-label="Frequency in MHz" placeholder="MHz" inputmode="decimal" prop:value=move || mhz_text.get().unwrap_or_else(|| log_mhz.get().map(|x| x.to_string()).unwrap_or_default())
                                         on:input=move |e| { let t = value_of(&e); mhz_text.set(Some(t.clone())); let v = rigs::parse_mhz(&t); if other_rig.get_untracked() { hand.update(|h| h.mhz = v); return; } if let Some(v) = v { mhz.set(v); } known.set(if v.is_some() { Known::Hand } else { Known::No }); }
                                         on:blur=move |_| mhz_text.set(None)
-                                        style=move || format!("height: 28px; width: 96px; font-size: 13px; {}", if log_mhz.get().is_some() { "" } else { "border-color: #E0A060" }) />
-                                    <select class="inp" aria-label="Mode to log" on:change=move |e| { let m = value_of(&e); if other_rig.get_untracked() { hand.update(|h| h.md = m); } else { pick_mode(m); } } style="height: 28px; width: auto; font-size: 12px; padding: 0 6px">
+                                        style=move || format!("height: 28px; width: 96px; font-size: 13px; {}", if log_mhz.get().is_some() { "" } else { "border-color: var(--warn-ink)" }) />
+                                    <select class="ss-input" aria-label="Mode to log" on:change=move |e| { let m = value_of(&e); if other_rig.get_untracked() { hand.update(|h| h.md = m); } else { pick_mode(m); } } style="height: 28px; width: auto; font-size: 12px; padding: 0 28px 0 6px">
                                         {MODES.into_iter().map(|m| view! { <option selected=move || log_md.get() == m>{m}</option> }).collect_view()}
                                     </select>
                                 </span> }.into_any() }}
-                            <span class="chip">{move || if log_mhz.get().is_none() { "No frequency yet".to_string() } else { log_band.get().map(|b| band_name(b.adif)).unwrap_or("Out of band".into()) }}</span>
+                            <span class="ss-tag">{move || if log_mhz.get().is_none() { "No frequency yet".to_string() } else { log_band.get().map(|b| band_name(b.adif)).unwrap_or("Out of band".into()) }}</span>
                             {move || if log_md.get() == "DATA" {
-                                view! { <select class="inp" aria-label="Data mode" on:change=move |e| { let v = value_of(&e); data_mode.set(v.clone()); local_set("operate.dataMode", &v); } style="height: 26px; width: auto; font-size: 12px; padding: 0 6px">
+                                view! { <select class="ss-input" aria-label="Data mode" on:change=move |e| { let v = value_of(&e); data_mode.set(v.clone()); local_set("operate.dataMode", &v); } style="height: 26px; width: auto; font-size: 12px; padding: 0 28px 0 6px">
                                     {DATA_MODES.into_iter().map(|m| view! { <option selected=move || data_mode.get() == m>{m}</option> }).collect_view()}
                                 </select> }.into_any()
-                            } else { (online.get() && !other_rig.get()).then(|| view! { <span class="chip">{md.get()}</span> }).into_any() }}
-                            <button type="button" class="flt" style="height: 26px" aria-expanded=move || mine_open.get().to_string() on:click=move |_| mine_open.update(|o| *o = !*o)>{move || { let m = mine.get(); [if m.rig.is_empty() { rig_name() } else { m.rig.clone() }, if m.power.is_empty() { String::new() } else { format!("{} W", m.power) }, m.antenna.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ") }}<Icon name="chevron" size=10 color="var(--muted)" width=2.4 /></button>
-                            <span class="chip" title="Where this QSO is logged">{log_to}</span>
+                            } else { (online.get() && !other_rig.get()).then(|| view! { <span class="ss-tag">{md.get()}</span> }).into_any() }}
+                            <button type="button" class="ss-btn ss-btn-sm" style="height: 26px" aria-expanded=move || mine_open.get().to_string() on:click=move |_| mine_open.update(|o| *o = !*o)>{move || { let m = mine.get(); [if m.rig.is_empty() { rig_name() } else { m.rig.clone() }, if m.power.is_empty() { String::new() } else { format!("{} W", m.power) }, m.antenna.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ") }}<Icon name="chevron" size=10 color="var(--muted)" width=2.4 /></button>
+                            <span class="ss-tag" title="Where this QSO is logged">{log_to}</span>
                             <div style="flex: 1"></div>
-                            <button class="btn" type="button" on:click=move |_| { clear(); note.set(None); wanted.set(None); }>"Clear"</button>
-                            <button class="btn bp" type="submit" disabled=move || busy.get() || f.get().call.trim().is_empty() || !dup.get().is_empty()>{move || if busy.get() { "Logging…" } else { "Log QSO" }}<span style="opacity: 0.75" aria-hidden="true">"⏎"</span></button>
+                            <button class="ss-btn" type="button" on:click=move |_| { clear(); note.set(None); wanted.set(None); }>"Clear"</button>
+                            <button class="ss-btn ss-btn-primary" type="submit" disabled=move || busy.get() || f.get().call.trim().is_empty() || !dup.get().is_empty()>{move || if busy.get() { "Logging…" } else { "Log QSO" }}<span style="opacity: 0.75" aria-hidden="true">"⏎"</span></button>
                         </div>
                         {move || { let d = dup.get(); (!d.is_empty()).then(|| view! { <div style="grid-column: span 4"><Duplicates list=d>
-                            <button type="button" class="btn" disabled=move || busy.get() on:click=move |_| submit(true)>"Log it again as a new contact"</button>
+                            <button type="button" class="ss-btn" disabled=move || busy.get() on:click=move |_| submit(true)>"Log it again as a new contact"</button>
                         </Duplicates></div> }) }}
-                        {move || check.get().map(|c| c.warnings.into_iter().map(|w| view! { <div style="grid-column: span 4; font-size: 12px; color: #9A3D00">{w}</div> }).collect_view())}
+                        {move || check.get().map(|c| c.warnings.into_iter().map(|w| view! { <div style="grid-column: span 4; font-size: 12px; color: var(--warn-ink)">{w}</div> }).collect_view())}
                         {move || note.get().map(|n| view! {
-                            <div role="status" class=if n.ok { "chip ok" } else { "chip bad" } style="grid-column: span 4; height: auto; min-height: 28px; padding: 5px 10px; white-space: normal; justify-self: start">{n.text.clone()}{n.id.map(|id| view! { <A to=format!("/qso/{id}")>"Open it"</A> })}</div>
+                            <div role="status" class=if n.ok { "ss-tag ss-good" } else { "ss-tag ss-bad" } style="grid-column: span 4; height: auto; min-height: 28px; padding: 5px 10px; white-space: normal; justify-self: start">{n.text.clone()}{n.id.map(|id| view! { <A to=format!("/qso/{id}")>"Open it"</A> })}</div>
                         })}
                     </form>
-                    <div aria-live="polite" style="flex: 0 1 250px; min-width: 0; background: var(--soft); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 9px">
+                    <div aria-live="polite" style="flex: 0 1 250px; min-width: 0; background: var(--sunken); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 9px">
                         <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
-                            <span class="lbl">"LOOKUP"</span>
-                            {move || (long_call(&look_call.get())).then(|| worked_data.get().map(|w| if w.total > 0 { view! { <span class="chip ok">"Worked "{w.total}"×"</span> }.into_any() } else { view! { <span class="chip info">"Never contacted"</span> }.into_any() })).flatten()}
+                            <span class="ss-label">"Lookup"</span>
+                            {move || (long_call(&look_call.get())).then(|| worked_data.get().map(|w| if w.total > 0 { view! { <span class="ss-tag ss-good">"Worked "{w.total}"×"</span> }.into_any() } else { view! { <span class="ss-tag ss-info">"Never contacted"</span> }.into_any() })).flatten()}
                         </div>
                         {move || if !long_call(&look_call.get()) {
                             view! { <div style="font-size: 13px; color: var(--muted)">"Type a callsign to see what the log knows about it."</div> }.into_any()
@@ -1255,13 +1255,13 @@ pub fn Operate() -> impl IntoView {
                             view! {
                                 <div style="display: flex; gap: 10px; align-items: center; min-width: 0">
                                     {photo.map(|p| view! { <a href=p.clone() target="_blank" rel="noreferrer" title="QRZ photo, full size" style="flex: none">
-                                        <img src=p.clone() alt=format!("{lc2} on QRZ") referrerpolicy="no-referrer" loading="lazy" style="width: 48px; height: 48px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line2); display: block; background: var(--line2)" /></a> })}
+                                        <img src=p.clone() alt=format!("{lc2} on QRZ") referrerpolicy="no-referrer" loading="lazy" style="width: 48px; height: 48px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); display: block; background: var(--line)" /></a> })}
                                     <div style="min-width: 0; display: flex; flex-direction: column; gap: 2px">
                                         <div style="font-size: 17px; font-weight: 600; overflow-wrap: anywhere">{move || { let n = their_name.get(); if n.is_empty() { view! { <CallLink call=look_call.get() /> }.into_any() } else { n.into_any() } }}</div>
-                                        {move || (!their_name.get().is_empty()).then(|| view! { <CallLink call=look_call.get() style="font-size: 13px; color: var(--link)" /> })}
+                                        {move || (!their_name.get().is_empty()).then(|| view! { <CallLink call=look_call.get() style="font-size: 13px; color: var(--accent-ink)" /> })}
                                     </div>
                                 </div>
-                                {move || { let q = their_qth.get(); (!q.is_empty()).then(|| view! { <div style="font-size: 13px; color: var(--ink2); margin-top: -4px">{q}</div> }) }}
+                                {move || { let q = their_qth.get(); (!q.is_empty()).then(|| view! { <div style="font-size: 13px; color: var(--ink-2); margin-top: -4px">{q}</div> }) }}
                                 {move || { let l = lk.get(); (!their_grid.get().is_empty() || prev.get().is_some() || l.is_some()).then(|| view! {
                                     <div style="display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; font-size: 12px">
                                         {l.as_ref().and_then(|l| some(&l.license_class).map(|c| { let st = l.license_status.clone().filter(|s| !s.is_empty() && s != "Active"); view! { <span style=MUTED>"License"</span><span>{c.to_string()}{st.map(|s| format!(" · {s}"))}</span> } }))}
@@ -1272,8 +1272,8 @@ pub fn Operate() -> impl IntoView {
                                         {l.as_ref().and_then(|l| some(&l.iota).map(|i| view! { <span style=MUTED>"IOTA"</span><span class="m">{i.to_string()}</span> }))}
                                         {l.as_ref().and_then(|l| l.utc_offset).map(|o| view! { <span style=MUTED>"Local"</span><span class="m">{lookup::local_time(o)}</span> })}
                                     </div> }) }}
-                                {move || lk.get().and_then(|l| lookup::qsl_line(&l.qsl).map(|q| { let warn = l.qsl.paper == Some(false); view! { <div style="font-size: 12px"><span style=MUTED>"QSL: "</span><span style=if warn { "color: #9A3D00" } else { "color: var(--ink)" }>{q}</span></div> } }))}
-                                {move || lk.get().and_then(|l| l.address.clone().filter(|a| !a.lines.is_empty()).map(|a| { let attn = some(&l.attn).is_some(); view! { <div aria-label="Mailing address" style="font-size: 12px; line-height: 1.4; color: var(--ink2)">
+                                {move || lk.get().and_then(|l| lookup::qsl_line(&l.qsl).map(|q| { let warn = l.qsl.paper == Some(false); view! { <div style="font-size: 12px"><span style=MUTED>"QSL: "</span><span style=if warn { "color: var(--warn-ink)" } else { "color: var(--ink)" }>{q}</span></div> } }))}
+                                {move || lk.get().and_then(|l| l.address.clone().filter(|a| !a.lines.is_empty()).map(|a| { let attn = some(&l.attn).is_some(); view! { <div aria-label="Mailing address" style="font-size: 12px; line-height: 1.4; color: var(--ink-2)">
                                     {a.lines.into_iter().enumerate().map(|(i, line)| view! { <div style=if i == 0 && attn { "color: var(--muted)" } else { "" }>{line}</div> }).collect_view()}</div> } }))}
                                 {move || lk.get().filter(|l| some(&l.email).is_some() || some(&l.web).is_some()).map(|l| view! { <div style="font-size: 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0">
                                     {some(&l.email).map(|e| view! { <a href=format!("mailto:{e}") style="overflow-wrap: anywhere">{e.to_string()}</a> })}
@@ -1293,16 +1293,16 @@ pub fn Operate() -> impl IntoView {
                     </div>
                 </section>
 
-                <section class="card" aria-label="Recent contacts" style="overflow: hidden">
+                <section class="ss-panel" aria-label="Recent contacts" style="overflow: hidden">
                     <div style="display: flex; align-items: center; padding: 14px 16px 6px"><h2>"Recent"</h2><div style="flex: 1"></div>{move || view! { <A to=live.get().map(|l| format!("/logbook?station={}", enc(&l.id))).unwrap_or("/logbook".into()) style="font-size: 13px; text-decoration: none">"Open logbook"</A> }}</div>
                     {move || { let st = recent.state.get(); match (st.data, st.error) {
                         (None, Some(e)) => view! { <Failed error=e retry=recent.reloader() /> }.into_any(),
                         (None, None) => view! { <Loading /> }.into_any(),
-                        (Some(rows), _) if rows.is_empty() => view! { <div class="empty">{if live.get().is_some() { "Nothing logged from this station yet." } else { "No live station profile." }}</div> }.into_any(),
+                        (Some(rows), _) if rows.is_empty() => view! { <div class="ss-empty">{if live.get().is_some() { "Nothing logged from this station yet." } else { "No live station profile." }}</div> }.into_any(),
                         (Some(rows), _) => view! {
                             <div style="overflow-x: auto">
                                 <style>"@media (max-width: 820px) { .op-recent th, .op-recent td { padding: 8px 6px; } }"</style>
-                                <table class="op-recent">
+                                <table class="ss-table op-recent">
                                     <thead><tr>{move || (!narrow.get()).then(|| view! { <th>"UTC"</th> })}<th>"Call"</th><th>"Band"</th><th>"Mode"</th><th>"RST"</th>{move || (!narrow.get()).then(|| view! { <th>"Rig"</th><th>"Antenna"</th> })}{move || show_pwr().then(|| view! { <th>"Power"</th> })}<th>"LoTW"</th></tr></thead>
                                     <tbody>
                                         {rows.into_iter().map(|r| { let id = r.id; let l = logsvc::lotw_state(&r); let r2 = r.clone(); let (my_rig, my_ant) = (r.field("MY_RIG").to_string(), r.field("MY_ANTENNA").to_string()); let pwr = r.field("TX_PWR").parse::<f64>().ok().filter(|_| !r.field("TX_PWR").is_empty()).map(|p| format!("{} W", p.round())).unwrap_or_default(); view! {
@@ -1322,9 +1322,9 @@ pub fn Operate() -> impl IntoView {
             </div>
 
             <aside style=move || format!("flex: {}; min-width: min(280px, 100%); display: flex; flex-direction: column; gap: 18px", if narrow.get() { "1 1 330px" } else { "0 1 330px" })>
-                <section class="card" aria-label="Spots" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px">
+                <section class="ss-panel" aria-label="Spots" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 4px">
                     <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap">
-                        <h2>"Spots"</h2><span class="chip">"Needed only"</span><div style="flex: 1"></div>
+                        <h2>"Spots"</h2><span class="ss-tag">"Needed only"</span><div style="flex: 1"></div>
                         <A to="/spots" style="font-size: 13px; text-decoration: none">"All"</A>
                     </div>
                     {move || { let st = spots_l.state.get(); if st.error.is_some() && st.data.is_none() { view! { <div style="font-size: 12px; color: var(--muted)">"Spot feed unavailable."</div> }.into_any() }
@@ -1333,9 +1333,9 @@ pub fn Operate() -> impl IntoView {
                             Some(Some(l)) if l.is_empty() => view! { <div style="font-size: 12px; color: var(--muted)">"No needed spots right now."</div> }.into_any(),
                             Some(Some(l)) => l.into_iter().map(|s| { let w = why(&s); let (c1, c2) = (s.call.clone(), s.call.clone()); let (m1, m2) = (s.mode.clone(), s.mode.clone()); let fq = s.freq; let call3 = s.call.clone();
                                 // The frequency is the button, the call its own link; a click anywhere else on the row is the button too.
-                                view! { <div class="click" on:click=move |_| pick_spot(c1.clone(), fq, m1.clone()) style="display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line2); color: var(--ink); cursor: pointer">
+                                view! { <div class="click" on:click=move |_| pick_spot(c1.clone(), fq, m1.clone()) style="display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); color: var(--ink); cursor: pointer">
                                     <button type="button" class="m" aria-label=move || if online.get() { format!("Tune to {call3} on {} and put the call in the log form", spot_freq(fq)) } else { format!("Put {call3} in the log form") } on:click=move |e: web_sys::MouseEvent| { e.stop_propagation(); pick_spot(c2.clone(), fq, m2.clone()); }
-                                        style="font-size: 12px; width: 84px; flex: none; border: 0; background: none; padding: 0; text-align: left; color: var(--link); cursor: pointer">{spot_freq(fq)}</button>
+                                        style="font-size: 12px; width: 84px; flex: none; border: 0; background: none; padding: 0; text-align: left; color: var(--accent-ink); cursor: pointer">{spot_freq(fq)}</button>
                                     // the call and the mode never shrink; a long reason wraps onto two lines instead of sliding over them
                                     <span style="font-size: 13px; flex: 1 0 auto"><CallLink call=s.call.clone() freq=s.freq / 1000.0 mode=s.mode.clone() /></span>
                                     <span style="font-size: 12px; color: var(--muted); flex: none">{s.mode.clone()}</span>
@@ -1343,21 +1343,21 @@ pub fn Operate() -> impl IntoView {
                                 </div> } }).collect_view().into_any() } } }}
                 </section>
 
-                <section class="card" aria-label="Conditions" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px">
+                <section class="ss-panel" aria-label="Conditions" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px">
                     <div style="display: flex; align-items: center; gap: 8px"><h2>"Conditions"</h2><div style="flex: 1"></div>
                         {move || solar_l.state.get().data.map(|s| view! { <span style="font-size: 11px; color: var(--muted)"><a href="https://www.hamqsl.com/solar.html" target="_blank" rel="noreferrer" style="color: inherit">"N0NBH, hamqsl.com"</a>" · "{s.updated_text}</span> })}</div>
                     {move || { let st = solar_l.state.get(); match st.data { None => view! { <div style="font-size: 12px; color: var(--muted)">{if st.error.is_some() { "No solar data yet." } else { "Loading…" }}</div> }.into_any(),
                         Some(s) => view! {
                             <div style="display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px">
-                                {[("SFI", s.sfi), ("A", s.a), ("K", s.k)].into_iter().map(|(k, v)| view! { <div style="background: var(--soft); border-radius: 10px; padding: 8px 10px"><div class="lbl">{k}</div><div class="m" style="font-size: 20px; font-weight: 600">{v.map(js).unwrap_or("?".into())}</div></div> }).collect_view()}
+                                {[("SFI", s.sfi), ("A", s.a), ("K", s.k)].into_iter().map(|(k, v)| view! { <div style="background: var(--sunken); border-radius: 10px; padding: 8px 10px"><div class="ss-label">{k}</div><div class="m" style="font-size: 20px; font-weight: 600">{v.map(js).unwrap_or("?".into())}</div></div> }).collect_view()}
                             </div>
                             <div style="display: grid; grid-template-columns: 1fr auto auto; gap: 6px 10px; font-size: 12px; align-items: center">
-                                <span class="lbl"></span><span class="lbl">"DAY"</span><span class="lbl">"NIGHT"</span>
+                                <span class="ss-label"></span><span class="ss-label">"Day"</span><span class="ss-label">"Night"</span>
                                 {s.bands.iter().map(|b| view! { <span style="display: contents"><span>{solar::band_range(&b.band)}</span><span class=solar::condition_cls(b.day.as_deref())>{b.day.clone().unwrap_or("?".into())}</span><span class=solar::condition_cls(b.night.as_deref())>{b.night.clone().unwrap_or("?".into())}</span></span> }).collect_view()}
                             </div> }.into_any() } }}
                 </section>
 
-                <section class="card" aria-label="Up next" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+                <section class="ss-panel" aria-label="Up next" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
                     <h2>"Up next"</h2>
                     {move || match next_contest.get() {
                         Some(c) => {
@@ -1375,7 +1375,7 @@ pub fn Operate() -> impl IntoView {
                     {move || pass.state.get().data.flatten().map(|p| {
                         let aos = js_sys::Date::parse(&p.aos);
                         let on = aos <= now.get();
-                        view! { <A to="/satellites" style="display: flex; gap: 10px; text-decoration: none; color: var(--ink); border-top: 1px solid var(--line2); padding-top: 8px">
+                        view! { <A to="/satellites" style="display: flex; gap: 10px; text-decoration: none; color: var(--ink); border-top: 1px solid var(--line); padding-top: 8px">
                             <span class="m" style="font-size: 12px; color: var(--muted); width: 44px; flex: 0 0 44px; padding-top: 1px">{if on { "now".to_string() } else { intl(aos, "en-GB", r#"{"hour":"2-digit","minute":"2-digit"}"#) }}</span>
                             <span style="font-size: 13px"><span style="font-weight: 600">{p.sat.clone()}" pass"</span><br /><span style=MUTED>"Max "{p.max_el.round()}"° · "{if p.mode.is_empty() { p.kind.clone() } else { p.mode.clone() }}</span></span>
                         </A> }
@@ -1385,7 +1385,7 @@ pub fn Operate() -> impl IntoView {
                         let same_day = js_sys::Date::new(&st.into()).to_date_string() == js_sys::Date::new(&now.get().into()).to_date_string();
                         let when_ = n.time.clone().unwrap_or_default();
                         let line = [format!("{when_} local"), n.freq.clone().unwrap_or_default(), n.mode.clone().unwrap_or_default()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-                        view! { <A to="/nets" style="display: flex; gap: 10px; text-decoration: none; color: var(--ink); border-top: 1px solid var(--line2); padding-top: 8px">
+                        view! { <A to="/nets" style="display: flex; gap: 10px; text-decoration: none; color: var(--ink); border-top: 1px solid var(--line); padding-top: 8px">
                             <span class="m" style="font-size: 12px; color: var(--muted); width: 44px; flex: 0 0 44px; padding-top: 1px">{if same_day { when_.clone() } else { intl(st, "en-US", r#"{"weekday":"short"}"#) }}</span>
                             <span style="font-size: 13px"><span style="font-weight: 600">{n.title.clone()}</span><br /><span style=MUTED>{line}</span></span>
                         </A> }

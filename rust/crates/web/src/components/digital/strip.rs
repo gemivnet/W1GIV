@@ -98,11 +98,11 @@ pub fn Strip(
     let settled = move || now_ms() - swap.with_value(|s| s.1) > 600.0;
     let stalled = move || qso.get().is_some_and(|q| q.stage == "stalled");
     let bg = move || match qso.get() {
-        None => "#F7F7F9",
-        Some(q) if q.stage == "stalled" => "#FFF4E5",
-        Some(_) if transmitting.get() => "#FFF0F0",
-        Some(q) if q.stage == "done" => "#EFF9F1",
-        _ => "#F0F6FE",
+        None => "var(--sunken)",
+        Some(q) if q.stage == "stalled" => "var(--warn-soft)",
+        Some(_) if transmitting.get() => "var(--bad-soft)",
+        Some(q) if q.stage == "done" => "var(--good-soft)",
+        _ => "var(--info-soft)",
     };
     let left = move || {
         qso.get()
@@ -112,7 +112,7 @@ pub fn Strip(
     view! {
         <div class="dg-strip">
             <section class="dg-strip-in" aria-label="Contact now" style=move || {
-                let border = if stalled() { "border-color: #F3C98B;" } else if transmitting.get() && qso.get().is_some() { "border-color: #F0B9BF;" } else { "" };
+                let border = if stalled() { "border-color: var(--warn-ink);" } else if transmitting.get() && qso.get().is_some() { "border-color: var(--bad-ink);" } else { "" };
                 let rows = if qso.get().is_none() && best.get().is_none() && narrow.get() { " grid-template-rows: 1fr 0;" } else { "" };
                 format!("background: {};{border}{rows}", bg())
             }>
@@ -130,12 +130,12 @@ pub fn Strip(
                                 <div style=format!("display: flex; align-items: center; gap: 12px; min-width: 0; flex-wrap: {}; row-gap: 2px", if narrow_now { "wrap" } else { "nowrap" })>
                                     <span class="m" style="font-size: 17px; font-weight: 700; white-space: nowrap">{if q.stage == "cq" { "CQ".to_string() } else { q.call.clone() }}</span>
                                     {(q.stage != "cq").then(|| steps(q.step, narrow_now, stalled_now))}
-                                    {left().map(|l| view! { <span class="dim" style="font-size: 12px; white-space: nowrap">{if q.tries == 0 { format!("{} {}", q.tries_limit, if q.tries_limit == 1 { "try" } else { "tries" }) } else if l != 0 { format!("{l} {} left", if l == 1 { "try" } else { "tries" }) } else { "last try".to_string() }}</span> })}
-                                    {hears.map(|h| view! { <span class="chip ok dg-ell" title=h.text.clone()>{h.text.clone()}</span> })}
+                                    {left().map(|l| view! { <span class="ss-muted" style="font-size: 12px; white-space: nowrap">{if q.tries == 0 { format!("{} {}", q.tries_limit, if q.tries_limit == 1 { "try" } else { "tries" }) } else if l != 0 { format!("{l} {} left", if l == 1 { "try" } else { "tries" }) } else { "last try".to_string() }}</span> })}
+                                    {hears.map(|h| view! { <span class="ss-tag ss-good dg-ell" title=h.text.clone()>{h.text.clone()}</span> })}
                                 </div>
-                                <div class="dg-ell" role="status" style="font-size: 13px" title=title>
-                                    <b style=format!("font-weight: 600;{}", if stalled_now { " color: #9A3D00" } else if tx { " color: #B0001A" } else { "" })>{format!("{now_t}.")}</b>
-                                    {(!next_t.is_empty()).then(|| view! { <span class="dim">{format!(" {next_t}.")}</span> })}
+                                <div class=if narrow_now { None } else { Some("dg-ell") } role="status" style=format!("font-size: 13px;{}", if narrow_now { " overflow: hidden; max-height: 38px" } else { "" }) title=title>
+                                    <b style=format!("font-weight: 600;{}", if stalled_now { " color: var(--warn-ink)" } else if tx { " color: var(--bad-ink)" } else { "" })>{format!("{now_t}.")}</b>
+                                    {(!next_t.is_empty()).then(|| view! { <span class="ss-muted">{format!(" {next_t}.")}</span> })}
                                 </div>
                             </div>
                         }.into_any()
@@ -148,12 +148,12 @@ pub fn Strip(
                             <div style="min-width: 0; display: flex; flex-direction: column; gap: 4px; justify-content: center">
                                 <div class=if narrow_now { "" } else { "dg-ell" } style=format!("font-size: {}px;{}", if s.is_some() { 14 } else { 13 }, if narrow_now { " overflow: hidden; max-height: 38px" } else { "" }) title=title>
                                     {match s.clone() {
-                                        Some(s) => view! { <span class="dim" style="font-size: 12px">"Call next "</span><b class="m" style="font-size: 15px">{s.call.clone()}</b>{format!(": {}", s.reason)} }.into_any(),
-                                        None => view! { <span class="dim">{idle.get()}</span> }.into_any(),
+                                        Some(s) => view! { <span class="ss-muted" style="font-size: 12px">"Call next "</span><b class="m" style="font-size: 15px">{s.call.clone()}</b>{format!(": {}", s.reason)} }.into_any(),
+                                        None => view! { <span class="ss-muted">{idle.get()}</span> }.into_any(),
                                     }}
                                 </div>
                                 {move || note.get().map(|n| {
-                                    let color = match n.tone { Some("bad") => "#9B0013", Some("warn") => "#9A3D00", _ => "var(--ink2)" };
+                                    let color = match n.tone { Some("bad") => "var(--bad-ink)", Some("warn") => "var(--warn-ink)", _ => "var(--ink-2)" };
                                     view! { <div class="dg-ell" role="status" title=n.text.clone() style=format!("font-size: 12px; color: {color}")>{n.text.clone()}</div> }
                                 })}
                             </div>
@@ -166,13 +166,13 @@ pub fn Strip(
                         match q {
                             Some(q) => {
                                 let stalled_now = q.stage == "stalled";
-                                let armed_chip = armed.get().map(|a| view! { <span class="chip warn" role="alert" style="font-weight: 600">{format!("Click again to drop {}", a.drop)}</span> });
-                                let rescue = q.rescue.clone().map(|r| { let q2 = q.clone(); view! { <button class="btn bp" title=format!("Answers \"{}\"", r.message) on:click=move |_| { if settled() { on_reply.run(q2.clone()); } }>"Pick it back up"</button> } });
-                                let log = q.can_log.then(|| { let c = q.call.clone(); view! { <button class="btn" title="Both reports went across: put it in the log" on:click=move |_| on_log.run(c.clone())>"Log it"</button> } });
-                                let go = ((stalled_now || (q.stage == "done" && q.can_log)) && !tx_on.get()).then(|| { let q2 = q.clone(); view! { <button class="btn" title="Stop showing this contact" on:click=move |_| on_dismiss.run(q2.clone())>"Let it go"</button> } });
+                                let armed_chip = armed.get().map(|a| view! { <span class="ss-tag ss-warn" role="alert" style="font-weight: 600">{format!("Click again to drop {}", a.drop)}</span> });
+                                let rescue = q.rescue.clone().map(|r| { let q2 = q.clone(); view! { <button class="ss-btn ss-btn-primary" title=format!("Answers \"{}\"", r.message) on:click=move |_| { if settled() { on_reply.run(q2.clone()); } }>"Pick it back up"</button> } });
+                                let log = q.can_log.then(|| { let c = q.call.clone(); view! { <button class="ss-btn" title="Both reports went across: put it in the log" on:click=move |_| on_log.run(c.clone())>"Log it"</button> } });
+                                let go = ((stalled_now || (q.stage == "done" && q.can_log)) && !tx_on.get()).then(|| { let q2 = q.clone(); view! { <button class="ss-btn" title="Stop showing this contact" on:click=move |_| on_dismiss.run(q2.clone())>"Let it go"</button> } });
                                 view! { {armed_chip}{rescue}{log}{go} }.into_any()
                             }
-                            None => shown.get().map(|s| { let s2 = s.clone(); view! { <button class="btn bp" on:click=move |_| { if settled() && now_ms() - changed_at.get_value() > 400.0 { on_call.run(s2.clone()); } }>{format!("Call {}", s.call)}</button> } }).into_any(),
+                            None => shown.get().map(|s| { let s2 = s.clone(); view! { <button class="ss-btn ss-btn-primary" on:click=move |_| { if settled() && now_ms() - changed_at.get_value() > 400.0 { on_call.run(s2.clone()); } }>{format!("Call {}", s.call)}</button> } }).into_any(),
                         }
                     }}
                 </div>

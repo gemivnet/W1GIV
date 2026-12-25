@@ -1,18 +1,31 @@
-// Screenshot comparison of the React app (served at /) and the Leptos app (at /next/) against the same dev server.
+// Screenshot and document comparison of the React app (served at /) and the Leptos app (at /next/) against the same server,
+// light and dark, 1440 and 390 wide.
 //   export PATH=/nas/workspace/w1giv/node_modules/.bin:$PATH
 //   tsx rust/crates/web/tests/seeded-server.ts 18500 &     # a seeded invented station (READY line gives a QSO id)
 //   (cd rust/crates/web && trunk serve --port 18590) &       # proxies /api to 18500 (Trunk.toml)
-//   node rust/crates/web/tests/compare.mjs [--out DIR] [--react URL] [--next URL] [--qso ID] [screen names...]
+//   node rust/crates/web/tests/compare.mjs [--out DIR] [--react URL] [--next URL | --dist DIR] [--qso ID] [--themes light,dark]
+//     [--widths 1440,390] [screen names...]
+// --dist serves a `trunk build` folder itself (no trunk serve needed). <screen>-<width>-<theme>-dom.diff holds what differs
+// between the two documents (tags, classes, styles, attributes and words), which finds what pixels do not show.
 // Prints, per screen and width, the share of pixels that differ (any channel by more than 16) and both page heights;
 // writes <screen>-<width>-{react,leptos,diff}.png to DIR.
 import { chromium } from 'playwright';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { serveDist } from './serve-dist.mjs';
+import { tmpdir } from 'node:os';
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); if (i < 0) return d; const v = args[i + 1]; args.splice(i, 2); return v; };
-const OUT = opt('--out', '/tmp/claude-1000/s/952188957140/scratchpad/web/shots');
+const OUT = opt('--out', join(tmpdir(), 'w1giv-web-shots'));
 const REACT = opt('--react', 'http://127.0.0.1:18500');
-const NEXT = opt('--next', 'http://127.0.0.1:18590/next');
+let NEXT = opt('--next', 'http://127.0.0.1:18590/next');
+const DIST = opt('--dist', '');
+const THEMES = opt('--themes', 'light,dark').split(',');
+const WIDTHS = opt('--widths', '1440,390').split(',').map(Number);
+let proxy = null;
+if (DIST) { proxy = await serveDist(DIST, REACT); NEXT = proxy.url; }
 const QSO = opt('--qso', '577');
 const NOW = '2025-06-14T18:30:00Z';
 const SCREENS = {
@@ -20,6 +33,8 @@ const SCREENS = {
   grids: '/grids', 'grids-dxcc': '/grids?map=dxcc&heard=rx,tx', 'grids-cq': '/grids?map=cq&band=6M', 'grids-state': '/grids?map=state&grid=US-CO', 'grids-pick': '/grids?grid=DM79&heard=rx,tx', satellites: '/satellites', nets: '/nets', 'nets-month': '/nets|click:Month', 'nets-dir': '/nets|click:Browse directory', 'nets-form': '/nets|click:New sked', qsl: '/qsl', performance: '/performance', 'antenna-lab': '/antenna-lab', rigs: '/rigs', 'rigs-add': '/rigs|click:Add rig', 'rigs-edit': '/rigs|click:Edit', 'rigs-two': '/rigs?rig=2',
   'lab-scan': '/antenna-lab#mockvna', 'lab-more': '/antenna-lab#mockvna|sum:Full sweep', 'lab-scan-open': '/antenna-lab#mockvna|click:Settings', 'lab-scan-cal': '/antenna-lab#mockvna|click:Measure', 'perf-data': '/performance#mockperf|sum:How this is worked out|sum:Table|click:Receive', 'perf-variants': '/performance|sum:Antenna variants', 'perf-all': '/performance|sum:Compare two periods|sum:Day by day|sum:Always collecting|sum:How this is worked out', 'perf-newvar': '/performance|sum:Antenna variants|click:New variant',
   'noise-mock': '/noise#mocknoise', memories: '/memories', 'memories-new': '/memories|click:New entry|click:All fields', 'memories-rep': '/memories?group=Repeaters&radio=2', 'memories-vb': '/memories|click:Virtual banks', scanner: '/scanner', noise: '/noise', tune: '/tune', operate: '/', 'operate-link': '/?call=K1ABC&freq=14.074&mode=FT8', 'operate-call': '/|fill:Callsign=K1ABC', 'operate-mine': '/|click:Example 100', 'operate-past': '/|click:Another time', digital: '/digital', 'digital-adv': '/digital|click:Advanced', 'digital-sstv': '/digital#sstv', settings: '/settings', station: '/station',
+  // what only shows after a click
+  search: '/|key:Control+k', 'search-found': '/|key:Control+k|type:K1', menu: '/|click:Open menu', 'ask-remove': '/rigs|click:Remove', 'stations-new': '/stations|click:New profile', 'qso-edit': `/qso/${QSO}|click:Edit`,
 };
 
 // Invented Performance data (the seeded server has no neighbor comparisons): served for /api/perf/score, compare and daily
@@ -69,11 +84,50 @@ const MOCK_NOISE = {
 };
 const want = args.length ? args : Object.keys(SCREENS);
 mkdirSync(OUT, { recursive: true });
-const browser = await chromium.launch();
+// W1GIV_CHROMIUM: a browser binary to use when the one this Playwright wants is not installed
+const browser = await chromium.launch(process.env.W1GIV_CHROMIUM ? { executablePath: process.env.W1GIV_CHROMIUM } : {});
 const diffPage = await browser.newPage();
 
-async function shot(base, path, width, height) {
-  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+/** The document as lines: one per element (with its attributes) and one per run of text. */
+function outline() {
+  const out = [];
+  const ATTRS = ['type', 'title', 'role', 'placeholder', 'href', 'd', 'for', 'colspan', 'rows', 'min', 'max', 'step', 'tabindex', 'accept', 'alt', 'viewBox', 'fill', 'stroke', 'x', 'y', 'width', 'height', 'transform', 'cx', 'cy', 'r'];
+  const walk = (el, depth) => {
+    let text = '';
+    const flush = () => { const t = text.replace(/\s+/g, ' ').trim(); if (t) out.push(`${'  '.repeat(depth)}"${t}"`); text = ''; };
+    for (const n of el.childNodes) {
+      if (n.nodeType === 3) { text += n.textContent; continue; }
+      if (n.nodeType !== 1) continue;
+      flush();
+      const tag = n.tagName.toLowerCase();
+      if (tag === 'script' || tag === 'noscript') continue;
+      let line = '  '.repeat(depth) + tag;
+      const cls = (n.getAttribute('class') ?? '').split(/\s+/).filter(Boolean).sort().join('.');
+      if (cls) line += '.' + cls;
+      const style = n.style?.cssText;
+      if (style) line += ` {${style.split(';').map((x) => x.trim()).filter(Boolean).sort().join('; ')}}`;
+      for (const a of n.getAttributeNames().filter((a) => ATTRS.includes(a) || a.startsWith('aria-') || a.startsWith('data-')).sort()) {
+        if (a === 'href') line += ` href=${n.getAttribute(a).replace(/^\/next(?=\/|$)/, '') || '/'}`;
+        else if (!/^aria-(controls|labelledby|describedby|activedescendant)$/.test(a)) line += ` ${a}=${n.getAttribute(a)}`;
+      }
+      if (tag === 'input' || tag === 'select' || tag === 'textarea') line += ` value=${n.value}${n.checked ? ' checked' : ''}`;
+      if (n.disabled) line += ' disabled';
+      if (tag === 'details' && n.open) line += ' open';
+      if (tag === 'dialog' && n.open) line += ' open';
+      out.push(line);
+      if (tag === 'style') out.push(n.textContent.replace(/\s+/g, ' ').trim());
+      else walk(n, depth + 1);
+    }
+    flush();
+  };
+  // React renders inside #root, Leptos straight into the body
+  walk(document.getElementById('root') ?? document.body, 0);
+  return out.join('\n') + '\n';
+}
+
+async function shot(base, path, width, height, theme) {
+  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1, colorScheme: theme });
+  await page.route((u) => u.hostname !== '127.0.0.1' && u.hostname !== 'localhost', (r) => r.abort());
   await page.clock.setFixedTime(new Date(NOW));
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -89,17 +143,21 @@ async function shot(base, path, width, height) {
   await page.goto(base + url, { waitUntil: url.startsWith('/digital') ? 'load' : 'networkidle' });
   await page.waitForTimeout(url.startsWith('/digital') ? 2500 : 900);
   if (mock) await page.waitForTimeout(1500);
+  // the top bar's menu exists on a narrow page only
   for (const st of steps) {
+    if (st === 'click:Open menu' && width > 820) break;
     const [verb, arg] = [st.slice(0, st.indexOf(':')), st.slice(st.indexOf(':') + 1)];
     if (verb === 'click') await page.getByRole('button', { name: arg, exact: true }).first().click();
     if (verb === 'sum') await page.locator('summary', { hasText: arg }).first().click();
+    if (verb === 'key') await page.keyboard.press(arg);
+    if (verb === 'type') await page.keyboard.type(arg);
     if (verb === 'fill') { const [label, v] = arg.split('='); await page.getByLabel(label).first().fill(v); }
     await page.waitForTimeout(700);
   }
-  if (mock) console.log(base, await page.evaluate(() => [...document.querySelectorAll('details')].map((d) => (d.open ? 1 : 0)).join('')));
-  const buf = await page.screenshot({ fullPage: true });
+  const buf = await page.screenshot({ fullPage: true, animations: 'disabled' });
+  const dom = await page.evaluate(outline);
   await page.close();
-  return { buf, errors };
+  return { buf, errors, dom };
 }
 async function diff(a, b) {
   return diffPage.evaluate(async ([a, b]) => {
@@ -120,17 +178,27 @@ async function diff(a, b) {
   }, [a.toString('base64'), b.toString('base64')]);
 }
 
-const rows = [];
 for (const name of want) {
   const path = SCREENS[name];
   if (!path) { console.error(`unknown screen ${name}`); continue; }
-  for (const [width, height] of [[1440, 960], [390, 844]]) {
-    const r = await shot(REACT, path, width, height), l = await shot(NEXT, path, width, height);
+  for (const width of WIDTHS) for (const theme of THEMES) {
+    const height = width === 390 ? 844 : 960;
+    const r = await shot(REACT, path, width, height, theme), l = await shot(NEXT, path, width, height, theme);
     const d = await diff(r.buf, l.buf);
-    const base = `${OUT}/${name}-${width}`;
+    const base = `${OUT}/${name}-${width}-${theme}`;
     writeFileSync(`${base}-react.png`, r.buf); writeFileSync(`${base}-leptos.png`, l.buf); writeFileSync(`${base}-diff.png`, Buffer.from(d.diffPng, 'base64'));
-    rows.push({ name, width, differ: `${d.pct.toFixed(2)}%`, reactH: d.hx, leptosH: d.hy, errors: l.errors.slice(0, 3).join(' | ') });
-    console.log(`${name.padEnd(12)} ${String(width).padEnd(5)} ${d.pct.toFixed(2).padStart(6)}% differ   height react ${d.hx} leptos ${d.hy}${l.errors.length ? `   LEPTOS ERRORS: ${l.errors[0]}` : ''}`);
+    writeFileSync(`${base}-react.txt`, r.dom); writeFileSync(`${base}-leptos.txt`, l.dom);
+    let dom = 0;
+    if (r.dom === l.dom) rmSync(`${base}-dom.diff`, { force: true });
+    else {
+      let out = '';
+      try { execFileSync('diff', ['-U2', `${base}-react.txt`, `${base}-leptos.txt`]); } catch (e) { out = String(e.stdout); }
+      writeFileSync(`${base}-dom.diff`, out);
+      dom = out.split('\n').filter((x) => /^[+-](?![+-]{2} )/.test(x)).length;
+    }
+    console.log(`${name.padEnd(12)} ${String(width).padEnd(5)} ${theme.padEnd(5)} ${d.pct.toFixed(2).padStart(6)}% differ   height react ${d.hx} leptos ${d.hy}   dom lines ${dom}${l.errors.length ? `   LEPTOS ERRORS: ${l.errors[0]}` : ''}${r.errors.length ? `   REACT ERRORS: ${r.errors[0]}` : ''}`);
   }
 }
 await browser.close();
+proxy?.close();
+process.exit(0);

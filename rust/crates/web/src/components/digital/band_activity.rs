@@ -18,7 +18,7 @@ use leptos::prelude::*;
 use std::collections::HashMap;
 use wasm_bindgen::JsCast;
 
-const GRAY: &str = "#6F757E";
+const GRAY: &str = "var(--muted)";
 fn signed(n: f64) -> String {
     if n > 0.0 {
         format!("+{}", num(n))
@@ -95,7 +95,7 @@ fn answer_text(p: &RowInfo) -> (String, &'static str, String) {
     if p.queued {
         (
             "queued".into(),
-            "#0058B0",
+            "var(--info-ink)",
             format!(
                 "{call} is called once your contact is over and they are free. Halt or another click cancels it."
             ),
@@ -103,13 +103,13 @@ fn answer_text(p: &RowInfo) -> (String, &'static str, String) {
     } else if p.action == Some(RowAction::Queue) {
         (
             "call when free".into(),
-            "#0058B0",
+            "var(--info-ink)",
             format!("{call} is working someone else: a click calls them once they are free"),
         )
     } else if p.queue && p.action != Some(RowAction::Rescue) {
         (
             "queue next".into(),
-            "#0058B0",
+            "var(--info-ink)",
             format!(
                 "A click calls {call} once your contact is over (and they are free). Your contact goes on."
             ),
@@ -117,29 +117,29 @@ fn answer_text(p: &RowInfo) -> (String, &'static str, String) {
     } else if p.action == Some(RowAction::Tail) {
         (
             "call next".into(),
-            "#5B6470",
+            "var(--ink-2)",
             format!("{call} just finished with someone: a click calls them in the next slot"),
         )
     } else if p.action == Some(RowAction::Rescue) {
         (
             "pick up".into(),
-            "#9A3D00",
+            "var(--warn-ink)",
             format!("Your contact with {call} stalled: a click answers this message"),
         )
     } else if p.left > 0 {
         (
             format!("answer · {} s", p.left),
-            "#B0001A",
+            "var(--bad-ink)",
             "Time left before your slot starts: click to answer now".into(),
         )
     } else if p.next {
         (
             "answer next".into(),
-            "#4A525C",
+            "var(--ink-2)",
             "Too late in this slot to be heard: a click answers in your next one".into(),
         )
     } else {
-        ("answer".into(), "#4A525C", "Sends your answer in your slot. Just after it starts, it goes out at once with the start cut off.".into())
+        ("answer".into(), "var(--ink-2)", "Sends your answer in your slot. Just after it starts, it goes out at once with the start cut off.".into())
     }
 }
 fn row_style(p: &RowInfo) -> String {
@@ -258,13 +258,13 @@ fn Row(
             <td class="m" title=move || p().map(|p| p.d.message.clone()) style=move || p().map(|p| format!("font-weight: {};{}", if matches!(p.tier, RowTier::Must | RowTier::You) { 600 } else { 400 }, if p.d.low_confidence { " color: var(--muted)" } else { "" })).unwrap_or_default()>
                 {move || msg.get().map(|(d, muted, f, m, g)| message_view(&d, muted, f, m, &g))}
             </td>
-            {move || show_place.get().then(|| view! { <td style=move || format!("font-size: 12px; color: {}", if tier() == RowTier::Skip { GRAY } else { "var(--ink2)" }) title=move || p().and_then(|p| { let s = [p.name.clone(), p.place.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", "); (!s.is_empty()).then_some(s) })>{move || p().map(|p| format!("{}{}{}", p.name, if !p.name.is_empty() && !p.place.is_empty() { " · " } else { "" }, p.place))}</td> })}
-            {move || show_dist.get().then(|| view! { <td class="m" style=move || format!("font-size: 12px; color: {}; text-align: right", if tier() == RowTier::Skip { GRAY } else { "var(--ink2)" }) title=move || p().map(|p| p.grid.clone()).filter(|g| !g.is_empty())>{move || p().map(|p| p.dist.clone())}</td> })}
+            {move || show_place.get().then(|| view! { <td style=move || format!("font-size: 12px; color: {}", if tier() == RowTier::Skip { GRAY } else { "var(--ink-2)" }) title=move || p().and_then(|p| { let s = [p.name.clone(), p.place.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", "); (!s.is_empty()).then_some(s) })>{move || p().map(|p| format!("{}{}{}", p.name, if !p.name.is_empty() && !p.place.is_empty() { " · " } else { "" }, p.place))}</td> })}
+            {move || show_dist.get().then(|| view! { <td class="m" style=move || format!("font-size: 12px; color: {}; text-align: right", if tier() == RowTier::Skip { GRAY } else { "var(--ink-2)" }) title=move || p().map(|p| p.grid.clone()).filter(|g| !g.is_empty())>{move || p().map(|p| p.dist.clone())}</td> })}
             <td><Chips chips=chips title=chips_title /></td>
             <td style="text-align: right; padding-inline: 6px">
                 {move || p().and_then(|p| match &p.armed {
-                    Some(a) => Some(view! { <span class="chip dg-armed" role="alert">{format!("Click again to drop {a}")}</span> }.into_any()),
-                    None if p.action.is_some() => { let (label, color, why) = answer_text(&p); Some(view! { <span class="chip m" style=format!("color: {color}; background: rgba(255,255,255,.72); font-size: 11.5px") title=why>{label}</span> }.into_any()) }
+                    Some(a) => Some(view! { <span class="ss-tag dg-armed" role="alert">{format!("Click again to drop {a}")}</span> }.into_any()),
+                    None if p.action.is_some() => { let (label, color, why) = answer_text(&p); Some(view! { <span class="ss-tag m" style=format!("color: {color}; background: color-mix(in srgb, var(--surface) 72%, transparent); font-size: 11.5px") title=why>{label}</span> }.into_any()) }
                     None => None,
                 })}
             </td>
@@ -302,15 +302,15 @@ fn Card(seq: i64, props: Memo<HashMap<i64, RowInfo>>, on_pick: OnRow) -> impl In
                 {move || (!quiet()).then(|| view! {
                     <div style="display: flex; gap: 6px; align-items: center; min-width: 0; margin-top: 3px">
                         <Chips chips=chips title=chips_title />
-                        {move || (chips.get().len() < 2).then(|| view! { <span class="dg-ell" style=format!("font-size: 12px; color: {}; flex: 1 1 40px", if p().is_some_and(|p| p.tier == RowTier::Skip) { GRAY } else { "var(--ink2)" })>{p().map(|p| [if p.place.is_empty() { p.name.clone() } else { p.place.clone() }, p.dist.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "))}</span> })}
+                        {move || (chips.get().len() < 2).then(|| view! { <span class="dg-ell" style=format!("font-size: 12px; color: {}; flex: 1 1 40px", if p().is_some_and(|p| p.tier == RowTier::Skip) { GRAY } else { "var(--ink-2)" })>{p().map(|p| [if p.place.is_empty() { p.name.clone() } else { p.place.clone() }, p.dist.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "))}</span> })}
                     </div> })}
             </div>
             {move || p().map(|p| match &p.armed {
-                Some(a) => view! { <span class="chip dg-armed" role="alert">{format!("Tap again to drop {a}")}</span> }.into_any(),
+                Some(a) => view! { <span class="ss-tag dg-armed" role="alert">{format!("Tap again to drop {a}")}</span> }.into_any(),
                 None => {
                     let label = p.action.map(|_| answer_text(&p));
-                    let qrz = (p.d.call.is_some() && !quiet() && p.action.is_none()).then(|| { let c = p.d.call().to_string(); view! { <a class="btn" href=qrz_url(&c) target="_blank" rel="noreferrer" aria-label=format!("Open {c} on QRZ.com") on:click=|e| e.stop_propagation() style="min-height: 40px; padding: 0 8px; font-size: 11px; color: var(--muted)">"QRZ"</a> } });
-                    view! { <div style="display: flex; gap: 6px; align-items: center">{label.map(|(l, c, _)| view! { <span class="chip m" style=format!("color: {c}; background: rgba(255,255,255,.75); font-size: 11.5px")>{l}</span> })}{qrz}</div> }.into_any()
+                    let qrz = (p.d.call.is_some() && !quiet() && p.action.is_none()).then(|| { let c = p.d.call().to_string(); view! { <a class="ss-btn" href=qrz_url(&c) target="_blank" rel="noreferrer" aria-label=format!("Open {c} on QRZ.com") on:click=|e| e.stop_propagation() style="min-height: 40px; padding: 0 8px; font-size: 11px; color: var(--muted)">"QRZ"</a> } });
+                    view! { <div style="display: flex; gap: 6px; align-items: center">{label.map(|(l, c, _)| view! { <span class="ss-tag m" style=format!("color: {c}; background: color-mix(in srgb, var(--surface) 75%, transparent); font-size: 11.5px")>{l}</span> })}{qrz}</div> }.into_any()
                 }
             })}
         </div>
@@ -370,8 +370,16 @@ fn head_text(g: &Group) -> String {
 fn head_style(g: &Group) -> String {
     format!(
         "background: {}; color: {}; font-size: 11px; font-weight: 600; padding: 3px 10px;{}",
-        if g.live { "#EAF2FF" } else { "#F1F2F4" },
-        if g.live { "#0058B0" } else { "var(--muted)" },
+        if g.live {
+            "var(--info-soft)"
+        } else {
+            "var(--sunken)"
+        },
+        if g.live {
+            "var(--info-ink)"
+        } else {
+            "var(--muted)"
+        },
         if g.p != 0 {
             " border-top: 2px solid var(--line)"
         } else {
@@ -716,7 +724,7 @@ pub fn BandActivity(
     };
     let box_check = move |kind: u8, label: &'static str, title: &'static str| {
         view! {
-            <label title=title style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink2)">
+            <label class="ss-check" title=title style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2)">
                 <input type="checkbox" prop:checked=move || { let f = filters.get(); match kind { 0 => f.cq_only, 1 => f.long_shots, _ => f.hide_tail } } on:change=move |e| { let v = checked_of(&e); match kind { 0 => set_cq_only(filters, v), 1 => set_long_shots(filters, v), _ => set_hide_tail(filters, v) } } />{label}
             </label>
         }
@@ -724,8 +732,8 @@ pub fn BandActivity(
     let checks = move || {
         view! {
             {box_check(0, "Callable only", "Only rows a click calls: CQs from stations not worked on this band (not CQs for others), calls to you, tail-ends and contacts to pick back up.")}
-            <label title="Only stations that would be new or unconfirmed for an award, plus calls to you. Each step includes the one before. It dings when one you can call shows up, except for an unconfirmed grid alone (Sounds turns that off)." style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink2); white-space: nowrap">"Looking for"
-                <select class="inp" aria-label="Looking for" on:change=move |e| { if let Some(l) = Looking::parse(&value_of(&e)) { set_looking(filters, l); } } style="font-size: 12px; min-height: 28px; padding: 0 6px; width: auto; flex: 0 0 auto">
+            <label title="Only stations that would be new or unconfirmed for an award, plus calls to you. Each step includes the one before. It dings when one you can call shows up, except for an unconfirmed grid alone (Sounds turns that off)." style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); white-space: nowrap">"Looking for"
+                <select class="ss-input" aria-label="Looking for" on:change=move |e| { if let Some(l) = Looking::parse(&value_of(&e)) { set_looking(filters, l); } } style="font-size: 12px; min-height: 28px; padding: 0 28px 0 6px; width: auto; flex: 0 0 auto">
                     {[(Looking::Any, "Anyone"), (Looking::Award, "New or unconfirmed"), (Looking::Grid, "Plus new grids"), (Looking::GridBand, "Plus new grids on this band"), (Looking::GridConfirm, "Plus unconfirmed grids on this band")].into_iter().map(|(l, t)| view! { <option value=l.name() selected=move || filters.get().looking == l>{t}</option> }).collect_view()}
                 </select></label>
             {box_check(2, "Hide tailing", "Hides the 73 and RR73 of contacts between other stations, so you are never offered a station just as it finishes with someone else. Calls to you and the station you are calling always show.")}
@@ -760,12 +768,12 @@ pub fn BandActivity(
         }
     };
     view! {
-        <section class="card" aria-label="Band activity" style="min-width: 0; overflow: hidden">
+        <section class="ss-panel" aria-label="Band activity" style="min-width: 0; overflow: hidden">
             <div style="display: flex; align-items: center; gap: 6px 12px; padding: 10px 14px 8px; flex-wrap: wrap">
                 <h2>"Band activity"</h2>
                 {move || match inst.get().and_then(|i| i.band).filter(|b| !b.is_empty()) {
-                    Some(b) => Some(view! { <span class="chip">{b.to_lowercase()}</span> }.into_any()),
-                    None => (st().is_some() && !radio_down.get()).then(|| view! { <span class="chip warn" title="WSJT-X does not know the radio's frequency, so the page cannot tell who you still need on this band">"band unknown"</span> }.into_any()),
+                    Some(b) => Some(view! { <span class="ss-tag">{b.to_lowercase()}</span> }.into_any()),
+                    None => (st().is_some() && !radio_down.get()).then(|| view! { <span class="ss-tag ss-warn" title="WSJT-X does not know the radio's frequency, so the page cannot tell who you still need on this band">"band unknown"</span> }.into_any()),
                 }}
                 <div style="flex: 1"></div>
                 {move || if narrow.get() {
@@ -779,7 +787,7 @@ pub fn BandActivity(
             </div>
             {move || (!narrow.get()).then(|| view! {
                 <div style="display: flex; gap: 10px; font-size: 11px; color: var(--muted); align-items: center; padding: 0 14px 8px" aria-label="Colors">
-                    {[("#FAD4D4", "To you"), ("#E4EEFD", "New: work it"), ("#E8F5EB", "Worth a try"), (TAIL_COLOR, "Tail-end"), ("#EEEFF1", "Skip")].into_iter().map(|(c, t)| view! { <span style="display: flex; gap: 4px; align-items: center"><span style=format!("width: 10px; height: 10px; border-radius: 3px; background: {c}; border: 1px solid var(--line)")></span>{t}</span> }).collect_view()}
+                    {[("var(--row-you)", "To you"), ("var(--row-must)", "New: work it"), ("var(--row-worth)", "Worth a try"), (TAIL_COLOR, "Tail-end"), ("var(--row-skip)", "Skip")].into_iter().map(|(c, t)| view! { <span style="display: flex; gap: 4px; align-items: center"><span style=format!("width: 10px; height: 10px; border-radius: 3px; background: {c}; border: 1px solid var(--line)")></span>{t}</span> }).collect_view()}
                     <span style="margin-left: 4px">"Best first in each period."</span>
                 </div> })}
             <Callers inst=inst busy=busy armed=armed now=now stalled=stalled on_pick=on_row on_moved=on_moved />
@@ -787,18 +795,18 @@ pub fn BandActivity(
                 on:pointerdown=move |e: web_sys::PointerEvent| { touch.set_value(e.pointer_type() == "touch"); if !touch.get_value() { track(e); } }
                 on:pointerleave=move |_| pointer.set_value(None)>
                 {move || if items.with(|i| i.is_empty()) {
-                    view! { <div class="empty">{empty()}</div> }.into_any()
+                    view! { <div class="ss-empty">{empty()}</div> }.into_any()
                 } else if narrow.get() {
                     view! {
                         <For each=move || items.get() key=|i| i.key() children=move |it| match it {
                             Item::Head(g, t) => view! { <div class="m" style=head_style(&g)>{t}</div> }.into_any(),
-                            Item::Sent(g, k) => view! { <div class="m dg-ell" style="background: #FFF0F0; color: #B0001A; font-weight: 600; font-size: 13px; padding: 7px 10px">{format!("TX \u{a0}You: {}", g.mine[k].message)}</div> }.into_any(),
+                            Item::Sent(g, k) => view! { <div class="m dg-ell" style="background: var(--bad-soft); color: var(--bad-ink); font-weight: 600; font-size: 13px; padding: 7px 10px">{format!("TX \u{a0}You: {}", g.mine[k].message)}</div> }.into_any(),
                             Item::Row(s) => view! { <Card seq=s props=props on_pick=on_row /> }.into_any(),
                         } />
                     }.into_any()
                 } else {
                     view! {
-                        <table>
+                        <table class="ss-table">
                             <colgroup>
                                 {move || advanced.get().then(|| view! { <col style="width: 66px" /> })}<col style="width: 46px" />
                                 {move || advanced.get().then(|| view! { <col style="width: 44px" /><col style="width: 52px" /> })}<col />
@@ -813,13 +821,13 @@ pub fn BandActivity(
                             </tr></thead>
                             <tbody>
                                 <For each=move || items.get() key=|i| i.key() children=move |it| match it {
-                                    Item::Head(g, t) => { let cols = 4 + if advanced.get_untracked() { 3 } else { 0 } + show_place.get_untracked() as usize + show_dist.get_untracked() as usize; view! { <tr><td colspan=cols.to_string() class="m" style=head_style(&g)>{t}</td></tr> }.into_any() }
-                                    Item::Sent(g, k) => { let adv = advanced.get_untracked(); let cols = 4 + if adv { 3 } else { 0 } + show_place.get_untracked() as usize + show_dist.get_untracked() as usize; let x = g.mine[k].clone(); view! {
-                                        <tr style=format!("background: #FFF0F0; opacity: {}", if g.p == 0 { "1" } else { "0.75" })>
-                                            {adv.then(|| view! { <td class="m" style="color: #B0001A">{g.u.clone()}</td> })}
-                                            <td class="m" style="color: #B0001A; font-weight: 600">"TX"</td>
+                                    Item::Head(g, t) => { let cols = move || 4 + if advanced.get() { 3 } else { 0 } + show_place.get() as usize + show_dist.get() as usize; view! { <tr><td colspan=move || cols().to_string() class="m" style=head_style(&g)>{t}</td></tr> }.into_any() }
+                                    Item::Sent(g, k) => { let adv = advanced.get_untracked(); let cols = move || 4 + if advanced.get() { 3 } else { 0 } + show_place.get() as usize + show_dist.get() as usize; let x = g.mine[k].clone(); view! {
+                                        <tr style=format!("background: var(--bad-soft); opacity: {}", if g.p == 0 { "1" } else { "0.75" })>
+                                            {adv.then(|| view! { <td class="m" style="color: var(--bad-ink)">{g.u.clone()}</td> })}
+                                            <td class="m" style="color: var(--bad-ink); font-weight: 600">"TX"</td>
                                             {adv.then(|| view! { <td></td><td class="m">{num(x.df)}</td> })}
-                                            <td class="m" colspan=(cols - 1 - if adv { 3 } else { 0 }).to_string() style="color: #B0001A; font-weight: 600">{format!("You: {}", x.message)}</td>
+                                            <td class="m" colspan=move || (cols() - 1 - if adv { 3 } else { 0 }).to_string() style="color: var(--bad-ink); font-weight: 600">{format!("You: {}", x.message)}</td>
                                         </tr> }.into_any() }
                                     Item::Row(s) => view! { <Row seq=s props=props advanced=advanced show_place=show_place.into() show_dist=show_dist.into() on_pick=on_row /> }.into_any(),
                                 } />
@@ -866,8 +874,8 @@ fn Callers(
     });
     view! {
         <div class=move || if list.get().is_empty() { "dg-callers" } else { "dg-callers some" } role="group" aria-label="Calling you">
-            <span class="lbl">"CALLING YOU"</span>
-            {move || list.get().is_empty().then(|| view! { <span class="dim" style="font-size: 12px">"Nobody in the last 10 minutes"</span> })}
+            <span class="ss-label">"Calling you"</span>
+            {move || list.get().is_empty().then(|| view! { <span class="ss-muted" style="font-size: 12px">"Nobody in the last 10 minutes"</span> })}
             {move || list.get().into_iter().map(|c| {
                 let d = inst.get().and_then(|i| { let ctx = row_ctx(&i, now.get(), stalled.get().as_deref()); caller_decode(&i, &c.call, &ctx) });
                 let mins = ((now.get() - ms(&c.at)) / 60_000.0).round().max(0.0);
@@ -876,8 +884,8 @@ fn Callers(
                     _ => view! { <b>{c.call.clone()}</b>" "<span class="m">{format!("{} dB", signed(c.snr))}</span>" "<span style="color: var(--muted)">{if mins != 0.0 { format!("{} min ago", num(mins)) } else { "now".to_string() }}</span> }.into_any(),
                 };
                 match d {
-                    Some(d) => { let seq = d.seq; view! { <button type="button" class="chip dg-caller" title=format!("{}. Click to answer.", c.message) on:click=move |_| { if perf_now() - moved.with_value(|m| m.1) < 500.0 { on_moved.run(()); } else { on_pick.run((seq, false)); } }>{label}</button> }.into_any() }
-                    None => view! { <span class="chip dg-caller" title=format!("{}. It cannot be answered with a click.", c.message)>{label}</span> }.into_any(),
+                    Some(d) => { let seq = d.seq; view! { <button type="button" class="ss-tag dg-caller" title=format!("{}. Click to answer.", c.message) on:click=move |_| { if perf_now() - moved.with_value(|m| m.1) < 500.0 { on_moved.run(()); } else { on_pick.run((seq, false)); } }>{label}</button> }.into_any() }
+                    None => view! { <span class="ss-tag dg-caller" title=format!("{}. It cannot be answered with a click.", c.message)>{label}</span> }.into_any(),
                 }
             }).collect_view()}
         </div>

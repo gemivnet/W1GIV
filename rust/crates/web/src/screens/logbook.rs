@@ -81,7 +81,7 @@ fn sel_filter(
     set: Callback<String>,
     list: &'static [(&'static str, &'static str)],
 ) -> impl IntoView {
-    view! { <select class="flt" aria-label=label id=id prop:value=move || value.get() on:change=move |e| set.run(value_of(&e))>
+    view! { <select class="ss-input flt" aria-label=label id=id prop:value=move || value.get() on:change=move |e| set.run(value_of(&e))>
     {list.iter().map(|(v, t)| { let v = *v; view! { <option value=v selected=move || value.get() == v>{*t}</option> } }).collect_view()}</select> }
 }
 
@@ -531,7 +531,8 @@ pub fn Logbook() -> impl IntoView {
         }
         e.prevent_default();
     };
-    let btn_dark = "background: var(--ink2); border-color: var(--ink2); color: #fff; height: 28px";
+    let btn_dark =
+        "background: var(--ink-2); border-color: var(--ink-2); color: var(--page); height: 28px";
     let view_opts = pairs(&[
         ("all", "All"),
         ("month", "This month"),
@@ -544,29 +545,29 @@ pub fn Logbook() -> impl IntoView {
             <label style="position: relative; display: flex; align-items: center">
                 <span style="position: absolute; left: 10px; display: flex"><Icon name="search" size=14 color="var(--muted)".to_string() width=2.0 /></span>
                 <input aria-label="Search log" placeholder="Call, grid, state, note" prop:value=move || text.get() on:input=move |e| text.set(value_of(&e))
-                    style="height: 32px; width: 240px; border: 1px solid var(--field); border-radius: 8px; padding: 0 10px 0 30px; font: inherit; font-size: 13px" />
+                    style="height: 32px; width: 240px; border: 1px solid var(--line-strong); border-radius: 8px; padding: 0 10px 0 30px; font: inherit; font-size: 13px" />
             </label>
-            <button class="btn bp" type="button" aria-expanded=move || (!add.get().is_empty()).to_string() on:click=move |_| set_add.run(if add.get_untracked().is_empty() { "1".into() } else { String::new() })>{move || if add.get().is_empty() { "Add QSO" } else { "Close the form" }}</button>
+            <button class="ss-btn ss-btn-primary" type="button" aria-expanded=move || (!add.get().is_empty()).to_string() on:click=move |_| set_add.run(if add.get_untracked().is_empty() { "1".into() } else { String::new() })>{move || if add.get().is_empty() { "Add QSO" } else { "Close the form" }}</button>
             <input node_ref=file type="file" accept=".adi,.adif,.txt" hidden on:change=move |e| { if let Some(f) = e.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()).and_then(|i| i.files()).and_then(|l| l.get(0)) { import_file(f); } } />
-            <button class="btn" disabled=move || !busy.get().is_empty() on:click=move |_| { if let Some(i) = file.get() { i.click(); } }>{move || if busy.get() == "import" { "Importing…" } else { "Import ADIF" }}</button>
-            <a class="btn" href=export_all download>"Export ADIF"</a>
+            <button class="ss-btn" disabled=move || !busy.get().is_empty() on:click=move |_| { if let Some(i) = file.get() { i.click(); } }>{move || if busy.get() == "import" { "Importing…" } else { "Import ADIF" }}</button>
+            <a class="ss-btn" href=export_all download>"Export ADIF"</a>
             <div style=move || format!("display: flex; gap: 12px; flex-wrap: wrap;{}", if narrow.get() { "" } else { " margin-left: auto" })>
-                <button class="btn" disabled=move || !busy.get().is_empty() on:click=move |_| pull()>{move || if busy.get() == "pull" { "Pulling…" } else { "Pull from LoTW" }}</button>
-                <button class="btn" disabled=move || { !busy.get().is_empty() || waiting() == 0 } title=move || { if waiting() > 0 { "Sign and send what is waiting to LoTW" } else { "Nothing is waiting for LoTW" } } on:click=move |_| upload()>{move || if busy.get() == "upload" { "Uploading…".to_string() } else if waiting() > 0 { format!("Upload {} now", n(waiting())) } else { "Upload now".to_string() }}</button>
-                {move || qrz_on().then(|| view! { <button class="btn" disabled=move || !busy.get().is_empty() || qrz_state.state.get().data.flatten().map_or(false, |d| d.running) on:click=move |_| sync_qrz()>{move || if busy.get() == "qrz" { "Syncing…" } else { "Sync QRZ" }}</button> })}
-                {move || linked(cl_state).then(|| view! { <button class="btn" disabled=move || !busy.get().is_empty() || running(cl_state) title="Send what Club Log is missing, including QSOs it refused before" on:click=move |_| sync_svc("clublog", "Club Log", "Club Log sync running. A long queue takes a minute or two.", cl_state)>{move || if busy.get() == "clublog" { "Syncing…" } else { "Sync Club Log" }}</button> })}
-                {move || linked(hq_state).then(|| view! { <button class="btn" disabled=move || !busy.get().is_empty() || running(hq_state) title="Send what HamQTH is missing, including QSOs it refused before. HamQTH emails you when more than 200 go at once" on:click=move |_| sync_svc("hamqth", "HamQTH", "HamQTH sync running. A long queue takes a few minutes.", hq_state)>{move || if busy.get() == "hamqth" { "Syncing…" } else { "Sync HamQTH" }}</button> })}
-                {move || linked(wrl_state).then(|| view! { <button class="btn" disabled=move || !busy.get().is_empty() || running(wrl_state) title="Send what World Radio League is missing, including QSOs it refused before" on:click=move |_| sync_svc("wrl", "World Radio League", "World Radio League sync running. A whole log takes a few minutes.", wrl_state)>{move || if busy.get() == "wrl" { "Syncing…" } else { "Sync WRL" }}</button> })}
+                <button class="ss-btn" disabled=move || !busy.get().is_empty() on:click=move |_| pull()>{move || if busy.get() == "pull" { "Pulling…" } else { "Pull from LoTW" }}</button>
+                <button class="ss-btn" disabled=move || { !busy.get().is_empty() || waiting() == 0 } title=move || { if waiting() > 0 { "Sign and send what is waiting to LoTW" } else { "Nothing is waiting for LoTW" } } on:click=move |_| upload()>{move || if busy.get() == "upload" { "Uploading…".to_string() } else if waiting() > 0 { format!("Upload {} now", n(waiting())) } else { "Upload now".to_string() }}</button>
+                {move || qrz_on().then(|| view! { <button class="ss-btn" disabled=move || !busy.get().is_empty() || qrz_state.state.get().data.flatten().map_or(false, |d| d.running) on:click=move |_| sync_qrz()>{move || if busy.get() == "qrz" { "Syncing…" } else { "Sync QRZ" }}</button> })}
+                {move || linked(cl_state).then(|| view! { <button class="ss-btn" disabled=move || !busy.get().is_empty() || running(cl_state) title="Send what Club Log is missing, including QSOs it refused before" on:click=move |_| sync_svc("clublog", "Club Log", "Club Log sync running. A long queue takes a minute or two.", cl_state)>{move || if busy.get() == "clublog" { "Syncing…" } else { "Sync Club Log" }}</button> })}
+                {move || linked(hq_state).then(|| view! { <button class="ss-btn" disabled=move || !busy.get().is_empty() || running(hq_state) title="Send what HamQTH is missing, including QSOs it refused before. HamQTH emails you when more than 200 go at once" on:click=move |_| sync_svc("hamqth", "HamQTH", "HamQTH sync running. A long queue takes a few minutes.", hq_state)>{move || if busy.get() == "hamqth" { "Syncing…" } else { "Sync HamQTH" }}</button> })}
+                {move || linked(wrl_state).then(|| view! { <button class="ss-btn" disabled=move || !busy.get().is_empty() || running(wrl_state) title="Send what World Radio League is missing, including QSOs it refused before" on:click=move |_| sync_svc("wrl", "World Radio League", "World Radio League sync running. A whole log takes a few minutes.", wrl_state)>{move || if busy.get() == "wrl" { "Syncing…" } else { "Sync WRL" }}</button> })}
             </div>
         </PageHeader>
 
         <StatusCard stamp=card_stamp />
 
-        {move || (!add.get().is_empty()).then(|| view! { <section class="card" aria-label="Add a QSO" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+        {move || (!add.get().is_empty()).then(|| view! { <section class="ss-panel" aria-label="Add a QSO" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
             <h2>"Add a QSO"</h2><AddQso draft="logbook.add" on_saved=Callback::new(move |_| reload()) /></section> })}
 
         {move || (undo() > 0).then(|| view! { <div class="soft" role="status" style="padding: 8px 12px; font-size: 13px; display: flex; gap: 10px; align-items: center">"QSO deleted."
-            <button class="btn" type="button" on:click=move |_| { let u = undo(); spawn_local(async move { match logentry::restore(u).await {
+            <button class="ss-btn" type="button" on:click=move |_| { let u = undo(); spawn_local(async move { match logentry::restore(u).await {
                 Ok(r) => { (a.refresh).srun(()); go(&format!("/qso/{}", r.get("id").and_then(|i| i.as_i64()).unwrap_or(0))); }
                 Err(e) => { note.sset(e.message); set_undo.srun(String::new()); } } }); }>"Undo"</button></div> })}
         <Imports stamp=stamp on_undone=Callback::new(move |_| reload()) />
@@ -575,26 +576,26 @@ pub fn Logbook() -> impl IntoView {
             {h}" QSO"{if h == 1 { "" } else { "s" }}" from WSJT-X "{if h == 1 { "is" } else { "are" }}" held for review and not in the log yet. "<A to="/digital">"Review on the Digital page"</A>"."</div> }) }}
         {move || { let lu = a.status.get().map(|s| s.last_upload).unwrap_or(Value::Null); let failed = lu.get("ok").and_then(|o| o.as_bool()) == Some(false);
             (view_q.get() == "upload" && failed).then(|| { let at = lu.get("at").and_then(|x| x.as_str()).unwrap_or("").to_string(); let retry = a.status.get().and_then(|s| s.retry).and_then(|r| r.get("at").and_then(|x| x.as_str()).map(String::from));
-                view! { <div class="soft" role="status" style="padding: 8px 12px; font-size: 13px; color: #9A3D00">
+                view! { <div class="soft" role="status" style="padding: 8px 12px; font-size: 13px; color: var(--warn-ink)">
                     "The last LoTW upload failed ("{date(&at)}" "{utc(&at)}" UTC): "{lu.get("summary").and_then(|x| x.as_str()).unwrap_or("").to_string()}"."{match retry { Some(r) => format!(" The server {} again at {} UTC.", if lu.get("summary").and_then(|x| x.as_str()).is_some_and(|x| x.contains(crate::status::NIGHTLY)) { "looks" } else { "tries" }, utc(&r)), None => " It tries again with the nightly sync.".to_string() }}</div> } }) }}
 
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
             <Seg label="Saved views" value=view_q options=view_opts on_change=filter(set_view) />
             <div style="width: 1px; height: 20px; background: var(--line); margin: 0 4px"></div>
-            <select class="flt" aria-label="Station" prop:value=move || station.get() on:change=move |e| filter(set_station).run(value_of(&e))>
+            <select class="ss-input flt" aria-label="Station" prop:value=move || station.get() on:change=move |e| filter(set_station).run(value_of(&e))>
                 <option value="">"Station: All"</option>
                 {move || a.stations.get().into_iter().map(|s| { let id = s.id.clone(); view! { <option value=s.id.clone() selected=move || station.get() == id>{s.name.clone()}</option> } }).collect_view()}
                 {move || { let s = station.get(); (!s.is_empty() && !a.stations.get().iter().any(|x| x.id == s)).then(|| { let t = if s == "unassigned" { "No station".to_string() } else { s.clone() }; view! { <option value=s.clone() selected=true>{t}</option> } }) }}
             </select>
-            <select class="flt" aria-label="Band" prop:value=move || band_f.get() on:change=move |e| filter(set_band).run(value_of(&e))>
+            <select class="ss-input flt" aria-label="Band" prop:value=move || band_f.get() on:change=move |e| filter(set_band).run(value_of(&e))>
                 <option value="">"Band: All"</option>
                 {move || facets.state.get().data.map(|f| f.bands).unwrap_or_default().into_iter().map(|b| { let b2 = b.clone(); view! { <option value=b.clone() selected=move || band_f.get() == b2>{band_name(&b)}</option> } }).collect_view()}
             </select>
-            <select class="flt" aria-label="Mode" prop:value=move || mode_f.get() on:change=move |e| filter(set_mode).run(value_of(&e))>
+            <select class="ss-input flt" aria-label="Mode" prop:value=move || mode_f.get() on:change=move |e| filter(set_mode).run(value_of(&e))>
                 <option value="">"Mode: All"</option>
                 {move || facets.state.get().data.map(|f| f.modes).unwrap_or_default().into_iter().map(|m| { let m2 = m.clone(); view! { <option value=m.clone() selected=move || mode_f.get() == m2>{m.clone()}</option> } }).collect_view()}
             </select>
-            <select class="flt" aria-label="Confirmed" prop:value=move || confirmed.get() on:change=move |e| filter(set_confirmed).run(value_of(&e)) disabled=move || view_q.get() == "unconfirmed">
+            <select class="ss-input flt" aria-label="Confirmed" prop:value=move || confirmed.get() on:change=move |e| filter(set_confirmed).run(value_of(&e)) disabled=move || view_q.get() == "unconfirmed">
                 <option value="">"Confirmed: Any"</option><option value="yes">"Confirmed"</option><option value="no">"Not confirmed"</option>
             </select>
             {move || qrz_on().then(|| sel_filter("f-qrz", "QRZ logbook", qrz_f, filter(set_qrz), QRZ_F))}
@@ -602,28 +603,28 @@ pub fn Logbook() -> impl IntoView {
             {move || hq_on().then(|| sel_filter("f-hq", "HamQTH", hq_f, filter(set_hq), HQ_F))}
             {move || wrl_on().then(|| sel_filter("f-wrl", "World Radio League", wrl_f, filter(set_wrl), WRL_F))}
             <div style="flex: 1"></div>
-            <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink2)">
+            <label class="ss-check" style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2)">
                 <input type="checkbox" prop:checked=move || archive_f.get() != "0" on:change=move |e| filter(set_archive).run(if checked_of(&e) { "1".into() } else { "0".into() }) />"Show archive stations"
             </label>
         </div>
 
         {move || (!sel.get().is_empty()).then(|| view! {
-            <div style="display: flex; align-items: center; gap: 12px; background: var(--ink); color: #fff; border-radius: 10px; padding: 8px 10px 8px 14px; font-size: 13px; flex-wrap: wrap">
+            <div style="display: flex; align-items: center; gap: 12px; background: var(--ink); color: var(--page); border-radius: 10px; padding: 8px 10px 8px 14px; font-size: 13px; flex-wrap: wrap">
                 <span style="font-weight: 600">{n(sel.get().len() as i64)}" selected"</span>
-                {move || (all_on() && (sel.get().len() as i64) < matches()).then(|| view! { <button class="btn" style=btn_dark disabled=move || !busy.get().is_empty() on:click=move |_| select_all()>"Select all "{n(matches())}" that match"</button> })}
+                {move || (all_on() && (sel.get().len() as i64) < matches()).then(|| view! { <button class="ss-btn" style=btn_dark disabled=move || !busy.get().is_empty() on:click=move |_| select_all()>"Select all "{n(matches())}" that match"</button> })}
                 <div style="flex: 1"></div>
-                <button class="btn" style=btn_dark on:click=move |_| sel.set(BTreeSet::new())>"Clear"</button>
-                <button class="btn" style=btn_dark on:click=move |_| export_selected()>"Export ADIF"</button>
+                <button class="ss-btn" style=btn_dark on:click=move |_| sel.set(BTreeSet::new())>"Clear"</button>
+                <button class="ss-btn" style=btn_dark on:click=move |_| export_selected()>"Export ADIF"</button>
             </div> })}
 
-        <section class="card" aria-label="Contacts" style="overflow: hidden">
+        <section class="ss-panel" aria-label="Contacts" style="overflow: hidden">
             {move || {
                 let st = list.state.get();
                 if let Some(e) = st.error.clone() { return view! { <Failed error=e retry=list.reloader() /> }.into_any(); }
                 let Some((rows, total)) = st.data.clone() else { return view! { <Loading /> }.into_any() };
                 let pg = page();
                 let table = if rows.is_empty() {
-                    view! { <div class="empty">{if pg > 0 { view! { "Nothing on this page. "<button class="btn" on:click=move |_| set_page(0)>"First page"</button> }.into_any() } else { "No contacts match.".into_any() }}</div> }.into_any()
+                    view! { <div class="ss-empty">{if pg > 0 { view! { "Nothing on this page. "<button class="ss-btn" on:click=move |_| set_page(0)>"First page"</button> }.into_any() } else { "No contacts match.".into_any() }}</div> }.into_any()
                 } else {
                     let wide = !narrow.get();
                     let stations = a.stations.get();
@@ -648,23 +649,23 @@ pub fn Logbook() -> impl IntoView {
                         let id = r.id;
                         let mode = r.mode_name();
                         let aria = format!("{}, {} {}, {} {} UTC", r.call, band_name(&r.band), mode, date(&r.time), utc(&r.time));
-                        let tr_bg = move || if sel.get().contains(&id) { "background: #F3F8FE" } else if old { "background: #FAFAFB" } else { "" };
+                        let tr_bg = move || if sel.get().contains(&id) { "background: var(--accent-soft)" } else if old { "background: var(--sunken)" } else { "" };
                         let href = qso_url(id, &search.get_untracked());
                         view! {
                             <tr class="click" tabindex="0" aria-label=aria style=tr_bg on:keydown=move |e| row_key(e, id) on:click=move |_| open(id)>
                                 <td on:click=|e| e.stop_propagation()><input type="checkbox" aria-label=format!("Select {}", r.call) prop:checked=move || sel.get().contains(&id) on:change=move |_| toggle(id) /></td>
-                                <td class="m" title=sti.as_ref().map(|s| format!("{} · {}", s.name, s.grid)) style=format!("{dim} white-space: nowrap")><A to=href style="color: inherit; text-decoration: none">{when_txt}</A></td>
+                                <td class="m" title=sti.as_ref().map(|s| format!("{} · {}", s.name, s.grid)) style=format!("{dim} white-space: nowrap")><A to=href attr:tabindex="-1" on:click=|e: web_sys::MouseEvent| e.stop_propagation() style="color: inherit; text-decoration: none">{when_txt}</A></td>
                                 {wide.then(|| view! { <td class="m" style=dim.to_string()>{utc(&r.time)}</td> })}
-                                <td class="m" style="font-weight: 600; white-space: nowrap"><CallLink call=r.call.clone() style=format!("color: var(--ink); text-decoration: {}", if bust { "line-through" } else { "none" }) />{bust.then(|| view! { <span class="chip bad" style="margin-left: 6px" title="A busted call: it does not count for awards">"Busted"</span> })}</td>
+                                <td class="m" style="font-weight: 600; white-space: nowrap"><CallLink call=r.call.clone() style=format!("color: var(--ink); text-decoration: {}", if bust { "line-through" } else { "none" }) />{bust.then(|| view! { <span class="ss-tag ss-bad" style="margin-left: 6px" title="A busted call: it does not count for awards">"Busted"</span> })}</td>
                                 {wide.then(|| view! {
-                                    <td style=format!("font-size: 12px; color: {}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0", if holder { "var(--muted)" } else { "var(--ink2)" }) title=who_tip.clone()>{who_text.clone()}</td>
-                                    <td class="m lb2" style=format!("font-size: 12px; {dim} white-space: nowrap; text-align: right") title=r.field("GRIDSQUARE").to_string()>{grid_path(&sti.as_ref().map(|s| s.grid.clone()).unwrap_or_default(), r.field("GRIDSQUARE"))}</td> })}
+                                    <td style=format!("font-size: 12px; color: {}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0", if holder { "var(--muted)" } else { "var(--ink-2)" }) title=who_tip.clone()>{who_text.clone()}</td>
+                                    <td class="m lb2" style=format!("font-size: 12px; {dim} white-space: nowrap; text-align: right") title=(!r.field("GRIDSQUARE").is_empty()).then(|| r.field("GRIDSQUARE").to_string())>{grid_path(&sti.as_ref().map(|s| s.grid.clone()).unwrap_or_default(), r.field("GRIDSQUARE"))}</td> })}
                                 {if wide { view! { <td>{band_name(&r.band)}</td><td>{mode.clone()}</td> }.into_any() } else { view! { <td>{band_name(&r.band)}" "{mode.clone()}</td> }.into_any() }}
                                 {wide.then(|| view! { <td class="m lb2">{logsvc::rst(&r)}</td>
-                                    {show_rig.then(|| view! { <td class="lb3 cut" title=r.field("MY_RIG").to_string() style=format!("{dim} white-space: nowrap")>{r.field("MY_RIG").to_string()}</td> })}
-                                    {show_ant.then(|| view! { <td class="lb3 cut" title=r.field("MY_ANTENNA").to_string() style=format!("{dim} white-space: nowrap")>{r.field("MY_ANTENNA").to_string()}</td> })} })}
+                                    {show_rig.then(|| view! { <td class="lb3 cut" title=(!r.field("MY_RIG").is_empty()).then(|| r.field("MY_RIG").to_string()) style=format!("{dim} white-space: nowrap")>{r.field("MY_RIG").to_string()}</td> })}
+                                    {show_ant.then(|| view! { <td class="lb3 cut" title=(!r.field("MY_ANTENNA").is_empty()).then(|| r.field("MY_ANTENNA").to_string()) style=format!("{dim} white-space: nowrap")>{r.field("MY_ANTENNA").to_string()}</td> })} })}
                                 {show_pwr.then(|| view! { <td class="m lb3" style=dim.to_string()>{let p = r.field("TX_PWR"); if p.is_empty() { String::new() } else { format!("{} W", p.parse::<f64>().map(|x| x.round() as i64).unwrap_or(0)) }}</td> })}
-                                {show_station.then(|| view! { <td class="lb2" style="white-space: nowrap"><span class=if old { "chip" } else { "chip info" }>{match &sti { Some(s) => format!("{}{}", s.grid, if old { " · archive" } else { "" }), None => r.station.clone() }}</span></td> })}
+                                {show_station.then(|| view! { <td class="lb2" style="white-space: nowrap"><span class=if old { "ss-tag" } else { "ss-tag ss-info" }>{match &sti { Some(s) => format!("{}{}", s.grid, if old { " · archive" } else { "" }), None => r.station.clone() }}</span></td> })}
                                 <td class="sv"><StatusIcon service="LoTW" state=Some(logsvc::lotw_state(&r)) /></td>
                                 {zo.then(|| view! { <td class="sv"><StatusIcon service="QRZ" state=logsvc::qrz_chip(&r) /></td> })}
                                 {ko.then(|| view! { <td class="sv"><StatusIcon service="Club Log" state=logsvc::chip(&r, "clublog") /></td> })}
@@ -680,7 +681,7 @@ pub fn Logbook() -> impl IntoView {
                                 @media (max-width: 1500px) { .lb-t .lb3 { display: none; } }
                                 @media (max-width: 1240px) { .lb-t .lb2 { display: none; } }
                                 @media (max-width: 820px) { .lb-t th, .lb-t td { padding: 8px 4px; font-size: 12px; } .lb-t th:first-child, .lb-t td:first-child { padding-left: 8px; } .lb-t th:last-child, .lb-t td:last-child { padding-right: 8px; } }"</style>
-                            <table class="lb-t">
+                            <table class="ss-table lb-t">
                                 <thead><tr>
                                     <th style="width: 20px"><input type="checkbox" aria-label="Select all on this page" prop:checked=all on:change=move |_| { if all { sel.set(BTreeSet::new()) } else { sel.set(ids.iter().copied().collect()) } } /></th>
                                     <th>{if wide { "Date" } else { "UTC" }}</th>{wide.then(|| view! { <th>"UTC"</th> })}<th>"Call"</th>
@@ -704,8 +705,8 @@ pub fn Logbook() -> impl IntoView {
                             <span>"Showing "{n(pg * PAGE + 1)}"–"{n(((pg + 1) * PAGE).min(total))}" of "{n(total)}</span>
                             <div style="flex: 1"></div>
                             <span>"Archive rows are history: nothing new is logged or uploaded there."</span>
-                            <button class="btn" style="height: 28px" disabled={pg == 0} on:click=move |_| set_page(pg - 1)>"Previous"</button>
-                            <button class="btn" style="height: 28px" disabled={(pg + 1) * PAGE >= total} on:click=move |_| set_page(pg + 1)>"Next"</button>
+                            <button class="ss-btn" style="height: 28px" disabled={pg == 0} on:click=move |_| set_page(pg - 1)>"Previous"</button>
+                            <button class="ss-btn" style="height: 28px" disabled={(pg + 1) * PAGE >= total} on:click=move |_| set_page(pg + 1)>"Next"</button>
                         </div> })}
                 }.into_any()
             }}

@@ -16,8 +16,8 @@ fn why(r: &str, many: bool) -> &'static str {
         ("source", _) => "also came from another log",
         ("changed", false) => "was changed since",
         ("changed", true) => "were changed since",
-        ("card", false) => "has a paper card",
-        ("card", true) => "have a paper card",
+        ("ss-panel", false) => "has a paper card",
+        ("ss-panel", true) => "have a paper card",
         ("contest", false) => "is in a contest log",
         ("contest", true) => "are in a contest log",
         _ => "",
@@ -167,16 +167,16 @@ pub fn Imports(#[prop(into)] stamp: Signal<u32>, on_undone: Callback<()>) -> imp
         let n_rows = rows.len();
         view! {
             <section aria-label="Imports" class=soft.then_some("soft") style=format!("padding: {}; font-size: 13px; display: flex; flex-direction: column; gap: 8px", if soft { "8px 12px" } else { "0" })>
-                {m.map(|(ok, t)| view! { <div role="status" style=(!ok).then_some("color: #9A3D00")>{t}</div> })}
+                {m.map(|(ok, t)| view! { <div role="status" style=(!ok).then_some("color: var(--warn-ink)")>{t}</div> })}
                 {shown.into_iter().enumerate().map(|(i, r)| { let r2 = r.clone(); let un = undo.clone(); let unassigned = r.by_station.get("unassigned").copied().unwrap_or(0);
                     view! { <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
                         <span style=format!("min-width: 0; flex: 1 1 260px; overflow-wrap: anywhere;{}", if r.undone_at.is_some() { " color: var(--muted)" } else { "" })>
                             <b style="font-weight: 600">{if i == 0 { "Last import" } else { "Import" }}</b>" "{r.file.clone()}", "{date(&r.at)}" "{utc(&r.at)}" UTC: "{import_words(&r)}"."
                             {(unassigned > 0).then(|| view! { " "{n(unassigned)}" match"{if unassigned == 1 { "es" } else { "" }}" no station and never upload"{if unassigned == 1 { "s" } else { "" }}". "<A to="/logbook?station=unassigned">"Show them"</A>"." })}
                             {if let Some(u) = &r.undone_at { format!(" Undone {}.", date(u)) } else if r.undo.remove == 0 { format!(" Nothing to undo.{}", if r.undo.kept.is_empty() { String::new() } else { format!(" {}", kept_words(&r.undo.kept)) }) } else { String::new() }}</span>
-                        {(r.undone_at.is_none() && r.undo.remove > 0).then(|| view! { <button type="button" class="btn" disabled=move || busy.get() != 0 on:click=move |_| un(r2.clone())>{move || if busy.get() == r.id { "Undoing…" } else { "Undo this import" }}</button> })}
+                        {(r.undone_at.is_none() && r.undo.remove > 0).then(|| view! { <button type="button" class="ss-btn" disabled=move || busy.get() != 0 on:click=move |_| un(r2.clone())>{move || if busy.get() == r.id { "Undoing…" } else { "Undo this import" }}</button> })}
                     </div> } }).collect_view()}
-                {(n_rows > 1 || !recent).then(|| view! { <button type="button" class="btn" style="align-self: flex-start; height: 28px; font-size: 12px" aria-expanded=move || all.get().to_string() on:click=move |_| all.update(|a| *a = !*a)>{move || if all.get() { "Hide earlier imports".to_string() } else if recent { format!("Earlier imports ({})", n(n_rows as i64 - 1)) } else { "Past imports".to_string() }}</button> })}
+                {(n_rows > 1 || !recent).then(|| view! { <button type="button" class="ss-btn" style="align-self: flex-start; height: 28px; font-size: 12px" aria-expanded=move || all.get().to_string() on:click=move |_| all.update(|a| *a = !*a)>{move || if all.get() { "Hide earlier imports".to_string() } else if recent { format!("Earlier imports ({})", n(n_rows as i64 - 1)) } else { "Past imports".to_string() }}</button> })}
             </section> }.into_any()
     }
 }

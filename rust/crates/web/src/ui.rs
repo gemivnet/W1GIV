@@ -1,6 +1,7 @@
 //! Small shared pieces (port of web/src/components/ui.tsx): segmented control, mock marker, loading and error states,
 //! page header, notes (what just happened) and the one question dialog.
 use crate::api::{ApiError, ApiResult};
+use crate::components::icon::Icon;
 use crate::util::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -26,9 +27,9 @@ pub fn Seg(
     #[prop(optional)] large: bool,
 ) -> impl IntoView {
     view! {
-        <div class=if large { "seg lg" } else { "seg" } role="group" aria-label=label>
-            {options.into_iter().map(|(v, l)| { let (v1, v2, v3) = (v.clone(), v.clone(), v.clone()); view! {
-                <button type="button" class=move || if value.get() == v1 { "on" } else { "" } aria-pressed=move || (value.get() == v2).to_string() on:click=move |_| on_change.run(v3.clone())>{l}</button>
+        <div class=if large { "ss-seg lg" } else { "ss-seg" } role="group" aria-label=label>
+            {options.into_iter().map(|(v, l)| { let (v2, v3) = (v.clone(), v.clone()); view! {
+                <button type="button" aria-pressed=move || (value.get() == v2).to_string() on:click=move |_| on_change.run(v3.clone())>{l}</button>
             } }).collect_view()}
         </div>
     }
@@ -48,18 +49,18 @@ pub fn Mock(#[prop(optional, into)] what: String) -> impl IntoView {
     } else {
         format!("{what} is not connected yet: this is mock data")
     };
-    view! { <span class="mock" title=title>"Mock data"</span> }
+    view! { <span class="ss-tag" title=title>"Mock data"</span> }
 }
 #[component]
 pub fn Loading(#[prop(default = "Loading")] what: &'static str) -> impl IntoView {
-    view! { <div class="empty">{what}"…"</div> }
+    view! { <div class="ss-empty">{what}"…"</div> }
 }
 #[component]
 pub fn Failed(
     #[prop(into)] error: String,
     #[prop(optional)] retry: Option<Callback<()>>,
 ) -> impl IntoView {
-    view! { <div class="empty" role="alert">"Could not load: "{error}" "{retry.map(|r| view! { <button class="btn" style="margin-left: 8px" on:click=move |_| r.run(())>"Try again"</button> })}</div> }
+    view! { <div class="ss-banner ss-bad" role="alert"><p>"Could not load: "{error}</p>{retry.map(|r| view! { <button class="ss-btn" on:click=move |_| r.run(())>"Try again"</button> })}</div> }
 }
 #[component]
 pub fn PageHeader(
@@ -69,11 +70,9 @@ pub fn PageHeader(
     #[prop(optional)] children: Option<Children>,
 ) -> impl IntoView {
     view! {
-        <header style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
-            <h1>{title}</h1>
-            {(!sub.is_empty() || sub_node.is_some()).then(|| view! { <span style="font-size: 14px; color: var(--muted)">{sub}{sub_node}</span> })}
-            <div style="flex: 1"></div>
-            {children.map(|c| c())}
+        <header class="ss-pagehead">
+            <div><h1>{title}</h1>{(!sub.is_empty() || sub_node.is_some()).then(|| view! { <p>{sub}{sub_node}</p> })}</div>
+            {children.map(|c| view! { <div class="ss-row">{c()}</div> })}
         </header>
     }
 }
@@ -180,13 +179,13 @@ pub enum Tone {
     Bad,
 }
 impl Tone {
-    fn color(self) -> &'static str {
+    // a note is the same dark bar whatever happened; the drawing beside the words says which kind
+    fn icon(self) -> Option<&'static str> {
         match self {
-            Tone::Ok => "#0B7A3B",
-            Tone::Info => "#2B2F36",
-            Tone::Tx => "#B0001A",
-            Tone::Warn => "#9A4B00",
-            Tone::Bad => "#9B0013",
+            Tone::Ok => Some("check"),
+            Tone::Tx => Some("digital"),
+            Tone::Warn | Tone::Bad => Some("warning"),
+            Tone::Info => None,
         }
     }
 }
@@ -307,11 +306,12 @@ pub async fn confirm(ask: Ask) -> bool {
 pub fn Notes() -> impl IntoView {
     let list = notes();
     view! {
-        <div class="notes" aria-live="polite">
+        <div class="ss-notes" aria-live="polite">
             {move || list.get().into_iter().map(|x: NoteItem| {
                 let id = x.id;
                 let undo = x.undo.clone();
-                view! { <div class="note" role=(x.tone == Tone::Bad).then_some("alert") style=format!("background: {}", x.tone.color())>
+                view! { <div class="ss-note" role=(x.tone == Tone::Bad).then_some("alert")>
+                    {x.tone.icon().map(|i| view! { <Icon name=i /> })}
                     <span>{x.text.clone()}</span>
                     {undo.map(|u| view! { <button type="button" on:click=move |_| { drop_note(id); let u = u.clone(); spawn_local(async move { match u().await { Ok(t) => say(if t.is_empty() { "Undone.".to_string() } else { t }, Tone::Ok), Err(e) => say(format!("Undo failed: {e}"), Tone::Bad) } }); }>"Undo"</button> })}
                 </div> }
@@ -337,12 +337,12 @@ fn QuestionDialog(q: Rc<Question>) -> impl IntoView {
     );
     let (d1, d2, d3) = (q.done.clone(), q.done.clone(), q.done.clone());
     view! {
-        <dialog node_ref=dlg class="ask" aria-labelledby="ask-title" on:close=move |_| d1(false) on:keydown=|e| e.stop_propagation()>
-            <div id="ask-title" style="font-size: 17px; font-weight: 700">{title}</div>
-            {body.map(|b| view! { <div style="font-size: 14px; color: var(--ink2); line-height: 1.45">{b}</div> })}
-            <div style="display: flex; gap: 8px; justify-content: flex-end">
-                <button type="button" class="btn" autofocus on:click=move |_| { if let Some(d) = dlg.get() { d.close(); } }>"Cancel"</button>
-                <button type="button" class=if danger { "btn br" } else { "btn bp" } on:click=move |_| { d2(true); if let Some(d) = dlg.get() { d.close(); } }>{action}</button>
+        <dialog node_ref=dlg class="ss-dialog" aria-labelledby="ask-title" on:close=move |_| d1(false) on:keydown=|e| e.stop_propagation()>
+            <h2 id="ask-title">{title}</h2>
+            {body.map(|b| view! { <p style="font-size: 14px; line-height: 1.45">{b}</p> })}
+            <div class="ss-dialog-actions">
+                <button type="button" class="ss-btn" autofocus on:click=move |_| { if let Some(d) = dlg.get() { d.close(); } }>"Cancel"</button>
+                <button type="button" class=if danger { "ss-btn ss-btn-delete" } else { "ss-btn ss-btn-primary" } on:click=move |_| { d2(true); if let Some(d) = dlg.get() { d.close(); } }>{action}</button>
             </div>
         </dialog>
     }

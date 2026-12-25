@@ -195,7 +195,7 @@ impl Values {
 pub type Patch = Vec<(&'static str, String)>;
 
 fn label(text: &'static str, style: &str, input: impl IntoView + 'static) -> impl IntoView {
-    view! { <label style=format!("display: flex; flex-direction: column; gap: 5px; min-width: 0; {style}")><span class="lbl">{text}</span>{input}</label> }
+    view! { <label style=format!("display: flex; flex-direction: column; gap: 5px; min-width: 0; {style}")><span class="ss-label">{text}</span>{input}</label> }
 }
 fn pick(values: Vec<String>, now: &str) -> Vec<String> {
     if !now.is_empty() && !values.iter().any(|v| v == now) {
@@ -236,13 +236,13 @@ pub fn MineFields(
             .collect::<Vec<_>>()
     };
     view! {
-        {label("RIG", "", view! { <select class="inp" prop:value=move || v.get().rig on:change=move |e| set.run(vec![("rig", value_of(&e))])>
+        {label("Rig", "", view! { <select class="ss-input" prop:value=move || v.get().rig on:change=move |e| set.run(vec![("rig", value_of(&e))])>
             <option value="">{move || defaults.get().filter(|d| !d.rig.is_empty()).map(|d| format!("{} (station)", d.rig)).unwrap_or("Station's own".into())}</option>
             {move || { let cur = v.get().rig; let names = rig_names(); (!cur.is_empty() && !names.iter().any(|r| r.0 == cur)).then(|| view! { <option value=cur.clone()>{cur.clone()}</option> }) }}
             {move || rig_names().into_iter().map(|(val, text)| view! { <option value=val.clone() selected=move || v.get().rig == val>{text}</option> }).collect_view()}
         </select> })}
-        {label("POWER, W", "", view! { <input class="inp m" inputmode="decimal" prop:value=move || v.get().power on:input=move |e| set.run(vec![("power", value_of(&e))]) /> })}
-        {label("ANTENNA", "", view! { <select class="inp" prop:value=move || v.get().antenna on:change=move |e| set.run(vec![("antenna", value_of(&e))])>
+        {label("Power, W", "", view! { <input class="ss-input m" inputmode="decimal" prop:value=move || v.get().power on:input=move |e| set.run(vec![("power", value_of(&e))]) /> })}
+        {label("Antenna", "", view! { <select class="ss-input" prop:value=move || v.get().antenna on:change=move |e| set.run(vec![("antenna", value_of(&e))])>
             <option value="">{move || defaults.get().filter(|d| !d.antenna.is_empty()).map(|d| format!("{} (station)", d.antenna)).unwrap_or("Station's own".into())}</option>
             {move || { let mut names: Vec<String> = vec![]; for a in ants.state.get().data.unwrap_or_default() { if !names.contains(&a.name) { names.push(a.name); } }
                 pick(names, &v.get().antenna).into_iter().map(|a| { let a2 = a.clone(); view! { <option selected=move || v.get().antenna == a2>{a}</option> } }).collect_view() }}
@@ -307,27 +307,27 @@ pub fn QsoFields(
         }
     };
     view! {
-        {label("CALLSIGN", "grid-column: span 2", view! { <input class="inp m" autocomplete="off" spellcheck="false" node_ref=call_box prop:value=move || v.get().call on:input=move |e| set.run(vec![("call", value_of(&e).to_uppercase().split_whitespace().collect::<String>())]) /> })}
-        {label("UTC DATE", "", view! { <input class="inp m" type="date" autocomplete="off" style="padding: 0 8px" prop:value=move || v.get().date on:input=move |e| set.run(vec![("date", value_of(&e))]) /> })}
-        {label("UTC TIME", "", view! { <input class="inp m" autocomplete="off" inputmode="numeric" placeholder="14:32" prop:value=move || v.get().time aria-invalid=move || bad_time().to_string()
+        {label("Callsign", "grid-column: span 2", view! { <input class="ss-input m" autocomplete="off" spellcheck="false" node_ref=call_box prop:value=move || v.get().call on:input=move |e| set.run(vec![("call", value_of(&e).to_uppercase().split_whitespace().collect::<String>())]) /> })}
+        {label("UTC date", "", view! { <input class="ss-input m" type="date" autocomplete="off" style="padding: 0 8px" prop:value=move || v.get().date on:input=move |e| set.run(vec![("date", value_of(&e))]) /> })}
+        {label("UTC time", "", view! { <input class="ss-input m" autocomplete="off" inputmode="numeric" placeholder="14:32" prop:value=move || v.get().time aria-invalid=move || bad_time().to_string()
             on:input=move |e| set.run(vec![("time", value_of(&e))]) on:blur=move |_| { let tt = t(); if !tt.is_empty() && tt != v.get_untracked().time { set.run(vec![("time", tt)]); } } /> })}
-        <div style=move || format!("grid-column: 1 / -1; font-size: 12px; color: {}; margin-top: -6px", if bad_time() { "#9A3D00" } else { "var(--muted)" })>
+        <div style=move || format!("grid-column: 1 / -1; font-size: 12px; color: {}; margin-top: -6px", if bad_time() { "var(--warn-ink)" } else { "var(--muted)" })>
             {move || if bad_time() { "Time as 14:32, in UTC.".to_string() } else if !local().is_empty() { format!("{} your time.", local()) } else { "Date and time are UTC.".to_string() }}</div>
-        {label("MHZ", "", view! { <input class="inp m" autocomplete="off" inputmode="decimal" placeholder="14.205" prop:value=move || v.get().freq on:input=move |e| set_freq(value_of(&e)) /> })}
-        {label("BAND", "", view! { <select class="inp" prop:value=move || v.get().band on:change=move |e| set_band(value_of(&e))>
+        {label("MHz", "", view! { <input class="ss-input m" autocomplete="off" inputmode="decimal" placeholder="14.205" prop:value=move || v.get().freq on:input=move |e| set_freq(value_of(&e)) /> })}
+        {label("Band", "", view! { <select class="ss-input" prop:value=move || v.get().band on:change=move |e| set_band(value_of(&e))>
             <option value="">"Pick"</option>
             {move || pick(BAND_EDGES.iter().map(|b| b.0.to_string()).collect(), &v.get().band).into_iter().map(|b| { let b2 = b.clone(); view! { <option value=b.clone() selected=move || v.get().band == b2>{band_name(&b)}</option> } }).collect_view()}</select> })}
-        {label("MODE", "", view! { <select class="inp" prop:value=move || v.get().mode on:change=move |e| set.run(vec![("mode", value_of(&e))])>
+        {label("Mode", "", view! { <select class="ss-input" prop:value=move || v.get().mode on:change=move |e| set.run(vec![("mode", value_of(&e))])>
             <option value="">"Pick"</option>
             {move || pick(MODE_LIST.iter().map(|m| m.to_string()).collect(), &v.get().mode).into_iter().map(|m| { let m2 = m.clone(); view! { <option selected=move || v.get().mode == m2>{m}</option> } }).collect_view()}</select> })}
-        {text("rstSent", "RST SENT", "", "inp m", false, None)}
-        {text("rstRcvd", "RST RCVD", "", "inp m", false, None)}
-        {text("name", "NAME", "grid-column: span 2", "inp", false, None)}
-        {text("grid", "GRID", "", "inp m", false, None)}
-        {text("qth", "QTH", "", "inp", false, None)}
-        {text("state", "STATE", "", "inp m", true, Some("3"))}
+        {text("rstSent", "RST sent", "", "ss-input m", false, None)}
+        {text("rstRcvd", "RST rcvd", "", "ss-input m", false, None)}
+        {text("name", "Name", "grid-column: span 2", "ss-input", false, None)}
+        {text("grid", "Grid", "", "ss-input m", false, None)}
+        {text("qth", "QTH", "", "ss-input", false, None)}
+        {text("state", "State", "", "ss-input m", true, Some("3"))}
         <MineFields v=v set=set defaults=defaults />
-        {text("comment", "COMMENT", "grid-column: 1 / -1", "inp", false, None)}
+        {text("comment", "Comment", "grid-column: 1 / -1", "ss-input", false, None)}
     }
 }
 

@@ -13,10 +13,10 @@ use serde_json::Value;
 
 fn dot(t: &str) -> &'static str {
     match t {
-        "ok" => "var(--green)",
-        "warn" => "#E8A400",
-        "bad" => "#C8102E",
-        _ => "#8E8E93",
+        "ok" => "var(--good-ink)",
+        "warn" => "var(--warn-ink)",
+        "bad" => "var(--bad-ink)",
+        _ => "var(--line-strong)",
     }
 }
 /// Color is never the only sign: the words say it, and a problem is bold.
@@ -99,7 +99,7 @@ pub fn StatusCard(#[prop(into)] stamp: Signal<u32>) -> impl IntoView {
             after(3000, move || wl.reload());
         }
     });
-    view! { <section aria-label="Status" class="card" style="padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 4px 22px; font-size: 12px">
+    view! { <section aria-label="Status" class="ss-panel" style="padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 4px 22px; font-size: 12px">
         {move || { let down = a.down.get(); let st = a.status.get(); let (tone, t) = if down { ("bad", "Server not answering") } else if st.is_some() { ("ok", "Server online") } else { ("off", "Connecting") }; view! { <Line tone=tone>{t}</Line> } }}
         {move || a.status.get().map(|st| { let w = lotw_words(&st, &health.state.get().data.unwrap_or_default()); view! { <Line tone=w.tone>{w.text}</Line> } })}
         {move || a.status.get().and_then(|st| { let certs: Vec<api::CertInfo> = st.certificates.as_array().map(|a| a.iter().filter_map(|c| serde_json::from_value(c.clone()).ok()).collect()).unwrap_or_default();

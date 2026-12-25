@@ -21,11 +21,11 @@ use std::sync::{
 };
 use wasm_bindgen::{JsCast, closure::Closure};
 
-const BLUE: &str = "#0071E3";
-const ORANGE: &str = "#E8682A";
-const GREEN: &str = "#1B9E6B";
-const GRID: &str = "#EEEEF0";
-const MUTED: &str = "#5E5E63";
+const BLUE: &str = "var(--data-blue)";
+const ORANGE: &str = "var(--data-orange)";
+const GREEN: &str = "var(--data-teal)";
+const GRID: &str = "var(--line)";
+const MUTED: &str = "var(--muted)";
 const PLACES: [&str; 6] = [
     "shack",
     "junction",
@@ -47,9 +47,9 @@ fn role(r: &str) -> (&'static str, &'static str, Option<&'static str>) {
 }
 fn level(l: &str) -> (&'static str, &'static str) {
     match l {
-        "watch" => ("chip warn", "Watch"),
-        "changed" => ("chip bad", "Changed"),
-        _ => ("chip ok", "OK"),
+        "watch" => ("ss-tag ss-warn", "Watch"),
+        "changed" => ("ss-tag ss-bad", "Changed"),
+        _ => ("ss-tag ss-good", "OK"),
     }
 }
 fn fmt_swr(s: f64) -> String {
@@ -234,12 +234,12 @@ fn SwrPlot(
                         end = cx + half;
                     }
                     view! { <g>
-                        <rect x=js(x(lo.max(blo))) y=js(y0) width=js((x(hi.min(bhi)) - x(lo.max(blo))).max(1.0)) height=js(y1 - y0) fill="#F4F4F6" />
+                        <rect x=js(x(lo.max(blo))) y=js(y0) width=js((x(hi.min(bhi)) - x(lo.max(blo))).max(1.0)) height=js(y1 - y0) fill="var(--sunken)" />
                         {show.then(|| view! { <text x=js(cx) y=js(y0 - 5.0) text-anchor="middle" font-size="10.5" fill=MUTED>{name.clone()}</text> })}
                     </g> }
                 }).collect_view();
                 let grid_d = SWR_TICKS.into_iter().filter(|t| *t <= top).map(|t| format!("M{} {:.1}H{}", x0, y(t), x1)).collect::<Vec<_>>().join(" ");
-                let mk = markers.get_value().into_iter().filter(|m| *m >= lo && *m <= hi).map(|m| view! { <path d=format!("M{:.1} {}V{}", x(m), y0, y1) stroke="#C7C7CC" stroke-dasharray="3 3" /> }).collect_view();
+                let mk = markers.get_value().into_iter().filter(|m| *m >= lo && *m <= hi).map(|m| view! { <path d=format!("M{:.1} {}V{}", x(m), y0, y1) stroke="var(--line-strong)" stroke-dasharray="3 3" /> }).collect_view();
                 let curve_views = curves.iter().rev().map(|c| {
                     let d = c.f.iter().enumerate().filter(|(_, f)| **f >= lo && **f <= hi).enumerate().map(|(i, (j, f))| format!("{}{:.1} {:.1}", if i > 0 { "L" } else { "M" }, x(*f), y(c.swr[j]))).collect::<Vec<_>>().join(" ");
                     let (col, _, dash) = role(&c.role);
@@ -248,13 +248,13 @@ fn SwrPlot(
                 let best_v = best.map(|b| {
                     let right = x(b.0) > w - 110.0;
                     view! { <circle cx=js(x(b.0)) cy=js(y(b.1)) r="3.5" fill=BLUE />
-                        <text x=js(if right { x(b.0) - 6.0 } else { x(b.0) + 6.0 }) y=js((y0 + 10.0).max(y(b.1) - 6.0)) text-anchor=if right { "end" } else { "start" } font-size="11" fill="#0058B0" font-family="ui-monospace,monospace">{fmt_swr(b.1)}" @ "{fmt_mhz(b.0)}</text> }
+                        <text x=js(if right { x(b.0) - 6.0 } else { x(b.0) + 6.0 }) y=js((y0 + 10.0).max(y(b.1) - 6.0)) text-anchor=if right { "end" } else { "start" } font-size="11" fill="var(--info-ink)" font-family="ui-monospace,monospace">{fmt_swr(b.1)}" @ "{fmt_mhz(b.0)}</text> }
                 });
                 view! {
                     <svg viewBox=format!("0 0 {w} {height}") role="img" aria-label=label style=format!("width: 100%; height: {height}px; display: block")>
                         {band_views}
                         <g stroke=GRID stroke-width="1"><path d=grid_d /></g>
-                        <path d=format!("M{} {:.1}H{}", x0, y(2.0), x1) stroke="#C7C7CC" stroke-width="1" />
+                        <path d=format!("M{} {:.1}H{}", x0, y(2.0), x1) stroke="var(--line-strong)" stroke-width="1" />
                         {mk}
                         <g font-size="10.5" fill=MUTED font-family="ui-monospace,monospace">
                             {yt.iter().map(|t| view! { <text x="4" y=js(y(*t) + 4.0)>{js(*t)}</text> }).collect_view()}
@@ -290,8 +290,8 @@ fn Smith(curves: Vec<(String, Vec<(f64, f64)>)>, dots: Vec<(String, (f64, f64))>
                 <g clip-path="url(#smith-clip)">{rs.iter().flat_map(|q| [1.0, -1.0].map(|sg| view! { <circle cx=js(xx(1.0)) cy=js(yy(sg / q)) r=js(r / q) /> })).collect_view()}</g>
                 <path d=format!("M{} {}H{}", xx(-1.0), c, xx(1.0)) />
             </g>
-            <circle cx=js(c) cy=js(c) r=js(r) fill="none" stroke="#C7C7CC" />
-            <circle cx=js(c) cy=js(c) r=js(r / 3.0) fill="none" stroke="#C7C7CC" stroke-dasharray="3 3" />
+            <circle cx=js(c) cy=js(c) r=js(r) fill="none" stroke="var(--line-strong)" />
+            <circle cx=js(c) cy=js(c) r=js(r / 3.0) fill="none" stroke="var(--line-strong)" stroke-dasharray="3 3" />
             <text x=js(c + r / 3.0 * 0.75) y=js(c - r / 3.0 * 0.75) font-size="10.5" fill=MUTED>"SWR 2"</text>
             <text x=js(c) y="11" text-anchor="middle" font-size="10.5" fill=MUTED>"inductive (+jX)"</text>
             <text x=js(c) y=js(s - 3.0) text-anchor="middle" font-size="10.5" fill=MUTED>"capacitive (-jX)"</text>
@@ -300,7 +300,7 @@ fn Smith(curves: Vec<(String, Vec<(f64, f64)>)>, dots: Vec<(String, (f64, f64))>
                 let (col, _, dash) = role(ro);
                 view! { <path d=d fill="none" stroke=col stroke-width=if ro == "now" { "1.6" } else { "1.2" } stroke-dasharray=dash /> }
             }).collect_view()}
-            {dots.iter().map(|(label, g)| view! { <g><circle cx=js(xx(g.0)) cy=js(yy(g.1)) r="3.2" fill=BLUE stroke="#fff" /><text x=js(xx(g.0) + 5.0) y=js(yy(g.1) - 4.0) font-size="10.5" fill="#1D1D1F">{label.clone()}</text></g> }).collect_view()}
+            {dots.iter().map(|(label, g)| view! { <g><circle cx=js(xx(g.0)) cy=js(yy(g.1)) r="3.2" fill=BLUE stroke="var(--surface)" /><text x=js(xx(g.0) + 5.0) y=js(yy(g.1) - 4.0) font-size="10.5" fill="var(--ink)">{label.clone()}</text></g> }).collect_view()}
         </svg>
     }
 }
@@ -332,7 +332,7 @@ fn DtfPlot(dtf: Dtf) -> impl IntoView {
                         {ticks.iter().enumerate().map(|(i, t)| view! { <text x=js(x(*t)) y=js(h - 6.0) text-anchor=if i == 0 { "start" } else if i == ticks.len() - 1 { "end" } else { "middle" }>{format!("{t:.0} ft")}</text> }).collect_view()}
                     </g>
                     <path d=d fill="none" stroke=BLUE stroke-width="1.6" />
-                    {shown.iter().map(|p| view! { <g><circle cx=js(x(p.ft)) cy=js(y(p.db)) r="3" fill=BLUE /><text x=js(x(p.ft)) y=js(y(p.db) - 6.0) text-anchor="middle" font-size="10.5" fill="#1D1D1F">{format!("{:.1} ft", p.ft)}</text></g> }).collect_view()}
+                    {shown.iter().map(|p| view! { <g><circle cx=js(x(p.ft)) cy=js(y(p.db)) r="3" fill=BLUE /><text x=js(x(p.ft)) y=js(y(p.db) - 6.0) text-anchor="middle" font-size="10.5" fill="var(--ink)">{format!("{:.1} ft", p.ft)}</text></g> }).collect_view()}
                 </svg>
             }
         }}</div>
@@ -529,24 +529,24 @@ pub fn VnaPanel(antenna: Memo<Antenna>, on_scan: Callback<Option<Analysis>>) -> 
     let tab = move |m: &'static str| {
         move || {
             if mode.get() == Some(m) {
-                "btn bp"
+                "ss-btn ss-btn-primary"
             } else {
-                "btn"
+                "ss-btn"
             }
         }
     };
     let agent_chip = move || {
-        st.get().map(|s| if !s.agent.online { view! { <span class="chip bad">"PC helper not running"</span> }.into_any() }
-        else if !s.agent.present { view! { <span class="chip warn">"NanoVNA not plugged in"</span> }.into_any() }
-        else { view! { <span class="chip ok">"NanoVNA on "{s.agent.port.clone().unwrap_or_default()}{s.device.as_ref().map(|d| format!(" · {}", d.firmware)).unwrap_or_default()}</span> }.into_any() })
+        st.get().map(|s| if !s.agent.online { view! { <span class="ss-tag ss-bad">"PC helper not running"</span> }.into_any() }
+        else if !s.agent.present { view! { <span class="ss-tag ss-warn">"NanoVNA not plugged in"</span> }.into_any() }
+        else { view! { <span class="ss-tag ss-good">"NanoVNA on "{s.agent.port.clone().unwrap_or_default()}{s.device.as_ref().map(|d| format!(" · {}", d.firmware)).unwrap_or_default()}</span> }.into_any() })
     };
     view! {
-        <section class="card" aria-label="NanoVNA" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 14px">
+        <section class="ss-panel" aria-label="NanoVNA" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 14px">
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
                 <h2 style="margin-right: 4px">"NanoVNA · "{move || antenna.get().name}</h2>
                 {agent_chip}
-                {move || st.get().map(|_| { let a = cal_age.get(); view! { <span class=match a { None => "chip warn", Some(x) if x > 7.0 => "chip warn", _ => "chip" }>{match a { None => "Not calibrated".to_string(), Some(x) => format!("Calibrated {}", ago(x)) }}</span> } })}
-                {move || st.get().and_then(|s| s.tx_held).map(|t| view! { <span class="chip warn" title=t>"Transmit held"</span> })}
+                {move || st.get().map(|_| { let a = cal_age.get(); view! { <span class=match a { None => "ss-tag ss-warn", Some(x) if x > 7.0 => "ss-tag ss-warn", _ => "ss-tag" }>{match a { None => "Not calibrated".to_string(), Some(x) => format!("Calibrated {}", ago(x)) }}</span> } })}
+                {move || st.get().and_then(|s| s.tx_held).map(|t| view! { <span class="ss-tag ss-warn" title=t>"Transmit held"</span> })}
                 <div style="flex: 1"></div>
                 <input node_ref=file aria-label="NanoVNA file to import" type="file" accept=".s1p,.s2p,.json" hidden on:change=move |_| { if let Some(f) = file.get_untracked().and_then(|i| i.files()).and_then(|l| l.get(0)) { import(f); } } />
                 {move || profile.get().is_some().then(|| view! {
@@ -554,10 +554,10 @@ pub fn VnaPanel(antenna: Memo<Antenna>, on_scan: Callback<Option<Analysis>>) -> 
                     <button class=tab("measure") aria-expanded=move || (mode.get() == Some("measure")).to_string() disabled=move || busy.get() && mode.get() != Some("measure") on:click=move |_| toggle("measure")>"Measure"</button>
                     <button class=tab("live") aria-expanded=move || (mode.get() == Some("live")).to_string() disabled=move || busy.get() on:click=move |_| toggle("live")>"Live SWR"</button>
                 })}
-                <button class="btn" on:click=move |_| { if let Some(i) = file.get_untracked() { i.click(); } }>"Import"</button>
+                <button class="ss-btn" on:click=move |_| { if let Some(i) = file.get_untracked() { i.click(); } }>"Import"</button>
                 {move || profile.get().is_some().then(|| view! { <button class=tab("settings") aria-expanded=move || (mode.get() == Some("settings")).to_string() on:click=move |_| toggle("settings")>"Settings"</button> })}
             </div>
-            {move || { let e = err.get(); (!e.is_empty()).then(|| view! { <div class="soft" role="alert" style="padding: 8px 12px; font-size: 13px; color: #B0001A">{e}</div> }) }}
+            {move || { let e = err.get(); (!e.is_empty()).then(|| view! { <div class="soft" role="alert" style="padding: 8px 12px; font-size: 13px; color: var(--bad-ink)">{e}</div> }) }}
             {move || st.get().filter(|s| s.agent.online && s.agent.error.is_some()).map(|s| view! { <div class="soft" style="padding: 8px 12px; font-size: 13px">"Last problem on the PC: "{s.agent.error.clone().unwrap_or_default()}</div> })}
             {move || { let (p, pr) = (profs.get(), profile.get()); match (p, pr) {
                 (Some(p), None) => view! { <SetUp profs=p antenna=antenna done=Callback::new(move |np: Profile| {
@@ -580,7 +580,7 @@ pub fn VnaPanel(antenna: Memo<Antenna>, on_scan: Callback<Option<Analysis>>) -> 
             {move || { let t = trust(&scans.get()); (!t.is_empty()).then(|| view! { <div class="soft" role="status" style="padding: 10px 14px; font-size: 13px"><b>"Check these figures."</b>" "{t}</div> }) }}
             {move || match an.get() {
                 Some(a) => view! { <ScanView an=a /> }.into_any(),
-                None => (scans.get().is_empty() && profile.get().is_some()).then(|| view! { <div class="empty">"No scans of this antenna yet. Calibrate, then Measure; or import a .s1p file."</div> }).into_any() }}
+                None => (scans.get().is_empty() && profile.get().is_some()).then(|| view! { <div class="ss-empty">"No scans of this antenna yet. Calibrate, then Measure; or import a .s1p file."</div> }).into_any() }}
             {move || { let l = scans.get(); (!l.is_empty()).then(|| view! { <History scans=l sel=sel pick=Callback::new(move |i| sel.set(Some(i))) err=err reload=Callback::new(move |_| load_scans(sel.get_untracked())) /> }) }}
         </section>
     }
@@ -599,10 +599,10 @@ fn SetUp(profs: Profiles, antenna: Memo<Antenna>, done: Callback<Profile>) -> im
     let opts: Vec<(String, String)> = profs.templates.clone();
     view! {
         <div class="soft" style="padding: 12px 14px; display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap">
-            <label style=format!("{FLD}; flex: 1 1 260px")><span class="lbl">"WHAT KIND OF ANTENNA IS "{move || antenna.get().name.to_uppercase()}"?"</span>
-                <select class="inp" on:change=move |x| tpl.set(value_of(&x))>{opts.into_iter().map(|(k, l)| { let k1 = k.clone(); let sel = move || tpl.get() == k1; view! { <option value=k prop:selected=sel>{l}</option> } }).collect_view()}</select></label>
-            <button class="btn bp" on:click=move |_| { let t = tpl.get_untracked(); let id = antenna.get_untracked().id; spawn_local(async move { match vna::save_profile(id, &json!({ "template": t })).await { Ok(p) => done.srun(p), Err(x) => e.sset(x.message) } }); }>"Set up the NanoVNA for it"</button>
-            {move || { let x = e.get(); (!x.is_empty()).then(|| view! { <span role="alert" style="color: #B0001A; font-size: 13px">{x}</span> }) }}
+            <label style=format!("{FLD}; flex: 1 1 260px")><span class="ss-label">"What kind of antenna is "{move || antenna.get().name}"?"</span>
+                <select class="ss-input" on:change=move |x| tpl.set(value_of(&x))>{opts.into_iter().map(|(k, l)| { let k1 = k.clone(); let sel = move || tpl.get() == k1; view! { <option value=k prop:selected=sel>{l}</option> } }).collect_view()}</select></label>
+            <button class="ss-btn ss-btn-primary" on:click=move |_| { let t = tpl.get_untracked(); let id = antenna.get_untracked().id; spawn_local(async move { match vna::save_profile(id, &json!({ "template": t })).await { Ok(p) => done.srun(p), Err(x) => e.sset(x.message) } }); }>"Set up the NanoVNA for it"</button>
+            {move || { let x = e.get(); (!x.is_empty()).then(|| view! { <span role="alert" style="color: var(--bad-ink); font-size: 13px">{x}</span> }) }}
         </div>
     }
 }
@@ -617,7 +617,7 @@ fn Progress(job: Job) -> impl IntoView {
     view! {
         <div style="display: flex; flex-direction: column; gap: 6px" role="status">
             <div style="font-size: 13px">{job.label.clone()}": "{job.text.clone()}</div>
-            <div style="height: 6px; background: #EEEEF0; border-radius: 3px"><div style=format!("width: {pct}%; height: 6px; background: {BLUE}; border-radius: 3px; transition: width .4s")></div></div>
+            <div style="height: 6px; background: var(--sunken); border-radius: 3px"><div style=format!("width: {pct}%; height: 6px; background: {BLUE}; border-radius: 3px; transition: width .4s")></div></div>
         </div>
     }
 }
@@ -708,16 +708,16 @@ fn Calibrate(st: RwSignal<Option<VnaStatus>>, err: RwSignal<String>) -> impl Int
     view! {
         <div class="soft" style=SOFT>
             <div aria-label="Calibration steps" role="group" style="display: flex; gap: 6px">
-                {["open", "short", "load"].into_iter().enumerate().map(|(i, s)| view! { <span class=move || { let c = step.get(); if c == s { "chip info" } else if ["short", "load", "done"].iter().position(|x| *x == c).map_or(false, |p| p >= i) { "chip ok" } else { "chip" } }>{i + 1}" "{s.to_uppercase()}</span> }).collect_view()}
+                {["open", "short", "load"].into_iter().enumerate().map(|(i, s)| view! { <span class=move || { let c = step.get(); if c == s { "ss-tag ss-info" } else if ["short", "load", "done"].iter().position(|x| *x == c).map_or(false, |p| p >= i) { "ss-tag ss-good" } else { "ss-tag" } }>{i + 1}" "{s.to_uppercase()}</span> }).collect_view()}
             </div>
             {move || { let s = step.get(); (s != "done").then(|| view! {
                 <div style="font-size: 13px">"Screw "{std_text(s)}" onto "<b>"PORT 1 (S11)"</b>", then measure it. One calibration covers every antenna that has NanoVNA settings. Recalibrate each session: the NanoVNA drifts with temperature."</div>
                 <div style="display: flex; gap: 8px">
-                    <button class="btn bp" disabled=move || running.get() || job.get().is_some() on:click=move |_| go(s)>"Measure "{s.to_uppercase()}</button>
-                    {(s != "open").then(|| view! { <button class="btn" disabled=move || running.get() on:click=move |_| spawn_local(act(err, async move { vna::cancel_cal().await.map_err(es)?; step.sset("open"); Ok(()) }))>"Start over"</button> })}
+                    <button class="ss-btn ss-btn-primary" disabled=move || running.get() || job.get().is_some() on:click=move |_| go(s)>"Measure "{s.to_uppercase()}</button>
+                    {(s != "open").then(|| view! { <button class="ss-btn" disabled=move || running.get() on:click=move |_| spawn_local(act(err, async move { vna::cancel_cal().await.map_err(es)?; step.sset("open"); Ok(()) }))>"Start over"</button> })}
                 </div> }) }}
             {move || job.get().map(|j| view! { <Progress job=j /> })}
-            {move || result.get().map(|(ok, pr, rl, grids)| if ok { let g = grids.unwrap_or(0.0); let rlv = rl.unwrap_or(99.0); view! { <div role="status" style="font-size: 13px">{format!("Calibrated {} sweep{}. Reading the LOAD again on every sweep gives {} dB at worst{} (a repeat check, not a test of the standards themselves). Put your SMA-to-coax adapter on PORT 1 and use the same one every time.", js(g), if g == 1.0 { "" } else { "s" }, rl.map(|x| format!("{x:.0}")).unwrap_or_default(), if rlv < 30.0 { ": something moved between readings; check the LOAD is screwed on firmly and calibrate again" } else { ", so nothing moved while it was taken" })}</div> }.into_any() } else { view! { <div role="alert" style="font-size: 13px; color: #B0001A">"Not saved: "{pr.join("; ")}". Start again with the OPEN."</div> }.into_any() })}
+            {move || result.get().map(|(ok, pr, rl, grids)| if ok { let g = grids.unwrap_or(0.0); let rlv = rl.unwrap_or(99.0); view! { <div role="status" style="font-size: 13px">{format!("Calibrated {} sweep{}. Reading the LOAD again on every sweep gives {} dB at worst{} (a repeat check, not a test of the standards themselves). Put your SMA-to-coax adapter on PORT 1 and use the same one every time.", js(g), if g == 1.0 { "" } else { "s" }, rl.map(|x| format!("{x:.0}")).unwrap_or_default(), if rlv < 30.0 { ": something moved between readings; check the LOAD is screwed on firmly and calibrate again" } else { ", so nothing moved while it was taken" })}</div> }.into_any() } else { view! { <div role="alert" style="font-size: 13px; color: var(--bad-ink)">"Not saved: "{pr.join("; ")}". Start again with the OPEN."</div> }.into_any() })}
         </div>
     }
 }
@@ -780,12 +780,12 @@ fn Measure(
         <div class="soft" style=SOFT>
             <div style="font-size: 13px">{profile.connect.clone()}" Never connect the NanoVNA to a radio. Transmitting is held while it measures."</div>
             <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end">
-                <label style=format!("{FLD}; flex: 0 1 170px")><span class="lbl">"MEASURED AT"</span>
-                    <input class="inp" list="vna-places" prop:value=move || place.get() on:input=move |e| place.set(value_of(&e)) /></label>
+                <label style=format!("{FLD}; flex: 0 1 170px")><span class="ss-label">"Measured at"</span>
+                    <input class="ss-input" list="vna-places" prop:value=move || place.get() on:input=move |e| place.set(value_of(&e)) /></label>
                 <datalist id="vna-places">{PLACES.iter().map(|p| view! { <option value=*p></option> }).collect_view()}</datalist>
-                <label style=format!("{FLD}; flex: 1 1 240px")><span class="lbl">"NOTE"</span>
-                    <input class="inp" prop:value=move || note.get() on:input=move |e| note.set(value_of(&e)) placeholder="after trimming the ends 6 inches" /></label>
-                <button class="btn bp" disabled=move || running.get() || job.get().is_some() || place.get().trim().is_empty() on:click=move |_| go()>"Measure"</button>
+                <label style=format!("{FLD}; flex: 1 1 240px")><span class="ss-label">"Note"</span>
+                    <input class="ss-input" prop:value=move || note.get() on:input=move |e| note.set(value_of(&e)) placeholder="after trimming the ends 6 inches" /></label>
+                <button class="ss-btn ss-btn-primary" disabled=move || running.get() || job.get().is_some() || place.get().trim().is_empty() on:click=move |_| go()>"Measure"</button>
             </div>
             <div style="font-size: 12px; color: var(--muted)">"Scans are compared only with scans from the same place. The usual place for this antenna is the "{usual}"."</div>
             {move || job.get().map(|j| view! { <Progress job=j /> })}
@@ -853,12 +853,12 @@ fn Live(profile: Profile, antenna: Memo<Antenna>) -> impl IntoView {
     view! {
         <div class="soft" style=SOFT>
             <div style="display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap">
-                <label style=format!("{FLD}; flex: 0 1 200px")><span class="lbl">"SWEEP"</span>
-                    <select class="inp" on:change=move |x| sweep.set(value_of(&x))>{names.into_iter().map(|n| { let (n2, n3) = (n.clone(), n.clone()); view! { <option value=n2 prop:selected=move || sweep.get() == n3>{n}</option> } }).collect_view()}</select></label>
-                <button class=move || if on.get() { "btn br" } else { "btn bp" } on:click=move |_| on.set(!on.get_untracked())>{move || if on.get() { "Stop" } else { "Start" }}</button>
+                <label style=format!("{FLD}; flex: 0 1 200px")><span class="ss-label">"Sweep"</span>
+                    <select class="ss-input" on:change=move |x| sweep.set(value_of(&x))>{names.into_iter().map(|n| { let (n2, n3) = (n.clone(), n.clone()); view! { <option value=n2 prop:selected=move || sweep.get() == n3>{n}</option> } }).collect_view()}</select></label>
+                <button class=move || if on.get() { "ss-btn ss-btn-danger" } else { "ss-btn ss-btn-primary" } on:click=move |_| on.set(!on.get_untracked())>{move || if on.get() { "Stop" } else { "Start" }}</button>
                 <span style="font-size: 12px; color: var(--muted)">"For trimming an antenna, or wiggling connectors to find a bad one. Transmitting is held while it runs."</span>
             </div>
-            {move || { let x = e.get(); (!x.is_empty()).then(|| view! { <div role="alert" style="font-size: 13px; color: #B0001A">{x}</div> }) }}
+            {move || { let x = e.get(); (!x.is_empty()).then(|| view! { <div role="alert" style="font-size: 13px; color: var(--bad-ink)">{x}</div> }) }}
             {move || frame.get().filter(|f| !f.f.is_empty()).map(|f| { let (lo, hi) = (f.f[0], f.f[f.f.len() - 1]);
                 view! {
                     <SwrPlot curves=vec![curve(&f.f, &f.swr, "now")] lo=lo hi=hi markers=f.markers.clone() height=220.0 />
@@ -916,36 +916,36 @@ fn Settings(
     view! {
         <div class="soft" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 12px">
             <div style="display: flex; gap: 10px; flex-wrap: wrap">
-                <label style=format!("{FLD}; flex: 1 1 160px")><span class="lbl">"JUDGED AS"</span>
-                    <select class="inp" on:change=move |e| p.update(|x| x.kind = value_of(&e))>
+                <label style=format!("{FLD}; flex: 1 1 160px")><span class="ss-label">"Judged as"</span>
+                    <select class="ss-input" on:change=move |e| p.update(|x| x.kind = value_of(&e))>
                         <option value="multiband" prop:selected=move || p.get().kind == "multiband">"Multiband, tuner-fed"</option><option value="resonant" prop:selected=move || p.get().kind == "resonant">"Resonant"</option><option value="broadband" prop:selected=move || p.get().kind == "broadband">"Broadband (TV)"</option></select></label>
-                <label style=format!("{FLD}; flex: 1 1 130px")><span class="lbl">"COAX"</span>
-                    <select class="inp" on:change=move |e| { let k = value_of(&e); let vf = coax2.iter().find(|c| c.0 == k).map(|c| c.1.vf); p.update(|x| { x.coax.kind = k; if let Some(v) = vf { x.coax.vf = v; } }); }>
+                <label style=format!("{FLD}; flex: 1 1 130px")><span class="ss-label">"Coax"</span>
+                    <select class="ss-input" on:change=move |e| { let k = value_of(&e); let vf = coax2.iter().find(|c| c.0 == k).map(|c| c.1.vf); p.update(|x| { x.coax.kind = k; if let Some(v) = vf { x.coax.vf = v; } }); }>
                         {coax.into_iter().map(|(k, c)| { let k2 = k.clone(); view! { <option value=k prop:selected=move || p.get().coax.kind == k2>{c.label}</option> } }).collect_view()}</select></label>
-                <label style=format!("{FLD}; flex: 0 1 110px")><span class="lbl">"COAX LENGTH, FT"</span>
-                    <input class="inp" inputmode="decimal" prop:value=move || p.get().coax.length_ft.map(js).unwrap_or_default() placeholder="from the echo" on:input=move |e| { let v = value_of(&e); p.update(|x| x.coax.length_ft = if v.is_empty() { None } else { Some(num(v)) }); } /></label>
-                <label style=format!("{FLD}; flex: 0 1 90px")><span class="lbl">"VELOCITY"</span>
-                    <input class="inp" inputmode="decimal" prop:value=move || js(p.get().coax.vf) on:input=move |e| p.update(|x| x.coax.vf = num(value_of(&e))) /></label>
-                <label style=format!("{FLD}; flex: 0 1 80px")><span class="lbl">"Z0, Ω"</span>
-                    <input class="inp" inputmode="decimal" prop:value=move || js(p.get().z0) on:input=move |e| p.update(|x| x.z0 = num(value_of(&e))) /></label>
-                <label style=format!("{FLD}; flex: 0 1 80px")><span class="lbl">"READS"</span>
-                    <input class="inp" inputmode="numeric" prop:value=move || js(p.get().average) on:input=move |e| p.update(|x| x.average = num(value_of(&e))) /></label>
-                <label style=format!("{FLD}; flex: 0 1 140px")><span class="lbl">"USUAL PLACE"</span>
-                    <input class="inp" list="vna-places" prop:value=move || p.get().location on:input=move |e| p.update(|x| x.location = value_of(&e)) /></label>
-                <label style=format!("{FLD}; flex: 1 1 140px")><span class="lbl">"MARKERS, MHZ"</span>
-                    <input class="inp" prop:value=move || markers.get() on:input=move |e| markers.set(value_of(&e)) placeholder="146.52, 446" /></label>
+                <label style=format!("{FLD}; flex: 0 1 110px")><span class="ss-label">"Coax length, ft"</span>
+                    <input class="ss-input" inputmode="decimal" prop:value=move || p.get().coax.length_ft.map(js).unwrap_or_default() placeholder="from the echo" on:input=move |e| { let v = value_of(&e); p.update(|x| x.coax.length_ft = if v.is_empty() { None } else { Some(num(v)) }); } /></label>
+                <label style=format!("{FLD}; flex: 0 1 90px")><span class="ss-label">"Velocity"</span>
+                    <input class="ss-input" inputmode="decimal" prop:value=move || js(p.get().coax.vf) on:input=move |e| p.update(|x| x.coax.vf = num(value_of(&e))) /></label>
+                <label style=format!("{FLD}; flex: 0 1 80px")><span class="ss-label">"Z0, Ω"</span>
+                    <input class="ss-input" inputmode="decimal" prop:value=move || js(p.get().z0) on:input=move |e| p.update(|x| x.z0 = num(value_of(&e))) /></label>
+                <label style=format!("{FLD}; flex: 0 1 80px")><span class="ss-label">"Reads"</span>
+                    <input class="ss-input" inputmode="numeric" prop:value=move || js(p.get().average) on:input=move |e| p.update(|x| x.average = num(value_of(&e))) /></label>
+                <label style=format!("{FLD}; flex: 0 1 140px")><span class="ss-label">"Usual place"</span>
+                    <input class="ss-input" list="vna-places" prop:value=move || p.get().location on:input=move |e| p.update(|x| x.location = value_of(&e)) /></label>
+                <label style=format!("{FLD}; flex: 1 1 140px")><span class="ss-label">"Markers, MHz"</span>
+                    <input class="ss-input" prop:value=move || markers.get() on:input=move |e| markers.set(value_of(&e)) placeholder="146.52, 446" /></label>
             </div>
             <div style="display: flex; flex-direction: column; gap: 6px">
-                <span class="lbl">"BANDS (EACH GETS ITS OWN ZOOMED SWEEP)"</span>
+                <span class="ss-label">"Bands (each gets its own zoomed sweep)"</span>
                 <div style="display: flex; gap: 6px; flex-wrap: wrap">{ham.iter().cloned().map(|b| { let (b1, b2, b3, h2) = (b.clone(), b.clone(), b.clone(), ham2.clone());
-                    view! { <button type="button" class=move || if p.get().bands.contains(&b1) { "chip info" } else { "chip" } style="border: 0; cursor: pointer" on:click=move |_| p.update(|x| { x.bands = if x.bands.contains(&b2) { x.bands.iter().filter(|y| **y != b2).cloned().collect() } else { h2.iter().filter(|y| **y == b2 || x.bands.contains(*y)).cloned().collect() }; }) aria-pressed=move || p.get().bands.contains(&b3).to_string()>{b}</button> } }).collect_view()}</div>
+                    view! { <button type="button" class=move || if p.get().bands.contains(&b1) { "ss-tag ss-info" } else { "ss-tag" } style="border: 0; cursor: pointer" on:click=move |_| p.update(|x| { x.bands = if x.bands.contains(&b2) { x.bands.iter().filter(|y| **y != b2).cloned().collect() } else { h2.iter().filter(|y| **y == b2 || x.bands.contains(*y)).cloned().collect() }; }) aria-pressed=move || p.get().bands.contains(&b3).to_string()>{b}</button> } }).collect_view()}</div>
             </div>
             {move || { let x = p.get(); view! { <div style="font-size: 12px; color: var(--muted)">"Other sweeps: "{{ let s = x.sweeps.iter().map(|s| format!("{} ({}-{} MHz, {} points)", s.name, js(s.start), js(s.stop), js(s.points))).collect::<Vec<_>>().join(", "); if s.is_empty() { "none".to_string() } else { s } }}{x.dtf_sweep.as_ref().map(|d| format!("; distance to fault from {d}")).unwrap_or_default()}". A new or changed sweep needs a fresh calibration."</div> } }}
             <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
-                <select class="inp" aria-label="Template" style="width: auto" on:change=move |e| tpl.set(value_of(&e))><option value="">"Start from a template..."</option>{templates.into_iter().map(|(k, l)| view! { <option value=k>{l}</option> }).collect_view()}</select>
-                <button class="btn" disabled=move || tpl.get().is_empty() on:click=move |_| { let t = tpl.get_untracked(); spawn_local(act(err, async move { let r = vna::save_profile(id, &json!({ "template": t })).await.map_err(es)?; markers.sset(r.markers.iter().map(|m| js(*m)).collect::<Vec<_>>().join(", ")); p.sset(r); Ok(()) })); }>"Apply template"</button>
+                <select class="ss-input" aria-label="Template" style="width: auto" on:change=move |e| tpl.set(value_of(&e))><option value="">"Start from a template..."</option>{templates.into_iter().map(|(k, l)| view! { <option value=k>{l}</option> }).collect_view()}</select>
+                <button class="ss-btn" disabled=move || tpl.get().is_empty() on:click=move |_| { let t = tpl.get_untracked(); spawn_local(act(err, async move { let r = vna::save_profile(id, &json!({ "template": t })).await.map_err(es)?; markers.sset(r.markers.iter().map(|m| js(*m)).collect::<Vec<_>>().join(", ")); p.sset(r); Ok(()) })); }>"Apply template"</button>
                 <div style="flex: 1"></div>
-                <button class="btn bp" on:click=move |_| save()>"Save"</button>
+                <button class="ss-btn ss-btn-primary" on:click=move |_| save()>"Save"</button>
             </div>
         </div>
     }
@@ -1039,7 +1039,7 @@ fn ScanView(an: Analysis) -> impl IntoView {
         cs.extend(overlay(an, &s.name));
         view! { <SwrPlot title=format!("{} · {} to {} MHz", s.name, fmt_mhz(s.start), fmt_mhz(s.stop)) curves=cs lo=s.start hi=s.stop bands=bands height=h /> }
     };
-    let head_chip = match &an.verdict { Some(v) => { let (c, l) = level(v); view! { <span class=c>{l}" against earlier scans"</span> }.into_any() } None => view! { <span class="chip">"First scan from the "{an.scan.location.clone()}": the baseline"</span> }.into_any() };
+    let head_chip = match &an.verdict { Some(v) => { let (c, l) = level(v); view! { <span class=c>{l}" against earlier scans"</span> }.into_any() } None => view! { <span class="ss-tag">"First scan from the "{an.scan.location.clone()}": the baseline"</span> }.into_any() };
     let legend = roles.iter().map(|r| { let (col, label, dash) = role(r); let extra = if r != "now" { an.comparisons.iter().find(|c| &c.role == r).map(|c| format!(" {}", when(&c.scan.taken))).unwrap_or_default() } else { String::new() };
         view! { <span style="display: flex; align-items: center; gap: 6px"><span style=format!("width: 16px; border-top: 2px {} {}", if dash.is_some() { "dashed" } else { "solid" }, col)></span>{label}{extra}</span> } }).collect_view();
     let find_v = (!findings.is_empty()).then(|| view! { <div class="soft" style="padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; font-size: 13px">
@@ -1054,16 +1054,16 @@ fn ScanView(an: Analysis) -> impl IntoView {
                 else if let Some(r) = a.swr_range { let g = a.gated.clone().unwrap_or_default(); view! { <span title=format!("The far end's own reflection, picked out by its distance, over {} to {} MHz; the range is the coax losing 20 % less to 20 % more than its datasheet", fmt_mhz(g.lo / 1e6), fmt_mhz(g.hi / 1e6))>{range_swr(r)}</span> }.into_any() }
                 else { fmt_swr(a.swr_antenna).into_any() });
             let reach = b.at_antenna.as_ref().map(|a| if a.uncertain { String::new() } else if let Some(r) = a.reach_range { format!("{:.0} to {:.0}%", r.0, r.1) } else { format!("{:.0}%", a.reach_pct) });
-            view! { <tr style="border-top: 1px solid var(--line2)">
+            view! { <tr style="border-top: 1px solid var(--line)">
                 <td style="padding: 6px 12px; font-weight: 600">{b.band.clone()}</td>
                 <td style=TD>{fmt_swr(b.swr_lo)}" / "{fmt_swr(b.swr_mid)}" / "{fmt_swr(b.swr_hi)}</td>
                 <td style=TD title=z_text(&b.z_best)>{fmt_swr(b.swr_best)}" @ "{fmt_mhz(b.f_best)}</td>
                 {any_ant.then(|| view! { <td style=TD>{far}</td> })}
                 {any_ant.then(|| view! { <td style=TD>{reach}</td> })}
-                <td style="padding: 6px 12px; color: var(--ink2)">{band_cell(b, &kind)}</td>
+                <td style="padding: 6px 12px; color: var(--ink-2)">{band_cell(b, &kind)}</td>
             </tr> } }).collect_view();
         view! { <div style="overflow-x: auto">
-            <table style="width: 100%; border-collapse: collapse; font-size: 13px">
+            <table class="ss-table" style="width: 100%; border-collapse: collapse; font-size: 13px">
                 <thead><tr><th>"Band"</th><th>"SWR low / mid / high"</th><th>"Best"</th>{any_ant.then(|| view! { <th title="At the band centre, at the far end of the coax">"At the coax's far end"</th> })}{any_ant.then(|| view! { <th title="Share of the power leaving the radio (or tuner) that reaches the far end of the coax; tuner, ladder line and choke losses are not in it">"Reaches the far end"</th> })}<th>{if kind == "multiband" { "Tuner" } else { "Notes" }}</th></tr></thead>
                 <tbody>{rows}</tbody>
             </table>{note}</div> }
@@ -1127,13 +1127,13 @@ fn ScanView(an: Analysis) -> impl IntoView {
         <div style="display: flex; flex-direction: column; gap: 14px">
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
                 <span style="font-size: 14px; font-weight: 600">{when(&an.scan.taken)}</span>
-                <span class="chip">"at the "{an.scan.location.clone()}</span>
+                <span class="ss-tag">"at the "{an.scan.location.clone()}</span>
                 <span style="font-size: 12px; color: var(--muted)">{an.scan.source_label.clone()}{if an.scan.note.is_empty() { String::new() } else { format!(" · {}", an.scan.note) }}</span>
                 <div style="flex: 1"></div>
                 {head_chip}
-                <a class="btn" style="height: 26px; font-size: 12px" href=format!("/api/vna/scans/{sid}.s1p") download=format!("{ant}-{taken}.s1p")>".s1p"</a>
+                <a class="ss-btn" style="height: 26px; font-size: 12px" href=format!("/api/vna/scans/{sid}.s1p") download=format!("{ant}-{taken}.s1p")>".s1p"</a>
             </div>
-            <div style="display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--ink2)">{legend}</div>
+            <div style="display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--ink-2)">{legend}</div>
             {find_v}{table}{spikes}{markers}{plain}{zoom_v}
             <details>
                 <summary style="cursor: pointer; font-size: 13px; font-weight: 600">{sum_label}</summary>
@@ -1158,7 +1158,7 @@ fn History(
     let list = StoredValue::new(list);
     view! {
         <div style="display: flex; flex-direction: column">
-            <span class="lbl" style="padding: 4px 0 6px">"ALL SCANS"</span>
+            <span class="ss-label" style="padding: 4px 0 6px">"All scans"</span>
             {move || { let l = list.get_value(); let take = if all.get() { l.len() } else { 5 }; l.into_iter().take(take).map(|s| {
                 let (s1, s2, s3, s4) = (s.clone(), s.clone(), s.clone(), s.clone());
                 let sid = s.id;
@@ -1166,14 +1166,14 @@ fn History(
                     if confirm(Ask { title: "Delete this scan?".into(), body: Some(format!("{}, at the {}{}. This cannot be undone.", when(&s.taken), s.location, if s.baseline { ". It is the baseline the others are compared with" } else { "" })), action: Some("Delete".into()), danger: true }).await {
                         act(err, async move { vna::remove_scan(s.id).await.map_err(es)?; reload.srun(()); Ok(()) }).await;
                     } }); };
-                view! { <div style=move || format!("display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 34px; border-top: 1px solid var(--line2); font-size: 12px; padding: 0 6px;{}", if sel.get() == Some(sid) { " background: #F4F7FD" } else { "" })>
+                view! { <div style=move || format!("display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 34px; border-top: 1px solid var(--line); font-size: 12px; padding: 0 6px;{}", if sel.get() == Some(sid) { " background: var(--accent-soft)" } else { "" })>
                     <button type="button" class="linkbtn" aria-current=move || (sel.get() == Some(sid)).then(|| "true") on:click=move |_| pick.run(sid) style="font-weight: 600; width: 150px; color: var(--ink); text-align: left; flex: none">{when(&s.taken)}</button>
-                    <span class="chip" style="height: 20px">{s.location.clone()}</span>
-                    {s.baseline.then(|| view! { <span class="chip info" style="height: 20px">"baseline"</span> })}
-                    {(s.cal != "fresh").then(|| view! { <span class="chip warn" title=s.cal_taken.as_ref().map(|c| format!("Calibrated {}", when(c))).unwrap_or_default() style="height: 20px">{if s.cal == "old" { "old calibration" } else { "calibration unknown" }}</span> })}
+                    <span class="ss-tag" style="height: 20px">{s.location.clone()}</span>
+                    {s.baseline.then(|| view! { <span class="ss-tag ss-info" style="height: 20px">"baseline"</span> })}
+                    {(s.cal != "fresh").then(|| view! { <span class="ss-tag ss-warn" title=s.cal_taken.as_ref().map(|c| format!("Calibrated {}", when(c))).unwrap_or_default() style="height: 20px">{if s.cal == "old" { "old calibration" } else { "calibration unknown" }}</span> })}
                     <span style="flex: 1 1 180px; min-width: min(180px, 100%); color: var(--muted)">{s.note.clone()}</span>
-                    {(!s.baseline).then(|| view! { <button class="btn" style="height: 24px; padding: 0 8px; font-size: 12px" on:click=move |_| { spawn_local(act(err, async move { vna::set_baseline(s1.id).await.map_err(es)?; reload.srun(()); Ok(()) })); }>"Make baseline"</button> })}
-                    <button class="btn" style="height: 24px; padding: 0 8px; font-size: 12px" aria-label=format!("Delete the scan of {}", when(&s2.taken)) on:click=move |_| del()>"Delete"</button>
+                    {(!s.baseline).then(|| view! { <button class="ss-btn" style="height: 24px; padding: 0 8px; font-size: 12px" on:click=move |_| { spawn_local(act(err, async move { vna::set_baseline(s1.id).await.map_err(es)?; reload.srun(()); Ok(()) })); }>"Make baseline"</button> })}
+                    <button class="ss-btn" style="height: 24px; padding: 0 8px; font-size: 12px" aria-label=format!("Delete the scan of {}", when(&s2.taken)) on:click=move |_| del()>"Delete"</button>
                 </div> } }).collect_view() }}
             {(n > 5).then(|| view! { <button type="button" class="linkbtn" style="align-self: flex-start; padding: 8px 6px; font-size: 12px" on:click=move |_| all.update(|a| *a = !*a)>{move || if all.get() { "Show fewer".to_string() } else { format!("Show all {n}") }}</button> })}
         </div>

@@ -60,15 +60,15 @@ fn Tile(
     let cp = (conf as f64 / goal as f64 * 100.0).min(100.0);
     let wp = (worked as f64 / goal as f64 * 100.0).min(100.0);
     view! {
-        <div class="card" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0">
-            <div style="display: flex; align-items: center; gap: 6px"><span class="lbl">{name}</span><div style="flex: 1"></div>{tag}</div>
+        <div class="ss-panel" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; min-width: 0">
+            <div style="display: flex; align-items: center; gap: 6px"><span class="ss-label">{name}</span><div style="flex: 1"></div>{tag}</div>
             <div style="display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap">
                 <span class="m" style="font-size: 28px; font-weight: 600">{n(conf)}</span>
                 <span style="font-size: 13px; color: var(--muted)">"of "{n(goal)}" · "{n(worked)}" worked"</span>
             </div>
-            <div role="img" aria-label=format!("{conf} confirmed, {worked} worked, of {goal}") style="height: 6px; border-radius: 3px; background: #EEEEF0; position: relative; overflow: hidden">
-                <div style=format!("position: absolute; left: 0; top: 0; bottom: 0; width: {wp}%; background: #B9D5F6")></div>
-                <div style=format!("position: absolute; left: 0; top: 0; bottom: 0; width: {cp}%; background: var(--blue)")></div>
+            <div role="img" aria-label=format!("{conf} confirmed, {worked} worked, of {goal}") style="height: 6px; border-radius: 3px; background: var(--sunken); position: relative; overflow: hidden">
+                <div style=format!("position: absolute; left: 0; top: 0; bottom: 0; width: {wp}%; background: var(--worked)")></div>
+                <div style=format!("position: absolute; left: 0; top: 0; bottom: 0; width: {cp}%; background: var(--accent-ink)")></div>
             </div>
             <div style="font-size: 12px; color: var(--muted)">{next}</div>
             {(!scope.is_empty()).then(|| view! { <div style="font-size: 11px; color: var(--muted)">{scope.clone()}</div> })}
@@ -76,11 +76,11 @@ fn Tile(
     }
 }
 fn legend(bg: &'static str, label: &'static str, border: &'static str) -> impl IntoView {
-    view! { <span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink2)"><span style=format!("width: 10px; height: 10px; border-radius: 3px; background: {bg}; border: {border}; box-sizing: border-box")></span>{label}</span> }
+    view! { <span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2)"><span style=format!("width: 10px; height: 10px; border-radius: 3px; background: {bg}; {}box-sizing: border-box", if border.is_empty() { String::new() } else { format!("border: {border}; ") })></span>{label}</span> }
 }
 fn chip_goal(done: bool, via: &str, enough: &str, warn_text: String, cls: &'static str) -> AnyView {
     if done {
-        view! { <span class="chip ok" title=enough.to_string()>{if via == "lotw" { "Qualifies" } else { "Goal reached" }}</span> }.into_any()
+        view! { <span class="ss-tag ss-good" title=enough.to_string()>{if via == "lotw" { "Qualifies" } else { "Goal reached" }}</span> }.into_any()
     } else {
         view! { <span class=cls>{warn_text}</span> }.into_any()
     }
@@ -139,24 +139,24 @@ fn AwardDetail(
     let status = move || {
         d.get().map(|d| {
             if d.confirmed {
-                ("chip ok", "Confirmed")
+                ("ss-tag ss-good", "Confirmed")
             } else if d.worked {
-                ("chip warn", "Worked, not confirmed")
+                ("ss-tag ss-warn", "Worked, not confirmed")
             } else {
-                ("chip info", "Missing")
+                ("ss-tag ss-info", "Missing")
             }
         })
     };
     let (name1, band1, kind_n) = (name.clone(), band_s.clone(), kind.clone());
     let kind_s = kind.clone();
     view! {
-        <section node_ref=el class="card" aria-label=format!("{name} details") style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 70px; box-shadow: 0 0 0 2px #D6E8FB">
+        <section node_ref=el class="ss-panel" aria-label=format!("{name} details") style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 70px; box-shadow: 0 0 0 2px var(--accent-ink)">
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
                 <span style="font-size: 18px; font-weight: 700">{name1}</span>
                 <span style="font-size: 13px; color: var(--muted)">{kind_name}{if band1.is_empty() { String::new() } else { format!(" on {}", band(&band1)) }}</span>
                 {move || status().map(|(c, t)| view! { <span class=c>{t}</span> })}
                 <div style="flex: 1"></div>
-                <button type="button" class="btn" on:click=move |_| close.run(())>"Close"</button>
+                <button type="button" class="ss-btn" on:click=move |_| close.run(())>"Close"</button>
             </div>
             {move || {
                 let Some(d) = d.get() else {
@@ -168,26 +168,26 @@ fn AwardDetail(
                     else if let Some(Some(h)) = cs.data.clone() { view! { <div style="font-size: 13px; color: var(--muted)">{if h.unknown { NOT_CHECKED.to_string() } else { format!("Hidden while you log {} as not assisted.", h.title) }}</div> }.into_any() }
                     else if d.spots.is_empty() { view! { <div style="font-size: 13px; color: var(--muted)">"Nobody spotted right now."{if kind_n == "state" { " A spot shows here once its state is known, from its park or from a callsign lookup." } else { "" }}</div> }.into_any() }
                     else { d.spots.iter().take(8).map(|s| { let (c, f, m) = (s.call.clone(), s.freq, s.mode.clone()); view! {
-                        <div style="display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line2); font-size: 13px">
+                        <div style="display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px">
                             <div style="flex: 1; min-width: 0"><CallLink call=c freq=f / 1000.0 mode=m /><div class="m" style="font-size: 12px; color: var(--muted)">{spot_freq(s.freq)}" "{s.mode.clone()}{s.park.as_ref().map(|p| format!(" · {p}")).unwrap_or_default()}</div></div>
                             {buttons_for(tw, s)}
                         </div> } }).collect_view().into_any() };
                 let n_contacts = d.contacts.len();
                 let more = (d.live && matches!(cs.data, Some(None)) && d.spots.len() > 8).then(|| view! { <div style="font-size: 12px; color: var(--muted); padding-top: 6px">"and "{d.spots.len() - 8}" more"</div> });
-                let lbl = if d.total > 0 { format!("{} {} IN THE LOG", n(d.total), if d.total == 1 { "CONTACT" } else { "CONTACTS" }) } else { "IN THE LOG".to_string() };
+                let lbl = if d.total > 0 { format!("{} {} in the log", n(d.total), if d.total == 1 { "contact" } else { "contacts" }) } else { "In the log".to_string() };
                 let contacts: AnyView = if d.total == 0 { view! { <div style="font-size: 13px; color: var(--muted)">"No contact counts for it yet."</div> }.into_any() } else { view! {
                     <div style="max-height: 280px; overflow-y: auto">
                         {d.contacts.clone().into_iter().map(|c| { let chip = if c.confirmed { format!("Confirmed · {}", [c.lotw.unwrap_or(false).then_some("LoTW"), c.qrz.unwrap_or(false).then_some("QRZ")].into_iter().flatten().collect::<Vec<_>>().join(" + ")) } else if c.derived { "State from lookup".to_string() } else { "Not confirmed".to_string() };
-                            view! { <div style="display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line2); font-size: 13px">
-                                <div style="flex: 1; min-width: 0"><CallLink call=c.call.clone() />" "<span style="color: var(--ink2)">{band(&c.band)}" "{c.mode.clone()}</span><div style="font-size: 12px"><A to=format!("/qso/{}", c.id)>{date(&c.time)}</A></div></div>
-                                <span class=if c.confirmed { "chip ok" } else { "chip warn" } title=c.derived.then_some("The state comes from the callsign lookup, so it counts as worked only")>{chip}</span>
+                            view! { <div style="display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px">
+                                <div style="flex: 1; min-width: 0"><CallLink call=c.call.clone() />" "<span style="color: var(--ink-2)">{band(&c.band)}" "{c.mode.clone()}</span><div style="font-size: 12px"><A to=format!("/qso/{}", c.id)>{date(&c.time)}</A></div></div>
+                                <span class=if c.confirmed { "ss-tag ss-good" } else { "ss-tag ss-warn" } title=c.derived.then_some("The state comes from the callsign lookup, so it counts as worked only")>{chip}</span>
                             </div> } }).collect_view()}
                         {(d.total > n_contacts as i64).then(|| view! { <div style="font-size: 12px; color: var(--muted); padding-top: 6px">"The newest "{n_contacts}" are shown."</div> })}
                     </div> }.into_any() };
                 view! {
                     <div style="display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start">
-                        <div style="flex: 1 1 340px; min-width: 0"><div class="lbl" style="margin-bottom: 4px">"ON THE AIR NOW"</div>{spots_view}{more}</div>
-                        <div style="flex: 1 1 340px; min-width: 0"><div class="lbl" style="margin-bottom: 4px">{lbl}</div>{contacts}</div>
+                        <div style="flex: 1 1 340px; min-width: 0"><div class="ss-label" style="margin-bottom: 4px">"On the air now"</div>{spots_view}{more}</div>
+                        <div style="flex: 1 1 340px; min-width: 0"><div class="ss-label" style="margin-bottom: 4px">{lbl}</div>{contacts}</div>
                     </div> }.into_any()
             }}
         </section>
@@ -246,13 +246,13 @@ pub fn Awards() -> impl IntoView {
             @media (max-width: 560px) { .aw-states { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
             .aw-cell { height: 34px; min-width: 0; padding: 0; border-radius: 7px; font-size: 12px; font-weight: 600; box-sizing: border-box; cursor: pointer; }
             .aw-cell[aria-pressed=true] { outline: 2px solid var(--ink); outline-offset: 1px; }
-            .aw-link { border: 0; background: none; padding: 0; font: inherit; font-weight: 500; color: var(--link); cursor: pointer; text-align: left; }
+            .aw-link { border: 0; background: none; padding: 0; font: inherit; font-weight: 500; color: var(--accent-ink); cursor: pointer; text-align: left; }
             .aw-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
             @media (max-width: 1100px) { .aw-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
             @media (max-width: 560px) { .aw-tiles { grid-template-columns: minmax(0, 1fr); } }"</style>
         <header style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
             <h1>"Awards"</h1>
-            <label class="btn" style="padding-right: 6px">
+            <label class="ss-btn" style="padding-right: 6px">
                 <span style="color: var(--muted)">"Counting from"</span>
                 <select aria-label="Station" on:change=move |e| set_station.run(value_of(&e)) style="border: 0; background: transparent; font: inherit; font-size: 13px; font-weight: 500; color: var(--ink); cursor: pointer; padding: 0; max-width: 240px">
                     <option value="" selected=move || station.get().is_empty()>"Live station"{live_name}</option>
@@ -266,7 +266,7 @@ pub fn Awards() -> impl IntoView {
         {move || {
             let st = awl.state.get();
             let Some(d) = st.data else {
-                return view! { <section class="card">{match st.error { Some(e) => view! { <Failed error=e retry=awl.reloader() /> }.into_any(), None => view! { <Loading /> }.into_any() }}</section> }.into_any();
+                return view! { <section class="ss-panel">{match st.error { Some(e) => view! { <Failed error=e retry=awl.reloader() /> }.into_any(), None => view! { <Loading /> }.into_any() }}</section> }.into_any();
             };
             let dx = d.dxcc.clone();
             let v = via.get();
@@ -321,9 +321,9 @@ pub fn Awards() -> impl IntoView {
             let open = !pkey.is_empty() && ["dxcc", "state", "zone", "grid"].contains(&pkind.as_str());
             let open_name = if !open { String::new() } else if pkind == "dxcc" { dx.entities.iter().find(|e| e.dxcc == pkey).map(|e| e.country.clone()).filter(|c| !c.is_empty()).or_else(|| miss.state.get().data.and_then(|m| m.entities.iter().find(|e| e.dxcc == pkey).map(|e| e.country.clone()))).unwrap_or_else(|| format!("DXCC {pkey}")) } else if pkind == "zone" { format!("Zone {pkey}") } else { pkey.clone() };
             let open_band = if !open { String::new() } else if pkind == "grid" { pband.clone() } else if pkind == "state" { wb.clone() } else { String::new() };
-            let state_style = |s: &str| if conf.contains(s) { "background: var(--blue); color: #fff; border: 1.5px solid var(--blue)" } else if worked.contains(s) { "background: #B9D5F6; color: #0B3E78; border: 1.5px solid #B9D5F6" } else { "background: #fff; color: var(--ink2); border: 1.5px solid #C7C7CC" };
+            let state_style = |s: &str| if conf.contains(s) { "background: var(--accent-ink); color: var(--surface); border: 1.5px solid var(--accent-ink)" } else if worked.contains(s) { "background: var(--worked); color: var(--worked-ink); border: 1.5px solid var(--worked)" } else { "background: var(--surface); color: var(--ink-2); border: 1.5px solid var(--line-strong)" };
             let station_v = station.get();
-            let dx_tag = if dx.confirmed >= 100 { chip_goal(true, &v, enough, String::new(), "") } else { view! { <span class="chip info">"In progress"</span> }.into_any() };
+            let dx_tag = if dx.confirmed >= 100 { chip_goal(true, &v, enough, String::new(), "") } else { view! { <span class="ss-tag ss-info">"In progress"</span> }.into_any() };
             let was_next = if !needed.is_empty() { format!("{} still needed{}", list_of(&needed, 6), if waiting.is_empty() { String::new() } else { format!(". {} waiting for a confirmation", waiting.len()) }) } else if !waiting.is_empty() { format!("{} worked, waiting for a confirmation", waiting.join(", ")) } else { "All 50 states confirmed".into() };
             let vucc_next = if vucc.1.worked == 0 { format!("No grids logged on {} yet", band(&vucc.0)) } else if vucc_waiting > 0 { format!("{vucc_waiting} {} waiting for a confirmation", if vucc_waiting == 1 { "grid" } else { "grids" }) } else { "Every worked grid confirmed".into() };
             let waz_next = if !z_needed.is_empty() { if z_needed.len() == 40 { "No zones worked yet".to_string() } else { format!("Zones {} never worked{}", list_of(&z_needed, 6), if z_waiting.is_empty() { String::new() } else { format!(". {} waiting for a confirmation", n(z_waiting.len() as i64)) }) } } else if !z_waiting.is_empty() { format!("Zones {} waiting for a confirmation", list_of(&z_waiting, 6)) } else { "All 40 zones confirmed".into() };
@@ -336,88 +336,88 @@ pub fn Awards() -> impl IntoView {
             let dxn = if missing { miss_list.len() } else { entities.len() };
             view! {
                 <div class="aw-tiles">
-                    <Tile name="DXCC MIXED".to_string() conf=dx.confirmed worked=dx.worked goal=DXCC_CURRENT tag=dx_tag next=format!("{next_dx}{}", if dx_waiting > 0 { format!(". {} worked and waiting for a confirmation", n(dx_waiting)) } else { String::new() }) scope=scope_line(d.scope.as_ref().map(|s| &s.dxcc)).unwrap_or_default() />
-                    <Tile name="WORKED ALL STATES".to_string() conf=was_conf worked=was_worked goal=50 tag=chip_goal(was_conf >= 50, &v, enough, format!("{} to go", 50 - was_conf), "chip warn") next=was_next scope=scope_line(d.scope.as_ref().map(|s| &s.was)).unwrap_or_default() />
-                    <Tile name=format!("VUCC · {}", band(&vucc.0).to_uppercase()) conf=vucc.1.confirmed worked=vucc.1.worked goal=vucc.1.goal tag=chip_goal(vucc.1.confirmed >= vucc.1.goal, &v, enough, format!("{} to go", vucc.1.goal - vucc.1.confirmed), "chip info") next=vucc_next scope=scope_line(d.scope.as_ref().map(|s| &s.vucc)).unwrap_or_default() />
-                    <Tile name="WAZ".to_string() conf=z_conf.len() as i64 worked=z_worked.len() as i64 goal=40 tag=chip_goal(z_conf.len() >= 40, &v, enough, format!("{} to go", 40 - z_conf.len()), "chip warn") next=waz_next scope=scope_line(d.scope.as_ref().map(|s| &s.waz)).unwrap_or_default() />
+                    <Tile name="DXCC mixed".to_string() conf=dx.confirmed worked=dx.worked goal=DXCC_CURRENT tag=dx_tag next=format!("{next_dx}{}", if dx_waiting > 0 { format!(". {} worked and waiting for a confirmation", n(dx_waiting)) } else { String::new() }) scope=scope_line(d.scope.as_ref().map(|s| &s.dxcc)).unwrap_or_default() />
+                    <Tile name="Worked All States".to_string() conf=was_conf worked=was_worked goal=50 tag=chip_goal(was_conf >= 50, &v, enough, format!("{} to go", 50 - was_conf), "ss-tag ss-warn") next=was_next scope=scope_line(d.scope.as_ref().map(|s| &s.was)).unwrap_or_default() />
+                    <Tile name=format!("VUCC · {}", band(&vucc.0).to_uppercase()) conf=vucc.1.confirmed worked=vucc.1.worked goal=vucc.1.goal tag=chip_goal(vucc.1.confirmed >= vucc.1.goal, &v, enough, format!("{} to go", vucc.1.goal - vucc.1.confirmed), "ss-tag ss-info") next=vucc_next scope=scope_line(d.scope.as_ref().map(|s| &s.vucc)).unwrap_or_default() />
+                    <Tile name="WAZ".to_string() conf=z_conf.len() as i64 worked=z_worked.len() as i64 goal=40 tag=chip_goal(z_conf.len() >= 40, &v, enough, format!("{} to go", 40 - z_conf.len()), "ss-tag ss-warn") next=waz_next scope=scope_line(d.scope.as_ref().map(|s| &s.waz)).unwrap_or_default() />
                 </div>
                 {(v != "lotw").then(|| view! { <div style="font-size: 13px; color: var(--muted)">{if v == "both" { "Counting a contact confirmed by LoTW or QRZ." } else { "Counting only contacts confirmed on QRZ." }}" DXCC, WAS, VUCC and WAZ applications take LoTW confirmations, not QRZ ones. QRZ confirmations count for QRZ's own awards."</div> })}
                 {if open { view! { <AwardDetail kind=pkind.clone() k=pkey.clone() name=open_name.clone() band_s=open_band.clone() station=station_v.clone() via=v.clone() station_name=name_of(d.station.as_deref().filter(|s| !s.is_empty()).unwrap_or(&station_v)) close=Callback::new(move |_| set_pick.run(String::new())) /> }.into_any() }
                   else { view! { <div style="font-size: 13px; color: var(--muted)">"Tap a state, entity, zone or grid to see who is on the air for it now and the contacts behind it."</div> }.into_any() }}
                 <div style="display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start">
                     <div style="flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
-                        <section class="card" aria-label="Worked All States" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+                        <section class="ss-panel" aria-label="Worked All States" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
                             <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
                                 <h2>"Worked All States"</h2>
-                                <select class="inp" aria-label="WAS band" style="width: auto" on:change=move |e| set_was_band.run(value_of(&e))><option value="" selected=wb.is_empty()>"All bands"</option>{wbopts.iter().map(|b| { let sel = *b == wb; view! { <option value=b.clone() selected=sel>{b.to_lowercase()}</option> } }).collect_view()}</select>
-                                <select class="inp" aria-label="WAS mode" style="width: auto" on:change=move |e| was_mode.set(value_of(&e))><option value="" selected=wm.is_empty()>"All modes"</option>{wmopts.iter().map(|m| { let sel = *m == wm; let label = if m == "DATA" { "Digital".to_string() } else if m == "PHONE" { "Phone".into() } else { m.clone() }; view! { <option value=m.clone() selected=sel>{label}</option> } }).collect_view()}</select>
+                                <select class="ss-input" aria-label="WAS band" style="width: auto" on:change=move |e| set_was_band.run(value_of(&e))><option value="" selected=wb.is_empty()>"All bands"</option>{wbopts.iter().map(|b| { let sel = *b == wb; view! { <option value=b.clone() selected=sel>{b.to_lowercase()}</option> } }).collect_view()}</select>
+                                <select class="ss-input" aria-label="WAS mode" style="width: auto" on:change=move |e| was_mode.set(value_of(&e))><option value="" selected=wm.is_empty()>"All modes"</option>{wmopts.iter().map(|m| { let sel = *m == wm; let label = if m == "DATA" { "Digital".to_string() } else if m == "PHONE" { "Phone".into() } else { m.clone() }; view! { <option value=m.clone() selected=sel>{label}</option> } }).collect_view()}</select>
                                 <div style="flex: 1"></div>
-                                {legend("var(--blue)", "Confirmed", "0")}{legend("#B9D5F6", "Worked", "0")}{legend("transparent", "Needed", "1.5px solid #C7C7CC")}
+                                {legend("var(--accent-ink)", "Confirmed", "")}{legend("var(--worked)", "Worked", "")}{legend("transparent", "Needed", "1.5px solid var(--line-strong)")}
                             </div>
                             <div class="aw-states">
                                 {states.iter().map(|s| { let s = s.clone(); let title = format!("{s}: {}", if conf.contains(&s) { "confirmed" } else if worked.contains(&s) { if derived.contains(&s) { "worked; the state comes from the callsign lookup, not the QSO" } else { "worked, not confirmed" } } else { "needed" }); let pressed = pk == format!("state:{s}"); let st = state_style(&s); let key = format!("state:{s}");
                                     view! { <button type="button" class="m aw-cell" aria-pressed=pressed.to_string() title=title style=st on:click=move |_| set_pick.run(key.clone())>{s.clone()}</button> } }).collect_view()}
                             </div>
-                            <div style="font-size: 13px; color: var(--ink2)">
+                            <div style="font-size: 13px; color: var(--ink-2)">
                                 {(!derived.is_empty()).then(|| view! { <span style="color: var(--muted)">{derived.iter().cloned().collect::<Vec<_>>().join(", ")}": the state comes from the callsign lookup, so it counts as worked only."</span> })}
                                 {d.busted.filter(|b| *b > 0).map(|b| view! { <span style="color: var(--muted)">" "{plural_n(b, "busted call")}" left out."</span> })}
                             </div>
                         </section>
-                        <section class="card" aria-label="DXCC entities" style="overflow: hidden">
+                        <section class="ss-panel" aria-label="DXCC entities" style="overflow: hidden">
                             <div style="display: flex; align-items: center; gap: 8px; padding: 14px 16px 8px; flex-wrap: wrap">
                                 <h2>"DXCC entities"</h2>
                                 <Seg label="DXCC status" value=Signal::derive(move || { let s = dx_show.get(); if ["worked", "waiting", "confirmed", "missing"].contains(&s.as_str()) { s } else { "worked".into() } }) options=pairs(&[("worked", "Worked"), ("waiting", "Not confirmed"), ("confirmed", "Confirmed"), ("missing", "Missing")]) on_change=set_dx_show />
-                                <input class="inp" aria-label="Find an entity" placeholder="Find" prop:value=move || find.get() on:input=move |e| find.set(value_of(&e)) style="width: 120px; height: 30px" />
+                                <input class="ss-input" aria-label="Find an entity" placeholder="Find" prop:value=move || find.get() on:input=move |e| find.set(value_of(&e)) style="width: 120px; height: 30px" />
                                 <div style="flex: 1"></div>
                                 <span style="font-size: 12px; color: var(--muted)">{n(dxn as i64)}" "{if dxn == 1 { "entity" } else { "entities" }}</span>
                             </div>
                             {if missing {
                                 if let (None, Some(e)) = (&miss_state.data, miss_state.error.clone()) { view! { <Failed error=e retry=miss.reloader() /> }.into_any() }
                                 else if miss_state.data.is_none() { view! { <Loading /> }.into_any() }
-                                else if miss_list.is_empty() { view! { <div class="empty">{if !q.is_empty() { "No missing entity matches." } else { "Every current entity is worked." }}</div> }.into_any() }
-                                else { view! { <div style="max-height: 420px; overflow-y: auto; overflow-x: auto"><table>
+                                else if miss_list.is_empty() { view! { <div class="ss-empty">{if !q.is_empty() { "No missing entity matches." } else { "Every current entity is worked." }}</div> }.into_any() }
+                                else { view! { <div style="max-height: 420px; overflow-y: auto; overflow-x: auto"><table class="ss-table">
                                     <thead><tr><th>"Entity"</th><th>"Prefix"</th>{(!narrow.get()).then(|| view! { <th>"Continent"</th> })}<th>"Zone"</th></tr></thead>
                                     <tbody>{miss_list.iter().map(|e| { let key = format!("dxcc:{}", e.dxcc); view! { <tr><td style="white-space: normal"><button type="button" class="aw-link" on:click=move |_| set_pick.run(key.clone())>{e.country.clone()}</button></td><td class="m">{e.prefix.clone()}</td>{(!narrow.get()).then(|| view! { <td>{e.cont.clone()}</td> })}<td class="m">{e.cqz}</td></tr> } }).collect_view()}</tbody>
                                 </table></div> }.into_any() }
-                            } else if entities.is_empty() { view! { <div class="empty">{if !q.is_empty() { "No entity matches." } else if show == "waiting" { "Every worked entity is confirmed." } else { "No entities for this station yet." }}</div> }.into_any() }
+                            } else if entities.is_empty() { view! { <div class="ss-empty">{if !q.is_empty() { "No entity matches." } else if show == "waiting" { "Every worked entity is confirmed." } else { "No entities for this station yet." }}</div> }.into_any() }
                             else { view! { <div style="max-height: 420px; overflow-y: auto; overflow-x: auto">
-                                <table><thead><tr><th>"Entity"</th><th>"Bands"</th><th>"Status"</th></tr></thead>
+                                <table class="ss-table"><thead><tr><th>"Entity"</th><th>"Bands"</th><th>"Status"</th></tr></thead>
                                 <tbody>{entities.iter().map(|e| {
                                     let cb = e.confirmed_bands.clone();
                                     let mut bs = e.bands.clone(); bs.sort_by_key(|b| band_idx(b));
                                     let key = format!("dxcc:{}", e.dxcc);
                                     view! { <tr>
                                         <td style="white-space: normal"><button type="button" class="aw-link" on:click=move |_| set_pick.run(key.clone())>{if e.country.is_empty() { format!("DXCC {}", e.dxcc) } else { e.country.clone() }}</button></td>
-                                        <td style=format!("white-space: normal; min-width: {}px", if narrow.get() { 90 } else { 160 })>{bs.iter().enumerate().map(|(i, b)| { let c = cb.contains(b); view! { <span title=if c { "Confirmed" } else { "Worked, not confirmed" } style=format!("color: {}", if c { "var(--ink)" } else { "#9A3D00" })>{if i > 0 { ", " } else { "" }}{band(b)}</span> } }).collect_view()}</td>
-                                        <td style=format!("white-space: {}", if narrow.get() { "normal" } else { "nowrap" })><span class=if e.confirmed { "chip ok" } else { "chip warn" }>{if e.confirmed { "Confirmed" } else { "Not confirmed" }}</span>
-                                            {(!e.confirmed && e.from_call == Some(true)).then(|| view! { <span class="chip" style="margin: 2px 0" title="No QSO with this entity carries a DXCC field: it comes from the callsign prefix. Check the QSO.">"From the call"</span> })}</td>
+                                        <td style=format!("white-space: normal; min-width: {}px", if narrow.get() { 90 } else { 160 })>{bs.iter().enumerate().map(|(i, b)| { let c = cb.contains(b); view! { <span title=if c { "Confirmed" } else { "Worked, not confirmed" } style=format!("color: {}", if c { "var(--ink)" } else { "var(--warn-ink)" })>{if i > 0 { ", " } else { "" }}{band(b)}</span> } }).collect_view()}</td>
+                                        <td style=format!("white-space: {}", if narrow.get() { "normal" } else { "nowrap" })><span class=if e.confirmed { "ss-tag ss-good" } else { "ss-tag ss-warn" }>{if e.confirmed { "Confirmed" } else { "Not confirmed" }}</span>
+                                            {(!e.confirmed && e.from_call == Some(true)).then(|| view! { <span class="ss-tag" style="margin: 2px 0" title="No QSO with this entity carries a DXCC field: it comes from the callsign prefix. Check the QSO.">"From the call"</span> })}</td>
                                     </tr> } }).collect_view()}</tbody></table>
-                                <div style="font-size: 12px; color: var(--muted); padding: 8px 16px">"Bands in "<span style="color: #9A3D00">"brown"</span>" are worked, not confirmed."</div>
+                                <div style="font-size: 12px; color: var(--muted); padding: 8px 16px">"Bands in "<span style="color: var(--warn-ink)">"brown"</span>" are worked, not confirmed."</div>
                             </div> }.into_any() }}
                         </section>
                     </div>
                     <div style="flex: 0 1 420px; min-width: min(320px, 100%); display: flex; flex-direction: column; gap: 16px">
-                        <section class="card" aria-label="By band" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 8px">
+                        <section class="ss-panel" aria-label="By band" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 8px">
                             <h2>"By band"</h2>
                             {if band_rows.is_empty() { view! { <div style="font-size: 13px; color: var(--muted)">"Nothing counted yet."</div> }.into_any() } else { view! {
-                                <table class="aw-t"><thead><tr><th></th><th colspan="2" style="text-align: center">"DXCC"</th><th colspan="2" style="text-align: center">"States"</th></tr>
+                                <table class="ss-table aw-t"><thead><tr><th></th><th colspan="2" style="text-align: center">"DXCC"</th><th colspan="2" style="text-align: center">"States"</th></tr>
                                     <tr><th>"Band"</th><th>"Worked"</th><th>"Conf."</th><th>"Worked"</th><th>"Conf."</th></tr></thead>
                                 <tbody>{all_bands.iter().map(|b| { let c = band_rows.iter().find(|(x, _)| x.to_uppercase() == *b).map(|x| x.1.clone()).unwrap_or_default(); let st = state_band.get(b);
                                     view! { <tr><td style="font-weight: 500; white-space: nowrap">{band(b)}</td><td class="m">{c.worked}</td><td class="m" style="font-weight: 600">{c.confirmed}</td><td class="m">{st.map_or(0, |s| s.0.len())}</td><td class="m" style="font-weight: 600">{st.map_or(0, |s| s.1.len())}</td></tr> } }).collect_view()}</tbody></table> }.into_any() }}
                         </section>
-                        <section class="card" aria-label="CQ zones" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 10px">
+                        <section class="ss-panel" aria-label="CQ zones" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 10px">
                             <h2>"CQ zones"</h2>
                             <div style="display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 5px">
-                                {(1..=40i64).map(|z| { let st = if z_conf.contains(&z) { "background: var(--blue); color: #fff; border: 1.5px solid var(--blue)" } else if z_worked.contains(&z) { "background: #B9D5F6; color: #0B3E78; border: 1.5px solid #B9D5F6" } else { "background: #fff; color: var(--ink2); border: 1.5px solid #C7C7CC" }; let key = format!("zone:{z}");
+                                {(1..=40i64).map(|z| { let st = if z_conf.contains(&z) { "background: var(--accent-ink); color: var(--surface); border: 1.5px solid var(--accent-ink)" } else if z_worked.contains(&z) { "background: var(--worked); color: var(--worked-ink); border: 1.5px solid var(--worked)" } else { "background: var(--surface); color: var(--ink-2); border: 1.5px solid var(--line-strong)" }; let key = format!("zone:{z}");
                                     view! { <button type="button" class="m aw-cell" aria-pressed=(pk == key).to_string() title=format!("Zone {z}: {}", if z_conf.contains(&z) { "confirmed" } else if z_worked.contains(&z) { "worked, not confirmed" } else { "needed" }) style=st on:click=move |_| set_pick.run(key.clone())>{z}</button> } }).collect_view()}
                             </div>
                         </section>
-                        <section class="card" aria-label="Grids" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 10px">
+                        <section class="ss-panel" aria-label="Grids" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 10px">
                             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap"><h2>"Grids"</h2>
                                 {(d.vucc.len() > 1).then(|| view! { <Seg label="VUCC band" value=vband.clone() options=vopts.clone() on_change=set_vucc_pick /> })}</div>
                             {if vworked_total.grids.is_empty() { view! { <div style="font-size: 13px; color: var(--muted)">"No grids logged on 6m or up yet."</div> }.into_any() } else { view! {
                                 <div style="display: flex; flex-wrap: wrap; gap: 5px; max-height: 190px; overflow-y: auto; padding: 2px">
-                                    {vworked_total.grids.iter().map(|g| { let key = format!("grid:{}:{}", g.grid, vband); let st = if g.confirmed { "background: var(--blue); color: #fff; border: 0" } else { "background: #B9D5F6; color: #0B3E78; border: 0" };
+                                    {vworked_total.grids.iter().map(|g| { let key = format!("grid:{}:{}", g.grid, vband); let st = if g.confirmed { "background: var(--accent-ink); color: var(--surface); border: 0" } else { "background: var(--worked); color: var(--worked-ink); border: 0" };
                                         view! { <button type="button" class="m aw-cell" aria-pressed=(pk == key).to_string() title=if g.confirmed { "Confirmed" } else { "Worked, not confirmed" } style=format!("width: 54px; height: 30px; {st}") on:click=move |_| set_pick.run(key.clone())>{g.grid.clone()}</button> } }).collect_view()}
                                 </div> }.into_any() }}
                         </section>

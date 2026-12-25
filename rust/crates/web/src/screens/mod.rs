@@ -26,7 +26,7 @@ pub mod tune;
 
 #[component]
 pub fn NotPorted(name: &'static str) -> impl IntoView {
-    view! { <div class="empty">{name}" is not ported to the Rust app yet: the React app at / has it."</div> }
+    view! { <div class="ss-empty">{name}" is not ported to the Rust app yet: the React app at / has it."</div> }
 }
 pub fn qso_detail(id: i64) -> AnyView {
     view! { <qso_detail::QsoDetail id=id /> }.into_any()

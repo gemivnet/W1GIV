@@ -88,23 +88,23 @@ pub fn HeardMap(
         <div style=format!("position: relative; width: 100%; max-width: {size}px")>
             <svg viewBox=format!("0 0 {size} {size}") role="img" aria-label=format!("Map of {n_pts} stations that heard us") style="width: 100%; height: auto; display: block">
                 <defs><clipPath id=id.clone()><circle cx=half cy=half r=half-14.0 /></clipPath></defs>
-                <circle cx=half cy=half r=half-14.0 fill="#F4F7FB" stroke="#DCE3EC" />
+                <circle cx=half cy=half r=half-14.0 fill="var(--map-sea)" stroke="var(--map-grid-major)" />
                 <g clip-path=format!("url(#{id})")>
-                    <path d=land fill="none" stroke="#B8C0CB" stroke-width="0.8" />
-                    {ring_kms.iter().map(|k| view! { <circle cx=half cy=half r=k * s fill="none" stroke="#E1E6EE" stroke-dasharray="3 3" /> }).collect_view()}
-                    {[0.0, 45.0, 90.0, 135.0].iter().map(|a| { let t = a * R; let r = half - 14.0; view! { <line x1=half - r * t.sin() y1=half + r * t.cos() x2=half + r * t.sin() y2=half - r * t.cos() stroke="#E8ECF2" /> } }).collect_view()}
+                    <path d=land fill="none" stroke="var(--map-coast)" stroke-width="0.8" />
+                    {ring_kms.iter().map(|k| view! { <circle cx=half cy=half r=k * s fill="none" stroke="var(--map-grid-major)" stroke-dasharray="3 3" /> }).collect_view()}
+                    {[0.0, 45.0, 90.0, 135.0].iter().map(|a| { let t = a * R; let r = half - 14.0; view! { <line x1=half - r * t.sin() y1=half + r * t.cos() x2=half + r * t.sin() y2=half - r * t.cos() stroke="var(--map-grid)" /> } }).collect_view()}
                     {sorted.into_iter().map(|(i, r)| { let (x, y) = xy(r.lat.unwrap(), r.lon.unwrap()); let label = format!("{} {}, best {}", r.call, r.km.map(miles).unwrap_or("distance unknown".into()), fmt_snr(r.best));
-                        view! { <circle cx=x cy=y r=move || if hover.get() == Some(i) { 7 } else { 5 } fill=snr_color(r.best) stroke="#fff" stroke-width="2"
+                        view! { <circle cx=x cy=y r=move || if hover.get() == Some(i) { 7 } else { 5 } fill=snr_color(r.best) stroke="var(--map-edge)" stroke-width="2"
                             on:mouseenter=move |_| hover.set(Some(i)) on:mouseleave=move |_| hover.set(None) on:focus=move |_| hover.set(Some(i)) on:blur=move |_| hover.set(None) tabindex="0" aria-label=label style="cursor: default" /> } }).collect_view()}
                 </g>
-                {ring_kms.iter().map(|k| view! { <text x=half + 3.0 y=half - k * s - 3.0 font-size="9" fill="#8A93A0" style="font-family: var(--mono, monospace)">{format!("{} mi", n((k / MI).round() as i64))}</text> }).collect_view()}
-                {["N", "E", "S", "W"].iter().enumerate().map(|(i, c)| { let t = i as f64 * 90.0 * R; let r = half - 5.0; view! { <text x=half + r * t.sin() y=half - r * t.cos() + 3.5 font-size="10" font-weight="600" fill="#6B7380" text-anchor="middle">{*c}</text> } }).collect_view()}
-                <circle cx=half cy=half r="5" fill="#D6001C" stroke="#fff" stroke-width="2" />
+                {ring_kms.iter().map(|k| view! { <text x=half + 3.0 y=half - k * s - 3.0 font-size="9" fill="var(--map-text)" style="font-family: var(--font-mono)">{format!("{} mi", n((k / MI).round() as i64))}</text> }).collect_view()}
+                {["N", "E", "S", "W"].iter().enumerate().map(|(i, c)| { let t = i as f64 * 90.0 * R; let r = half - 5.0; view! { <text x=half + r * t.sin() y=half - r * t.cos() + 3.5 font-size="10" font-weight="600" fill="var(--muted)" text-anchor="middle">{*c}</text> } }).collect_view()}
+                <circle cx=half cy=half r="5" fill="var(--map-home)" stroke="var(--map-edge)" stroke-width="2" />
             </svg>
             {move || hover.get().and_then(|i| pts2.get(i).cloned()).map(|h| {
                 let (x, y) = xy(h.lat.unwrap(), h.lon.unwrap());
                 let (left, top) = (x / size_f * 100.0, y / size_f * 100.0);
-                view! { <div role="tooltip" class="card" style=format!("position: absolute; left: {left}%; top: {top}%; transform: translate({}, -50%); padding: 6px 9px; font-size: 12px; line-height: 1.45; pointer-events: none; white-space: nowrap; z-index: 2", if left > 60.0 { "calc(-100% - 10px)" } else { "10px" })>
+                view! { <div role="tooltip" class="ss-panel" style=format!("position: absolute; left: {left}%; top: {top}%; transform: translate({}, -50%); padding: 6px 9px; font-size: 12px; line-height: 1.45; pointer-events: none; white-space: nowrap; z-index: 2", if left > 60.0 { "calc(-100% - 10px)" } else { "10px" })>
                     <div style="font-weight: 700" class="m">{h.call.clone()}" "<span style="font-weight: 400; color: var(--muted)">{h.grid.clone()}</span></div>
                     <div>{match h.km { Some(k) => format!("{} at {}°", miles(k), h.bearing.map(|b| b.to_string()).unwrap_or_default()), None => "no grid".into() }}" · "{h.country.clone()}</div>
                     <div class="m">"best "{fmt_snr(h.best)}" · last "{fmt_snr(h.snr)}" · "{h.reports}"×"</div>
@@ -122,7 +122,7 @@ pub fn SnrLegend() -> impl IntoView {
         <div style="display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--muted); align-items: center">
             <span>"Best SNR at their end"</span>
             {SNR_STEPS.iter().map(|(_, c, t)| view! { <span style="display: flex; gap: 4px; align-items: center"><span style=format!("width: 10px; height: 10px; border-radius: 5px; background: {c}")></span>{*t}</span> }).collect_view()}
-            <span style="display: flex; gap: 4px; align-items: center"><span style="width: 10px; height: 10px; border-radius: 5px; background: #D6001C"></span>"you"</span>
+            <span style="display: flex; gap: 4px; align-items: center"><span style="width: 10px; height: 10px; border-radius: 5px; background: var(--map-home)"></span>"you"</span>
         </div>
     }
 }
@@ -182,9 +182,9 @@ fn UploadSwitch() -> impl IntoView {
             "nothing decoded yet".into()
         };
         Some(
-            view! { <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink2); flex-wrap: wrap">
+            view! { <label class="ss-check" style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-2); flex-wrap: wrap">
             <input type="checkbox" prop:checked=u.on on:change=flip />"Report what I decode to PSK Reporter"
-            <span style=format!("color: {}", if u.last_error.is_some() { "#9A3D00" } else { "var(--muted)" })>{note}</span></label> },
+            <span style=format!("color: {}", if u.last_error.is_some() { "var(--warn-ink)" } else { "var(--muted)" })>{note}</span></label> },
         )
     }
 }
@@ -208,15 +208,15 @@ pub fn HeardCard(
     );
     let (band_c, mode_c) = (band.clone(), mode.clone());
     view! {
-        <section class="card" aria-label="Heard by" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+        <section class="ss-panel" aria-label="Heard by" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
             <div style="display: flex; align-items: center; gap: 8px">
-                <h2>"Heard by"</h2>{(!band_c.is_empty()).then(|| view! { <span class="chip">{band_c.to_lowercase()}{if mode_c.is_empty() { String::new() } else { format!(" {mode_c}") }}</span> })}<div style="flex: 1"></div>
+                <h2>"Heard by"</h2>{(!band_c.is_empty()).then(|| view! { <span class="ss-tag">{band_c.to_lowercase()}{if mode_c.is_empty() { String::new() } else { format!(" {mode_c}") }}</span> })}<div style="flex: 1"></div>
                 <span style="font-size: 12px; color: var(--muted)">"last "{minutes}" min · PSK Reporter"</span>
             </div>
             <UploadSwitch />
             {move || { let st = r.state.get();
                 match (st.data, st.error) {
-                    (None, Some(_)) => view! { <div style="font-size: 13px; color: #9A3D00">"Could not load PSK Reporter data."</div> }.into_any(),
+                    (None, Some(_)) => view! { <div style="font-size: 13px; color: var(--warn-ink)">"Could not load PSK Reporter data."</div> }.into_any(),
                     (None, None) => view! { <div style="font-size: 13px; color: var(--muted)">"Loading…"</div> }.into_any(),
                     (Some(d), _) if !d.enabled => view! { <div style="font-size: 13px; color: var(--muted)">"PSK Reporter polling is off on the server."</div> }.into_any(),
                     (Some(d), _) => {
@@ -229,15 +229,15 @@ pub fn HeardCard(
                             view! {
                                 {from.filter(|_| map).map(|f| view! { <HeardMap lat=f.lat.unwrap() lon=f.lon.unwrap_or(0.0) receivers=d.receivers.clone() size=size /> })}
                                 {map.then(|| view! { <SnrLegend /> })}
-                                {(bands && !d.bands.is_empty()).then(|| view! { <table class="tbl" style="font-size: 12px"><thead><tr><th>"Band"</th><th>"Stations"</th><th>"Median"</th><th>"Best"</th><th style="text-align: right">"Farthest"</th></tr></thead>
+                                {(bands && !d.bands.is_empty()).then(|| view! { <table class="ss-table" style="font-size: 12px"><thead><tr><th>"Band"</th><th>"Stations"</th><th>"Median"</th><th>"Best"</th><th style="text-align: right">"Farthest"</th></tr></thead>
                                     <tbody>{d.bands.iter().map(|b| view! { <tr><td style="font-weight: 600">{b.band.to_lowercase()}</td><td class="m">{b.receivers}</td><td class="m">{fmt_snr(b.median)}</td><td class="m">{fmt_snr(b.best)}</td><td class="m" style="text-align: right">{b.farthest_km.filter(|k| *k != 0.0).map(miles).unwrap_or_default()}</td></tr> }).collect_view()}</tbody></table> })}
-                                <div class="lbl">"FARTHEST"</div>
+                                <div class="ss-label">"Farthest"</div>
                                 <div style="display: flex; flex-direction: column; gap: 4px; font-size: 12px">
                                     {top.iter().map(|x| view! { <div style="display: flex; gap: 8px"><span class="m" style="font-weight: 600; width: 78px">{x.call.clone()}</span><span style="flex: 1; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{x.country.clone()}</span><span class="m">{miles(x.km.unwrap())}</span><span class="m" style="width: 52px; text-align: right">{fmt_snr(x.best)}</span></div> }).collect_view()}
                                 </div> }.into_any() };
                         view! {
                             <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px">
-                                {stats.into_iter().map(|(k, v)| view! { <div><div class="lbl">{k.to_uppercase()}</div><div class="m" style="font-size: 17px; font-weight: 600">{v}</div></div> }).collect_view()}
+                                {stats.into_iter().map(|(k, v)| view! { <div><div class="ss-label">{k}</div><div class="m" style="font-size: 17px; font-weight: 600">{v}</div></div> }).collect_view()}
                             </div>
                             {body}
                             <div style="font-size: 11px; color: var(--muted)">"Checked "{ago_min(d.ok_at.as_deref())}", every 10 minutes."{d.error.clone().map(|e| format!(" Last try failed: {e}"))}</div>

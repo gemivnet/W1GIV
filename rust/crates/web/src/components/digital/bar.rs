@@ -58,15 +58,15 @@ pub fn PeriodClock(
     let even = move || (now.get() / len()).floor() % 2.0 == 0.0;
     let color = move || {
         if transmitting.get() {
-            "#D6001C"
+            "var(--bad-ink)"
         } else {
-            "#0070E0"
+            "var(--accent-ink)"
         }
     };
     view! {
         <div title=move || format!("{} period: {} s. This one is {}.", mode.get(), num(len() / 1000.0), if even() { "even (1st)" } else { "odd (2nd)" }) style="display: flex; align-items: center; gap: 8px; flex: 1 1 130px; min-width: 120px; max-width: 260px">
             <span class="m" style=move || format!("font-size: 13px; font-weight: 600; color: {}; width: 30px; text-align: right", color())>{move || format!("{}s", num(left()))}</span>
-            <div style="flex: 1; height: 8px; background: var(--soft); border-radius: 4px; overflow: hidden; min-width: 30px">
+            <div style="flex: 1; height: 8px; background: var(--sunken); border-radius: 4px; overflow: hidden; min-width: 30px">
                 <div style=move || format!("width: 100%; height: 100%; background: {}; transform-origin: left; transform: scaleX({})", color(), into() / len())></div>
             </div>
             <span class="m" style="font-size: 11px; color: var(--muted); width: 24px">{move || if transmitting.get() { "TX" } else if even() { "1st" } else { "2nd" }}</span>
@@ -148,7 +148,7 @@ fn ModeBand(
             .unwrap_or_default()
     };
     view! {
-        <select class="inp" aria-label="WSJT-X mode" disabled=move || !online() style="font-weight: 600; width: 86px; padding: 0 6px"
+        <select class="ss-input" aria-label="WSJT-X mode" disabled=move || !online() style="font-weight: 600; width: 86px; padding: 0 28px 0 6px"
             on:change=move |e| {
                 let m = value_of(&e);
                 if let Some(id) = inst.get_untracked().map(|i| i.id) {
@@ -163,9 +163,9 @@ fn ModeBand(
                 all.into_iter().map(|m| { let sel = m == cur; view! { <option selected=sel>{m}</option> } }).collect_view()
             }}
         </select>
-        <select class="inp" aria-label="Band" disabled=move || !rig_ok.get()
+        <select class="ss-input" aria-label="Band" disabled=move || !rig_ok.get()
             title=move || if rig_ok.get() { let b = bands.get(); if b.is_empty() { "Band".to_string() } else { format!("The last hour: {}", b.iter().map(|b| format!("{} {}", b.band.to_lowercase(), if b.text.is_empty() { format!("{} hear you, {} heard", b.hear_you, b.you_hear) } else { b.text.clone() })).collect::<Vec<_>>().join("; ")) } } else { "The radio is not connected, so the band cannot be changed from here".to_string() }
-            style="font-weight: 600; width: 86px; padding: 0 6px" on:change=move |e| tune(value_of(&e))>
+            style="font-weight: 600; width: 86px; padding: 0 28px 0 6px" on:change=move |e| tune(value_of(&e))>
             // the options stay the same elements across polls; only their text and `selected` follow the data, so an open list
             // is not closed under the pointer and the band just picked is not forgotten
             {move || unknown.get().then(|| view! { <option value="" selected=true>{move || st().filter(|s| s.dial_hz > 0.0).map(|s| dial(s.dial_hz)).unwrap_or("Band?".into())}</option> })}
@@ -315,7 +315,7 @@ pub fn ActionBar(
         }
         view! {
             <form class="dg-row" style="gap: 6px" on:submit=move |e| { e.prevent_default(); let w: f64 = watts.get_untracked().trim().parse().unwrap_or(0.0); if w != 0.0 { set_power(w, String::new()); } }>
-                <input class="inp m" aria-label="Power in watts" inputmode="numeric"
+                <input class="ss-input m" aria-label="Power in watts" inputmode="numeric"
                     placeholder=move || match (rig_ok.get(), rig.get().and_then(|r| r.power)) { (true, Some(p)) => format!("{} W", num(p)), _ => "W".to_string() }
                     title="Power in watts: type a number and press Enter" prop:value=move || watts.get() disabled=move || !rig_ok.get()
                     on:input=move |e| watts.set(value_of(&e).chars().filter(|c| c.is_ascii_digit()).take(4).collect()) style="width: 66px; padding: 0 8px" />
@@ -323,9 +323,9 @@ pub fn ActionBar(
                     Some(s) if rig_ok.get() && watts.get().is_empty() && asking.get().is_none() => {
                         let w = s.watts;
                         let why = s.why.clone();
-                        view! { <button class="btn" type="button" title=format!("{} Click to set {} W.", s.why, num(s.watts)) on:click=move |_| set_power(w, why.clone()) style="padding: 0 9px; color: #0058B0; white-space: nowrap">{format!("Try {} W", num(s.watts))}</button> }.into_any()
+                        view! { <button class="ss-btn" type="button" title=format!("{} Click to set {} W.", s.why, num(s.watts)) on:click=move |_| set_power(w, why.clone()) style="padding: 0 9px; color: var(--info-ink); white-space: nowrap">{format!("Try {} W", num(s.watts))}</button> }.into_any()
                     }
-                    _ => view! { <button class="btn" type="submit" disabled=move || !rig_ok.get() || watts.get().is_empty() style="padding: 0 9px">"Set"</button> }.into_any(),
+                    _ => view! { <button class="ss-btn" type="submit" disabled=move || !rig_ok.get() || watts.get().is_empty() style="padding: 0 9px">"Set"</button> }.into_any(),
                 }}
                 {move || (asking.get().is_some() && st().is_some_and(|s| s.transmitting)).then(|| view! { <span role="status" style="font-size: 12px; color: var(--muted); white-space: nowrap">{format!("{} W after TX", num(asking.get().unwrap_or(0.0)))}</span> })}
             </form>
@@ -342,7 +342,7 @@ pub fn ActionBar(
         }
         list.sort_by_key(|n| if *n == 0 { 99 } else { *n });
         view! {
-            <select class="inp" aria-label="Tries before giving up on a station" style="width: auto; padding: 0 6px" title="How many times a station is called before giving up if it does not answer, the first call included. It does not change Call CQ."
+            <select class="ss-input" aria-label="Tries before giving up on a station" style="width: auto; padding: 0 28px 0 6px" title="How many times a station is called before giving up if it does not answer, the first call included. It does not change Call CQ."
                 on:change=move |e| {
                     let n: i64 = value_of(&e).parse().unwrap_or(0);
                     want_tries.set(Some(n));
@@ -358,7 +358,7 @@ pub fn ActionBar(
     };
     let cq_btn = move || -> AnyView {
         if running.get() && cq_armed.get().is_none() {
-            return view! { <button class="btn" on:click=move |_| on_stop_cq.run(()) style="border-color: #9A3D00; color: #9A3D00; font-weight: 600" title="Calling CQ again after each contact. This stops it; a contact under way is finished.">"Stop CQ"</button> }.into_any();
+            return view! { <button class="ss-btn" on:click=move |_| on_stop_cq.run(()) style="border-color: var(--warn-ink); color: var(--warn-ink); font-weight: 600" title="Calling CQ again after each contact. This stops it; a contact under way is finished.">"Stop CQ"</button> }.into_any();
         }
         let armed = cq_armed.get();
         let title = if rig_offline() {
@@ -374,11 +374,11 @@ pub fn ActionBar(
             "WSJT-X has not said its callsign yet".to_string()
         };
         view! {
-            <button class="btn bp" disabled=move || !online.get() || cq.get().is_empty() || rig_offline() on:click=move |_| on_cq.run(())
-                style=if armed.is_some() { "background: #9A3D00; border-color: #9A3D00" } else { "" } title=title>{match &armed { Some(a) => format!("Drop {a}?"), None => "Call CQ".to_string() }}</button>
+            <button class="ss-btn ss-btn-primary" disabled=move || !online.get() || cq.get().is_empty() || rig_offline() on:click=move |_| on_cq.run(())
+                style=if armed.is_some() { "background: var(--warn-ink); border-color: var(--warn-ink); color: var(--surface)" } else { "" } title=title>{match &armed { Some(a) => format!("Drop {a}?"), None => "Call CQ".to_string() }}</button>
         }.into_any()
     };
-    let halt = move || view! { <button class="btn dg-halt" on:click=move |_| on_halt.run(()) title="Stop transmitting now (Esc)" style="padding: 0 16px">"Halt TX"</button> };
+    let halt = move || view! { <button class="ss-btn ss-btn-delete dg-halt" on:click=move |_| on_halt.run(()) title="Stop transmitting now (Esc)" style="padding: 0 16px">"Halt TX"</button> };
     let mode_band = move || -> AnyView {
         if has_inst.get() {
             view! { <ModeBand inst=inst rig_ok=rig_ok bands=bands /> }.into_any()
@@ -399,7 +399,7 @@ pub fn ActionBar(
                 view! {
                     <div class="dg-row" style="flex-wrap: wrap">
                         {mode_band}
-                        {move || st().filter(|s| s.dial_hz > 0.0).map(|s| view! { <span class="chip m" title="Dial frequency">{dial(s.dial_hz)}</span> })}
+                        {move || st().filter(|s| s.dial_hz > 0.0).map(|s| view! { <span class="ss-tag m" title="Dial frequency">{dial(s.dial_hz)}</span> })}
                         {clock}{tries_box}{power}<div style="flex: 1"></div>
                         {cq_btn}{halt}
                     </div>

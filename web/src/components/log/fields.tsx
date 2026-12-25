@@ -63,7 +63,7 @@ export function MineFields({ v, set, defaults }: { v: Pick<Values, 'rig' | 'powe
 
 /** Every box. `defaults` as in MineFields. */
 export function QsoFields({ v, set, defaults, autoFocus }: { v: Values; set: (p: Partial<Values>) => void; defaults?: { rig: string; antenna: string }; autoFocus?: boolean }) {
-  const text = (k: keyof Values, name: string, extra: React.InputHTMLAttributes<HTMLInputElement> = {}, style?: CSSProperties, cls = 'inp') =>
+  const text = (k: keyof Values, name: string, extra: React.InputHTMLAttributes<HTMLInputElement> = {}, style?: CSSProperties, cls = 'ss-input') =>
     label(name, <input className={cls} autoComplete="off" value={v[k]} onChange={(e) => set({ [k]: e.target.value })} {...extra} />, style);
   const setFreq = (t: string) => { const mhz = parseMhz(t), b = mhz ? bandOfMhz(mhz) : ''; set(b ? { freq: t, band: b } : { freq: t }); };
   const setBand = (b: string) => { const mhz = parseMhz(v.freq); set(mhz && bandOfMhz(mhz) !== b ? { band: b, freq: '' } : { band: b }); };
@@ -71,8 +71,8 @@ export function QsoFields({ v, set, defaults, autoFocus }: { v: Values; set: (p:
   const badTime = v.time.trim().length >= 4 && !t;
   return (
     <>
-      {text('call', 'Callsign', { autoFocus, spellCheck: false, onChange: (e) => set({ call: e.target.value.toUpperCase().replace(/\s/g, '') }) }, { gridColumn: 'span 2' }, 'inp m')}
-      {text('date', 'UTC date', { type: 'date', style: { padding: '0 8px' } }, undefined, 'inp m')}
+      {text('call', 'Callsign', { autoFocus, spellCheck: false, onChange: (e) => set({ call: e.target.value.toUpperCase().replace(/\s/g, '') }) }, { gridColumn: 'span 2' }, 'ss-input m')}
+      {text('date', 'UTC date', { type: 'date', style: { padding: '0 8px' } }, undefined, 'ss-input m')}
       {label('UTC time', <input className="ss-input m" autoComplete="off" inputMode="numeric" placeholder="14:32" value={v.time} aria-invalid={badTime}
         onChange={(e) => set({ time: e.target.value })} onBlur={() => { if (t && t !== v.time) set({ time: t }); }} />)}
       <div style={{ gridColumn: '1 / -1', fontSize: 12, color: badTime ? 'var(--warn-ink)' : 'var(--muted)', marginTop: -6 }}>
@@ -85,12 +85,12 @@ export function QsoFields({ v, set, defaults, autoFocus }: { v: Values; set: (p:
       {label('Mode', <select className="ss-input" value={v.mode} onChange={(e) => set({ mode: e.target.value })}>
         <option value="">Pick</option>{pick(MODE_LIST, v.mode).map((m) => <option key={m}>{m}</option>)}
       </select>)}
-      {text('rstSent', 'RST sent', {}, undefined, 'inp m')}
-      {text('rstRcvd', 'RST rcvd', {}, undefined, 'inp m')}
+      {text('rstSent', 'RST sent', {}, undefined, 'ss-input m')}
+      {text('rstRcvd', 'RST rcvd', {}, undefined, 'ss-input m')}
       {text('name', 'Name', {}, { gridColumn: 'span 2' })}
-      {text('grid', 'Grid', { spellCheck: false }, undefined, 'inp m')}
+      {text('grid', 'Grid', { spellCheck: false }, undefined, 'ss-input m')}
       {text('qth', 'QTH')}
-      {text('state', 'State', { maxLength: 3, onChange: (e) => set({ state: e.target.value.toUpperCase() }) }, undefined, 'inp m')}
+      {text('state', 'State', { maxLength: 3, onChange: (e) => set({ state: e.target.value.toUpperCase() }) }, undefined, 'ss-input m')}
       <MineFields v={v} set={set} defaults={defaults} />
       {text('comment', 'Comment', {}, { gridColumn: '1 / -1' })}
     </>

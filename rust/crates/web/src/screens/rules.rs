@@ -263,38 +263,38 @@ pub fn Rules() -> impl IntoView {
         )
     };
     let left = view! {
-        <section class="card" aria-label="Sections" style=left_style>
-            <input class="inp" style="flex-shrink: 0" type="search" placeholder="Search the rules" aria-label="Search Part 97" prop:value=move || q.get() on:input=move |e| set_q.run(value_of(&e)) />
+        <section class="ss-panel" aria-label="Sections" style=left_style>
+            <input class="ss-input" style="flex-shrink: 0" type="search" placeholder="Search the rules" aria-label="Search Part 97" prop:value=move || q.get() on:input=move |e| set_q.run(value_of(&e)) />
             <div style=move || format!("overflow-y: auto; display: flex; flex-direction: column; gap: 12px;{}", if narrow.get() { " max-height: 280px" } else { "" })>
                 {move || {
                     let t = term.get();
                     if t.chars().count() >= 2 {
                         match hits.get() {
-                            Hits::Found(ht, h) if ht == t => if h.is_empty() { view! { <div class="empty">"No section mentions \""{t.clone()}"\"."</div> }.into_any() } else {
+                            Hits::Found(ht, h) if ht == t => if h.is_empty() { view! { <div class="ss-empty">"No section mentions \""{t.clone()}"\"."</div> }.into_any() } else {
                                 let cnt = h.len();
                                 view! {
-                                    <div class="lbl">{cnt}" "{if cnt == 1 { "SECTION" } else { "SECTIONS" }}</div>
+                                    <div class="ss-label">{cnt}" "{if cnt == 1 { "section" } else { "sections" }}</div>
                                     {h.into_iter().map(|h| { let (n1, n2) = (h.num.clone(), h.num.clone()); let tt = t.clone(); view! {
-                                        <A to=format!("/rules?s={}&q={}", enc(&h.num), enc(&tt)) style=format!("text-decoration: none; color: var(--ink); display: block; padding: 6px 8px; border-radius: 8px; background: {}", if n1 == num.get_untracked() { "#E8F1FC" } else { "transparent" })>
+                                        <A to=format!("/rules?s={}&q={}", enc(&h.num), enc(&tt)) attr:aria-current=(h.num == num.get()).then_some("true") style=format!("text-decoration: none; color: var(--ink); display: block; padding: 6px 8px; border-radius: 8px; background: {}", if n1 == num.get_untracked() { "var(--accent-soft)" } else { "transparent" })>
                                             <div style="font-size: 13px; font-weight: 600"><span class="m">{title(&n2)}</span>" "{h.heading.clone()}</div>
                                             {(!h.snippet.is_empty()).then(|| view! { <div style="font-size: 12px; color: var(--muted); margin-top: 2px">{h.snippet.clone()}</div> })}
                                         </A> } }).collect_view()}
                                 }.into_any()
                             },
-                            Hits::Err(et, e) if et == t => view! { <div class="empty" role="alert">"Search failed: "{e}</div> }.into_any(),
-                            _ => view! { <div class="empty">"Searching…"</div> }.into_any(),
+                            Hits::Err(et, e) if et == t => view! { <div class="ss-empty" role="alert">"Search failed: "{e}</div> }.into_any(),
+                            _ => view! { <div class="ss-empty">"Searching…"</div> }.into_any(),
                         }
                     } else {
                         let st = list.state.get();
                         match (st.data, st.error) {
                             (None, Some(e)) => view! { <Failed error=e retry=list.reloader() /> }.into_any(),
                             (None, None) => view! { <Loading /> }.into_any(),
-                            (Some(d), _) if d.subparts.is_empty() => view! { <div class="empty">"No copy of Part 97 yet."</div> }.into_any(),
+                            (Some(d), _) if d.subparts.is_empty() => view! { <div class="ss-empty">"No copy of Part 97 yet."</div> }.into_any(),
                             (Some(d), _) => { let cur = num.get(); d.subparts.into_iter().map(|p| view! {
                                 <div>
-                                    <div class="lbl" style="margin-bottom: 4px">{if p.id == "Appendix" { "APPENDIX".to_string() } else { format!("SUBPART {}", p.id) }}": "{p.title.to_uppercase()}</div>
+                                    <div class="ss-label" style="margin-bottom: 4px">{if p.id == "Appendix" { "Appendix".to_string() } else { format!("Subpart {}", p.id) }}": "{p.title.to_string()}</div>
                                     {p.sections.into_iter().map(|x| { let on = x.num == cur; let app = x.num.starts_with("Appendix"); view! {
-                                        <A to=format!("/rules?s={}", enc(&x.num)) style=format!("display: flex; gap: 8px; padding: 4px 8px; border-radius: 7px; text-decoration: none; font-size: 13px; color: {}; font-weight: {}; background: {}", if x.reserved { "var(--muted)" } else { "var(--ink)" }, if on { 600 } else { 400 }, if on { "#E8F1FC" } else { "transparent" })>
+                                        <A to=format!("/rules?s={}", enc(&x.num)) attr:aria-current=on.then_some("true") style=format!("display: flex; gap: 8px; padding: 4px 8px; border-radius: 7px; text-decoration: none; font-size: 13px; color: {}; font-weight: {}; background: {}", if x.reserved { "var(--muted)" } else { "var(--ink)" }, if on { 600 } else { 400 }, if on { "var(--accent-soft)" } else { "transparent" })>
                                             <span class="m" style=format!("flex: none; min-width: {}px", if app { 0 } else { 52 })>{if app { "App. 1".to_string() } else { x.num.clone() }}</span>
                                             <span>{x.heading.trim_end_matches('.').to_string()}</span>
                                         </A> } }).collect_view()}
@@ -307,44 +307,44 @@ pub fn Rules() -> impl IntoView {
     };
 
     let right = view! {
-        <section class="card" aria-label="Section text" style="padding: 18px 22px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
+        <section class="ss-panel" aria-label="Section text" style="padding: 18px 22px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
             {move || {
                 let d = list.state.get().data;
                 let sec_state = section.state.get();
                 let n = num.get();
                 if empty() {
                     let e = d.as_ref().and_then(|d| d.error.clone()).map(|e| format!("The server could not fetch Part 97 from the eCFR: {e}. ")).unwrap_or_default();
-                    return view! { <div class="empty">{e}"It fetches the rules from the eCFR when it starts and once a week, and shows them here."</div> }.into_any();
+                    return view! { <div class="ss-empty">{e}"It fetches the rules from the eCFR when it starts and once a week, and shows them here."</div> }.into_any();
                 }
                 let body: AnyView = if n.is_empty() || (sec_state.data.is_none() && sec_state.error.is_none()) { view! { <Loading /> }.into_any() }
                 else if let Some(e) = sec_state.error.clone().filter(|_| sec_state.data.is_none()) {
-                    if e.to_lowercase().starts_with("no section") { view! { <div class="empty">{e}"."</div> }.into_any() } else { view! { <Failed error=e retry=section.reloader() /> }.into_any() }
+                    if e.to_lowercase().starts_with("no section") { view! { <div class="ss-empty">{e}"."</div> }.into_any() } else { view! { <Failed error=e retry=section.reloader() /> }.into_any() }
                 } else if let Some(Some(sec)) = sec_state.data {
                     let res = resolve.get();
                     let chip = if sec.subpart.id == "Appendix" { format!("Appendix: {}", sec.subpart.title) } else { format!("Subpart {}: {}", sec.subpart.id, sec.subpart.title) };
                     view! {
                         <div style="display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap">
                             <h2 style="font-size: 20px; font-weight: 700">{if sec.reserved { view! { {format!("{} {}", title(&sec.num), sec.heading)} }.into_any() } else { view! { <span class="m">{title(&sec.num)}</span>" "{sec.heading.clone()} }.into_any() }}</h2>
-                            <span class="chip">{chip}</span>
+                            <span class="ss-tag">{chip}</span>
                             <div style="flex: 1"></div>
-                            <a class="btn" href=sec.ecfr_url.clone() target="_blank" rel="noreferrer">"View on ecfr.gov"</a>
+                            <a class="ss-btn" href=sec.ecfr_url.clone() target="_blank" rel="noreferrer">"View on ecfr.gov"</a>
                         </div>
                         {(!sec.note.trim().is_empty()).then(|| view! {
-                            <aside role="note" aria-label="Station note" style="background: #FFF8E5; border: 1px solid #F1DDA0; border-radius: 10px; padding: 10px 14px; font-size: 14px; color: #5A4300">
-                                <div class="lbl" style="color: #7A5B00; margin-bottom: 3px">"FOR THIS STATION"</div>{sec.note.clone()}
+                            <aside role="note" aria-label="Station note" style="background: var(--info-soft); border: 1px solid var(--info-ink); border-radius: 10px; padding: 10px 14px; font-size: 14px; color: var(--ink)">
+                                <div class="ss-label" style="color: var(--info-ink); margin-bottom: 3px">"For this station"</div>{sec.note.clone()}
                             </aside> })}
                         <div style="font-size: 14px; line-height: 1.55; color: var(--ink)">
                             {sec.blocks.iter().map(|b| match b {
                                 Block::Table { head, rows } => view! {
-                                    <div style="overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; margin: 6px 0 10px"><table style="font-size: 13px">
+                                    <div style="overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; margin: 6px 0 10px"><table class="ss-table" style="font-size: 13px">
                                         {(!head.is_empty()).then(|| view! { <thead>{head.iter().map(|r| view! { <tr>{r.iter().map(|c| view! { <th style="white-space: normal"><Text text=c.clone() resolve=res.clone() /></th> }).collect_view()}</tr> }).collect_view()}</thead> })}
                                         <tbody>{rows.iter().map(|r| view! { <tr>{r.iter().enumerate().map(|(j, c)| view! { <td class=(j > 0).then_some("m") style="white-space: normal"><Text text=c.clone() resolve=res.clone() /></td> }).collect_view()}</tr> }).collect_view()}</tbody>
                                     </table></div> }.into_any(),
-                                Block::Note { text } => view! { <div class="soft" style="padding: 8px 12px; margin: 6px 0; font-size: 13px; color: var(--ink2)"><Text text=text.clone() resolve=res.clone() /></div> }.into_any(),
+                                Block::Note { text } => view! { <div class="soft" style="padding: 8px 12px; margin: 6px 0; font-size: 13px; color: var(--ink-2)"><Text text=text.clone() resolve=res.clone() /></div> }.into_any(),
                                 Block::P { level, text } => view! { <p style=format!("margin: 0 0 8px; padding-left: {}px", level * 22)><Text text=text.clone() resolve=res.clone() /></p> }.into_any(),
                             }).collect_view()}
                         </div>
-                        {(!sec.citation.is_empty()).then(|| view! { <div class="m" style="font-size: 12px; color: var(--muted); border-top: 1px solid var(--line2); padding-top: 10px">{sec.citation.clone()}</div> })}
+                        {(!sec.citation.is_empty()).then(|| view! { <div class="m" style="font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 10px">{sec.citation.clone()}</div> })}
                     }.into_any()
                 } else { ().into_any() };
                 let foot = d.and_then(|d| d.as_of.clone().map(|a| (a, d.fetched_at.clone(), d.error.clone()))).map(|(a, f, e)| view! {
@@ -358,7 +358,7 @@ pub fn Rules() -> impl IntoView {
         </section>
     };
     view! {
-        <PageHeader title="Part 97" sub="The amateur service rules, 47 CFR Part 97">{()}</PageHeader>
+        <PageHeader title="Part 97" sub="The amateur service rules, 47 CFR Part 97" />
         <div style=move || format!("display: grid; grid-template-columns: {}; gap: 16px; align-items: start", if narrow.get() { "minmax(0,1fr)" } else { "340px minmax(0,1fr)" })>{left}{right}</div>
     }
 }

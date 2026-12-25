@@ -18,11 +18,11 @@ fn path(k: &str) -> &'static str {
 }
 fn cls(k: &str) -> &'static str {
     match k {
-        "confirmed" => "ok",
-        "matched" | "there" | "sent" => "info",
-        "waiting" => "warn",
+        "confirmed" => "ss-good",
+        "matched" | "there" | "sent" => "ss-info",
+        "waiting" => "ss-warn",
         "off" => "",
-        _ => "bad",
+        _ => "ss-bad",
     }
 }
 const BOX: &str = "width: 24px; height: 22px; padding: 0; justify-content: center";
@@ -32,7 +32,7 @@ fn glyph(k: &'static str) -> impl IntoView {
 
 #[component]
 pub fn StatusIcon(service: &'static str, state: Option<ServiceState>) -> impl IntoView {
-    state.map(|s| view! { <span role="img" class=format!("chip {}", cls(s.kind)) style=BOX aria-label=format!("{service}: {}", s.label) title=format!("{service}: {}. {}", s.label, s.title)>{glyph(s.kind)}</span> })
+    state.map(|s| view! { <span role="img" class=format!("ss-tag {}", cls(s.kind)) style=BOX aria-label=format!("{service}: {}", s.label) title=format!("{service}: {}. {}", s.label, s.title)>{glyph(s.kind)}</span> })
 }
 const KEY: [(&str, &str); 7] = [
     ("confirmed", "Confirmed"),
@@ -47,5 +47,5 @@ const KEY: [(&str, &str); 7] = [
 #[component]
 pub fn StatusKey(matches: bool) -> impl IntoView {
     view! { <div style="display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 10px 14px 0; font-size: 12px; color: var(--muted)">
-    {KEY.iter().filter(|(k, _)| *k != "matched" || matches).map(|(k, t)| view! { <span style="display: inline-flex; align-items: center; gap: 6px"><span class=format!("chip {}", cls(k)) style=BOX>{glyph(k)}</span>{*t}</span> }).collect_view()}</div> }
+    {KEY.iter().filter(|(k, _)| *k != "matched" || matches).map(|(k, t)| view! { <span style="display: inline-flex; align-items: center; gap: 6px"><span class=format!("ss-tag {}", cls(k)) style=BOX>{glyph(k)}</span>{*t}</span> }).collect_view()}</div> }
 }

@@ -66,7 +66,7 @@ fn page(route: &str) -> AnyView {
         _ => match all_items().find(|i| i.to == route) {
             Some(i) => view! { <screens::NotPorted name=i.label /> }.into_any(),
             None => {
-                view! { <div class="empty">"Nothing here. "<A to="/">"Back to Operate"</A></div> }
+                view! { <div class="ss-empty">"Nothing here. "<A to="/">"Back to Operate"</A></div> }
                     .into_any()
             }
         },
@@ -126,10 +126,10 @@ fn Shell() -> impl IntoView {
         <div class=move || if panel.get() { "app with-call" } else { "app" }>
             <a class="skip" href="#main" on:click=move |e| { e.prevent_default(); open.set(false); if let Some(m) = doc().get_element_by_id("main") { let _ = wasm_bindgen::JsCast::dyn_ref::<web_sys::HtmlElement>(&m).map(|m| m.focus()); } }>"Skip to content"</a>
             <div class="topbar">
-                <button class="btn" aria-label=move || if open.get() { "Close menu" } else { "Open menu" } aria-expanded=move || open.get().to_string() on:click=move |_| open.update(|o| *o = !*o) style="padding: 0 8px"><Icon name="menu" /></button>
-                <span class="brand" style="font-weight: 700">"W1GIV"</span>
+                <button class="ss-btn" aria-label=move || if open.get() { "Close menu" } else { "Open menu" } aria-expanded=move || open.get().to_string() on:click=move |_| open.update(|o| *o = !*o) style="padding: 0 8px"><Icon name="menu" /></button>
+                <span class="ss-brand">"W1GIV"</span>
                 <span style="font-size: 15px; font-weight: 600; min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{move || current.get()}</span>
-                <div style="margin-left: auto; display: flex; gap: 8px; align-items: center; flex-shrink: 0"><TxMeter compact=true /><UtcClock size=18 label=false /><button class="btn" aria-label="Search" on:click=move |_| open_search.run(()) style="padding: 0 8px"><Icon name="search" /></button></div>
+                <div style="margin-left: auto; display: flex; gap: 8px; align-items: center; flex-shrink: 0"><TxMeter compact=true /><UtcClock size=18 label=false /><button class="ss-btn" aria-label="Search" on:click=move |_| open_search.run(()) style="padding: 0 8px"><Icon name="search" /></button></div>
             </div>
             <Sidebar open=open on_navigate=close_menu on_search=open_search />
             <CallPanel />
@@ -149,13 +149,15 @@ fn Shell() -> impl IntoView {
             </main>
             <Palette open=open_sig(search) on_close=Callback::new(move |_| search.set(false)) />
             <ui::Notes />
-            <div class="sr" role="status">{move || name.get()}</div>
+            <div class="ss-sr" role="status">{move || name.get()}</div>
         </div>
     }
 }
 fn open_sig(s: RwSignal<bool>) -> Signal<bool> {
     s.into()
 }
+
+mod boundary;
 
 fn main() {
     console_error_panic_hook_init();
@@ -168,6 +170,7 @@ fn main() {
 }
 fn console_error_panic_hook_init() {
     std::panic::set_hook(Box::new(|info| {
-        web_sys::console::error_1(&format!("{info}").into())
+        web_sys::console::error_1(&format!("{info}").into());
+        boundary::show(&info.to_string());
     }));
 }

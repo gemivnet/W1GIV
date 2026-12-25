@@ -139,21 +139,21 @@ pub fn tier_rank(t: RowTier) -> i32 {
         RowTier::Busy => 5,
     }
 }
-pub const TAIL_COLOR: &str = "#EEE5FA";
+pub const TAIL_COLOR: &str = "var(--row-tail)";
 pub fn row_color(t: RowTier, period: usize, tail: bool) -> Option<&'static str> {
     if t == RowTier::You {
-        return Some("#FAD4D4");
+        return Some("var(--row-you)");
     }
     if tail && t != RowTier::Skip && t != RowTier::Busy {
         return Some(TAIL_COLOR);
     }
     match t {
-        RowTier::Must => Some("#E4EEFD"),
-        RowTier::Worth => Some("#E8F5EB"),
-        RowTier::Skip => Some("#EEEFF1"),
+        RowTier::Must => Some("var(--row-must)"),
+        RowTier::Worth => Some("var(--row-worth)"),
+        RowTier::Skip => Some("var(--row-skip)"),
         _ => {
             if period % 2 == 1 {
-                Some("#F7F7F8")
+                Some("var(--row-alt)")
             } else {
                 None
             }
@@ -918,13 +918,13 @@ pub fn award_chips(d: &WDecode, state: Option<&str>, a: Awards) -> Vec<RowChip> 
         if !a.dxcc.worked.contains(&k) {
             out.push(chip(
                 "New DXCC",
-                "chip info",
+                "ss-tag ss-info",
                 Some("A DXCC entity you have never worked"),
             ));
         } else if !a.dxcc.confirmed.contains(&k) {
             out.push(chip(
                 "Unconfirmed DXCC",
-                "chip warn",
+                "ss-tag ss-warn",
                 Some("Worked, but not yet confirmed on both LoTW and QRZ"),
             ));
         }
@@ -933,13 +933,13 @@ pub fn award_chips(d: &WDecode, state: Option<&str>, a: Awards) -> Vec<RowChip> 
         if !a.states.worked.iter().any(|x| x == s) {
             out.push(chip(
                 &format!("New state: {s}"),
-                "chip info",
+                "ss-tag ss-info",
                 Some(&format!("Worked All States: {s} never worked")),
             ));
         } else if !a.states.confirmed.iter().any(|x| x == s) {
             out.push(chip(
                 &format!("Unconfirmed state: {s}"),
-                "chip warn",
+                "ss-tag ss-warn",
                 Some(&format!(
                     "Worked All States: {s} worked, not yet confirmed on both LoTW and QRZ"
                 )),
@@ -999,14 +999,14 @@ pub fn row_chips(d: &WDecode, o: &ChipOpts) -> (Vec<RowChip>, String) {
                     .clone()
                     .unwrap_or_else(|| why_short(&w.kind).to_string()),
                 cls: if w.big {
-                    "chip info".into()
+                    "ss-tag ss-info".into()
                 } else if w.weak.is_some() || w.kind == "entity-band" {
-                    "chip".into()
+                    "ss-tag".into()
                 } else {
-                    "chip warn".into()
+                    "ss-tag ss-warn".into()
                 },
                 title: Some(w.text.clone()),
-                color: w.weak.is_some().then(|| "#6B7280".to_string()),
+                color: w.weak.is_some().then(|| "var(--muted)".to_string()),
                 bg: None,
             })
             .collect(),
@@ -1014,7 +1014,7 @@ pub fn row_chips(d: &WDecode, o: &ChipOpts) -> (Vec<RowChip>, String) {
             let mut v = vec![];
             if d.needed.as_deref() == Some("entity") && !awards.iter().any(|x| x.text == "New DXCC")
             {
-                v.push(chip(needed_label("entity"), "chip info", None));
+                v.push(chip(needed_label("entity"), "ss-tag ss-info", None));
             }
             v.extend(awards.clone());
             v
@@ -1035,7 +1035,7 @@ pub fn row_chips(d: &WDecode, o: &ChipOpts) -> (Vec<RowChip>, String) {
                     String::new()
                 }
             ),
-            "chip info",
+            "ss-tag ss-info",
             Some(&if other {
                 format!("Grid {g}: contacted on other bands, not on this one")
             } else {
@@ -1094,31 +1094,31 @@ pub fn row_chips(d: &WDecode, o: &ChipOpts) -> (Vec<RowChip>, String) {
     let reason: Option<RowChip> = if let Some(w) = &o.working {
         Some(RowChip {
             text: format!("→ working {w}"),
-            cls: "chip".into(),
-            color: Some("#0058B0".into()),
-            bg: Some("#E6F0FB".into()),
+            cls: "ss-tag".into(),
+            color: Some("var(--info-ink)".into()),
+            bg: Some("var(--info-soft)".into()),
             title: Some(format!("{} is now in a QSO with {w}", d.call())),
         })
     } else if let Some(n) = d.not_for_me.as_deref().filter(|s| !s.is_empty()) {
         Some(RowChip {
             text: for_others(d),
-            cls: "chip".into(),
-            color: Some("#6B7280".into()),
+            cls: "ss-tag".into(),
+            color: Some("var(--muted)".into()),
             bg: None,
             title: Some(n.into()),
         })
     } else if worked {
         Some(RowChip {
             text: "Already contacted".into(),
-            cls: "chip".into(),
-            color: Some("#6B7280".into()),
+            cls: "ss-tag".into(),
+            color: Some("var(--muted)".into()),
             bg: None,
             title: Some(format!("You have contacted {} on this band", d.call())),
         })
     } else {
         tagged.first().map(|t| {
             let mut t = t.clone();
-            if lotw_null && t.cls != "chip" {
+            if lotw_null && t.cls != "ss-tag" {
                 t.text = format!("{} · no LoTW", t.text);
             }
             t
@@ -1135,14 +1135,14 @@ pub fn row_chips(d: &WDecode, o: &ChipOpts) -> (Vec<RowChip>, String) {
             .is_some_and(|h| h.kind == "them");
     let odds: Option<RowChip> = ch.map(|c| RowChip {
         text: format!("{}%{}", num(c.pct), if heard { ", heard you" } else { "" }),
-        cls: "chip dg-odds".into(),
+        cls: "ss-tag dg-odds".into(),
         color: Some(
             (if c.pct >= 50.0 {
-                "#1E6B34"
+                "var(--good-ink)"
             } else if c.pct >= 25.0 {
-                "#4A525C"
+                "var(--ink-2)"
             } else {
-                "#9A3D00"
+                "var(--warn-ink)"
             })
             .into(),
         ),

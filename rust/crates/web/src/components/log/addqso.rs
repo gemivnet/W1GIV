@@ -247,29 +247,29 @@ pub fn AddQso(
         <form aria-label="Add a QSO from another time" on:submit=move |e| { e.prevent_default(); save(false); } style="display: flex; flex-direction: column; gap: 12px; min-width: 0">
             <div style=FIELD_GRID>
                 <QsoFields v=v set=set defaults=defaults autofocus=autofocus />
-                <label style="display: flex; flex-direction: column; gap: 5px; grid-column: span 2; min-width: 0"><span class="lbl">"STATION"</span>
-                    <select class="inp" prop:value=move || place.get().profile on:change=move |e| { let x = value_of(&e); place.update(|p| p.profile = x); }>
+                <label style="display: flex; flex-direction: column; gap: 5px; grid-column: span 2; min-width: 0"><span class="ss-label">"Station"</span>
+                    <select class="ss-input" prop:value=move || place.get().profile on:change=move |e| { let x = value_of(&e); place.update(|p| p.profile = x); }>
                         <option value="">{move || format!("By the date{}", if place.get().profile.is_empty() && when() { st().map(|s| format!(": {}", s.name)).unwrap_or_default() } else { String::new() })}</option>
                         {move || check.get().map(|c| c.choices).unwrap_or_default().into_iter().map(|s| { let id = s.id.clone(); view! { <option value=s.id.clone() selected=move || place.get().profile == id>{format!("{} · {}", s.name, s.grid)}</option> } }).collect_view()}</select></label>
                 {move || mobile().then(|| view! {
-                    <label style="display: flex; flex-direction: column; gap: 5px"><span class="lbl">"MY GRID"</span><input class="inp m" prop:value=move || place.get().my_grid on:input=move |e| { let x = value_of(&e); place.update(|p| p.my_grid = x); } /></label>
-                    <label style="display: flex; flex-direction: column; gap: 5px"><span class="lbl">"MY STATE"</span><input class="inp m" maxlength="2" prop:value=move || place.get().my_state on:input=move |e| { let x = value_of(&e).to_uppercase(); place.update(|p| p.my_state = x); } /></label> })}
+                    <label style="display: flex; flex-direction: column; gap: 5px"><span class="ss-label">"My grid"</span><input class="ss-input m" prop:value=move || place.get().my_grid on:input=move |e| { let x = value_of(&e); place.update(|p| p.my_grid = x); } /></label>
+                    <label style="display: flex; flex-direction: column; gap: 5px"><span class="ss-label">"My state"</span><input class="ss-input m" maxlength="2" prop:value=move || place.get().my_state on:input=move |e| { let x = value_of(&e).to_uppercase(); place.update(|p| p.my_state = x); } /></label> })}
             </div>
             {move || offer().map(|s| { let s2 = s.clone(); view! { <div style="font-size: 12px; color: var(--muted); display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
                 "Today "{v.get().call}" is "{let t = [s.name.clone(), s.qth.clone()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", "); if t.is_empty() { s.grid.clone() } else { t }}"."
-                <button type="button" class="btn" style="height: 26px" on:click=move |_| { let x = v.get_untracked(); set.run(vec![("name", if x.name.is_empty() { s2.name.clone() } else { x.name }), ("grid", if x.grid.is_empty() { s2.grid.clone() } else { x.grid }), ("qth", if x.qth.is_empty() { s2.qth.clone() } else { x.qth }), ("state", if x.state.is_empty() { s2.state.clone() } else { x.state })]); }>"Fill in"</button></div> } })}
+                <button type="button" class="ss-btn" style="height: 26px" on:click=move |_| { let x = v.get_untracked(); set.run(vec![("name", if x.name.is_empty() { s2.name.clone() } else { x.name }), ("grid", if x.grid.is_empty() { s2.grid.clone() } else { x.grid }), ("qth", if x.qth.is_empty() { s2.qth.clone() } else { x.qth }), ("state", if x.state.is_empty() { s2.state.clone() } else { x.state })]); }>"Fill in"</button></div> } })}
             <div aria-live="polite" style="display: flex; flex-direction: column; gap: 8px">
                 {move || st().filter(|s| when() && !s.archive).map(|s| view! { <div style="font-size: 13px"><span style="color: var(--muted)">"Logged to"</span>" "<b>{s.name.clone()}</b>" · "<span class="m">{s.callsign.clone()}" "{s.grid.clone()}</span>". "{check.get().map(|c| c.fate).unwrap_or_default()}</div> })}
-                {move || check.get().filter(|c| !c.problems.is_empty() && (tried.get() || v.get().call.len() >= 3)).map(|c| view! { <ul style=format!("margin: 0; padding-left: 18px; font-size: 13px; color: {}", if tried.get() { "#B0001A" } else { "var(--muted)" })>{c.problems.iter().map(|p| view! { <li>{p.clone()}</li> }).collect_view()}</ul> })}
-                {move || check.get().map(|c| c.warnings.into_iter().map(|w| view! { <div style="font-size: 13px; color: #9A3D00">{w}</div> }).collect_view())}
-                {move || { let no_problems = check.get().map_or(true, |c| c.problems.is_empty()); let s2 = save2.clone(); view! { <Duplicates list=dup()>{no_problems.then(|| view! { <button type="button" class="btn" disabled=move || busy.get() on:click=move |_| s2(true)>"It is a different contact, log it too"</button> })}</Duplicates> } }}
-                {move || { let e = err.get(); (!e.is_empty()).then(|| view! { <div role="alert" style="font-size: 13px; color: #B0001A">{e}</div> }) }}
-                {move || done.get().map(|(q, t)| view! { <div role="status" class="ok" style="border-radius: 10px; padding: 8px 12px; font-size: 13px">{t}" "<A to=format!("/qso/{}", q.id)>"Open it"</A></div> })}
+                {move || check.get().filter(|c| !c.problems.is_empty() && (tried.get() || v.get().call.len() >= 3)).map(|c| view! { <ul style=format!("margin: 0; padding-left: 18px; font-size: 13px; color: {}", if tried.get() { "var(--bad-ink)" } else { "var(--muted)" })>{c.problems.iter().map(|p| view! { <li>{p.clone()}</li> }).collect_view()}</ul> })}
+                {move || check.get().map(|c| c.warnings.into_iter().map(|w| view! { <div style="font-size: 13px; color: var(--warn-ink)">{w}</div> }).collect_view())}
+                {move || { let no_problems = check.get().map_or(true, |c| c.problems.is_empty()); let s2 = save2.clone(); view! { <Duplicates list=dup()>{no_problems.then(|| view! { <button type="button" class="ss-btn" disabled=move || busy.get() on:click=move |_| s2(true)>"It is a different contact, log it too"</button> })}</Duplicates> } }}
+                {move || { let e = err.get(); (!e.is_empty()).then(|| view! { <div role="alert" style="font-size: 13px; color: var(--bad-ink)">{e}</div> }) }}
+                {move || done.get().map(|(q, t)| view! { <div role="status" class="ss-good" style="border-radius: 10px; padding: 8px 12px; font-size: 13px">{t}" "<A to=format!("/qso/{}", q.id)>"Open it"</A></div> })}
             </div>
             <div style="display: flex; gap: 8px; justify-content: flex-end">
-                <button type="button" class="btn" on:click=move |_| { let d = v.get_untracked().date; v.set(Values { date: d, ..Default::default() }); place.set(Place::default()); tried.set(false); err.set(String::new()); done.set(None); if let Some(f) = on_call { f.run(String::new()); } }>"Clear"</button>
+                <button type="button" class="ss-btn" on:click=move |_| { let d = v.get_untracked().date; v.set(Values { date: d, ..Default::default() }); place.set(Place::default()); tried.set(false); err.set(String::new()); done.set(None); if let Some(f) = on_call { f.run(String::new()); } }>"Clear"</button>
                 // a likely duplicate is saved with its own button, never by Enter
-                <button type="submit" class="btn bp" disabled=move || busy.get() || !dup().is_empty()>{move || if busy.get() { "Logging…".to_string() } else if let Some(s) = st().filter(|s| when() && !s.archive) { format!("Log to {}", s.name) } else { "Log QSO".to_string() }}</button>
+                <button type="submit" class="ss-btn ss-btn-primary" disabled=move || busy.get() || !dup().is_empty()>{move || if busy.get() { "Logging…".to_string() } else if let Some(s) = st().filter(|s| when() && !s.archive) { format!("Log to {}", s.name) } else { "Log QSO".to_string() }}</button>
             </div>
         </form>
     }

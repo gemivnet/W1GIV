@@ -92,9 +92,9 @@ fn JobLine(jobs: Value) -> impl IntoView {
         .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
         .unwrap_or_default();
     if list.is_empty() {
-        return view! { <span class="dim">"No report yet"</span> }.into_any();
+        return view! { <span class="ss-muted">"No report yet"</span> }.into_any();
     }
-    view! { <span style="display: inline-flex; gap: 6px; flex-wrap: wrap">{list.into_iter().map(|(k, j)| { let st = s_of(&j, "state"); let cls = if st == "ok" { "chip ok" } else if st == "off" || st == "waiting" { "chip" } else { "chip warn" }; view! { <span class=cls title=s_of(&j, "detail")>{k}": "{st}</span> } }).collect_view()}</span> }.into_any()
+    view! { <span style="display: inline-flex; gap: 6px; flex-wrap: wrap">{list.into_iter().map(|(k, j)| { let st = s_of(&j, "state"); let cls = if st == "ok" { "ss-tag ss-good" } else if st == "off" || st == "waiting" { "ss-tag" } else { "ss-tag ss-warn" }; view! { <span class=cls title=s_of(&j, "detail")>{k}": "{st}</span> } }).collect_view()}</span> }.into_any()
 }
 
 /// A CI-V bus (CT-17) with old Icoms on one serial port; each radio gets a rigctld port the Rigs page can use.
@@ -116,40 +116,40 @@ fn CivFields(a: Agent, c: RwSignal<Value>) -> impl IntoView {
     let a2 = a.clone();
     view! {
         <fieldset style="border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px">
-            <legend class="lbl" style="margin-bottom: 6px">"CI-V BUS (old Icoms on one interface, such as a CT-17)"</legend>
+            <legend class="ss-label" style="margin-bottom: 6px">"CI-V BUS (old Icoms on one interface, such as a CT-17)"</legend>
             {move || { let civ = c.get().get("civ").cloned().filter(|x| x.is_object());
                 match civ {
-                    None => view! { <div><button class="btn" type="button" on:click=move |_| c.update(|v| put(v, &["civ"], Some(json!({ "port": "", "radios": [] }))))>"Add a CI-V bus"</button></div> }.into_any(),
+                    None => view! { <div><button class="ss-btn" type="button" on:click=move |_| c.update(|v| put(v, &["civ"], Some(json!({ "port": "", "radios": [] }))))>"Add a CI-V bus"</button></div> }.into_any(),
                     Some(civ) => {
                         let radios: Vec<Value> = civ.get("radios").and_then(|r| r.as_array()).cloned().unwrap_or_default();
                         let next_port = { let r2 = radios.clone(); let rp = c.get().get("radio").and_then(|r| i_of(r, "rigctldPort")).unwrap_or(4532); move || { let mut p = 4533; while r2.iter().any(|r| i_of(r, "tcp") == Some(p)) || p == rp { p += 1; } p } };
                         let serial = serial.clone(); let a = a2.clone(); let host = host.clone();
                         view! {
                             <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end">
-                                <label style=lbl_col("1 1 200px")><span class="lbl">"Serial port"</span>
-                                    <input class="inp m" list=format!("civports-{id}") prop:value=s_of(&civ, "port") on:change=move |e| { let v = value_of(&e); c.update(|x| put(x, &["civ", "port"], Some(json!(v)))); } placeholder=if serial.is_empty() { "COM9 or /dev/serial/by-id/..." } else { "Choose or type" } />
+                                <label style=lbl_col("1 1 200px")><span class="ss-label">"Serial port"</span>
+                                    <input class="ss-input m" list=format!("civports-{id}") prop:value=s_of(&civ, "port") on:change=move |e| { let v = value_of(&e); c.update(|x| put(x, &["civ", "port"], Some(json!(v)))); } placeholder=if serial.is_empty() { "COM9 or /dev/serial/by-id/..." } else { "Choose or type" } />
                                     <datalist id=format!("civports-{id}")>{serial.iter().map(|s| view! { <option value=s_of(s, "path")>{s_of(s, "name")}</option> }).collect_view()}</datalist></label>
-                                <label style=lbl_col("0 1 110px")><span class="lbl">"Baud"</span>
-                                    <select class="inp" prop:value=i_of(&civ, "baud").unwrap_or(1200).to_string() on:change=move |e| { let v: i64 = value_of(&e).parse().unwrap_or(1200); c.update(|x| put(x, &["civ", "baud"], Some(json!(v)))); }>{[300, 1200, 4800, 9600, 19200].iter().map(|b| view! { <option value=b.to_string() selected=i_of(&civ, "baud").unwrap_or(1200) == *b>{*b}</option> }).collect_view()}</select></label>
-                                <button class="btn" type="button" on:click=move |_| c.update(|x| put(x, &["civ"], None))>"Remove the bus"</button>
+                                <label style=lbl_col("0 1 110px")><span class="ss-label">"Baud"</span>
+                                    <select class="ss-input" prop:value=i_of(&civ, "baud").unwrap_or(1200).to_string() on:change=move |e| { let v: i64 = value_of(&e).parse().unwrap_or(1200); c.update(|x| put(x, &["civ", "baud"], Some(json!(v)))); }>{[300, 1200, 4800, 9600, 19200].iter().map(|b| view! { <option value=b.to_string() selected=i_of(&civ, "baud").unwrap_or(1200) == *b>{*b}</option> }).collect_view()}</select></label>
+                                <button class="ss-btn" type="button" on:click=move |_| c.update(|x| put(x, &["civ"], None))>"Remove the bus"</button>
                             </div>
                             {radios.iter().cloned().enumerate().map(|(i, r)| {
                                 let tcp = i_of(&r, "tcp").unwrap_or(0); let model = s_of(&r, "model");
                                 let st = a.civ.get("radios").and_then(|x| x.as_array()).and_then(|l| l.iter().find(|x| i_of(x, "tcp") == Some(tcp) && s_of(x, "model") == model).cloned());
                                 let set_r = move |k: &'static str, v: Option<Value>| c.update(|x| { if let Some(o) = x.pointer_mut(&format!("/civ/radios/{i}")) { match v { Some(v) => { o[k] = v; } None => { if let Some(m) = o.as_object_mut() { m.remove(k); } } } } });
                                 let ph = CIV_MODELS.iter().find(|m| m.0 == model).map(|m| m.2).unwrap_or("");
-                                let status: AnyView = match &st { None => view! { <span class="dim">"Saved settings reach the station app within a minute"</span> }.into_any(),
-                                    Some(s) => match s.get("answering").and_then(|x| x.as_bool()) { Some(true) => view! { <span class="chip ok">"Answering"</span> }.into_any(), Some(false) => view! { <span style="color: #B25000">"Not answering"{Some(s_of(s, "detail")).filter(|d| !d.is_empty()).map(|d| format!(": {d}"))}</span> }.into_any(), None => view! { <span class="dim">"Not asked yet"</span> }.into_any() } };
+                                let status: AnyView = match &st { None => view! { <span class="ss-muted">"Saved settings reach the station app within a minute"</span> }.into_any(),
+                                    Some(s) => match s.get("answering").and_then(|x| x.as_bool()) { Some(true) => view! { <span class="ss-tag ss-good">"Answering"</span> }.into_any(), Some(false) => view! { <span style="color: var(--warn-ink)">"Not answering"{Some(s_of(s, "detail")).filter(|d| !d.is_empty()).map(|d| format!(": {d}"))}</span> }.into_any(), None => view! { <span class="ss-muted">"Not asked yet"</span> }.into_any() } };
                                 let (m1, m2) = (model.clone(), model.clone());
                                 view! { <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end">
-                                    <label style=lbl_col("1 1 160px")><span class="lbl">"Radio"</span><select class="inp" prop:value=model.clone() on:change=move |e| set_r("model", Some(json!(value_of(&e))))>{CIV_MODELS.iter().map(|m| view! { <option value=m.0 selected=m.0 == m1>{m.1}</option> }).collect_view()}</select></label>
-                                    <label style=lbl_col("0 1 110px")><span class="lbl">"CI-V address"</span><input class="inp m" prop:value=s_of(&r, "address") placeholder=ph on:input=move |e| { let v = value_of(&e); set_r("address", if v.is_empty() { None } else { Some(json!(v)) }) } /></label>
-                                    <label style=lbl_col("0 1 110px")><span class="lbl">"rigctld port"</span><input class="inp m" type="number" prop:value=tcp on:input=move |e| set_r("tcp", Some(json!(value_of(&e).parse::<i64>().unwrap_or(0))))/></label>
-                                    <span style="flex: 2 1 220px; font-size: 13px; padding-bottom: 8px">{status}<span class="dim">" · Rigs page address "{host.clone()}":"{tcp}</span></span>
-                                    <button class="btn" type="button" aria-label=format!("Remove {m2}") on:click=move |_| c.update(|x| { if let Some(l) = x.pointer_mut("/civ/radios").and_then(|l| l.as_array_mut()) { l.remove(i); } })>"Remove"</button>
+                                    <label style=lbl_col("1 1 160px")><span class="ss-label">"Radio"</span><select class="ss-input" prop:value=model.clone() on:change=move |e| set_r("model", Some(json!(value_of(&e))))>{CIV_MODELS.iter().map(|m| view! { <option value=m.0 selected=m.0 == m1>{m.1}</option> }).collect_view()}</select></label>
+                                    <label style=lbl_col("0 1 110px")><span class="ss-label">"CI-V address"</span><input class="ss-input m" prop:value=s_of(&r, "address") placeholder=ph on:input=move |e| { let v = value_of(&e); set_r("address", if v.is_empty() { None } else { Some(json!(v)) }) } /></label>
+                                    <label style=lbl_col("0 1 110px")><span class="ss-label">"rigctld port"</span><input class="ss-input m" type="number" prop:value=tcp on:input=move |e| set_r("tcp", Some(json!(value_of(&e).parse::<i64>().unwrap_or(0))))/></label>
+                                    <span style="flex: 2 1 220px; font-size: 13px; padding-bottom: 8px">{status}<span class="ss-muted">" · Rigs page address "{host.clone()}":"{tcp}</span></span>
+                                    <button class="ss-btn" type="button" aria-label=format!("Remove {m2}") on:click=move |_| c.update(|x| { if let Some(l) = x.pointer_mut("/civ/radios").and_then(|l| l.as_array_mut()) { l.remove(i); } })>"Remove"</button>
                                 </div> } }).collect_view()}
-                            <div><button class="btn" type="button" on:click=move |_| { let p = next_port(); c.update(|x| { if let Some(l) = x.pointer_mut("/civ/radios").and_then(|l| l.as_array_mut()) { l.push(json!({ "model": "IC-R7100", "tcp": p })); } }); }>"Add a radio on this bus"</button></div>
-                            <span class="dim" style="font-size: 12px">"Frequency, mode, memories and the S-meter (where the radio has one) over CI-V. Nothing on this bus can transmit. Turn CI-V transceive off on each radio and give every radio its own address."</span>
+                            <div><button class="ss-btn" type="button" on:click=move |_| { let p = next_port(); c.update(|x| { if let Some(l) = x.pointer_mut("/civ/radios").and_then(|l| l.as_array_mut()) { l.push(json!({ "model": "IC-R7100", "tcp": p })); } }); }>"Add a radio on this bus"</button></div>
+                            <span class="ss-muted" style="font-size: 12px">"Frequency, mode, memories and the S-meter (where the radio has one) over CI-V. Nothing on this bus can transmit. Turn CI-V transceive off on each radio and give every radio its own address."</span>
                         }.into_any()
                     }
                 } }}
@@ -234,7 +234,7 @@ fn AgentCard(a: Agent, server: String, on_change: Callback<()>) -> impl IntoView
             .unwrap_or("found".into());
         view! { <span>{v}{if wsj.get("running").and_then(|x| x.as_bool()).unwrap_or(false) { " · running" } else { " · not running" }}</span> }.into_any()
     } else {
-        view! { <span><span style="color: #B25000">"Not found: install WSJT-X"</span></span> }
+        view! { <span><span style="color: var(--warn-ink)">"Not found: install WSJT-X"</span></span> }
             .into_any()
     };
     let show_start = a.online
@@ -258,9 +258,10 @@ fn AgentCard(a: Agent, server: String, on_change: Callback<()>) -> impl IntoView
         .and_then(|x| x.as_bool())
         .unwrap_or(false)
     {
-        view! { <span>{Some(s_of(&a.hamlib, "version")).filter(|v| !v.is_empty()).unwrap_or("found".into())}</span> }.into_any()
+        view! { <dd>{Some(s_of(&a.hamlib, "version")).filter(|v| !v.is_empty()).unwrap_or("found".into())}</dd> }.into_any()
     } else {
-        view! { <span><span style="color: #B25000">"rigctld not found"</span></span> }.into_any()
+        view! { <dd><span style="color: var(--warn-ink)">"rigctld not found"</span></dd> }
+            .into_any()
     };
     let present = a
         .radio
@@ -316,55 +317,55 @@ fn AgentCard(a: Agent, server: String, on_change: Callback<()>) -> impl IntoView
     let (play, cap) = (devs("playback"), devs("capture"));
     let a_civ = a.clone();
     view! {
-        <form class="card" aria-label=name_b on:submit=save style="padding: 16px 18px; display: flex; flex-direction: column; gap: 14px">
+        <form class="ss-panel" aria-label=name_b on:submit=save style="padding: 16px 18px; display: flex; flex-direction: column; gap: 14px">
             <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
-                <input class="inp" aria-label="Name" prop:value=move || name.get() on:input=move |e| name.set(value_of(&e)) style="font-weight: 600; font-size: 15px; flex: 0 1 240px" />
-                <span class=if a.online { "chip ok" } else { "chip bad" }>{if a.online { "Online".to_string() } else if a.last_seen.is_some() { format!("Last seen {}", ago(a.last_seen.as_deref())) } else { "Never seen".into() }}</span>
-                <span class="chip">{plat}{a.host.as_ref().map(|h| format!(" · {h}"))}</span>
-                <span class=if a.up_to_date { "chip" } else { "chip warn" } title=s_of(&upd, "detail")>{ver}</span>
+                <input class="ss-input" aria-label="Name" prop:value=move || name.get() on:input=move |e| name.set(value_of(&e)) style="font-weight: 600; font-size: 15px; flex: 0 1 240px" />
+                <span class=if a.online { "ss-tag ss-good" } else { "ss-tag ss-bad" }>{if a.online { "Online".to_string() } else if a.last_seen.is_some() { format!("Last seen {}", ago(a.last_seen.as_deref())) } else { "Never seen".into() }}</span>
+                <span class="ss-tag">{plat}{a.host.as_ref().map(|h| format!(" · {h}"))}</span>
+                <span class=if a.up_to_date { "ss-tag" } else { "ss-tag ss-warn" } title=Some(s_of(&upd, "detail")).filter(|t| !t.is_empty())>{ver}</span>
             </div>
-            <div class="kv" style="grid-template-columns: 110px 1fr; gap: 6px 12px">
-                <span>"WSJT-X"</span><span style="display: flex; flex-direction: column; gap: 6px">{wsjtx_line}{show_start.then(|| view! { <StartWsjtx compact=true /> })}</span>
-                <span>"hamlib"</span>{hl}
-                <span>"Radio"</span><span>{radio_line}</span>
-                <span>"Jobs"</span><JobLine jobs=a.jobs.clone() />
-            </div>
-            {(!a.problems.is_empty()).then(|| view! { <ul style="margin: 0; padding-left: 18px; color: #B25000">{a.problems.iter().map(|p| view! { <li>{p.clone()}</li> }).collect_view()}</ul> })}
+            <dl class="ss-kv" style="grid-template-columns: 110px 1fr; gap: 6px 12px">
+                <dt>"WSJT-X"</dt><dd style="display: flex; flex-direction: column; gap: 6px">{wsjtx_line}{show_start.then(|| view! { <StartWsjtx compact=true /> })}</dd>
+                <dt>"hamlib"</dt>{hl}
+                <dt>"Radio"</dt><dd>{radio_line}</dd>
+                <dt>"Jobs"</dt><dd><JobLine jobs=a.jobs.clone() /></dd>
+            </dl>
+            {(!a.problems.is_empty()).then(|| view! { <ul style="margin: 0; padding-left: 18px; color: var(--warn-ink)">{a.problems.iter().map(|p| view! { <li>{p.clone()}</li> }).collect_view()}</ul> })}
             <fieldset style="border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px">
-                <legend class="lbl" style="margin-bottom: 6px">"RADIO (hamlib rigctld on this computer)"</legend>
+                <legend class="ss-label" style="margin-bottom: 6px">"RADIO (hamlib rigctld on this computer)"</legend>
                 <div style="display: flex; gap: 10px; flex-wrap: wrap">
-                    <label style=lbl_col("2 1 260px")><span class="lbl">"Model"</span>
+                    <label style=lbl_col("2 1 260px")><span class="ss-label">"Model"</span>
                         {if has_models { let ms = m2.clone(); view! {
-                            <input class="inp" placeholder="Type to search, for example IC-7300" prop:value=move || filter.get() on:input=move |e| filter.set(value_of(&e)) aria-label="Search radio models" />
-                            <select class="inp" prop:value=move || radio_i("model").filter(|m| *m != 0).map(|m| m.to_string()).unwrap_or_default() on:change=move |e| set_radio("model", Some(json!(value_of(&e).parse::<i64>().unwrap_or(0)))) aria-label="Radio model">
+                            <input class="ss-input" placeholder="Type to search, for example IC-7300" prop:value=move || filter.get() on:input=move |e| filter.set(value_of(&e)) aria-label="Search radio models" />
+                            <select class="ss-input" prop:value=move || radio_i("model").filter(|m| *m != 0).map(|m| m.to_string()).unwrap_or_default() on:change=move |e| set_radio("model", Some(json!(value_of(&e).parse::<i64>().unwrap_or(0)))) aria-label="Radio model">
                                 <option value="">{let ms = ms.clone(); move || radio_i("model").and_then(|m| ms.iter().find(|x| x.model == m).map(|x| format!("{} {}", x.maker, x.name))).unwrap_or("Choose the radio".into())}</option>
                                 {let ms = ms.clone(); move || { let f = filter.get().to_lowercase(); ms.iter().filter(|m| f.is_empty() || format!("{} {} {}", m.maker, m.name, m.model).to_lowercase().contains(&f)).take(200).map(|m| view! { <option value=m.model.to_string()>{format!("{} {} ({})", m.maker, m.name, m.model)}</option> }).collect_view() }}
-                            </select> }.into_any() } else { view! { <input class="inp m" type="number" placeholder="hamlib model number" prop:value=move || radio_i("model").filter(|m| *m != 0).map(|m| m.to_string()).unwrap_or_default() on:input=move |e| set_radio("model", Some(json!(value_of(&e).parse::<i64>().unwrap_or(0)))) /> }.into_any() }}
+                            </select> }.into_any() } else { view! { <input class="ss-input m" type="number" placeholder="hamlib model number" prop:value=move || radio_i("model").filter(|m| *m != 0).map(|m| m.to_string()).unwrap_or_default() on:input=move |e| set_radio("model", Some(json!(value_of(&e).parse::<i64>().unwrap_or(0)))) /> }.into_any() }}
                     </label>
-                    <label style=lbl_col("1 1 200px")><span class="lbl">"Serial port"</span>
-                        <input class="inp m" list=format!("ports-{id}") prop:value=move || radio_s("port") on:input=move |e| set_radio("port", Some(json!(value_of(&e)))) placeholder=if serial.is_empty() { "COM6 or /dev/serial/by-id/..." } else { "Choose or type" } />
+                    <label style=lbl_col("1 1 200px")><span class="ss-label">"Serial port"</span>
+                        <input class="ss-input m" list=format!("ports-{id}") prop:value=move || radio_s("port") on:input=move |e| set_radio("port", Some(json!(value_of(&e)))) placeholder=if serial.is_empty() { "COM6 or /dev/serial/by-id/..." } else { "Choose or type" } />
                         <datalist id=format!("ports-{id}")>{serial.iter().map(|s| view! { <option value=s_of(s, "path")>{s_of(s, "name")}</option> }).collect_view()}</datalist></label>
-                    <label style=lbl_col("0 1 110px")><span class="lbl">"Baud"</span>
-                        <select class="inp" prop:value=move || radio_i("baud").unwrap_or(19200).to_string() on:change=move |e| set_radio("baud", Some(json!(value_of(&e).parse::<i64>().unwrap_or(19200))))>{BAUDS.iter().map(|b| view! { <option value=b.to_string() selected=*b == 19200>{*b}</option> }).collect_view()}</select></label>
-                    <label style=lbl_col("0 1 110px")><span class="lbl">"CI-V address"</span>
-                        <input class="inp m" placeholder="Icom only" prop:value=move || radio_s("civ") on:input=move |e| { let v = value_of(&e); set_radio("civ", if v.is_empty() { None } else { Some(json!(v)) }) } /></label>
+                    <label style=lbl_col("0 1 110px")><span class="ss-label">"Baud"</span>
+                        <select class="ss-input" prop:value=move || radio_i("baud").unwrap_or(19200).to_string() on:change=move |e| set_radio("baud", Some(json!(value_of(&e).parse::<i64>().unwrap_or(19200))))>{BAUDS.iter().map(|b| view! { <option value=b.to_string() selected=*b == 19200>{*b}</option> }).collect_view()}</select></label>
+                    <label style=lbl_col("0 1 110px")><span class="ss-label">"CI-V address"</span>
+                        <input class="ss-input m" placeholder="Icom only" prop:value=move || radio_s("civ") on:input=move |e| { let v = value_of(&e); set_radio("civ", if v.is_empty() { None } else { Some(json!(v)) }) } /></label>
                 </div>
             </fieldset>
             <CivFields a=a_civ c=c />
             <div style="display: flex; gap: 10px; flex-wrap: wrap">
                 {[("playback", "Sound to the radio (transmit)", play), ("capture", "Sound from the radio (receive)", cap)].into_iter().map(|(k, label, devs)| view! {
-                    <label style=lbl_col("1 1 260px")><span class="lbl">{label}</span>
-                        <select class="inp" prop:value=move || c.get().get("audio").map(|x| s_of(x, k)).unwrap_or_default() on:change=move |e| { let v = value_of(&e); c.update(|x| put(x, &["audio", k], if v.is_empty() { None } else { Some(json!(v)) })); }>
+                    <label style=lbl_col("1 1 260px")><span class="ss-label">{label}</span>
+                        <select class="ss-input" prop:value=move || c.get().get("audio").map(|x| s_of(x, k)).unwrap_or_default() on:change=move |e| { let v = value_of(&e); c.update(|x| put(x, &["audio", k], if v.is_empty() { None } else { Some(json!(v)) })); }>
                             <option value="">{if devs.is_empty() { "No devices reported yet" } else { "Choose a device" }}</option>
                             {devs.iter().map(|d| view! { <option value=d.clone()>{d.clone()}</option> }).collect_view()}</select></label> }).collect_view()}
             </div>
             <div style="display: flex; flex-direction: column; gap: 6px">
-                <label style="display: flex; gap: 8px; align-items: center"><input type="checkbox" prop:checked=move || c.get().get("wsjtx").and_then(|w| w.get("manage")).and_then(|x| x.as_bool()) != Some(false) on:change=move |e| { let v = checked_of(&e); c.update(|x| put(x, &["wsjtx", "manage"], Some(json!(v)))); } />" Start WSJT-X and rigctld when the radio is connected, stop them when it goes"</label>
-                {JOBS.iter().map(|(k, label, help)| view! { <label style="display: flex; gap: 8px; align-items: center" title=*help><input type="checkbox" prop:checked=move || c.get().get("jobs").and_then(|w| w.get(*k)).and_then(|x| x.as_bool()) != Some(false) on:change=move |e| { let v = checked_of(&e); c.update(|x| put(x, &["jobs", k], Some(json!(v)))); } />" "{*label}" "<span class="dim" style="font-size: 12px">{*help}</span></label> }).collect_view()}
-                <label style="display: flex; gap: 8px; align-items: center"><input type="checkbox" prop:checked=move || c.get().get("autoUpdate").and_then(|x| x.as_bool()) != Some(false) on:change=move |e| { let v = checked_of(&e); c.update(|x| put(x, &["autoUpdate"], Some(json!(v)))); } />" Update to this server's version by itself, only when nothing has transmitted for 30 minutes"</label>
+                <label class="ss-check" style="display: flex; gap: 8px; align-items: center"><input type="checkbox" prop:checked=move || c.get().get("wsjtx").and_then(|w| w.get("manage")).and_then(|x| x.as_bool()) != Some(false) on:change=move |e| { let v = checked_of(&e); c.update(|x| put(x, &["wsjtx", "manage"], Some(json!(v)))); } />" Start WSJT-X and rigctld when the radio is connected, stop them when it goes"</label>
+                {JOBS.iter().map(|(k, label, help)| view! { <label class="ss-check" style="display: flex; gap: 8px; align-items: center" title=*help><input type="checkbox" prop:checked=move || c.get().get("jobs").and_then(|w| w.get(*k)).and_then(|x| x.as_bool()) != Some(false) on:change=move |e| { let v = checked_of(&e); c.update(|x| put(x, &["jobs", k], Some(json!(v)))); } />" "{*label}" "<span class="ss-muted" style="font-size: 12px">{*help}</span></label> }).collect_view()}
+                <label class="ss-check" style="display: flex; gap: 8px; align-items: center"><input type="checkbox" prop:checked=move || c.get().get("autoUpdate").and_then(|x| x.as_bool()) != Some(false) on:change=move |e| { let v = checked_of(&e); c.update(|x| put(x, &["autoUpdate"], Some(json!(v)))); } />" Update to this server's version by itself, only when nothing has transmitted for 30 minutes"</label>
             </div>
-            {move || { let e = err.get(); (!e.is_empty()).then(|| view! { <div role="alert" style="color: #C8102E; font-size: 13px">{e}</div> }) }}
-            <div style="display: flex; gap: 10px"><button class="btn bp" type="submit">"Save"</button><button class="btn" type="button" on:click=unpair>"Unpair"</button></div>
+            {move || { let e = err.get(); (!e.is_empty()).then(|| view! { <div role="alert" style="color: var(--bad-ink); font-size: 13px">{e}</div> }) }}
+            <div style="display: flex; gap: 10px"><button class="ss-btn ss-btn-primary" type="submit">"Save"</button><button class="ss-btn" type="button" on:click=unpair>"Unpair"</button></div>
         </form>
     }
 }
@@ -380,7 +381,7 @@ pub fn Station() -> impl IntoView {
             {move || load.state.get().data.map(|d| { let srv = d.server.version.clone(); let n_ = d.agents.len();
                 view! {
                     {d.agents.into_iter().map(|a| view! { <AgentCard a=a server=srv.clone() on_change=load.reloader() /> }).collect_view()}
-                    <section class="card" aria-label="Pair a station computer" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+                    <section class="ss-panel" aria-label="Pair a station computer" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
                         <h2 style="margin: 0; font-size: 15px">{if n_ > 0 { "Pair another station computer" } else { "Pair the station computer" }}</h2>
                         <StationPair />
                     </section> } })}

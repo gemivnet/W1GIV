@@ -18,7 +18,7 @@ pub struct NavItem {
 }
 pub const NAV: &[(&str, &[NavItem])] = &[
     (
-        "OPERATE",
+        "Operate",
         &[
             NavItem {
                 key: "operate",
@@ -43,7 +43,7 @@ pub const NAV: &[(&str, &[NavItem])] = &[
         ],
     ),
     (
-        "LOG",
+        "Log",
         &[
             NavItem {
                 key: "logbook",
@@ -68,7 +68,7 @@ pub const NAV: &[(&str, &[NavItem])] = &[
         ],
     ),
     (
-        "STATION",
+        "Station",
         &[
             NavItem {
                 key: "rigs",
@@ -118,7 +118,7 @@ pub const NAV: &[(&str, &[NavItem])] = &[
         ],
     ),
     (
-        "ACTIVITY",
+        "Activity",
         &[
             NavItem {
                 key: "spots",
@@ -166,7 +166,7 @@ pub struct VersionLine {
     pub behind: bool,
     pub reload_for: Option<String>,
 }
-pub const CLIENT_VERSION: &str = "dev";
+pub const CLIENT_VERSION: &str = env!("W1GIV_CLIENT_VERSION");
 pub fn version_lines(v: Option<&setup::Version>, client: &str) -> Vec<VersionLine> {
     let server = v.map(|v| v.version.clone()).filter(|s| !s.is_empty());
     let stale = server
@@ -262,37 +262,37 @@ pub fn Sidebar(
             .sum()))
     };
     view! {
-        <nav aria-label="Main" class=move || if open.get() { "side open" } else { "side" }>
-            <style>".side-status { position: sticky; bottom: -12px; padding: 6px 0 12px; margin-bottom: -12px; background: var(--side); }
-                @media (min-width: 821px) and (max-height: 1000px) { .side { gap: 6px; padding-top: 10px; } .side a.nav { height: 25px; } .side .side-search { height: 30px; } .side .side-more { padding-top: 1px; } }"</style>
-            <div class="side-brand" style="display: flex; align-items: center; gap: 10px; padding: 0 8px">
-                <div style="width: 32px; height: 32px; border-radius: 9px; background: var(--ink); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 12px; letter-spacing: -0.02em">"W1"</div>
-                <div><div style="font-weight: 700; font-size: 15px; letter-spacing: -0.01em">"W1GIV"</div><div style="font-size: 12px; color: var(--muted)">"Station console"</div></div>
+        <nav aria-label="Main" class=move || if open.get() { "ss-side side open" } else { "ss-side side" }>
+            <style>".side-status { position: sticky; bottom: -12px; padding: 6px 0 12px; margin-bottom: -12px; background: var(--surface); }
+                @media (min-width: 821px) and (max-height: 1000px) { .ss-side.side { gap: 6px; padding-top: 10px; } .side .ss-nav a { height: 25px; } .side .ss-btn.side-search { height: 30px; } .side .side-more { padding-top: 1px; } }"</style>
+            <div class="ss-brand side-brand" style="gap: 10px">
+                <div style="width: 32px; height: 32px; border-radius: var(--radius-sm); background: var(--ink); color: var(--page); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 12px; letter-spacing: -0.02em">"W1"</div>
+                <div><div style="font-weight: 700; font-size: 15px; letter-spacing: -0.01em">"W1GIV"</div><div style="font-size: 12px; font-weight: 400; color: var(--muted)">"Station console"</div></div>
             </div>
             <div class="side-clock" style="padding: 2px 10px 4px; display: flex; flex-direction: column; gap: 6px"><UtcClock size=30 /><TxMeter /></div>
-            <button type="button" class="side-search" on:click=move |_| on_search.run(()) aria-keyshortcuts="Control+K /"><Icon name="search" color="var(--muted)" /><span style="flex: 1; text-align: left">"Search"</span><kbd>"Ctrl K"</kbd></button>
+            <button type="button" class="ss-btn side-search" on:click=move |_| on_search.run(()) aria-keyshortcuts="Control+K /"><Icon name="search" color="var(--muted)" /><span style="flex: 1; text-align: left">"Search"</span><kbd>"Ctrl K"</kbd></button>
             {NAV.iter().map(|(label, items)| view! {
                 <div style="display: flex; flex-direction: column; gap: 1px">
-                    <div style="font-size: 11px; font-weight: 600; color: var(--muted); padding: 0 10px 4px; letter-spacing: 0.02em">{*label}</div>
-                    {items.iter().map(|it| { let key = it.key; view! {
+                    <div style="font-size: 12px; font-weight: 600; color: var(--muted); padding: 0 10px 4px">{*label}</div>
+                    <div class="ss-nav">{items.iter().map(|it| { let key = it.key; view! {
                         <Show when=move || active.get() == Some(key) || !hidden.get().contains(key)>
-                            <A to=it.to class="nav" current=Signal::derive(move || active.get() == Some(key)) on_click=on_navigate>
-                                <Icon name=key color=Signal::derive(move || if active.get() == Some(key) { "var(--link)".to_string() } else { "var(--muted)".to_string() }) />
+                            <A to=it.to current=Signal::derive(move || active.get() == Some(key)) on_click=on_navigate>
+                                <Icon name=key color=Signal::derive(move || if active.get() == Some(key) { "var(--accent-ink)".to_string() } else { "var(--muted)".to_string() }) />
                                 <span style="flex: 1">{it.label}</span>
                                 <span style="font-size: 11px; color: var(--muted)">{move || if key == "logbook" { total().unwrap_or_default() } else { String::new() }}</span>
                             </A>
-                        </Show> } }).collect_view()}
+                        </Show> } }).collect_view()}</div>
                     {move || { let hid: Vec<&NavItem> = items.iter().filter(|it| active.get() != Some(it.key) && hidden.get().contains(it.key)).collect();
                         (!hid.is_empty()).then(|| view! { <div class="side-more">"Not in use yet: "{hid.into_iter().enumerate().map(|(i, it)| view! { <span>{(i > 0).then_some(", ")}<A to=it.to on_click=on_navigate>{it.label}</A></span> }).collect_view()}</div> }) }}
                 </div> }).collect_view()}
             <div style="flex: 1"></div>
             <div class="side-versions" style="font-size: 11px; color: var(--muted); padding: 4px 10px 0; display: flex; flex-direction: column; gap: 1px; font-variant-numeric: tabular-nums">
                 {move || version_lines(versions.get().as_ref(), CLIENT_VERSION).into_iter().map(|l| view! {
-                    <span title=l.title style=l.behind.then_some("color: #B25000")>{l.text}
-                        {l.reload_for.map(|v| view! { " · "<button type="button" on:click=|_| reload() style="border: 0; background: none; padding: 0; color: var(--link); font: inherit; cursor: pointer">"reload for "{v}</button> })}</span> }).collect_view()}
+                    <span title=l.title style=l.behind.then_some("color: var(--warn-ink)")>{l.text}
+                        {l.reload_for.map(|v| view! { " · "<button type="button" on:click=|_| reload() style="border: 0; background: none; padding: 0; color: var(--accent-ink); font: inherit; cursor: pointer">"reload for "{v}</button> })}</span> }).collect_view()}
             </div>
             <Show when=move || a.down.get()>
-                <div class="side-status" role="status"><div style="background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 12px; font-weight: 600; display: flex; gap: 7px; align-items: baseline"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; flex: none; background: #C8102E"></span>"Server not answering"</div></div>
+                <div class="side-status" role="status"><div style="background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 8px 10px; font-size: 12px; font-weight: 600; display: flex; gap: 7px; align-items: baseline"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--bad-ink)"></span>"Server not answering"</div></div>
             </Show>
         </nav>
     }

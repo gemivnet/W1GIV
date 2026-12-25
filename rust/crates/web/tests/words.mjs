@@ -38,7 +38,7 @@ const states = {
   'last try cut off': [state(4, false, [up(4, cut, false)], { retry: { at: new Date(Date.now() + 3_600_000).toISOString(), attempt: 2 }, lastUpload: { at: ago(11), ok: false, summary: cut } }), { ok: false, uploads: [up(4, cut, false)] }],
   'plain failure': [state(4, false, [up(4, 'connection to LoTW failed', false)], { retry: { at: new Date(Date.now() + 3_600_000).toISOString(), attempt: 1 }, lastUpload: { at: ago(11), ok: false, summary: 'connection to LoTW failed' } }), { ok: false, uploads: [up(4, 'connection to LoTW failed', false)] }],
 };
-const browser = await chromium.launch();
+const browser = await chromium.launch(process.env.W1GIV_CHROMIUM ? { executablePath: process.env.W1GIV_CHROMIUM } : {});
 let bad = 0;
 for (const [name, [status, answer]] of Object.entries(states)) {
   const said = [];

@@ -421,7 +421,8 @@ pub fn fmt_s(db: f64) -> String {
         let t = (db / 10.0).round() * 10.0;
         format!("S9+{}", if t != 0.0 { t } else { db.round() })
     } else {
-        format!("S{}", (9.0 + db / 6.0).round().clamp(0.0, 9.0))
+        // + 0.0: a rounded -0 prints as "0", as it does in React
+        format!("S{}", (9.0 + db / 6.0).round().clamp(0.0, 9.0) + 0.0)
     }
 }
 /// Watts as typed ("9.1", "9,1", "50 W"); None when it is not a number.

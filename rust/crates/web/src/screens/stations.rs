@@ -60,14 +60,19 @@ fn cert_line(certs: &Value, call: &str) -> (String, Option<String>) {
             c.status.replace('-', " "),
             c.expires
                 .as_ref()
+                .filter(|e| !e.is_empty())
                 .map(|e| format!(" · expires {}", date(e)))
                 .unwrap_or_default()
         ),
-        c.qso_from.as_ref().map(|f| {
+        c.qso_from.as_ref().filter(|f| !f.is_empty()).map(|f| {
             format!(
                 "Covers QSOs {} to {}",
                 date(f),
-                c.qso_to.as_ref().map(|t| date(t)).unwrap_or("open".into())
+                c.qso_to
+                    .as_ref()
+                    .filter(|t| !t.is_empty())
+                    .map(|t| date(t))
+                    .unwrap_or("open".into())
             )
         }),
     )
@@ -75,10 +80,10 @@ fn cert_line(certs: &Value, call: &str) -> (String, Option<String>) {
 
 fn qrz_row(z: Option<&qrz::QrzStation>) -> AnyView {
     let Some(z) = z else {
-        return view! { <span class="dim">"Checking…"</span> }.into_any();
+        return view! { <span class="ss-muted">"Checking…"</span> }.into_any();
     };
     if !z.linked {
-        return view! { <span class="dim" title="QRZ_LOGBOOKS on the server: stationId=APIKEY, comma separated">"Not linked: add its API key"</span> }.into_any();
+        return view! { <span class="ss-muted" title="QRZ_LOGBOOKS on the server: stationId=APIKEY, comma separated">"Not linked: add its API key"</span> }.into_any();
     }
     let c = z.counts.clone();
     let title = z.book.as_ref().and_then(|b| b.callsign.clone()).map(|cs| {
@@ -94,17 +99,17 @@ fn qrz_row(z: Option<&qrz::QrzStation>) -> AnyView {
     view! {
         <span style="display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center">
             <span title=title>"Linked ("{z.key_hint.clone().unwrap_or_default()}")"</span>
-            <span class="chip info">{n(c.uploaded + c.confirmed)}" uploaded"</span>
-            <span class="chip ok">{n(c.confirmed)}" confirmed"</span>
-            {(c.new > 0).then(|| view! { <span class="chip warn">{n(c.new)}" to upload"</span> })}
-            {(c.error > 0).then(|| view! { <span class="chip bad" title="Open the logbook with the QRZ error filter to see why">{n(c.error)}" refused"</span> })}
-            {z.last_error.clone().map(|e| view! { <span class="chip bad" title=e>"Last run stopped"</span> })}
+            <span class="ss-tag ss-info">{n(c.uploaded + c.confirmed)}" uploaded"</span>
+            <span class="ss-tag ss-good">{n(c.confirmed)}" confirmed"</span>
+            {(c.new > 0).then(|| view! { <span class="ss-tag ss-warn">{n(c.new)}" to upload"</span> })}
+            {(c.error > 0).then(|| view! { <span class="ss-tag ss-bad" title="Open the logbook with the QRZ error filter to see why">{n(c.error)}" refused"</span> })}
+            {z.last_error.clone().map(|e| view! { <span class="ss-tag ss-bad" title=e>"Last run stopped"</span> })}
         </span> }.into_any()
 }
 
 #[component]
 fn Kv(rows: Vec<(String, AnyView, bool)>) -> impl IntoView {
-    view! { <div class="kv" style="grid-template-columns: 96px 1fr; gap: 7px 12px">{rows.into_iter().map(|(k, v, mono)| view! { <span>{k}</span><span class=mono.then_some("m") style="min-width: 0">{v}</span> }).collect_view()}</div> }
+    view! { <dl class="ss-kv" style="grid-template-columns: 96px 1fr; gap: 7px 12px">{rows.into_iter().map(|(k, v, mono)| view! { <dt>{k}</dt><dd class=mono.then_some("m") style="min-width: 0">{v}</dd> }).collect_view()}</dl> }
 }
 
 #[component]
@@ -142,18 +147,18 @@ fn MobilePosition(s: Station) -> impl IntoView {
     let save2 = save.clone();
     let at = s.here.as_ref().and_then(|h| h.at.clone());
     view! {
-        <form on:submit=move |e| { e.prevent_default(); save("typed", grid.get_untracked()); } style="display: flex; flex-direction: column; gap: 8px; background: var(--soft); border-radius: 10px; padding: 10px">
-            <span class="lbl">"WHERE YOU ARE NOW"{at.map(|a| format!(" · SET {} UTC {}", &a.chars().skip(11).take(5).collect::<String>(), &a.chars().take(10).collect::<String>()))}</span>
+        <form on:submit=move |e| { e.prevent_default(); save("typed", grid.get_untracked()); } style="display: flex; flex-direction: column; gap: 8px; background: var(--sunken); border-radius: 10px; padding: 10px">
+            <span class="ss-label">"Where you are now"{at.map(|a| format!(" · set {} UTC {}", &a.chars().skip(11).take(5).collect::<String>(), &a.chars().take(10).collect::<String>()))}</span>
             <div style="display: flex; gap: 6px; flex-wrap: wrap">
-                <input class="inp m" aria-label="Grid now" prop:value=move || grid.get() on:input=move |e| grid.set(value_of(&e)) style="width: 90px" />
-                <input class="inp" aria-label="State now" placeholder="State" prop:value=move || state.get() on:input=move |e| state.set(value_of(&e).to_uppercase()) style="width: 62px" />
-                <input class="inp" aria-label="County now" placeholder="County" prop:value=move || county.get() on:input=move |e| county.set(value_of(&e)) style="flex: 1; min-width: 90px" />
+                <input class="ss-input m" aria-label="Grid now" prop:value=move || grid.get() on:input=move |e| grid.set(value_of(&e)) style="width: 90px" />
+                <input class="ss-input" aria-label="State now" placeholder="State" prop:value=move || state.get() on:input=move |e| state.set(value_of(&e).to_uppercase()) style="width: 62px" />
+                <input class="ss-input" aria-label="County now" placeholder="County" prop:value=move || county.get() on:input=move |e| county.set(value_of(&e)) style="flex: 1; min-width: 90px" />
             </div>
             <div style="display: flex; gap: 6px; flex-wrap: wrap">
-                <button class="btn" type="submit" style="height: 30px">"Set"</button>
-                <button class="btn" type="button" style="height: 30px" on:click=move |_| { let save2 = save2.clone(); spawn_local(async move { match profiles::gps_grid().await { Ok(g) => { grid.sset(g.clone()); save2("gps", g); } Err(e) => note.sset(e) } }); }>"Use my location"</button>
+                <button class="ss-btn" type="submit" style="height: 30px">"Set"</button>
+                <button class="ss-btn" type="button" style="height: 30px" on:click=move |_| { let save2 = save2.clone(); spawn_local(async move { match profiles::gps_grid().await { Ok(g) => { grid.sset(g.clone()); save2("gps", g); } Err(e) => note.sset(e) } }); }>"Use my location"</button>
             </div>
-            {move || { let n_ = note.get(); (!n_.is_empty()).then(|| view! { <span role="status" style="font-size: 12px; color: var(--ink2)">{n_}</span> }) }}
+            {move || { let n_ = note.get(); (!n_.is_empty()).then(|| view! { <span role="status" style="font-size: 12px; color: var(--ink-2)">{n_}</span> }) }}
         </form>
     }
 }
@@ -177,18 +182,18 @@ fn ProfileCard(
             .as_deref()
             .map_or(false, |x| !x.is_empty() && x < t.as_str());
     let (st_label, st_cls) = if s.archive {
-        ("Legacy archive".to_string(), "chip")
+        ("Legacy archive".to_string(), "ss-tag")
     } else if live {
-        ("Active".into(), "chip ok")
+        ("Active".into(), "ss-tag ss-good")
     } else if planned {
         (
             format!("Planned · {}", date(s.from.as_deref().unwrap_or(""))),
-            "chip info",
+            "ss-tag ss-info",
         )
     } else if over {
-        ("Over".into(), "chip")
+        ("Over".into(), "ss-tag")
     } else {
-        ("Not current".into(), "chip")
+        ("Not current".into(), "ss-tag")
     };
     let loc = [
         s.county
@@ -313,12 +318,12 @@ fn ProfileCard(
     if !s.archive && s.upload {
         let up: AnyView = match &sum { Some(x) => view! {
             <span style="display: inline-flex; gap: 6px; flex-wrap: wrap">
-                {(x.to_upload > 0).then(|| view! { <span class="chip warn">{n(x.to_upload)}" to upload"</span> })}
-                {(x.uploaded > 0).then(|| view! { <span class="chip info">{n(x.uploaded)}" uploaded"</span> })}
-                {(x.in_lotw > 0).then(|| view! { <span class="chip info">{n(x.in_lotw)}" in LoTW"</span> })}
-                {(x.confirmed > 0).then(|| view! { <span class="chip ok">{n(x.confirmed)}" confirmed"</span> })}
-                {(x.total == 0).then(|| view! { <span class="chip">"Nothing logged yet"</span> })}
-            </span> }.into_any(), None => view! { <span class="chip">"Nothing logged yet"</span> }.into_any() };
+                {(x.to_upload > 0).then(|| view! { <span class="ss-tag ss-warn">{n(x.to_upload)}" to upload"</span> })}
+                {(x.uploaded > 0).then(|| view! { <span class="ss-tag ss-info">{n(x.uploaded)}" uploaded"</span> })}
+                {(x.in_lotw > 0).then(|| view! { <span class="ss-tag ss-info">{n(x.in_lotw)}" in LoTW"</span> })}
+                {(x.confirmed > 0).then(|| view! { <span class="ss-tag ss-good">{n(x.confirmed)}" confirmed"</span> })}
+                {(x.total == 0).then(|| view! { <span class="ss-tag">"Nothing logged yet"</span> })}
+            </span> }.into_any(), None => view! { <span class="ss-tag">"Nothing logged yet"</span> }.into_any() };
         rows.push(("Upload".into(), up, false));
         rows.push((
             "Certificate".into(),
@@ -382,14 +387,14 @@ fn ProfileCard(
     let archive = s.archive;
     let s2 = s.clone();
     view! {
-        <section class="card" aria-label=name style=format!("padding: 16px 18px; display: flex; flex-direction: column; gap: 12px;{}", if live { " border-color: #0071E3" } else { "" })>
+        <section class="ss-panel" aria-label=name style=format!("padding: 16px 18px; display: flex; flex-direction: column; gap: 12px;{}", if live { " border-color: var(--accent-ink)" } else { "" })>
             <div style="display: flex; align-items: flex-start; gap: 8px">
-                <div style="flex: 1; min-width: 0"><h2 style="font-size: 17px; font-weight: 700">{name2.clone()}</h2><div class="m" style="font-size: 13px; color: var(--ink2); margin-top: 2px">{callsign}</div></div>
+                <div style="flex: 1; min-width: 0"><h2 style="font-size: 17px; font-weight: 700">{name2.clone()}</h2><div class="m" style="font-size: 13px; color: var(--ink-2); margin-top: 2px">{callsign}</div></div>
                 <span class=st_cls>{st_label}</span>
             </div>
             <Kv rows=rows />
             {(mobile && !archive).then(|| view! { <MobilePosition s=s2.clone() /> })}
-            <div style="font-size: 12px; color: var(--muted); line-height: 1.5; border-top: 1px solid var(--line2); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; margin-top: auto">
+            <div style="font-size: 12px; color: var(--muted); line-height: 1.5; border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; margin-top: auto">
                 <span>{note}</span>
                 <span style="display: flex; gap: 14px"><A to=format!("/logbook?station={}", enc(&id)) style="font-weight: 500">"Open in logbook"</A><button type="button" class="linkbtn" aria-label=format!("Edit {name2}") on:click=move |_| on_edit.run(()) style="font-weight: 500">"Edit"</button></span>
             </div>
@@ -521,8 +526,8 @@ fn ProfileForm(
                       ph: &'static str,
                       w: i32| {
         view! {
-        <label style=format!("display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 {w}px")><span class="lbl">{label}</span>
-            <input class=if mono { "inp m" } else { "inp" } type=typ placeholder=ph prop:value=move || get(&f.get()) on:input=move |e| f.update(|x| set(x, value_of(&e))) /></label> }
+        <label style=format!("display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 {w}px")><span class="ss-label">{label}</span>
+            <input class=if mono { "ss-input m" } else { "ss-input" } type=typ placeholder=(!ph.is_empty()).then_some(ph) prop:value=move || get(&f.get()) on:input=move |e| f.update(|x| set(x, value_of(&e))) /></label> }
     };
     let title_name = s.as_ref().map(|s| s.name.clone());
     let sname = s.as_ref().map(|s| s.name.clone()).unwrap_or_default();
@@ -549,7 +554,7 @@ fn ProfileForm(
     };
     let editing = s.is_some();
     view! {
-        <form class="card" aria-label=title_name.clone().map(|n_| format!("Edit {n_}")).unwrap_or("New profile".into()) on:submit=submit style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
+        <form class="ss-panel" aria-label=title_name.clone().map(|n_| format!("Edit {n_}")).unwrap_or("New profile".into()) on:submit=submit style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
                 <h2>{title_name.clone().map(|n_| format!("Edit {n_}")).unwrap_or("New profile".into())}</h2>
                 <Seg label="Kind" value=Signal::derive(k) options=pairs(&[("fixed", "Home"), ("portable", "Portable"), ("mobile", "Mobile")]) on_change=Callback::new(move |v: String| f.update(|x| { if v == "portable" && x.from.is_empty() { x.from = today(); x.to = today(); } x.kind = v; })) />
@@ -557,30 +562,30 @@ fn ProfileForm(
                 <span style="font-size: 12px; color: var(--muted)">{move || match k().as_str() { "portable" => "One place for a while: Field Day, a park, a trip. It is the live profile on its days.", "mobile" => "The grid changes per QSO; set where you are as you go. It is the live profile on its days.", _ => "A home station." }}</span>
             </div>
             <div style="display: flex; gap: 12px; flex-wrap: wrap">
-                {move || field("NAME", |f| f.name.clone(), |f, v| f.name = v, false, "text", if k() == "portable" { "Field Day 2027" } else { "" }, 200)}
-                {move || field("CALLSIGN", |f| f.callsign.clone(), |f, v| f.callsign = v, true, "text", if k() == "mobile" { "with /M if you sign it" } else { "" }, 140)}
-                {move || field(if k() == "mobile" { "STARTING GRID" } else { "GRID" }, |f| f.grid.clone(), |f, v| f.grid = v, true, "text", "DM79wa", 110)}
-                {field("FIRST DAY", |f| f.from.clone(), |f, v| f.from = v, false, "date", "", 150)}
-                {field("LAST DAY", |f| f.to.clone(), |f, v| f.to = v, false, "date", "", 150)}
+                {move || field("Name", |f| f.name.clone(), |f, v| f.name = v, false, "text", if k() == "portable" { "Field Day 2027" } else { "" }, 200)}
+                {move || field("Callsign", |f| f.callsign.clone(), |f, v| f.callsign = v, true, "text", if k() == "mobile" { "with /M if you sign it" } else { "" }, 140)}
+                {move || field(if k() == "mobile" { "Starting grid" } else { "Grid" }, |f| f.grid.clone(), |f, v| f.grid = v, true, "text", "DM79wa", 110)}
+                {field("First day", |f| f.from.clone(), |f, v| f.from = v, false, "date", "", 150)}
+                {field("Last day", |f| f.to.clone(), |f, v| f.to = v, false, "date", "", 150)}
             </div>
             <div style="display: flex; gap: 12px; flex-wrap: wrap">
-                {move || (k() != "mobile").then(|| field("STATE", |f| f.state.clone(), |f, v| f.state = v, false, "text", "IL", 70))}
-                {move || (k() != "mobile").then(|| field("COUNTY", |f| f.county.clone(), |f, v| f.county = v, false, "text", "", 150))}
-                {field("CQ ZONE", |f| f.cq.clone(), |f, v| f.cq = v, true, "text", "from state", 90)}
-                {field("ITU ZONE", |f| f.itu.clone(), |f, v| f.itu = v, true, "text", "from grid", 90)}
-                {field("RIG", |f| f.rig.clone(), |f, v| f.rig = v, false, "text", "", 140)}
-                {field("ANTENNA", |f| f.antenna.clone(), |f, v| f.antenna = v, false, "text", "", 140)}
+                {move || (k() != "mobile").then(|| field("State", |f| f.state.clone(), |f, v| f.state = v, false, "text", "IL", 70))}
+                {move || (k() != "mobile").then(|| field("County", |f| f.county.clone(), |f, v| f.county = v, false, "text", "", 150))}
+                {field("CQ zone", |f| f.cq.clone(), |f, v| f.cq = v, true, "text", "from state", 90)}
+                {field("ITU zone", |f| f.itu.clone(), |f, v| f.itu = v, true, "text", "from grid", 90)}
+                {field("Rig", |f| f.rig.clone(), |f, v| f.rig = v, false, "text", "", 140)}
+                {field("Antenna", |f| f.antenna.clone(), |f, v| f.antenna = v, false, "text", "", 140)}
             </div>
             <div style="display: flex; gap: 16px; flex-wrap: wrap; align-items: center; font-size: 13px">
-                <label style="display: flex; gap: 6px; align-items: center"><input type="checkbox" prop:checked=move || f.get().upload disabled=move || f.get().archive on:change=move |e| f.update(|x| x.upload = checked_of(&e)) />" Upload to LoTW"</label>
-                {editing.then(|| view! { <label style="display: flex; gap: 6px; align-items: center"><input type="checkbox" prop:checked=move || f.get().archive on:change=move |e| f.update(|x| x.archive = checked_of(&e)) />" Archive (history only)"</label> })}
-                {move || (f.get().upload && !f.get().archive).then(|| view! { <label style="display: flex; gap: 6px; align-items: center; flex: 1 1 260px"><span style="color: var(--muted)">"TQSL location"</span><input class="inp" prop:value=move || f.get().tqsl placeholder="made from the call and grid" on:input=move |e| f.update(|x| x.tqsl = value_of(&e)) style="flex: 1" /></label> })}
+                <label class="ss-check" style="display: flex; gap: 6px; align-items: center"><input type="checkbox" prop:checked=move || f.get().upload disabled=move || f.get().archive on:change=move |e| f.update(|x| x.upload = checked_of(&e)) />" Upload to LoTW"</label>
+                {editing.then(|| view! { <label class="ss-check" style="display: flex; gap: 6px; align-items: center"><input type="checkbox" prop:checked=move || f.get().archive on:change=move |e| f.update(|x| x.archive = checked_of(&e)) />" Archive (history only)"</label> })}
+                {move || (f.get().upload && !f.get().archive).then(|| view! { <label style="display: flex; gap: 6px; align-items: center; flex: 1 1 260px"><span style="color: var(--muted)">"TQSL location"</span><input class="ss-input" prop:value=move || f.get().tqsl placeholder="made from the call and grid" on:input=move |e| f.update(|x| x.tqsl = value_of(&e)) style="flex: 1" /></label> })}
             </div>
-            {move || { let e = err.get(); (!e.is_empty()).then(|| view! { <div role="alert" class="chip bad" style="height: auto; padding: 5px 10px; white-space: normal; align-self: flex-start">{e}</div> }) }}
+            {move || { let e = err.get(); (!e.is_empty()).then(|| view! { <div role="alert" class="ss-tag ss-bad" style="height: auto; padding: 5px 10px; white-space: normal; align-self: flex-start">{e}</div> }) }}
             <div style="display: flex; gap: 8px; flex-wrap: wrap">
-                <button class="btn bp" type="submit">{if editing { "Save" } else { "Add profile" }}</button>
-                <button class="btn" type="button" on:click=move |_| on_done.run(None)>"Cancel"</button>
-                {(editing && qsos == 0).then(|| view! { <button class="btn" type="button" on:click=del.clone()>"Delete"</button> })}
+                <button class="ss-btn ss-btn-primary" type="submit">{if editing { "Save" } else { "Add profile" }}</button>
+                <button class="ss-btn" type="button" on:click=move |_| on_done.run(None)>"Cancel"</button>
+                {(editing && qsos == 0).then(|| view! { <button class="ss-btn" type="button" on:click=del.clone()>"Delete"</button> })}
             </div>
         </form>
     }
@@ -668,21 +673,21 @@ pub fn Stations() -> impl IntoView {
     });
     view! {
         <PageHeader title="Station Profiles" sub="Where you were when you made the contact">
-            {move || any_linked().then(|| view! { <button class="btn" disabled=syncing on:click=sync_qrz>{move || if syncing() { "Syncing QRZ…" } else { "Sync QRZ now" }}</button> })}
-            <button class="btn bp" on:click=move |_| editing.set(Some((None, "portable".into())))>"New profile"</button>
+            {move || any_linked().then(|| view! { <button class="ss-btn" disabled=syncing on:click=sync_qrz>{move || if syncing() { "Syncing QRZ…" } else { "Sync QRZ now" }}</button> })}
+            <button class="ss-btn ss-btn-primary" on:click=move |_| editing.set(Some((None, "portable".into())))>"New profile"</button>
         </PageHeader>
-        {move || warn.state.get().data.map(|w| w.into_iter().map(|(ids, text)| view! { <div role="alert" class="chip warn" style="height: auto; padding: 8px 12px; font-size: 13px; white-space: normal; line-height: 1.45" data-ids=ids.join("|")>{text}</div> }).collect_view())}
-        <div style="display: flex; align-items: center; gap: 14px; background: var(--soft); border-radius: 12px; padding: 12px 16px; font-size: 13px; color: var(--ink2); flex-wrap: wrap">
-            <span class="lbl">"A PROFILE SETS"</span>
+        {move || warn.state.get().data.map(|w| w.into_iter().map(|(ids, text)| view! { <div role="alert" class="ss-tag ss-warn" style="height: auto; padding: 8px 12px; font-size: 13px; white-space: normal; line-height: 1.45" data-ids=ids.join("|")>{text}</div> }).collect_view())}
+        <div style="display: flex; align-items: center; gap: 14px; background: var(--sunken); border-radius: 12px; padding: 12px 16px; font-size: 13px; color: var(--ink-2); flex-wrap: wrap">
+            <span class="ss-label">"A profile sets"</span>
             {move || if narrow.get() {
                 let parts: Vec<String> = SETS.iter().enumerate().map(|(i, x)| { let cap = x.chars().next().map_or(false, |c| c.is_ascii_uppercase()) && x.split(' ').next().map_or(false, |w| w.chars().all(|c| c.is_ascii_alphabetic()) && w.chars().skip(1).all(|c| c.is_ascii_lowercase())); if i > 0 && cap { let mut c = x.chars(); format!("{}{}", c.next().unwrap().to_lowercase(), c.as_str()) } else { x.to_string() } }).collect();
                 view! { <span>{parts.join(", ")}"."</span> }.into_any()
-            } else { SETS.iter().enumerate().map(|(i, x)| view! { {(i > 0).then(|| view! { <span style="color: #C7C7CC">"·"</span> })}<span>{*x}</span> }).collect_view().into_any() }}
+            } else { SETS.iter().enumerate().map(|(i, x)| view! { {(i > 0).then(|| view! { <span style="color: var(--line-strong)">"·"</span> })}<span>{*x}</span> }).collect_view().into_any() }}
         </div>
         {move || editing.get().map(|(s, kind)| { let q = s.as_ref().map(|s| a.status.get_untracked().and_then(|st| st.stations.iter().find(|x| x.station == s.id).map(|x| x.total)).unwrap_or(0)).unwrap_or(0); view! { <ProfileForm s=s kind=kind qsos=q on_done=done /> } })}
         {move || {
             let sts = a.stations.get();
-            if sts.is_empty() { return view! { <div class="card"><Loading what="Loading station profiles" /></div> }.into_any(); }
+            if sts.is_empty() { return view! { <div class="ss-panel"><Loading what="Loading station profiles" /></div> }.into_any(); }
             let live = live_station(&sts, &local_today());
             let status = a.status.get();
             let sums = |id: &str| status.as_ref().and_then(|s| s.stations.iter().find(|x| x.station == id).cloned());
@@ -697,8 +702,8 @@ pub fn Stations() -> impl IntoView {
                 view! { <ProfileCard s=s.clone() sum=sums(&s.id) live=is_live certs=certs.clone() qrz=q on_edit=Callback::new(move |_| editing.set(Some((Some(s2.clone()), s2.kind.clone())))) /> }
             }).collect_view();
             let adds = [("portable", "Plan an outing", "Field Day, a park, a trip: one grid for some days"), ("mobile", "Mobile", "The grid follows you, QSO by QSO")].into_iter().map(|(k, t, sub)| view! {
-                <button on:click=move |_| editing.set(Some((None, k.to_string()))) style="border: 1.5px dashed #C7C7CC; border-radius: 14px; background: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font: inherit; color: var(--ink2); cursor: pointer; min-height: 200px; padding: 16px; text-align: center">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0066CC" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14 M5 12h14" /></svg>
+                <button on:click=move |_| editing.set(Some((None, k.to_string()))) style="border: 1.5px dashed var(--line-strong); border-radius: var(--radius-lg); background: var(--surface); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font: inherit; color: var(--ink-2); cursor: pointer; min-height: 200px; padding: 16px; text-align: center">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent-ink)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14 M5 12h14" /></svg>
                     <span style="font-size: 14px; font-weight: 600">{t}</span><span style="font-size: 12px; color: var(--muted)">{sub}</span>
                 </button> }).collect_view();
             view! { <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 16px">{cards}{adds}</div> }.into_any()

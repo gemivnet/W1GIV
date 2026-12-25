@@ -13,12 +13,12 @@ use serde_json::json;
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
 
-const AHEAD: &str = "#1764C4";
-const BEHIND: &str = "#C2410C";
-const MID: &str = "#C7CBD1";
-const MUTED: &str = "#5E5E63";
-const INK: &str = "#1D1D1F";
-const TILE: &str = "background: #F5F5F7; border-radius: 10px; padding: 10px 12px";
+const AHEAD: &str = "var(--data-blue)";
+const BEHIND: &str = "var(--data-orange)";
+const MID: &str = "var(--line-strong)";
+const MUTED: &str = "var(--muted)";
+const INK: &str = "var(--ink)";
+const TILE: &str = "background: var(--sunken); border-radius: 10px; padding: 10px 12px";
 const SCROLL: &str = "overflow-x: auto; max-width: 100%";
 fn js(x: f64) -> String {
     format!("{x}")
@@ -149,14 +149,14 @@ fn PeriodPick(
     let variants = StoredValue::new(variants);
     view! {
         <label style="display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 200px">
-            <span class="lbl">{label}</span>
+            <span class="ss-label">{label}</span>
             <div style="display: flex; gap: 6px; flex-wrap: wrap">
                 {move || { let opts = period_options(&variants.get_value()); let v = value.get(); let picking = v.starts_with("d:") && !opts.iter().any(|o| o.0 == v); let cur = if picking { "pick".to_string() } else { v.clone() };
                     view! {
-                        <select class="inp" on:change=move |e| { let x = value_of(&e); on_change.run(if x == "pick" { format!("d:{}", station_day(now_ms() - 2.0 * 86_400_000.0)) } else { x }); } style="flex: 1 1 160px; min-width: 0">
+                        <select class="ss-input" on:change=move |e| { let x = value_of(&e); on_change.run(if x == "pick" { format!("d:{}", station_day(now_ms() - 2.0 * 86_400_000.0)) } else { x }); } style="flex: 1 1 160px; min-width: 0">
                             {opts.into_iter().map(|(val, lab)| { let sel = val == cur; view! { <option value=val prop:selected=sel>{lab}</option> } }).collect_view()}
                         </select>
-                        {picking.then(|| view! { <input class="inp" type="date" title="A day runs from noon to noon" prop:value=v[2..].to_string() on:change=move |e| { let x = value_of(&e); if !x.is_empty() { on_change.run(format!("d:{x}")); } } style="flex: 1 1 140px; min-width: 0" /> })}
+                        {picking.then(|| view! { <input class="ss-input" type="date" title="A day runs from noon to noon" prop:value=v[2..].to_string() on:change=move |e| { let x = value_of(&e); if !x.is_empty() { on_change.run(format!("d:{x}")); } } style="flex: 1 1 140px; min-width: 0" /> })}
                     } }}
             </div>
         </label>
@@ -188,7 +188,7 @@ fn score_tile(
         view! {
         <div style="display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 10px">
             <span class="m" style=format!("white-space: nowrap; font-size: 40px; font-weight: 700; line-height: 1.1; color: {}", word_color(&j.word))>{sdb(j.db, " dB")}</span>
-            <span class="m" style="font-size: 15px; color: var(--ink2)">{js(j.pct.unwrap())}"%"</span>
+            <span class="m" style="font-size: 15px; color: var(--ink-2)">{js(j.pct.unwrap())}"%"</span>
         </div>
         <div style="font-size: 13px">{standing(&j.word)}" (95% range "{sdb(j.lo, " dB")}" to "{sdb(j.hi, " dB")}")"</div> }.into_any()
     };
@@ -214,12 +214,12 @@ fn Rose(sc: Scorecard, #[prop(into)] side: Signal<&'static str>) -> impl IntoVie
     let sc = StoredValue::new(sc);
     let fill = |j: &Judged| {
         if !j.ok {
-            "#EEF0F3"
+            "var(--sunken)"
         } else {
             match j.word.as_deref() {
-                Some("ahead") => "rgba(23, 100, 196, 0.55)",
-                Some("behind") => "rgba(194, 65, 12, 0.55)",
-                _ => "#D9DCE1",
+                Some("ahead") => "color-mix(in srgb, var(--data-blue) 55%, transparent)",
+                Some("behind") => "color-mix(in srgb, var(--data-orange) 55%, transparent)",
+                _ => "var(--map-other)",
             }
         }
     };
@@ -230,7 +230,7 @@ fn Rose(sc: Scorecard, #[prop(into)] side: Signal<&'static str>) -> impl IntoVie
             let (x1, y1) = pt(mid - 22.5, r); let (x2, y2) = pt(mid + 22.5, r); let (tx, ty) = pt(mid, r * 0.64); let (lx, ly) = (tx, ty + 15.0);
             let title = format!("{}: {}", x.sector, if v.ok { format!("{} ({}%), {}, {}", sdb(v.db, " dB"), v.pct.map(js).unwrap_or("null".into()), standing(&v.word).to_lowercase(), evidence(v)) } else { not_enough(v) });
             view! { <g><title>{title}</title>
-                <path d=format!("M{c},{c} L{x1},{y1} A{r},{r} 0 0 1 {x2},{y2} Z") fill=fill(v) stroke="#fff" stroke-width="2" />
+                <path d=format!("M{c},{c} L{x1},{y1} A{r},{r} 0 0 1 {x2},{y2} Z") fill=fill(v) stroke="var(--surface)" stroke-width="2" />
                 <text x=js(tx) y=js(ty) text-anchor="middle" dominant-baseline="middle" font-size="13" font-weight="700" fill=INK>{if v.ok { sdb(v.db, "") } else { "–".into() }}</text>
                 <text x=js(lx) y=js(ly) text-anchor="middle" dominant-baseline="middle" font-size="11" fill=INK>{x.sector.clone()}</text></g> } }).collect_view()}
         <circle cx=js(c) cy=js(c) r="3" fill=INK />
@@ -250,13 +250,13 @@ fn ScoreCard(
     let side = RwSignal::new("tx");
     let vs = variants.clone();
     view! {
-        <section class="card" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
+        <section class="ss-panel" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
             <h2>"Scorecard"</h2>
             <div style="display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end">
                 <PeriodPick label="Period" value=p on_change=set_p variants=vs />
                 <label style="display: flex; flex-direction: column; gap: 4px">
-                    <span class="lbl">"Band"</span>
-                    <select class="inp" on:change=move |e| set_band.run(value_of(&e))>
+                    <span class="ss-label">"Band"</span>
+                    <select class="ss-input" on:change=move |e| set_band.run(value_of(&e))>
                         <option value="" prop:selected=move || band.get().is_empty()>"All bands"</option>
                         {move || { let b = band.get(); let list: Vec<String> = sc.get().map(|s| s.bands.iter().map(|x| x.band.clone()).collect()).unwrap_or_default(); let extra = (!b.is_empty() && !list.contains(&b)).then(|| b.clone());
                             list.into_iter().chain(extra).map(|x| { let sel = x == b; view! { <option value=x.clone() prop:selected=sel>{x.to_lowercase()}</option> } }).collect_view() }}
@@ -288,20 +288,20 @@ fn ScoreCard(
                         <div style="display: flex; gap: 16px; flex-wrap: wrap; align-items: center">
                             <div style="display: flex; flex-direction: column; gap: 8px; align-items: center; min-width: 0">
                                 <div role="group" aria-label="Direction chart side" style="display: flex; gap: 4px">
-                                    {["tx", "rx"].into_iter().map(|k| view! { <button type="button" class=move || if side.get() == k { "btn bp" } else { "btn" } aria-pressed=move || (side.get() == k).to_string() on:click=move |_| side.set(k)>{if k == "tx" { "Transmit" } else { "Receive" }}</button> }).collect_view()}
+                                    {["tx", "rx"].into_iter().map(|k| view! { <button type="button" class=move || if side.get() == k { "ss-btn ss-btn-primary" } else { "ss-btn" } aria-pressed=move || (side.get() == k).to_string() on:click=move |_| side.set(k)>{if k == "tx" { "Transmit" } else { "Receive" }}</button> }).collect_view()}
                                 </div>
                                 <Rose sc=s.clone() side=side />
                             </div>
                             <div style="flex: 1 1 260px; min-width: 0">
                                 {move || { let sd = side.get(); let un = if sd == "tx" { s2.unplaced.tx } else { s2.unplaced.rx }; note(format!("By direction from you, in dB ({}). Blue is ahead, orange behind, gray even or not enough.{}", if sd == "tx" { "where the receivers are" } else { "where the senders are" }, if un > 0 { format!(" {un} comparisons have no known location.") } else { String::new() })) }}
                                 <div style=SCROLL>
-                                    <table class="tbl" style="width: 100%; font-size: 12px; margin: 6px 0 10px">
+                                    <table class="ss-table" style="width: 100%; font-size: 12px; margin: 6px 0 10px">
                                         <thead><tr><th>"Distance"</th><th style="text-align: right">"Transmit"</th><th style="text-align: right">"Receive"</th></tr></thead>
                                         <tbody>{s.distance.iter().map(|d| view! { <tr><td>{d.label.clone()}</td>{[&d.tx, &d.rx].into_iter().map(|v| view! { <td class="m" title=ev(v) style=format!("text-align: right; color: {}", wc(v))>{cell_text(v)}</td> }).collect_view()}</tr> }).collect_view()}</tbody>
                                     </table>
                                 </div>
                                 {(b.is_empty() && !s.bands.is_empty()).then(|| view! { <div style=SCROLL>
-                                    <table class="tbl" style="width: 100%; font-size: 12px">
+                                    <table class="ss-table" style="width: 100%; font-size: 12px">
                                         <thead><tr><th>"Band"</th><th style="text-align: right">"Transmit"</th><th style="text-align: right">"Receive"</th></tr></thead>
                                         <tbody>{s.bands.iter().map(|bd| { let bn = bd.band.clone(); let bn2 = bd.band.clone(); view! { <tr>
                                             <td><button type="button" class="linkbtn" on:click=move |_| set_band.run(bn.clone()) title=format!("Show {} only", bn2.to_lowercase())>{bd.band.to_lowercase()}</button>{(bd.tx.pairs > 0).then(|| view! { <span style="color: var(--muted)">" "{if bd.source == "wspr" { "WSPR" } else { "PSK" }}</span> })}</td>
@@ -409,9 +409,9 @@ fn context_table(c: &Compare, band: &CmpBand) -> impl IntoView {
     view! { <details>
         <summary style="cursor: pointer; font-size: 13px; font-weight: 600">"Raw numbers (context only, they move with propagation)"</summary>
         {band.same_hours.map(|h| note(format!("{}% of the active time falls in the same hours of the UTC day in both periods.", js(h))))}
-        <div style=SCROLL><table style="font-size: 12px; border-collapse: collapse; width: 100%; max-width: 620px">
-            <thead><tr><th style="text-align: left"></th><th class="lbl" style="text-align: right">"A"</th><th class="lbl" style="text-align: right">"B"</th></tr></thead>
-            <tbody>{rows.into_iter().map(|(k, x, y)| view! { <tr style="border-top: 1px solid var(--line2)"><td style="padding: 4px 0; white-space: pre">{k}</td><td class="m" style="text-align: right">{x}</td><td class="m" style="text-align: right">{y}</td></tr> }).collect_view()}</tbody>
+        <div style=SCROLL><table class="ss-table" style="font-size: 12px; border-collapse: collapse; width: 100%; max-width: 620px">
+            <thead><tr><th style="text-align: left"></th><th class="ss-label" style="text-align: right">"A"</th><th class="ss-label" style="text-align: right">"B"</th></tr></thead>
+            <tbody>{rows.into_iter().map(|(k, x, y)| view! { <tr style="border-top: 1px solid var(--line)"><td style="padding: 4px 0; white-space: pre">{k}</td><td class="m" style="text-align: right">{x}</td><td class="m" style="text-align: right">{y}</td></tr> }).collect_view()}</tbody>
         </table></div>
     </details> }
 }
@@ -463,7 +463,7 @@ fn CompareBody(variants: Vec<Variant>) -> impl IntoView {
                 (Some(d), _) => { let d = Rc::new(d); let dd = d.clone();
                     view! {
                         {if d.bands.is_empty() { note("No activity recorded in these periods.").into_any() } else { d.bands.iter().filter(|x| any_pairs(x)).map(|bd| view! {
-                            <div style="border-top: 1px solid var(--line2); padding-top: 12px; display: flex; flex-direction: column; gap: 10px">
+                            <div style="border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 10px">
                                 <div style="display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap"><span style="font-weight: 700; font-size: 15px">{bd.band.to_lowercase()}</span></div>
                                 <div style="display: flex; gap: 10px; flex-wrap: wrap">
                                     {bench_tile("Transmit, WSPR", "Same receiver, same 2-minute slot, both powers as declared", &bd.a.wspr, &bd.b.wspr, &bd.change.wspr)}
@@ -511,7 +511,7 @@ fn TrendBody(variants: Vec<Variant>) -> impl IntoView {
         <div style="display: flex; flex-direction: column; gap: 10px">
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
                 {note("A day runs from noon to noon, judged like the scorecard. A day shows only with 6 neighbors, 20 comparisons and 3 hours.")}<div style="flex: 1"></div>
-                <select class="inp" on:change=move |e| band.set(value_of(&e)) aria-label="Band" style="width: auto">{bands.iter().copied().map(|b| view! { <option value=b prop:selected=move || band.get() == b>{b.to_lowercase()}</option> }).collect_view()}</select>
+                <select class="ss-input" on:change=move |e| band.set(value_of(&e)) aria-label="Band" style="width: auto">{bands.iter().copied().map(|b| view! { <option value=b prop:selected=move || band.get() == b>{b.to_lowercase()}</option> }).collect_view()}</select>
             </div>
             {move || { let s = res.state.get(); match (s.data, s.error) {
                 (None, Some(e)) => view! { <Failed error=e retry=res.reloader() /> }.into_any(),
@@ -533,27 +533,27 @@ fn TrendBody(variants: Vec<Variant>) -> impl IntoView {
                     // day labels at least 44 px apart, always the last one
                     let mut labels: Vec<&Day> = vec![];
                     for dd in pts.iter().rev() { if labels.iter().all(|q| (x(&q.day) - x(&dd.day)).abs() >= 44.0) { labels.push(dd); } }
-                    let dot = move |dd: &Day, tx: bool, col: &'static str| { let j = if tx { &dd.tx } else { &dd.rx }; match (j.ok, j.db) { (true, Some(v)) => Some(view! { <circle cx=js(x(&dd.day)) cy=js(y(v)) r="4" fill=col stroke="#fff" stroke-width="2" /> }), _ => None } };
+                    let dot = move |dd: &Day, tx: bool, col: &'static str| { let j = if tx { &dd.tx } else { &dd.rx }; match (j.ok, j.db) { (true, Some(v)) => Some(view! { <circle cx=js(x(&dd.day)) cy=js(y(v)) r="4" fill=col stroke="var(--surface)" stroke-width="2" /> }), _ => None } };
                     let band_s = band.get();
                     view! {
                         {if pts.is_empty() { note(format!("No day on {} has enough neighbor comparisons yet.", band_s.to_lowercase())).into_any() } else { view! {
                             <svg viewBox=format!("0 0 {w} {h}") style="width: 100%" role="img" aria-label=format!("Daily standing against the neighbors on {band_s}")>
-                                {[-span, 0.0, span].into_iter().map(|v| view! { <g><line x1=js(l) x2=js(w - r) y1=js(y(v)) y2=js(y(v)) stroke=if v == 0.0 { MID } else { "#EEF0F3" } /><text x=js(l - 4.0) y=js(y(v) + 3.0) font-size="11" text-anchor="end" fill=MUTED>{sdb(Some(v.round()), "")}</text></g> }).collect_view()}
+                                {[-span, 0.0, span].into_iter().map(|v| view! { <g><line x1=js(l) x2=js(w - r) y1=js(y(v)) y2=js(y(v)) stroke=if v == 0.0 { MID } else { "var(--sunken)" } /><text x=js(l - 4.0) y=js(y(v) + 3.0) font-size="11" text-anchor="end" fill=MUTED>{sdb(Some(v.round()), "")}</text></g> }).collect_view()}
                                 {marks.iter().map(|v| { let mx = x(&station_day(js_sys::Date::parse(&v.effective))); view! { <g><line x1=js(mx) x2=js(mx) y1=js(t) y2=js(h - bm) stroke=MUTED stroke-dasharray="3 3" /><title>{v.name.clone()}</title>{mark_text(&v.name, mx)}</g> } }).collect_view()}
                                 {pts.iter().map(|dd| { let (d1, d2) = (dd.clone(), dd.clone()); view! { <g on:mouseenter=move |_| hover.set(Some(d1.clone())) on:mouseleave=move |_| hover.set(None)>
-                                    <rect x=js(x(&dd.day) - 8.0) y=js(t) width="16" height=js(h - t - bm) fill="transparent" />{dot(&d2, true, AHEAD)}{dot(&d2, false, "#0F7A6B")}</g> } }).collect_view()}
+                                    <rect x=js(x(&dd.day) - 8.0) y=js(t) width="16" height=js(h - t - bm) fill="transparent" />{dot(&d2, true, AHEAD)}{dot(&d2, false, "var(--data-teal)")}</g> } }).collect_view()}
                                 {labels.iter().map(|dd| view! { <text x=js((w - 18.0).min(18.0f64.max(x(&dd.day)))) y=js(h - 8.0) font-size="11" text-anchor="middle" fill=MUTED>{dd.day.chars().skip(5).collect::<String>()}</text> }).collect_view()}
                             </svg>
                             <div style="display: flex; gap: 14px; font-size: 12px; flex-wrap: wrap; align-items: center">
                                 <span><span style=format!("display: inline-block; width: 10px; height: 10px; border-radius: 5px; background: {AHEAD}; margin-right: 4px")></span>"Transmit"</span>
-                                <span><span style="display: inline-block; width: 10px; height: 10px; border-radius: 5px; background: #0F7A6B; margin-right: 4px"></span>"Receive"</span>
+                                <span><span style="display: inline-block; width: 10px; height: 10px; border-radius: 5px; background: var(--data-teal); margin-right: 4px"></span>"Receive"</span>
                                 <span style="color: var(--muted)">{move || match hover.get() { Some(hv) => format!("{}: transmit {} ({}), receive {}, {} min on the air", hv.day, cell_of(&hv.tx), if hv.source == "wspr" { "WSPR" } else { "PSK" }, cell_of(&hv.rx), js(hv.tx_minutes)), None => "Hover a day for its numbers. Dashed lines: variant changes.".to_string() }}</span>
                             </div> }.into_any() }}
                         {(!days.is_empty()).then(|| { let orows: Vec<Vec<String>> = days.iter().map(|dd| { let o = |v: Option<f64>| v.map(js).unwrap_or("–".into()); vec![dd.day.clone(), cell_of(&dd.tx), if dd.tx.pairs > 0 { if dd.source == "wspr" { "WSPR".into() } else { "PSK".into() } } else { "–".into() }, dd.tx.neighbors.len().to_string(), dd.tx.hours.to_string(), cell_of(&dd.rx), dd.rx.neighbors.len().to_string(), dd.rx.hours.to_string(), js(dd.tx_minutes), o(dd.watts), o(dd.swr), js(dd.heard_by), js(dd.qsos), o(dd.sfi), o(dd.k_max)] }).collect();
                             view! { <details><summary style="cursor: pointer; font-size: 12px">"Table"</summary>
-                            <div style=SCROLL><table style="font-size: 12px; border-collapse: collapse; width: 100%">
-                                <thead><tr>{["Day", "TX vs nbrs", "from", "nbrs", "h", "RX vs nbrs", "nbrs", "h", "TX min", "W", "SWR", "heard by", "QSOs", "SFI", "K"].iter().map(|hh| view! { <th class="lbl" style="text-align: right; white-space: nowrap">{*hh}</th> }).collect_view()}</tr></thead>
-                                <tbody>{orows.into_iter().map(|row| view! { <tr style="border-top: 1px solid var(--line2)">{row.into_iter().map(|v| view! { <td class="m" style="text-align: right; padding: 3px 4px; white-space: nowrap">{v}</td> }).collect_view()}</tr> }).collect_view()}</tbody>
+                            <div style=SCROLL><table class="ss-table" style="font-size: 12px; border-collapse: collapse; width: 100%">
+                                <thead><tr>{["Day", "TX vs nbrs", "from", "nbrs", "h", "RX vs nbrs", "nbrs", "h", "TX min", "W", "SWR", "heard by", "QSOs", "SFI", "K"].iter().map(|hh| view! { <th class="ss-label" style="text-align: right; white-space: nowrap">{*hh}</th> }).collect_view()}</tr></thead>
+                                <tbody>{orows.into_iter().map(|row| view! { <tr style="border-top: 1px solid var(--line)">{row.into_iter().map(|v| view! { <td class="m" style="text-align: right; padding: 3px 4px; white-space: nowrap">{v}</td> }).collect_view()}</tr> }).collect_view()}</tbody>
                             </table></div></details> } })}
                     }.into_any() } } }}
         </div>
@@ -678,35 +678,35 @@ fn VariantsBody(
             );
         })
     };
-    let lab = |t: &'static str, wide: bool, inner: AnyView| view! { <label style=format!("display: flex; flex-direction: column; gap: 4px; {}", if wide { "grid-column: 1 / -1" } else { "" })><span class="lbl">{t}</span>{inner}</label> };
+    let lab = |t: &'static str, wide: bool, inner: AnyView| view! { <label style=format!("display: flex; flex-direction: column; gap: 4px; {}", if wide { "grid-column: 1 / -1" } else { "" })><span class="ss-label">{t}</span>{inner}</label> };
     let vs = variants.clone();
     view! {
         <div style="display: flex; flex-direction: column; gap: 10px">
             <div style="display: flex; align-items: center; gap: 8px">
                 {note("One entry per change to the antenna. Each runs from its date until the next one for the same bands.")}<div style="flex: 1"></div>
-                {move || form.get().is_none().then(|| view! { <button class="btn" type="button" on:click=move |_| { editing.set(None); form.set(Some(empty_form())); }>"New variant"</button> })}
+                {move || form.get().is_none().then(|| view! { <button class="ss-btn" type="button" on:click=move |_| { editing.set(None); form.set(Some(empty_form())); }>"New variant"</button> })}
             </div>
             {move || form.get().map(|f| view! {
                 <form on:submit=save style=format!("{TILE}; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px")>
-                    {lab("WHAT IT IS", true, view! { <input class="inp" required prop:value=f.name.clone() placeholder="Dipole, flat top at 25 ft" on:input=move |e| upd(&|x| x.name = value_of(&e)) /> }.into_any())}
-                    {lab("EFFECTIVE FROM", false, view! { <input class="inp" type="datetime-local" required prop:value=f.effective.clone() on:input=move |e| upd(&|x| x.effective = value_of(&e)) /> }.into_any())}
-                    {lab("ANTENNA", false, view! { <select class="inp" on:change=move |e| upd(&|x| x.antenna = value_of(&e).parse().ok())>
+                    {lab("What it is", true, view! { <input class="ss-input" required prop:value=f.name.clone() placeholder="Dipole, flat top at 25 ft" on:input=move |e| upd(&|x| x.name = value_of(&e)) /> }.into_any())}
+                    {lab("Effective from", false, view! { <input class="ss-input" type="datetime-local" required prop:value=f.effective.clone() on:input=move |e| upd(&|x| x.effective = value_of(&e)) /> }.into_any())}
+                    {lab("Antenna", false, view! { <select class="ss-input" on:change=move |e| upd(&|x| x.antenna = value_of(&e).parse().ok())>
                         <option value="" prop:selected=f.antenna.is_none()>"(not set)"</option>{ants.state.get().data.unwrap_or_default().into_iter().map(|a| { let sel = f.antenna == Some(a.id); view! { <option value=a.id.to_string() prop:selected=sel>{a.name.clone()}</option> } }).collect_view()}
                     </select> }.into_any())}
-                    {lab("BANDS (EMPTY = ALL)", false, view! { <input class="inp" prop:value=f.bands.join(", ") placeholder="40m, 20m" on:input=move |e| upd(&|x| x.bands = value_of(&e).split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()).map(String::from).collect()) /> }.into_any())}
-                    {lab("DETAILS", true, view! { <textarea class="inp" rows="3" prop:value=f.details.clone() placeholder="Height, shape, feed line, tuner, where it runs" on:input=move |e| upd(&|x| x.details = value_of(&e))></textarea> }.into_any())}
-                    <div style="display: flex; gap: 8px; grid-column: 1 / -1"><button class="btn bp" type="submit">{if editing.get().is_some() { "Save" } else { "Add variant" }}</button><button class="btn" type="button" on:click=move |_| { form.set(None); editing.set(None); on_added.run(()); }>"Cancel"</button></div>
+                    {lab("BANDS (EMPTY = ALL)", false, view! { <input class="ss-input" prop:value=f.bands.join(", ") placeholder="40m, 20m" on:input=move |e| upd(&|x| x.bands = value_of(&e).split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()).map(String::from).collect()) /> }.into_any())}
+                    {lab("Details", true, view! { <textarea class="ss-input" rows="3" prop:value=f.details.clone() placeholder="Height, shape, feed line, tuner, where it runs" on:input=move |e| upd(&|x| x.details = value_of(&e))></textarea> }.into_any())}
+                    <div style="display: flex; gap: 8px; grid-column: 1 / -1"><button class="ss-btn ss-btn-primary" type="submit">{if editing.get().is_some() { "Save" } else { "Add variant" }}</button><button class="ss-btn" type="button" on:click=move |_| { form.set(None); editing.set(None); on_added.run(()); }>"Cancel"</button></div>
                 </form> })}
             {if vs.is_empty() { note("No variants yet. Add the antenna as it is now.").into_any() } else { vs.into_iter().map(|v| { let (v1, v2) = (v.clone(), v.clone()); let (n1, n2) = (v.name.clone(), v.name.clone());
                 view! { <div style=format!("{TILE}; display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap")>
                     <div style="flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 3px">
-                        <div style="font-weight: 600">{v.name.clone()}" "{v.current.then(|| view! { <span class="chip ok" style="margin-left: 6px">"In use"</span> })}</div>
+                        <div style="font-weight: 600">{v.name.clone()}" "{v.current.then(|| view! { <span class="ss-tag ss-good" style="margin-left: 6px">"In use"</span> })}</div>
                         {note(format!("{} to {}{}", fmt_day(&v.effective), v.until.as_ref().map(|u| fmt_day(u)).unwrap_or_else(|| "now".into()), if v.bands.is_empty() { String::new() } else { format!(" · {}", v.bands.join(", ").to_lowercase()) }))}
                         {(!v.details.is_empty()).then(|| view! { <div style="font-size: 13px">{v.details.clone()}</div> })}
                     </div>
-                    {v.antenna_id.map(|a| view! { <A class="btn" style="height: 28px" to=format!("/antenna-lab?antenna={a}")>"NanoVNA scans"</A> })}
-                    <button class="btn" type="button" style="height: 28px" aria-label=format!("Edit {n1}") on:click=move |_| edit(v1.clone())>"Edit"</button>
-                    <button class="btn" type="button" style="height: 28px" aria-label=format!("Delete {n2}") on:click=move |_| remove(v2.clone())>"Delete"</button>
+                    {v.antenna_id.map(|a| view! { <A class="ss-btn" style="height: 28px" to=format!("/antenna-lab?antenna={a}")>"NanoVNA scans"</A> })}
+                    <button class="ss-btn" type="button" style="height: 28px" aria-label=format!("Edit {n1}") on:click=move |_| edit(v1.clone())>"Edit"</button>
+                    <button class="ss-btn" type="button" style="height: 28px" aria-label=format!("Delete {n2}") on:click=move |_| remove(v2.clone())>"Delete"</button>
                 </div> } }).collect_view().into_any() }}
         </div>
     }
@@ -717,9 +717,9 @@ fn CollectingBody() -> impl IntoView {
     let res = use_load(|| status());
     view! { {render(res, |d| view! {
         <div style="display: flex; flex-direction: column; gap: 6px">
-            <div style=SCROLL><table style="font-size: 12px; border-collapse: collapse; width: 100%">
-                <thead><tr><th class="lbl" style="text-align: left">"SOURCE"</th><th class="lbl" style="text-align: right">"ROWS"</th><th class="lbl" style="text-align: right">"LATEST"</th></tr></thead>
-                <tbody>{d.sources.iter().map(|s| view! { <tr style="border-top: 1px solid var(--line2)"><td style="padding: 4px 8px 4px 0; overflow-wrap: anywhere">{s.source.clone()}</td><td class="m" style="text-align: right">{lnum(s.rows)}</td><td style="text-align: right; padding-left: 8px; color: var(--muted); white-space: nowrap">{match s.last.as_ref().filter(|l| !l.is_empty()) { Some(l) => fmt_day(l), None => "–".into() }}</td></tr> }).collect_view()}</tbody>
+            <div style=SCROLL><table class="ss-table" style="font-size: 12px; border-collapse: collapse; width: 100%">
+                <thead><tr><th class="ss-label" style="text-align: left">"Source"</th><th class="ss-label" style="text-align: right">"Rows"</th><th class="ss-label" style="text-align: right">"Latest"</th></tr></thead>
+                <tbody>{d.sources.iter().map(|s| view! { <tr style="border-top: 1px solid var(--line)"><td style="padding: 4px 8px 4px 0; overflow-wrap: anywhere">{s.source.clone()}</td><td class="m" style="text-align: right">{lnum(s.rows)}</td><td style="text-align: right; padding-left: 8px; color: var(--muted); white-space: nowrap">{match s.last.as_ref().filter(|l| !l.is_empty()) { Some(l) => fmt_day(l), None => "–".into() }}</td></tr> }).collect_view()}</tbody>
             </table></div>
             {note("Kept for good. Neighbors come from PSK Reporter while you are on the air (it only answers with the last few minutes) and from wspr.live when you run WSPR.")}
         </div>
@@ -728,7 +728,7 @@ fn CollectingBody() -> impl IntoView {
 
 /// A section that folds to one line; open by default once there is something to show.
 fn fold(title: String, open: bool, body: AnyView) -> impl IntoView {
-    view! { <details open=open class="card" style="padding: 12px 16px; min-width: 0"><summary style="cursor: pointer; font-weight: 600; font-size: 15px">{title}</summary><div style="margin-top: 10px">{body}</div></details> }
+    view! { <details open=open class="ss-panel" style="padding: 12px 16px; min-width: 0"><summary style="cursor: pointer; font-weight: 600; font-size: 15px">{title}</summary><div style="margin-top: 10px">{body}</div></details> }
 }
 
 /// A select laid out before the web font arrived keeps its text a pixel off: lay the selects out again once fonts are ready.

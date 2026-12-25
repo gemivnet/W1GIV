@@ -54,11 +54,11 @@ fn diff_words(d: f64) -> String {
 }
 fn diff_tone(d: f64) -> &'static str {
     if d >= 10.0 {
-        "#C8102E"
+        "var(--bad-ink)"
     } else if d >= 4.0 {
-        "#C77700"
+        "var(--warn-ink)"
     } else {
-        "#1D7A35"
+        "var(--good-ink)"
     }
 }
 fn adb(v: f64) -> String {
@@ -155,13 +155,13 @@ fn AudioScanChart(d: ScanDetail) -> impl IntoView {
             <div style="font-size: 13px; font-weight: 600; margin: 4px 0 2px">"The same scan, by the radio's receive audio"</div>
             <div style="overflow-x: auto"><div style="position: relative; min-width: 720px">
                 <svg viewBox=format!("0 0 {W} {h}") role="img" aria-label="Receive audio noise across HF; the table below has the floor per band" style="width: 100%; height: auto; display: block">
-                    {d.bands.iter().map(|bd| view! { <rect x=js(x(bd.from)) y=js(t) width=js((x(bd.to) - x(bd.from)).max(2.0)) height=js(h - t - b) fill="#F2F4F7" /> }).collect_view()}
-                    {y_ticks(y_lo, y_hi, step).into_iter().map(|tk| view! { <g><line x1=js(l) x2=js(W - r) y1=js(y(tk)) y2=js(y(tk)) stroke="#ECEEF1" /><text x=js(l - 6.0) y=js(y(tk) + 4.0) font-size="11" text-anchor="end" fill="#5E5E63">{js(tk)}</text></g> }).collect_view()}
-                    {[2, 5, 10, 15, 20, 25, 30].into_iter().map(|m| view! { <text x=js(x(m as f64 * 1e6)) y=js(h - 10.0) font-size="11" text-anchor="middle" fill="#5E5E63">{m}" MHz"</text> }).collect_view()}
-                    <polyline points=poly fill="none" stroke="#C9B8E8" stroke-width="1" />
-                    <path d=floor_path fill="none" stroke="#6A3FB5" stroke-width="2" />
-                    {last_floor.map(|yy| view! { <text x=js(W - r + 6.0) y=js(yy) font-size="11" font-weight="600" fill="#1D1D1F">"Audio floor"</text> })}
-                    {move || hover.get().map(|p| view! { <g pointer-events="none"><line x1=js(x(p.0)) x2=js(x(p.0)) y1=js(t) y2=js(h - b) stroke="#8E8E93" /><circle cx=js(x(p.0)) cy=js(y(p.2)) r="4.5" fill="#6A3FB5" stroke="#fff" stroke-width="2" /></g> })}
+                    {d.bands.iter().map(|bd| view! { <rect x=js(x(bd.from)) y=js(t) width=js((x(bd.to) - x(bd.from)).max(2.0)) height=js(h - t - b) fill="var(--sunken)" /> }).collect_view()}
+                    {y_ticks(y_lo, y_hi, step).into_iter().map(|tk| view! { <g><line x1=js(l) x2=js(W - r) y1=js(y(tk)) y2=js(y(tk)) stroke="var(--line)" /><text x=js(l - 6.0) y=js(y(tk) + 4.0) font-size="11" text-anchor="end" fill="var(--muted)">{js(tk)}</text></g> }).collect_view()}
+                    {[2, 5, 10, 15, 20, 25, 30].into_iter().map(|m| view! { <text x=js(x(m as f64 * 1e6)) y=js(h - 10.0) font-size="11" text-anchor="middle" fill="var(--muted)">{m}" MHz"</text> }).collect_view()}
+                    <polyline points=poly fill="none" stroke="color-mix(in srgb, var(--data-violet) 45%, var(--surface))" stroke-width="1" />
+                    <path d=floor_path fill="none" stroke="var(--data-violet)" stroke-width="2" />
+                    {last_floor.map(|yy| view! { <text x=js(W - r + 6.0) y=js(yy) font-size="11" font-weight="600" fill="var(--ink)">"Audio floor"</text> })}
+                    {move || hover.get().map(|p| view! { <g pointer-events="none"><line x1=js(x(p.0)) x2=js(x(p.0)) y1=js(t) y2=js(h - b) stroke="var(--line-strong)" /><circle cx=js(x(p.0)) cy=js(y(p.2)) r="4.5" fill="var(--data-violet)" stroke="var(--surface)" stroke-width="2" /></g> })}
                     <rect x=js(l) y=js(t) width=js(W - l - r) height=js(h - t - b) fill="transparent" on:mouseleave=move |_| hover.set(None) on:mousemove=move |e| {
                         let Some(px) = svg_x(&e) else { return };
                         let hz = lo + (px - l) / (W - l - r) * (hi - lo);
@@ -170,15 +170,15 @@ fn AudioScanChart(d: ScanDetail) -> impl IntoView {
                         hover.set(Some(best));
                     } />
                 </svg>
-                {move || hover.get().map(|p| view! { <div class="card" role="tooltip" style=tip_style(x(p.0))>
+                {move || hover.get().map(|p| view! { <div class="ss-panel" role="tooltip" style=tip_style(x(p.0))>
                     <div class="m" style="font-weight: 700">{mhz(p.0)}" MHz"</div>
                     <div>"Audio "{adb(p.2)}</div>
                     <div style="color: var(--muted)">"S-meter "{s_meter(p.1)}</div>
                 </div> })}
             </div></div>
-            <div style="display: flex; gap: 18px; flex-wrap: wrap; font-size: 12px; color: var(--ink2); margin-top: 6px">
-                {legend("#C9B8E8", "1.5", None, "Every step")}
-                {legend("#6A3FB5", "2", None, "Audio floor, per 500 kHz")}
+            <div style="display: flex; gap: 18px; flex-wrap: wrap; font-size: 12px; color: var(--ink-2); margin-top: 6px">
+                {legend("color-mix(in srgb, var(--data-violet) 45%, var(--surface))", "1.5", None, "Every step")}
+                {legend("var(--data-violet)", "2", None, "Audio floor, per 500 kHz")}
             </div>
         </div>
     }.into_any()
@@ -200,7 +200,7 @@ fn ListenCard(freq: Signal<Option<f64>>) -> impl IntoView {
     every(2000, load);
     let (h, l, r, t, b) = (180.0, 52.0, 20.0, 12.0, 28.0);
     view! {
-        <section class="card" aria-label="Listening now" style="padding: 18px 20px; display: flex; flex-direction: column; gap: 12px">
+        <section class="ss-panel" aria-label="Listening now" style="padding: 18px 20px; display: flex; flex-direction: column; gap: 12px">
             <div style="display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap">
                 <h2 style="margin: 0">"Listening now"</h2>
                 {move || freq.get().filter(|f| *f != 0.0).map(|f| view! { <span style="font-size: 13px; color: var(--muted)">{mhz(f)}" MHz, receive audio"</span> })}
@@ -210,7 +210,7 @@ fn ListenCard(freq: Signal<Option<f64>>) -> impl IntoView {
             {move || match a.get() {
                 None => view! { <Loading /> }.into_any(),
                 Some(x) if x.helper == "never" || x.helper == "silent" => view! { <p style="margin: 0; color: var(--muted)">"The PC beside the radio is not sending audio levels"{x.last_at.as_deref().map(|l| format!(" (last at {})", when(l))).unwrap_or_default()}". Its task w1giv noise audio has to be running."</p> }.into_any(),
-                Some(x) if x.helper == "error" => view! { <p style="margin: 0; color: #C8102E">"The PC cannot listen to the radio: "{x.error.clone().unwrap_or_default()}</p> }.into_any(),
+                Some(x) if x.helper == "error" => view! { <p style="margin: 0; color: var(--bad-ink)">"The PC cannot listen to the radio: "{x.error.clone().unwrap_or_default()}</p> }.into_any(),
                 Some(x) => {
                     let pts: Vec<(f64, f64, bool)> = x.series.iter().filter(|p| !p.tx).map(|p| (p.t, p.db, p.clipped)).collect();
                     let now = now_ms();
@@ -224,13 +224,13 @@ fn ListenCard(freq: Signal<Option<f64>>) -> impl IntoView {
                     for (i, p) in pts.iter().enumerate() { path += &format!("{}{:.1},{:.1}", if i > 0 && p.0 - pts[i - 1].0 <= 2000.0 { "L" } else { "M" }, xs(p.0), ys(p.1)); }
                     let pts2 = pts.clone();
                     view! {
-                        <p style="margin: 0; font-size: 13px; color: var(--ink2)">"The noise in the radio's receive audio, under any signals, once a second. Switch one thing off at a time and watch for a drop: 3 dB is half the noise power. Seconds while you transmit are left out."</p>
+                        <p style="margin: 0; font-size: 13px; color: var(--ink-2)">"The noise in the radio's receive audio, under any signals, once a second. Switch one thing off at a time and watch for a drop: 3 dB is half the noise power. Seconds while you transmit are left out."</p>
                         {(pts.len() > 1).then(|| view! { <div style="overflow-x: auto"><div style="position: relative; min-width: 600px">
                             <svg viewBox=format!("0 0 {W} {h}") role="img" aria-label="Receive audio noise over the last 10 minutes" style="width: 100%; height: auto; display: block">
-                                {y_ticks(y_lo, y_hi, step).into_iter().map(|tk| view! { <g><line x1=js(l) x2=js(W - r) y1=js(ys(tk)) y2=js(ys(tk)) stroke="#ECEEF1" /><text x=js(l - 6.0) y=js(ys(tk) + 4.0) font-size="11" text-anchor="end" fill="#5E5E63">{js(tk)}</text></g> }).collect_view()}
-                                {[10, 8, 6, 4, 2, 0].into_iter().map(|m| view! { <text x=js(xs(now - m as f64 * 60_000.0)) y=js(h - 8.0) font-size="11" text-anchor="middle" fill="#5E5E63">{if m != 0 { format!("{m} min ago") } else { "now".into() }}</text> }).collect_view()}
-                                <path d=path fill="none" stroke="#6A3FB5" stroke-width="2" />
-                                {move || hover.get().map(|p| view! { <circle cx=js(xs(p.0)) cy=js(ys(p.1)) r="4.5" fill="#6A3FB5" stroke="#fff" stroke-width="2" pointer-events="none" /> })}
+                                {y_ticks(y_lo, y_hi, step).into_iter().map(|tk| view! { <g><line x1=js(l) x2=js(W - r) y1=js(ys(tk)) y2=js(ys(tk)) stroke="var(--line)" /><text x=js(l - 6.0) y=js(ys(tk) + 4.0) font-size="11" text-anchor="end" fill="var(--muted)">{js(tk)}</text></g> }).collect_view()}
+                                {[10, 8, 6, 4, 2, 0].into_iter().map(|m| view! { <text x=js(xs(now - m as f64 * 60_000.0)) y=js(h - 8.0) font-size="11" text-anchor="middle" fill="var(--muted)">{if m != 0 { format!("{m} min ago") } else { "now".into() }}</text> }).collect_view()}
+                                <path d=path fill="none" stroke="var(--data-violet)" stroke-width="2" />
+                                {move || hover.get().map(|p| view! { <circle cx=js(xs(p.0)) cy=js(ys(p.1)) r="4.5" fill="var(--data-violet)" stroke="var(--surface)" stroke-width="2" pointer-events="none" /> })}
                                 <rect x=js(l) y=js(t) width=js(W - l - r) height=js(h - t - b) fill="transparent" on:mouseleave=move |_| hover.set(None) on:mousemove=move |e| {
                                     let Some(px) = svg_x(&e) else { return };
                                     let tt = t0 + (px - l) / (W - l - r) * (now - t0);
@@ -239,7 +239,7 @@ fn ListenCard(freq: Signal<Option<f64>>) -> impl IntoView {
                                     hover.set(Some(best));
                                 } />
                             </svg>
-                            {move || hover.get().map(|p| view! { <div class="card" role="tooltip" style=tip_style(xs(p.0))>
+                            {move || hover.get().map(|p| view! { <div class="ss-panel" role="tooltip" style=tip_style(xs(p.0))>
                                 <div style="font-weight: 700">{intl(p.0, "", r#"{"hour":"numeric","minute":"2-digit","second":"2-digit"}"#)}</div>
                                 <div>{adb(p.1)}{if p.2 { ", too loud for the audio (clipped)" } else { "" }}</div>
                             </div> })}
@@ -261,8 +261,8 @@ fn ScanChart(d: ScanDetail) -> impl IntoView {
         -174.0 + 10.0 * 3000f64.log10() + (c - k * (hz / 1e6).log10()) + 73.0
     };
     let refs = [
-        ("Typical house", 72.5, 27.7, "#6E6E73"),
-        ("Quiet countryside", 53.6, 28.6, "#AEAEB2"),
+        ("Typical house", 72.5, 27.7, "var(--data-neutral)"),
+        ("Quiet countryside", 53.6, 28.6, "var(--line-strong)"),
     ];
     let mut ys: Vec<f64> = pts.iter().map(|p| p.db).collect();
     ys.push(ref_at(hi, 53.6, 28.6));
@@ -338,16 +338,16 @@ fn ScanChart(d: ScanDetail) -> impl IntoView {
             <div style="overflow-x: auto"><div style="position: relative; min-width: 720px">
                 <svg viewBox=format!("0 0 {W} {h}") role="img" aria-label="Noise across HF; the table below has the same numbers per band" style="width: 100%; height: auto; display: block">
                     {d.bands.iter().map(|bd| view! { <g>
-                        <rect x=js(x(bd.from)) y=js(t) width=js((x(bd.to) - x(bd.from)).max(2.0)) height=js(h - t - b) fill="#F2F4F7" />
-                        <text x=js((x(bd.from) + x(bd.to)) / 2.0) y=js(t - 7.0) font-size="10" text-anchor="middle" fill="#5E5E63">{bnd(&bd.band)}</text>
+                        <rect x=js(x(bd.from)) y=js(t) width=js((x(bd.to) - x(bd.from)).max(2.0)) height=js(h - t - b) fill="var(--sunken)" />
+                        <text x=js((x(bd.from) + x(bd.to)) / 2.0) y=js(t - 7.0) font-size="10" text-anchor="middle" fill="var(--muted)">{bnd(&bd.band)}</text>
                     </g> }).collect_view()}
-                    {ticks.into_iter().map(|tk| view! { <g><line x1=js(l) x2=js(W - r) y1=js(y(tk)) y2=js(y(tk)) stroke="#ECEEF1" /><text x=js(l - 6.0) y=js(y(tk) + 4.0) font-size="11" text-anchor="end" fill="#5E5E63">{s_meter(tk)}</text></g> }).collect_view()}
-                    {[2, 5, 10, 15, 20, 25, 30].into_iter().map(|m| view! { <text x=js(x(m as f64 * 1e6)) y=js(h - 10.0) font-size="11" text-anchor="middle" fill="#5E5E63">{m}" MHz"</text> }).collect_view()}
+                    {ticks.into_iter().map(|tk| view! { <g><line x1=js(l) x2=js(W - r) y1=js(y(tk)) y2=js(y(tk)) stroke="var(--line)" /><text x=js(l - 6.0) y=js(y(tk) + 4.0) font-size="11" text-anchor="end" fill="var(--muted)">{s_meter(tk)}</text></g> }).collect_view()}
+                    {[2, 5, 10, 15, 20, 25, 30].into_iter().map(|m| view! { <text x=js(x(m as f64 * 1e6)) y=js(h - 10.0) font-size="11" text-anchor="middle" fill="var(--muted)">{m}" MHz"</text> }).collect_view()}
                     {refs.iter().map(|rf| view! { <path d=ref_path(rf.1, rf.2) fill="none" stroke=rf.3 stroke-width="1.5" stroke-dasharray="5 4" /> }).collect_view()}
-                    {ends.into_iter().map(|e| view! { <text x=js(W - r + 6.0) y=js(e.1 + 4.0) font-size="11" font-weight=if e.2 { "600" } else { "400" } fill=if e.2 { "#1D1D1F" } else { "#3A3A3C" }>{e.0}</text> }).collect_view()}
-                    <polyline points=poly fill="none" stroke="#A9C4EA" stroke-width="1" />
-                    <path d=floor_path fill="none" stroke="#1764C4" stroke-width="2" />
-                    {move || hover.get().map(|p| view! { <g pointer-events="none"><line x1=js(x(p.0)) x2=js(x(p.0)) y1=js(t) y2=js(h - b) stroke="#8E8E93" /><circle cx=js(x(p.0)) cy=js(y(p.1)) r="4.5" fill="#1764C4" stroke="#fff" stroke-width="2" /></g> })}
+                    {ends.into_iter().map(|e| view! { <text x=js(W - r + 6.0) y=js(e.1 + 4.0) font-size="11" font-weight=if e.2 { "600" } else { "400" } fill=if e.2 { "var(--ink)" } else { "var(--ink-2)" }>{e.0}</text> }).collect_view()}
+                    <polyline points=poly fill="none" stroke="color-mix(in srgb, var(--data-blue) 45%, var(--surface))" stroke-width="1" />
+                    <path d=floor_path fill="none" stroke="var(--data-blue)" stroke-width="2" />
+                    {move || hover.get().map(|p| view! { <g pointer-events="none"><line x1=js(x(p.0)) x2=js(x(p.0)) y1=js(t) y2=js(h - b) stroke="var(--line-strong)" /><circle cx=js(x(p.0)) cy=js(y(p.1)) r="4.5" fill="var(--data-blue)" stroke="var(--surface)" stroke-width="2" /></g> })}
                     <rect x=js(l) y=js(t) width=js(W - l - r) height=js(h - t - b) fill="transparent" on:mouseleave=move |_| hover.set(None) on:mousemove=move |e| {
                         let Some(px) = svg_x(&e) else { return };
                         let hz = lo + (px - l) / (W - l - r) * (hi - lo);
@@ -356,16 +356,16 @@ fn ScanChart(d: ScanDetail) -> impl IntoView {
                         hover.set(Some((best.hz, best.db)));
                     } />
                 </svg>
-                {move || hover.get().map(|p| { let fl = floor_at(p.0); view! { <div class="card" role="tooltip" style=tip_style(x(p.0))>
+                {move || hover.get().map(|p| { let fl = floor_at(p.0); view! { <div class="ss-panel" role="tooltip" style=tip_style(x(p.0))>
                     <div class="m" style="font-weight: 700">{mhz(p.0)}" MHz"</div>
                     <div>{s_meter(p.1)}", about "{dbm(p.1)}" dBm"</div>
                     {fl.map(|f| view! { <div style="color: var(--muted)">"Floor here "{s_meter(f)}</div> })}
                 </div> } })}
             </div></div>
-            <div style="display: flex; gap: 18px; flex-wrap: wrap; font-size: 12px; color: var(--ink2); margin-top: 6px">
-                {legend("#A9C4EA", "1.5", None, "Every reading (stations and broadcasters stick up)")}
-                {legend("#1764C4", "2", None, "Your floor, per 500 kHz")}
-                {legend("#6E6E73", "1.5", Some("5 4"), "Typical levels (ITU-R P.372)")}
+            <div style="display: flex; gap: 18px; flex-wrap: wrap; font-size: 12px; color: var(--ink-2); margin-top: 6px">
+                {legend("color-mix(in srgb, var(--data-blue) 45%, var(--surface))", "1.5", None, "Every reading (stations and broadcasters stick up)")}
+                {legend("var(--data-blue)", "2", None, "Your floor, per 500 kHz")}
+                {legend("var(--data-neutral)", "1.5", Some("5 4"), "Typical levels (ITU-R P.372)")}
             </div>
         </div>
     }
@@ -375,7 +375,7 @@ fn ScanChart(d: ScanDetail) -> impl IntoView {
 fn BandTable(bands: Vec<BandFloor>) -> impl IntoView {
     let audio = bands.iter().any(|b| b.audio_floor.is_some());
     view! {
-        <div style="overflow-x: auto"><table>
+        <div style="overflow-x: auto"><table class="ss-table">
             <thead><tr><th>"Band"</th><th>"Noise floor"</th><th>"Estimated power"</th><th>"Typical house"</th><th>"Compared with a typical house"</th>{audio.then(|| view! { <th>"Audio floor"</th> })}</tr></thead>
             <tbody>{bands.into_iter().filter(|b| b.floor.is_some()).map(|b| {
                 let f = b.floor.unwrap();
@@ -416,11 +416,11 @@ fn QuickCard(v: Memo<NoiseView>, rig_online: Memo<bool>, on_change: Callback<()>
     let verdict = |share: Option<f64>| {
         share.map(|s| {
             if s < 0.2 {
-                ("Quiet", "#1D7A35")
+                ("Quiet", "var(--good-ink)")
             } else if s > 0.7 {
-                ("Noisy", "#C8102E")
+                ("Noisy", "var(--bad-ink)")
             } else {
-                ("Partly quieter", "#C77700")
+                ("Partly quieter", "var(--warn-ink)")
             }
         })
     };
@@ -441,18 +441,18 @@ fn QuickCard(v: Memo<NoiseView>, rig_online: Memo<bool>, on_change: Callback<()>
         let (q, quiet, loud) = shown.get()?;
         let have = q.references.is_some() && !q.spots.is_empty();
         Some(view! {
-            <section class="card" aria-label="Quick check" style="padding: 18px 20px; display: flex; flex-direction: column; gap: 12px">
+            <section class="ss-panel" aria-label="Quick check" style="padding: 18px 20px; display: flex; flex-direction: column; gap: 12px">
                 <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
                     <h2 style="margin: 0">"Quick check"</h2>
                     <span style="font-size: 13px; color: var(--muted)">"about 10 seconds"</span>
                 </div>
                 {if !have { view! { <p style="margin: 0; color: var(--muted)">"It needs two full scans to compare: one with the noise and one without it (with the breakers off, say). Then it reads just the frequencies where they differ most."</p> }.into_any() } else { view! {
-                    <p style="margin: 0; font-size: 13px; color: var(--ink2)">{format!("Reads the {} frequencies where the scan of {} was loudest above the quiet scan of {} ({} MHz), three times each. Switch one thing off or on, name it, and check. WSJT-X transmit is held during the check.", q.spots.len(), loud.as_ref().map(|x| when(&x.started)).unwrap_or("?".into()), quiet.as_ref().map(|x| when(&x.started)).unwrap_or("?".into()), q.spots.iter().map(|x| mhz(x.hz)).collect::<Vec<_>>().join(", "))}</p>
+                    <p style="margin: 0; font-size: 13px; color: var(--ink-2)">{format!("Reads the {} frequencies where the scan of {} was loudest above the quiet scan of {} ({} MHz), three times each. Switch one thing off or on, name it, and check. WSJT-X transmit is held during the check.", q.spots.len(), loud.as_ref().map(|x| when(&x.started)).unwrap_or("?".into()), quiet.as_ref().map(|x| when(&x.started)).unwrap_or("?".into()), q.spots.iter().map(|x| mhz(x.hz)).collect::<Vec<_>>().join(", "))}</p>
                     <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
                         <input aria-label="What you switched" placeholder="What you switched (breaker 7 off, purifier on)" prop:value=move || label.get() on:input=move |e| label.set(value_of(&e)) on:keydown=move |e: web_sys::KeyboardEvent| { if e.key() == "Enter" && live().is_none() && rig_online.get_untracked() { go(); } } style="flex: 1 1 260px; height: 32px" />
-                        <button class="btn bp" type="button" disabled=move || live().is_some() || !rig_online.get() title=move || if live().is_some() { "A scan is running" } else if rig_online.get() { "Reads the hot spots, receive only, then puts the radio back" } else { "The radio is not reachable" } on:click=move |_| go()>{move || match mine() { Some(m) => format!("Checking {} of {}", m.done, m.total), None => "Check now".into() }}</button>
+                        <button class="ss-btn ss-btn-primary" type="button" disabled=move || live().is_some() || !rig_online.get() title=move || if live().is_some() { "A scan is running" } else if rig_online.get() { "Reads the hot spots, receive only, then puts the radio back" } else { "The radio is not reachable" } on:click=move |_| go()>{move || match mine() { Some(m) => format!("Checking {} of {}", m.done, m.total), None => "Check now".into() }}</button>
                     </div>
-                    {(!q.checks.is_empty()).then(|| view! { <div style="overflow-x: auto"><table>
+                    {(!q.checks.is_empty()).then(|| view! { <div style="overflow-x: auto"><table class="ss-table">
                         <thead><tr><th>"When"</th><th>"What you switched"</th><th>"Result"</th><th>"Noise at the hot spots"</th><th>"Share of the house noise"</th></tr></thead>
                         <tbody>{q.checks.iter().map(|c| {
                             let vd = if c.status == "done" { verdict(c.share) } else { None };
@@ -483,8 +483,8 @@ fn Progress(s: ScanState) -> impl IntoView {
     };
     view! {
         <div style="display: flex; flex-direction: column; gap: 6px">
-            <div style="height: 6px; background: var(--line2); border-radius: 3px; overflow: hidden"><div style=format!("width: {}%; height: 100%; background: #1764C4", s.done as f64 / (s.total.max(1) as f64) * 100.0)></div></div>
-            <div style="font-size: 13px; color: var(--ink2)">
+            <div style="height: 6px; background: var(--line); border-radius: 3px; overflow: hidden"><div style=format!("width: {}%; height: 100%; background: var(--data-blue)", s.done as f64 / (s.total.max(1) as f64) * 100.0)></div></div>
+            <div style="font-size: 13px; color: var(--ink-2)">
                 {txt}
                 {s.before.as_ref().map(|b| format!(" Afterwards the radio goes back to {} MHz {}.", mhz(b.freq), b.mode.clone().unwrap_or_default()))}
             </div>
@@ -584,7 +584,7 @@ fn ScanCard(v: Memo<NoiseView>, rig_online: Memo<bool>, on_change: Callback<()>)
         })
     };
     view! {
-        <section class="card" aria-label="Scan" style="padding: 18px 20px; display: flex; flex-direction: column; gap: 14px">
+        <section class="ss-panel" aria-label="Scan" style="padding: 18px 20px; display: flex; flex-direction: column; gap: 14px">
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
                 <h2 style="margin: 0">"Across HF"</h2>
                 {move || d.get().map(|dd| { let s = dd.scan; view! { <span style="font-size: 13px; color: var(--muted)">{if live.get().map_or(false, |l| l.id == s.id) { "Scanning now".to_string() } else { format!("Scan of {}", when(&s.started)) }}</span> } })}
@@ -592,8 +592,8 @@ fn ScanCard(v: Memo<NoiseView>, rig_online: Memo<bool>, on_change: Callback<()>)
                 {move || (scans.get().len() > 1).then(|| view! { <select aria-label="Show an earlier scan" on:change=move |e| set_pick.run(value_of(&e)) style="height: 30px">
                     {scans.get().iter().map(|x| { let id = x.id; view! { <option value=id.to_string() selected=move || shown.get() == id>{format!("{}{}{}", when(&x.started), x.label.as_deref().filter(|l| !l.is_empty()).map(|l| format!(", {l}")).unwrap_or_default(), if x.status == "stopped" { " (stopped)" } else if x.status == "error" { " (failed)" } else { "" })}</option> } }).collect_view()}
                 </select> })}
-                {move || if live.get().is_some() { view! { <button class="btn bp" type="button" on:click=move |_| stop()>"Stop the scan"</button> }.into_any() }
-                    else { view! { <button class="btn bp" type="button" disabled=move || !rig_online.get() title=move || if rig_online.get() { "Steps the radio across 1.8 to 30 MHz, receive only, then puts it back" } else { "The radio is not reachable" } on:click=move |_| start()>"Scan HF"</button> }.into_any() }}
+                {move || if live.get().is_some() { view! { <button class="ss-btn ss-btn-primary" type="button" on:click=move |_| stop()>"Stop the scan"</button> }.into_any() }
+                    else { view! { <button class="ss-btn ss-btn-primary" type="button" disabled=move || !rig_online.get() title=move || if rig_online.get() { "Steps the radio across 1.8 to 30 MHz, receive only, then puts it back" } else { "The radio is not reachable" } on:click=move |_| start()>"Scan HF"</button> }.into_any() }}
             </div>
             {move || live.get().map(|l| view! { <Progress s=l /> })}
             {move || (!err.get().is_empty()).then(|| view! { <Failed error=err.get() /> })}
@@ -607,11 +607,11 @@ fn ScanCard(v: Memo<NoiseView>, rig_online: Memo<bool>, on_change: Callback<()>)
                 let sid = s.id; let sstart = s.started.clone();
                 view! { <p style="margin: 0; font-size: 12px; color: var(--muted)">
                     {format!("{} of {} steps, PKTUSB at {} Hz, {}preamp and attenuator off{}{}.", s.done, s.total, js(s.passband), if s.bypassed == Some(true) { "tuner in bypass, " } else { "" }, s.preamp_before.filter(|p| *p != 0.0).map(|p| format!(" (the preamp was on at {} dB and was put back)", js(p))).unwrap_or_default(), if s.nb.as_deref() == Some("1") { ", noise blanker on" } else { "" })}
-                    {(s.bypassed != Some(true)).then(|| view! { <strong style="color: var(--ink2); font-weight: 600">{if s.bypassed == Some(false) { " The tuner could not be put in bypass," } else { " The tuner was not in bypass for this scan," }}" so bands other than the one it was tuned for may read wrong. "</strong> })}
+                    {(s.bypassed != Some(true)).then(|| view! { <strong style="color: var(--ink-2); font-weight: 600">{if s.bypassed == Some(false) { " The tuner could not be put in bypass," } else { " The tuner was not in bypass for this scan," }}" so bands other than the one it was tuned for may read wrong. "</strong> })}
                     {s.error.as_deref().filter(|e| !e.is_empty()).map(|e| format!(" Stopped: {e}.")).unwrap_or_default()}
                     {s.restore.as_ref().filter(|r| !r.ok).map(|r| format!(" Putting the radio back: {}.", r.warnings.join("; "))).unwrap_or_default()}
                     " "
-                    {(!is_live).then(|| view! { <button class="btn" type="button" style="height: 24px; font-size: 12px; padding: 0 8px; margin-left: 6px" on:click=move |_| { let st = sstart.clone(); spawn_local(async move { if confirm(ask_body("Delete this scan?", &format!("The scan of {} will be forgotten.", when(&st)), "Delete", true)).await { match nz::remove(sid).await { Ok(_) => { set_pick.srun(String::new()); on_change.srun(()); } Err(e) => say(e.message, Tone::Bad) } } }); }>"Delete"</button> })}
+                    {(!is_live).then(|| view! { <button class="ss-btn" type="button" style="height: 24px; font-size: 12px; padding: 0 8px; margin-left: 6px" on:click=move |_| { let st = sstart.clone(); spawn_local(async move { if confirm(ask_body("Delete this scan?", &format!("The scan of {} will be forgotten.", when(&st)), "Delete", true)).await { match nz::remove(sid).await { Ok(_) => { set_pick.srun(String::new()); on_change.srun(()); } Err(e) => say(e.message, Tone::Bad) } } }); }>"Delete"</button> })}
                 </p> }
             })}
         </section>
@@ -654,12 +654,12 @@ fn LogChart(series: Vec<LogPoint>, ref_db: f64) -> impl IntoView {
     view! {
         <div style="overflow-x: auto"><div style="position: relative; min-width: 720px">
             <svg viewBox=format!("0 0 {W} {h}") role="img" aria-label="Noise readings over time on this band" style="width: 100%; height: auto; display: block">
-                {ticks.into_iter().map(|tk| view! { <g><line x1=js(l) x2=js(W - r) y1=js(y(tk)) y2=js(y(tk)) stroke="#ECEEF1" /><text x=js(l - 6.0) y=js(y(tk) + 4.0) font-size="11" text-anchor="end" fill="#5E5E63">{s_meter(tk)}</text></g> }).collect_view()}
-                {days.into_iter().map(|tt| view! { <text x=js(x(tt)) y=js(h - 10.0) font-size="11" text-anchor="middle" fill="#5E5E63">{intl(tt, "", if long { r#"{"month":"short","day":"numeric"}"# } else { r#"{"hour":"numeric","minute":"2-digit"}"# })}</text> }).collect_view()}
-                <line x1=js(l) x2=js(W - r) y1=js(y(ref_db)) y2=js(y(ref_db)) stroke="#6E6E73" stroke-width="1.5" stroke-dasharray="5 4" />
-                <text x=js(W - r + 6.0) y=js(y(ref_db) + 4.0) font-size="11" fill="#3A3A3C">"Typical house"</text>
-                {changes.into_iter().map(|p| view! { <g><line x1=js(x(p.at)) x2=js(x(p.at)) y1=js(t) y2=js(h - b) stroke="#C77700" stroke-dasharray="3 3" /><text x=js(x(p.at) + 4.0) y=js(t + 10.0) font-size="10" fill="#8A5300">{p.setup.clone().unwrap_or_default()}</text></g> }).collect_view()}
-                {pts2.iter().enumerate().map(|(i, p)| { let (cx, cy) = (x(p.at), y(p.db)); view! { <circle cx=js(cx) cy=js(cy) r=move || if hover.get() == Some(i) { "4.5" } else { "2.5" } fill="#1764C4" stroke=move || if hover.get() == Some(i) { "#fff" } else { "none" } stroke-width="2" /> } }).collect_view()}
+                {ticks.into_iter().map(|tk| view! { <g><line x1=js(l) x2=js(W - r) y1=js(y(tk)) y2=js(y(tk)) stroke="var(--line)" /><text x=js(l - 6.0) y=js(y(tk) + 4.0) font-size="11" text-anchor="end" fill="var(--muted)">{s_meter(tk)}</text></g> }).collect_view()}
+                {days.into_iter().map(|tt| view! { <text x=js(x(tt)) y=js(h - 10.0) font-size="11" text-anchor="middle" fill="var(--muted)">{intl(tt, "", if long { r#"{"month":"short","day":"numeric"}"# } else { r#"{"hour":"numeric","minute":"2-digit"}"# })}</text> }).collect_view()}
+                <line x1=js(l) x2=js(W - r) y1=js(y(ref_db)) y2=js(y(ref_db)) stroke="var(--data-neutral)" stroke-width="1.5" stroke-dasharray="5 4" />
+                <text x=js(W - r + 6.0) y=js(y(ref_db) + 4.0) font-size="11" fill="var(--ink-2)">"Typical house"</text>
+                {changes.into_iter().map(|p| view! { <g><line x1=js(x(p.at)) x2=js(x(p.at)) y1=js(t) y2=js(h - b) stroke="var(--data-orange)" stroke-dasharray="3 3" /><text x=js(x(p.at) + 4.0) y=js(t + 10.0) font-size="10" fill="var(--warn-ink)">{p.setup.clone().unwrap_or_default()}</text></g> }).collect_view()}
+                {pts2.iter().enumerate().map(|(i, p)| { let (cx, cy) = (x(p.at), y(p.db)); view! { <circle cx=js(cx) cy=js(cy) r=move || if hover.get() == Some(i) { "4.5" } else { "2.5" } fill="var(--data-blue)" stroke=move || if hover.get() == Some(i) { "var(--surface)" } else { "none" } stroke-width="2" /> } }).collect_view()}
                 <rect x=js(l) y=js(t) width=js(W - l - r) height=js(h - t - b) fill="transparent" on:mouseleave=move |_| hover.set(None) on:mousemove=move |e| {
                     let Some(px) = svg_x(&e) else { return };
                     let tt = t0 + (px - l) / (W - l - r) * (t1 - t0);
@@ -668,7 +668,7 @@ fn LogChart(series: Vec<LogPoint>, ref_db: f64) -> impl IntoView {
                     hover.set(Some(best));
                 } />
             </svg>
-            {move || hover.get().map(|i| { let p = pts[i].clone(); view! { <div class="card" role="tooltip" style=tip_style(x(p.at))>
+            {move || hover.get().map(|i| { let p = pts[i].clone(); view! { <div class="ss-panel" role="tooltip" style=tip_style(x(p.at))>
                 <div style="font-weight: 700">{intl(p.at, "", r#"{"weekday":"short","hour":"numeric","minute":"2-digit"}"#)}</div>
                 <div>{s_meter(p.db)}", about "{dbm(p.db)}" dBm"</div>
                 {p.setup.clone().filter(|s| !s.is_empty()).map(|s| view! { <div style="color: var(--muted)">{s}</div> })}
@@ -684,20 +684,20 @@ fn LogCard(v: Memo<NoiseView>, pick: Signal<String>, set_pick: Callback<String>)
     let p = pick.get();
     let sel = l.bands.iter().find(|b| b.band == p).cloned();
     view! {
-    <section class="card" aria-label="While you operate" style="padding: 18px 20px; display: flex; flex-direction: column; gap: 14px">
+    <section class="ss-panel" aria-label="While you operate" style="padding: 18px 20px; display: flex; flex-direction: column; gap: 14px">
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
             <h2 style="margin: 0">"While you operate"</h2>
             <span style="font-size: 13px; color: var(--muted)">{format!("last {} days, {} reading{}", l.days, l.count, if l.count == 1 { "" } else { "s" })}</span>
         </div>
-        <p style="margin: 0; font-size: 13px; color: var(--ink2)">"Once a minute while WSJT-X runs FT8 or FT4, the S-meter and the receive audio are read in the last second of a period, after the signals stop. Nothing is retuned."{if l.skipped != 0 { format!(" {} reading{} with the preamp or attenuator on are left out.", l.skipped, if l.skipped == 1 { "" } else { "s" }) } else { String::new() }}</p>
+        <p style="margin: 0; font-size: 13px; color: var(--ink-2)">"Once a minute while WSJT-X runs FT8 or FT4, the S-meter and the receive audio are read in the last second of a period, after the signals stop. Nothing is retuned."{if l.skipped != 0 { format!(" {} reading{} with the preamp or attenuator on are left out.", l.skipped, if l.skipped == 1 { "" } else { "s" }) } else { String::new() }}</p>
         {if l.bands.is_empty() { view! { <p style="margin: 0; color: var(--muted)">"No readings yet. They start the next time WSJT-X runs FT8 or FT4 with the radio in PKTUSB at 3 kHz."</p> }.into_any() } else { view! {
-            <div style="overflow-x: auto"><table>
+            <div style="overflow-x: auto"><table class="ss-table">
                 <thead><tr><th>"Band"</th><th>"Noise floor"</th><th>"Compared with a typical house"</th><th>"Audio"</th><th>"By antenna setup"</th><th>"Readings"</th></tr></thead>
                 <tbody>{l.bands.iter().map(|b| {
                     let m = b.median.unwrap_or(0.0);
                     let d = m - b.refs.residential;
                     let (b1, b2) = (b.band.clone(), b.band.clone());
-                    view! { <tr class="click" tabindex="0" on:keydown=move |e: web_sys::KeyboardEvent| { if e.key() == "Enter" { set_pick.run(b1.clone()); } } style=if b.band == p { "background: var(--soft)" } else { "" } on:click=move |_| set_pick.run(b2.clone())>
+                    view! { <tr class="click" tabindex="0" on:keydown=move |e: web_sys::KeyboardEvent| { if e.key() == "Enter" { set_pick.run(b1.clone()); } } style=if b.band == p { "background: var(--sunken)" } else { "" } on:click=move |_| set_pick.run(b2.clone())>
                         <td>{bnd(&b.band)}</td><td class="m">{s_meter(m)}" "<span style="color: var(--muted)">{format!("({} dBm)", dbm(m))}</span></td>
                         <td style=format!("color: {}; font-weight: 600", diff_tone(d))>{diff_words(d)}</td>
                         <td class="m">{b.audio.map(adb).unwrap_or("none".into())}</td>
@@ -813,7 +813,7 @@ pub fn Noise() -> impl IntoView {
                 <QuickCard v=vm rig_online=rig_online on_change=on_change />
                 <ScanCard v=vm rig_online=rig_online on_change=on_change />
                 <LogCard v=vm pick=Signal::from(band_shown) set_pick=set_pick />
-            }.into_any() } else if !failed.get().is_empty() { view! { <div class="card"><Failed error=failed.get() retry=Callback::new(move |_| tick.update(|t| *t += 1)) /></div> }.into_any() } else { view! { <div class="card"><Loading /></div> }.into_any() }}
+            }.into_any() } else if !failed.get().is_empty() { view! { <div class="ss-panel"><Failed error=failed.get() retry=Callback::new(move |_| tick.update(|t| *t += 1)) /></div> }.into_any() } else { view! { <div class="ss-panel"><Loading /></div> }.into_any() }}
         </div>
     }
 }

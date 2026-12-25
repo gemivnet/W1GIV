@@ -39,11 +39,11 @@ fn js_num(x: f64) -> String {
 }
 fn status_of(s: &str) -> (&'static str, &'static str) {
     match s {
-        "scanning" => ("Scanning", "chip info"),
-        "holding" => ("Signal", "chip ok"),
-        "paused" => ("Paused", "chip warn"),
-        "error" => ("Stopped on an error", "chip bad"),
-        _ => ("Stopped", "chip"),
+        "scanning" => ("Scanning", "ss-tag ss-info"),
+        "holding" => ("Signal", "ss-tag ss-good"),
+        "paused" => ("Paused", "ss-tag ss-warn"),
+        "error" => ("Stopped on an error", "ss-tag ss-bad"),
+        _ => ("Stopped", "ss-tag"),
     }
 }
 fn number(t: &str) -> f64 {
@@ -116,22 +116,22 @@ fn Setup(lists: Memo<Vec<ScanList>>, on_started: Callback<()>) -> impl IntoView 
             }
         });
     };
-    let lbl = |t: String, el: AnyView, w: u32| view! { <label style=format!("display: flex; flex-direction: column; gap: 4px; flex: 1 1 {w}px; min-width: 0")><span class="lbl">{t}</span>{el}</label> };
+    let lbl = |t: String, el: AnyView, w: u32| view! { <label style=format!("display: flex; flex-direction: column; gap: 4px; flex: 1 1 {w}px; min-width: 0")><span class="ss-label">{t}</span>{el}</label> };
     view! {
-        <form class="card" aria-label="Start a scan" on:submit=start style="padding: 16px 18px; display: flex; flex-direction: column; gap: 14px">
+        <form class="ss-panel" aria-label="Start a scan" on:submit=start style="padding: 16px 18px; display: flex; flex-direction: column; gap: 14px">
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
                 <h2>"Start a scan"</h2>
                 <Seg label="Scan" value=src options=pairs(&[("memories", "Memory groups"), ("range", "Frequency range")]) on_change=Callback::new(move |v| src.set(v)) />
                 <div style="flex: 1"></div>
                 {move || { let s = rigl.state.get(); if s.error.is_some() { view! { <span style="font-size: 12px; color: var(--muted)">"Rigs unavailable"</span> }.into_any() }
                     else if ctl.get().is_empty() && s.data.is_some() { view! { <span style="font-size: 12px; color: var(--muted)">"No rig is under rig control. Set one up on the "<A to="/rigs">"Rigs"</A>" page."</span> }.into_any() }
-                    else { view! { <select class="inp" aria-label="Rig" on:change=move |e| rig.set(value_of(&e).parse().ok()) style="width: auto">{ctl.get().into_iter().map(|r| { let id = r.id; view! { <option value=id.to_string() selected=move || rig.get() == Some(id)>{r.name}</option> } }).collect_view()}</select> }.into_any() } }}
+                    else { view! { <select class="ss-input" aria-label="Rig" on:change=move |e| rig.set(value_of(&e).parse().ok()) style="width: auto">{ctl.get().into_iter().map(|r| { let id = r.id; view! { <option value=id.to_string() selected=move || rig.get() == Some(id)>{r.name}</option> } }).collect_view()}</select> }.into_any() } }}
             </div>
             {move || if src.get() == "memories" {
                 if lists.get().is_empty() { view! { <div style="font-size: 13px; color: var(--muted)">"No memories yet. Add channels on the "<A to="/memories">"Memories"</A>" page; each group becomes a scan list."</div> }.into_any() } else {
                     view! { <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px">
                         {lists.get().into_iter().map(|l| { let g = l.group.clone(); let g2 = g.clone(); let g3 = g.clone(); let ch = l.channels;
-                            view! { <label style=move || format!("display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line2); background: {}; cursor: {}; opacity: {}", if groups.get().contains(&g3) { "#F3F8FE" } else { "#fff" }, if ch != 0 { "pointer" } else { "default" }, if ch != 0 { "1" } else { "0.55" })>
+                            view! { <label class="ss-check" style=move || format!("display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: {}; cursor: {}; opacity: {}", if groups.get().contains(&g3) { "var(--accent-soft)" } else { "var(--surface)" }, if ch != 0 { "pointer" } else { "default" }, if ch != 0 { "1" } else { "0.55" })>
                                 <input type="checkbox" disabled=ch == 0 prop:checked=move || groups.get().contains(&g) on:change=move |e| { let on = checked_of(&e); groups.update(|n| { if on { n.insert(g2.clone()); } else { n.remove(&g2); } }); } />
                                 <span style="display: flex; flex-direction: column; gap: 2px">
                                     <span style="font-weight: 600; font-size: 13px">{if l.group.is_empty() { "Ungrouped".to_string() } else { l.group.clone() }}</span>
@@ -141,21 +141,21 @@ fn Setup(lists: Memo<Vec<ScanList>>, on_started: Callback<()>) -> impl IntoView 
                     </div> }.into_any() }
             } else {
                 view! { <div style="display: flex; gap: 12px; flex-wrap: wrap">
-                    {lbl("FROM MHZ".into(), view! { <input class="inp m" prop:value=move || range.get().0 on:input=move |e| range.update(|r| r.0 = value_of(&e)) /> }.into_any(), 120)}
-                    {lbl("TO MHZ".into(), view! { <input class="inp m" prop:value=move || range.get().1 on:input=move |e| range.update(|r| r.1 = value_of(&e)) /> }.into_any(), 120)}
-                    {lbl("STEP KHZ".into(), view! { <input class="inp m" prop:value=move || range.get().2 on:input=move |e| range.update(|r| r.2 = value_of(&e)) /> }.into_any(), 90)}
-                    {lbl("MODE".into(), view! { <select class="inp" on:change=move |e| range.update(|r| r.3 = value_of(&e))>{["FM", "AM", "USB", "LSB", "CW", "WFM"].iter().map(|m| view! { <option value=*m selected=move || range.get().3 == *m>{*m}</option> }).collect_view()}</select> }.into_any(), 90)}
+                    {lbl("From MHz".into(), view! { <input class="ss-input m" prop:value=move || range.get().0 on:input=move |e| range.update(|r| r.0 = value_of(&e)) /> }.into_any(), 120)}
+                    {lbl("To MHz".into(), view! { <input class="ss-input m" prop:value=move || range.get().1 on:input=move |e| range.update(|r| r.1 = value_of(&e)) /> }.into_any(), 120)}
+                    {lbl("Step kHz".into(), view! { <input class="ss-input m" prop:value=move || range.get().2 on:input=move |e| range.update(|r| r.2 = value_of(&e)) /> }.into_any(), 90)}
+                    {lbl("Mode".into(), view! { <select class="ss-input" on:change=move |e| range.update(|r| r.3 = value_of(&e))>{["FM", "AM", "USB", "LSB", "CW", "WFM"].iter().map(|m| view! { <option value=*m selected=move || range.get().3 == *m>{*m}</option> }).collect_view()}</select> }.into_any(), 90)}
                 </div> }.into_any()
             }}
             <div style="display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-end">
-                {move || { let t = threshold.get(); lbl(format!("STOP AT {} ({})", rigs::fmt_s(t), if t < 0.0 { format!("{} dB below S9", -t) } else if t > 0.0 { format!("{t} dB over S9") } else { "S9".into() }), view! { <input type="range" min="-54" max="30" step="6" prop:value=move || js_num(threshold.get()) on:input=move |e| threshold.set(number(&value_of(&e))) /> }.into_any(), 220) }}
-                {lbl("LISTEN PER CHANNEL (ms)".into(), view! { <input class="inp m" prop:value=move || dwell.get() on:input=move |e| dwell.set(value_of(&e)) /> }.into_any(), 110)}
-                {lbl("HANG TIME (s)".into(), view! { <input class="inp m" prop:value=move || hang.get() on:input=move |e| hang.set(value_of(&e)) /> }.into_any(), 90)}
-                <button class="btn bp" type="submit" disabled=move || ctl.get().is_empty() || !why().is_empty() || nothing()>"Start scanning"</button>
+                {move || { let t = threshold.get(); lbl(format!("Stop at {} ({})", rigs::fmt_s(t), if t < 0.0 { format!("{} dB below S9", -t) } else if t > 0.0 { format!("{t} dB over S9") } else { "S9".into() }), view! { <input type="range" min="-54" max="30" step="6" prop:value=move || js_num(threshold.get()) on:input=move |e| threshold.set(number(&value_of(&e))) /> }.into_any(), 220) }}
+                {lbl("Listen per channel (ms)".into(), view! { <input class="ss-input m" prop:value=move || dwell.get() on:input=move |e| dwell.set(value_of(&e)) /> }.into_any(), 110)}
+                {lbl("Hang time (s)".into(), view! { <input class="ss-input m" prop:value=move || hang.get() on:input=move |e| hang.set(value_of(&e)) /> }.into_any(), 90)}
+                <button class="ss-btn ss-btn-primary" type="submit" disabled=move || ctl.get().is_empty() || !why().is_empty() || nothing()>"Start scanning"</button>
             </div>
             {move || { let w = why(); (!w.is_empty()).then(|| view! { <div style="font-size: 12px; color: var(--muted)">{w}</div> }) }}
             <div style="font-size: 12px; color: var(--muted)">"The scan runs on the server and keeps going with this page closed. It retunes the radio, so stop it before you operate."</div>
-            {move || (!err.get().is_empty()).then(|| view! { <div role="alert" class="chip bad" style="height: auto; padding: 5px 10px; white-space: normal; align-self: flex-start">{err.get()}</div> })}
+            {move || (!err.get().is_empty()).then(|| view! { <div role="alert" class="ss-tag ss-bad" style="height: auto; padding: 5px 10px; white-space: normal; align-self: flex-start">{err.get()}</div> })}
         </form>
     }
 }
@@ -246,43 +246,43 @@ fn NowHearing(
                 <div style="display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap">
                     {if s.source == "range" { view! { <span class="m" style="font-size: 26px; font-weight: 700">{mhz(c.freq)}" MHz"</span> }.into_any() } else { view! {
                         <span style="font-size: 26px; font-weight: 700">{c.name.clone()}</span>
-                        <span class="m" style="font-size: 20px; color: var(--ink2)">{mhz(c.freq)}" MHz"</span> }.into_any() }}
-                    <span class="chip">{c.mode.clone()}</span>
+                        <span class="m" style="font-size: 20px; color: var(--ink-2)">{mhz(c.freq)}" MHz"</span> }.into_any() }}
+                    <span class="ss-tag">{c.mode.clone()}</span>
                     {s.level.map(|l| view! { <span class="m" style="font-size: 14px">{rigs::fmt_s(l)}</span> })}
                     {(s.status == "holding").then(|| view! { <span class="m" style="font-size: 14px; color: var(--muted)">"for "{dur(held)}</span> })}
                 </div>
             })}
-            {(((s.tx) || s.note.as_deref().map_or(false, |n| !n.is_empty())) && live).then(|| view! { <div role="status" class=if s.tx { "chip warn" } else { "chip" } style="height: auto; padding: 5px 10px; white-space: normal; align-self: flex-start">{if s.tx { format!("Holding while you transmit.{}", s.note.as_deref().filter(|n| !n.is_empty()).map(|n| format!(" {n}")).unwrap_or_default()) } else { s.note.clone().unwrap_or_default() }}</div> })}
+            {(((s.tx) || s.note.as_deref().map_or(false, |n| !n.is_empty())) && live).then(|| view! { <div role="status" class=if s.tx { "ss-tag ss-warn" } else { "ss-tag" } style="height: auto; padding: 5px 10px; white-space: normal; align-self: flex-start">{if s.tx { format!("Holding while you transmit.{}", s.note.as_deref().filter(|n| !n.is_empty()).map(|n| format!(" {n}")).unwrap_or_default()) } else { s.note.clone().unwrap_or_default() }}</div> })}
             {(!s.untunable.is_empty()).then(|| view! { <div role="status" style="font-size: 12px; color: var(--muted)">
                 {(!out.is_empty()).then(|| view! { <div>"Left out, outside this radio's coverage: "{names(&out)}"."</div> })}
                 {(!refd.is_empty()).then(|| view! { <div>"Locked out, the radio would not tune them: "{names(&refd)}"."</div> })}
             </div> })}
-            {s.error.clone().filter(|e| !e.is_empty()).map(|e| view! { <div role="alert" class="chip bad" style="height: auto; padding: 5px 10px; white-space: normal; align-self: flex-start">{e}</div> })}
-            <div role="img" aria-label=format!("Signal per channel, {nbar} bars") style="display: flex; align-items: flex-end; gap: 2px; height: 90px; border-bottom: 1px solid var(--line2)">
+            {s.error.clone().filter(|e| !e.is_empty()).map(|e| view! { <div role="alert" class="ss-tag ss-bad" style="height: auto; padding: 5px 10px; white-space: normal; align-self: flex-start">{e}</div> })}
+            <div role="img" aria-label=format!("Signal per channel, {nbar} bars") style="display: flex; align-items: flex-end; gap: 2px; height: 90px; border-bottom: 1px solid var(--line)">
                 {bars.into_iter().map(|(db, hot, locked, label)| view! {
                     <div title=format!("{label}: {}{}", if db <= -60.0 { "not read yet".to_string() } else { rigs::fmt_s(db) }, if locked { " · locked out" } else { "" })
-                        style=format!("flex: 1; min-width: 1px; height: {}%; border-radius: 2px 2px 0 0; background: {}", ((db + 60.0) / 90.0 * 100.0).round().max(3.0), if locked { "#E5E5EA" } else if hot { "var(--blue)" } else if db >= threshold { "#34C759" } else { "#B9D5F6" })></div>
+                        style=format!("flex: 1; min-width: 1px; height: {}%; border-radius: 2px 2px 0 0; background: {}", ((db + 60.0) / 90.0 * 100.0).round().max(3.0), if locked { "var(--line)" } else if hot { "var(--accent-ink)" } else if db >= threshold { "var(--data-green)" } else { "var(--worked)" })></div>
                 }).collect_view()}
             </div>
         }
     };
     view! {
-        <section class="card" aria-label="Now hearing" style="padding: 18px 20px; display: flex; flex-direction: column; gap: 14px">
+        <section class="ss-panel" aria-label="Now hearing" style="padding: 18px 20px; display: flex; flex-direction: column; gap: 14px">
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
                 <h2>"Now hearing"</h2><span class=move || status_of(&scan.get().status).1>{move || status_of(&scan.get().status).0}</span>
                 <span style="font-size: 12px; color: var(--muted)">{move || { let s = scan.get(); format!("{} · {} channels · stop at {}", s.label, s.channels.len(), rigs::fmt_s(s.threshold)) }}</span>
                 <div style="flex: 1"></div>
-                {move || live_m.get().then(|| if paused_m.get() { view! { <button class="btn" type="button" on:click=move |_| act(err, reload, sc::resume())>"Resume"</button> }.into_any() } else { view! { <button class="btn" type="button" on:click=move |_| act(err, reload, sc::pause())>"Hold"</button> }.into_any() })}
-                {move || live_m.get().then(|| view! { <button class="btn" type="button" on:click=move |_| act(err, reload, sc::skip())>"Skip"</button> })}
-                {move || live_m.get().then(|| view! { <button class="btn" type="button" on:click=move |_| act(err, reload, sc::lockout())>"Lock out"</button> })}
-                {move || live_m.get().then(|| view! { <button class="btn bp" type="button" on:click=move |_| act(err, reload, sc::stop())>"Stop"</button> })}
+                {move || live_m.get().then(|| if paused_m.get() { view! { <button class="ss-btn" type="button" on:click=move |_| act(err, reload, sc::resume())>"Resume"</button> }.into_any() } else { view! { <button class="ss-btn" type="button" on:click=move |_| act(err, reload, sc::pause())>"Hold"</button> }.into_any() })}
+                {move || live_m.get().then(|| view! { <button class="ss-btn" type="button" on:click=move |_| act(err, reload, sc::skip())>"Skip"</button> })}
+                {move || live_m.get().then(|| view! { <button class="ss-btn" type="button" on:click=move |_| act(err, reload, sc::lockout())>"Lock out"</button> })}
+                {move || live_m.get().then(|| view! { <button class="ss-btn ss-btn-primary" type="button" on:click=move |_| act(err, reload, sc::stop())>"Stop"</button> })}
             </div>
             {readings}
             <div style="display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted)">
                 <span>{move || { let s = scan.get(); format!("{} steps · {} hits since {}", s.steps, s.hits, intl(js_sys::Date::parse(&s.started_at), "", r#"{"hour":"numeric","minute":"2-digit","second":"2-digit"}"#)) }}</span>
                 {move || { let l = locked.get(); (!l.is_empty()).then(|| view! { <span>{format!("{} locked out: {}{} ", l.len(), l.iter().take(6).map(|f| mhz(*f)).collect::<Vec<_>>().join(", "), if l.len() > 6 { "…" } else { "" })}<button type="button" on:click=move |_| act(err, reload, sc::clear_lockouts()) class="linkbtn" aria-label="Clear the lockouts">"Clear"</button></span> }) }}
             </div>
-            {move || (!err.get().is_empty()).then(|| view! { <div role="alert" style="font-size: 12px; color: #9A3D00">{err.get()}</div> })}
+            {move || (!err.get().is_empty()).then(|| view! { <div role="alert" style="font-size: 12px; color: var(--warn-ink)">{err.get()}</div> })}
         </section>
     }
 }
@@ -345,16 +345,16 @@ fn Hits(hits: Memo<Vec<ScanHit>>, scanning: Memo<bool>, on_clear: Callback<()>) 
         </th> }
     };
     view! {
-        <section class="card" aria-label="Activity" style="overflow: hidden">
+        <section class="ss-panel" aria-label="Activity" style="overflow: hidden">
             <div style="display: flex; align-items: center; gap: 8px; padding: 14px 16px 6px"><h2>"Activity"</h2><div style="flex: 1"></div>
-                {move || (hits.get().len() > 0).then(|| view! { <button class="btn" type="button" style="height: 28px" on:click=move |_| { spawn_local(async move { let n = hits.get_untracked().len(); if confirm(ask_body("Clear the activity log?", &format!("{n} stop{} on a signal will be forgotten. The log of contacts is not touched.", if n == 1 { "" } else { "s" }), "Clear", true)).await { match sc::clear_hits().await { Ok(_) => { say("Activity log cleared.", Tone::Ok); on_clear.srun(()); } Err(e) => say(e.message, Tone::Bad) } } }); }>"Clear"</button> })}</div>
-            {move || if hits.get().is_empty() { view! { <div class="empty">"Nothing heard yet. Each stop on a signal is logged here with how long it lasted."</div> }.into_any() } else { view! {
-                <div style="overflow-x: auto; max-height: 480px; overflow-y: auto"><table>
-                    <thead><tr>{th("at", "Local")}{th("name", "Channel")}{th("freq", "MHz")}<th>"Mode"</th>{th("seconds", "Length")}{th("peak", "Peak")}<th><span class="sr">"Action"</span></th></tr></thead>
+                {move || (hits.get().len() > 0).then(|| view! { <button class="ss-btn" type="button" style="height: 28px" on:click=move |_| { spawn_local(async move { let n = hits.get_untracked().len(); if confirm(ask_body("Clear the activity log?", &format!("{n} stop{} on a signal will be forgotten. The log of contacts is not touched.", if n == 1 { "" } else { "s" }), "Clear", true)).await { match sc::clear_hits().await { Ok(_) => { say("Activity log cleared.", Tone::Ok); on_clear.srun(()); } Err(e) => say(e.message, Tone::Bad) } } }); }>"Clear"</button> })}</div>
+            {move || if hits.get().is_empty() { view! { <div class="ss-empty">"Nothing heard yet. Each stop on a signal is logged here with how long it lasted."</div> }.into_any() } else { view! {
+                <div style="overflow-x: auto; max-height: 480px; overflow-y: auto"><table class="ss-table">
+                    <thead><tr>{th("at", "Local")}{th("name", "Channel")}{th("freq", "MHz")}<th>"Mode"</th>{th("seconds", "Length")}{th("peak", "Peak")}<th><span class="ss-sr">"Action"</span></th></tr></thead>
                     <tbody>{move || sorted().into_iter().map(|h| { let h2 = h.clone(); let nm = h.name.clone(); view! {
                         <tr><td class="m">{intl(js_sys::Date::parse(&h.at), "", r#"{"month":"short","day":"numeric","hour":"2-digit","minute":"2-digit","second":"2-digit"}"#)}</td>
                             <td style="font-weight: 600">{h.name.clone()}</td><td class="m">{mhz(h.freq)}</td><td>{h.mode.clone()}</td><td class="m">{dur(h.seconds)}</td><td class="m">{h.peak.map(rigs::fmt_s).unwrap_or_default()}</td>
-                            <td style="text-align: right"><button class="btn" type="button" style="height: 26px; font-size: 12px; padding: 0 9px" disabled=move || scanning.get() title=move || if scanning.get() { "Stop the scan first: it would move the radio away again" } else { "Tunes the radio there and opens the log form. It does not transmit." } aria-label=format!("Work {nm}") on:click=move |_| tune(h2.clone())>"Work"</button></td></tr>
+                            <td style="text-align: right"><button class="ss-btn" type="button" style="height: 26px; font-size: 12px; padding: 0 9px" disabled=move || scanning.get() title=move || if scanning.get() { "Stop the scan first: it would move the radio away again" } else { "Tunes the radio there and opens the log form. It does not transmit." } aria-label=format!("Work {nm}") on:click=move |_| tune(h2.clone())>"Work"</button></td></tr>
                     } }).collect_view()}</tbody>
                 </table></div> }.into_any() }}
         </section>
@@ -427,11 +427,11 @@ pub fn Scanner() -> impl IntoView {
             <h1>"Scanner"</h1>
             <span style="font-size: 13px; color: var(--muted)">"Steps the radio over rig control and stops where it hears something"</span>
             <div style="flex: 1"></div>
-            {move || (v.get().map_or(false, |x| x.scan.is_some()) && !live.get() && !setup.get()).then(|| view! { <button class="btn bp" type="button" on:click=move |_| setup.set(true)>"New scan"</button> })}
+            {move || (v.get().map_or(false, |x| x.scan.is_some()) && !live.get() && !setup.get()).then(|| view! { <button class="ss-btn ss-btn-primary" type="button" on:click=move |_| setup.set(true)>"New scan"</button> })}
         </header>
         {move || match (loaded.get(), first_err.get()) {
-            (false, Some(e)) => view! { <div class="card"><Failed error=e retry=reload /></div> }.into_any(),
-            (false, None) => view! { <div class="card"><Loading /></div> }.into_any(),
+            (false, Some(e)) => view! { <div class="ss-panel"><Failed error=e retry=reload /></div> }.into_any(),
+            (false, None) => view! { <div class="ss-panel"><Loading /></div> }.into_any(),
             (true, _) => view! {
                 {move || show_setup.get().then(|| view! { <Setup lists=lists on_started=on_started /> })}
                 {move || has_scan.get().then(|| view! { <NowHearing scan=scan reload=reload err=now_err /> })}

@@ -79,9 +79,9 @@ pub fn SyncBanner() -> impl IntoView {
             }
         );
         Some(view! {
-        <div role="alert" class="warn" style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-radius: 10px; font-size: 13px; border: 1px solid #F3C79A">
+        <div role="alert" class="ss-warn" style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-radius: 10px; font-size: 13px; border: 1px solid var(--warn-ink)">
             <span style="flex: 1 1 260px">{text}</span>
-            <button type="button" class="btn" disabled=move || busy.get() on:click=retry>{move || if busy.get() { "Retrying" } else { "Retry" }}</button>
+            <button type="button" class="ss-btn" disabled=move || busy.get() on:click=retry>{move || if busy.get() { "Retrying" } else { "Retry" }}</button>
         </div> })
     }
 }
