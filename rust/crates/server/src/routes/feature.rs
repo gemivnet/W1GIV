@@ -201,6 +201,27 @@ fn run_in<T>(
 }
 
 /// Several SELECTs for one answer, in one read transaction. None: the TypeScript server's.
+/// As [`read`], for a handler that reads first and then asks somebody else: Err is a refusal to send, None forwards.
+pub async fn read_value<T: Send + 'static>(
+    app: &Arc<AppState>,
+    f: impl FnOnce(&Cx) -> R<T> + Send + 'static,
+) -> Option<Result<T, Reply>> {
+    let a = app.clone();
+    tokio::task::spawn_blocking(move || {
+        let stations = a.stations()?;
+        let c = a.db.ready()?;
+        let _snapshot = c.unchecked_transaction().ok()?;
+        let (r, _, _) = run_in(&a, &c, &stations, f);
+        match r {
+            Ok(v) => Some(Ok(v)),
+            Err(Stop::Bad(m)) => Some(Err(Reply::json(422, &json!({ "error": m })))),
+            Err(_) => None,
+        }
+    })
+    .await
+    .ok()?
+}
+
 pub async fn read(
     app: &Arc<AppState>,
     f: impl FnOnce(&Cx) -> R<Reply> + Send + 'static,

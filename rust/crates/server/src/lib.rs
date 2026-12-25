@@ -28,6 +28,7 @@ pub mod settings;
 pub mod solar;
 pub mod spots;
 pub mod state;
+pub mod static_files;
 
 pub use state::{AppState, Options};
 use std::net::SocketAddr;

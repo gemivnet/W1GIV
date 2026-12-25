@@ -655,7 +655,7 @@ pub fn halt(app: &Arc<AppState>) -> Halting {
 pub fn unconfirmed(app: &AppState) -> bool {
     !app.radio.tune.stuck().is_empty()
         || app.radio.tune.late_unheard()
-        || !app.radio.tune.others().is_empty()
+        || (app.radio.tune.others().into_iter()).any(|r| !sstv_send::only_waits_for_app(app, r))
         || !rig_tune_jobs::running_done(app).is_empty()
         || lk(&app.radio.morse)
             .values()
@@ -668,10 +668,11 @@ pub fn halt_auto_only(app: &AppState) {
 }
 
 /// The jobs that key a transmitter, by the name their lease has.
-const KEYING: [&str; 4] = [
+const KEYING: [&str; 5] = [
     "the tune carrier",
     "the tuner",
     "switching a tune carrier off",
+    "switching a picture off",
     "the SSTV sender",
 ];
 

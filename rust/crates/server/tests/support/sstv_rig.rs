@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 pub const HOLD: &str = "SSTV is on: WSJT-X will not transmit until Back to FT8";
 pub const SENDER: &str = "the SSTV sender";
-pub const RESCUER: &str = "switching a tune carrier off";
+pub const RESCUER: &str = "switching a picture off";
 
 pub struct T {
     pub rs: Ours,

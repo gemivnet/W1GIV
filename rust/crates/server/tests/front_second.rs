@@ -549,7 +549,7 @@ async fn a_client_that_shuts_its_sending_side_is_answered() {
     .await
     .unwrap();
     for head in [
-        "GET /api/tune HTTP/1.1\r\nHost: w1giv.example\r\n\r\n",
+        "GET /api/nowhere HTTP/1.1\r\nHost: w1giv.example\r\n\r\n",
         "POST /api/restart HTTP/1.1\r\nHost: w1giv.example\r\nX-W1GIV: 1\r\nContent-Length: 2\r\n\r\nxx",
     ] {
         let mut s = TcpStream::connect(addr).await.unwrap();

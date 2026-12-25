@@ -113,22 +113,55 @@ pub fn qso_label(my_call: &str, l: &Label) -> Option<String> {
     ))
 }
 
-/// The printable page of card labels on a 30-up sheet.
-pub fn label_page(cells: &[String]) -> String {
+/// One envelope label: the address, or that the lookup has none.
+pub fn address_label(who: &str, lines: &[String]) -> String {
+    if lines.is_empty() {
+        format!(
+            "<b>{}</b><br><i>No address in the lookup. Check QRZ.</i>",
+            esc(who)
+        )
+    } else {
+        let lines: Vec<String> = lines.iter().map(|l| esc(l)).collect();
+        format!("<b>{}</b><br>{}", esc(who), lines.join("<br>"))
+    }
+}
+
+/// The printable page of labels on a 30-up sheet: card labels, or (`address`) envelope labels, whose last label is the
+/// return address (our call, the lines) when one is set.
+pub fn label_page(cells: &[String], address: Option<(&str, &str)>) -> String {
     let n = cells.len();
+    let title = if address.is_some() {
+        "Address labels"
+    } else {
+        "QSO labels"
+    };
+    let ret = address.filter(|(_, lines)| !lines.is_empty());
+    let note = if ret.is_some() {
+        " The return address is on the last label."
+    } else {
+        ""
+    };
+    let last = ret.map_or(String::new(), |(call, lines)| {
+        let lines: Vec<String> = lines.split('\n').map(esc).collect();
+        format!(
+            "<div class=\"l\"><b>{}</b><br>{}</div>",
+            esc(call),
+            lines.join("<br>")
+        )
+    });
     let body: String = cells
         .iter()
         .map(|c| format!("<div class=\"l\">{c}</div>"))
         .collect();
     format!(
-        r#"<!doctype html><html><head><meta charset="utf-8"><title>QSO labels</title><style>
+        r#"<!doctype html><html><head><meta charset="utf-8"><title>{title}</title><style>
 @page {{ size: letter; margin: 0.5in 0.19in 0; }}
 body {{ margin: 0; font: 9pt/1.25 system-ui, sans-serif; }}
 .sheet {{ display: grid; grid-template-columns: repeat(3, 2.625in); grid-auto-rows: 1in; column-gap: 0.125in; }}
 .l {{ padding: 0.08in 0.12in; overflow: hidden; box-sizing: border-box; }}
 .hint {{ font: 12px system-ui; padding: 8px; background: #f2f2f7; }} @media print {{ .hint {{ display: none; }} }}
-</style></head><body><div class="hint">{n} label{} on a 30-up letter sheet (Avery 5160 layout). Print at 100%, no scaling.</div>
-<div class="sheet">{body}</div></body></html>"#,
+</style></head><body><div class="hint">{n} label{} on a 30-up letter sheet (Avery 5160 layout). Print at 100%, no scaling.{note}</div>
+<div class="sheet">{body}{last}</div></body></html>"#,
         if n == 1 { "" } else { "s" }
     )
 }

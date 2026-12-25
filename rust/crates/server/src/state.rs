@@ -134,6 +134,12 @@ pub struct AppState {
     /// The satellite passes last computed.
     pub(crate) sats: Mutex<Option<crate::sats::Cache>>,
     pub(crate) health: Mutex<Option<(Instant, Option<String>)>>,
+    /// When the contest calendar was last fetched, and the last error (`contestsHealth`).
+    pub(crate) contests_health: Mutex<(Option<String>, Option<String>)>,
+    /// Held while the certificate inbox is read: the watcher and an upload from the page never install one file twice.
+    pub(crate) inbox: Mutex<()>,
+    /// When this server started: a feed that never worked is allowed its first maximum age from here.
+    pub(crate) started_ms: i64,
 }
 
 impl AppState {
@@ -223,6 +229,9 @@ impl AppState {
             heard_refreshed: Mutex::new(0),
             sats: Mutex::new(None),
             health: Mutex::new(None),
+            contests_health: Mutex::new((None, None)),
+            inbox: Mutex::new(()),
+            started_ms: crate::lotw::now_ms(),
         })
     }
 

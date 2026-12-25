@@ -7,13 +7,18 @@
 use crate::db::{has_table, query_get};
 use crate::respond::Reply;
 use crate::routes::Req;
+use crate::routes::feature::{Cx, R, Stop, ok, write};
+use crate::routes::write::Out;
 use crate::state::AppState;
+use axum::http::Method;
 use chrono_tz::Tz;
+use rusqlite::OptionalExtension;
 use rusqlite::{Connection, types::ValueRef};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use w1giv_core::jsutil;
+use w1giv_core::log::js_string;
 use w1giv_core::nets::{self as n, Rule};
 
 type Obj = Map<String, Value>;
@@ -1087,4 +1092,356 @@ pub async fn nets(app: &Arc<AppState>, req: &Req) -> Option<Reply> {
     m.insert("hamfests".into(), half.hamfests);
     let _ = half.zone;
     Some(Reply::json(200, &Value::Object(m)))
+}
+
+// ── the changes ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// What a change is about.
+#[derive(Debug, Clone)]
+enum Change {
+    Follow(String),
+    Unfollow(String),
+    Add,
+    Save(i64),
+    Remove(i64),
+    CheckIn,
+}
+
+fn change(method: &Method, p: &str) -> Option<Change> {
+    let key = |p: &str| {
+        let k = p
+            .strip_prefix("/api/nets/directory/")?
+            .strip_suffix("/follow")?;
+        (!k.is_empty()
+            && k.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-'))
+        .then(|| k.to_string())
+    };
+    let id = |p: &str| super::feature::id_of(p.strip_prefix("/api/nets/mine/")?);
+    match *method {
+        Method::POST if p == "/api/nets/mine" => Some(Change::Add),
+        Method::POST if p == "/api/nets/checkins" => Some(Change::CheckIn),
+        Method::POST => key(p).map(Change::Follow),
+        Method::PUT => id(p).map(Change::Save),
+        Method::DELETE => key(p)
+            .map(Change::Unfollow)
+            .or_else(|| id(p).map(Change::Remove)),
+        _ => None,
+    }
+}
+
+pub fn is_write(req: &Req) -> bool {
+    change(&req.method, &req.path).is_some()
+}
+
+/// `String(v ?? '').trim().slice(0, max)`.
+fn str_of(v: Option<&Value>, max: usize) -> String {
+    match v {
+        None | Some(Value::Null) => String::new(),
+        Some(v) => jsutil::slice16(jsutil::trim(&js_string(v)), 0, max),
+    }
+}
+
+/// `intOrNull`: Err is NaN.
+fn int_or_null(v: Option<&Value>) -> Result<Option<i64>, ()> {
+    let n = match v {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(s)) if s.is_empty() => return Ok(None),
+        Some(Value::Bool(b)) => f64::from(u8::from(*b)),
+        Some(v) => jsutil::number(&js_string(v)),
+    };
+    // (past 1e15 a number of minutes means nothing: refused like a negative one)
+    if (0.0..=1e15).contains(&n) {
+        Ok(Some((n + 0.5).floor() as i64))
+    } else {
+        Err(())
+    }
+}
+
+/// `checkIn` and `mineValues` refusals: 422 with the list.
+fn problems(list: Vec<String>) -> Reply {
+    Reply::json(422, &json!({ "error": list.join("; "), "problems": list }))
+}
+
+struct Values {
+    text: [String; 4],
+    recurrence: String,
+    time: String,
+    duration_min: Option<i64>,
+    ncs: String,
+    reminder_min: Option<i64>,
+    notes: String,
+    status: String,
+    following: bool,
+    kind: String,
+}
+
+/// `mineValues`: what is stored, or what is wrong. An update changes only the fields it sends.
+fn mine_values(b: &Obj, prev: Option<&Obj>) -> Result<Values, Vec<String>> {
+    let pick = |k: &str, fallback: Value| -> Value {
+        match b.get(k) {
+            Some(v) => v.clone(),
+            None => prev.map_or(fallback, |p| p.get(k).cloned().unwrap_or(Value::Null)),
+        }
+    };
+    let text = |k: &str, max: usize| str_of(Some(&pick(k, "".into())), max);
+    let mut bad = vec![];
+    let kind = str_of(Some(&pick("kind", "net".into())), 500);
+    if kind != "net" && kind != "sked" {
+        bad.push("kind must be net or sked".to_string());
+    }
+    let name = text("name", 120);
+    if name.is_empty() {
+        bad.push("name is required".into());
+    }
+    let recurrence = text("recurrence", 120);
+    if recurrence.is_empty() {
+        bad.push(
+            "recurrence is required (e.g. \"Tuesday\", \"1st & 3rd Sunday\", or a date for a sked)"
+                .into(),
+        );
+    } else if n::parse_rule(&recurrence).kind() == "unparsed" {
+        bad.push(format!("recurrence \"{recurrence}\" is not understood"));
+    }
+    let raw_time = text("time", 20);
+    let time = if raw_time.is_empty() {
+        Some(String::new())
+    } else {
+        n::parse_time(Some(&raw_time))
+    };
+    if time.is_none() {
+        bad.push(format!(
+            "time \"{raw_time}\" is not a time (use 20:00 or 8:00PM)"
+        ));
+    }
+    let duration = int_or_null(Some(&pick("durationMin", Value::Null)));
+    let reminder = int_or_null(Some(&pick("reminderMin", Value::Null)));
+    if duration.is_err() {
+        bad.push("durationMin must be a whole number of minutes".into());
+    }
+    if reminder.is_err() {
+        bad.push("reminderMin must be a whole number of minutes".into());
+    }
+    let status = text("status", 20).to_lowercase();
+    if !status.is_empty() && !["proposed", "confirmed", "cancelled"].contains(&status.as_str()) {
+        bad.push("status must be proposed, confirmed or cancelled".into());
+    }
+    if !bad.is_empty() {
+        return Err(bad);
+    }
+    let following = pick("following", true.into());
+    let following = !(following == Value::Bool(false)
+        || following.as_str() == Some("false")
+        || following.as_f64() == Some(0.0));
+    Ok(Values {
+        text: [name, text("freq", 60), text("mode", 30), text("tone", 30)],
+        recurrence,
+        time: time.unwrap_or_default(),
+        duration_min: duration.unwrap_or_default(),
+        ncs: text("ncs", 60).to_uppercase(),
+        reminder_min: reminder.unwrap_or_default(),
+        notes: text("notes", 2000),
+        status,
+        following,
+        kind,
+    })
+}
+
+fn mine_one(c: &Connection, id: i64) -> R<Option<Obj>> {
+    Ok(mine(c)
+        .ok_or(Stop::Forward)?
+        .into_iter()
+        .find(|m| m.id == id)
+        .map(|m| m.json))
+}
+
+fn save_mine(cx: &Cx, v: &Values, id: Option<i64>) -> R<Reply> {
+    let now = w1giv_core::log::iso_from_ms(cx.clock);
+    let [name, freq, mode, tone] = &v.text;
+    let following = i64::from(v.following);
+    let id = match id {
+        None => {
+            cx.c().execute(
+                "INSERT INTO nets_mine (kind, name, freq, mode, tone, recurrence, time, duration_min, ncs, reminder_min, notes, status, following, updated_at, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                rusqlite::params![v.kind, name, freq, mode, tone, v.recurrence, v.time, v.duration_min, v.ncs, v.reminder_min, v.notes, v.status, following, now, now],
+            )?;
+            cx.c().last_insert_rowid()
+        }
+        Some(id) => {
+            cx.c().execute(
+                "UPDATE nets_mine SET kind = ?, name = ?, freq = ?, mode = ?, tone = ?, recurrence = ?, time = ?, duration_min = ?, ncs = ?,
+                 reminder_min = ?, notes = ?, status = ?, following = ?, updated_at = ? WHERE id = ?",
+                rusqlite::params![v.kind, name, freq, mode, tone, v.recurrence, v.time, v.duration_min, v.ncs, v.reminder_min, v.notes, v.status, following, now, id],
+            )?;
+            id
+        }
+    };
+    Ok(ok(Value::Object(
+        mine_one(cx.c(), id)?.ok_or(Stop::Forward)?,
+    )))
+}
+
+/// `checkIn`: one check-in for an occurrence; a second call adds the heard list and notes to it.
+fn check_in(cx: &Cx, b: &Obj) -> R<Reply> {
+    let source = str_of(b.get("source"), 500);
+    let reference = str_of(b.get("ref"), 500);
+    let now = w1giv_core::log::iso_from_ms(cx.clock);
+    let mut occurrence = str_of(b.get("occurrence"), 40);
+    if occurrence.is_empty() {
+        occurrence = now.clone();
+    }
+    let mut bad = vec![];
+    if source != "directory" && source != "mine" {
+        bad.push("source must be directory or mine".to_string());
+    }
+    if reference.is_empty() {
+        bad.push("ref is required".into());
+    }
+    let mut name = str_of(b.get("name"), 200);
+    if source == "directory" && !reference.is_empty() {
+        let found: Option<String> = cx
+            .c()
+            .query_row(
+                "SELECT name FROM nets_directory WHERE key = ?",
+                [&reference],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match found {
+            Some(n) => name = n,
+            None => bad.push("no such directory net".into()),
+        }
+    }
+    if source == "mine" && !reference.is_empty() {
+        let n = jsutil::number(&reference);
+        let found = if n == n.trunc() && n.abs() < 1e15 {
+            mine_one(cx.c(), n as i64)?
+        } else {
+            None
+        };
+        match found {
+            Some(m) => name = s(&m, "name").to_string(),
+            None => bad.push("no such net".into()),
+        }
+    }
+    if !bad.is_empty() {
+        return Ok(problems(bad));
+    }
+    let heard = str_of(b.get("heard"), 20_000);
+    let notes = str_of(b.get("notes"), 2000);
+    let prev = rows(
+        cx.c(),
+        "SELECT * FROM nets_checkins WHERE source = ? AND ref = ? AND occurrence = ? ORDER BY id DESC LIMIT 1",
+        [&source, &reference, &occurrence],
+    )?
+    .pop();
+    let id = match prev {
+        Some(p) => {
+            let id = p.get("id").and_then(Value::as_i64).ok_or(Stop::Forward)?;
+            let heard = if heard.is_empty() {
+                s(&p, "heard").to_string()
+            } else {
+                heard
+            };
+            let notes = if notes.is_empty() {
+                s(&p, "notes").to_string()
+            } else {
+                notes
+            };
+            cx.c().execute(
+                "UPDATE nets_checkins SET heard = ?, notes = ? WHERE id = ?",
+                rusqlite::params![heard, notes, id],
+            )?;
+            id
+        }
+        None => {
+            cx.c().execute(
+                "INSERT INTO nets_checkins (at, source, ref, name, occurrence, heard, notes) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                rusqlite::params![now, source, reference, name, occurrence, heard, notes],
+            )?;
+            cx.c().last_insert_rowid()
+        }
+    };
+    let row = rows(cx.c(), "SELECT * FROM nets_checkins WHERE id = ?", [id])?
+        .pop()
+        .ok_or(Stop::Forward)?;
+    Ok(ok(Value::Object(row)))
+}
+
+/// `ctx.body()` and `obj()`: an object, or nothing. A body this server cannot read goes to the TypeScript server, as
+/// does a NUL (node cuts stored text there).
+fn body_obj(ct: Option<&str>, body: &[u8]) -> R<Obj> {
+    let json_type = ct
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .eq_ignore_ascii_case("application/json");
+    if !json_type || body.is_empty() {
+        return Ok(Obj::new());
+    }
+    let text = String::from_utf8_lossy(body);
+    let v: Value = serde_json::from_str(&text).map_err(|_| Stop::Forward)?;
+    if text.contains("\\u0000") {
+        return Err(Stop::Forward);
+    }
+    Ok(match v {
+        Value::Object(m) => m,
+        _ => Obj::new(),
+    })
+}
+
+/// A change of the nets pages, answered here or handed back.
+pub async fn route_write(app: &Arc<AppState>, req: &Req, ct: Option<String>, body: Vec<u8>) -> Out {
+    let Some(what) = change(&req.method, &req.path) else {
+        return Out::Forward;
+    };
+    write(app, move |cx| {
+        let c = cx.c();
+        let body = || body_obj(ct.as_deref(), &body);
+        match what {
+            Change::Follow(key) => {
+                let name: Option<String> = c
+                    .query_row("SELECT name FROM nets_directory WHERE key = ?", [&key], |r| r.get(0))
+                    .optional()?;
+                let Some(name) = name else {
+                    return Ok(Reply::json(404, &json!({ "error": "no such directory net" })));
+                };
+                c.execute(
+                    "INSERT INTO nets_follows (key, name, followed_at) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING",
+                    rusqlite::params![key, name, w1giv_core::log::iso_from_ms(cx.clock)],
+                )?;
+                Ok(ok(json!({ "key": key, "following": true })))
+            }
+            Change::Unfollow(key) => {
+                c.execute("DELETE FROM nets_follows WHERE key = ?", [&key])?;
+                Ok(ok(json!({ "key": key, "following": false })))
+            }
+            Change::Add => match mine_values(&body()?, None) {
+                Ok(v) => save_mine(cx, &v, None),
+                Err(p) => Ok(problems(p)),
+            },
+            Change::Save(id) => {
+                let Some(prev) = mine_one(c, id)? else {
+                    return Ok(Reply::json(404, &json!({ "error": "no such net" })));
+                };
+                match mine_values(&body()?, Some(&prev)) {
+                    Ok(v) => save_mine(cx, &v, Some(id)),
+                    Err(p) => Ok(problems(p)),
+                }
+            }
+            Change::Remove(id) => {
+                let n = c.execute("DELETE FROM nets_mine WHERE id = ?", [id])?;
+                Ok(if n > 0 {
+                    ok(json!({ "deleted": id }))
+                } else {
+                    Reply::json(404, &json!({ "error": "no such net" }))
+                })
+            }
+            Change::CheckIn => check_in(cx, &body()?),
+        }
+    })
+    .await
 }

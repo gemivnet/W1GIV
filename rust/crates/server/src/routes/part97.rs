@@ -208,7 +208,10 @@ pub async fn part97(app: &Arc<AppState>, req: &Req) -> Option<Reply> {
                 &json!({ "q": q, "results": search(&c, &q).ok()? }),
             ));
         }
-        let num = path.strip_prefix("/api/part97/section/")?;
+        let raw = path.strip_prefix("/api/part97/section/")?;
+        // a number that does not decode is looked up as sent
+        let decoded = crate::routes::decode_component(raw).unwrap_or_else(|| raw.to_string());
+        let num = decoded.as_str();
         Some(match section(&c, num).ok()? {
             Some(v) => Reply::json(200, &v),
             None => Reply::json(

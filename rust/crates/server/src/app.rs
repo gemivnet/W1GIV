@@ -137,7 +137,7 @@ async fn answer(app: Arc<AppState>, peer: SocketAddr, req: Request<Body>) -> Res
     if plain_path(&path) && req.method() != Method::GET && req.method() != Method::HEAD {
         return write(&app, req, path).await;
     }
-    if plain_path(&path) {
+    if plain_path(&path) || routes::encoded_path(&path) {
         let query: Vec<(String, String)> = req
             .uri()
             .query()
@@ -164,6 +164,12 @@ async fn answer(app: Arc<AppState>, peer: SocketAddr, req: Request<Body>) -> Res
             }
         }
     }
+    // the web app's files, when they are built here
+    let asked = Asked::from_parts(req.method(), req.headers());
+    let target = req.uri().path_and_query().map_or("/", |p| p.as_str());
+    if let Some(res) = crate::static_files::serve(&app, target, &asked).await {
+        return res;
+    }
     app.proxy.forward(req).await
 }
 
@@ -187,13 +193,14 @@ async fn write(app: &Arc<AppState>, req: Request<Body>, path: String) -> Respons
     if routes::rigs::is_write(&r) {
         return routes::rigs::serve_write(app, req, r).await;
     }
-    let setup = routes::setup::is_write(&r);
+    let setup = routes::setup::is_write(app, &r);
     let digital = routes::digital::is_write(&r);
     let reminder = routes::reminders::is_write(&r);
     let perf = routes::perf::is_write(&r);
     let qsl = routes::qsl::is_write(&r);
     let contest = routes::contest::is_write(&r);
     let spot = routes::spots::is_write(app, &r);
+    let nets = routes::nets::is_write(&r);
     if !setup
         && !digital
         && !reminder
@@ -201,6 +208,7 @@ async fn write(app: &Arc<AppState>, req: Request<Body>, path: String) -> Respons
         && !qsl
         && !contest
         && !spot
+        && !nets
         && !routes::write::is_write(&r)
     {
         return app.proxy.forward(req).await;
@@ -228,6 +236,12 @@ async fn write(app: &Arc<AppState>, req: Request<Body>, path: String) -> Respons
         .get("content-type")
         .and_then(|v| v.to_str().ok())
         .map(String::from);
+    // as node reads a header: one byte, one character
+    let p12: String = req
+        .headers()
+        .get("x-p12-password")
+        .map(|v| v.as_bytes().iter().map(|b| char::from(*b)).collect())
+        .unwrap_or_default();
     let (parts, body) = req.into_parts();
     let (bytes, held) = match crate::serving::read_write_body(app, &parts.headers, body).await {
         Ok(x) => x,
@@ -246,7 +260,9 @@ async fn write(app: &Arc<AppState>, req: Request<Body>, path: String) -> Respons
         } else if contest {
             routes::contest::route_write(app, &r, ct, bytes.clone()).await
         } else if setup {
-            routes::setup::write(app, &r, ct, bytes.clone()).await
+            routes::setup::write(app, &r, ct, p12, bytes.clone()).await
+        } else if nets {
+            routes::nets::route_write(app, &r, ct, bytes.clone()).await
         } else if reminder {
             routes::reminders::write(app, &r, ct, bytes.clone()).await
         } else if perf {

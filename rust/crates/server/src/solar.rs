@@ -83,6 +83,27 @@ fn load(app: &AppState) {
     }
 }
 
+/// `ownedHealth` of `src/features/solar.ts`: when the last fetch worked (N0NBH's own time once that is stale), and the
+/// error if any, both from the log.
+pub fn health(c: &Connection) -> (Option<String>, Option<String>) {
+    let last: Option<String> = c
+        .query_row("SELECT v FROM state WHERE k = 'solar.error'", [], |r| {
+            r.get(0)
+        })
+        .ok();
+    let Some((fetched_at, data)) =
+        stored(c).and_then(|(at, xml)| Some((at, parse_solar_xml(&xml).ok()?)))
+    else {
+        return (None, last);
+    };
+    let stale = staleness(data.updated.as_deref(), &data.updated_text, now_ms());
+    let at = match (&stale, &data.updated) {
+        (Some(_), Some(u)) if !u.is_empty() => u.clone(),
+        _ => fetched_at,
+    };
+    (Some(at), last.or(stale))
+}
+
 /// `GET /api/solar`.
 pub fn route(app: &AppState) -> Reply {
     let have = app.solar.lock().unwrap().current.is_some();

@@ -1,6 +1,5 @@
 //! GET /api/status: per-station counts, certificate state, last sync, recent events. The certificates come from the
-//! `tqsl-crq list` helper like the TypeScript server asks it; when the helper cannot be run, its error text (Node's own
-//! wording) is the TypeScript server's to give, so that request is passed on.
+//! `tqsl-crq list` helper like the TypeScript server asks it, with the same words when it fails.
 
 use crate::db;
 use crate::respond::Reply;
@@ -9,12 +8,14 @@ use serde_json::{Map, Value, json};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::AsyncReadExt;
 
 /// `listCertificates`: one line a certificate, tab separated, `call\tkey=value...`.
-async fn certificates(app: &AppState) -> Option<Value> {
+/// None: nothing to say (the folder cannot be made, or the helper did not answer in ten minutes). Err: the words
+/// TypeScript's `listCertificates` throws.
+pub(super) async fn certificates(app: &AppState) -> Option<Result<Value, String>> {
     std::fs::create_dir_all(app.tqsl_dir()).ok()?;
-    let mut cmd = tokio::process::Command::new(app.tqsl_helper());
+    let helper = app.tqsl_helper();
+    let mut cmd = tokio::process::Command::new(&helper);
     cmd.arg("list").env_clear().env("TQSLDIR", app.tqsl_dir());
     if let Some(p) = app.settings.var("PATH") {
         cmd.env("PATH", p);
@@ -24,18 +25,29 @@ async fn certificates(app: &AppState) -> Option<Value> {
         .stderr(Stdio::piped())
         .stdin(Stdio::null())
         .kill_on_drop(true);
-    let mut child = cmd.spawn().ok()?;
-    let mut out = String::new();
-    let mut so = child.stdout.take()?;
-    let res = tokio::time::timeout(Duration::from_secs(600), async {
-        so.read_to_string(&mut out).await.ok()?;
-        child.wait().await.ok()
-    })
-    .await
-    .ok()??;
-    if !res.success() {
-        return None;
+    let child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let code = match e.kind() {
+                std::io::ErrorKind::NotFound => "ENOENT",
+                std::io::ErrorKind::PermissionDenied => "EACCES",
+                _ => return None,
+            };
+            return Some(Err(format!("{helper}: spawn {helper} {code}")));
+        }
+    };
+    let res = tokio::time::timeout(Duration::from_secs(600), child.wait_with_output())
+        .await
+        .ok()?
+        .ok()?;
+    if !res.status.success() {
+        let err = String::from_utf8_lossy(&res.stderr);
+        return Some(Err(format!(
+            "tqsl-crq list failed: {}",
+            w1giv_core::jsutil::trim(&err)
+        )));
     }
+    let out = String::from_utf8_lossy(&res.stdout);
     let mut list = vec![];
     for line in out.split('\n').filter(|l| !l.is_empty()) {
         let mut parts = line.split('\t');
@@ -83,11 +95,14 @@ async fn certificates(app: &AppState) -> Option<Value> {
         }
         list.push(Value::Object(m));
     }
-    Some(Value::Array(list))
+    Some(Ok(Value::Array(list)))
 }
 
 pub async fn status(app: &Arc<AppState>) -> Option<Reply> {
-    let certs = certificates(app).await?;
+    let certs = match certificates(app).await? {
+        Ok(list) => list,
+        Err(e) => json!({ "error": e }),
+    };
     let a = app.clone();
     tokio::task::spawn_blocking(move || -> Option<Reply> {
         let stations = a.stations()?;

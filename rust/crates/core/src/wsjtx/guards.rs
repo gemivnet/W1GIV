@@ -562,12 +562,13 @@ pub fn watch_tx(
 }
 
 /// The jobs on the radio that keep WSJT-X from transmitting.
-pub const HOLDING_JOBS: [&str; 8] = [
+pub const HOLDING_JOBS: [&str; 9] = [
     "the scanner",
     "the noise scan",
     "the tune carrier",
     "the tuner",
     "switching a tune carrier off",
+    "switching a picture off",
     "a memory write",
     "a memory read",
     "the SSTV sender",
@@ -633,11 +634,12 @@ pub fn job_took_radio(inst: &mut Instance, now: f64) {
 
 /// Holders of the rig's lease that key the radio themselves: what transmits then is theirs, and theirs to end. Any
 /// other job (satellite tracking, a scan, memory work) never keys.
-pub const KEYING_JOBS: [&str; 4] = [
+pub const KEYING_JOBS: [&str; 5] = [
     "the SSTV sender",
     "the tune carrier",
     "the tuner",
     "switching a tune carrier off",
+    "switching a picture off",
 ];
 
 /// How often one crashed WSJT-X is unkeyed: what still transmits then is keyed by hand.

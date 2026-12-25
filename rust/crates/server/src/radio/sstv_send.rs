@@ -12,7 +12,7 @@
 //! longer sends is told to stop (and the radio unkeyed, when it may have keyed after our unkey).
 
 use super::rig_lease::{Lease, lk};
-use super::rig_tune_jobs::{held_besides, keying, keying_over, rescue_with};
+use super::rig_tune_jobs::{held_besides, keying, keying_over, rescue_picture};
 use super::rig_vfo::{read_live, says_receiving, unkey_confirmed};
 use super::rig_watch::radio_on;
 use super::sstv::{
@@ -130,6 +130,17 @@ impl Keyed {
         off
     }
 
+    /// Whether picture `id`, still waited for, has the radio's word that it receives.
+    fn off(&self, id: i64, off: bool) {
+        if let Some(p) = lk(&self.app.radio.sstv.st)
+            .pending
+            .as_mut()
+            .filter(|p| p.id == id)
+        {
+            p.off = off;
+        }
+    }
+
     /// Read the radio until the app has answered for picture `id`, unkeying whenever it does not say it receives.
     /// False when it would not stop transmitting.
     fn wait_for_app(&self, id: i64) -> bool {
@@ -141,11 +152,17 @@ impl Keyed {
                 .is_some_and(|p| p.id == id && !p.answered)
         };
         let receiving = || {
-            fresh_link(&self.app, self.rig).is_ok_and(|c| {
-                let off = says_receiving(&c) || unkey_confirmed(&c);
+            let off = fresh_link(&self.app, self.rig).is_ok_and(|c| {
+                // no longer the radio's word before anything slow: Halt's answer goes by it
+                let off = says_receiving(&c) || {
+                    self.off(id, false);
+                    unkey_confirmed(&c)
+                };
                 c.close();
                 off
-            })
+            });
+            self.off(id, off);
+            off
         };
         let mut look = Instant::now() + LOOK;
         while waiting() && Instant::now() < end && !self.app.radio.stopping() {
@@ -198,12 +215,12 @@ impl Keyed {
             if forget(&self.app) {
                 // said between the look above and here
                 let at = self.app.radio.cached(self.rig).and_then(|t| t.rigctld());
-                rescue_with(&self.app, self.rig, at, None);
+                rescue_picture(&self.app, self.rig, at, None, true);
             }
         } else {
             // the lease goes to the rescue: the rig is never free in between
             let at = self.app.radio.cached(self.rig).and_then(|t| t.rigctld());
-            rescue_with(&self.app, self.rig, at, self.lease.take());
+            rescue_picture(&self.app, self.rig, at, self.lease.take(), lost);
             forget(&self.app);
             // the rescue has it now (and keeps the note until the radio receives)
             note_over(&self.app, self.rig, None);
@@ -419,7 +436,17 @@ pub fn wait_free(app: &AppState) {
 /// for one and this server has not had the radio's word that it receives. A rig held only until the station app says it
 /// has ended the picture does not count. (A radio that would not stop is the rescue's: [`super::unconfirmed`].)
 pub fn picture_on_air(app: &AppState) -> bool {
-    app.radio.leases.held_by(OWNER) && !lk(&app.radio.sstv.st).pending.is_some_and(|p| p.off)
+    app.radio.leases.held_by(OWNER)
+        && !lk(&app.radio.sstv.st)
+            .pending
+            .is_some_and(|p| p.off && !p.lost)
+}
+
+/// `rig` is held only until the station app has answered: the radio has said it receives, and no key command is lost.
+pub(super) fn only_waits_for_app(app: &AppState, rig: i64) -> bool {
+    lk(&app.radio.sstv.st)
+        .pending
+        .is_some_and(|p| p.rig == rig && p.off && !p.lost)
 }
 
 /// The server is stopping.
@@ -844,8 +871,12 @@ pub fn agent_poll(app: &Arc<AppState>, b: &Map<String, Value>, waited: bool) -> 
                 .is_some_and(|s| s.active() && s.id as f64 == p);
             if !current {
                 cancel = Some(p);
+                // one still waited for is read and unkeyed already: a second unkey could outlast it, and cut the next
+                #[allow(clippy::cast_precision_loss)]
+                let waited = st.pending.is_some_and(|x| x.id as f64 == p);
                 #[allow(clippy::cast_possible_truncation)]
-                if let Some(c) = st.cancelled.get_mut(&(p as i64))
+                if !waited
+                    && let Some(c) = st.cancelled.get_mut(&(p as i64))
                     && c.late
                 {
                     c.late = false;
@@ -877,7 +908,7 @@ pub fn agent_poll(app: &Arc<AppState>, b: &Map<String, Value>, waited: bool) -> 
         let a = app.clone();
         thread("sstv-rescue", move || {
             let at = a.radio.cached(rig).and_then(|t| t.rigctld());
-            rescue_with(&a, rig, at, None);
+            rescue_picture(&a, rig, at, None, true);
         });
     }
     // off the request: a busy log never keeps the app waiting for its answer, which would end a healthy picture

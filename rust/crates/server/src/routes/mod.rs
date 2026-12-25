@@ -7,8 +7,9 @@ pub mod contest;
 pub(crate) mod contests;
 pub mod digital;
 mod feature;
+mod health;
 pub mod lookup;
-mod nets;
+pub mod nets;
 mod otherlogs;
 mod part97;
 pub mod perf;
@@ -63,12 +64,14 @@ pub async fn native(app: &Arc<AppState>, req: &Req) -> Option<Reply> {
     }
     match p {
         p if setup::is_path(p) => setup::read(app, req).await,
+        p if health::is_path(app, p) => health::health(app, req).await,
         "/healthz" => basic::healthz(app).await,
         "/api/version" => basic::version(app).await,
         "/licenses" | "/licenses/w1giv" => basic::licenses(app, p),
         "/api/stations" => basic::stations(app).await,
         "/api/facets" => basic::facets(app).await,
         "/api/status" => status::status(app).await,
+        "/api/tune" => basic::tune_results(app).await,
         "/api/contests" => contests::contests(app).await,
         p if reminders::is_path(p) => reminders::read(app, req).await,
         p if perf::is_path(app, p) => perf::read(app, req).await,
@@ -140,6 +143,7 @@ pub fn is_native_path(app: &AppState, req: &Req) -> bool {
         || sats::is_path(app, p)
         || spots::is_path(app, p)
         || setup::is_path(p)
+        || health::is_path(app, p)
     {
         return true;
     }
@@ -152,6 +156,7 @@ pub fn is_native_path(app: &AppState, req: &Req) -> bool {
             | "/api/stations"
             | "/api/facets"
             | "/api/status"
+            | "/api/tune"
             | "/api/contests"
             | "/api/qrz"
             | "/api/clublog"
@@ -176,6 +181,40 @@ pub fn is_native_path(app: &AppState, req: &Req) -> bool {
 
 /// A path this server may match exactly: no dot segments, no encoding, no doubled slash (the URL parser of the
 /// TypeScript server would have cleaned those up first, so they go there).
+/// A read whose argument the page sends percent-encoded (a portable callsign has a slash), and which its handler
+/// decodes. Nothing here may be a dot segment in any spelling: the TypeScript server's URL parser resolves those.
+pub fn encoded_path(path: &str) -> bool {
+    ["/api/lookup/", "/api/dxcc/", "/api/part97/section/"]
+        .iter()
+        .find_map(|p| path.strip_prefix(p))
+        .is_some_and(|rest| {
+            !rest.contains('\\')
+                && rest.split('/').all(|s| {
+                    !s.is_empty()
+                        && !matches!(
+                            s.to_ascii_lowercase().as_str(),
+                            "." | ".." | "%2e" | ".%2e" | "%2e." | "%2e%2e"
+                        )
+                })
+        })
+}
+
+/// `decodeURIComponent`. None where it throws: a `%` without two hex digits, or bytes that are not UTF-8.
+pub fn decode_component(s: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(s.len());
+    let mut bytes = s.bytes();
+    let hex = |b: Option<u8>| char::from(b?).to_digit(16);
+    while let Some(b) = bytes.next() {
+        if b == b'%' {
+            let (hi, lo) = (hex(bytes.next())?, hex(bytes.next())?);
+            out.push((hi * 16 + lo) as u8);
+        } else {
+            out.push(b);
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 pub fn plain_path(path: &str) -> bool {
     path.starts_with('/')
         && !path.contains("//")

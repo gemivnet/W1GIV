@@ -279,7 +279,7 @@ fn reads() -> Vec<Req> {
         false,
     ));
     out.push(get("/api/perf/daily?band=20M&days=2.5", false));
-    out.push(get("/api/perf/status", false));
+    out.push(get("/api/perf/status", true));
     for q in [
         "",
         "?minutes=5",

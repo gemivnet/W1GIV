@@ -238,6 +238,11 @@ pub fn refresh(
     Some(out)
 }
 
+/// `spotSources()`: the three feeds as they stand.
+pub fn sources(app: &AppState) -> Sources {
+    mem(app).status.clone()
+}
+
 /// `currentSpots()`: pruned, newest first.
 pub fn current(app: &AppState) -> Vec<Spot> {
     prune(app);

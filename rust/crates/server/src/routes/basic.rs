@@ -12,7 +12,7 @@ const WRITE_TEST_AGE: Duration = Duration::from_secs(15);
 const MIN_FREE: u64 = 20 * 2u64.pow(20);
 
 /// Why the log cannot be written (a full disk, a read-only mount), or None. Another program writing right now is fine.
-fn write_problem(app: &AppState) -> Option<String> {
+pub(super) fn write_problem(app: &AppState) -> Option<String> {
     {
         let c = app.health.lock().unwrap();
         if let Some((at, e)) = c.as_ref()
@@ -224,4 +224,32 @@ pub async fn facets(app: &Arc<AppState>) -> Option<Reply> {
         .await
         .ok()??;
     Some(Reply::json(200, &v))
+}
+
+/// GET /api/tune: the last tune result per band (the `tune.` rows of `state` that hold an object; `tune.auto` and
+/// `tune.keyed` are settings). None: a row this server does not read as JavaScript would.
+pub async fn tune_results(app: &Arc<AppState>) -> Option<Reply> {
+    let a = app.clone();
+    tokio::task::spawn_blocking(move || -> Option<Reply> {
+        let c = a.db.ready()?;
+        let mut st = c
+            .prepare("SELECT k, v FROM state WHERE k LIKE 'tune.%'")
+            .ok()?;
+        let rows: Vec<(String, String)> = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .ok()?
+            .collect::<rusqlite::Result<_>>()
+            .ok()?;
+        let mut out = Map::new();
+        for (k, v) in rows {
+            // what JSON.parse may read and this does not: asked there
+            let v: Value = crate::db::js_value(&v)?;
+            if v.is_object() || v.is_array() {
+                out.insert(k.get(5..)?.to_string(), v);
+            }
+        }
+        Some(Reply::json(200, &Value::Object(out)))
+    })
+    .await
+    .ok()?
 }

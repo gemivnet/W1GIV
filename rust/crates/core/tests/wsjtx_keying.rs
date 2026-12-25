@@ -282,6 +282,7 @@ fn a_crashed_wsjtx_is_unkeyed_12_times_and_never_over_what_of_ours_is_keying() {
         "the tune carrier",
         "the tuner",
         "switching a tune carrier off",
+        "switching a picture off",
     ] {
         let mut o = Orphaned::default();
         assert_eq!(
@@ -349,6 +350,7 @@ fn the_radios_jobs_hold_transmitting() {
         "the tune carrier",
         "the tuner",
         "switching a tune carrier off",
+        "switching a picture off",
         "a memory write",
         "a memory read",
         "the SSTV sender",

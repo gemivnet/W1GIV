@@ -720,7 +720,8 @@ pub async fn dxcc(app: &Arc<AppState>, req: &Req) -> Option<Reply> {
         if path == "/api/dxcc" {
             return Some(Reply::json(200, &info));
         }
-        let call = jsutil::trim(path.strip_prefix("/api/dxcc/")?).to_uppercase();
+        let decoded = crate::routes::decode_component(path.strip_prefix("/api/dxcc/")?);
+        let call = decoded.map_or_else(String::new, |c| jsutil::trim(&c.to_uppercase()).to_string());
         if call.is_empty() || call.len() > 20 || !call.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'/') {
             return Some(Reply::json(400, &json!({ "error": "bad callsign" })));
         }

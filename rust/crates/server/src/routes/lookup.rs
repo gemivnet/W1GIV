@@ -1269,7 +1269,8 @@ pub async fn lookup_route(app: &Arc<AppState>, req: &Req) -> Option<Reply> {
     if raw.is_empty() {
         return None;
     }
-    let call = jsutil::trim(&raw.to_uppercase()).to_string();
+    let call = crate::routes::decode_component(raw)
+        .map_or_else(String::new, |c| jsutil::trim(&c.to_uppercase()).to_string());
     static OK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Z0-9/]{3,20}$").unwrap());
     if !OK.is_match(&call) || !call.bytes().any(|b| b.is_ascii_digit()) {
         return Some(Reply::json(400, &json!({ "error": "bad callsign" })));
