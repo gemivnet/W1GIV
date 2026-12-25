@@ -81,6 +81,7 @@ impl Hub {
             .spawn(move || {
                 guarded(what, || {
                     self.fail_at(what);
+                    self.pause_job(what);
                     f(&self);
                 });
             });

@@ -55,6 +55,14 @@ pub struct Halted {
     ends: Receiver<super::Halting>,
 }
 
+/// For tests: where jobs and readings wait.
+struct Pause {
+    what: String,
+    /// Only the first to get there waits.
+    first_only: bool,
+    arrived: u32,
+}
+
 pub struct Hub {
     pub app: Arc<AppState>,
     pub(super) inner: Mutex<Inner>,
@@ -88,7 +96,7 @@ pub struct Hub {
     /// Held by a test between a reading of the settings and its being kept.
     env_hold: Mutex<()>,
     /// Where a test has a job wait, and whether one does.
-    pause: Mutex<Option<(String, bool)>>,
+    pause: Mutex<Option<Pause>>,
     env_waiting: AtomicBool,
     /// Requests of the routes whose count of Halts has been taken, likewise.
     pub(super) asked: AtomicU64,
@@ -638,6 +646,7 @@ impl Hub {
         let between = lk(&self.env_hold);
         self.env_waiting.store(false, Ordering::SeqCst);
         drop(between);
+        self.pause_at("env read");
         let mut i = lk(&self.inner);
         if read < i.env_read {
             return;
@@ -682,6 +691,7 @@ impl Hub {
                 crate::db::get_state(c, "operator.ack").is_some_and(|v| !v.is_empty())
             })
         };
+        self.pause_at("gate read");
         let mut i = lk(&self.inner);
         if read > i.gate_read && read > i.env_read {
             i.gate_read = read;
@@ -790,6 +800,12 @@ impl Hub {
         i.page_at = now;
     }
 
+    /// The CQ to call again was that of a run.
+    #[doc(hidden)]
+    pub fn test_resume_run(&self) {
+        lk(&self.inner).restart.resume_run = true;
+    }
+
     /// Nobody has been at a page for this long.
     #[doc(hidden)]
     pub fn test_page_away(&self, ms: f64) {
@@ -822,12 +838,32 @@ impl Hub {
     /// The next job to reach `what` waits there until [`Hub::test_go_on`].
     #[doc(hidden)]
     pub fn test_pause(&self, what: &str) {
-        *lk(&self.pause) = Some((what.to_string(), false));
+        self.set_pause(what, false);
+    }
+
+    /// Only the first to reach `what` waits; those after it go on.
+    #[doc(hidden)]
+    pub fn test_pause_first(&self, what: &str) {
+        self.set_pause(what, true);
+    }
+
+    fn set_pause(&self, what: &str, first_only: bool) {
+        *lk(&self.pause) = Some(Pause {
+            what: what.to_string(),
+            first_only,
+            arrived: 0,
+        });
     }
 
     #[doc(hidden)]
     pub fn test_paused(&self) -> bool {
-        lk(&self.pause).as_ref().is_some_and(|p| p.1)
+        self.test_arrived() > 0
+    }
+
+    /// How many have reached the pause.
+    #[doc(hidden)]
+    pub fn test_arrived(&self) -> u32 {
+        lk(&self.pause).as_ref().map_or(0, |p| p.arrived)
     }
 
     #[doc(hidden)]
@@ -835,17 +871,66 @@ impl Hub {
         *lk(&self.pause) = None;
     }
 
+    /// One lock when no test has asked for a pause, and never one held while waiting.
     pub(super) fn pause_at(&self, what: &str) {
-        loop {
-            match lk(&self.pause).as_mut() {
-                Some(p) if p.0 == what => p.1 = true,
-                _ => return,
+        self.pause_when(|w| w == what);
+    }
+
+    /// The same for the radio job named `what`.
+    pub(super) fn pause_job(&self, what: &str) {
+        self.pause_when(|w| w.strip_prefix("job ") == Some(what));
+    }
+
+    fn pause_when(&self, here: impl Fn(&str) -> bool) {
+        match lk(&self.pause).as_mut() {
+            Some(p) if here(&p.what) => {
+                p.arrived += 1;
+                if p.first_only && p.arrived > 1 {
+                    return;
+                }
             }
+            _ => return,
+        }
+        while lk(&self.pause).as_ref().is_some_and(|p| here(&p.what)) {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
 
-    /// Panics once at the place a test named.
+    /// Whether the operator's acceptance is taken as given now.
+    #[doc(hidden)]
+    pub fn test_env_ack(&self) -> bool {
+        lk(&self.inner).env.ack
+    }
+
+    /// One reading of the settings, or only of what decides whether the radio may key.
+    #[doc(hidden)]
+    pub fn test_read(&self, all: bool) {
+        if all {
+            self.refresh_env();
+        } else {
+            self.refresh_gate();
+        }
+    }
+
+    /// The connection the acceptance is read over is opened again at the next reading.
+    #[doc(hidden)]
+    pub fn test_forget_gate_log(&self) {
+        *lk(&self.gate_log) = None;
+    }
+
+    /// The next packet for WSJT-X cannot be sent; those after it can.
+    #[doc(hidden)]
+    pub fn test_fail_next_send(&self) {
+        lk(&self.inner).fail_send.store(true, Ordering::SeqCst);
+    }
+
+    /// Start a job as an effect does; `ran` is set by it.
+    #[doc(hidden)]
+    pub fn test_job(self: &Arc<Self>, ran: Arc<AtomicBool>) {
+        self.clone()
+            .job("test", move |_| ran.store(true, Ordering::SeqCst));
+    }
+
     pub(super) fn fail_at(&self, what: &str) {
         let fail = lk(&self.fail_job).take_if(|w| w.as_str() == what);
         assert!(fail.is_none(), "a test's panic at {what}");

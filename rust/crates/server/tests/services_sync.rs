@@ -555,8 +555,31 @@ async fn both(s: &Sc, baseline: &Path, work: &Path, rules: &[Value]) -> Result<(
     }
     drop(ts);
     drop(rs);
-    if let Err(e) = compare_dbs(&tdb, &rdb, &[]) {
+    // two timers firing together also write their events and first state rows as they please: each service's own order
+    // is compared
+    let together = [
+        (
+            "events",
+            "SELECT at, kind, ok, summary, detail FROM events ORDER BY kind, id",
+        ),
+        ("state", "SELECT * FROM state ORDER BY k"),
+    ];
+    let apart: Vec<&str> = together
+        .iter()
+        .map(|t| t.0)
+        .filter(|_| s.wait_ms > 0)
+        .collect();
+    if let Err(e) = compare_dbs(&tdb, &rdb, &apart) {
         why.push(e);
+    }
+    for (t, sql) in together.iter().filter(|t| apart.contains(&t.0)) {
+        let of = |p: &Path| harness::rows_of(&Connection::open(p).unwrap(), sql);
+        let (x, y) = (of(&tdb), of(&rdb));
+        if x != y {
+            why.push(format!(
+                "table {t}, by service:\n  TypeScript {x:#?}\n  Rust       {y:#?}"
+            ));
+        }
     }
     if why.is_empty() {
         Ok(())

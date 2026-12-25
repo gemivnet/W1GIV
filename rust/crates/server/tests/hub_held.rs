@@ -277,6 +277,9 @@ async fn a_cq_run_and_a_queued_station_give_up_at_a_hold() {
 
     let o = queued().await;
     hub(&o).hold_feature("test", WHY);
+    // dropped at the next tick, while the contact is still on: not left for the last gate to refuse
+    ticks(&o, 2).await;
+    assert!(noted(&o, "was dropped").await, "{:?}", o.view().await);
     over(&o).await;
     ticks(&o, 3).await;
     assert_eq!(o.count(REPLY), 0);
