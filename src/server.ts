@@ -49,7 +49,7 @@ import { processInbox } from './inbox.js';
 import { qrzStatus, qrzSync, type QrzRunSummary } from './qrzlog/sync.js';
 import { kickUploads, kickUploadsHere } from './kick.js';
 import { lockLive, rowOf, isStopping } from './locks.js';
-import { ownedUnits } from './owns.js';
+import { ownedUnits, ownsProblem } from './owns.js';
 import { kickClublog } from './clublog/sync.js';
 import { timingSafeEqual } from 'node:crypto';
 import { clublogFor, clublogForRows, clublogStatus, clublogSync, type ClublogRun } from './clublog/sync.js';
@@ -589,7 +589,7 @@ export function createApp(cfg: Config, log: Log) {
         }
         // the part of the nightly run after LoTW, for the Rust server that runs LoTW's part
         if (method === 'POST' && p === '/api/internal/sync-rest') return send(res, 200, await syncRest(cfg, log, patientFetch(log)));
-        if (method === 'GET' && p === '/api/internal/owns') return send(res, 200, { owns: ownedUnits() });
+        if (method === 'GET' && p === '/api/internal/owns') return send(res, 200, { owns: ownedUnits(), problem: ownsProblem() });
       }
       const refused = guard(req);
       if (refused) return send(res, refused.status, { error: refused.error });

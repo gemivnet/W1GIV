@@ -597,11 +597,11 @@ async fn operator(app: &Arc<AppState>, ct: Option<String>, body: Vec<u8>) -> Out
                     "Control operator license class is set by the server's environment (W1GIV_LICENSE_CLASS); change it there",
                 );
             }
-            let now = cx
-                .app
-                .settings
-                .checked("W1GIV_LICENSE_CLASS")
-                .map_err(|_| Stop::Forward)?;
+            // the file as it is now, not what an earlier reading of it held
+            let now = store(cx.app)
+                .ok_or(Stop::Forward)?
+                .values
+                .remove("W1GIV_LICENSE_CLASS");
             if now.unwrap_or_default() != jsutil::trim(&v) {
                 return Err(Stop::Forward);
             }
@@ -687,7 +687,11 @@ async fn request_certificate(app: &Arc<AppState>, b: Map<String, Value>) -> Out 
     if !real_day(&not_before) || !not_after.is_empty() && !real_day(&not_after) {
         return refused("dates are YYYY-MM-DD".into());
     }
-    static EMAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\S+@\S+\.\S+$").unwrap());
+    static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
+        // `\S` of JavaScript: its white space counts U+FEFF and not U+0085, unlike the one here
+        const S: &str = r"[^\t\n\x0B\x0C\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}]";
+        Regex::new(&format!(r"^{S}+@{S}+\.{S}+$")).unwrap()
+    });
     if !EMAIL.is_match(&email) {
         return refused("the email address LoTW will write to".into());
     }

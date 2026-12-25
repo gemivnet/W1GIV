@@ -440,7 +440,7 @@ pub fn install_now(
     place: impl FnOnce() -> Result<String, String>,
 ) -> Result<(String, Vec<InboxResult>), String> {
     let cfg = Cfg::load(app);
-    let _one = app.inbox.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = app.inbox.blocking_lock();
     let name = place()?;
     let done = with_log(app, |l| process_inbox(&cfg, l).map_err(|e| e.0))
         .ok_or("the log cannot be opened")??;
@@ -467,7 +467,7 @@ pub fn start_inbox(app: &Arc<AppState>) {
             let round = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let cfg = Cfg::load(&a);
                 let done = {
-                    let _one = a.inbox.lock().unwrap_or_else(|e| e.into_inner());
+                    let _one = a.inbox.blocking_lock();
                     with_log(&a, |l| process_inbox(&cfg, l))
                 };
                 match done {

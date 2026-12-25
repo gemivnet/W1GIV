@@ -189,7 +189,7 @@ TypeScript server can be removed, each needs what is named.
 | `PUT /api/settings`; `POST /api/setup/operator` when the license class changes; the certificate request or upload when a passphrase has to be made or kept | The Rust server writes `settings.json` and `secret.key` (sealing as `src/settings.ts` does) and applies restart settings itself. Not while the TypeScript server runs: it holds these in its environment. |
 | `POST /api/restart` | It restarts the TypeScript process. Decide how the one remaining program is supervised and restarted. |
 | `POST /api/setup/certificate/upload` without the unit `sync`, or over 256 KiB | Nothing: the unit is on by then; the Rust server has to answer the 413 itself. |
-| `GET /api/health` while a unit list differs, or without `spots`, `solar` and `radio` | Nothing: there is one server. Drop the condition. |
+| `GET /api/health` while a unit is held back, without `spots`, `solar` and `radio`, or when a query of the log fails | Nothing: there is one server. Drop the condition. |
 | Web app files when `web/dist` is not under `W1GIV_APP_ROOT` | The server image holds the built web app. Nothing serves `/next/` yet. |
 | Inputs and stored values this server does not read as JavaScript does (the `Forward` cases in `routes/`) | Each needs an answer of its own (a refusal, or the value read) before there is nothing behind. |
 | Radio database routes on a log TypeScript has not yet migrated (`routes/rigs.rs` `ready`) | The Rust server runs the lazy migrations of `src/features/rigs`. |
@@ -224,6 +224,9 @@ Also still the TypeScript server's, though no page route: the WSPR poll (its sta
 
 - A QSO whose stored text holds half an emoji (a lone surrogate from a cut): Rust answers with U+FFFD, and its write paths
   (`parse_record`) refuse a change TypeScript accepts.
+- No class set, and the FCC license build or `stations.yaml` cannot be read: `fcc_class` (`radio/rig_tune_jobs.rs`) says "no
+  class", so tune and CW check nothing (TypeScript's `operatorClass` the same, read only). It has to refuse instead: what
+  cannot be read counts as no.
 - Never beside a server older than the lock beat in another container: it deletes a live lock at its start.
 - Rust CI jobs as required checks; the server image with both programs; the order in which the units are switched on.
 - THIRD_PARTY notices for the crates and the ported maths (satellite.js, Sun's fdlibm as V8 has it).

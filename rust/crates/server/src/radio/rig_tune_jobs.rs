@@ -789,7 +789,10 @@ fn resume(app: &Arc<AppState>, rig: i64) {
 
 /// The operator's license class: the one set in Settings, else what the FCC build says.
 pub(crate) fn class_of(app: &AppState) -> R<Option<String>> {
-    match class_setting(app.settings.get("W1GIV_LICENSE_CLASS").as_deref()) {
+    let Ok(set) = app.settings.checked_now("W1GIV_LICENSE_CLASS") else {
+        return bad(UNREADABLE_CLASS);
+    };
+    match class_setting(set.as_deref()) {
         // set, but to nothing we know: nobody can say where this station may transmit
         ClassSetting::Unreadable => bad(UNREADABLE_CLASS),
         ClassSetting::Set(set) => Ok(match set {

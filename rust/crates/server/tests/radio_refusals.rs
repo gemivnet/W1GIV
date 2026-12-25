@@ -119,6 +119,21 @@ safety!(cw_with_a_class_that_cannot_be_read_is_not_sent, {
     none_keyed(&o.side.rig);
 });
 
+// The class comes from the settings file: once that cannot be read, what it held before permits nothing.
+safety!(
+    a_settings_file_that_breaks_is_not_read_as_the_class_it_had,
+    {
+        let o = cw_radio(&[("W1GIV_LICENSE_CLASS", "")]).await;
+        let file = o.side.db.parent().unwrap().join("settings.json");
+        std::fs::write(&file, r#"{"values":{"W1GIV_LICENSE_CLASS":"extra"}}"#).unwrap();
+        let send = || Some(json!({ "text": "TEST" }));
+        let (status, text) = o.side.call("POST", "/api/rigs/1/morse", send()).await;
+        assert_eq!(status, 200, "{text}");
+        std::fs::write(&file, r#"{"values":{"W1GIV_LIC"#).unwrap();
+        refused(&o, "/api/rigs/1/morse", send(), "cannot be read").await;
+    }
+);
+
 safety!(a_sweep_leaves_out_what_the_class_does_not_have, {
     let o = ours(&[("W1GIV_LICENSE_CLASS", "general")]).await;
     let body = json!({ "watts": 10, "seconds": 1, "lo": 14000000, "hi": 14350000, "points": 3 });

@@ -667,7 +667,7 @@ impl Hub {
     }
 
     fn read_class(&self) -> w1giv_core::privileges::ClassSetting {
-        match self.app.settings.checked("W1GIV_LICENSE_CLASS") {
+        match self.app.settings.checked_now("W1GIV_LICENSE_CLASS") {
             Ok(v) => class_setting(v.as_deref()),
             Err(_) => class_setting(Some("cannot be read")),
         }

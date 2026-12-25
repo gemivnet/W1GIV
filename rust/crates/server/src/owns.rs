@@ -119,38 +119,60 @@ enum Theirs {
     NoAnswer(String),
 }
 
-fn parse(body: &[u8]) -> Option<Vec<String>> {
+/// The list, and what that server itself finds wrong (`ownsProblem`; an older one does not say).
+fn parse(body: &[u8]) -> Option<(Vec<String>, Option<String>)> {
     let v = crate::db::js_value(std::str::from_utf8(body).ok()?)?;
-    v.get("owns")?
+    let owns = v
+        .get("owns")?
         .as_array()?
         .iter()
         .map(|x| x.as_str().map(String::from))
-        .collect()
+        .collect::<Option<Vec<_>>>()?;
+    let problem = v
+        .get("problem")
+        .and_then(|p| p.as_str())
+        .filter(|p| !p.is_empty())
+        .map(String::from);
+    Some((owns, problem))
 }
 
-fn ask(url: &str, token: &str) -> Theirs {
+/// What `/api/health` says about the two servers, kept here so it is known also while the log is busy.
+#[derive(Default)]
+pub struct View {
+    /// What the TypeScript server said is wrong, in its last answer.
+    pub theirs: Option<String>,
+    /// This server's notice: the words, and whether to alert.
+    pub ours: Option<(String, bool)>,
+}
+
+fn ask(url: &str, token: &str) -> (Theirs, Option<String>) {
+    let none = |t: Theirs| (t, None);
     let Ok(client) = crate::http::blocking()
         .timeout(Duration::from_secs(3))
         .build()
     else {
-        return Theirs::NoAnswer("no HTTP client".into());
+        return none(Theirs::NoAnswer("no HTTP client".into()));
     };
     let Ok(r) = client.get(url).header("x-w1giv-internal", token).send() else {
-        return Theirs::NoAnswer("no answer".into());
+        return none(Theirs::NoAnswer("no answer".into()));
     };
     let status = r.status();
     if status.is_client_error() {
-        return Theirs::Refused(status.as_u16());
+        return none(Theirs::Refused(status.as_u16()));
     }
     if !status.is_success() {
-        return Theirs::NoAnswer(format!("HTTP {}", status.as_u16()));
+        return none(Theirs::NoAnswer(format!("HTTP {}", status.as_u16())));
     }
     match r.bytes() {
         Ok(b) => parse(&b).map_or_else(
-            || Theirs::NoAnswer("an answer that is not a list of units".into()),
-            Theirs::List,
+            || {
+                none(Theirs::NoAnswer(
+                    "an answer that is not a list of units".into(),
+                ))
+            },
+            |(list, problem)| (Theirs::List(list), problem),
         ),
-        Err(_) => Theirs::NoAnswer("a cut answer".into()),
+        Err(_) => none(Theirs::NoAnswer("a cut answer".into())),
     }
 }
 
@@ -181,9 +203,10 @@ pub fn check_agree(app: &AppState) -> Result<Agreed, String> {
     let url = format!("{}/api/internal/owns", app.proxy.base());
     let token = token.to_string();
     // (a thread of its own: the blocking client may not be used inside the async one)
-    let theirs = std::thread::spawn(move || ask(&url, &token))
+    let (theirs, problem) = std::thread::spawn(move || ask(&url, &token))
         .join()
-        .unwrap_or_else(|_| Theirs::NoAnswer("no answer".into()));
+        .unwrap_or_else(|_| (Theirs::NoAnswer("no answer".into()), None));
+    app.owns_view.lock().unwrap().theirs = problem;
     match theirs {
         Theirs::List(t) if t == mine => Ok(Agreed::Yes),
         Theirs::List(t) => Err(differs(&mine, &t)),
@@ -229,6 +252,8 @@ type Problem = Option<(String, bool)>;
 struct Seen {
     mine: Vec<String>,
     agreed: bool,
+    /// When the last list came.
+    last_good: Option<i64>,
     /// Differing lists in a row, and the last one.
     other: Option<Vec<String>>,
     failures: u32,
@@ -250,11 +275,15 @@ impl Seen {
     }
 
     fn take(&mut self, theirs: Theirs) {
+        if matches!(theirs, Theirs::List(_)) {
+            self.last_good = Some(crate::lotw::now_ms());
+        }
         match theirs {
             Theirs::List(t) if t == self.mine => {
                 *self = Seen {
                     mine: std::mem::take(&mut self.mine),
                     agreed: true,
+                    last_good: self.last_good,
                     other: None,
                     failures: 0,
                     refusals: 0,
@@ -286,6 +315,7 @@ impl Seen {
             }
             Theirs::Refused(status) => {
                 self.other = None;
+                self.failures = 0;
                 self.problem = Some((
                     if status == 404 {
                         "the TypeScript server is too old to say what it leaves to this one (HTTP 404), so it runs everything itself. Give both servers the same version".to_string()
@@ -316,8 +346,27 @@ impl Seen {
             Theirs::NoAnswer(why) => {
                 self.other = None;
                 self.failures += 1;
-                // a proven difference stays said; an owned unit still waiting for a first answer runs nowhere
-                if !self.differs && self.failures > 1 && !self.agreed && !self.mine.is_empty() {
+                // a proven difference or a refusal that holds units stays said. One missed ask is a restart; two in a
+                // row are not: an owned unit still waiting for a first answer runs nowhere, and after one, what that
+                // server runs has stopped
+                if !self.differs && self.failures > 1 && self.agreed && self.held.is_empty() {
+                    if !self.mine.is_empty() {
+                        let since = self
+                            .last_good
+                            .map(|t| format!(" since {}", iso_from_ms(t)))
+                            .unwrap_or_default();
+                        self.problem = Some((
+                            format!(
+                                "the TypeScript server does not answer{since}: what it runs is stopped"
+                            ),
+                            true,
+                        ));
+                    }
+                } else if !self.differs
+                    && self.failures > 1
+                    && !self.agreed
+                    && !self.mine.is_empty()
+                {
                     self.problem = Some((
                         format!(
                             "the TypeScript server has not confirmed what it leaves to this one ({why}): {} wait here",
@@ -378,6 +427,8 @@ pub fn watch(app: Arc<AppState>, agreed: Agreed, serving: AbortHandle) {
         let mut seen = Seen {
             mine,
             agreed: agreed == Agreed::Yes,
+            // (agreed at the start: that answer was just now)
+            last_good: (agreed == Agreed::Yes).then(crate::lotw::now_ms),
             other: None,
             failures: 0,
             refusals: 0,
@@ -405,9 +456,18 @@ pub fn watch(app: Arc<AppState>, agreed: Agreed, serving: AbortHandle) {
             }
             if let Some(token) = &token {
                 let (url, token) = (url.clone(), token.clone());
-                let theirs = tokio::task::spawn_blocking(move || ask(&url, &token))
+                let (theirs, problem) = tokio::task::spawn_blocking(move || ask(&url, &token))
                     .await
-                    .unwrap_or_else(|_| Theirs::NoAnswer("no answer".into()));
+                    .unwrap_or_else(|_| (Theirs::NoAnswer("no answer".into()), None));
+                if let Some(a) = app.upgrade() {
+                    // kept through one missed ask; a silent or refusing server says nothing
+                    let mut view = a.owns_view.lock().unwrap();
+                    match &theirs {
+                        Theirs::List(_) => view.theirs = problem,
+                        Theirs::NoAnswer(_) if seen.failures == 0 => {}
+                        _ => view.theirs = None,
+                    }
+                }
                 if let Theirs::NoAnswer(why) = &theirs
                     && seen.failures == 0
                 {
@@ -429,6 +489,7 @@ pub fn watch(app: Arc<AppState>, agreed: Agreed, serving: AbortHandle) {
                 }
             }
             let notice = seen.notice();
+            a.owns_view.lock().unwrap().ours = notice.clone();
             if notice.is_some() || written {
                 written = notice.is_some();
                 let (b, p) = (a.clone(), notice);
@@ -470,6 +531,7 @@ mod tests {
         Seen {
             mine: mine.iter().map(|u| u.to_string()).collect(),
             agreed: true,
+            last_good: None,
             other: None,
             failures: 0,
             refusals: 0,
@@ -514,9 +576,44 @@ mod tests {
     }
 
     #[test]
+    fn one_missed_answer_is_a_restart_two_are_not() {
+        let mut s = seen(&["solar"]);
+        let mine = || Theirs::List(vec!["solar".into()]);
+        let gone = || Theirs::NoAnswer("x".into());
+        for t in [mine(), gone(), mine(), gone(), Theirs::Refused(500), gone()] {
+            s.take(t);
+            assert!(
+                !s.notice().is_some_and(|n| n.0.contains("does not answer")),
+                "{:?}",
+                s.problem
+            );
+        }
+        s.take(gone());
+        assert!(
+            s.notice()
+                .is_some_and(|(n, a)| a && n.contains("does not answer since 2")),
+            "{:?}",
+            s.problem
+        );
+        s.take(mine());
+        assert!(s.notice().is_none());
+    }
+
+    #[test]
     fn only_a_whole_list_is_a_list() {
-        assert_eq!(parse(br#"{"owns":["sync"]}"#), Some(vec!["sync".into()]));
-        assert_eq!(parse(br#"{"owns":[]}"#), Some(vec![]));
+        // (an older server says no problem)
+        assert_eq!(
+            parse(br#"{"owns":["sync"]}"#),
+            Some((vec!["sync".into()], None))
+        );
+        assert_eq!(
+            parse(br#"{"owns":[],"problem":null}"#),
+            Some((vec![], None))
+        );
+        assert_eq!(
+            parse(br#"{"owns":[],"problem":"the Rust server does not answer"}"#),
+            Some((vec![], Some("the Rust server does not answer".into())))
+        );
         for bad in [
             &br#"{"owns":["sync""#[..],
             br#"{"owns":[1]}"#,
@@ -550,6 +647,7 @@ mod tests {
         let mut s = Seen {
             mine: mine.clone(),
             agreed: true,
+            last_good: None,
             other: None,
             failures: 0,
             refusals: 0,
@@ -584,6 +682,7 @@ mod tests {
         let mut s = Seen {
             mine: vec![],
             agreed: true,
+            last_good: None,
             other: None,
             failures: 0,
             refusals: 0,

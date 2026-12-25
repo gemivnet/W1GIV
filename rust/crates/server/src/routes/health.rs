@@ -1,7 +1,7 @@
 //! GET /api/health (`src/features/health.ts`): every outside feed's last success, judged against how often it should
 //! succeed. Native when this server runs the feeds that live in memory (the units `spots`, `solar` and `radio`): the
-//! rest is in the log or on disk. While this server has something to say about the two lists of units (state
-//! `owns.rust`), the TypeScript server answers, which words its own view beside it.
+//! rest is in the log or on disk. What is wrong between the two servers is the `units` feed: what the TypeScript server
+//! says in its answer to `GET /api/internal/owns`, then what this one sees (`owns.rs`), its silence included.
 
 use crate::db::{self, has_table};
 use crate::respond::Reply;
@@ -28,21 +28,44 @@ struct Feed {
     down: bool,
 }
 
-/// `rustOwnsNotice`: a notice of the last three minutes.
-fn notice(c: &rusqlite::Connection) -> bool {
-    let at = db::get_state(c, "owns.rust")
-        .and_then(|t| db::js_value(&t))
-        .and_then(|v| {
-            v.get("at")
+/// `rustOwnsNotice`: the words of a notice of the last three minutes, and whether to alert on them. From the watcher
+/// itself, which knows also while the log is busy, else from the log.
+fn notice(app: &AppState, c: &rusqlite::Connection) -> Option<(String, bool)> {
+    if let Some(n) = app.owns_view.lock().unwrap().ours.clone() {
+        return Some(n);
+    }
+    let v = db::get_state(c, "owns.rust").and_then(|t| db::js_value(&t))?;
+    let at = v.get("at").and_then(Value::as_str)?;
+    let at = w1giv_core::adif::iso_ms(at)?;
+    (crate::lotw::now_ms() - at < 3 * 60_000).then(|| {
+        (
+            v.get("error")
                 .and_then(Value::as_str)
-                .and_then(w1giv_core::adif::iso_ms)
-        });
-    at.is_some_and(|at| crate::lotw::now_ms() - at < 3 * 60_000)
+                .unwrap_or_default()
+                .to_string(),
+            v.get("alert").and_then(Value::as_bool) != Some(false),
+        )
+    })
+}
+
+/// One row of a query. None: the query failed (a table or column that is not there, a log that cannot be read), which
+/// is never read as "no row": the TypeScript server answers then, as it does when its own query throws.
+fn row<T>(
+    c: &rusqlite::Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+    map: impl FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+) -> Option<Option<T>> {
+    use rusqlite::OptionalExtension;
+    c.query_row(sql, params, map).optional().ok()
 }
 
 /// A `<name>.last` of `state`: when it succeeded, and what went wrong. None: the TypeScript server's.
 fn last_run(c: &rusqlite::Connection, key: &str, fallback: &str) -> Option<(Value, Value)> {
-    let Some(t) = db::get_state(c, key).filter(|t| !t.is_empty()) else {
+    let stored = row(c, "SELECT v FROM state WHERE k = ?", [key], |r| {
+        r.get_ref(0).map(db::text)
+    })?;
+    let Some(t) = stored.flatten().filter(|t| !t.is_empty()) else {
         return Some((Value::Null, Value::Null));
     };
     let v: Value = db::js_value(&t)?;
@@ -189,7 +212,7 @@ fn feeds(app: &AppState, c: &rusqlite::Connection, now: i64) -> Option<Vec<Feed>
         false,
     );
 
-    let (ok, err) = crate::solar::health(c);
+    let (ok, err) = crate::solar::health(c)?;
     add(
         "solar",
         "Solar (HamQSL)",
@@ -230,21 +253,18 @@ fn feeds(app: &AppState, c: &rusqlite::Connection, now: i64) -> Option<Vec<Feed>
         );
     }
 
-    let meta = |key: &str| -> Option<String> {
-        c.query_row("SELECT value FROM sats_meta WHERE key = ?", [key], |r| {
-            r.get(0)
+    let meta = |key: &str| -> Option<Option<String>> {
+        row(c, "SELECT value FROM sats_meta WHERE key = ?", [key], |r| {
+            r.get::<_, Option<String>>(0)
         })
-        .ok()
+        .map(Option::flatten)
     };
-    if !has_table(c, "sats_meta") {
-        return None;
-    }
     add(
         "tle",
         "Satellite elements (CelesTrak)",
         true,
-        text(meta("tle_fetched")),
-        text(meta("tle_error")),
+        text(meta("tle_fetched")?),
+        text(meta("tle_error")?),
         Some(48),
         true,
         false,
@@ -253,22 +273,22 @@ fn feeds(app: &AppState, c: &rusqlite::Connection, now: i64) -> Option<Vec<Feed>
         "satnogs",
         "Satellite transmitters (SatNOGS)",
         env("SATS_TX_URL") != Some("off"),
-        text(meta("tx_fetched")),
-        text(meta("tx_error")),
+        text(meta("tx_fetched")?),
+        text(meta("tx_error")?),
         Some(96),
         true,
         false,
     );
 
     // the country file: when it was last looked for (the built-in copy has no time)
-    let checked: Option<String> = has_table(c, "dxcc_cty")
-        .then(|| {
-            c.query_row("SELECT checked_at FROM dxcc_cty WHERE id = 1", [], |r| {
-                r.get(0)
-            })
-            .ok()
-        })
-        .flatten();
+    let checked: Option<String> = if has_table(c, "dxcc_cty") {
+        row(c, "SELECT checked_at FROM dxcc_cty WHERE id = 1", [], |r| {
+            r.get::<_, Option<String>>(0)
+        })?
+        .flatten()
+    } else {
+        None
+    };
     add(
         "cty",
         "Country file (cty.csv)",
@@ -291,14 +311,18 @@ fn feeds(app: &AppState, c: &rusqlite::Connection, now: i64) -> Option<Vec<Feed>
         ),
         ("hamfests", "Hamfest sheet", "W1GIV_HAMFEST_CSV"),
     ] {
-        let row: Option<(Option<String>, Option<String>)> = c
-            .query_row(
-                "SELECT ok_at, error FROM nets_sources WHERE source = ?",
-                [id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .ok();
-        let (ok, err) = row.unwrap_or_default();
+        let found = row(
+            c,
+            "SELECT ok_at, error FROM nets_sources WHERE source = ?",
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                ))
+            },
+        )?;
+        let (ok, err) = found.unwrap_or_default();
         add(
             id,
             label,
@@ -366,6 +390,27 @@ fn feeds(app: &AppState, c: &rusqlite::Connection, now: i64) -> Option<Vec<Feed>
         w.as_ref()
             .is_some_and(|w| w.1.as_ref().is_some_and(|e| !e.is_empty())),
     );
+
+    let theirs = app.owns_view.lock().unwrap().theirs.clone();
+    let ours = notice(app, c);
+    if theirs.is_some() || ours.is_some() {
+        let alert = theirs.is_some() || ours.as_ref().is_some_and(|o| o.1);
+        let said: Vec<String> = theirs
+            .into_iter()
+            .chain(ours.map(|o| o.0))
+            .filter(|s| !s.is_empty())
+            .collect();
+        add(
+            "units",
+            "Which server runs what",
+            true,
+            Value::Null,
+            said.join(". ").into(),
+            None,
+            alert,
+            true,
+        );
+    }
     Some(out)
 }
 
@@ -374,9 +419,6 @@ pub async fn health(app: &Arc<AppState>, req: &Req) -> Option<Reply> {
     let strict = db::query_get(&req.query, "strict").as_deref() == Some("1");
     tokio::task::spawn_blocking(move || -> Option<Reply> {
         let c = a.db.ready()?;
-        if notice(&c) {
-            return None;
-        }
         let now = super::contests::clock_ms(&a);
         let mut bad: Vec<&str> = vec![];
         let list: Vec<Value> = feeds(&a, &c, now)?

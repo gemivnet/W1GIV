@@ -370,6 +370,30 @@ async fn a_changed_license_class_reaches_the_guards_at_once() {
     o.sent(HALT, 1).await;
 }
 
+/// A settings file that breaks after a class was read from it: that class no longer permits anything.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_license_class_from_a_file_that_broke_permits_nothing() {
+    if skip() {
+        return;
+    }
+    let o = ours(
+        &[("W1GIV_LICENSE_CLASS", ""), ("W1GIV_HUB_ENV_MS", "3600000")],
+        "",
+    )
+    .await;
+    let settings = o.db.parent().unwrap().join("settings.json");
+    std::fs::write(&settings, r#"{"values":{"W1GIV_LICENSE_CLASS":"extra"}}"#).unwrap();
+    o.connect(&idle()).await;
+    let mut low = keyed();
+    low.dial_hz = 14_010_000.0;
+    say(&o, &low).await;
+    assert_eq!(o.count(HALT), 0);
+    say(&o, &idle()).await;
+    std::fs::write(&settings, r#"{"values":{"W1GIV_LIC"#).unwrap();
+    say(&o, &low).await;
+    o.sent(HALT, 1).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_repeater_shift_is_cleared_and_60_m_gets_its_power() {
     if skip() {

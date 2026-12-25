@@ -128,7 +128,7 @@ test('the internal routes: loopback and the token only; kick-uploads runs the ti
       assert.equal((await call('POST', '/api/internal/kick-uploads')).status, 403);
       assert.equal((await call('POST', '/api/internal/sync-rest', 'bad')).status, 403);
       assert.equal((await call('GET', '/api/internal/owns')).status, 403);
-      assert.deepEqual(await (await call('GET', '/api/internal/owns', 'tok')).json(), { owns: ['sync'] });
+      assert.deepEqual(await (await call('GET', '/api/internal/owns', 'tok')).json(), { owns: ['sync'], problem: null });
       // nothing linked: the rest of the nightly run has nothing to do
       assert.deepEqual(await (await call('POST', '/api/internal/sync-rest', 'tok')).json(), {});
       // with the Rust server owning the sync this must still start the timers HERE (and not send itself in a loop)

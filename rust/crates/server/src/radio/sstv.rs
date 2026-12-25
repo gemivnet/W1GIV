@@ -205,7 +205,7 @@ pub fn now(app: &AppState) -> f64 {
 }
 
 pub fn license(app: &AppState) -> ClassSetting {
-    match app.settings.checked("W1GIV_LICENSE_CLASS") {
+    match app.settings.checked_now("W1GIV_LICENSE_CLASS") {
         Ok(v) => class_setting(v.as_deref()),
         Err(_) => class_setting(Some("cannot be read")),
     }
