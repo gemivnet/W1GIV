@@ -23,7 +23,7 @@
     "build:station": "node station/build.mjs"
   },
   "dependencies": {
-    "commander": "^14.0.0",
+    "commander": "^15.1.0",
     "satellite.js": "^7.2.0",
     "topojson-client": "3",
     "world-atlas": "2",
