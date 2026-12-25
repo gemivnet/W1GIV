@@ -1,5 +1,11 @@
 # w1giv
 
+## 1.15.2
+
+### Patch Changes
+
+- ac90791: The boxes for adding and changing a QSO (callsign, date, reports, grid, name, QTH, state) have the same look as every other box again.
+
 ## 1.15.1
 
 ### Patch Changes
