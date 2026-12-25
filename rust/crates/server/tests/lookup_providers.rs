@@ -2,6 +2,8 @@
 //! `lookup`, the two of them holding one QRZ session between them. Invented calls and credentials. No network.
 //! `W1GIV_SKIP_CONTRACT=1` skips it on purpose.
 
+#[path = "support/port.rs"]
+mod port;
 #[path = "support/ts.rs"]
 mod ts;
 use axum::extract::{Path as P, Query, State};
@@ -174,14 +176,6 @@ async fn rust_on(env: &BTreeMap<String, String>, ts_port: u16, port: u16) -> u16
         .await
         .unwrap();
     a.port()
-}
-
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 
 /// When an answer was cached is the one thing that differs between two runs.
@@ -399,7 +393,7 @@ async fn the_two_servers_hold_one_qrz_session() {
         return;
     }
     let (url, f) = fake().await;
-    let rust_port = free_port();
+    let rust_port = port::free_port();
     let s = side(
         &url,
         &[
