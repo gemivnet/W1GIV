@@ -121,6 +121,9 @@ impl w1giv_server::radio::Hub for NoHub {
     fn hold_tx(&self, _reason: &str, _ms: u64) {}
     fn release_tx(&self) {}
     fn note(&self, _text: &str, _level: Option<&str>) {}
+    fn calls(&self) -> u64 {
+        0
+    }
 }
 
 struct Rust {

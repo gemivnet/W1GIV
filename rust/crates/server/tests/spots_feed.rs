@@ -315,6 +315,29 @@ impl Running {
         let headers = [("x-w1giv", "1"), ("content-type", ct)];
         ask(&self.client, self.port, "POST", path, &headers, Some(body)).await
     }
+    /// A press, once the server has a line to the cluster: the fake has a login line a moment before the server marks
+    /// the login, and a press in between is told "not connected" (it stamps and sends nothing). The status route says
+    /// "connected" from before the login, so it cannot be waited on.
+    async fn press(&self, path: &str, ct: &str, body: &str) -> Answer {
+        self.press_past(path, ct, body, &["not connected"]).await
+    }
+    /// As `press`, past a busy write lock too: the lock is one for the process, and the tests here share it, so
+    /// another test's slow write can use up this one's short budget. A press told so stamped and sent nothing.
+    async fn press_when_free(&self, path: &str, ct: &str, body: &str) -> Answer {
+        let not_yet = ["not connected", "the log is in use"];
+        self.press_past(path, ct, body, &not_yet).await
+    }
+    async fn press_past(&self, path: &str, ct: &str, body: &str, not_yet: &[&str]) -> Answer {
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            let a = self.post(path, ct, body).await;
+            let again = a.status == 503 && not_yet.iter().any(|w| a.body.contains(w));
+            if !again || Instant::now() > end {
+                return a;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
     /// The TypeScript server's own answer, past the Rust one.
     async fn behind(&self, path: &str) -> Value {
         let a = ask(&self.client, self.ts.port, "GET", path, &[], None).await;
@@ -1338,12 +1361,12 @@ async fn a_line_still_waiting_when_the_connection_ends_is_said_not_sent() {
     .await;
     assert_eq!(*cluster.got.lock().unwrap(), ["N0CALL", "N0CALL"]);
     // and the next press sends; a refusal is waited out for as long as set
-    let (b, ()) = tokio::join!(s.post(SELF, JSON, BODY), async {
+    let (b, ()) = tokio::join!(s.press_when_free(SELF, JSON, BODY), async {
         wait_for("the line", async || cluster.got.lock().unwrap().len() == 3).await;
         let _ = cluster.push.send(Push::Say("Sorry, not allowed".into()));
     });
     assert!(b.body.contains("\"result\":\"refused\""), "{}", b.body);
-    assert_eq!(s.post(SELF, JSON, BODY).await.status, 429);
+    assert_eq!(s.press_when_free(SELF, JSON, BODY).await.status, 429);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1370,7 +1393,7 @@ async fn a_stamp_that_cannot_be_put_back_stays_and_nothing_is_sent() {
     wait_for("logged in", async || cluster.got.lock().unwrap().len() == 1).await;
     let other = rusqlite::Connection::open(&s.ts.db).unwrap();
     other.busy_timeout(Duration::from_secs(30)).unwrap();
-    let (a, ()) = tokio::join!(s.post(SELF, JSON, BODY), async {
+    let (a, ()) = tokio::join!(s.press(SELF, JSON, BODY), async {
         wait_for("the press waiting", async || {
             s.inside().await["listening"] == 1
         })
@@ -1389,7 +1412,8 @@ async fn a_stamp_that_cannot_be_put_back_stays_and_nothing_is_sent() {
         cluster.got.lock().unwrap().len() == 2
     })
     .await;
-    assert_eq!(s.post(SELF, JSON, BODY).await.status, 429);
+    let r = s.press_when_free(SELF, JSON, BODY).await;
+    assert_eq!(r.status, 429, "{}", r.body);
     assert_eq!(*cluster.got.lock().unwrap(), ["N0CALL", "N0CALL"]);
 }
 

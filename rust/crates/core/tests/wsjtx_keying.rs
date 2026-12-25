@@ -361,6 +361,26 @@ fn the_radios_jobs_hold_transmitting() {
     assert_eq!(held_reason(None, None, Some("the watcher"), T), None);
 }
 
+/// A job asks again with the rig already its own and ignores the text of its own lease: that is sound only while the
+/// transmit lock and a feature's hold are said before the lease.
+#[test]
+fn the_lock_and_a_features_hold_are_said_before_the_lease() {
+    let job = Some("the tune carrier");
+    let lock = Some(("the NanoVNA is measuring", T + 1.0));
+    assert_eq!(
+        held_reason(lock, Some("SSTV"), job, T).as_deref(),
+        Some("the NanoVNA is measuring")
+    );
+    assert_eq!(
+        held_reason(lock, None, job, T).as_deref(),
+        Some("the NanoVNA is measuring")
+    );
+    assert_eq!(
+        held_reason(None, Some("SSTV"), job, T).as_deref(),
+        Some("SSTV")
+    );
+}
+
 fn halts(acts: &[Act]) -> usize {
     acts.iter().filter(|a| **a == halt(false)).count()
 }

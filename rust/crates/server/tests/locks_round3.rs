@@ -751,6 +751,23 @@ async fn settled(s: &Stand) -> usize {
     }
 }
 
+/// [`settled`], once at least `n` POSTs have come: a run of its own signs and downloads first, which on a loaded
+/// machine can take longer than the quiet that ends the count. One that never comes fails here.
+async fn settled_from(s: &Stand, dir: &Path, n: usize) -> usize {
+    let end = Instant::now() + Duration::from_secs(90);
+    while s.posts.load(Ordering::SeqCst) < n {
+        assert!(
+            Instant::now() < end,
+            "{} of {n} posts; sync.last {:?}, sync.retry {:?}",
+            s.posts.load(Ordering::SeqCst),
+            state(dir, "sync.last"),
+            state(dir, "sync.retry"),
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    settled(s).await
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_post_without_an_answer_is_made_again_twice_until_the_nightly_run() {
     for mode in [502, 504, 200, 1] {
@@ -762,7 +779,7 @@ async fn a_post_without_an_answer_is_made_again_twice_until_the_nightly_run() {
         let p = Program::start(dir.path(), dir.path(), ts, &more).await;
         assert_eq!(p.post("/api/sync", false).await.0, 200);
         assert_eq!(
-            settled(&s).await,
+            settled_from(&s, dir.path(), 3).await,
             3,
             "{mode}: one by hand and two by itself"
         );
@@ -791,7 +808,11 @@ async fn a_post_without_an_answer_is_made_again_twice_until_the_nightly_run() {
         drop(p);
         ran(dir.path(), "2020-01-01T00:00:00.000Z");
         let p = Program::start(dir.path(), dir.path(), ts, &more).await;
-        assert_eq!(settled(&s).await, 7, "{mode}: the nightly run and two more");
+        assert_eq!(
+            settled_from(&s, dir.path(), 7).await,
+            7,
+            "{mode}: the nightly run and two more"
+        );
         // LoTW answers: the count goes
         s.upload.store(0, Ordering::SeqCst);
         assert_eq!(p.post("/api/sync", false).await.0, 200);

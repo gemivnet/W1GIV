@@ -35,12 +35,12 @@ async fn main() -> anyhow::Result<()> {
         _ = term.recv() => {}
         _ = int.recv() => {}
     }
-    // under the 10 s docker gives a container to stop
+    // one deadline for the whole stop, under the 20 s deploy/compose.yaml gives the container (`stop_grace_period`)
     let wait = o
         .env
         .get("W1GIV_STOP_WAIT_MS")
         .and_then(|v| v.parse().ok())
-        .unwrap_or(8_000);
+        .unwrap_or(16_000);
     w1giv_server::stop(&state, std::time::Duration::from_millis(wait)).await;
     // the threads of a run that was not over end with the process
     std::process::exit(0);

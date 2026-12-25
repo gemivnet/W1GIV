@@ -6,12 +6,22 @@ use super::rig_watch::{num_line, num_value};
 use w1giv_core::jsutil;
 use w1giv_core::radio::{Reply, unsupported};
 
-/// PTT as the rig reports it ("0" = receiving), or None when it cannot be read.
-pub fn read_ptt(c: &dyn Link) -> Option<String> {
+/// One `t` as answered, which may be out of Hamlib's memory: "0" = receiving, None when it cannot be read.
+fn ptt_answer(c: &dyn Link) -> Option<String> {
     let r = c.command("t").ok()?;
     let v = r.value("PTT").map_or_else(|| r.first(), String::from);
     let v = jsutil::trim(&v);
     (v.len() == 1 && v.as_bytes()[0].is_ascii_digit()).then(|| v.to_string())
+}
+
+/// PTT as the rig reports it ("0" = receiving), or None when it cannot be read. While a `T` command of this server is
+/// unanswered, a "0" is only passed on once it is the radio's own (see [`own_word`]).
+pub fn read_ptt(c: &dyn Link) -> Option<String> {
+    let v = ptt_answer(c)?;
+    if v != "0" || super::lk(&c.ptt_sets()).unanswered() == 0 {
+        return Some(v);
+    }
+    own_word(c)
 }
 
 /// The radio says it is receiving.
@@ -19,9 +29,72 @@ pub fn receiving(c: &dyn Link) -> bool {
     read_ptt(c).as_deref() == Some("0")
 }
 
-/// Hamlib answers PTT from memory for 500 ms after a command, and calls its own unkey a success even when the radio did
-/// not follow (rig.c, rig_set_ptt and rig_get_ptt, 4.7.1): only a reading later than that comes from the radio.
+/// A "0" just read on this link can be taken as it is, or the radio's own word says so too.
+pub fn believed(c: &dyn Link) -> bool {
+    super::lk(&c.ptt_sets()).unanswered() == 0 || says_receiving(c)
+}
+
+/// Hamlib answers PTT from memory for 500 ms after a `T` or a `t`, and calls its own unkey a success even when the radio
+/// did not follow (rig.c, rig_set_ptt and rig_get_ptt, 4.7.1): only a reading later than that comes from the radio.
 pub const PTT_FRESH: std::time::Duration = std::time::Duration::from_millis(600);
+
+/// The most extra readings unanswered `T` commands cost.
+const LATE_MOST: u32 = 4;
+
+/// The radio's own answer to `t`. Read `PTT_FRESH` after the last keying command of any connection to its rigctld, and
+/// thrown away when another one went out meanwhile. A `T` that got no answer may be carried out at any later time and
+/// put a false "0" into Hamlib's memory, where it masks at most one reading: with N of them outstanding, "0" is
+/// believed only after N+1 readings, each more than `PTT_FRESH` after the one before. Only that clears the count. Once
+/// the link is back the late ones run one after the other, so four more readings are enough, however many there are.
+///
+/// Not closed: another program sending `T 0` on the same rigctld fools this the same way, and nothing here can see it.
+pub fn own_word(c: &dyn Link) -> Option<String> {
+    let sets = c.ptt_sets();
+    let most = super::lk(&sets).unanswered();
+    let end = std::time::Instant::now()
+        + std::time::Duration::from_secs(5)
+        + (PTT_FRESH + std::time::Duration::from_millis(100))
+            .saturating_mul(most.min(LATE_MOST).saturating_add(1));
+    let (mut zeros, mut tally) = (0u32, 0u64);
+    while std::time::Instant::now() < end {
+        let (wait, before, unanswered) = {
+            let s = super::lk(&sets);
+            (s.wait(PTT_FRESH), s.count(), s.unanswered())
+        };
+        if !wait.is_zero() {
+            std::thread::sleep(wait);
+            continue;
+        }
+        if before != tally {
+            (zeros, tally) = (0, before);
+        }
+        let v = ptt_answer(c);
+        let mut s = super::lk(&sets);
+        if s.count() != before {
+            continue;
+        }
+        if v.as_deref() != Some("0") {
+            return v;
+        }
+        zeros += 1;
+        if zeros > unanswered.min(LATE_MOST) {
+            // one that went unanswered while this was read raised the count: go on
+            if s.unanswered() <= unanswered {
+                s.confirmed();
+                return v;
+            }
+            continue;
+        }
+        drop(s);
+        std::thread::sleep(PTT_FRESH);
+    }
+    None
+}
+
+/// The radio's own word that it receives.
+pub fn says_receiving(c: &dyn Link) -> bool {
+    own_word(c).as_deref() == Some("0")
+}
 
 /// Unkey until the radio itself says it is receiving: up to 3 times `T 0`, the first at once, each read back once the
 /// answer is the radio's own. False when it did not.
@@ -32,43 +105,25 @@ pub fn unkey_confirmed(c: &dyn Link) -> bool {
     })
 }
 
-/// The radio's own word that it receives: read `PTT_FRESH` after the last keying command of any connection to its
-/// rigctld, and thrown away when another one went out meanwhile. False when it cannot be had within 5 s.
-pub fn says_receiving(c: &dyn Link) -> bool {
-    let sets = c.ptt_sets();
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while std::time::Instant::now() < end {
-        let (wait, before) = {
-            let s = super::lk(&sets);
-            (s.wait(PTT_FRESH), s.count())
-        };
-        if !wait.is_zero() {
-            std::thread::sleep(wait);
-            continue;
-        }
-        let off = receiving(c);
-        if super::lk(&sets).count() == before {
-            return off;
-        }
-    }
-    false
-}
-
-/// Wait until the radio says it is receiving, `within` at most. False when it still transmits or cannot be read: at once
-/// when it has no PTT reading at all, and after three tries when the link is gone.
+/// Wait until the radio says it is receiving, `within` at most (one reading is always made). False when it still
+/// transmits or cannot be read: at once when it has no PTT reading at all, and after three tries when the link is gone.
+/// A reading counts `PTT_FRESH` after this server's last keying command, and N+1 of them as in [`own_word`].
 pub fn wait_receiving(
     c: &dyn Link,
     within: std::time::Duration,
     step: std::time::Duration,
 ) -> bool {
+    let sets = c.ptt_sets();
     let end = std::time::Instant::now() + within;
     let mut lost = 0;
     loop {
+        let wait = super::lk(&sets).wait(PTT_FRESH);
+        std::thread::sleep(wait);
         match c.command("t") {
             Ok(r) => {
                 lost = 0;
                 let v = r.value("PTT").map_or_else(|| r.first(), String::from);
-                if jsutil::trim(&v) == "0" {
+                if jsutil::trim(&v) == "0" && believed(c) {
                     return true;
                 }
             }

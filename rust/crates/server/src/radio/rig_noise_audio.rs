@@ -11,6 +11,7 @@ use w1giv_core::rigs::js_number;
 const KEEP_MS: f64 = 15.0 * 60_000.0;
 const BLOCK_MS: f64 = 50.0;
 const LIVE_MS: f64 = 10_000.0;
+const STOPPED_MS: f64 = 30_000.0;
 
 #[derive(Clone, Copy)]
 struct Block {
@@ -25,6 +26,9 @@ struct Store {
     blocks: Vec<Block>,
     offsets: Vec<(f64, f64)>,
     last_post: Option<f64>,
+    /// When the app began sending again after a pause, and when a batch last held audio.
+    posting_since: f64,
+    last_blocks: f64,
     device: String,
     error: Option<String>,
 }
@@ -46,6 +50,9 @@ impl Audio {
     pub fn ingest(&self, body: &Map<String, Value>, tx: bool, now: i64) -> usize {
         let now = now as f64;
         let mut s = lk(&self.0);
+        if s.last_post.is_none_or(|t| now - t >= LIVE_MS) {
+            s.posting_since = now;
+        }
         s.last_post = Some(now);
         if let Some(d) = body.get("device").and_then(Value::as_str) {
             s.device = jsutil::slice16(d, 0, 80);
@@ -90,11 +97,24 @@ impl Audio {
             n += 1;
         }
         if n > 0 {
+            s.last_blocks = now;
             s.blocks.sort_by(|a, b| a.t.total_cmp(&b.t));
             let cut = now - KEEP_MS;
             s.blocks.retain(|b| b.t >= cut);
         }
         n
+    }
+
+    /// Seconds the app has kept sending with no audio in its batches and no error: the radio's sound card has
+    /// stopped. None when audio comes, the app is not sending, it says why, or under 30 s.
+    pub fn stopped_s(&self, now: i64) -> Option<f64> {
+        let now = now as f64;
+        let s = lk(&self.0);
+        if s.last_post.is_none_or(|t| now - t >= LIVE_MS) || s.error.is_some() {
+            return None;
+        }
+        let since = s.last_blocks.max(s.posting_since);
+        (now - since >= STOPPED_MS).then(|| jsutil::round((now - since) / 1000.0))
     }
 
     /// The newest block's end: windows ending before it are complete.

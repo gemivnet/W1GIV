@@ -16,8 +16,8 @@
 //             server then starts neither (it still adds the columns an older log lacks).
 //   radio     everything that reaches a radio: rigctld and the watchers, set and read, morse, tuning, the scanner, the
 //             noise scans, the satellite tracker, memory writes, the NanoVNA, and the WSJT-X link. This server then opens
-//             no rigctld connection and no WSJT-X socket, and starts no scan or tracking. The Rust server cannot run it
-//             yet (the WSJT-X link is not there) and refuses to start with it.
+//             no rigctld connection and no WSJT-X socket, and starts no scan or tracking. The Rust server runs all of it,
+//             SSTV and the station app's routes included. Off unless named.
 //   sats      the CelesTrak and SatNOGS fetch loop, and the computed satellite passes. This server then does not start
 //             the loop; it notices new elements in the log (sats_meta) for its own Doppler tracker and SSTV page.
 //   spots     the DX cluster and Reverse Beacon Network logins, the POTA poll, the spot buffer, and the routes made from

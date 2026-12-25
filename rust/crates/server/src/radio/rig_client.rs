@@ -1,6 +1,7 @@
 //! A client for hamlib's rigctld (`RigctldClient` of `src/features/rigs/rigctld.ts`): one connection per client,
 //! commands sent one at a time in the order asked, each answered up to its `RPRT` line.
 
+use super::rig_lease::plain_host;
 use super::rig_lease::{Fifo, Gate, lk};
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
@@ -64,6 +65,8 @@ pub struct PttSets {
     under_way: u32,
     count: u64,
     last: Option<Instant>,
+    /// `T` commands written and never answered. Each may still be carried out, and put its own "0" into Hamlib's memory.
+    unanswered: u32,
 }
 
 impl PttSets {
@@ -78,6 +81,14 @@ impl PttSets {
     pub fn count(&self) -> u64 {
         self.count
     }
+    /// How many late `T` commands could still fake a reading.
+    pub fn unanswered(&self) -> u32 {
+        self.unanswered
+    }
+    /// The radio's own word was had often enough that none of them can have given it all (`rig_vfo`).
+    pub fn confirmed(&mut self) {
+        self.unanswered = 0;
+    }
 }
 
 pub type SharedPtt = Arc<Mutex<PttSets>>;
@@ -85,7 +96,7 @@ pub type SharedPtt = Arc<Mutex<PttSets>>;
 fn ptt_sets(host: &str, port: u32) -> SharedPtt {
     static ALL: LazyLock<Mutex<HashMap<(String, u32), SharedPtt>>> = LazyLock::new(Mutex::default);
     lk(&ALL)
-        .entry((host.to_string(), port))
+        .entry((plain_host(host), port))
         .or_default()
         .clone()
 }
@@ -108,6 +119,29 @@ impl Drop for Setting {
         s.under_way = s.under_way.saturating_sub(1);
         s.last = Some(Instant::now());
     }
+}
+
+/// Written and not waited for: a Halt with no thread to wait in. A `T` sent so counts as never answered.
+/// True when it was written.
+pub fn send_unheard(host: &str, port: u32, cmd: &str) -> bool {
+    let within = Duration::from_millis(500);
+    let sets = ptt_sets(host, port);
+    let _setting = Setting::of(cmd, &sets);
+    let Ok(addresses) = resolve(host, port, within) else {
+        return false;
+    };
+    for a in addresses {
+        if let Ok(mut s) = TcpStream::connect_timeout(&a, within) {
+            let _ = s.set_write_timeout(Some(within));
+            let _ = s.write_all(format!("+{cmd}\n").as_bytes());
+            if cmd.starts_with("T ") {
+                let mut s = lk(&sets);
+                s.unanswered = s.unanswered.saturating_add(1);
+            }
+            return true;
+        }
+    }
+    false
 }
 
 /// What every part of this unit talks to a radio through.
@@ -175,13 +209,20 @@ fn resolve(host: &str, port: u32, within: Duration) -> Result<Vec<SocketAddr>, S
     }
     let (tx, rx) = std::sync::mpsc::channel();
     let name = host.to_string();
-    std::thread::spawn(move || {
+    let spawned = std::thread::Builder::new().spawn(move || {
         let _ = tx.send(
             (name.as_str(), port)
                 .to_socket_addrs()
                 .map(|a| a.collect::<Vec<_>>()),
         );
     });
+    // no thread to be had: an unkey must still find its radio, so it is looked up here, with no time limit
+    if spawned.is_err() {
+        return (host, port)
+            .to_socket_addrs()
+            .map(|a| a.collect())
+            .map_err(|_| cannot());
+    }
     match rx.recv_timeout(within) {
         Ok(Ok(a)) if !a.is_empty() => Ok(a),
         Ok(_) => Err(cannot()),
@@ -308,6 +349,11 @@ impl RigClient {
             Ok(()) => self.answer(&mut conn, cmd, end, closes),
             Err(e) => Err(dropped(&e, "write")),
         };
+        if got.is_err() && cmd.starts_with("T ") {
+            // timed out or dropped after it was (perhaps partly) written: it may be carried out later
+            let mut s = lk(&self.ptt);
+            s.unanswered = s.unanswered.saturating_add(1);
+        }
         match got {
             Ok(chunk) => {
                 *slot = Some(conn);

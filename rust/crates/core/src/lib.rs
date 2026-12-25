@@ -15,6 +15,7 @@
 //! - [`privileges`]: US data and image privileges by license class
 //! - [`digital`]: the sums behind the Digital page's advice
 //! - [`sstv`]: SSTV modes, encoder, decoder and PNG writer
+//! - [`station`]: what the server works out for the station app
 //! - [`vna`]: NanoVNA scans: RF maths, antenna profiles, analysis, calibration and import
 //! - [`sats`]: element sets, SGP4 as satellite.js computes it, passes, Doppler
 //! - [`rigs`]: radio profiles, CHIRP CSV, memory library fields, antenna sweeps
@@ -47,6 +48,7 @@ pub mod sats;
 pub mod solar;
 pub mod spots;
 pub mod sstv;
+pub mod station;
 pub mod stations;
 pub mod v8math;
 pub mod vna;

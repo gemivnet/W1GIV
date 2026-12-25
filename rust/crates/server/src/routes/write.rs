@@ -101,7 +101,7 @@ fn bad_json(e: &serde_json::Error) -> Out {
 }
 
 /// `c.body()`: the JSON when the client sent JSON, else the text. Err: the 400 for JSON that is not.
-pub(super) fn body_of(ct: Option<&str>, body: &[u8]) -> Result<Value, Out> {
+pub(crate) fn body_of(ct: Option<&str>, body: &[u8]) -> Result<Value, Out> {
     let text = String::from_utf8_lossy(body);
     if is_json(ct) {
         serde_json::from_str::<Value>(if text.is_empty() { "null" } else { &text })

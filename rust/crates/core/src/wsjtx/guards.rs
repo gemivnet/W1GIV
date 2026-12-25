@@ -575,6 +575,9 @@ pub const HOLDING_JOBS: [&str; 8] = [
 
 /// Why transmitting is held now, or None. `hold`: the transmit lock and when it lapses; `feature`: the first of the
 /// features' own holds, passed as None for the tuner, which may still key; `job`: who holds the radio.
+///
+/// The order is relied on (`radio::rig_tune_jobs::held_besides`): the lock, then a feature, then the job. A job that
+/// asks with the radio already its own gets its own name back only when nothing else holds.
 pub fn held_reason(
     hold: Option<(&str, f64)>,
     feature: Option<&str>,
@@ -703,4 +706,5 @@ pub fn orphan_note(inst: &mut Instance, now: f64) {
     }
 }
 
-pub const ORPHAN_NOTE: &str = "WSJT-X stopped answering in the middle of a transmission: the radio was switched back to receive.";
+pub const ORPHAN_NOTE: &str =
+    "WSJT-X stopped answering in the middle of a transmission: the radio was told to receive.";

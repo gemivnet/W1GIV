@@ -77,9 +77,26 @@ pub const DIAL_JOBS: [&str; 5] = [
     "a memory read",
 ];
 
+/// Where a rigctld is: two rig entries with one address are one radio.
+pub type Address = (String, u32);
+
+/// One rigctld under two spellings of this computer is one rigctld. No name is looked up: a stop path asks this.
+pub(crate) fn same_address(a: &Address, b: &Address) -> bool {
+    a.1 == b.1 && plain_host(&a.0) == plain_host(&b.0)
+}
+
+/// A host as [`same_address`] compares it.
+pub(crate) fn plain_host(h: &str) -> String {
+    let h = h.trim_matches(['[', ']']).to_ascii_lowercase();
+    match h.as_str() {
+        "localhost" | "::1" => "127.0.0.1".into(),
+        _ => h,
+    }
+}
+
 #[derive(Default)]
 struct Held {
-    holders: HashMap<i64, (String, u64)>,
+    holders: HashMap<i64, (String, u64, Option<Address>)>,
     /// When a dial job last let go, ms.
     freed: HashMap<i64, i64>,
     next: u64,
@@ -96,21 +113,37 @@ pub struct Lease {
     now: Arc<dyn Fn() -> i64 + Send + Sync>,
 }
 
+impl Held {
+    fn who(&self, rig: i64, at: Option<&Address>) -> Option<String> {
+        self.holders
+            .get(&rig)
+            .or_else(|| {
+                at.and_then(|at| {
+                    self.holders
+                        .values()
+                        .find(|h| h.2.as_ref().is_some_and(|x| same_address(x, at)))
+                })
+            })
+            .map(|h| h.0.clone())
+    }
+}
+
 impl Leases {
-    /// `acquireRig`: Err with the holder's name when it is taken.
+    /// `acquireRig`: Err with the holder's name when it is taken, by this rig or by another entry at the same address.
     pub fn acquire(
         &self,
         rig: i64,
+        at: Option<Address>,
         owner: &str,
         now: Arc<dyn Fn() -> i64 + Send + Sync>,
     ) -> Result<Lease, String> {
         let mut h = lk(&self.0);
-        if let Some((who, _)) = h.holders.get(&rig) {
-            return Err(who.clone());
+        if let Some(who) = h.who(rig, at.as_ref()) {
+            return Err(who);
         }
         h.next += 1;
         let token = h.next;
-        h.holders.insert(rig, (owner.to_string(), token));
+        h.holders.insert(rig, (owner.to_string(), token, at));
         Ok(Lease {
             held: self.clone(),
             rig,
@@ -119,13 +152,38 @@ impl Leases {
         })
     }
 
-    pub fn holder(&self, rig: i64) -> Option<String> {
-        lk(&self.0).holders.get(&rig).map(|h| h.0.clone())
+    pub fn holder(&self, rig: i64, at: Option<&Address>) -> Option<String> {
+        lk(&self.0).who(rig, at)
+    }
+
+    /// Whether this one has any rig.
+    pub fn held_by(&self, who: &str) -> bool {
+        lk(&self.0).holders.values().any(|h| h.0 == who)
+    }
+
+    /// Who holds any rig now.
+    pub fn holders(&self) -> Vec<String> {
+        lk(&self.0).holders.values().map(|h| h.0.clone()).collect()
     }
 
     /// When a job that moves the dial last let go of the rig, ms.
     pub fn freed_at(&self, rig: i64) -> Option<i64> {
         lk(&self.0).freed.get(&rig).copied()
+    }
+}
+
+impl Lease {
+    /// The same hold under another name, with no moment in which the rig is free.
+    pub fn rename(&self, owner: &str) {
+        let mut h = lk(&self.held.0);
+        let was = match h.holders.get_mut(&self.rig) {
+            Some(x) if x.1 == self.token => std::mem::replace(&mut x.0, owner.to_string()),
+            _ => return,
+        };
+        if DIAL_JOBS.contains(&was.as_str()) {
+            let now = (self.now)();
+            h.freed.insert(self.rig, now);
+        }
     }
 }
 
@@ -136,7 +194,7 @@ impl Drop for Lease {
         if h.holders.get(&self.rig).is_none_or(|x| x.1 != self.token) {
             return;
         }
-        let Some((owner, _)) = h.holders.remove(&self.rig) else {
+        let Some((owner, ..)) = h.holders.remove(&self.rig) else {
             return;
         };
         if DIAL_JOBS.contains(&owner.as_str()) {
@@ -155,19 +213,31 @@ mod tests {
         let now: Arc<dyn Fn() -> i64 + Send + Sync> = Arc::new(|| 5);
         let (l2, n2) = (l.clone(), now.clone());
         let r = std::thread::spawn(move || {
-            let _held = l2.acquire(1, "the scanner", n2).ok().unwrap();
+            let _held = l2.acquire(1, None, "the scanner", n2).ok().unwrap();
             panic!("job");
         })
         .join();
         assert!(r.is_err());
-        assert_eq!((l.holder(1), l.freed_at(1)), (None, Some(5)));
-        let a = l.acquire(1, "the tuner", now.clone()).ok().unwrap();
+        assert_eq!((l.holder(1, None), l.freed_at(1)), (None, Some(5)));
+        let a = l.acquire(1, None, "the tuner", now.clone()).ok().unwrap();
         assert_eq!(
-            l.acquire(1, "x", now.clone()).err().as_deref(),
+            l.acquire(1, None, "x", now.clone()).err().as_deref(),
             Some("the tuner")
         );
         drop(a);
-        assert!(l.holder(1).is_none());
+        assert!(l.holder(1, None).is_none());
+        let at = Some(("192.0.2.1".to_string(), 4532));
+        let a = l
+            .acquire(1, at.clone(), "the tuner", now.clone())
+            .ok()
+            .unwrap();
+        assert_eq!(
+            l.acquire(2, at.clone(), "x", now.clone()).err().as_deref(),
+            Some("the tuner")
+        );
+        assert_eq!(l.holder(2, at.as_ref()).as_deref(), Some("the tuner"));
+        assert!(l.acquire(2, None, "x", now).is_ok());
+        drop(a);
     }
 
     #[test]

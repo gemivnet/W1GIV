@@ -409,10 +409,16 @@ pub fn page(app: &AppState, days: Option<&str>, band: Option<&str>) -> R<Value> 
 pub fn import(app: &AppState, b: &Value) -> R<Value> {
     let empty = Map::new();
     let x = b.as_object().unwrap_or(&empty);
+    // (a bare date is midnight UTC, as `Date.parse` reads it)
+    let date = |s: &str| {
+        (s.len() == 10)
+            .then(|| w1giv_core::adif::iso_ms(&format!("{s}T00:00:00")))
+            .flatten()
+    };
     let time = |k: &str| {
         x.get(k)
             .and_then(Value::as_str)
-            .and_then(w1giv_core::adif::iso_ms)
+            .and_then(|s| w1giv_core::adif::iso_ms(s).or_else(|| date(s)))
             .map(iso_from_ms)
     };
     let (Some(started), Some(finished)) = (time("started"), time("finished")) else {

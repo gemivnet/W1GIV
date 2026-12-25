@@ -1,17 +1,18 @@
 //! The tune carrier and the radio's TUNE button (`runTune` and `pressTuner` of `src/features/tune.ts`).
 //!
-//! Where this differs from the TypeScript, each time towards receive: an unconfirmed unkey ends the sweep (the
-//! TypeScript retunes and keys again after three refused `T 0`); a carrier the radio does not confirm off counts as
-//! stuck even when `T 0` was accepted; a TUNE press whose PTT cannot be read, or that fails half way, is unkeyed.
+//! Where this differs from the TypeScript, each time towards receive: a carrier the radio does not confirm off after a
+//! job ended by a panic is handed to the rescue, and a `T` command that got no answer makes "receiving" harder to
+//! believe (`rig_vfo`).
 
 use super::rig_client::{Keying, Link, RigErr};
 use super::rig_lease::Gate;
 use super::rig_vfo::{
-    Live, Snap, level, read_live, read_ptt, receiving, restore, snapshot, unkey_confirmed,
+    Live, Snap, level, read_live, read_ptt, restore, says_receiving, snapshot, unkey_confirmed,
 };
 use super::rig_watch::num_line;
-use super::{Fail, R, bad, nap};
+use super::{R, bad, nap};
 use serde_json::{Value, json};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use w1giv_core::jsutil::{self, number_to_string as ns, to_fixed};
@@ -74,17 +75,30 @@ pub struct Tuned {
     pub warnings: Vec<String>,
     /// The radio has not confirmed that it is receiving again.
     pub stuck: bool,
+    /// The key command had no answer: it may still be carried out.
+    pub late: bool,
+    /// Set by the unkey of a job that ended by a panic, when that was not confirmed.
+    lost: Arc<AtomicBool>,
+}
+
+impl Tuned {
+    /// The radio may still be transmitting.
+    pub fn stuck(&self) -> bool {
+        self.stuck || self.lost.load(Ordering::SeqCst)
+    }
 }
 
 /// The carrier comes off if the job ends in any way that skipped its own unkey.
 struct Armed<'a> {
     c: &'a dyn Link,
     on: bool,
+    lost: Arc<AtomicBool>,
 }
 
 impl Drop for Armed<'_> {
     fn drop(&mut self) {
         if self.on && !unkey_confirmed(self.c) {
+            self.lost.store(true, Ordering::SeqCst);
             tracing::error!("a tune carrier may still be on: check the radio");
         }
     }
@@ -111,7 +125,7 @@ pub fn run_tune(c: &dyn Link, o: &TuneAsk<'_>, ctl: &Ctl<'_>, out: &mut Tuned) -
     let targets: Vec<f64> = all
         .iter()
         .copied()
-        .filter(|f| class_allows(o.class, *f))
+        .filter(|f| class_allows(o.class, *f, 500.0))
         .collect();
     let class = o.class.unwrap_or("");
     let Some(_) = targets.first() else {
@@ -144,11 +158,21 @@ pub fn run_tune(c: &dyn Link, o: &TuneAsk<'_>, ctl: &Ctl<'_>, out: &mut Tuned) -
         }
     }
     let mut ever = false;
-    let mut armed = Armed { c, on: false };
+    let mut armed = Armed {
+        c,
+        on: false,
+        lost: out.lost.clone(),
+    };
     let swept = (|| -> R<()> {
         let mut set = "";
+        if ctl.stopped() {
+            return bad(HALTED);
+        }
         c.command(&format!("L RFPOWER {}", to_fixed(o.level, 3)))?;
         for &f in &targets {
+            if ctl.stopped() && !ever {
+                return bad(HALTED);
+            }
             if ctl.stopped() || out.stuck {
                 break;
             }
@@ -166,15 +190,21 @@ pub fn run_tune(c: &dyn Link, o: &TuneAsk<'_>, ctl: &Ctl<'_>, out: &mut Tuned) -
                 };
             }
             if ctl.stopped() {
+                if !ever {
+                    return bad(HALTED);
+                }
                 break;
             }
             // armed BEFORE the key command: a timed-out reply may still have keyed the radio
             armed.on = true;
             match ctl.keyed(c, "T 1") {
                 Ok(()) => ever = true,
-                Err(e) if e.halted => break,
+                // a sweep stopped between two points keeps what it measured
+                Err(e) if e.halted && ever => break,
+                Err(e) if e.halted => return bad(HALTED),
                 Err(e) => {
                     ever = true;
+                    out.late = e.code.is_none();
                     return Err(e.into());
                 }
             }
@@ -251,6 +281,9 @@ pub fn run_tune(c: &dyn Link, o: &TuneAsk<'_>, ctl: &Ctl<'_>, out: &mut Tuned) -
                 fwd: fwd.map(r1),
                 alc,
             });
+            if out.stuck {
+                break; // never retune or key again on a carrier that may still be on
+            }
             if no_rf && !out.warnings.iter().any(|w| w.starts_with("No RF")) {
                 out.warnings.push(format!(
                     "No RF out in {set}: no SWR reading. Try another tune mode."
@@ -272,7 +305,7 @@ pub fn run_tune(c: &dyn Link, o: &TuneAsk<'_>, ctl: &Ctl<'_>, out: &mut Tuned) -
         unkey_confirmed(c)
     } else {
         let _ = c.command("T 0");
-        receiving(c)
+        says_receiving(c)
     };
     armed.on = false;
     if rx {
@@ -312,7 +345,7 @@ fn tuner_allowed(live: &Live, class: Option<&str>) -> R<()> {
     if band_of_hz(live.freq).is_none() {
         return bad(format!("{f} MHz is outside the amateur bands"));
     }
-    if !class_allows(class, live.freq) {
+    if !class_allows(class, live.freq, 500.0) {
         return bad(format!(
             "{f} MHz is outside a {} license's part of the band (47 CFR 97.301)",
             class.unwrap_or("")
@@ -342,7 +375,7 @@ fn tuner_off(c: &dyn Link, tuner: bool) -> bool {
 }
 
 /// Hamlib's answers for a command the radio never carried out: invalid, not implemented, rejected, not available.
-fn never_ran(e: &RigErr) -> bool {
+pub(crate) fn never_ran(e: &RigErr) -> bool {
     matches!(e.code, Some(-1 | -4 | -9 | -11))
 }
 
@@ -364,17 +397,21 @@ impl Drop for Pressing<'_> {
     }
 }
 
+const HALTED: &str = "transmitting was stopped before the radio keyed";
+
 pub const SWITCHED_OFF: &str =
     "the tuner was switched off: press TUNE once the radio is well again";
 const STILL: &str = "the radio may still be transmitting: switch it off";
 
-/// Turn the tuner on, start a tune, and follow PTT, SWR and power until the radio stops transmitting (20 s at most).
+/// Turn the tuner on, start a tune, and follow PTT, SWR and power until the radio stops transmitting (`limit`, 20 s).
 /// `stuck` is set, on an error too, when the radio does not confirm that it receives.
 pub fn press_tuner(
     c: &dyn Link,
     class: Option<&str>,
     ctl: &Ctl<'_>,
+    limit: Duration,
     stuck: &std::cell::Cell<bool>,
+    late: &std::cell::Cell<bool>,
 ) -> R<Pressed> {
     let live = read_live(c)?;
     tuner_allowed(&live, class)?;
@@ -385,11 +422,6 @@ pub fn press_tuner(
         warnings: vec![],
         stuck: false,
     };
-    if ctl.stopped() {
-        return Err(Fail::Refused(
-            "not sent: transmitting was stopped meanwhile".into(),
-        ));
-    }
     // some radios have no on/off: the TUNE press still works
     let _ = ctl.keyed(c, "U TUNER 1");
     let mut guard = Pressing {
@@ -401,19 +433,24 @@ pub fn press_tuner(
     if let Err(e) = ctl.keyed(c, "G TUNE") {
         if e.halted {
             guard.on = false;
-            return Err(Fail::Refused(
-                "not sent: transmitting was stopped meanwhile".into(),
-            ));
+            return bad(HALTED);
         }
         // no answer, or an error from the radio's side: it may have keyed all the same, so the guard takes it off
         // (refused outright: the radio did nothing, and its tuner stays as it is)
         guard.started = !never_ran(&e);
+        late.set(e.code.is_none());
         return Err(e.into());
     }
     // one lost answer is no reason to stop a tune: three in a row are
     let (mut lost, mut last) = (0, None);
-    for i in 0..66 {
-        nap(Duration::from_millis(300), || ctl.stopped());
+    // by the clock: slow answers must not stretch it
+    let end = Instant::now() + limit;
+    for i in 0.. {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        nap(Duration::from_millis(300).min(left), || ctl.stopped());
         if ctl.stopped() {
             break;
         }

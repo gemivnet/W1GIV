@@ -1708,31 +1708,75 @@ impl Agent {
 
     /// PTT over the station's rigctld: 'T 1' or 'T 0', then read back. True when the radio says it took it.
     pub async fn ptt(&self, on: bool) -> bool {
+        self.ptt_heard(on).await.0
+    }
+
+    /// [`Self::ptt`], and whether a 'T 1' that did not take got no answer: the radio may still carry it out, so its PTT
+    /// was watched for a while, and it still may not be sure.
+    async fn ptt_heard(&self, on: bool) -> (bool, bool) {
         let want = if on { "1" } else { "0" };
         let re = regex::Regex::new(r"RPRT -?\d+").unwrap();
-        for _ in 0..3 {
-            // a stop that came in meanwhile wins: no new try at keying may go out after its unkey
+        let mut unheard = false;
+        for n in 0..3 {
+            // a stop that came in meanwhile wins: nothing more is tried towards keying after its unkey
             if on && self.st().sstv_stopping {
-                return false;
+                break;
             }
-            if rig_query(
-                self.rig_port(),
-                &[&format!("T {want}")],
-                |t| re.is_match(t),
-                3000,
-            )
-            .await
-            .is_err()
-            {
-                continue;
+            // 'T 1' is sent once only: one with no answer may still be carried out, and a second would key again after
+            // whatever unkeyed the first. The reading is asked for up to three times. ('T 0' is repeated.)
+            if !on || n == 0 {
+                let said = rig_query(
+                    self.rig_port(),
+                    &[&format!("T {want}")],
+                    |t| re.is_match(t),
+                    3000,
+                )
+                .await;
+                // (-5 is Hamlib's time out, -6 its input or output error: the radio may have had the command)
+                let lost = match &said {
+                    Ok(t) => t.contains("RPRT -5") || t.contains("RPRT -6"),
+                    // (nothing listening: the command never left)
+                    Err(e) => !e
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused),
+                };
+                unheard |= on && lost;
+                if said.is_err() {
+                    continue;
+                }
             }
-            if let Ok(t) = rig_query(self.rig_port(), &["t"], |x| x.contains('\n'), 3000).await
-                && t.trim().split('\n').next().unwrap_or("").trim() == want
-            {
-                return true;
+            // rigctld answers from its memory of our own command for half a second: only after that is it the radio's
+            // word (not `self.sleep`, which a test may skip)
+            if !on {
+                tokio::time::sleep(Duration::from_millis(600)).await;
+            }
+            if self.reads_ptt(want).await {
+                return (true, false);
             }
         }
-        false
+        if unheard {
+            let _ = rig_query(self.rig_port(), &["T 0"], |t| t.contains("RPRT"), 3000).await;
+            self.watch_late_key().await;
+        }
+        (false, unheard)
+    }
+
+    async fn reads_ptt(&self, want: &str) -> bool {
+        let said = rig_query(self.rig_port(), &["t"], |x| x.contains('\n'), 3000).await;
+        said.is_ok_and(|t| t.trim().split('\n').next().unwrap_or("").trim() == want)
+    }
+
+    /// Short enough that the server still hears from this app in time (10 s).
+    async fn watch_late_key(&self) {
+        let end = tokio::time::Instant::now() + Duration::from_secs(5);
+        // (a stop ends it: sstv_abort unkeys once more when this is over)
+        while tokio::time::Instant::now() < end && !self.st().sstv_stopping {
+            if self.reads_ptt("1").await {
+                log("sstv", "the radio keyed late: switching it back to receive");
+                let _ = rig_query(self.rig_port(), &["T 0"], |t| t.contains("RPRT"), 3000).await;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
     }
 
     /// Back to receive after a picture that did not start: `why`, and that the radio may still be keyed when it is.
@@ -1867,8 +1911,15 @@ impl Agent {
             let _ = std::fs::remove_file(&path);
             return;
         }
-        if !self.ptt(true).await {
-            return fail(&self.unkeyed("the radio did not key (rigctld)").await);
+        let (keyed, unheard) = self.ptt_heard(true).await;
+        if !keyed {
+            // an error is never taken at its word by the server: it unkeys, reads back, and rescues if it must
+            let why = if unheard {
+                "the radio did not key (rigctld), and the key command got no answer: it is not sure the radio stays on receive"
+            } else {
+                "the radio did not key (rigctld)"
+            };
+            return fail(&self.unkeyed(why).await);
         }
         if gone() {
             self.ptt(false).await;
@@ -2067,7 +2118,8 @@ impl Agent {
         }
         if starting {
             // a key sent while this stop ran could reach rigctld after our unkey: wait for it, then unkey once more.
-            // Keying makes no new try once stopping is set, so the one under way ends within 6 s
+            // Keying makes no new try once stopping is set, so the one under way ends within 9 s: 'T 1', one
+            // reading and a 'T 0', 3 s each at most
             for _ in 0..500 {
                 if !self.st().sstv_starting {
                     break;

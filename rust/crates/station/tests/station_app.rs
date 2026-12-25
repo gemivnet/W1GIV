@@ -989,6 +989,20 @@ fn rig_hello(port: u16) -> HelloAnswer {
 }
 
 #[tokio::test]
+async fn agent_an_unkey_is_not_believed_out_of_rigctlds_memory() {
+    let rig = fake_rigctld().await;
+    let c = agent_with(with_hello(rig_hello(rig.port), |_, _| {
+        Reply::Json(json!({}))
+    }))
+    .await;
+    c.a.hello_step().await.unwrap();
+    assert!(c.a.ptt(false).await);
+    rig.ptt.store(1, Ordering::SeqCst);
+    rig.deaf.store(true, Ordering::SeqCst);
+    assert!(!c.a.ptt(false).await);
+}
+
+#[tokio::test]
 async fn agent_an_sstv_picture_keys_the_radio_plays_at_wsjtxs_level_unkeys_at_the_end_and_reports_it_once()
  {
     let rig = fake_rigctld().await;
@@ -1351,6 +1365,134 @@ fn lock_a_poisoned_mutex_still_opens() {
     .join();
     assert!(m.is_poisoned());
     assert_eq!(*m.locked(), 5);
+}
+
+#[tokio::test]
+async fn agent_a_t_1_with_no_answer_is_not_sent_again() {
+    let rig = fake_rigctld().await;
+    rig.drop_keys.store(1, Ordering::SeqCst);
+    let c = agent_with(with_hello(rig_hello(rig.port), |_, _| {
+        Reply::Json(json!({}))
+    }))
+    .await;
+    c.a.hello_step().await.unwrap();
+    c.a.st().station_on = true;
+    assert!(!c.a.ptt(true).await, "the radio never keyed");
+    let sent = rig
+        .log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|l| *l == "T 1")
+        .count();
+    assert_eq!(sent, 1);
+}
+
+#[tokio::test]
+async fn agent_a_radio_that_keys_late_after_a_t_1_with_no_answer_is_unkeyed_and_reported_not_sure()
+{
+    let rig = fake_rigctld().await;
+    rig.drop_keys.store(1, Ordering::SeqCst);
+    let c = agent_with(with_hello(rig_hello(rig.port), move |path, _| match path {
+        "/api/sstv/agent" => {
+            Reply::Json(json!({ "listen": false, "job": { "id": 12, "seconds": 60 } }))
+        }
+        "/api/sstv/agent/wav/12" => Reply::Bytes(sstv_wav(100)),
+        _ => Reply::Json(json!({})),
+    }))
+    .await;
+    c.a.hello_step().await.unwrap();
+    c.a.st().station_on = true;
+    let a2 = c.a.clone();
+    let step = tokio::spawn(async move { a2.sstv_step().await });
+    let log = rig.log.clone();
+    let count = |what: &str| log.lock().unwrap().iter().filter(|l| *l == what).count();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    // the three readings are over: the watch is on
+    while count("t") < 3 {
+        assert!(std::time::Instant::now() < end, "never read");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let before = count("T 0");
+    rig.ptt.store(1, Ordering::SeqCst);
+    while count("T 0") == before {
+        assert!(std::time::Instant::now() < end, "not unkeyed");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let _ = step.await;
+    assert_eq!(rig.ptt.load(Ordering::SeqCst), 0);
+    let error =
+        c.a.st()
+            .sstv
+            .as_ref()
+            .and_then(|s| s.error.clone())
+            .unwrap_or_default();
+    assert!(error.contains("not sure"), "{error}");
+}
+
+// a rigctld that swallows 'T 1' and 't' (the radio may be keyed all the same) but takes 'T 0'
+#[tokio::test]
+async fn agent_an_unanswered_key_command_is_unkeyed_before_the_watch_and_a_stop_ends_the_watch() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let log = Arc::new(Mutex::new(Vec::<String>::new()));
+    let l2 = log.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut s, _)) = l.accept().await else {
+                return;
+            };
+            let log = l2.clone();
+            tokio::spawn(async move {
+                let mut b = [0u8; 256];
+                loop {
+                    let n = s.read(&mut b).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    let t = String::from_utf8_lossy(&b[..n]).trim().to_string();
+                    log.lock().unwrap().push(t.clone());
+                    if t == "T 0" {
+                        let _ = s.write_all(b"RPRT 0\n").await;
+                    }
+                }
+            });
+        }
+    });
+    let c = agent_with(with_hello(rig_hello(port), move |path, _| match path {
+        "/api/sstv/agent" => {
+            Reply::Json(json!({ "listen": false, "job": { "id": 12, "seconds": 60 } }))
+        }
+        "/api/sstv/agent/wav/12" => Reply::Bytes(sstv_wav(100)),
+        _ => Reply::Json(json!({})),
+    }))
+    .await;
+    c.a.hello_step().await.unwrap();
+    c.a.st().station_on = true;
+    let a2 = c.a.clone();
+    let step = tokio::spawn(async move { a2.sstv_step().await });
+    let count = |what: &str| log.lock().unwrap().iter().filter(|l| *l == what).count();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while count("T 0") == 0 {
+        assert!(std::time::Instant::now() < end, "never unkeyed");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    // the two readings before the unkey, none of the watch's yet
+    let since_key = |what: &str| {
+        let log = log.lock().unwrap();
+        let at = log.iter().position(|l| l == "T 1").unwrap();
+        log[at..].iter().filter(|l| *l == what).count()
+    };
+    let first: Vec<String> = log.lock().unwrap().clone();
+    let at = first.iter().position(|l| l == "T 1").unwrap();
+    assert_eq!(&first[at..at + 4], ["T 1", "t", "t", "T 0"]);
+    c.a.st().sstv_stopping = true;
+    let at = std::time::Instant::now();
+    let _ = step.await;
+    // left: at most the watch's reading under way and the three of the unkey before the report, not the rest of its 5 s
+    assert!(since_key("t") <= 2 + 1 + 3, "{}", since_key("t"));
+    assert!(at.elapsed() < std::time::Duration::from_millis(15_500));
 }
 
 #[tokio::test]

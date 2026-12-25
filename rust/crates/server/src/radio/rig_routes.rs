@@ -14,6 +14,7 @@ use rusqlite::OptionalExtension;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc as std_mpsc;
 use std::time::{Duration, Instant};
 use w1giv_core::log::iso_from_ms;
@@ -217,6 +218,16 @@ fn failed(route: Route, f: Fail) -> Reply {
     error(status, &m)
 }
 
+/// The rig meant, when where to reach it is already known without the log.
+fn known_rig(app: &AppState, who: Who) -> Option<i64> {
+    let id = match who {
+        Who::Active => app.radio.cached_active()?,
+        Who::Id(id) => id,
+    };
+    let reachable = app.radio.cached(id).and_then(|t| t.rigctld()).is_some();
+    (reachable || rig_set::unstopped(app).contains(&id)).then_some(id)
+}
+
 /// `resolveId`.
 fn resolve(app: &AppState, who: Who) -> R<i64> {
     match who {
@@ -283,7 +294,18 @@ fn answer(
     };
     Ok(match route {
         T::State(w) => state(app, resolve(app, w)?)?,
-        T::Morse(w) => rig_set::send_morse(app, resolve(app, w)?, &object(parsed(b)?), seen)?,
+        T::Morse(w) => {
+            // read before anything else: stopping CW must not need the log
+            let b = object(parsed(b)?);
+            let known = (b.get("stop") == Some(&Value::Bool(true)))
+                .then(|| known_rig(app, w))
+                .flatten();
+            let id = match known {
+                Some(id) => id,
+                None => resolve(app, w)?,
+            };
+            rig_set::send_morse(app, id, &b, seen)?
+        }
         T::Set(w) => {
             let id = resolve(app, w)?;
             rig_set::set_rig_when_clear(
@@ -485,6 +507,27 @@ async fn rig_write(app: Arc<AppState>, req: Request<Body>) -> Response {
 
 type Sender = tokio::sync::mpsc::Sender<String>;
 
+/// What a client may be behind by before it is dropped.
+const QUEUE: usize = 32;
+
+/// One of the streams being served (each has a thread): there are only so many.
+struct Open(Arc<AppState>);
+
+impl Open {
+    fn take(app: &Arc<AppState>) -> Option<Self> {
+        let most = super::env_ms(app, "W1GIV_RADIO_STREAMS", 32.0, 1.0).as_millis() as usize;
+        let open = Self(app.clone());
+        // (dropped, and so counted down again, when it is one too many)
+        (app.radio.streams.fetch_add(1, Ordering::SeqCst) < most).then_some(open)
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.radio.streams.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Server-sent events: the same state twice in a row is sent once.
 struct Events {
     out: Sender,
@@ -499,7 +542,8 @@ impl Events {
         if s == self.last {
             return !self.out.is_closed();
         }
-        let ok = self.out.blocking_send(format!("data: {s}\n\n")).is_ok();
+        // a client that does not read is dropped: nothing waits for it
+        let ok = self.out.try_send(format!("data: {s}\n\n")).is_ok();
         self.last = s;
         ok
     }
@@ -507,7 +551,7 @@ impl Events {
     fn alive(&mut self) -> bool {
         if self.pinged.elapsed() >= Duration::from_secs(15) {
             self.pinged = Instant::now();
-            return self.out.blocking_send(": keepalive\n\n".into()).is_ok();
+            return self.out.try_send(": keepalive\n\n".into()).is_ok();
         }
         !self.out.is_closed()
     }
@@ -515,7 +559,8 @@ impl Events {
 
 /// One rig's state; "active" follows the active rig when it changes.
 fn stream_one(app: &Arc<AppState>, who: Who, events: &mut Events) {
-    let (tx, rx) = std_mpsc::channel::<Value>();
+    let (tx, rx) = std_mpsc::sync_channel::<Value>(QUEUE);
+    let behind = Arc::new(AtomicBool::new(false));
     let mut cur: Option<Option<i64>> = None;
     let mut sub: Option<(Arc<rig_watch::Watcher>, u64)> = None;
     let mut checked = Instant::now();
@@ -535,11 +580,13 @@ fn stream_one(app: &Arc<AppState>, who: Who, events: &mut Events) {
                 match id.filter(|i| matches!(super::target(app, *i), Ok(Some(_)))) {
                     Some(id) => {
                         let w = rig_watch::watcher(app, id);
-                        let tx = tx.clone();
+                        let (tx, behind) = (tx.clone(), behind.clone());
                         let s = w.subscribe(
                             app,
                             Arc::new(move |v: &Value| {
-                                let _ = tx.send(v.clone());
+                                if tx.try_send(v.clone()).is_err() {
+                                    behind.store(true, Ordering::SeqCst);
+                                }
                             }),
                         );
                         sub = Some((w, s));
@@ -566,7 +613,7 @@ fn stream_one(app: &Arc<AppState>, who: Who, events: &mut Events) {
         {
             break;
         }
-        if app.radio.stopping() || !events.alive() {
+        if app.radio.stopping() || !events.alive() || behind.load(Ordering::SeqCst) {
             break;
         }
     }
@@ -639,10 +686,14 @@ async fn stream(app: Arc<AppState>, asked: Asked, route: Route, head: bool) -> R
             return finish(&asked, failed(route, f));
         }
     }
-    let (tx, rx) = tokio::sync::mpsc::channel::<String>(16);
+    let (tx, rx) = tokio::sync::mpsc::channel::<String>(QUEUE);
     if !head {
+        let Some(open) = Open::take(&app) else {
+            return finish(&asked, error(503, "too many open radio streams"));
+        };
         let _ = tx.try_send("retry: 3000\n\n".into());
         std::thread::spawn(move || {
+            let _open = open;
             let mut events = Events {
                 out: tx,
                 last: String::new(),
@@ -668,4 +719,29 @@ async fn stream(app: Arc<AppState>, asked: Asked, route: Route, head: bool) -> R
         res = res.header(k, v);
     }
     res.body(Body::from_stream(body)).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_client_that_does_not_read_is_dropped() {
+        let (out, _unread) = tokio::sync::mpsc::channel::<String>(2);
+        // a thread of its own, so a send that waited would show as a failure here and not as a hang
+        let (done, sent) = std_mpsc::channel();
+        std::thread::spawn(move || {
+            let mut events = Events {
+                out,
+                last: String::new(),
+                pinged: Instant::now(),
+            };
+            let all: Vec<bool> = (0..3).map(|n| events.send(&json!(n))).collect();
+            let _ = done.send(all);
+        });
+        let all = sent
+            .recv_timeout(Duration::from_secs(20))
+            .expect("waited for a client that does not read");
+        assert_eq!(all, [true, true, false]);
+    }
 }

@@ -57,11 +57,9 @@ pub async fn serve_state(
     }
     // W1GIV_RUST_OWNS: refuse to start when the TypeScript server was told something else
     let agreed = owns::check_agree(&state).map_err(|e| anyhow::anyhow!("{e}"))?;
-    // the radios cannot be run without the WSJT-X link, and that is not in this server yet (tests give a stand-in)
+    // the radios are run through the WSJT-X link (tests may give a stand-in of their own first)
     if owns::configured(&state, "radio") && state.radio.hub().is_none() {
-        anyhow::bail!(
-            "W1GIV_RUST_OWNS names radio, but this server cannot run the radios yet: the WSJT-X link is not part of it. Take radio out of the list, in both servers."
-        );
+        radio::hub::install(&state);
     }
     locks::set_beat(state.settings.var("W1GIV_LOCK_BEAT_MS"));
     if let Some(c) = state.db.open_write() {
@@ -84,14 +82,18 @@ pub async fn serve_state(
 /// The server goes on answering and forwarding until then.
 pub async fn stop(state: &Arc<AppState>, wait: std::time::Duration) {
     locks::stop_new_work();
+    // one deadline for all of it
+    let until = tokio::time::Instant::now() + wait;
     // first of all: nothing stays keyed
     if owns::configured(state, "radio") {
         let a = state.clone();
-        let left = wait.min(std::time::Duration::from_secs(6));
+        // the last of the time is kept for the writes
+        let left = wait
+            .saturating_sub(std::time::Duration::from_secs(2))
+            .max(wait / 2);
         let _ = tokio::task::spawn_blocking(move || radio::shutdown(&a, left)).await;
     }
     let path = state.db.path.to_string_lossy().into_owned();
-    let until = tokio::time::Instant::now() + wait;
     let writing = || state.writing.load(std::sync::atomic::Ordering::SeqCst) > 0;
     let mut waited_for_a_write = false;
     while (locks::holds_any(&path) || writing()) && tokio::time::Instant::now() < until {

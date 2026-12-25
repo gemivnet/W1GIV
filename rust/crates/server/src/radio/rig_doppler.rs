@@ -1,12 +1,13 @@
 //! Satellite Doppler tracking over rigctld (`src/features/doppler.ts`): armed for one pass, it waits for AOS, follows
 //! the downlink (and the uplink with split) until LOS, then puts the rig back unless the operator retuned it. It never
-//! retunes while the rig transmits. One difference from the TypeScript: putting the rig back also waits until the radio
-//! says it is receiving.
+//! retunes while the rig transmits, and puts it back only once it says it is receiving.
 
 use super::rig_client::{Link, RigErr};
 use super::rig_lease::{Lease, lk};
 use super::rig_scanner::receive_wait;
-use super::rig_vfo::{Restored, Snap, Snapshot, read_ptt, restore, snapshot, wait_receiving};
+use super::rig_vfo::{
+    Restored, Snap, Snapshot, believed, read_ptt, restore, snapshot, wait_receiving,
+};
 use super::{Done, JobLink, R, acquire, active_rig, bad, clock_ms, db, nap, quiet, target};
 use crate::sats::{all_passes, load_tle, load_transmitters, observer};
 use crate::state::AppState;
@@ -370,12 +371,42 @@ impl Tracker {
                 continue;
             }
             // what to put back is read at AOS, not at arm: the operator may have used the rig until now
-            // reading it switches VFOs, so not while the radio is keyed (TypeScript does not wait here)
-            if snap.is_none() && read_ptt(c).is_some_and(|p| p != "0") {
-                nap(Duration::from_millis(300), || self.stopping());
-                continue;
-            }
             if snap.is_none() {
+                // reading both VFOs switches between them: not while the radio is keyed, or may be
+                let mut ptt = match cmd("t") {
+                    Ok(r) => Some(
+                        jsutil::trim(&r.value("PTT").map_or_else(|| r.first(), String::from))
+                            .to_string(),
+                    ),
+                    Err(End::Rig(e)) if e.said_no() => None,
+                    Err(End::Rig(e)) => {
+                        return Err(End::Why(format!(
+                            "could not read the rig before tracking, so nothing was changed: {}",
+                            e.message
+                        )));
+                    }
+                    Err(e) => return Err(e),
+                };
+                if ptt.as_deref() == Some("0") && !believed(c) {
+                    ptt = Some("1".into());
+                }
+                if ptt.as_deref() != Some("0") {
+                    match ptt {
+                        None => {
+                            ptt_fails += 1;
+                            if ptt_fails >= PTT_FAIL_LIMIT {
+                                return Err(End::Why(format!(
+                                    "PTT could not be read {PTT_FAIL_LIMIT} times in a row, so tracking did not start"
+                                )));
+                            }
+                        }
+                        Some(_) => ptt_fails = 0,
+                    }
+                    lk(&self.s).tx = Some(ptt.is_some());
+                    nap(Duration::from_millis(1000), || self.stopping());
+                    continue;
+                }
+                ptt_fails = 0;
                 *snap = Some(
                     snapshot(
                         c,
@@ -567,7 +598,7 @@ fn put_back(
 ) -> Restored {
     if !wait_receiving(c, receive_wait(app), Duration::from_millis(300)) {
         return Restored::failed(
-            "the radio may still be transmitting, so it was left as it is: check the radio (split may be on)",
+            "the radio was transmitting (or PTT could not be read), so it was not put back: check the radio",
         );
     }
     let soft = |x: &str| {

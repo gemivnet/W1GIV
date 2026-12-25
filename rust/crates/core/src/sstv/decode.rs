@@ -168,7 +168,7 @@ struct IdWatch {
     until: i64,
 }
 
-type Handler = Box<dyn FnMut(Event<'_>)>;
+type Handler = Box<dyn FnMut(Event<'_>) + Send>;
 
 /// The SSTV decoder: push audio, get pictures.
 pub struct Decoder {
@@ -227,7 +227,7 @@ impl Decoder {
     }
 
     /// A decoder that reports starts, progress, finished pictures and FSK IDs.
-    pub fn with_events(handler: impl FnMut(Event<'_>) + 'static) -> Self {
+    pub fn with_events(handler: impl FnMut(Event<'_>) + Send + 'static) -> Self {
         let mut d = Self::new();
         d.handler = Some(Box::new(handler));
         d
@@ -315,7 +315,8 @@ impl Decoder {
             (_, Some(f)) => f.at - RATE as i64,
             _ => self.total - KEEP_IDLE,
         };
-        let cut = (keep_from - self.base).max(0);
+        // (never past what is there)
+        let cut = (keep_from - self.base).max(0).min(self.flen as i64);
         if cut > RATE as i64 {
             let cut = cut as usize;
             self.buf.copy_within(cut..self.flen, 0);
@@ -867,5 +868,22 @@ impl Decoder {
     /// Samples pushed so far.
     pub fn samples(&self) -> i64 {
         self.total
+    }
+}
+
+#[cfg(test)]
+mod cut_tests {
+    use super::*;
+
+    // What the call sign is looked for in may begin past the audio that is there.
+    #[test]
+    fn a_cut_never_passes_what_is_there() {
+        let mut d = Decoder::new();
+        d.push(&vec![0; RATE * 3]);
+        let at = d.total + 10 * RATE as i64;
+        d.id_from = Some(IdWatch { at, until: at + 1 });
+        d.trim();
+        assert_eq!(d.flen, 0);
+        assert_eq!(d.base, d.total, "the next audio follows on");
     }
 }

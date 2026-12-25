@@ -78,6 +78,14 @@ pub fn retry_kept(
             Err(_) => None,
         };
         let Some(held) = held else { return false };
+        // an older copy that waited for the same 73
+        if held.id.is_some() && u.await73 {
+            let field = |k: &str| u.rec.get(k).map_or("", String::as_str);
+            match awaited(app, field("CALL"), field("BAND"), now, CALLED_MS) {
+                Ok(ids) => drop_rows(app, &ids),
+                Err(e) => eprintln!("wsjtx: {e}"),
+            }
+        }
         stored.push(Stored {
             instance: u.instance.clone(),
             call: u.rec.get("CALL").cloned().unwrap_or_default(),

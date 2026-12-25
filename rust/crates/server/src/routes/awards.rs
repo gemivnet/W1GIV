@@ -117,6 +117,42 @@ impl Ctx {
     }
 }
 
+/// `awardsNow`: the live station's DXCC entities and states worked, and confirmed on both LoTW and QRZ, for the band
+/// activity flags of the WSJT-X page.
+pub(crate) fn live_sets(a: &AppState) -> Option<Value> {
+    let ctx = Ctx::new(a)?;
+    let id = w1giv_core::stations::live_station(&ctx.stations, &ctx.today).map(|s| s.id.clone());
+    let of = |via| awards::awards(&ctx.contacts(id.as_deref(), via), Some(&ctx.cty));
+    let (lotw, qrz) = (of(Via::Lotw), of(Via::Qrz));
+    let set = |list: &str, key: &str, part: &str| {
+        let confirmed = |v: &Value| -> Vec<Value> {
+            v[part][list]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|e| e["confirmed"] == true)
+                .map(|e| e[key].clone())
+                .collect()
+        };
+        let both = confirmed(&qrz);
+        let worked: Vec<Value> = lotw[part][list]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|e| e[key].clone())
+            .collect();
+        let done: Vec<Value> = confirmed(&lotw)
+            .into_iter()
+            .filter(|x| both.contains(x))
+            .collect();
+        json!({ "worked": worked, "confirmed": done })
+    };
+    Some(json!({
+        "dxcc": set("entities", "dxcc", "dxcc"),
+        "states": set("states", "state", "was"),
+    }))
+}
+
 fn opt(q: &[(String, String)], k: &str) -> Option<String> {
     query_get(q, k).filter(|v| !v.is_empty())
 }

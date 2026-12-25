@@ -2,10 +2,13 @@
 //! the tuner in bypass, everything put back at the end; a later start puts back what a dead run left; and the log of
 //! the FT8 gaps.
 
+use super::rig_client::Keying;
 use super::rig_client::{Link, RigErr};
 use super::rig_lease::{Lease, lk};
+use super::rig_tune_jobs::{Watched, rescue_with, watched};
 use super::rig_vfo::{
-    Restored, Side, Snap, Snapshot, read_ptt, receiving, restore, snapshot, wait_receiving,
+    PTT_FRESH, Restored, Side, Snap, Snapshot, read_ptt, receiving, restore, snapshot,
+    unkey_confirmed, wait_receiving,
 };
 use super::{
     Done, Fail, JobLink, R, acquire, active_rig, bad, clock_ms, db, nap, quiet, state_get,
@@ -14,6 +17,7 @@ use super::{
 use crate::state::AppState;
 use rusqlite::params;
 use serde_json::{Map, Value, json};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use w1giv_core::jsutil::{self, number_to_string as ns, to_fixed};
@@ -65,15 +69,27 @@ fn number(v: &Value, k: &str) -> Option<f64> {
     v.get(k).and_then(Value::as_f64)
 }
 
+/// The radio is on the air after its tuner was switched: unkey first, then the tuner off (it must not wait for the
+/// tuner's answer), and have the radio's own word. False when it cannot be had: the rescue must take the radio.
+fn off_after_tuner(c: &dyn Link) -> bool {
+    let _ = c.command("T 0");
+    let _ = c.command("U TUNER 0");
+    unkey_confirmed(c)
+}
+
 /// Each band's preamp and attenuator, frequency and mode (unless `retune` is false), preamp, attenuator and tuner as
-/// they were. The caller has seen the radio receive.
+/// they were. The caller has seen the radio receive. True with the result: the radio may still be transmitting.
 fn put_back(
-    app: &AppState,
+    app: &Arc<AppState>,
+    rig: i64,
     c: &dyn Link,
+    at: (String, u32),
     b: &Value,
     snap: Option<&Snapshot>,
     retune: bool,
-) -> Restored {
+) -> (Restored, bool, Option<Watched>) {
+    let mut stuck = false;
+    let mut watch = None;
     let mut other = vec![];
     if retune {
         for x in b
@@ -147,28 +163,53 @@ fn put_back(
             .push("the attenuator could not be put back on".into());
     }
     if b.get("tuner").and_then(Value::as_str) == Some("1") {
-        // the radio's tuner on again. That alone does not transmit; if the radio keys anyway, it is unkeyed
-        if twice(c, "U TUNER 1").is_err() {
-            r.ok = false;
-            r.warnings.push(
-                "the tuner could not be switched back on: press TUNE once on the radio".into(),
-            );
-        }
-        pause((dwell(app) * 2).min(500));
-        if !receiving(c) {
-            let _ = c.command("U TUNER 0");
-            let _ = c.command("T 0");
-            // not retried later (that would key again): the rest is back, so the record is done
-            r.warnings.push("the radio keyed when the tuner was switched back on, so it was unkeyed and the tuner left in bypass: press TUNE once on the radio".into());
-            if !receiving(c) {
+        // the radio's tuner on again. That alone does not transmit; if the radio keys anyway, it is unkeyed. It is
+        // remembered before, and Halt finds it, as for the tuner's own job
+        match watched(app, rig, Some(at)) {
+            Err(e) => {
                 r.ok = false;
-                r.warnings
-                    .push("the radio may still be transmitting: check it".into());
-                tracing::error!("the radio may still be transmitting after the noise scan");
+                r.warnings.push(format!(
+                    "the tuner could not be switched back on ({}): press TUNE once on the radio",
+                    e.message()
+                ));
+                return (r, stuck, None);
+            }
+            Ok(w) => {
+                let seen = app.radio.gate.seen();
+                let allowed = || !w.stopped().load(Ordering::SeqCst);
+                let key = Keying {
+                    gate: &app.radio.gate,
+                    seen,
+                    allowed: &allowed,
+                };
+                let on = c.keyed("U TUNER 1", &key).or_else(|_| {
+                    pause(300);
+                    c.keyed("U TUNER 1", &key)
+                });
+                watch = Some(w);
+                if on.is_err() {
+                    r.ok = false;
+                    r.warnings.push(
+                        "the tuner could not be switched back on: press TUNE once on the radio"
+                            .into(),
+                    );
+                }
             }
         }
+        // the radio's own answer comes PTT_FRESH after anything else was said to it
+        pause(PTT_FRESH.as_millis() as u64);
+        if !receiving(c) {
+            if !off_after_tuner(c) {
+                stuck = true;
+                r.warnings
+                    .push("the radio may still be transmitting: switch it off".into());
+                tracing::error!("the radio may still be transmitting after the noise scan");
+            }
+            // not retried later (that would key again): the rest is back, so the record is done
+            r.warnings.push("the radio keyed when the tuner was switched back on, so it was unkeyed and the tuner left in bypass: press TUNE once on the radio".into());
+        }
     }
-    r
+    (r, stuck, watch)
 }
 
 #[derive(Default)]
@@ -199,6 +240,8 @@ pub struct NoiseScan {
     s: Mutex<S>,
     /// Audio windows waiting for their blocks: (from, to, give up, hz).
     pending: Mutex<Vec<(f64, f64, f64, f64)>>,
+    /// The tuner left the radio on the air and it did not confirm it is off.
+    stuck: AtomicBool,
     done: Done,
 }
 
@@ -359,7 +402,17 @@ impl NoiseScan {
         }
         // the tuner in bypass: its match for the band it was last tuned on would mute every other band
         if tuner.as_deref() == Some("1") {
+            let was_receiving = receiving(c);
             let _ = twice(c, "U TUNER 0");
+            pause(PTT_FRESH.as_millis() as u64);
+            if was_receiving && !receiving(c) {
+                return Err(if off_after_tuner(c) {
+                    Fail::Other("the radio keyed when the tuner was switched to bypass, so it was unkeyed and the scan stopped".into())
+                } else {
+                    self.stuck.store(true, Ordering::SeqCst);
+                    Fail::Other("the radio may still be transmitting after the tuner was switched: switch it off".into())
+                });
+            }
         }
         let bypassed = tuner
             .as_ref()
@@ -389,6 +442,7 @@ impl NoiseScan {
             let v = jsutil::number(&v);
             Ok(if v.is_nan() { 0.0 } else { v })
         };
+        before.insert("bands".into(), json!([]));
         lk(&self.s).before = Some(Value::Object(before.clone()));
         let mut band: Option<Option<&str>> = None;
         let mut held: Option<Instant> = None;
@@ -492,14 +546,21 @@ impl NoiseScan {
             end = "stopped";
         }
         let before = lk(&self.s).before.clone();
-        if let (Some(c), Some(snap), Some(before)) = (client, snap, before) {
+        let mut stuck = self.stuck.load(Ordering::SeqCst);
+        let at = client.as_ref().map(|c| (c.host.clone(), c.port));
+        let mut watch = None;
+        if let (false, Some(c), Some(snap), Some(before), Some(at)) =
+            (stuck, client, snap, before, at.clone())
+        {
             // never retuned under a transmission: if it does not stop, the saved settings put the radio back later
             let r = if wait_receiving(
                 &*c,
                 super::rig_scanner::receive_wait(app),
                 Duration::from_millis(300),
             ) {
-                put_back(app, &*c, &before, Some(&snap), true)
+                let (r, on, w) = put_back(app, self.rig, &*c, at, &before, Some(&snap), true);
+                (stuck, watch) = (on, w);
+                r
             } else {
                 Restored::failed(
                     "the radio was transmitting (or PTT could not be read), so it was not retuned: it is put back once it is receiving, if it is still where the scan left it",
@@ -513,7 +574,15 @@ impl NoiseScan {
             lk(&self.s).restore = Some(r);
         }
         job.close();
-        drop(lease);
+        if stuck {
+            // the lease goes straight on to it
+            rescue_with(app, self.rig, at, Some(lease));
+            drop(watch);
+        } else {
+            // a Halt's unkeys are over before anyone else may have the rig
+            drop(watch);
+            drop(lease);
+        }
         let finished = iso_from_ms(clock_ms(app));
         {
             let mut s = lk(&self.s);
@@ -580,6 +649,7 @@ pub fn start_scan(
             ..S::default()
         }),
         pending: Mutex::new(vec![]),
+        stuck: AtomicBool::new(false),
         done: Done::default(),
     });
     *slot = Some(sc.clone());
@@ -629,6 +699,7 @@ pub fn restore_leftover(app: &Arc<AppState>) -> R<Option<&'static str>> {
     let job = JobLink::new(app, rig);
     let done = (|| -> R<Option<&'static str>> {
         let c = job.link()?;
+        let at = (c.host.clone(), c.port);
         let c: &dyn Link = &*c;
         if !receiving(c) {
             return Ok(None); // transmitting, or no answer: next time
@@ -648,14 +719,22 @@ pub fn restore_leftover(app: &Arc<AppState>) -> R<Option<&'static str>> {
             clear()?;
             return Ok(Some("the radio was moved since the scan: left where it is"));
         }
-        let Ok(_lease) = acquire(app, rig, OWNER) else {
+        let Ok(lease) = acquire(app, rig, OWNER) else {
             return Ok(None);
         };
         if stepped {
             quiet(app, rig)?;
         }
         // never retuned: only the preamp, attenuator and tuner were changed
-        let r = put_back(app, c, b, None, stepped);
+        let (r, stuck, watch) = put_back(app, rig, c, at.clone(), b, None, stepped);
+        if stuck {
+            // first of all: a busy log must not stand in its way
+            rescue_with(app, rig, Some(at), Some(lease));
+            drop(watch);
+        } else {
+            drop(watch);
+            drop(lease);
+        }
         if r.ok {
             clear()?;
             if let Some(scan) = saved["scan"].as_i64().filter(|s| *s != 0) {
