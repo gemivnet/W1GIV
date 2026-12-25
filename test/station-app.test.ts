@@ -572,7 +572,7 @@ test('agent: an SSTV picture keys the radio, plays at WSJT-X\'s level, unkeys at
     await a.sstvStep();
     assert.equal(rig.st.ptt, 0, 'unkeyed when it ends');
     await a.sstvStep();
-    assert.deepEqual(reports.slice(0, 4), [undefined, { id: 5, state: 'playing' }, { id: 5, state: 'done' }, undefined]);
+    assert.deepEqual(reports.slice(0, 5), [undefined, { id: 5, state: 'playing' }, { id: 5, state: 'playing' }, { id: 5, state: 'done' }, undefined]);
   } finally { rig.close(); }
 });
 
@@ -684,14 +684,41 @@ test('agent: after a stop, keying makes no new try, so no T 1 reaches the radio 
 
 const pictures = (id: number) => readdirSync(tmpdir()).filter((f) => f.startsWith(`w1giv-sstv-${id}-${process.pid}-`));
 const sstvAgent = (port: number, id: number, more: Record<string, unknown> = {}) => {
-  let given = false;
+  // the first poll hands the picture out, the second is the app's last question before it keys
+  let given = 0;
   return agentWith((path) => {
     if (path === '/api/station/hello') return HELLO({ config: { radio: { model: 3070, port: '/dev/ttyUSB0', rigctldPort: port }, audio: { playback: 'radio-out', capture: 'radio-in' } } });
-    if (path === '/api/sstv/agent') { if (given) return { listen: false, ...more }; given = true; return { listen: false, job: { id, seconds: 60 } }; }
+    if (path === '/api/sstv/agent') { if (given++) return { listen: false, ...(given > 2 ? more : {}) }; return { listen: false, job: { id, seconds: 60 } }; }
     if (path === `/api/sstv/agent/wav/${id}`) return sstvWav(100);
     return {};
   });
 };
+
+for (const [how, answer, state] of [
+  ['stopped from the site', { listen: false, cancel: 9110 }, 'stopped'],
+  ['no answer from the server', Object.assign(new Error('down'), { status: 502 }), 'error'],
+] as const) test(`agent: a picture whose sound file took long never keys the radio: ${how} meanwhile`, async () => {
+  const rig = await fakeRigctld();
+  let fetched = false;
+  const said: unknown[] = [];
+  const { a, p } = agentWith((path, body) => {
+    if (path === '/api/station/hello') return HELLO({ config: { radio: { model: 3070, port: '/dev/ttyUSB0', rigctldPort: rig.port }, audio: { playback: 'radio-out', capture: 'radio-in' } } });
+    if (path === '/api/sstv/agent') { said.push((body as { playing?: unknown }).playing); return fetched ? answer : { listen: false, job: { id: 9110, seconds: 60 } }; }
+    // Stop is pressed, or the server goes away, while the file is on its way
+    if (path === '/api/sstv/agent/wav/9110') { fetched = true; return sstvWav(100); }
+    return {};
+  });
+  await a.helloStep();
+  a.stationOn = true;
+  try {
+    await a.sstvStep();
+    assert.deepEqual(said, [undefined, { id: 9110, state: 'playing' }], 'asked once more before the key');
+    assert.ok(!rig.st.log.includes('T 1'), 'never keyed');
+    assert.equal(a.sstv!.state, state);
+    assert.ok(!p.calls.some((c) => c.startsWith('play ')), 'nothing played');
+    assert.deepEqual(pictures(9110), []);
+  } finally { rig.close(); }
+});
 
 test('agent: a sound player that hangs does not keep the radio keyed', async () => {
   const rig = await fakeRigctld();

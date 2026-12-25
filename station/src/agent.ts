@@ -62,6 +62,9 @@ const RELEASE = /^\d+\.\d+\.\d+(-[\w.]+)?$/;
 /** Pictures sent since the start, for the names of their files. */
 let pictures = 0;
 
+/** The server's answer to the SSTV poll: `job` a picture to send, `cancel` the one to stop. */
+interface SstvAnswer { listen?: boolean; job?: { id: number; seconds: number }; cancel?: number; pollMs?: number }
+
 export class Agent {
   config: StationConfig = {};
   hello: HelloAnswer | null = null;
@@ -549,12 +552,34 @@ export class Agent {
     if (g < 1) for (let i = at + 8; i + 1 < wav.length; i += 2) wav.writeInt16LE(Math.round(wav.readInt16LE(i) * g), i);
     writeFileSync(path, wav);
     if (gone()) { try { unlinkSync(path); } catch { /* gone */ } return; }
+    // fetching can take up to 30 s and nothing was asked meanwhile: Stop or Halt may have been pressed. Without the
+    // server's word that the picture may still go out, nothing keys
+    let last: SstvAnswer;
+    try { last = await this.sstvPoll(3000); } catch (e) { return fail(`the server did not say it may still go out: ${(e as Error).message}`); }
+    if (gone()) { try { unlinkSync(path); } catch { /* gone */ } return; }
+    if (last.cancel === job.id) {
+      s.state = 'stopped'; s.error = 'stopped from the site';
+      log('sstv', `picture ${job.id} stopped from the site before it was keyed`);
+      try { unlinkSync(path); } catch { /* gone */ }
+      return;
+    }
     if (!(await this.ptt(true))) return fail(await this.unkeyed('the radio did not key (rigctld)'));
     if (gone()) { await this.ptt(false); return; }
     const e = await this.p.playStart(device, path).catch((x: Error) => x.message);
     if (e) return fail(await this.unkeyed(e));
     if (gone()) { await Promise.all([this.ptt(false), this.p.playStop().catch(() => {})]); return; }
     log('sstv', `picture ${job.id}: keyed, playing ${job.seconds} s at ${Math.round(20 * Math.log10(g) * 10) / 10} dB`);
+  }
+
+  private sstvPlaying() {
+    return this.sstv ? { id: this.sstv.id, state: this.sstv.state, ...(this.sstv.error ? { error: this.sstv.error } : {}) } : undefined;
+  }
+
+  /** Tell the server what this app does for SSTV and hear what it wants. Throws when it does not answer. */
+  private async sstvPoll(timeoutMs: number): Promise<SstvAnswer> {
+    const r: SstvAnswer = await this.client.call('/api/sstv/agent', { listening: this.sstvListen && this.noiseStarted, canPlay: !!this.config.audio?.playback && this.manage() && this.stationOn, device: this.config.audio?.capture ?? '', playing: this.sstvPlaying() }, timeoutMs);
+    this.sstvOk = this.now(); this.serverOk();
+    return r;
   }
 
   async sstvStep(): Promise<number> {
@@ -564,11 +589,10 @@ export class Agent {
       if (!st.playing) await this.sstvEnd(st.error ? 'error' : 'done', st.error || undefined);
       else if (this.now() - s.startedAt > (s.seconds + 10) * 1000) await this.sstvEnd('error', 'it ran past its length');
     }
-    const playing = this.sstv ? { id: this.sstv.id, state: this.sstv.state, ...(this.sstv.error ? { error: this.sstv.error } : {}) } : undefined;
-    let r: { listen?: boolean; job?: { id: number; seconds: number }; cancel?: number; pollMs?: number };
+    const playing = this.sstvPlaying();
+    let r: SstvAnswer;
     try {
-      r = await this.client.call('/api/sstv/agent', { listening: this.sstvListen && this.noiseStarted, canPlay: !!this.config.audio?.playback && this.manage() && this.stationOn, device: this.config.audio?.capture ?? '', playing }, 5000);
-      this.sstvOk = this.now(); this.serverOk();
+      r = await this.sstvPoll(5000);
     } catch {
       // the site is the operator's control: without it a picture stops within 10 s
       if (this.sstv?.state === 'playing' && this.now() - this.sstvOk > 10_000) await this.sstvEnd('stopped', 'the server stopped answering');
