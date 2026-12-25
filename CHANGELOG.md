@@ -1,5 +1,11 @@
 # w1giv
 
+## 1.15.1
+
+### Patch Changes
+
+- 9dd2ad4: SSTV: a picture stopped while the station computer is still fetching its sound file no longer keys the radio for a moment afterwards. The station app asks the server once more right before it keys, and without an answer it does not key.
+
 ## 1.15.0
 
 ### Minor Changes
