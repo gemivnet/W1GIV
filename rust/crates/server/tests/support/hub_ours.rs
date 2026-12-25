@@ -298,3 +298,13 @@ pub fn now_utc() -> (String, String) {
         format!("{:02}{:02}{:02}", t / 3600 % 24, t / 60 % 60, t % 60),
     )
 }
+
+impl Ours {
+    /// Links a WSJT-X and waits until every packet of it is handled. On a slow machine more than one is sent, and one
+    /// that comes late would undo what a test does next (it gives the link its port back, for one).
+    pub async fn connect(&self, s: &Status) {
+        Side::connect(self, s).await;
+        let (h, to) = (hub(self), self.wsjtx.sent());
+        wait_for("the packets of the link", || h.handled() >= to).await;
+    }
+}
