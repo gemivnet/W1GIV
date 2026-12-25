@@ -15,6 +15,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::broadcast;
 use w1giv_server::{Options, serve};
 
+#[path = "support/port.rs"]
+mod port;
 #[path = "support/ts.rs"]
 mod ts;
 use ts::harness::*;
@@ -220,14 +222,6 @@ struct Running {
     client: reqwest::Client,
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 async fn start(side: Side, baseline: &Path, dir: &Path, extra: &[(&str, String)]) -> Running {
     std::fs::create_dir_all(dir).unwrap();
     let db = dir.join("w1giv.sqlite");
@@ -238,7 +232,7 @@ async fn start(side: Side, baseline: &Path, dir: &Path, extra: &[(&str, String)]
     for (k, v) in extra {
         env.insert((*k).into(), v.clone());
     }
-    let front = free_port();
+    let front = port::free_port();
     if side == Side::Rust {
         env.insert("W1GIV_RUST_OWNS".into(), "spots".into());
         env.insert("W1GIV_RUST_URL".into(), format!("http://127.0.0.1:{front}"));
@@ -474,26 +468,43 @@ const QUERIES: [&str; 26] = [
     "/api/awards/place?call=W0ABC",
 ];
 
-/// The status says when each thing happened: those are the two servers' own moments.
+/// The status says when each thing happened: those are the two servers' own moments. Only `pota.lastSpot` can be a time
+/// from the feed, a whole minute; any other may fall on one by chance.
 fn untimed(v: &mut Value) {
+    untimed_in(v, false);
+}
+
+fn untimed_in(v: &mut Value, pota: bool) {
     match v {
         Value::Object(m) => {
             for (k, v) in m.iter_mut() {
                 if ["since", "okAt", "lastSpot"].contains(&k.as_str())
                     && v.is_string()
-                    && !v.as_str().unwrap().ends_with(":00.000Z")
+                    && !(pota && k == "lastSpot" && v.as_str().unwrap().ends_with(":00.000Z"))
                 {
                     *v = json!("<now>");
                 } else if k == "target" && v.as_str().is_some_and(|t| t.starts_with("127.0.0.1:")) {
                     *v = json!("<fake>");
                 } else {
-                    untimed(v);
+                    untimed_in(v, k == "pota");
                 }
             }
         }
-        Value::Array(a) => a.iter_mut().for_each(untimed),
+        Value::Array(a) => a.iter_mut().for_each(|v| untimed_in(v, false)),
         _ => {}
     }
+}
+
+#[test]
+fn a_moment_on_the_whole_minute_is_still_a_moment() {
+    let at = "2026-01-01T12:00:00.000Z";
+    let mut v = json!({"sources": {"rbn": {"okAt": at, "lastSpot": at}, "pota": {"okAt": at, "lastSpot": at}}, "lastSpot": at});
+    untimed(&mut v);
+    let now = "<now>";
+    assert_eq!(
+        v,
+        json!({"sources": {"rbn": {"okAt": now, "lastSpot": now}, "pota": {"okAt": now, "lastSpot": at}}, "lastSpot": now})
+    );
 }
 
 struct Seen {
@@ -1114,7 +1125,7 @@ async fn the_rust_server_gone_shows_in_the_feeds_and_they_come_back() {
         dx("K1ABC", "14025.0", "G4ABC", "CW", &ago(5)),
     ];
     let cluster = node(greeting, Manner::Prompts).await;
-    let front = free_port();
+    let front = port::free_port();
     let env = pair_env(&cluster, front, true);
     let ts = start_ts(&dir, true, &env);
     let server = apart(&env, &dir, ts.port, front).await.unwrap();
@@ -1188,7 +1199,7 @@ async fn a_unit_held_back_drops_its_login_and_differing_lists_never_start() {
         dir
     };
     let cluster = node(vec![], Manner::Prompts).await;
-    let front = free_port();
+    let front = port::free_port();
     let (at, to) = relay().await;
     let (with, without) = (
         pair_env(&cluster, front, true),
@@ -1216,7 +1227,7 @@ async fn a_unit_held_back_drops_its_login_and_differing_lists_never_start() {
 
     // lists that differ from the start: the Rust server does not start, so never a second login
     let cluster = node(vec![], Manner::Prompts).await;
-    let front = free_port();
+    let front = port::free_port();
     let (with, without) = (
         pair_env(&cluster, front, true),
         pair_env(&cluster, front, false),
@@ -1617,7 +1628,7 @@ async fn a_restart_in_the_middle_of_a_press_sends_no_second_spot() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(&baseline, dir.join("w1giv.sqlite")).unwrap();
     let cluster = node(vec![], Manner::Prompts).await;
-    let front = free_port();
+    let front = port::free_port();
     let env = pair_env(&cluster, front, true);
     let ts = start_ts(&dir, true, &env);
     let mut first = program(&env, &dir, ts.port, front);
@@ -1667,7 +1678,7 @@ async fn a_typescript_server_that_refuses_the_question_ends_the_second_login() {
         dir
     };
     let cluster = node(vec![], Manner::Prompts).await;
-    let front = free_port();
+    let front = port::free_port();
     let (at, to) = relay().await;
     let with = pair_env(&cluster, front, true);
     // told nothing: no list, no URL, and not the token

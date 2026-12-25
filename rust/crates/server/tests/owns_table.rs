@@ -2,6 +2,9 @@
 //! both, whichever starts first. The TypeScript side is its real start check (`checkOwnsAgree`, needs `tsx`) with a
 //! stand-in that then listens as the TypeScript server does; `W1GIV_SKIP_CONTRACT=1` skips it on purpose.
 
+#[path = "support/port.rs"]
+mod port;
+
 use axum::Router;
 use axum::body::Body;
 use axum::extract::State;
@@ -45,15 +48,6 @@ fn list(unit: &str, has: bool) -> Vec<String> {
         (_, false) => &[],
     };
     names.iter().map(|s| s.to_string()).collect()
-}
-
-async fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .await
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 
 /// The TypeScript server's start: its check, then it listens.
@@ -172,7 +166,7 @@ async fn case(unit: &str, ts_has: bool, rust_has: bool, rust_first: bool, told: 
     );
     let dir = tempfile::tempdir().unwrap();
     let (ts_list, rust_list) = (list(unit, ts_has), list(unit, rust_has));
-    let (rust_port, ts_port) = (free_port().await, free_port().await);
+    let (rust_port, ts_port) = (port::free_port(), port::free_port());
     let (rust, ts) = if rust_first {
         let rust = start_rust(dir.path(), &rust_list, rust_port, ts_port).await;
         let ts = start_ts(&ts_list, told, rust_port, ts_port).await;
