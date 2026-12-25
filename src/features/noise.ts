@@ -17,6 +17,7 @@
 //
 // Readings are the radio's own estimate: an S-meter is not a calibrated receiver, so dBm values are approximate
 // (S9 taken as -73 dBm). Comparisons with itself (band to band, hour to hour, before and after a change) hold up best.
+import { rustOwns } from '../owns.js';
 import type { Log } from '../db.js';
 import { clock } from '../extras.js';
 import { listVariants } from './perf.js';
@@ -667,8 +668,9 @@ CREATE INDEX IF NOT EXISTS noise_log_band ON noise_log(band, at);`,
     },
   ],
   start: (cfg, log) => {
+    const theirs = rustOwns('radio');
     // nothing scans at start: a row still marked as scanning was cut short by a restart
-    log.db.prepare("UPDATE noise_scans SET status = 'stopped', error = 'the server restarted during the scan' WHERE status = 'scanning'").run();
+    if (!theirs) log.db.prepare("UPDATE noise_scans SET status = 'stopped', error = 'the server restarted during the scan' WHERE status = 'scanning'").run();
     // a table from before the station column
     const cols = (t: string) => (log.db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((c) => c.name);
     if (!cols('noise_log').includes('station')) log.db.exec("ALTER TABLE noise_log ADD COLUMN station TEXT NOT NULL DEFAULT ''");
@@ -682,6 +684,7 @@ CREATE INDEX IF NOT EXISTS noise_log_band ON noise_log(band, at);`,
     if (!sc.includes('label')) log.db.exec('ALTER TABLE noise_scans ADD COLUMN label TEXT');
     if (!cols('noise_points').includes('audio')) log.db.exec('ALTER TABLE noise_points ADD COLUMN audio REAL');
     if (!cols('noise_log').includes('audio')) log.db.exec('ALTER TABLE noise_log ADD COLUMN audio REAL');
+    if (theirs) return () => {};
     const back = () => { void restoreLeftover(log).then((r) => { if (r) console.log(`noise scan left over: ${r}`); }); };
     const t = setTimeout(back, 15_000), iv = setInterval(back, 30_000);
     const stopLog = logger(log, () => hubs.get(log), () => liveStation(cfg.stations)?.id ?? '');

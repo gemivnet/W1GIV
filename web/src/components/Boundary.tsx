@@ -11,12 +11,12 @@ export class Boundary extends Component<{ name: string; children: ReactNode }, {
     if (!error) return this.props.children;
     const halt = () => wsjtxApi.halt('').then(() => this.setState({ said: 'Halt TX sent to WSJT-X.' }), (e: Error) => this.setState({ said: `Halt TX did not go through (${e.message}). Stop it in WSJT-X or at the radio.` }));
     return (
-      <div className="card" role="alert" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div className="ss-panel" role="alert" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
         <h1 style={{ fontSize: 20 }}>This page could not be shown</h1>
-        <div className="dim" style={{ fontSize: 13 }}>{error.message}</div>
+        <div className="ss-muted" style={{ fontSize: 13 }}>{error.message}</div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button className="btn br" onClick={() => void halt()}>Halt TX</button>
-          <button className="btn" onClick={() => location.reload()}>Reload</button>
+          <button className="ss-btn ss-btn-danger" onClick={() => void halt()}>Halt TX</button>
+          <button className="ss-btn" onClick={() => location.reload()}>Reload</button>
         </div>
         {said && <div role="status" style={{ fontSize: 13 }}>{said}</div>}
       </div>

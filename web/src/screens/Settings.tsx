@@ -31,20 +31,20 @@ function QrzBooks({ settings, onSaved }: { settings: Setting[]; onSaved: (s: Set
     setErr('');
     try { const r = await setupApi.save({ [`QRZ_LOGBOOK:${id}`]: value }); say(value ? 'QRZ Logbook key saved.' : 'QRZ Logbook unlinked.', { tone: 'ok' }); setKeys({ ...keys, [id]: '' }); state.reload(); onSaved(r.settings); } catch (x) { setErr((x as Error).message); }
   }
-  if (env) return <p className="dim" style={{ margin: 0 }}>Set by the server's environment (QRZ_LOGBOOKS).</p>;
+  if (env) return <p className="ss-muted" style={{ margin: 0 }}>Set by the server's environment (QRZ_LOGBOOKS).</p>;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       {stations.map((s) => (
         <form key={s.id} onSubmit={(e) => { e.preventDefault(); void save(s.id, keys[s.id] ?? ''); }} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <span style={{ flex: '0 0 180px', fontWeight: 500 }}>{s.name} <span className="dim">{s.callsign}</span></span>
-          <span className={linked.has(s.id) ? 'chip ok' : 'chip'}>{linked.has(s.id) ? 'Linked' : 'Not linked'}</span>
-          <input className="inp m" type="password" autoComplete="new-password" aria-label={`QRZ Logbook API key for ${s.name}`} placeholder={linked.has(s.id) ? 'New key' : 'API key from QRZ'} value={keys[s.id] ?? ''} onChange={(e) => setKeys({ ...keys, [s.id]: e.target.value })} style={{ flex: '1 1 200px' }} />
-          <button className="btn" type="submit" disabled={!(keys[s.id] ?? '').trim()}>Save</button>
-          {linked.has(s.id) && <button className="btn" type="button" onClick={() => void save(s.id, null)}>Unlink</button>}
+          <span style={{ flex: '0 0 180px', fontWeight: 500 }}>{s.name} <span className="ss-muted">{s.callsign}</span></span>
+          <span className={linked.has(s.id) ? 'ss-tag ss-good' : 'ss-tag'}>{linked.has(s.id) ? 'Linked' : 'Not linked'}</span>
+          <input className="ss-input m" type="password" autoComplete="new-password" aria-label={`QRZ Logbook API key for ${s.name}`} placeholder={linked.has(s.id) ? 'New key' : 'API key from QRZ'} value={keys[s.id] ?? ''} onChange={(e) => setKeys({ ...keys, [s.id]: e.target.value })} style={{ flex: '1 1 200px' }} />
+          <button className="ss-btn" type="submit" disabled={!(keys[s.id] ?? '').trim()}>Save</button>
+          {linked.has(s.id) && <button className="ss-btn" type="button" onClick={() => void save(s.id, null)}>Unlink</button>}
         </form>
       ))}
-      {!stations.length && <p className="dim" style={{ margin: 0 }}>Make a station profile first.</p>}
-      {err && <div role="alert" style={{ color: '#C8102E', fontSize: 13 }}>{err}</div>}
+      {!stations.length && <p className="ss-muted" style={{ margin: 0 }}>Make a station profile first.</p>}
+      {err && <div role="alert" style={{ color: 'var(--bad-ink)', fontSize: 13 }}>{err}</div>}
     </div>
   );
 }
@@ -65,37 +65,37 @@ export default function Settings() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 820 }}>
       <PageHeader title="Settings" sub={<>Logins, keys and server options. Values set in the server's environment win and are shown locked. <Link to="/setup">Open the setup steps</Link></>} />
       {restart.size > 0 && (
-        <div className="card" role="status" style={{ padding: '12px 16px', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', borderColor: '#B25000' }}>
+        <div className="ss-panel" role="status" style={{ padding: '12px 16px', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', borderColor: 'var(--warn-ink)' }}>
           <span style={{ flex: 1 }}>A restart applies: {[...restart].map((k) => list?.find((s) => s.key === k)?.label ?? k).join(', ')}.</span>
-          {load.data?.supervised ? <button className="btn bp" onClick={() => void doRestart()}>Restart now</button> : <span className="dim">Restart the server to apply.</span>}
+          {load.data?.supervised ? <button className="ss-btn ss-btn-primary" onClick={() => void doRestart()}>Restart now</button> : <span className="ss-muted">Restart the server to apply.</span>}
         </div>
       )}
       {load.error && <Failed error={load.error} retry={load.reload} />}
       {!list && !load.error && <Loading />}
       {list && GROUPS.map((g) => (
-        <section key={g.title} className="card" aria-label={g.title} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div><h2 style={{ margin: 0, fontSize: 15 }}>{g.title}</h2><div className="dim" style={{ fontSize: 13 }}>{g.sub}</div></div>
+        <section key={g.title} className="ss-panel" aria-label={g.title} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div><h2 style={{ margin: 0, fontSize: 15 }}>{g.title}</h2><div className="ss-muted" style={{ fontSize: 13 }}>{g.sub}</div></div>
           <SettingsForm settings={list} keys={g.keys} onSaved={(s, r) => { setSettings(s); if (r.length) setRestart(new Set([...restart, ...r])); }} />
         </section>
       ))}
       {list && (
-        <section className="card" aria-label="QRZ Logbook keys" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div><h2 style={{ margin: 0, fontSize: 15 }}>QRZ Logbook keys</h2><div className="dim" style={{ fontSize: 13 }}>One QRZ logbook per station profile. The key is on QRZ.com, Logbook, Settings.</div></div>
+        <section className="ss-panel" aria-label="QRZ Logbook keys" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div><h2 style={{ margin: 0, fontSize: 15 }}>QRZ Logbook keys</h2><div className="ss-muted" style={{ fontSize: 13 }}>One QRZ logbook per station profile. The key is on QRZ.com, Logbook, Settings.</div></div>
           <QrzBooks settings={list} onSaved={setSettings} />
         </section>
       )}
-      <section className="card" aria-label="About this server" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <section className="ss-panel" aria-label="About this server" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 6 }}>
         <h2 style={{ margin: 0, fontSize: 15 }}>About</h2>
         {version.data ? (
           <div>W1GIV {version.data.version}{version.data.commit ? ` (${version.data.commit.slice(0, 7)})` : ''} · database schema {version.data.schema}</div>
-        ) : <div className="dim">Checking the version…</div>}
+        ) : <div className="ss-muted">Checking the version…</div>}
         <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 13 }}>
           {version.data && isRelease(version.data.version) && <a href={releaseUrl(version.data.version)} target="_blank" rel="noreferrer">Release notes</a>}
           <a href={DOCS_URL} target="_blank" rel="noreferrer">Documentation</a>
           <a href={version.data?.source ?? REPO_URL} target="_blank" rel="noreferrer">Source code of this version (AGPL-3.0)</a>
           <a href="/licenses" target="_blank" rel="noreferrer">Third-party licenses</a>
         </div>
-        <div className="dim" style={{ fontSize: 12 }}>W1GIV is an independent project. It is not affiliated with or endorsed by ARRL, QRZ.com, Club Log, HamQTH, World Radio League, the WSJT-X developers, Icom or any other organization named here. Logbook of The World, LoTW and ARRL are marks of the American Radio Relay League. WSJT-X is free software by Joe Taylor, K1JT, and contributors, under the GNU GPL v3.</div>
+        <div className="ss-muted" style={{ fontSize: 12 }}>W1GIV is an independent project. It is not affiliated with or endorsed by ARRL, QRZ.com, Club Log, HamQTH, World Radio League, the WSJT-X developers, Icom or any other organization named here. Logbook of The World, LoTW and ARRL are marks of the American Radio Relay League. WSJT-X is free software by Joe Taylor, K1JT, and contributors, under the GNU GPL v3.</div>
       </section>
     </div>
   );

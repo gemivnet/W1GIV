@@ -1,6 +1,6 @@
 // What strangers write on the DX cluster and POTA must not freeze the server or break the feed, and "Spot me" sends one
 // spot and says what became of it. The cluster is a fake on loopback; nothing else is contacted.
-import { createServer, type Socket } from 'node:net';
+import { createServer, Socket } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -164,17 +164,21 @@ test('a node that hangs up before the login leaves no way to write to it', async
   } finally { stop(); node.close(); log.close(); delete process.env.W1GIV_DXCLUSTER; delete process.env.W1GIV_POTA; }
 });
 
-test('a node that never stops sending leaves the server time for everything else', async () => {
+test('a node that never stops sending is paused, so the server has time for everything else', async () => {
   const line = 'DX de K1ABC:     14074.0  N0CALL       FT8   -10 dB  tnx                    1825Z\r\n'.repeat(800);
-  let flood = true, sent = 0;
-  await cluster(() => {}, async () => {
-    let busy = 0;
-    const from = performance.now(), cpu = process.cpuUsage();
-    let turns = 0;
-    while (performance.now() - from < 1500) { await new Promise((r) => setTimeout(r, 5)); turns++; }
-    const used = process.cpuUsage(cpu); busy = (used.user + used.system) / 1000 / (performance.now() - from);
-    flood = false;
-    assert.ok(sent > 10, `the node got ${sent} chunks through`);
-    assert.ok(busy < 0.8 && turns > 60, `busy ${(busy * 100).toFixed(0)} % of the time, ${turns} turns for everything else in 1.5 s`);
-  }, (s) => { const more = () => { if (!flood || s.destroyed) return; sent++; if (s.write(line)) setImmediate(more); else s.once('drain', more); }; more(); });
+  let flood = true, pauses = 0, resumes = 0, turns = 0;
+  // counted, not timed: how busy a processor gets depends on the machine
+  const { pause, resume } = Socket.prototype;
+  Socket.prototype.pause = function (this: Socket) { pauses++; return pause.call(this); };
+  Socket.prototype.resume = function (this: Socket) { resumes++; return resume.call(this); };
+  try {
+    await cluster(() => {}, async () => {
+      const p = pauses, r = resumes;
+      for (let i = 0; i < 2000 && pauses - p < 10; i++) { await new Promise((x) => setTimeout(x, 5)); turns++; }
+      flood = false;
+      assert.ok(pauses - p >= 10, `paused ${pauses - p} times`);
+      assert.ok(resumes - r >= 9, `and went on ${resumes - r} times`);
+      assert.ok(turns >= 10, `${turns} turns for everything else in ten pauses`);
+    }, (s) => { const more = () => { if (!flood || s.destroyed) return; if (s.write(line)) setImmediate(more); else s.once('drain', more); }; more(); });
+  } finally { Object.assign(Socket.prototype, { pause, resume }); }
 });

@@ -6,6 +6,7 @@
 // writes have their own budgets: 120 and 60 a minute, 20,000 and 5,000 a day; a 429 says how long in Retry-After. The key
 // goes in the header only, and redact() takes it out of any message that is kept.
 
+import { LockLost } from '../locks.js';
 import { scryptSync } from 'node:crypto';
 import { USER_AGENT } from '../qrzlog/client.js';
 
@@ -53,6 +54,6 @@ export class Wrl {
   }
 
   private async send(url: string, init: RequestInit): Promise<Response> {
-    try { return await this.fetchImpl(url, init); } catch (e) { throw new WrlError(`World Radio League did not answer: ${this.redact((e as Error).message)}`, 0); }
+    try { return await this.fetchImpl(url, init); } catch (e) { if (e instanceof LockLost) throw e; throw new WrlError(`World Radio League did not answer: ${this.redact((e as Error).message)}`, 0); }
   }
 }

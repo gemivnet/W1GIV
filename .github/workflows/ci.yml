@@ -96,10 +96,11 @@ jobs:
             echo "::error::A private file is in the pull request"; bad=1
           fi
           # added lines only; example.com, the RFC 5737 documentation addresses and bot addresses are fine
+          # so are 172.16.0.0 and 192.168.0.0: the names of the RFC 1918 ranges, not a machine's address
           hits=$(git diff -U0 "$base...HEAD" -- . ':!yarn.lock' | grep -a '^+[^+]' \
             | grep -aoiE '[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|\b(10\.[0-9]+|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]+\.[0-9]+\b' \
             | grep -viE '@(example\.(com|org|net)|users\.noreply\.github\.com|noreply\.anthropic\.com|arrl\.org)$|^noreply@|^git@github\.com$' \
-            | grep -vE '^(10\.0\.0\.[0-9]+|192\.168\.1\.[0-9]+|172\.17\.0\.1)$' | sort -u || true)
+            | grep -vE '^(10\.0\.0\.[0-9]+|192\.168\.1\.[0-9]+|172\.17\.0\.1|172\.16\.0\.0|192\.168\.0\.0)$' | sort -u || true)
           if [ -n "$hits" ]; then echo "::error::Looks like personal data: $hits"; bad=1; fi
           exit $bad
 
@@ -129,7 +130,7 @@ jobs:
           curl -sf http://127.0.0.1:8080/licenses | grep -q 'TrustedQSL'
           curl -sf http://127.0.0.1:8080/licenses/w1giv | grep -q 'GNU AFFERO'
           curl -sf http://127.0.0.1:8080/ | grep -q '<div id="root">'
-          curl -sfI http://127.0.0.1:8080/fonts.css | grep -qi 'text/css'
+          curl -sfI http://127.0.0.1:8080/stylesheet.css | grep -qi 'text/css'
           curl -sf http://127.0.0.1:8080/api/setup | grep -q '"needed":true'
           docker exec w1giv tqsl-crq list
           docker logs w1giv
@@ -197,6 +198,123 @@ jobs:
           docker exec w1giv tqsl-crq list
       - name: headless WSJT-X (aarch64 build) decodes FT8 and takes the AT-SPI presses (Rig None, nothing keys)
         run: station/linux/smoke/run.sh w1giv-station:arm64
+
+  rust:
+    name: rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: toolchain (rustup is on the runner image)
+        run: |
+          rustup toolchain install stable --profile minimal -c clippy,rustfmt
+          rustup default stable
+          rustup target add wasm32-unknown-unknown x86_64-pc-windows-gnu
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --exclude w1giv-web --all-targets -- -D warnings
+      - name: the web app and core build for the browser
+        run: cargo build -p w1giv-web -p w1giv-core --target wasm32-unknown-unknown
+      - name: the station app's Windows code compiles
+        run: cargo check -p w1giv-station --target x86_64-pc-windows-gnu
+      # The headless station image with the Rust station app, built beside the TypeScript one (station-image) and
+      # tried with the same smoke test. Not a release image.
+      - name: "Docker Hub: pull anonymously if the runner's own login is refused"
+        working-directory: .
+        run: docker pull -q moby/buildkit:buildx-stable-1 >/dev/null 2>&1 || { echo "Docker Hub refused the runner's login, logging out"; docker logout; }
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: station/linux/Dockerfile.rust
+          load: true
+          tags: w1giv-station-rust:ci
+          cache-from: type=gha,scope=station-rust
+          cache-to: type=gha,mode=max,scope=station-rust
+      - name: the Rust station image reports its version, decodes FT8, reports over UDP and takes the AT-SPI presses (Rig None, nothing keys)
+        working-directory: .
+        run: |
+          v=$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' package.json | head -n1)
+          docker run --rm w1giv-station-rust:ci version | tee /dev/stderr | grep -q "$v"
+          station/linux/smoke/run.sh w1giv-station-rust:ci
+
+  rust-tests:
+    name: rust-tests (${{ matrix.group }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [services, lotw, feeds, rest]
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: toolchain (rustup is on the runner image)
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      # the contract and differential tests run the TypeScript server beside the Rust one (tsx)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: corepack enable
+        working-directory: .
+      - run: yarn install --immutable
+        working-directory: .
+      - run: ./ci-tests.sh ${{ matrix.group }}
+
+  rust-windows:
+    name: rust-windows
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: toolchain (rustup is on the runner image)
+        run: |
+          rustup toolchain install stable --profile minimal -c clippy
+          rustup default stable
+      - name: the station app's tests on Windows
+        run: cargo test -p w1giv-station
+      - name: release build, with the version the TypeScript app gets (package.json)
+        shell: pwsh
+        run: |
+          $v = (Get-Content ../package.json -Raw | ConvertFrom-Json).version
+          $env:W1GIV_STATION_VERSION = $v
+          cargo build -p w1giv-station --release --locked
+          if ($LASTEXITCODE) { exit 1 }
+          $out = & target\release\w1giv-station.exe version
+          $out
+          if (-not ("$out" -match [regex]::Escape($v))) { throw "the binary does not report version $v" }
+          "W1GIV_VERSION=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: the Rust preview installer (Inno Setup, same as the windows job)
+        shell: pwsh
+        working-directory: .
+        run: |
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress | Out-Null
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "/DVersion=$env:W1GIV_VERSION" station\windows\installer-rust.iss
+          if ($LASTEXITCODE) { throw "ISCC failed ($LASTEXITCODE)" }
+      - name: silent install, self-test, silent uninstall (nothing of the live app touched)
+        shell: pwsh
+        working-directory: .
+        run: ./station/windows/check-install-rust.ps1 -Installer (Get-ChildItem station/dist/W1GIV-Station-Rust-Preview-Setup-*.exe).FullName
+      # a workflow artifact only, never a release asset
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer-rust-preview
+          path: station/dist/W1GIV-Station-Rust-Preview-Setup-*.exe
+          retention-days: 7
 
   windows:
     name: windows

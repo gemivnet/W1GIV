@@ -9,7 +9,7 @@ import { isBusy, shortWaits } from '../src/dbsafe.ts';
 import { parseStations, type Config } from '../src/config.ts';
 import { applySchemas } from '../src/features/index.ts';
 import { cabrillo, createSession, deleteQso, editQso, getSession, logQso, sessionView, setWindow, updateSession } from '../src/features/contest.ts';
-import { addScan, queueCard, updateCard } from '../src/features/qsl.ts';
+import { addScan, qsl, queueCard, updateCard } from '../src/features/qsl.ts';
 import { logOrHold } from '../src/features/wsjtx.ts';
 
 const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
@@ -219,4 +219,28 @@ test('null for a title, reason, note or via means empty', () => {
   const c = updateCard(log, card.id, { via: null, reason: null, note: null });
   assert.deepEqual([c.via, c.reason, c.note], ['', '', '']);
   assert.equal(queueCard(log, { qsoId: q.qsoId!, via: null }).via, '');
+});
+
+const route = (method: string, path: string) => qsl.routes!.find((r) => r.method === method && (typeof r.path === 'string' ? r.path === path : r.path.test(path)))!;
+const call = (log: Log, method: string, path: string, body: unknown, dataDir = '') => route(method, path).handle({
+  cfg: { ...cfg, dataDir }, log, params: { id: path.split('/').at(-1) }, body: async () => body,
+} as never);
+
+test('QSL settings are all checked before any is saved', async () => {
+  const log = fresh();
+  await call(log, 'PUT', '/api/qsl/settings', { returnAddress: 'kept', postageUs: 80 });
+  await call(log, 'PUT', '/api/qsl/settings', { returnAddress: 'new', postageUs: 90, postageIntl: 0 });
+  assert.deepEqual([log.getState('qsl.return'), log.getState('qsl.postage.us')], ['kept', '80']);
+  await call(log, 'PUT', '/api/qsl/settings', { returnAddress: null });
+  assert.equal(log.getState('qsl.return'), '');
+});
+
+test('a scan that cannot be deleted keeps its picture', async () => {
+  const log = fresh();
+  const dir = mkdtempSync(join(tmpdir(), 'w1giv-scan-'));
+  const sc = addScan(log, dir, { image: `data:image/png;base64,${PNG.toString('base64')}` });
+  log.db.exec("CREATE TRIGGER keep BEFORE DELETE ON qsl_scans BEGIN SELECT RAISE(ABORT, 'no'); END");
+  await assert.rejects(async () => call(log, 'DELETE', `/api/qsl/scans/${sc.id}`, {}, dir), /no/);
+  assert.deepEqual(readdirSync(join(dir, 'qsl-scans')), [`${sc.id}.png`]);
+  rmSync(dir, { recursive: true, force: true });
 });

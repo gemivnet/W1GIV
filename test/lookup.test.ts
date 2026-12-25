@@ -250,3 +250,14 @@ test('what the cache holds is answered at once, also when it is due to be asked 
   assert.equal(lookupCached(log, 'N0OLD')!.stale, true);
   for (const c of ['K0BAD', 'K0NON', 'W0CLB']) assert.equal(lookupCached(log, c), null, c);
 });
+
+test('a QRZ error text never shows the password or the session key', async () => {
+  const pass = 'inv ented:&pw'; // gitleaks:allow (invented)
+  const xml = (session: string) => new Response(`<?xml version="1.0"?><QRZDatabase><Session>${session}</Session></QRZDatabase>`);
+  const echo = 'no inv ented:&amp;pw, inv+ented%3A%26pw, inv%20ented%3a%26pw';
+  const bad = new Qrz('N0CALL', pass, async () => xml(`<Error>${echo}</Error>`));
+  await assert.rejects(bad.lookup('K1ABC'), (e: Error) => !/ented/.test(e.message) && e.message.includes('[hidden]'));
+  let n = 0;
+  const later = new Qrz('N0CALL', pass, async () => (n++ ? xml('<Key>sess-invented-1</Key><Error>odd: sess-invented-1 and inv+ented%3A%26pw</Error>') : xml('<Key>sess-invented-1</Key>')));
+  await assert.rejects(later.lookup('K1ABC'), (e: Error) => e.message === 'QRZ: odd: [hidden] and [hidden]');
+});

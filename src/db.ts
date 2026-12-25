@@ -16,6 +16,8 @@ import { inTx, rollback } from './dbsafe.js';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { hostname } from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { beatMs, lockLive, rowOf, isStopping } from './locks.js';
 import { dirname } from 'node:path';
 import type { AdifRecord } from './adif.js';
 import type { Station } from './config.js';
@@ -979,29 +981,89 @@ export class Log {
     return Number(r.changes);
   }
 
-  /** Cross-process lock (CLI and server share the database). Returns false if someone else holds it. */
+  /** The locks this process holds, each with the timer that renews its beat. */
+  private beats = new Map<string, { id: string; timer: NodeJS.Timeout }>();
+
+  /** Cross-process lock (CLI, server and Rust server share the database; `src/locks.ts`). False if someone else holds it. */
   tryLock(name: string, staleMinutes = 120): boolean {
+    if (isStopping()) return false;
     this.db.exec('BEGIN IMMEDIATE');
+    let id: string;
     try {
       const cur = this.getState(`lock.${name}`);
       if (cur) {
-        const { at } = JSON.parse(cur) as { at: string };
-        if (Date.now() - Date.parse(at) < staleMinutes * 60_000) { this.db.exec('COMMIT'); return false; }
+        const row = JSON.parse(cur) as { at: string; beat?: string };
+        if (lockLive(row, staleMinutes)) { this.db.exec('COMMIT'); return false; }
       }
-      this.setState(`lock.${name}`, JSON.stringify({ at: new Date().toISOString(), pid: process.pid, host: hostname() }));
+      id = randomUUID();
+      const now = new Date().toISOString();
+      this.setState(`lock.${name}`, JSON.stringify({ at: now, pid: process.pid, host: hostname(), id, beat: now }));
       this.db.exec('COMMIT');
-      return true;
     } catch (e) {
       rollback(this.db);
       throw e;
     }
+    this.stopBeat(name);
+    const timer = setInterval(() => this.beat(name, id), beatMs());
+    timer.unref();
+    this.beats.set(name, { id, timer });
+    return true;
   }
 
+  /** Whether this process took the lock and has not given it up (the row may say otherwise: stillMine). */
+  holdsLock(name: string): boolean { return this.beats.has(name); }
+
+  /** Whether this process still holds the lock, by its row; renews the beat when it does. */
+  stillMine(name: string): boolean {
+    const id = this.beats.get(name)?.id;
+    if (id === undefined) return false;
+    return inTx(this.db, () => {
+      const k = `lock.${name}`, cur = this.getState(k), row = cur ? rowOf(cur) : null;
+      if (row?.id !== id) return false;
+      this.setState(k, JSON.stringify({ ...row, beat: new Date().toISOString() }));
+      return true;
+    });
+  }
+
+  /** Renew every held beat now (after a long wait for the log, before anyone else reads the old one). */
+  renewBeats(): void { for (const [name, b] of this.beats) this.beat(name, b.id); }
+
+  private beat(name: string, id: string): void {
+    const k = `lock.${name}`;
+    try {
+      const cur = this.getState(k), row = cur ? rowOf(cur) : null;
+      // released, or taken over after a long silence: no more beats, but the id is kept so unlock leaves their row alone
+      if (row?.id !== id) return clearInterval(this.beats.get(name)?.timer);
+      this.db.prepare('UPDATE state SET v = ? WHERE k = ? AND v = ?').run(JSON.stringify({ ...row, beat: new Date().toISOString() }), k, cur!);
+    } catch {
+      // the log is busy (or closing): tried again soon, so the beat is not left old once the log is free
+      setTimeout(() => { if (this.beats.get(name)?.id === id && this.db.isOpen) this.beat(name, id); }, 1000).unref();
+    }
+  }
+
+  private stopBeat(name: string): void {
+    const b = this.beats.get(name);
+    if (b) clearInterval(b.timer);
+    this.beats.delete(name);
+  }
+
+  /** Whether this process took the lock row with this id. */
+  holds(name: string, id: string | undefined): boolean { return id !== undefined && this.beats.get(name)?.id === id; }
+
+  stopBeats(): void { for (const name of [...this.beats.keys()]) this.stopBeat(name); }
+
   unlock(name: string): void {
-    const k = `lock.${name}`, mine = this.getState(k);
+    const k = `lock.${name}`, id = this.beats.get(name)?.id;
+    this.stopBeat(name);
+    // without the id it was taken with there is nothing here to give up: the row there is somebody else's
+    if (id === undefined) return;
     const free = () => {
-      // the log can be busy at this very moment: a lock left behind would stop every sync for two hours
-      try { this.db.prepare('DELETE FROM state WHERE k = ? AND v = ?').run(k, mine ?? ''); } catch (e) {
+      // the log can be busy at this very moment: a lock left behind would stop every sync for two minutes
+      try {
+        const cur = this.getState(k);
+        // a row another process has taken since is theirs
+        if (cur && (id === undefined || rowOf(cur)?.id === id)) this.db.prepare('DELETE FROM state WHERE k = ? AND v = ?').run(k, cur);
+      } catch (e) {
         if (!/locked|busy/i.test((e as Error).message)) throw e;
         setTimeout(free, 500);
       }

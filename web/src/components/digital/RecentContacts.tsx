@@ -39,9 +39,9 @@ export function RecentContacts({ inst, bump }: { inst: WInstance | undefined; bu
   useEffect(() => () => clearTimeout(timer.current), []);
   const line: React.CSSProperties = { fontSize: 12, color: 'var(--muted)' };
   return (
-    <section className="card" aria-label="Recent contacts" style={{ padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 2, maxWidth: inst ? undefined : 720 }}>
+    <section className="ss-panel" aria-label="Recent contacts" style={{ padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 2, maxWidth: inst ? undefined : 720 }}>
       <div style={{ display: 'flex', alignItems: 'center' }}><h2 style={{ fontSize: 13, margin: 0 }}>Recent contacts</h2><div style={{ flex: 1 }} /><a href="/logbook" style={{ fontSize: 12 }}>{list.data ? `All ${list.data.total.toLocaleString('en-US')} QSOs` : 'Logbook'}</a></div>
-      {inst?.logged.filter((l) => !l.id).map((l, i) => <div key={`held${i}`} style={{ fontSize: 12, color: '#9A3D00' }}><CallLink call={l.call} /> held, not logged yet: {l.error}</div>)}
+      {inst?.logged.filter((l) => !l.id).map((l, i) => <div key={`held${i}`} style={{ fontSize: 12, color: 'var(--warn-ink)' }}><CallLink call={l.call} /> held, not logged yet: {l.error}</div>)}
       {list.error ? <div style={line}>Could not load: {list.error}</div>
         : !list.data ? <div style={line}>Loading…</div>
         : list.data.rows.length === 0 ? <div style={line}>No contacts in the log yet.</div>
@@ -50,7 +50,7 @@ export function RecentContacts({ inst, bump }: { inst: WInstance | undefined; bu
           const isNew = fresh.has(q.id);
           return (
             <QsoRow key={q.id} id={q.id} className={isNew ? 'qso-new' : undefined} style={{ fontSize: 12, lineHeight: '18px', display: 'flex', justifyContent: 'space-between', gap: 10, padding: '0 6px', borderRadius: 5 }}>
-              <span style={{ whiteSpace: 'nowrap' }}><CallLink call={q.call} />{isNew && <span className="chip ok" style={{ marginLeft: 6 }}>logged</span>}</span>
+              <span style={{ whiteSpace: 'nowrap' }}><CallLink call={q.call} />{isNew && <span className="ss-tag ss-good" style={{ marginLeft: 6 }}>logged</span>}</span>
               <span className="dg-ell" style={{ color: 'var(--muted)' }}>{[`${q.time.slice(11, 16)} UTC`, q.band.toLowerCase(), q.mode, ...parts].join(' · ')}</span>
             </QsoRow>
           );

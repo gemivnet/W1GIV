@@ -14,11 +14,13 @@
 
 import { rollback } from '../dbsafe.js';
 import { noStations, type Config, type Station } from '../config.js';
+import { notGet, ownedFetch } from '../locks.js';
 import { uploadProblem, Log } from '../db.js';
 import { logRows, MASS_DELETE, offReason, type LogRow } from '../clublog/sync.js';
 import { qrzAdif } from '../qrzlog/record.js';
 import { keyId, Wrl, WrlError, type Reply } from './client.js';
 import { metres, wrlAdif, wrlChanges, wrlContact, type WrlContact } from './record.js';
+import { gapMs } from '../gap.js';
 
 /** New QSOs sent one at a time; more go as one file. */
 export const FILE_AT = 200;
@@ -96,6 +98,7 @@ export async function wrlSync(cfg: Config, log: Log, opts: RunOpts = {}): Promis
   const none = noStations(cfg, log);
   if (none) throw new Error(none);
   if (!log.tryLock('wrl')) throw new Error('another World Radio League sync is running (lock in the state table)');
+  opts = { ...opts, fetchImpl: ownedFetch(log, 'wrl', notGet, opts.fetchImpl) };
   try { return await run(cfg, log, key, opts, now); } finally { log.unlock('wrl'); }
 }
 
@@ -105,11 +108,11 @@ async function run(cfg: Config, log: Log, key: string, opts: RunOpts, now: () =>
   let requests = 0;
   const call = async <T,>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<Reply<T>> => {
     for (let tries = 0; ; tries++) {
-      if (requests++ > 0) await sleep(opts.gapMs ?? (method === 'GET' ? READ_MS : WRITE_MS));
+      if (requests++ > 0) await sleep(opts.gapMs ?? gapMs(method === 'GET' ? READ_MS : WRITE_MS));
       try { return await api.request<T>(method, path, body); } catch (e) {
         // the minute's budget, shared with the account's other programs: wait it out; a spent day ends the run
         if (!(e instanceof WrlError) || e.status !== 429 || (e.retryAfterS ?? 999) > 90 || tries >= 2) throw e;
-        await sleep(opts.gapMs ?? e.retryAfterS! * 1000);
+        await sleep(opts.gapMs ?? gapMs(e.retryAfterS! * 1000));
       }
     }
   };
@@ -125,6 +128,9 @@ async function run(cfg: Config, log: Log, key: string, opts: RunOpts, now: () =>
 
   const reasons = new Map<string, number>();
   const save = (it: Item, o: { id: string | null; book?: string | null; error?: string }): void => {
+    // marked only as it was read: another run may have written this row meanwhile
+    const cur = log.db.prepare('SELECT wrl_id, book, sent, status FROM wrl_qsos WHERE qso_id = ?').get(it.id) as Pick<Prev, 'wrl_id' | 'book' | 'sent' | 'status'> | undefined;
+    if (cur && (!it.prev || cur.wrl_id !== it.prev.wrl_id || cur.book !== it.prev.book || cur.sent !== it.prev.sent || cur.status !== it.prev.status)) return;
     log.db.prepare(`INSERT INTO wrl_qsos (qso_id, wrl_id, book, sent, status, uploaded_at, error) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(qso_id) DO UPDATE SET wrl_id = excluded.wrl_id, book = excluded.book, sent = excluded.sent, status = excluded.status, uploaded_at = excluded.uploaded_at, error = excluded.error`)
       .run(it.id, o.id, o.id ? o.book ?? null : null, it.sent, o.error ? 'error' : 'uploaded', o.error ? it.prev?.uploaded_at ?? null : now().toISOString(), o.error ?? null);
@@ -169,7 +175,7 @@ async function run(cfg: Config, log: Log, key: string, opts: RunOpts, now: () =>
     const until = Date.now() + IMPORT_MS;
     do {
       if (Date.now() > until) throw new Error('World Radio League is still importing the log: the next run looks again');
-      await sleep(opts.gapMs ?? 5000);
+      await sleep(opts.gapMs ?? gapMs(5000));
       st = (await call<Import>('GET', `/v1/imports/${start.id}`)).data;
     } while (['awaiting_upload', 'uploaded', 'queued', 'processing'].includes(st.status));
     const done = st.status.startsWith('complete');

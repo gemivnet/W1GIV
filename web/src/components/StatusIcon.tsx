@@ -13,7 +13,7 @@ const PATHS: Record<StateKind, string> = {
   off: 'M6 12h12',
   problem: 'M12 5v8.5 M12 18.5h.01',
 };
-const CLS: Record<StateKind, string> = { confirmed: 'ok', matched: 'info', there: 'info', sent: 'info', waiting: 'warn', off: '', problem: 'bad' };
+const CLS: Record<StateKind, string> = { confirmed: 'ss-good', matched: 'ss-info', there: 'ss-info', sent: 'ss-info', waiting: 'ss-warn', off: '', problem: 'ss-bad' };
 
 const Box = ({ kind }: { kind: StateKind }) => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={kind === 'confirmed' || kind === 'problem' ? 3 : 2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PATHS[kind]} /></svg>
@@ -22,7 +22,7 @@ const box = { width: 24, height: 22, padding: 0, justifyContent: 'center' } as c
 
 export function StatusIcon({ service, state }: { service: string; state: ServiceState | null }) {
   if (!state) return null;
-  return <span role="img" className={`chip ${CLS[state.kind]}`} style={box} aria-label={`${service}: ${state.label}`} title={`${service}: ${state.label}. ${state.title}`}><Box kind={state.kind} /></span>;
+  return <span role="img" className={`ss-tag ${CLS[state.kind]}`} style={box} aria-label={`${service}: ${state.label}`} title={`${service}: ${state.label}. ${state.title}`}><Box kind={state.kind} /></span>;
 }
 
 const KEY: [StateKind, string][] = [['confirmed', 'Confirmed'], ['matched', 'In their log too, not a confirmation'], ['there', 'Uploaded, nothing from them yet'], ['sent', 'Sent to LoTW, not seen there yet'], ['waiting', 'To upload'], ['off', 'Stays off'], ['problem', 'Problem']];
@@ -30,7 +30,7 @@ const KEY: [StateKind, string][] = [['confirmed', 'Confirmed'], ['matched', 'In 
 export function StatusKey({ matches }: { matches: boolean }) {
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', padding: '10px 14px 0', fontSize: 12, color: 'var(--muted)' }}>
-      {KEY.filter(([k]) => k !== 'matched' || matches).map(([k, text]) => <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><span className={`chip ${CLS[k]}`} style={box}><Box kind={k} /></span>{text}</span>)}
+      {KEY.filter(([k]) => k !== 'matched' || matches).map(([k, text]) => <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><span className={`ss-tag ${CLS[k]}`} style={box}><Box kind={k} /></span>{text}</span>)}
     </div>
   );
 }

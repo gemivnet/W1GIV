@@ -34,11 +34,11 @@ export function SyncBanner() {
   }
 
   return (
-    <div role="alert" className="warn" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '8px 12px', borderRadius: 10, fontSize: 13, border: '1px solid #F3C79A' }}>
+    <div role="alert" className="ss-warn" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '8px 12px', borderRadius: 10, fontSize: 13, border: '1px solid var(--warn-ink)' }}>
       <span style={{ flex: '1 1 260px' }}>
         {what} failed {ago(sync.finished)}: {reason}.{waiting > 0 && ` ${n(waiting)} QSO${waiting === 1 ? '' : 's'} waiting.`}
       </span>
-      <button type="button" className="btn" disabled={busy} onClick={() => void retry()}>{busy ? 'Retrying' : 'Retry'}</button>
+      <button type="button" className="ss-btn" disabled={busy} onClick={() => void retry()}>{busy ? 'Retrying' : 'Retry'}</button>
     </div>
   );
 }

@@ -41,11 +41,11 @@ export function TuneLog({ freqs, mode, call, name, note }: { freqs: string[]; mo
   return (
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
       {list.map((f) => (
-        <button key={f.mhz} type="button" className="btn" disabled={busy || !!noCtl}
+        <button key={f.mhz} type="button" className="ss-btn" disabled={busy || !!noCtl}
           title={noCtl || (f.channel ? `Select memory channel ${f.channel} (${f.mhz.toFixed(3)} MHz) on the active rig` : `Set the active rig to ${f.mhz.toFixed(3)} MHz ${f.mode}`)}
           onClick={() => tune(f)}>Tune {f.channel ? `${f.channel} · ` : ''}{f.mhz.toFixed(3)}</button>
       ))}
-      <button type="button" className="btn" title="Open the log form" onClick={() => go(logFormUrl({ call, hz: first && first.mhz * 1e6, mode: first && logMode(first) }))}>Log{call ? ` ${call}` : ' a contact'}</button>
+      <button type="button" className="ss-btn" title="Open the log form" onClick={() => go(logFormUrl({ call, hz: first && first.mhz * 1e6, mode: first && logMode(first) }))}>Log{call ? ` ${call}` : ' a contact'}</button>
       {!first && freqs.length > 0 && <span style={{ fontSize: 12, color: 'var(--muted)' }}>No radio frequency is listed, so there is nothing to tune.</span>}
       {first && noCtl && <span style={{ fontSize: 12, color: 'var(--muted)' }}>{noCtl}</span>}
     </div>

@@ -67,3 +67,24 @@ test('secrets read as unreadable, not wrong, when the key file is lost', () => {
   assert.equal(s.all().QRZ_PASSWORD, undefined);
   assert.equal(s.describe({}).find((x) => x.key === 'QRZ_PASSWORD')!.source, 'unreadable');
 });
+
+test('a stored TZ is only one the Rust server starts with (the same forms as tz_supported)', () => {
+  const dir = fresh();
+  const s = new SettingsStore(dir, {});
+  for (const ok of ['America/Denver', 'america/denver', ':America/Denver', 'UTC', 'utc', 'US/Mountain', 'EST5EDT', 'MST7MDT', 'Etc/GMT+5', 'Asia/Kolkata', 'asia/calcutta', 'EUROPE/LONDON']) {
+    assert.doesNotThrow(() => s.set({ TZ: ok }), ok);
+  }
+  for (const bad of ['est5edt', 'mst7mdt', '+05:00', 'UTC+5', 'GMT+5', 'EST5', 'garbage', 'Mars/Olympus', ':america/denver', '::America/Denver', 'Europe/\u212Aiev']) {
+    assert.throws(() => s.set({ TZ: bad }), /is not one W1GIV can use: set an IANA zone name such as America\/Denver/, bad);
+  }
+  assert.doesNotThrow(() => s.set({ TZ: '' }), 'an empty value clears it');
+});
+
+test('a secret under 8 characters gets no last-four hint', () => {
+  const s = new SettingsStore(fresh(), {});
+  s.set({ LOTW_PASSWORD: 'abc1234', P12_PASSWORD: 'abcd1234' });
+  const hint = (k: string) => s.describe({}).find((x) => x.key === k)!;
+  assert.equal(hint('LOTW_PASSWORD').hint, undefined);
+  assert.equal(hint('LOTW_PASSWORD').source, 'app');
+  assert.equal(hint('P12_PASSWORD').hint, '…1234');
+});

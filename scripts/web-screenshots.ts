@@ -270,8 +270,6 @@ for (const [name, path] of PAGES) {
     if (suffix && !['operate', 'logbook', 'stations'].includes(name)) continue;
     const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1, permissions: ['notifications'] });
     await page.clock.setFixedTime(new Date(NOW));
-    // Fonts come from Google; block them so the system fallback renders the same on every run.
-    await page.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
     page.on('pageerror', (e) => errors.push(`${path}: ${e.message}`));
     // Digital polls every half second, so the network is never idle there
     await page.goto(base + path, { waitUntil: path === '/digital' ? 'load' : 'networkidle' });
@@ -283,7 +281,6 @@ for (const [name, path] of PAGES) {
 for (const [name, path, sel, advanced] of CROPS) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1100 }, deviceScaleFactor: 1, permissions: ['notifications'] });
   await page.clock.setFixedTime(new Date(NOW));
-  await page.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort());
   if (advanced) await page.addInitScript(() => localStorage.setItem('digital.advanced', '1'));
   page.on('pageerror', (e) => errors.push(`${path}: ${e.message}`));
   await page.goto(base + path, { waitUntil: path === '/digital' ? 'load' : 'networkidle' });

@@ -102,6 +102,8 @@ export interface UploadOutcome {
   code: number;
   meaning: string;
   output: string;
+  /** The upload failed and LoTW certainly does not have it: it refused it, or was never reached. */
+  refused?: boolean;
 }
 
 /** LoTW's upload endpoint and the answer markers TQSL itself reads (apps/tqsl_prefs.h). */
@@ -121,6 +123,10 @@ const UPL_MESSAGE = /<!-- \.UPLMESSAGE\.\s*([\s\S]+?)\s*-->/;
  * Codes follow TQSL's exits: 0 uploaded, 8 nothing to sign, 9 uploaded with some records skipped, 2 rejected,
  * 3 unexpected answer, 11 connection failed, 5 and 15 key problems.
  */
+/** The connection was never made, so nothing went out. */
+const neverSent = (e: unknown): boolean =>
+  /^(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT)$/.test(String((e as { cause?: { code?: string } } | null)?.cause?.code));
+
 export async function signAndUpload(cfg: Config, station: Station, records: AdifRecord[], fetchImpl: typeof fetch = fetch): Promise<UploadOutcome> {
   if (!station.tqslLocation) throw new Error(`station ${station.id} has no tqsl_location`);
   if (!cfg.tqsl.keyPassword) throw new Error('TQSL_KEY_PASSWORD is not set');
@@ -143,15 +149,15 @@ export async function signAndUpload(cfg: Config, station: Station, records: Adif
     try {
       const res = await fetchImpl(`${cfg.lotw.baseUrl}${UPLOAD_PATH}`, { method: 'POST', body, signal: AbortSignal.timeout(120_000) });
       text = await res.text();
-      if (!res.ok) return { ok: false, code: res.status === 503 ? 13 : 3, meaning: `LoTW answered HTTP ${res.status}`, output: `${signOut}\n${text.slice(0, 500)}` };
+      if (!res.ok) return { ok: false, refused: res.status < 500 || res.status === 503, code: res.status === 503 ? 13 : 3, meaning: `LoTW answered HTTP ${res.status}`, output: `${signOut}\n${text.slice(0, 500)}` };
     } catch (e) {
-      return { ok: false, code: 11, meaning: TQSL_EXIT[11]!, output: `${signOut}\n${(e as Error).message}` };
+      return { ok: false, refused: neverSent(e), code: 11, meaning: TQSL_EXIT[11]!, output: `${signOut}\n${(e as Error).message}` };
     }
     const status = text.match(UPL_STATUS)?.[1]?.trim().toLowerCase();
     const message = text.match(UPL_MESSAGE)?.[1]?.trim() ?? '';
     const output = [signOut, message].filter(Boolean).join('\n');
     if (status === 'accepted') return { ok: true, code: r.code, meaning: r.code === 9 ? TQSL_EXIT[9]! : 'uploaded', output };
-    if (status) return { ok: false, code: 2, meaning: TQSL_EXIT[2]!, output };
+    if (status) return { ok: false, refused: true, code: 2, meaning: TQSL_EXIT[2]!, output };
     return { ok: false, code: 3, meaning: TQSL_EXIT[3]!, output: `${output}\n${text.slice(0, 500)}` };
   } finally {
     rmSync(dir, { recursive: true, force: true });

@@ -17,6 +17,7 @@
 
 import { rollback } from '../dbsafe.js';
 import { noStations, type Config, type Station } from '../config.js';
+import { notGet, ownedFetch } from '../locks.js';
 import { uploadProblem, Log } from '../db.js';
 import type { AdifRecord } from '../adif.js';
 import { gzipSync } from 'node:zlib';
@@ -24,6 +25,7 @@ import { cardOf, logRows, MASS_DELETE, offReason, type LogRow } from '../clublog
 import { qrzAdif } from '../qrzlog/record.js';
 import { Hamqth, HamqthError, loginId, type HamqthLogin } from './client.js';
 import { asJson, hamqthFields, hamqthHash, keyFrom, keyOf, keyText } from './record.js';
+import { gapMs } from '../gap.js';
 
 /** Changes sent one at a time; more go as one file. */
 export const WHOLE_AT = 200;
@@ -103,13 +105,15 @@ export async function hamqthSync(cfg: Config, log: Log, opts: RunOpts = {}): Pro
   const none = noStations(cfg, log);
   if (none) throw new Error(none);
   if (!log.tryLock('hamqth')) throw new Error('another HamQTH sync is running (lock in the state table)');
+  // logging in changes nothing there
+  opts = { ...opts, fetchImpl: ownedFetch(log, 'hamqth', (url, init) => notGet(url, init) && !url.endsWith('/login'), opts.fetchImpl) };
   try { return await run(cfg, log, login, opts, now); } finally { log.unlock('hamqth'); }
 }
 
 async function run(cfg: Config, log: Log, login: HamqthLogin, opts: RunOpts, now: () => Date): Promise<HamqthRun> {
   const res: HamqthRun = { ok: true, started: now().toISOString(), finished: '', uploaded: 0, refused: 0, left: 0, deleted: 0, whole: false, checked: 0, matched: 0 };
   const api = new Hamqth(login, opts.fetchImpl);
-  const gap = opts.gapMs ?? GAP_MS;
+  const gap = opts.gapMs ?? gapMs(GAP_MS);
   let requests = 0;
   const call = async <T,>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, auth = true): Promise<T> => {
     if (requests++ > 0) await sleep(gap);
@@ -126,6 +130,9 @@ async function run(cfg: Config, log: Log, login: HamqthLogin, opts: RunOpts, now
   const save = (it: Item, o: { key: string | null; error?: string }): void => {
     // another call, date, time, band or mode: what the other log was asked no longer holds
     const same = it.prev?.key === it.key && it.prev.call === it.call, at = now().toISOString();
+    // marked only as it was read: another run may have written this row meanwhile
+    const cur = log.db.prepare('SELECT call, key, hash, status FROM hamqth_qsos WHERE qso_id = ?').get(it.id) as Pick<Prev, 'call' | 'key' | 'hash' | 'status'> | undefined;
+    if (cur && (!it.prev || cur.call !== it.prev.call || cur.key !== it.prev.key || cur.hash !== it.prev.hash || cur.status !== it.prev.status)) return;
     log.db.prepare(`INSERT INTO hamqth_qsos (qso_id, call, key, hash, status, uploaded_at, error, matched_at, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(qso_id) DO UPDATE SET call = excluded.call, key = excluded.key, hash = excluded.hash, status = excluded.status,
       uploaded_at = excluded.uploaded_at, error = excluded.error, matched_at = excluded.matched_at, checked_at = excluded.checked_at`)

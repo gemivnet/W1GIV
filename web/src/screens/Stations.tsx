@@ -14,9 +14,9 @@ const SETS = ['Call suffix', 'Grid', 'County / state', 'CQ + ITU zones', 'LoTW s
 
 function Kv({ rows }: { rows: [string, ReactNode, boolean?][] }) {
   return (
-    <div className="kv" style={{ gridTemplateColumns: '96px 1fr', gap: '7px 12px' }}>
-      {rows.map(([k, v, mono]) => <Fragment key={k}><span>{k}</span><span className={mono ? 'm' : undefined} style={{ minWidth: 0 }}>{v}</span></Fragment>)}
-    </div>
+    <dl className="ss-kv" style={{ gridTemplateColumns: '96px 1fr', gap: '7px 12px' }}>
+      {rows.map(([k, v, mono]) => <Fragment key={k}><dt>{k}</dt><dd className={mono ? 'm' : undefined} style={{ minWidth: 0 }}>{v}</dd></Fragment>)}
+    </dl>
   );
 }
 
@@ -33,17 +33,17 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 /** "linked (…1234) · 12 uploaded · 3 confirmed", or how to link it. */
 function qrzRow(z: QrzStation | undefined): ReactNode {
-  if (!z) return <span className="dim">Checking…</span>;
-  if (!z.linked) return <span className="dim" title="QRZ_LOGBOOKS on the server: stationId=APIKEY, comma separated">Not linked: add its API key</span>;
+  if (!z) return <span className="ss-muted">Checking…</span>;
+  if (!z.linked) return <span className="ss-muted" title="QRZ_LOGBOOKS on the server: stationId=APIKEY, comma separated">Not linked: add its API key</span>;
   const c = z.counts;
   return (
     <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
       <span title={z.book?.callsign ? `QRZ logbook of ${z.book.callsign}${z.book.count !== undefined ? `, ${n(z.book.count)} QSOs on QRZ` : ''}` : undefined}>Linked ({z.keyHint})</span>
-      <span className="chip info">{n(c.uploaded + c.confirmed)} uploaded</span>
-      <span className="chip ok">{n(c.confirmed)} confirmed</span>
-      {c.new > 0 && <span className="chip warn">{n(c.new)} to upload</span>}
-      {c.error > 0 && <span className="chip bad" title="Open the logbook with the QRZ error filter to see why">{n(c.error)} refused</span>}
-      {z.lastError && <span className="chip bad" title={z.lastError}>Last run stopped</span>}
+      <span className="ss-tag ss-info">{n(c.uploaded + c.confirmed)} uploaded</span>
+      <span className="ss-tag ss-good">{n(c.confirmed)} confirmed</span>
+      {c.new > 0 && <span className="ss-tag ss-warn">{n(c.new)} to upload</span>}
+      {c.error > 0 && <span className="ss-tag ss-bad" title="Open the logbook with the QRZ error filter to see why">{n(c.error)} refused</span>}
+      {z.lastError && <span className="ss-tag ss-bad" title={z.lastError}>Last run stopped</span>}
     </span>
   );
 }
@@ -51,7 +51,7 @@ function qrzRow(z: QrzStation | undefined): ReactNode {
 function ProfileCard({ s, sum, live, certs, qrz, onEdit }: { s: Station; sum?: StationSummary; live: boolean; certs?: CertInfo[] | { error: string }; qrz?: QrzStation | null; onEdit: () => void }) {
   const planned = !s.archive && !!s.from && s.from > today();
   const over = !s.archive && !!s.to && s.to < today();
-  const st = s.archive ? { label: 'Legacy archive', cls: 'chip' } : live ? { label: 'Active', cls: 'chip ok' } : planned ? { label: `Planned · ${date(s.from!)}`, cls: 'chip info' } : over ? { label: 'Over', cls: 'chip' } : { label: 'Not current', cls: 'chip' };
+  const st = s.archive ? { label: 'Legacy archive', cls: 'ss-tag' } : live ? { label: 'Active', cls: 'ss-tag ss-good' } : planned ? { label: `Planned · ${date(s.from!)}`, cls: 'ss-tag ss-info' } : over ? { label: 'Over', cls: 'ss-tag' } : { label: 'Not current', cls: 'ss-tag' };
   const loc = [s.county && `${s.county} County`, s.state].filter(Boolean).join(', ');
   const zones = [s.cqZone && `CQ ${s.cqZone}`, s.ituZone && `ITU ${s.ituZone}`].filter(Boolean).join(' · ');
   const since = sum?.first ? sum.first.slice(0, 4) : s.from?.slice(0, 4);
@@ -64,13 +64,13 @@ function ProfileCard({ s, sum, live, certs, qrz, onEdit }: { s: Station; sum?: S
   if (!s.archive && s.upload) {
     rows.push(['Upload', sum ? (
       <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
-        {sum.to_upload > 0 && <span className="chip warn">{n(sum.to_upload)} to upload</span>}
-        {sum.uploaded > 0 && <span className="chip info">{n(sum.uploaded)} uploaded</span>}
-        {sum.in_lotw > 0 && <span className="chip info">{n(sum.in_lotw)} in LoTW</span>}
-        {sum.confirmed > 0 && <span className="chip ok">{n(sum.confirmed)} confirmed</span>}
-        {sum.total === 0 && <span className="chip">Nothing logged yet</span>}
+        {sum.to_upload > 0 && <span className="ss-tag ss-warn">{n(sum.to_upload)} to upload</span>}
+        {sum.uploaded > 0 && <span className="ss-tag ss-info">{n(sum.uploaded)} uploaded</span>}
+        {sum.in_lotw > 0 && <span className="ss-tag ss-info">{n(sum.in_lotw)} in LoTW</span>}
+        {sum.confirmed > 0 && <span className="ss-tag ss-good">{n(sum.confirmed)} confirmed</span>}
+        {sum.total === 0 && <span className="ss-tag">Nothing logged yet</span>}
       </span>
-    ) : <span className="chip">Nothing logged yet</span>]);
+    ) : <span className="ss-tag">Nothing logged yet</span>]);
     rows.push(['Certificate', <span title={cert.title}>{cert.text}</span>]);
   }
   // null: /api/qrz failed, so say nothing rather than guess
@@ -79,17 +79,17 @@ function ProfileCard({ s, sum, live, certs, qrz, onEdit }: { s: Station; sum?: S
     ? `Pulled from LoTW. Kept as history: no rig, antenna or power fields, nothing new can be logged to it, and nothing goes to LoTW again.${qrz?.linked ? ' Its QRZ logbook still gets the whole history.' : ''}`
     : `${live ? 'New QSOs are logged here.' : planned ? 'Takes over as the live profile on its first day.' : s.kind !== 'fixed' && !s.from && !s.to ? 'Not live: give it the days you will be out, and it takes over on those days.' : 'Not the current profile: its dates do not cover today.'}${s.rig || s.antenna ? ` ${[s.rig, s.antenna].filter(Boolean).join(' on ')}.` : ''}`;
   return (
-    <section className="card" aria-label={s.name} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12, borderColor: live ? '#0071E3' : undefined }}>
+    <section className="ss-panel" aria-label={s.name} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12, borderColor: live ? 'var(--accent-ink)' : undefined }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <h2 style={{ fontSize: 17, fontWeight: 700 }}>{s.name}</h2>
-          <div className="m" style={{ fontSize: 13, color: 'var(--ink2)', marginTop: 2 }}>{s.callsign}</div>
+          <div className="m" style={{ fontSize: 13, color: 'var(--ink-2)', marginTop: 2 }}>{s.callsign}</div>
         </div>
         <span className={st.cls}>{st.label}</span>
       </div>
       <Kv rows={rows} />
       {s.kind === 'mobile' && !s.archive && <MobilePosition s={s} />}
-      <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5, borderTop: '1px solid var(--line2)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 6, marginTop: 'auto' }}>
+      <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5, borderTop: '1px solid var(--line)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 6, marginTop: 'auto' }}>
         <span>{note}</span>
         <span style={{ display: 'flex', gap: 14 }}><Link to={`/logbook?station=${encodeURIComponent(s.id)}`} style={{ fontWeight: 500 }}>Open in logbook</Link><button type="button" className="linkbtn" aria-label={`Edit ${s.name}`} onClick={onEdit} style={{ fontWeight: 500 }}>Edit</button></span>
       </div>
@@ -107,18 +107,18 @@ function MobilePosition({ s }: { s: Station }) {
     try { const p = await profilesApi.position(s.id, { grid: g, state, county, source: src }); setGrid(p.grid); setNote(`Now ${p.grid}${src === 'gps' ? ' from GPS' : ''}. New QSOs carry it.`); refresh(); } catch (e) { setNote((e as Error).message); }
   }
   return (
-    <form onSubmit={(e) => { e.preventDefault(); void save('typed'); }} style={{ display: 'flex', flexDirection: 'column', gap: 8, background: 'var(--soft)', borderRadius: 10, padding: 10 }}>
-      <span className="lbl">WHERE YOU ARE NOW{s.here?.at ? ` · SET ${s.here.at.slice(11, 16)} UTC ${s.here.at.slice(0, 10)}` : ''}</span>
+    <form onSubmit={(e) => { e.preventDefault(); void save('typed'); }} style={{ display: 'flex', flexDirection: 'column', gap: 8, background: 'var(--sunken)', borderRadius: 10, padding: 10 }}>
+      <span className="ss-label">Where you are now{s.here?.at ? ` · set ${s.here.at.slice(11, 16)} UTC ${s.here.at.slice(0, 10)}` : ''}</span>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        <input className="inp m" aria-label="Grid now" value={grid} onChange={(e) => setGrid(e.target.value)} style={{ width: 90 }} />
-        <input className="inp" aria-label="State now" placeholder="State" value={state} onChange={(e) => setState(e.target.value.toUpperCase())} style={{ width: 62 }} />
-        <input className="inp" aria-label="County now" placeholder="County" value={county} onChange={(e) => setCounty(e.target.value)} style={{ flex: 1, minWidth: 90 }} />
+        <input className="ss-input m" aria-label="Grid now" value={grid} onChange={(e) => setGrid(e.target.value)} style={{ width: 90 }} />
+        <input className="ss-input" aria-label="State now" placeholder="State" value={state} onChange={(e) => setState(e.target.value.toUpperCase())} style={{ width: 62 }} />
+        <input className="ss-input" aria-label="County now" placeholder="County" value={county} onChange={(e) => setCounty(e.target.value)} style={{ flex: 1, minWidth: 90 }} />
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        <button className="btn" type="submit" style={{ height: 30 }}>Set</button>
-        <button className="btn" type="button" style={{ height: 30 }} onClick={() => gpsGrid().then((g) => { setGrid(g); return save('gps', g); }, (e: Error) => setNote(e.message))}>Use my location</button>
+        <button className="ss-btn" type="submit" style={{ height: 30 }}>Set</button>
+        <button className="ss-btn" type="button" style={{ height: 30 }} onClick={() => gpsGrid().then((g) => { setGrid(g); return save('gps', g); }, (e: Error) => setNote(e.message))}>Use my location</button>
       </div>
-      {note && <span role="status" style={{ fontSize: 12, color: 'var(--ink2)' }}>{note}</span>}
+      {note && <span role="status" style={{ fontSize: 12, color: 'var(--ink-2)' }}>{note}</span>}
     </form>
   );
 }
@@ -146,11 +146,11 @@ function ProfileForm({ s, kind, qsos, onDone }: { s?: Station; kind: StationKind
     } catch (x) { setErr((x as Error).message); }
   }
   const field = (label: string, key: keyof ProfileInput, opts: { mono?: boolean; type?: string; ph?: string; w?: number } = {}) => (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: `1 1 ${opts.w ?? 140}px` }}><span className="lbl">{label}</span>
-      <input className={opts.mono ? 'inp m' : 'inp'} type={opts.type ?? 'text'} placeholder={opts.ph} value={String(f[key] ?? '')} onChange={set(key)} /></label>
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: `1 1 ${opts.w ?? 140}px` }}><span className="ss-label">{label}</span>
+      <input className={opts.mono ? 'ss-input m' : 'ss-input'} type={opts.type ?? 'text'} placeholder={opts.ph} value={String(f[key] ?? '')} onChange={set(key)} /></label>
   );
   return (
-    <form className="card" aria-label={s ? `Edit ${s.name}` : 'New profile'} onSubmit={submit} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <form className="ss-panel" aria-label={s ? `Edit ${s.name}` : 'New profile'} onSubmit={submit} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <h2>{s ? `Edit ${s.name}` : 'New profile'}</h2>
         <Seg label="Kind" value={k} options={(Object.keys(KIND) as StationKind[]).map((x) => ({ value: x, label: KIND[x] }))} onChange={(v) => setF({ ...f, kind: v, ...(v === 'portable' && !f.from ? { from: today(), to: today() } : {}) })} />
@@ -158,30 +158,30 @@ function ProfileForm({ s, kind, qsos, onDone }: { s?: Station; kind: StationKind
         <span style={{ fontSize: 12, color: 'var(--muted)' }}>{k === 'portable' ? 'One place for a while: Field Day, a park, a trip. It is the live profile on its days.' : k === 'mobile' ? 'The grid changes per QSO; set where you are as you go. It is the live profile on its days.' : 'A home station.'}</span>
       </div>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-        {field('NAME', 'name', { ph: k === 'portable' ? 'Field Day 2027' : '', w: 200 })}
-        {field('CALLSIGN', 'callsign', { mono: true, ph: k === 'mobile' ? 'with /M if you sign it' : '' })}
-        {field(k === 'mobile' ? 'STARTING GRID' : 'GRID', 'grid', { mono: true, ph: 'DM79wa', w: 110 })}
-        {field('FIRST DAY', 'from', { type: 'date', w: 150 })}
-        {field('LAST DAY', 'to', { type: 'date', w: 150 })}
+        {field('Name', 'name', { ph: k === 'portable' ? 'Field Day 2027' : '', w: 200 })}
+        {field('Callsign', 'callsign', { mono: true, ph: k === 'mobile' ? 'with /M if you sign it' : '' })}
+        {field(k === 'mobile' ? 'Starting grid' : 'Grid', 'grid', { mono: true, ph: 'DM79wa', w: 110 })}
+        {field('First day', 'from', { type: 'date', w: 150 })}
+        {field('Last day', 'to', { type: 'date', w: 150 })}
       </div>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-        {k !== 'mobile' && field('STATE', 'state', { ph: 'IL', w: 70 })}
-        {k !== 'mobile' && field('COUNTY', 'county', { w: 150 })}
-        {field('CQ ZONE', 'cqZone', { mono: true, ph: 'from state', w: 90 })}
-        {field('ITU ZONE', 'ituZone', { mono: true, ph: 'from grid', w: 90 })}
-        {field('RIG', 'rig', { w: 140 })}
-        {field('ANTENNA', 'antenna', { w: 140 })}
+        {k !== 'mobile' && field('State', 'state', { ph: 'IL', w: 70 })}
+        {k !== 'mobile' && field('County', 'county', { w: 150 })}
+        {field('CQ zone', 'cqZone', { mono: true, ph: 'from state', w: 90 })}
+        {field('ITU zone', 'ituZone', { mono: true, ph: 'from grid', w: 90 })}
+        {field('Rig', 'rig', { w: 140 })}
+        {field('Antenna', 'antenna', { w: 140 })}
       </div>
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', fontSize: 13 }}>
-        <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={f.upload ?? true} disabled={!!f.archive} onChange={set('upload')} /> Upload to LoTW</label>
-        {s && <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={!!f.archive} onChange={set('archive')} /> Archive (history only)</label>}
-        {(f.upload ?? true) && !f.archive && <label style={{ display: 'flex', gap: 6, alignItems: 'center', flex: '1 1 260px' }}><span style={{ color: 'var(--muted)' }}>TQSL location</span><input className="inp" value={f.tqslLocation ?? ''} placeholder="made from the call and grid" onChange={set('tqslLocation')} style={{ flex: 1 }} /></label>}
+        <label className="ss-check" style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={f.upload ?? true} disabled={!!f.archive} onChange={set('upload')} /> Upload to LoTW</label>
+        {s && <label className="ss-check" style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={!!f.archive} onChange={set('archive')} /> Archive (history only)</label>}
+        {(f.upload ?? true) && !f.archive && <label style={{ display: 'flex', gap: 6, alignItems: 'center', flex: '1 1 260px' }}><span style={{ color: 'var(--muted)' }}>TQSL location</span><input className="ss-input" value={f.tqslLocation ?? ''} placeholder="made from the call and grid" onChange={set('tqslLocation')} style={{ flex: 1 }} /></label>}
       </div>
-      {err && <div role="alert" className="chip bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{err}</div>}
+      {err && <div role="alert" className="ss-tag ss-bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{err}</div>}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <button className="btn bp" type="submit">{s ? 'Save' : 'Add profile'}</button>
-        <button className="btn" type="button" onClick={() => onDone()}>Cancel</button>
-        {s && qsos === 0 && <button className="btn" type="button" onClick={() => void confirm({ title: `Delete ${s.name}?`, body: 'It has no QSOs, so nothing in the log changes.', action: 'Delete', danger: true }).then((yes) => { if (yes) void profilesApi.drop(s.id).then(() => onDone(`${s.name} deleted.`), (x: Error) => setErr(x.message)); })}>Delete</button>}
+        <button className="ss-btn ss-btn-primary" type="submit">{s ? 'Save' : 'Add profile'}</button>
+        <button className="ss-btn" type="button" onClick={() => onDone()}>Cancel</button>
+        {s && qsos === 0 && <button className="ss-btn" type="button" onClick={() => void confirm({ title: `Delete ${s.name}?`, body: 'It has no QSOs, so nothing in the log changes.', action: 'Delete', danger: true }).then((yes) => { if (yes) void profilesApi.drop(s.id).then(() => onDone(`${s.name} deleted.`), (x: Error) => setErr(x.message)); })}>Delete</button>}
       </div>
     </form>
   );
@@ -232,26 +232,26 @@ export default function Stations() {
   return (
     <>
       <PageHeader title="Station Profiles" sub="Where you were when you made the contact">
-        {anyLinked && <button className="btn" disabled={syncing} onClick={syncQrz}>{syncing ? 'Syncing QRZ…' : 'Sync QRZ now'}</button>}
-        <button className="btn bp" onClick={() => setEditing({ kind: 'portable' })}>New profile</button>
+        {anyLinked && <button className="ss-btn" disabled={syncing} onClick={syncQrz}>{syncing ? 'Syncing QRZ…' : 'Sync QRZ now'}</button>}
+        <button className="ss-btn ss-btn-primary" onClick={() => setEditing({ kind: 'portable' })}>New profile</button>
       </PageHeader>
 
-      {warn.data?.warnings.map((w) => <div key={w.ids.join('|')} role="alert" className="chip warn" style={{ height: 'auto', padding: '8px 12px', fontSize: 13, whiteSpace: 'normal', lineHeight: 1.45 }}>{w.text}</div>)}
+      {warn.data?.warnings.map((w) => <div key={w.ids.join('|')} role="alert" className="ss-tag ss-warn" style={{ height: 'auto', padding: '8px 12px', fontSize: 13, whiteSpace: 'normal', lineHeight: 1.45 }}>{w.text}</div>)}
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 14, background: 'var(--soft)', borderRadius: 12, padding: '12px 16px', fontSize: 13, color: 'var(--ink2)', flexWrap: 'wrap' }}>
-        <span className="lbl">A PROFILE SETS</span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 14, background: 'var(--sunken)', borderRadius: 12, padding: '12px 16px', fontSize: 13, color: 'var(--ink-2)', flexWrap: 'wrap' }}>
+        <span className="ss-label">A profile sets</span>
         {narrow ? <span>{SETS.map((x, i) => (i && /^[A-Z][a-z]+(?=\s|$)/.test(x) ? x[0]!.toLowerCase() + x.slice(1) : x)).join(', ')}.</span>
-          : SETS.map((x, i) => <Fragment key={x}>{i > 0 && <span style={{ color: '#C7C7CC' }}>·</span>}<span>{x}</span></Fragment>)}
+          : SETS.map((x, i) => <Fragment key={x}>{i > 0 && <span style={{ color: 'var(--line-strong)' }}>·</span>}<span>{x}</span></Fragment>)}
       </div>
 
       {editing && <ProfileForm key={editing.s?.id ?? editing.kind} s={editing.s} kind={editing.kind} qsos={editing.s ? sums.get(editing.s.id)?.total ?? 0 : 0} onDone={done} />}
 
-      {stations.length === 0 ? <div className="card"><Loading what="Loading station profiles" /></div> : (
+      {stations.length === 0 ? <div className="ss-panel"><Loading what="Loading station profiles" /></div> : (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(300px, 100%), 1fr))', gap: 16 }}>
           {order.map((s) => <ProfileCard key={s.id} s={s} sum={sums.get(s.id)} live={s.id === live?.id} certs={status?.certificates} qrz={qrz.error ? null : qrzById.get(s.id) ?? (qrz.data ? { linked: false } as QrzStation : undefined)} onEdit={() => setEditing({ s, kind: s.kind ?? 'fixed' })} />)}
           {([['portable', 'Plan an outing', 'Field Day, a park, a trip: one grid for some days'], ['mobile', 'Mobile', 'The grid follows you, QSO by QSO']] as const).map(([k, t, sub]) => (
-            <button key={k} onClick={() => setEditing({ kind: k })} style={{ border: '1.5px dashed #C7C7CC', borderRadius: 14, background: '#fff', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, font: 'inherit', color: 'var(--ink2)', cursor: 'pointer', minHeight: 200, padding: 16, textAlign: 'center' }}>
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0066CC" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14 M5 12h14" /></svg>
+            <button key={k} onClick={() => setEditing({ kind: k })} style={{ border: '1.5px dashed var(--line-strong)', borderRadius: 'var(--radius-lg)', background: 'var(--surface)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, font: 'inherit', color: 'var(--ink-2)', cursor: 'pointer', minHeight: 200, padding: 16, textAlign: 'center' }}>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent-ink)" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14 M5 12h14" /></svg>
               <span style={{ fontSize: 14, fontWeight: 600 }}>{t}</span><span style={{ fontSize: 12, color: 'var(--muted)' }}>{sub}</span>
             </button>
           ))}

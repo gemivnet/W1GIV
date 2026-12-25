@@ -227,10 +227,10 @@ export default function Digital() {
         {data && data.instances.length > 1 && <Seg label="WSJT-X instance" value={inst!.id} options={data.instances.map((i) => ({ value: i.id, label: i.id }))} onChange={setPick} />}
         <Seg label="Detail" value={advanced ? 'a' : 's'} options={[{ value: 's', label: 'Simple' }, { value: 'a', label: 'Advanced' }]} onChange={(v) => toggleAdvanced(v === 'a')} />
         <div style={{ flex: 1 }} />
-        {err ? <span className="chip bad" role="alert" title={err}>Server not answering, this is the last it said</span>
-          : inst ? narrow && inst.online ? null : <span className={inst.online ? 'chip ok' : 'chip warn'}><span style={{ width: 6, height: 6, borderRadius: '50%', background: inst.online ? 'var(--green)' : '#C77700' }} />{inst.id}{inst.version ? ` ${inst.version}` : ''}{inst.online ? '' : ' · not heard for a minute'}</span>
-          : data ? <span className="chip">WSJT-X not linked</span> : null}
-        {!narrow && alerts.said[0] && now - alerts.said[0].at < 120_000 && <span className={alerts.said[0].kind === 'problem' ? 'chip bad' : 'chip info'} title={`The last sound: ${ALERT_SOUND[alerts.said[0].kind].toLowerCase()}`} style={{ minWidth: 0, maxWidth: 420, overflow: 'hidden', textOverflow: 'ellipsis' }}>{alerts.said[0].text}</span>}
+        {err ? <span className="ss-tag ss-bad" role="alert" title={err}>Server not answering, this is the last it said</span>
+          : inst ? narrow && inst.online ? null : <span className={inst.online ? 'ss-tag ss-good' : 'ss-tag ss-warn'}><span style={{ width: 6, height: 6, borderRadius: '50%', background: inst.online ? 'var(--good-ink)' : 'var(--warn-ink)' }} />{inst.id}{inst.version ? ` ${inst.version}` : ''}{inst.online ? '' : ' · not heard for a minute'}</span>
+          : data ? <span className="ss-tag">WSJT-X not linked</span> : null}
+        {!narrow && alerts.said[0] && now - alerts.said[0].at < 120_000 && <span className={alerts.said[0].kind === 'problem' ? 'ss-tag ss-bad' : 'ss-tag ss-info'} title={`The last sound: ${ALERT_SOUND[alerts.said[0].kind].toLowerCase()}`} style={{ minWidth: 0, maxWidth: 420, overflow: 'hidden', textOverflow: 'ellipsis' }}>{alerts.said[0].text}</span>}
         <SoundsButton said={alerts.said} settings={alerts.settings} set={alerts.set} audio={audio} open={pop === 'sounds'} setOpen={(v) => setPop(v ? 'sounds' : null)} />
         {!narrow && <HelpButton open={pop === 'help'} setOpen={(v) => setPop(v ? 'help' : null)} />}
       </header>
@@ -240,7 +240,7 @@ export default function Digital() {
       <ActionBar inst={inst} rig={rig} bands={advice?.bands ?? []} act={act} narrow={narrow} tries={data?.firstTries} suggest={advice?.power ?? null} onHalt={halt} onCq={callCq} onStopCq={stopCq} cqArmed={armedNow?.target === 'CQ' ? armedNow.drop : null} />
 
       {data && !inst && <Setup port={data.listening.port} error={data.listening.error} host={data.listening.advertise} lastHeard={data.lastHeard ?? null} helper={!!data.audio?.helper} />}
-      {inst && !inst.online && data?.audio?.helper && <section className="card" role="status" aria-label="WSJT-X not sending" style={{ padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+      {inst && !inst.online && data?.audio?.helper && <section className="ss-panel" role="status" aria-label="WSJT-X not sending" style={{ padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 6 }}>
         <span style={{ fontSize: 13 }}><b>WSJT-X has not been heard for a minute.</b> It may have quit or hung on the station computer.</span>
         <StartWsjtx />
       </section>}
@@ -254,10 +254,10 @@ export default function Digital() {
             <Strip qso={qso} best={best} idle={idle} note={line} narrow={narrow} transmitting={!!st?.transmitting} txOn={!!st?.txEnabled} armed={armedNow && armedNow.target !== 'CQ' ? armedNow : null}
               onReply={(q) => { if (guarded(bare(q.call))) reply({ seq: q.rescue!.seq, call: q.call, utc: '', message: q.rescue!.message }, `Picking the contact with ${q.call} back up.`); }}
               onLog={logIt} onDismiss={(q) => setDismissed(qsoKey(q))} onCall={(b) => answer(b.seq)} />
-            {inst.queued && <div className="card" role="status" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', fontSize: 13 }}>
+            {inst.queued && <div className="ss-panel" role="status" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', fontSize: 13 }}>
               <span>Next: <b>{inst.queued.call}</b>, {inst.queued.busyWith ? `once they finish with ${inst.queued.busyWith}` : busy ? `after your contact with ${busy}` : 'in their next free slot'}.</span>
               <div style={{ flex: 1 }} />
-              <button type="button" className="btn" onClick={() => void act(wsjtxApi.unqueue(inst.id), `${inst.queued!.call} is no longer next.`)}>Cancel</button>
+              <button type="button" className="ss-btn" onClick={() => void act(wsjtxApi.unqueue(inst.id), `${inst.queued!.call} is no longer next.`)}>Cancel</button>
             </div>}
             <BandActivity filters={filters} inst={inst} advice={advice} awards={awards} busy={busy} stalled={stalled} armed={armedNow} advanced={advanced} narrow={narrow} radioDown={radioDown} onPick={onPick} onMoved={onMoved} />
           </div>
@@ -268,7 +268,7 @@ export default function Digital() {
             {advanced && <HistoryCard />}
             <HeardCard band={inst.band} mode={st?.mode} size={290} />
             {advanced && st && <ModeCard mode={st.mode} />}
-            {advanced && <section className="card" aria-label="WSJT-X status" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {advanced && <section className="ss-panel" aria-label="WSJT-X status" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
               <h2>WSJT-X status</h2>
               <WsjtxStatus inst={inst} />
             </section>}

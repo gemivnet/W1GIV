@@ -11,7 +11,7 @@ import { useNow, useWidth } from './useWsjtx';
 
 /** "050915" -> "05:09:15" */
 export const fmtUtc = (u: string) => (/^\d{6}$/.test(u) ? `${u.slice(0, 2)}:${u.slice(2, 4)}:${u.slice(4)}` : u);
-const GRAY = '#6F757E';
+const GRAY = 'var(--muted)';
 const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
 
 /** A decode's text with the sending call as a link (its history and lookup) (also inside <> for a hashed call); the rest stays text. */
@@ -33,14 +33,14 @@ interface RowProps {
   advanced: boolean; showPlace: boolean; showDist: boolean;
   onPick: (seq: number, key?: boolean) => void;
 }
-const answerText = (p: RowProps): [string, string, string] => p.queued ? ['queued', '#0058B0', `${p.d.call} is called once your contact is over and they are free. Halt or another click cancels it.`]
-  : p.action === 'queue' ? ['call when free', '#0058B0', `${p.d.call} is working someone else: a click calls them once they are free`]
-  : p.queue && p.action !== 'rescue' ? ['queue next', '#0058B0', `A click calls ${p.d.call} once your contact is over (and they are free). Your contact goes on.`]
-  : p.action === 'tail' ? ['call next', '#5B6470', `${p.d.call} just finished with someone: a click calls them in the next slot`]
-  : p.action === 'rescue' ? ['pick up', '#9A3D00', `Your contact with ${p.d.call} stalled: a click answers this message`]
-  : p.left > 0 ? [`answer · ${p.left} s`, '#B0001A', 'Time left before your slot starts: click to answer now']
-  : p.next ? ['answer next', '#4A525C', 'Too late in this slot to be heard: a click answers in your next one']
-  : ['answer', '#4A525C', 'Sends your answer in your slot. Just after it starts, it goes out at once with the start cut off.'];
+const answerText = (p: RowProps): [string, string, string] => p.queued ? ['queued', 'var(--info-ink)', `${p.d.call} is called once your contact is over and they are free. Halt or another click cancels it.`]
+  : p.action === 'queue' ? ['call when free', 'var(--info-ink)', `${p.d.call} is working someone else: a click calls them once they are free`]
+  : p.queue && p.action !== 'rescue' ? ['queue next', 'var(--info-ink)', `A click calls ${p.d.call} once your contact is over (and they are free). Your contact goes on.`]
+  : p.action === 'tail' ? ['call next', 'var(--ink-2)', `${p.d.call} just finished with someone: a click calls them in the next slot`]
+  : p.action === 'rescue' ? ['pick up', 'var(--warn-ink)', `Your contact with ${p.d.call} stalled: a click answers this message`]
+  : p.left > 0 ? [`answer · ${p.left} s`, 'var(--bad-ink)', 'Time left before your slot starts: click to answer now']
+  : p.next ? ['answer next', 'var(--ink-2)', 'Too late in this slot to be heard: a click answers in your next one']
+  : ['answer', 'var(--ink-2)', 'Sends your answer in your slot. Just after it starts, it goes out at once with the start cut off.'];
 
 function Chips({ json }: { json: string }) {
   const { chips, title } = JSON.parse(json) as { chips: RowChip[]; title: string };
@@ -49,7 +49,7 @@ function Chips({ json }: { json: string }) {
 
 const Row = memo(function Row(p: RowProps) {
   const { d } = p, dim = p.tier === 'skip', hi = p.tier === 'must' || p.tier === 'you', [label, color, why] = answerText(p);
-  const small: React.CSSProperties = { fontSize: 12, color: dim ? GRAY : 'var(--ink2)' };
+  const small: React.CSSProperties = { fontSize: 12, color: dim ? GRAY : 'var(--ink-2)' };
   return (
     <tr data-seq={d.seq} data-ans={p.action ?? undefined} className={p.action ? 'click' : undefined} title={p.action === 'answer' ? `Answer ${d.call}` : p.action ? why : undefined}
       onClick={p.action ? () => p.onPick(d.seq) : undefined} tabIndex={p.action ? 0 : undefined}
@@ -63,8 +63,8 @@ const Row = memo(function Row(p: RowProps) {
       {p.showDist && <td className="m" style={{ ...small, textAlign: 'right' }} title={p.grid || undefined}>{p.dist}</td>}
       <td><Chips json={p.chips} /></td>
       <td style={{ textAlign: 'right', paddingInline: 6 }}>
-        {p.armed ? <span className="chip dg-armed" role="alert">Click again to drop {p.armed}</span>
-          : p.action ? <span className="chip m" style={{ color, background: 'rgba(255,255,255,.72)', fontSize: 11.5 }} title={why}>{label}</span> : null}
+        {p.armed ? <span className="ss-tag dg-armed" role="alert">Click again to drop {p.armed}</span>
+          : p.action ? <span className="ss-tag m" style={{ color, background: 'color-mix(in srgb, var(--surface) 72%, transparent)', fontSize: 11.5 }} title={why}>{label}</span> : null}
       </td>
     </tr>
   );
@@ -83,13 +83,13 @@ const Card = memo(function Card(p: RowProps) {
         <div className="dg-ell m" style={{ fontSize: 13.5 }}><span style={{ display: 'inline-block', width: 34, color: dim ? undefined : 'var(--muted)' }}>{signed(d.snr)}</span><span style={{ fontWeight: hi || p.action ? 600 : 400 }}>{d.message}</span></div>
         {!quiet && <div style={{ display: 'flex', gap: 6, alignItems: 'center', minWidth: 0, marginTop: 3 }}>
           <Chips json={p.chips} />
-          {chips.length < 2 && <span className="dg-ell" style={{ fontSize: 12, color: dim ? GRAY : 'var(--ink2)', flex: '1 1 40px' }}>{[p.place || p.name, p.dist].filter(Boolean).join(' · ')}</span>}
+          {chips.length < 2 && <span className="dg-ell" style={{ fontSize: 12, color: dim ? GRAY : 'var(--ink-2)', flex: '1 1 40px' }}>{[p.place || p.name, p.dist].filter(Boolean).join(' · ')}</span>}
         </div>}
       </div>
-      {p.armed ? <span className="chip dg-armed" role="alert">Tap again to drop {p.armed}</span> : (
+      {p.armed ? <span className="ss-tag dg-armed" role="alert">Tap again to drop {p.armed}</span> : (
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-          {p.action && <span className="chip m" style={{ color, background: 'rgba(255,255,255,.75)', fontSize: 11.5 }}>{label}</span>}
-          {d.call && !quiet && !p.action && <a className="btn" href={qrzUrl(d.call)} target="_blank" rel="noreferrer" aria-label={`Open ${d.call} on QRZ.com`} onClick={(e) => e.stopPropagation()} style={{ minHeight: 40, padding: '0 8px', fontSize: 11, color: 'var(--muted)' }}>QRZ</a>}
+          {p.action && <span className="ss-tag m" style={{ color, background: 'color-mix(in srgb, var(--surface) 75%, transparent)', fontSize: 11.5 }}>{label}</span>}
+          {d.call && !quiet && !p.action && <a className="ss-btn" href={qrzUrl(d.call)} target="_blank" rel="noreferrer" aria-label={`Open ${d.call} on QRZ.com`} onClick={(e) => e.stopPropagation()} style={{ minHeight: 40, padding: '0 8px', fontSize: 11, color: 'var(--muted)' }}>QRZ</a>}
         </div>
       )}
     </div>
@@ -201,15 +201,15 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
     };
   };
   const head = (g: (typeof groups)[number]) => `${fmtUtc(g.u)}${g.when ? ` · ${g.when}` : ''} · ${g.mine.length ? 'you transmitted' : `${g.ds.length} decode${g.ds.length === 1 ? '' : 's'}`}`;
-  const headStyle = (g: (typeof groups)[number]): React.CSSProperties => ({ background: g.live ? '#EAF2FF' : '#F1F2F4', color: g.live ? '#0058B0' : 'var(--muted)', fontSize: 11, fontWeight: 600, padding: '3px 10px', borderTop: g.p ? '2px solid var(--line)' : undefined });
+  const headStyle = (g: (typeof groups)[number]): React.CSSProperties => ({ background: g.live ? 'var(--info-soft)' : 'var(--sunken)', color: g.live ? 'var(--info-ink)' : 'var(--muted)', fontSize: 11, fontWeight: 600, padding: '3px 10px', borderTop: g.p ? '2px solid var(--line)' : undefined });
   const cols = 4 + (advanced ? 3 : 0) + (showPlace ? 1 : 0) + (showDist ? 1 : 0);
   const box_ = (k: 'cqOnly' | 'longShots' | 'hideTail', label: string, title: string) => (
-    <label title={title} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)' }}><input type="checkbox" checked={f[k]} onChange={(e) => setF(k, e.target.checked)} />{label}</label>
+    <label className="ss-check" title={title} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink-2)' }}><input type="checkbox" checked={f[k]} onChange={(e) => setF(k, e.target.checked)} />{label}</label>
   );
   const checks = <>
     {box_('cqOnly', 'Callable only', 'Only rows a click calls: CQs from stations not worked on this band (not CQs for others), calls to you, tail-ends and contacts to pick back up.')}
-    <label title="Only stations that would be new or unconfirmed for an award, plus calls to you. Each step includes the one before. It dings when one you can call shows up, except for an unconfirmed grid alone (Sounds turns that off)." style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink2)', whiteSpace: 'nowrap' }}>Looking for
-      <select className="inp" aria-label="Looking for" value={f.looking} onChange={(e) => setF('looking', e.target.value as Looking)} style={{ fontSize: 12, minHeight: 28, padding: '0 6px', width: 'auto', flex: '0 0 auto' }}>
+    <label title="Only stations that would be new or unconfirmed for an award, plus calls to you. Each step includes the one before. It dings when one you can call shows up, except for an unconfirmed grid alone (Sounds turns that off)." style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>Looking for
+      <select className="ss-input" aria-label="Looking for" value={f.looking} onChange={(e) => setF('looking', e.target.value as Looking)} style={{ fontSize: 12, minHeight: 28, padding: '0 28px 0 6px', width: 'auto', flex: '0 0 auto' }}>
         <option value="any">Anyone</option>
         <option value="award">New or unconfirmed</option>
         <option value="grid">Plus new grids</option>
@@ -226,10 +226,10 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
     : `No decodes yet. They show here at the end of each period (every ${pS} s for ${st?.mode ?? 'FT8'}). Clearing band activity in WSJT-X empties this list too.`;
 
   return (
-    <section className="card" aria-label="Band activity" style={{ minWidth: 0, overflow: 'hidden' }}>
+    <section className="ss-panel" aria-label="Band activity" style={{ minWidth: 0, overflow: 'hidden' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '6px 12px', padding: '10px 14px 8px', flexWrap: 'wrap' }}>
         <h2>Band activity</h2>
-        {inst.band ? <span className="chip">{inst.band.toLowerCase()}</span> : st && !radioDown && <span className="chip warn" title="WSJT-X does not know the radio's frequency, so the page cannot tell who you still need on this band">band unknown</span>}
+        {inst.band ? <span className="ss-tag">{inst.band.toLowerCase()}</span> : st && !radioDown && <span className="ss-tag ss-warn" title="WSJT-X does not know the radio's frequency, so the page cannot tell who you still need on this band">band unknown</span>}
         <div style={{ flex: 1 }} />
         {narrow ? (
           <details style={{ flex: filtersOn ? '1 1 100%' : undefined }} onToggle={(e) => setFiltersOn(e.currentTarget.open)}>
@@ -239,31 +239,31 @@ export function BandActivity({ inst, advice, awards, busy, stalled, armed, advan
         ) : checks}
       </div>
       {!narrow && <div style={{ display: 'flex', gap: 10, fontSize: 11, color: 'var(--muted)', alignItems: 'center', padding: '0 14px 8px' }} aria-label="Colors">
-        {([['#FAD4D4', 'To you'], ['#E4EEFD', 'New: work it'], ['#E8F5EB', 'Worth a try'], [TAIL_COLOR, 'Tail-end'], ['#EEEFF1', 'Skip']] as const).map(([c, t]) => (
+        {([['var(--row-you)', 'To you'], ['var(--row-must)', 'New: work it'], ['var(--row-worth)', 'Worth a try'], [TAIL_COLOR, 'Tail-end'], ['var(--row-skip)', 'Skip']] as const).map(([c, t]) => (
           <span key={t} style={{ display: 'flex', gap: 4, alignItems: 'center' }}><span style={{ width: 10, height: 10, borderRadius: 3, background: c, border: '1px solid var(--line)' }} />{t}</span>))}
         <span style={{ marginLeft: 4 }}>Best first in each period.</span>
       </div>}
       <Callers inst={inst} busy={busy} armed={armed} now={now} find={(call) => callerDecode(inst, call, ctx)} onPick={onRow} onMoved={onMoved} />
       <div ref={box} className="dg-list" onPointerMove={track} onPointerDown={(e) => { touch.current = e.pointerType === 'touch'; if (!touch.current) track(e); }} onPointerLeave={() => { pointer.current = null; }}>
-        {groups.length === 0 ? <div className="empty">{empty}</div> : narrow ? groups.map((g) => (
+        {groups.length === 0 ? <div className="ss-empty">{empty}</div> : narrow ? groups.map((g) => (
           <div key={g.u}>
             <div className="m" style={headStyle(g)}>{head(g)}</div>
-            {g.mine.map((x, k) => <div key={k} className="m dg-ell" style={{ background: '#FFF0F0', color: '#B0001A', fontWeight: 600, fontSize: 13, padding: '7px 10px' }}>TX &nbsp;You: {x.message}</div>)}
+            {g.mine.map((x, k) => <div key={k} className="m dg-ell" style={{ background: 'var(--bad-soft)', color: 'var(--bad-ink)', fontWeight: 600, fontSize: 13, padding: '7px 10px' }}>TX &nbsp;You: {x.message}</div>)}
             {g.ds.map((d) => <Card key={d.seq} {...propsOf(d, g.p)} />)}
           </div>
         )) : (
-          <table>
+          <table className="ss-table">
             <colgroup>{advanced && <col style={{ width: 66 }} />}<col style={{ width: 46 }} />{advanced && <><col style={{ width: 44 }} /><col style={{ width: 52 }} /></>}<col />{showPlace && <col style={{ width: placeW }} />}{showDist && <col style={{ width: 104 }} />}<col style={{ width: 240 }} /><col style={{ width: 122 }} /></colgroup>
             <thead><tr>{advanced && <th>UTC</th>}<th>dB</th>{advanced && <><th>DT</th><th>Hz</th></>}<th>Message</th>{showPlace && <th>Name and place</th>}{showDist && <th style={{ textAlign: 'right' }}>Distance</th>}<th /><th /></tr></thead>
             <tbody>
               {groups.flatMap((g) => [
                 <tr key={`p${g.u}`}><td colSpan={cols} className="m" style={headStyle(g)}>{head(g)}</td></tr>,
                 ...g.mine.map((x, k) => (
-                  <tr key={`s${g.u}${k}`} style={{ background: '#FFF0F0', opacity: g.p === 0 ? 1 : 0.75 }}>
-                    {advanced && <td className="m" style={{ color: '#B0001A' }}>{g.u}</td>}
-                    <td className="m" style={{ color: '#B0001A', fontWeight: 600 }}>TX</td>
+                  <tr key={`s${g.u}${k}`} style={{ background: 'var(--bad-soft)', opacity: g.p === 0 ? 1 : 0.75 }}>
+                    {advanced && <td className="m" style={{ color: 'var(--bad-ink)' }}>{g.u}</td>}
+                    <td className="m" style={{ color: 'var(--bad-ink)', fontWeight: 600 }}>TX</td>
                     {advanced && <><td /><td className="m">{x.df}</td></>}
-                    <td className="m" colSpan={cols - 1 - (advanced ? 3 : 0)} style={{ color: '#B0001A', fontWeight: 600 }}>You: {x.message}</td>
+                    <td className="m" colSpan={cols - 1 - (advanced ? 3 : 0)} style={{ color: 'var(--bad-ink)', fontWeight: 600 }}>You: {x.message}</td>
                   </tr>
                 )),
                 ...g.ds.map((d) => <Row key={d.seq} {...propsOf(d, g.p)} />),
@@ -286,14 +286,14 @@ function Callers({ inst, busy, armed, now, find, onPick, onMoved }: { inst: WIns
   useLayoutEffect(() => { if (moved.current.sig !== sig) moved.current = { sig, at: performance.now() }; }, [sig]);
   return (
     <div className={list.length ? 'dg-callers some' : 'dg-callers'} role="group" aria-label="Calling you">
-      <span className="lbl">CALLING YOU</span>
-      {list.length === 0 && <span className="dim" style={{ fontSize: 12 }}>Nobody in the last 10 minutes</span>}
+      <span className="ss-label">Calling you</span>
+      {list.length === 0 && <span className="ss-muted" style={{ fontSize: 12 }}>Nobody in the last 10 minutes</span>}
       {list.map((c) => {
         const d = find(c.call), mins = Math.max(0, Math.round((now - Date.parse(c.at)) / 60_000));
         const label = armed && armed.target === bare(c.call) ? <b>Click again to drop {armed.drop}</b> : <><b>{c.call}</b> <span className="m">{signed(c.snr)} dB</span> <span style={{ color: 'var(--muted)' }}>{mins ? `${mins} min ago` : 'now'}</span></>;
         return d
-          ? <button key={c.call} type="button" className="chip dg-caller" title={`${c.message}. Click to answer.`} onClick={() => { if (performance.now() - moved.current.at < 500) onMoved(); else onPick(d.seq); }}>{label}</button>
-          : <span key={c.call} className="chip dg-caller" title={`${c.message}. It cannot be answered with a click.`}>{label}</span>;
+          ? <button key={c.call} type="button" className="ss-tag dg-caller" title={`${c.message}. Click to answer.`} onClick={() => { if (performance.now() - moved.current.at < 500) onMoved(); else onPick(d.seq); }}>{label}</button>
+          : <span key={c.call} className="ss-tag dg-caller" title={`${c.message}. It cannot be answered with a click.`}>{label}</span>;
       })}
     </div>
   );

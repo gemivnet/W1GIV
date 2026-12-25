@@ -337,6 +337,46 @@ test('Doppler: an inverting linear transponder with no uplink mode is worked LSB
   assert.equal(tr.compute(new Date(T0))!.up!.mode, 'USB', 'a non-inverting one stays USB');
 });
 
+test('sats owned by the Rust server: Doppler and the passes follow what it writes into the log, and only then', async () => {
+  const S = await import('../src/features/sats.ts');
+  const { Tracker } = await import('../src/features/doppler.ts');
+  const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
+  const before = process.env.W1GIV_RUST_OWNS;
+  try {
+    for (const owned of [true, false]) {
+      if (owned) process.env.W1GIV_RUST_OWNS = 'sats'; else delete process.env.W1GIV_RUST_OWNS;
+      const log = new Log(':memory:', stations);
+      applySchemas(log);
+      S.storeTle(log, parseTle(TLE), new Date(T0));
+      S.storeTransmitters(log, parseTransmitters(TX), new Date(T0));
+      const tr = new Tracker(log, { stations } as Config, async () => ({ command: async () => ({ lines: [], values: {} }) }), () => undefined,
+        { norad: 25544, sat: 'ISS', rig: 1, aos: '', los: '', maxEl: 0, offsetHz: 0, intervalS: 2 });
+      S.allPasses(log, obs, 24, T0);
+      const n = S.passComputations;
+      S.allPasses(log, obs, 24, T0 + 1000);
+      assert.equal(S.passComputations, n, 'nothing new in the log: nothing computed again');
+      const first = tr.compute(new Date(T0))!; // after the passes, so the tracker's copy is current when the log changes
+      // another process replaces the elements: the ISS gets the orbit of another satellite, and the stamp moves with it
+      const other = parseTle(TLE).find((x) => x.norad !== 25544)!;
+      log.db.exec('BEGIN IMMEDIATE');
+      log.db.prepare('UPDATE sats_tle SET line1 = ?, line2 = ? WHERE norad = 25544').run(other.line1, other.line2);
+      log.db.prepare("UPDATE sats_meta SET value = ? WHERE key = 'tle_fetched'").run(new Date(T0 + 5000).toISOString());
+      log.db.exec('COMMIT');
+      const next = tr.compute(new Date(T0))!;
+      S.allPasses(log, obs, 24, T0 + 2000);
+      if (owned) {
+        assert.notEqual(next.az, first.az, 'the tracker uses the new elements');
+        assert.equal(S.passComputations, n + 1, 'the passes are computed again');
+      } else {
+        assert.equal(next.az, first.az, 'not owned: this server is the only writer, and it did not write');
+        assert.equal(S.passComputations, n);
+      }
+    }
+  } finally {
+    if (before === undefined) delete process.env.W1GIV_RUST_OWNS; else process.env.W1GIV_RUST_OWNS = before;
+  }
+});
+
 test('passes are computed once per element refresh and sliced per request; curated active list and OSCAR names', async () => {
   const S = await import('../src/features/sats.ts');
   const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));

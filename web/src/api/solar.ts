@@ -27,7 +27,7 @@ export const solarApi = {
 };
 
 /** Chip class for a band condition: Good = ok, Fair = plain, Poor = warn. */
-export const conditionCls = (c?: string) => (c === 'Good' ? 'chip ok' : c === 'Poor' ? 'chip warn' : 'chip');
+export const conditionCls = (c?: string) => (c === 'Good' ? 'ss-tag ss-good' : c === 'Poor' ? 'ss-tag ss-warn' : 'ss-tag');
 
 /** "vhf-aurora / northern_hemi" -> "Aurora, northern hemisphere"; "E-Skip / europe_6m" -> "E-skip, Europe 6 m". */
 export function vhfLabel(v: SolarVhf): string {

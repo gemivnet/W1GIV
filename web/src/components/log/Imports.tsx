@@ -53,7 +53,7 @@ export function Imports({ stamp, onUndone }: { stamp: number; onUndone: () => vo
   }
   return (
     <section aria-label="Imports" className={shown.length || msg ? 'soft' : undefined} style={{ padding: shown.length || msg ? '8px 12px' : 0, fontSize: 13, display: 'flex', flexDirection: 'column', gap: 8 }}>
-      {msg && <div role="status" style={{ color: msg.ok ? undefined : '#9A3D00' }}>{msg.text}</div>}
+      {msg && <div role="status" style={{ color: msg.ok ? undefined : 'var(--warn-ink)' }}>{msg.text}</div>}
       {shown.map((r, i) => (
         <div key={r.id} style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           <span style={{ minWidth: 0, flex: '1 1 260px', overflowWrap: 'anywhere', color: r.undoneAt ? 'var(--muted)' : undefined }}>
@@ -61,10 +61,10 @@ export function Imports({ stamp, onUndone }: { stamp: number; onUndone: () => vo
             {r.byStation.unassigned ? <> {n(r.byStation.unassigned)} match{r.byStation.unassigned === 1 ? 'es' : ''} no station and never upload{r.byStation.unassigned === 1 ? 's' : ''}. <Link to="/logbook?station=unassigned">Show them</Link>.</> : null}
             {r.undoneAt ? ` Undone ${date(r.undoneAt)}.` : r.undo.remove === 0 ? ` Nothing to undo.${r.undo.kept.length ? ` ${keptWords(r.undo.kept)}` : ''}` : ''}
           </span>
-          {!r.undoneAt && r.undo.remove > 0 && <button type="button" className="btn" disabled={!!busy} onClick={() => void undo(r)}>{busy === r.id ? 'Undoing…' : 'Undo this import'}</button>}
+          {!r.undoneAt && r.undo.remove > 0 && <button type="button" className="ss-btn" disabled={!!busy} onClick={() => void undo(r)}>{busy === r.id ? 'Undoing…' : 'Undo this import'}</button>}
         </div>
       ))}
-      {(rows.length > 1 || !recent) && <button type="button" className="btn" style={{ alignSelf: 'flex-start', height: 28, fontSize: 12 }} aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Hide earlier imports' : recent ? `Earlier imports (${n(rows.length - 1)})` : 'Past imports'}</button>}
+      {(rows.length > 1 || !recent) && <button type="button" className="ss-btn" style={{ alignSelf: 'flex-start', height: 28, fontSize: 12 }} aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Hide earlier imports' : recent ? `Earlier imports (${n(rows.length - 1)})` : 'Past imports'}</button>}
     </section>
   );
 }

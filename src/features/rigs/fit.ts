@@ -62,7 +62,10 @@ const ranges = (text: string, what: string): [number, number][] => {
   }
   return out;
 };
-export const txRanges = (p: RigProfile): [number, number][] => { try { return ranges(p.tx, 'transmit ranges'); } catch { return []; } };
+/** `tx` of a stored profile that cannot be read: its limits are not known to be none. */
+export const UNREADABLE_TX = 'unreadable';
+/** No range at all means no known limit, so a text that cannot be read gives one that holds no frequency. */
+export const txRanges = (p: RigProfile): [number, number][] => { try { return ranges(p.tx, 'transmit ranges'); } catch { return [[NaN, NaN]]; } };
 
 const bool = (v: unknown): boolean | null => (v === true || v === 'true' || v === 1 ? true : v === false || v === 'false' || v === 0 ? false : null);
 const n = (v: unknown, what: string, min = 0, max = 1e6): number | null => {
@@ -71,7 +74,7 @@ const n = (v: unknown, what: string, min = 0, max = 1e6): number | null => {
   if (!Number.isFinite(x) || x < min || x > max) throw new ProfileError(`${what} must be a number from ${min} to ${max}`);
   return x;
 };
-const words = (v: unknown, max: number) => (v === undefined || v === null ? '' : String(v).trim().slice(0, max));
+const words = (v: unknown, max: number) => (v === undefined || v === null ? '' : String(v).trim().slice(0, max).trimEnd());
 
 /** A profile from a request body, on top of what is stored. Throws ProfileError on a value it cannot use. */
 export function readProfile(b: unknown, base: RigProfile = EMPTY_PROFILE): RigProfile {
@@ -125,9 +128,9 @@ function readSettingsDef(v: unknown): Record<string, string[]> {
   if (typeof v !== 'object' || Array.isArray(v)) throw new ProfileError('settings must be an object: { "power": ["High", "Low"], ... }');
   const out: Record<string, string[]> = {};
   for (const [k, vals] of Object.entries(v as Record<string, unknown>).slice(0, 40)) {
-    const key = k.trim().slice(0, 40);
+    const key = k.trim().slice(0, 40).trimEnd();
     if (!key) continue;
-    out[key] = (Array.isArray(vals) ? vals : []).map((x) => String(x).trim().slice(0, 60)).filter(Boolean).slice(0, 60);
+    out[key] = (Array.isArray(vals) ? vals : []).map((x) => String(x).trim().slice(0, 60).trimEnd()).filter(Boolean).slice(0, 60);
   }
   return out;
 }
@@ -141,7 +144,7 @@ export function channelLabel(p: Numbering, ch: number): string {
   if (!names.length || !p.bankSize || p.bankInLabel === false) return String(ch - 1 + from).padStart(3, '0');
   const b = Math.floor((ch - 1) / p.bankSize), i = ((ch - 1) % p.bankSize) + from;
   const w = String(p.bankSize - 1 + from).length;
-  return b < names.length ? `${names[b]}${String(i).padStart(w, '0')}` : String(ch);
+  return b >= 0 && b < names.length ? `${names[b]}${String(i).padStart(w, '0')}` : String(ch);
 }
 /** "A23" (or the plain number the radio shows) back into the channel number, or null when it is not one of the
  * radio's channels. */
@@ -223,9 +226,10 @@ export function wattsLevel(power: string | undefined, p: Pick<RigProfile, 'power
   return best;
 }
 
+/** Empty or absent: not known, no limits. Text that is there and does not read: the radio transmits nowhere. */
 export function parseStoredProfile(json: string | null | undefined): RigProfile {
   if (!json) return { ...EMPTY_PROFILE };
-  try { return readProfile(JSON.parse(json)); } catch { return { ...EMPTY_PROFILE }; }
+  try { return readProfile(JSON.parse(json)); } catch { return { ...EMPTY_PROFILE, tx: UNREADABLE_TX }; }
 }
 
 // ---------- short names ----------
@@ -318,12 +322,14 @@ export function fitFor(rig: FitRig, m: FitEntry): Fit {
   if (ctcss && p.ctcss === false) { noTone = true; warnings.push('stored without its CTCSS tone (its memories hold none): it hears everything there'); }
   else if (ctcss && missing.length) { noTone = true; warnings.push(`stored without its tone: it has no ${missing[0]!.toFixed(1)} Hz`); }
   if (dcs && p.dcs === false) { noTone = true; warnings.push('stored without its DCS code (its memories hold none): it hears everything there'); }
-  if (noTone && transmits && (m.toneMode === 'Tone' || m.toneMode === 'TSQL' || m.toneMode === 'DTCS' || m.toneMode === 'Cross')) rxOnly = true;
+  // the code may also come from an old entry's notes, with no tone mode set
+  if (noTone && transmits) rxOnly = true;
   if (transmits && m.duplex === 'split' && p.split === false) txOff('receive only on it: its memories hold no split (odd) transmit frequency');
   if (transmits && m.offset && p.maxOffsetMhz !== null && Math.abs(m.offset) > p.maxOffsetMhz * 1e6) txOff(`receive only on it: its largest offset is ${p.maxOffsetMhz} MHz`);
   if (transmits) {
     const tx = txRanges(p);
     if (rig.kind === 'receiver') rxOnly = true;
+    else if (p.tx === UNREADABLE_TX) txOff('receive only on it: its stored profile cannot be read, save its profile again');
     else if (tx.length && !covers(tx, m.freq + m.offset)) txOff(`receive only on it: it does not transmit on ${mhz(m.freq + m.offset)} MHz`);
   }
   if (noTone && rxOnly && rig.kind !== 'receiver' && !warnings.some((w) => w.startsWith('receive only'))) warnings.push('receive only on it: without the tone it cannot open that repeater');

@@ -56,10 +56,10 @@ export function qrzChip(q: Qso): ServiceState | null {
   const z = q.qrz;
   if (!z || z.linked === false) return null;
   switch (z.status) {
-    case 'confirmed': return { label: 'Confirmed', kind: 'confirmed', cls: 'chip ok', title: `Confirmed on QRZ${z.confirmedOn ? ` ${z.confirmedOn}` : ''}` };
-    case 'uploaded': return { label: 'Uploaded', kind: 'there', cls: 'chip info', title: `In the QRZ logbook${z.logid ? `, log id ${z.logid}` : ''}` };
-    case 'error': return { label: 'Error', kind: 'problem', cls: 'chip bad', title: `QRZ refused it: ${z.error ?? 'no reason given'}` };
-    case 'skip': return { label: 'Not for QRZ', kind: 'off', cls: 'chip', title: 'Not sent to QRZ: dated before QRZ logging began, or a busted call' };
-    default: return { label: 'To upload', kind: 'waiting', cls: 'chip warn', title: z.logid ? 'Changed since it went up: QRZ gets the new version next sync' : 'Goes to QRZ with the next sync' };
+    case 'confirmed': return { label: 'Confirmed', kind: 'confirmed', cls: 'ss-tag ss-good', title: `Confirmed on QRZ${z.confirmedOn ? ` ${z.confirmedOn}` : ''}` };
+    case 'uploaded': return { label: 'Uploaded', kind: 'there', cls: 'ss-tag ss-info', title: `In the QRZ logbook${z.logid ? `, log id ${z.logid}` : ''}` };
+    case 'error': return { label: 'Error', kind: 'problem', cls: 'ss-tag ss-bad', title: `QRZ refused it: ${z.error ?? 'no reason given'}` };
+    case 'skip': return { label: 'Not for QRZ', kind: 'off', cls: 'ss-tag', title: 'Not sent to QRZ: dated before QRZ logging began, or a busted call' };
+    default: return { label: 'To upload', kind: 'waiting', cls: 'ss-tag ss-warn', title: z.logid ? 'Changed since it went up: QRZ gets the new version next sync' : 'Goes to QRZ with the next sync' };
   }
 }

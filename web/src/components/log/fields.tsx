@@ -36,7 +36,7 @@ export interface Values {
 export const BLANK: Values = { call: '', date: '', time: '', band: '', mode: '', freq: '', rstSent: '', rstRcvd: '', grid: '', name: '', qth: '', state: '', comment: '', power: '', rig: '', antenna: '' };
 
 const label = (text: string, input: ReactNode, style?: CSSProperties) => (
-  <label style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0, ...style }}><span className="lbl">{text}</span>{input}</label>
+  <label style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0, ...style }}><span className="ss-label">{text}</span>{input}</label>
 );
 const pick = (values: string[], now: string) => (now && !values.includes(now) ? [now, ...values] : values);
 
@@ -47,13 +47,13 @@ export function MineFields({ v, set, defaults }: { v: Pick<Values, 'rig' | 'powe
   const rigNames = (rigs.data ?? []).filter((r) => r.kind === 'transceiver').map((r) => ({ value: r.model || r.name, text: r.name }));
   return (
     <>
-      {label('RIG', <select className="inp" value={v.rig} onChange={(e) => set({ rig: e.target.value })}>
+      {label('Rig', <select className="ss-input" value={v.rig} onChange={(e) => set({ rig: e.target.value })}>
         <option value="">{defaults?.rig ? `${defaults.rig} (station)` : 'Station\'s own'}</option>
         {v.rig && !rigNames.some((r) => r.value === v.rig) && <option value={v.rig}>{v.rig}</option>}
         {rigNames.map((r) => <option key={`${r.value} ${r.text}`} value={r.value}>{r.text}</option>)}
       </select>)}
-      {label('POWER, W', <input className="inp m" inputMode="decimal" value={v.power} onChange={(e) => set({ power: e.target.value })} />)}
-      {label('ANTENNA', <select className="inp" value={v.antenna} onChange={(e) => set({ antenna: e.target.value })}>
+      {label('Power, W', <input className="ss-input m" inputMode="decimal" value={v.power} onChange={(e) => set({ power: e.target.value })} />)}
+      {label('Antenna', <select className="ss-input" value={v.antenna} onChange={(e) => set({ antenna: e.target.value })}>
         <option value="">{defaults?.antenna ? `${defaults.antenna} (station)` : 'Station\'s own'}</option>
         {pick([...new Set((ants.data ?? []).map((a) => a.name))], v.antenna).map((a) => <option key={a}>{a}</option>)}
       </select>)}
@@ -71,28 +71,28 @@ export function QsoFields({ v, set, defaults, autoFocus }: { v: Values; set: (p:
   const badTime = v.time.trim().length >= 4 && !t;
   return (
     <>
-      {text('call', 'CALLSIGN', { autoFocus, spellCheck: false, onChange: (e) => set({ call: e.target.value.toUpperCase().replace(/\s/g, '') }) }, { gridColumn: 'span 2' }, 'inp m')}
-      {text('date', 'UTC DATE', { type: 'date', style: { padding: '0 8px' } }, undefined, 'inp m')}
-      {label('UTC TIME', <input className="inp m" autoComplete="off" inputMode="numeric" placeholder="14:32" value={v.time} aria-invalid={badTime}
+      {text('call', 'Callsign', { autoFocus, spellCheck: false, onChange: (e) => set({ call: e.target.value.toUpperCase().replace(/\s/g, '') }) }, { gridColumn: 'span 2' }, 'inp m')}
+      {text('date', 'UTC date', { type: 'date', style: { padding: '0 8px' } }, undefined, 'inp m')}
+      {label('UTC time', <input className="ss-input m" autoComplete="off" inputMode="numeric" placeholder="14:32" value={v.time} aria-invalid={badTime}
         onChange={(e) => set({ time: e.target.value })} onBlur={() => { if (t && t !== v.time) set({ time: t }); }} />)}
-      <div style={{ gridColumn: '1 / -1', fontSize: 12, color: badTime ? '#9A3D00' : 'var(--muted)', marginTop: -6 }}>
+      <div style={{ gridColumn: '1 / -1', fontSize: 12, color: badTime ? 'var(--warn-ink)' : 'var(--muted)', marginTop: -6 }}>
         {badTime ? 'Time as 14:32, in UTC.' : local ? `${local} your time.` : 'Date and time are UTC.'}
       </div>
-      {label('MHZ', <input className="inp m" autoComplete="off" inputMode="decimal" placeholder="14.205" value={v.freq} onChange={(e) => setFreq(e.target.value)} />)}
-      {label('BAND', <select className="inp" value={v.band} onChange={(e) => setBand(e.target.value)}>
+      {label('MHz', <input className="ss-input m" autoComplete="off" inputMode="decimal" placeholder="14.205" value={v.freq} onChange={(e) => setFreq(e.target.value)} />)}
+      {label('Band', <select className="ss-input" value={v.band} onChange={(e) => setBand(e.target.value)}>
         <option value="">Pick</option>{pick(BAND_EDGES.map(([b]) => b), v.band).map((b) => <option key={b} value={b}>{bandLabel(b)}</option>)}
       </select>)}
-      {label('MODE', <select className="inp" value={v.mode} onChange={(e) => set({ mode: e.target.value })}>
+      {label('Mode', <select className="ss-input" value={v.mode} onChange={(e) => set({ mode: e.target.value })}>
         <option value="">Pick</option>{pick(MODE_LIST, v.mode).map((m) => <option key={m}>{m}</option>)}
       </select>)}
-      {text('rstSent', 'RST SENT', {}, undefined, 'inp m')}
-      {text('rstRcvd', 'RST RCVD', {}, undefined, 'inp m')}
-      {text('name', 'NAME', {}, { gridColumn: 'span 2' })}
-      {text('grid', 'GRID', { spellCheck: false }, undefined, 'inp m')}
+      {text('rstSent', 'RST sent', {}, undefined, 'inp m')}
+      {text('rstRcvd', 'RST rcvd', {}, undefined, 'inp m')}
+      {text('name', 'Name', {}, { gridColumn: 'span 2' })}
+      {text('grid', 'Grid', { spellCheck: false }, undefined, 'inp m')}
       {text('qth', 'QTH')}
-      {text('state', 'STATE', { maxLength: 3, onChange: (e) => set({ state: e.target.value.toUpperCase() }) }, undefined, 'inp m')}
+      {text('state', 'State', { maxLength: 3, onChange: (e) => set({ state: e.target.value.toUpperCase() }) }, undefined, 'inp m')}
       <MineFields v={v} set={set} defaults={defaults} />
-      {text('comment', 'COMMENT', {}, { gridColumn: '1 / -1' })}
+      {text('comment', 'Comment', {}, { gridColumn: '1 / -1' })}
     </>
   );
 }

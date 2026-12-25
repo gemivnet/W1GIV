@@ -58,13 +58,13 @@ export function EditQso({ q, archive, onDone, onCancel }: { q: Qso; /** It was m
     : sent ? `LoTW keeps what it was sent: it is not sent again for this, and its match there is not affected. It changes here${q.qrz?.linked === false ? '' : ', and QRZ gets the new version with its next sync'}.`
     : `LoTW has not seen this QSO, so it changes in place${q.lotw.status === 'new' ? ' and uploads as corrected' : ''}${q.qrz?.linked === false ? '' : '. QRZ gets the new version with its next sync'}.`;
   return (
-    <form className="card" onSubmit={save} aria-label="Edit QSO" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <form className="ss-panel" onSubmit={save} aria-label="Edit QSO" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={FIELD_GRID}><QsoFields v={v} set={(p) => setV((x) => ({ ...x, ...p }))} /></div>
-      <div aria-live="polite" style={{ fontSize: 13, color: corrected ? '#9A3D00' : 'var(--muted)' }}>{what}</div>
-      {err && <div role="alert" style={{ fontSize: 13, color: '#B0001A' }}>{err}</div>}
+      <div aria-live="polite" style={{ fontSize: 13, color: corrected ? 'var(--warn-ink)' : 'var(--muted)' }}>{what}</div>
+      {err && <div role="alert" style={{ fontSize: 13, color: 'var(--bad-ink)' }}>{err}</div>}
       <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-        <button className="btn" type="button" onClick={onCancel}>Cancel</button>
-        <button className="btn bp" type="submit" disabled={busy || !n || refused}>{busy ? 'Saving…' : corrected ? 'Save as a corrected QSO' : 'Save'}</button>
+        <button className="ss-btn" type="button" onClick={onCancel}>Cancel</button>
+        <button className="ss-btn ss-btn-primary" type="submit" disabled={busy || !n || refused}>{busy ? 'Saving…' : corrected ? 'Save as a corrected QSO' : 'Save'}</button>
       </div>
     </form>
   );

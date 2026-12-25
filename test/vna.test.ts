@@ -350,3 +350,12 @@ test('a scan says whether it was calibrated, and whether the antenna changed sin
 test('tuner words never claim a built-in tuner', () => {
   for (const swr of [1.5, 2.5, 5, 20]) assert.doesNotMatch(tunerNeeded(swr), /built-in/);
 });
+
+test('the impedance at a sweep\'s first and last frequency is that point\'s own', () => {
+  const g = { re: [0.1, 0.3, -0.2], im: [0, 0.2, 0.4] };
+  const run: Run = { id: 1, taken: '', location: 'shack', source: 'tool', note: '', spots: [], z0: 50, sweeps: { wide: sweepData('wide', [1e6, 2e6, 3e6], g.re, g.im) } };
+  for (const [f, i] of [[1e6, 0], [3e6, 2]] as const) {
+    const z = zAt(run, f)!, want = rf.impedance(g.re[i]!, g.im[i]!);
+    assert.ok(Math.abs(z.re - want.re) < 1e-9 && Math.abs(z.im - want.im) < 1e-9, `at ${f}: ${z.re} ${z.im}, want ${want.re} ${want.im}`);
+  }
+});

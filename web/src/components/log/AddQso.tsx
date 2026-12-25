@@ -79,36 +79,36 @@ export function AddQso({ call = '', draft, onCall, onSaved, suggest, autoFocus =
     <form aria-label="Add a QSO from another time" onSubmit={(e) => { e.preventDefault(); void save(false); }} style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
       <div style={FIELD_GRID}>
         <QsoFields v={v} set={set} defaults={check?.defaults} autoFocus={autoFocus} />
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 5, gridColumn: 'span 2', minWidth: 0 }}><span className="lbl">STATION</span>
-          <select className="inp" value={place.profile} onChange={(e) => setPlace({ ...place, profile: e.target.value })}>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 5, gridColumn: 'span 2', minWidth: 0 }}><span className="ss-label">Station</span>
+          <select className="ss-input" value={place.profile} onChange={(e) => setPlace({ ...place, profile: e.target.value })}>
             <option value="">By the date{!place.profile && st && when ? `: ${st.name}` : ''}</option>
             {check?.choices.map((s) => <option key={s.id} value={s.id}>{s.name} · {s.grid}</option>)}
           </select></label>
         {mobile && <>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}><span className="lbl">MY GRID</span><input className="inp m" value={place.myGrid} onChange={(e) => setPlace({ ...place, myGrid: e.target.value })} /></label>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}><span className="lbl">MY STATE</span><input className="inp m" maxLength={2} value={place.myState} onChange={(e) => setPlace({ ...place, myState: e.target.value.toUpperCase() })} /></label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}><span className="ss-label">My grid</span><input className="ss-input m" value={place.myGrid} onChange={(e) => setPlace({ ...place, myGrid: e.target.value })} /></label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}><span className="ss-label">My state</span><input className="ss-input m" maxLength={2} value={place.myState} onChange={(e) => setPlace({ ...place, myState: e.target.value.toUpperCase() })} /></label>
         </>}
       </div>
       {offer && <div style={{ fontSize: 12, color: 'var(--muted)', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         Today {v.call} is {[suggest.name, suggest.qth].filter(Boolean).join(', ') || suggest.grid}.
-        <button type="button" className="btn" style={{ height: 26 }} onClick={() => set({ name: v.name || suggest.name || '', grid: v.grid || suggest.grid || '', qth: v.qth || suggest.qth || '', state: v.state || suggest.state || '' })}>Fill in</button>
+        <button type="button" className="ss-btn" style={{ height: 26 }} onClick={() => set({ name: v.name || suggest.name || '', grid: v.grid || suggest.grid || '', qth: v.qth || suggest.qth || '', state: v.state || suggest.state || '' })}>Fill in</button>
       </div>}
       <div aria-live="polite" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {st && when && !st.archive && <div style={{ fontSize: 13 }}><span style={{ color: 'var(--muted)' }}>Logged to</span> <b>{st.name}</b> · <span className="m">{st.callsign} {st.grid}</span>. {check!.fate}</div>}
         {check?.problems.length && (tried || v.call.length >= 3) ? (
-          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: tried ? '#B0001A' : 'var(--muted)' }}>{check.problems.map((p) => <li key={p}>{p}</li>)}</ul>
+          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: tried ? 'var(--bad-ink)' : 'var(--muted)' }}>{check.problems.map((p) => <li key={p}>{p}</li>)}</ul>
         ) : null}
-        {check?.warnings.map((w) => <div key={w} style={{ fontSize: 13, color: '#9A3D00' }}>{w}</div>)}
+        {check?.warnings.map((w) => <div key={w} style={{ fontSize: 13, color: 'var(--warn-ink)' }}>{w}</div>)}
         <Duplicates list={dup}>
-          {!check?.problems.length && <button type="button" className="btn" disabled={busy} onClick={() => void save(true)}>It is a different contact, log it too</button>}
+          {!check?.problems.length && <button type="button" className="ss-btn" disabled={busy} onClick={() => void save(true)}>It is a different contact, log it too</button>}
         </Duplicates>
-        {err && <div role="alert" style={{ fontSize: 13, color: '#B0001A' }}>{err}</div>}
-        {done && <div role="status" className="ok" style={{ borderRadius: 10, padding: '8px 12px', fontSize: 13 }}>{done.text} <Link to={`/qso/${done.q.id}`}>Open it</Link></div>}
+        {err && <div role="alert" style={{ fontSize: 13, color: 'var(--bad-ink)' }}>{err}</div>}
+        {done && <div role="status" className="ss-good" style={{ borderRadius: 10, padding: '8px 12px', fontSize: 13 }}>{done.text} <Link to={`/qso/${done.q.id}`}>Open it</Link></div>}
       </div>
       <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-        <button type="button" className="btn" onClick={() => { setV({ ...BLANK, date: v.date }); setPlace({ profile: '', myGrid: '', myState: '' }); setTried(false); setErr(''); setDone(undefined); onCall?.(''); }}>Clear</button>
+        <button type="button" className="ss-btn" onClick={() => { setV({ ...BLANK, date: v.date }); setPlace({ profile: '', myGrid: '', myState: '' }); setTried(false); setErr(''); setDone(undefined); onCall?.(''); }}>Clear</button>
         {/* a likely duplicate is saved with its own button, never by Enter */}
-        <button type="submit" className="btn bp" disabled={busy || dup.length > 0}>{busy ? 'Logging…' : st && when && !st.archive ? `Log to ${st.name}` : 'Log QSO'}</button>
+        <button type="submit" className="ss-btn ss-btn-primary" disabled={busy || dup.length > 0}>{busy ? 'Logging…' : st && when && !st.archive ? `Log to ${st.name}` : 'Log QSO'}</button>
       </div>
     </form>
   );

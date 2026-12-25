@@ -15,9 +15,9 @@
 // shown first and applied only when asked, because every channel that moves needs the radio programmed again.
 // On a radio with banks of its own (the IC-7100's A-E) a virtual bank stays inside one of them.
 import type { Log } from '../../db.js';
-import { rollback } from '../../dbsafe.js';
+import { inSnapshot, rollback } from '../../dbsafe.js';
 import { bandFromFreq } from '../../qso.js';
-import { parseStoredProfile, channelLabel, channelFromLabel, bankIndex, type RigProfile } from './fit.js';
+import { parseStoredProfile, channelLabel, channelFromLabel, bankIndex, UNREADABLE_TX, type RigProfile } from './fit.js';
 
 export const VBANK_SCHEMA = `
 CREATE TABLE IF NOT EXISTS rigs_vbanks (
@@ -103,6 +103,9 @@ function json(log: Log, r: Row, info: RigInfo): VBankJson {
 }
 
 export function listVBanks(log: Log, rig?: number): VBankJson[] {
+  return inSnapshot(log.db, () => vbankList(log, rig));
+}
+function vbankList(log: Log, rig?: number): VBankJson[] {
   const infos = new Map<number, RigInfo>();
   return rowsOf(log, rig).map((r) => {
     let info = infos.get(r.rig_id);
@@ -126,7 +129,7 @@ export function vbankLookup(log: Log): (rig: number, channel: number) => string 
 
 function channelOf(info: RigInfo, v: unknown, what: string): number {
   const ch = typeof v === 'number' ? v : v === undefined || v === null || v === '' ? NaN : channelFromLabel(info.profile, String(v)) ?? NaN;
-  if (!Number.isInteger(ch) || ch < 1) throw new VBankError(`${what}: ${v === undefined || v === '' ? 'missing' : `${String(v)} is not one of the radio's channels`}`);
+  if (!Number.isSafeInteger(ch) || ch < 1) throw new VBankError(`${what}: ${v === undefined || v === '' ? 'missing' : `${String(v)} is not one of the radio's channels`}`);
   if (info.channels && ch > info.channels) throw new VBankError(`${what}: ${channelLabel(info.profile, ch)} is past the radio's ${info.channels} channels`);
   return ch;
 }
@@ -145,6 +148,7 @@ function checkRange(log: Log, rig: number, info: RigInfo, name: string, first: n
   }
 }
 const nameOf = (v: unknown): string => {
+  if (v !== undefined && v !== null && typeof v !== 'string') throw new VBankError('name must be text');
   const t = v === undefined || v === null ? '' : String(v).replace(/\s+/g, ' ').trim();
   if (!t) throw new VBankError('a virtual bank needs a name');
   if (t.length > 40) throw new VBankError('a virtual bank name holds at most 40 characters');
@@ -153,11 +157,16 @@ const nameOf = (v: unknown): string => {
 
 /** Make a virtual bank on a radio, or change one (name or range). Channels never move: entries outside a new range
  * simply stop being in the bank. Channels may be numbers or the labels the radio shows ("A23", "345"). */
+/** Where the radio's own banks lie is in its profile: when that cannot be read, no bank is made or moved by a guess. */
+function banksKnown(info: { name: string; profile: RigProfile }): void {
+  if (info.profile.tx === UNREADABLE_TX) throw new VBankError(`${info.name}'s stored profile cannot be read, so where its banks lie is not known: save its profile again first`);
+}
 export function saveVBank(log: Log, b: Record<string, unknown>, opts: { rig?: number; id?: number }): VBankJson {
   const base = opts.id !== undefined ? rowById(log, opts.id) : null;
   const rig = base?.rig_id ?? opts.rig;
   if (rig === undefined) throw new VBankError('rig is required');
   const info = rigInfo(log, rig);
+  banksKnown(info);
   const name = 'name' in b || !base ? nameOf(b.name) : base.name;
   const first = 'first' in b || !base ? channelOf(info, b.first, 'first channel') : base.first_ch;
   const last = 'last' in b || !base ? channelOf(info, b.last, 'last channel') : base.last_ch;
@@ -267,8 +276,9 @@ const prettyBand = (b: string) => b.replace(/^(\d+(?:\.\d+)?)(m|cm|mm)$/i, (_, n
  */
 export function seedVBanks(log: Log, rig: number): VBankJson[] {
   const info = rigInfo(log, rig);
+  banksKnown(info);
   if (rowsOf(log, rig).length) throw new VBankError(`${info.name} has virtual banks already: change those, or delete them to start again`);
-  const slots = log.db.prepare('SELECT s.channel, m.grp, m.freq_hz FROM rigs_memory_slots s JOIN rigs_memories m ON m.id = s.memory_id WHERE s.rig_id = ? ORDER BY s.channel')
+  const slots = log.db.prepare('SELECT s.channel, m.grp, CAST(m.freq_hz AS REAL) AS freq_hz FROM rigs_memory_slots s JOIN rigs_memories m ON m.id = s.memory_id WHERE s.rig_id = ? ORDER BY s.channel')
     .all(rig) as { channel: number; grp: string; freq_hz: number }[];
   if (!slots.length) throw new VBankError(`${info.name} has no channels in its plan yet`);
   const band = (hz: number) => bandFromFreq(String(hz / 1e6)) ?? '';
@@ -306,6 +316,7 @@ export interface LayoutPlan {
  */
 export function layoutVBanks(log: Log, rig: number, opts: { spare?: number; apply?: boolean } = {}): LayoutPlan {
   const info = rigInfo(log, rig);
+  banksKnown(info);
   const spare = opts.spare === undefined ? SPARE : Math.trunc(Number(opts.spare));
   if (!(spare >= 0 && spare <= 50)) throw new VBankError('spare must be 0 to 50 free channels a bank');
   const rows = rowsOf(log, rig);

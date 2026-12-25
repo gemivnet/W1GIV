@@ -4,6 +4,7 @@
 // the main log, and sends Reply (answer a CQ, as a double-click would), Halt Tx and Free Text back to the instance.
 // Messages are Qt QDataStream, big-endian: magic 0xadbccbda, schema, type, id, then the type's fields
 // (NetworkMessage.hpp in the WSJT-X source).
+import { rustOwns } from '../owns.js';
 import { answerSpot, cqSpot } from './digital/bands.js';
 import { cqNext, newestCaller, type CqRun } from './cqrun.js';
 import { BUSY_MS, exchangeWith, queueNext, sendingTo, workingWith, type Queued } from './queuenext.js';
@@ -2363,7 +2364,8 @@ export const wsjtx: Feature = {
     hub.retryKept();
     const stop = () => { stopUnlogged(log); hub.close(); };
     const p = process.env.W1GIV_WSJTX_PORT ?? '2237';
-    if (p === 'off' || p === '0') return stop;
+    // the Rust server runs the radios, and with them the link to WSJT-X
+    if (p === 'off' || p === '0' || rustOwns('radio')) return stop;
     const port = Number(p);
     if (!Number.isInteger(port) || port < 1 || port > 65535) { console.error(`wsjtx: W1GIV_WSJTX_PORT ${p} is not a port; the link is off`); return stop; }
     void hub.listen(port);

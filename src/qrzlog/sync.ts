@@ -11,10 +11,12 @@
 
 import { patientFetch, rollback, writable } from '../dbsafe.js';
 import type { Config, Station } from '../config.js';
+import { ownedFetch } from '../locks.js';
 import { isBusted, uploadProblem, Log, type QsoRow } from '../db.js';
 import { core, type QsoCore } from '../qso.js';
 import { isAuth, isDuplicate, qrzPost, redact, type QrzReply } from './client.js';
 import { qrzAdif, qrzFields, qrzHash } from './record.js';
+import { gapMs, kickDelayMs } from '../gap.js';
 
 /** QSOs uploaded per run, all books together. */
 export const UPLOAD_CAP = 1000;
@@ -79,7 +81,7 @@ export interface RunOpts {
  * outside `serve` (W1GIV_QRZ_LIVE=0 turns it off).
  */
 let kickTimer: NodeJS.Timeout | null = null;
-export function kickQrz(cfg: Config, log: Log, delayMs = 30_000): void {
+export function kickQrz(cfg: Config, log: Log, delayMs = kickDelayMs()): void {
   if (!Object.keys(cfg.qrzLogbooks ?? {}).length || process.env.W1GIV_QRZ_LIVE === '0' || process.env.W1GIV_SERVING !== '1') return;
   if (kickTimer) clearTimeout(kickTimer);
   kickTimer = setTimeout(() => {
@@ -91,6 +93,7 @@ export function kickQrz(cfg: Config, log: Log, delayMs = 30_000): void {
 
 export async function qrzSync(cfg: Config, log: Log, opts: RunOpts = {}): Promise<QrzRunSummary> {
   if (!log.tryLock('qrz')) throw new Error('another QRZ sync is running (lock in the state table)');
+  opts = { ...opts, fetchImpl: ownedFetch(log, 'qrz', (_url, init) => /(^|&)ACTION=(INSERT|DELETE)(&|$)/.test(String(init?.body)), opts.fetchImpl) };
   try { return await qrzSyncLocked(cfg, log, opts); } finally { log.unlock('qrz'); }
 }
 
@@ -158,7 +161,7 @@ async function uploadBook(log: Log, st: Station, key: string, budget: number, ru
   const call = log.qrzCall(st);
   await deleteGone(log, st, key, run, opts);
   for (const [i, row] of rows.entries()) {
-    if (i > 0) await sleep(opts.delayMs ?? 300);
+    if (i > 0) await sleep(opts.delayMs ?? gapMs(300));
     const adif = qrzAdif(qrzFields(row, call));
     const hash = qrzHash(adif);
     const bad = uploadProblem(Log.fullFields(row));
@@ -185,6 +188,8 @@ async function uploadBook(log: Log, st: Station, key: string, budget: number, ru
       }
       continue;
     }
+    // marked only as it was read: another run, or a confirmation pull, may have written it meanwhile
+    if (cur.qrz_status !== row.qrz_status || cur.qrz_logid !== row.qrz_logid) continue;
     if (r.result === 'OK' || r.result === 'REPLACE') {
       log.setQrz(row.id, { status: done, logid: r.logid ?? row.qrz_logid, uploadedAt: now, error: null, hash });
       run.uploaded++;
@@ -216,7 +221,7 @@ async function deleteGone(log: Log, st: Station, key: string, run: BookRun, opts
       const why = redact(r.reason ?? `QRZ answered ${r.result || 'nothing'}`, key).slice(0, 200);
       refused.set(why, (refused.get(why) ?? 0) + 1);
     }
-    await sleep(opts.delayMs ?? 300);
+    await sleep(opts.delayMs ?? gapMs(300));
   }
   // kept for the next run, and said: a record QRZ will not delete stays on the book until someone looks
   if (refused.size) log.event('qrz', false, `QRZ ${st.id}: ${[...refused.values()].reduce((a, b) => a + b, 0)} deletes refused, tried again next run`, { reasons: Object.fromEntries(refused) });

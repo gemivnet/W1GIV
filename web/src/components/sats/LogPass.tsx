@@ -36,21 +36,21 @@ export function LogPass({ sats, start }: { sats: SatInfo[]; start?: SatInfo }) {
       if (done.added) { setCall(''); setGrid(''); setTime(''); }
     } catch (x) { say(`Not logged: ${(x as Error).message}`, { tone: 'bad' }); } finally { setBusy(false); }
   }
-  const f = (label: string, input: React.ReactNode) => <label style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}><span className="lbl">{label}</span>{input}</label>;
+  const f = (label: string, input: React.ReactNode) => <label style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}><span className="ss-label">{label}</span>{input}</label>;
   return (
-    <form className="card" aria-label="Log this pass" onSubmit={save} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <form className="ss-panel" aria-label="Log this pass" onSubmit={save} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
       <h2>Log a satellite contact</h2>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(110px,100%),1fr))', gap: 10 }}>
-        {f('SATELLITE', <select className="inp" value={norad} onChange={(e) => setNorad(Number(e.target.value))}>{sats.map((s) => <option key={s.norad} value={s.norad}>{s.sat}</option>)}</select>)}
-        {f('CALL', <input className="inp m" value={call} autoComplete="off" spellCheck={false} onChange={(e) => { setCall(e.target.value.toUpperCase().replace(/\s/g, '')); setNorad(norad); }} required />)}
-        {f('THEIR GRID', <input className="inp m" value={grid} maxLength={8} autoComplete="off" onChange={(e) => setGrid(e.target.value.toUpperCase().trim())} placeholder="DM79" />)}
-        {f('MODE', <select className="inp" value={md} onChange={(e) => setMode(e.target.value)}>{modes.map((m) => <option key={m}>{m}</option>)}</select>)}
-        {f('SENT', <input className="inp m" value={sent} onChange={(e) => setSent(e.target.value)} />)}
-        {f('RCVD', <input className="inp m" value={rcvd} onChange={(e) => setRcvd(e.target.value)} />)}
-        {f('TIME (UTC)', <input className="inp m" value={time} inputMode="numeric" onChange={(e) => setTime(e.target.value)} placeholder="Now" />)}
+        {f('Satellite', <select className="ss-input" value={norad} onChange={(e) => setNorad(Number(e.target.value))}>{sats.map((s) => <option key={s.norad} value={s.norad}>{s.sat}</option>)}</select>)}
+        {f('Call', <input className="ss-input m" value={call} autoComplete="off" spellCheck={false} onChange={(e) => { setCall(e.target.value.toUpperCase().replace(/\s/g, '')); setNorad(norad); }} required />)}
+        {f('Their grid', <input className="ss-input m" value={grid} maxLength={8} autoComplete="off" onChange={(e) => setGrid(e.target.value.toUpperCase().trim())} placeholder="DM79" />)}
+        {f('Mode', <select className="ss-input" value={md} onChange={(e) => setMode(e.target.value)}>{modes.map((m) => <option key={m}>{m}</option>)}</select>)}
+        {f('Sent', <input className="ss-input m" value={sent} onChange={(e) => setSent(e.target.value)} />)}
+        {f('Rcvd', <input className="ss-input m" value={rcvd} onChange={(e) => setRcvd(e.target.value)} />)}
+        {f('Time (UTC)', <input className="ss-input m" value={time} inputMode="numeric" onChange={(e) => setTime(e.target.value)} placeholder="Now" />)}
       </div>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-        <button className="btn bp" type="submit" disabled={busy || !live}>Log it</button>
+        <button className="ss-btn ss-btn-primary" type="submit" disabled={busy || !live}>Log it</button>
         <span style={{ fontSize: 12, color: 'var(--muted)', flex: '1 1 220px' }}>{!live ? 'No live station to log from.' : si ? (() => { const r = passRecord({ sat: si, call: 'N0CALL', grid: '', mode: md, time: '', sent: '', rcvd: '', now: new Date() }); return 'error' in r ? r.error : `Logged as a satellite contact on ${r.rec.SAT_NAME}: up on ${bandName(r.rec.BAND!)}, down on ${bandName(r.rec.BAND_RX ?? r.rec.BAND!)}, so LoTW can match it.`; })() : ''}</span>
       </div>
     </form>

@@ -4,9 +4,11 @@ import { recordSolar } from './perf.js';
 import type { Feature } from './types.js';
 import { Reply } from './types.js';
 import type { Log } from '../db.js';
+import { solarEveryMs, solarRetryMs } from '../gap.js';
+import { rustOwns } from '../owns.js';
 
-const FEED = 'https://www.hamqsl.com/solarxml.php';
-const EVERY_MS = 60 * 60_000;
+/** N0NBH's feed; W1GIV_SOLAR_URL points tests at a stand-in. */
+const feedUrl = () => process.env.W1GIV_SOLAR_URL?.trim() || 'https://www.hamqsl.com/solarxml.php';
 const UA = 'w1giv-station-manager';
 
 export interface SolarBand { band: string; day?: string; night?: string }
@@ -94,12 +96,24 @@ export function staleness(d: Pick<Solar, 'updated' | 'updatedText'>, now = Date.
 }
 
 /** For /api/health: when the last fetch worked (N0NBH's own time once that is stale), and the error if any. */
-export const solarHealth = () => {
+export const solarHealth = (log?: Log) => {
+  if (log && rustOwns('solar')) return ownedHealth(log);
   if (!current) return { okAt: null, error: lastError };
   const stale = staleness(current.data);
   // Fetching works but N0NBH itself froze: report its own (old) time, so the health check goes stale too.
   return { okAt: stale && current.data.updated ? current.data.updated : current.fetchedAt, error: lastError ?? stale };
 };
+
+/** The Rust server owns the fetch: its copy is in the log, and the error of its last attempt in state `solar.error`. */
+function ownedHealth(log: Log) {
+  const row = log.db.prepare('SELECT fetched_at, xml FROM solar_cache WHERE id = 1').get() as { fetched_at: string; xml: string } | undefined;
+  const lastErr = log.getState('solar.error') ?? null;
+  let data: Solar | null = null;
+  try { if (row) data = parseSolarXml(row.xml); } catch { /* replaced on the next fetch */ }
+  if (!data || !row) return { okAt: null, error: lastErr };
+  const stale = staleness(data);
+  return { okAt: stale && data.updated ? data.updated : row.fetched_at, error: lastErr ?? stale };
+}
 
 function load(log: Log): void {
   const row = log.db.prepare('SELECT fetched_at, xml FROM solar_cache WHERE id = 1').get() as { fetched_at: string; xml: string } | undefined;
@@ -109,7 +123,7 @@ function load(log: Log): void {
 
 async function refresh(log: Log): Promise<void> {
   try {
-    const res = await fetch(FEED, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(30_000) });
+    const res = await fetch(feedUrl(), { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(30_000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const xml = await res.text();
     const data = parseSolarXml(xml);
@@ -136,12 +150,14 @@ export const solar: Feature = {
     },
   }],
   start: (_cfg, log) => {
+    if (rustOwns('solar')) return; // W1GIV_RUST_OWNS: the Rust server fetches and answers
     load(log);
     // Fetch when the stored copy is an hour old (at once after a long stop), then hourly; retry in 10 min on errors.
+    const EVERY_MS = solarEveryMs();
     let timer: NodeJS.Timeout;
     const tick = async () => {
       await refresh(log);
-      timer = setTimeout(tick, lastError ? 10 * 60_000 : EVERY_MS);
+      timer = setTimeout(tick, lastError ? solarRetryMs() : EVERY_MS);
     };
     const age = current ? Date.now() - Date.parse(current.fetchedAt) : Infinity;
     timer = setTimeout(tick, Math.max(0, EVERY_MS - age));

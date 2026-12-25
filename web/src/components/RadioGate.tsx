@@ -53,12 +53,12 @@ export function RadioGate({ children }: { children: ReactNode }) {
   return (
     <>
       {down && (
-        <div className="card" role="status" aria-label="Radio" style={{ padding: '10px 14px', background: '#F7F7F9', display: 'flex', gap: '6px 12px', alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
+        <div className="ss-panel" role="status" aria-label="Radio" style={{ padding: '10px 14px', background: 'var(--sunken)', display: 'flex', gap: '6px 12px', alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
           <span title={s?.error}><b>The radio is off or not answering</b>{downFor}.</span>
-          <span style={{ color: err ? '#B0001A' : 'var(--muted)', fontSize: 12, flex: '1 1 260px' }}>
+          <span style={{ color: err ? 'var(--bad-ink)' : 'var(--muted)', fontSize: 12, flex: '1 1 260px' }}>
             {err || (asked ? (waited < 45 ? `Restarting the radio link on the PC, the radio and WSJT-X: ${waited} s, usually about 30.` : 'Still no answer: is the radio on and its USB cable in?') : 'Turn it on and this page picks it up. Restart radio restarts its link, tries to switch it on over USB, and restarts WSJT-X.')}
           </span>
-          <button className="btn" onClick={() => void restart()} disabled={!!asked && waited < 45}>{asked && waited < 45 ? 'Restarting…' : 'Restart radio'}</button>
+          <button className="ss-btn" onClick={() => void restart()} disabled={!!asked && waited < 45}>{asked && waited < 45 ? 'Restarting…' : 'Restart radio'}</button>
         </div>
       )}
       <Rig.Provider value={s}><Down.Provider value={down}>{children}</Down.Provider></Rig.Provider>

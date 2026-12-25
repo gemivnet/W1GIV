@@ -41,14 +41,14 @@ export function rowTier(d: WDecode, action: RowAction | null, a: CallAdvice | un
 export const TIER_RANK: Record<RowTier, number> = { you: 0, must: 1, worth: 2, plain: 3, skip: 4, busy: 5 };
 /** Row colours: to you light red, a tail-end light purple (the owner, 2026-12-15: not blue like a CQ), must blue, worth a
  *  try light green, skip grey; the others alternate by period. */
-export const TAIL_COLOR = '#EEE5FA';
+export const TAIL_COLOR = 'var(--row-tail)';
 export function rowColor(t: RowTier, period: number, tail = false): string | undefined {
-  if (t === 'you') return '#FAD4D4';
+  if (t === 'you') return 'var(--row-you)';
   if (tail && t !== 'skip' && t !== 'busy') return TAIL_COLOR;
-  if (t === 'must') return '#E4EEFD';
-  if (t === 'worth') return '#E8F5EB';
-  if (t === 'skip') return '#EEEFF1';
-  return period % 2 ? '#F7F7F8' : undefined;
+  if (t === 'must') return 'var(--row-must)';
+  if (t === 'worth') return 'var(--row-worth)';
+  if (t === 'skip') return 'var(--row-skip)';
+  return period % 2 ? 'var(--row-alt)' : undefined;
 }
 
 /**
@@ -302,12 +302,12 @@ export function awardChips(d: WDecode, state: string | undefined, a: WsjtxReply[
   const out: RowChip[] = [];
   if (d.dxcc) {
     const k = String(d.dxcc);
-    if (!a.dxcc.worked.includes(k)) out.push({ text: 'New DXCC', cls: 'chip info', title: 'A DXCC entity you have never worked' });
-    else if (!a.dxcc.confirmed.includes(k)) out.push({ text: 'Unconfirmed DXCC', cls: 'chip warn', title: 'Worked, but not yet confirmed on both LoTW and QRZ' });
+    if (!a.dxcc.worked.includes(k)) out.push({ text: 'New DXCC', cls: 'ss-tag ss-info', title: 'A DXCC entity you have never worked' });
+    else if (!a.dxcc.confirmed.includes(k)) out.push({ text: 'Unconfirmed DXCC', cls: 'ss-tag ss-warn', title: 'Worked, but not yet confirmed on both LoTW and QRZ' });
   }
   if (state) {
-    if (!a.states.worked.includes(state)) out.push({ text: `New state: ${state}`, cls: 'chip info', title: `Worked All States: ${state} never worked` });
-    else if (!a.states.confirmed.includes(state)) out.push({ text: `Unconfirmed state: ${state}`, cls: 'chip warn', title: `Worked All States: ${state} worked, not yet confirmed on both LoTW and QRZ` });
+    if (!a.states.worked.includes(state)) out.push({ text: `New state: ${state}`, cls: 'ss-tag ss-info', title: `Worked All States: ${state} never worked` });
+    else if (!a.states.confirmed.includes(state)) out.push({ text: `Unconfirmed state: ${state}`, cls: 'ss-tag ss-warn', title: `Worked All States: ${state} worked, not yet confirmed on both LoTW and QRZ` });
   }
   return out;
 }
@@ -330,11 +330,11 @@ export function rowChips(d: WDecode, o: { action: RowAction | null; working: str
   const awards = awardChips(d, o.state, o.awards);
   // the server's word when there is one, even when it is "nothing"
   const tagged: RowChip[] = a
-    ? a.why.filter((w) => w.kind !== 'call').map((w) => ({ text: w.short ?? WHY_SHORT[w.kind], cls: w.big ? 'chip info' : w.weak || w.kind === 'entity-band' ? 'chip' : 'chip warn', title: w.text, ...(w.weak ? { color: '#6B7280' } : {}) }))
-    : [...(d.needed === 'entity' && !awards.some((x) => x.text === 'New DXCC') ? [{ text: NEEDED_LABEL.entity, cls: 'chip info' }] : []), ...awards];
+    ? a.why.filter((w) => w.kind !== 'call').map((w) => ({ text: w.short ?? WHY_SHORT[w.kind], cls: w.big ? 'ss-tag ss-info' : w.weak || w.kind === 'entity-band' ? 'ss-tag' : 'ss-tag ss-warn', title: w.text, ...(w.weak ? { color: 'var(--muted)' } : {}) }))
+    : [...(d.needed === 'entity' && !awards.some((x) => x.text === 'New DXCC') ? [{ text: NEEDED_LABEL.entity, cls: 'ss-tag ss-info' }] : []), ...awards];
   if (o.grid && !worked) {
     for (let i = tagged.length; i--;) if (tagged[i]!.text.startsWith('New grid')) tagged.splice(i, 1);
-    tagged.push({ text: `New grid${a?.grid?.have === 'other-band' && d.band ? ` ${d.band.toLowerCase()}` : ''}: ${o.grid}`, cls: 'chip info', title: a?.grid?.have === 'other-band' ? `Grid ${o.grid}: contacted on other bands, not on this one` : `Grid ${o.grid}: never contacted` });
+    tagged.push({ text: `New grid${a?.grid?.have === 'other-band' && d.band ? ` ${d.band.toLowerCase()}` : ''}: ${o.grid}`, cls: 'ss-tag ss-info', title: a?.grid?.have === 'other-band' ? `Grid ${o.grid}: contacted on other bands, not on this one` : `Grid ${o.grid}: never contacted` });
   }
   tagged.sort((x, y) => labelRank(x.text) - labelRank(y.text));
   // the tooltip: all there is to say
@@ -344,13 +344,13 @@ export function rowChips(d: WDecode, o: { action: RowAction | null; working: str
   if (a?.missed) more.push(`Your calls on this band in the last day that got no contact: ${a.missed}`);
   if (a?.worked) more.push(`Contacted ${a.worked.n} time${a.worked.n === 1 ? '' : 's'}, last ${a.worked.last.slice(0, 10)}${a.worked.bands.length ? ` (${a.worked.bands.join(', ').toLowerCase()})` : ''}`);
   else if (a && !worked) more.push('Never contacted');
-  const reason: RowChip | null = o.working ? { text: `→ working ${o.working}`, cls: 'chip', color: '#0058B0', bg: '#E6F0FB', title: `${d.call} is now in a QSO with ${o.working}` }
-    : d.notForMe ? { text: forOthers(d), cls: 'chip', color: '#6B7280', title: d.notForMe }
-    : worked ? { text: 'Already contacted', cls: 'chip', color: '#6B7280', title: `You have contacted ${d.call} on this band` }
-    : tagged[0] ? { ...tagged[0], ...(a?.lotw === null && tagged[0].cls !== 'chip' ? { text: `${tagged[0].text} · no LoTW` } : {}) } : null;
+  const reason: RowChip | null = o.working ? { text: `→ working ${o.working}`, cls: 'ss-tag', color: 'var(--info-ink)', bg: 'var(--info-soft)', title: `${d.call} is now in a QSO with ${o.working}` }
+    : d.notForMe ? { text: forOthers(d), cls: 'ss-tag', color: 'var(--muted)', title: d.notForMe }
+    : worked ? { text: 'Already contacted', cls: 'ss-tag', color: 'var(--muted)', title: `You have contacted ${d.call} on this band` }
+    : tagged[0] ? { ...tagged[0], ...(a?.lotw === null && tagged[0].cls !== 'ss-tag' ? { text: `${tagged[0].text} · no LoTW` } : {}) } : null;
   const ch = a?.chance && !d.toMe && o.action && !worked && !d.notForMe ? a.chance : null;
   const heard = !!ch && a?.hears?.kind === 'them';
-  const odds: RowChip | null = ch ? { text: `${ch.pct}%${heard ? ', heard you' : ''}`, cls: 'chip dg-odds', color: ch.pct >= 50 ? '#1E6B34' : ch.pct >= 25 ? '#4A525C' : '#9A3D00', title: ch.why } : null;
+  const odds: RowChip | null = ch ? { text: `${ch.pct}%${heard ? ', heard you' : ''}`, cls: 'ss-tag dg-odds', color: ch.pct >= 50 ? 'var(--good-ink)' : ch.pct >= 25 ? 'var(--ink-2)' : 'var(--warn-ink)', title: ch.why } : null;
   const title = [odds, reason, ...tagged.slice(reason === tagged[0] ? 1 : 0)].filter((c): c is RowChip => !!c).map((c) => c.title ?? c.text).concat(more).join('\n');
   // nothing to click, or an older row of the same station: no chips (the tooltip stays)
   const shown = (o.action || d.toMe) && o.newest !== false ? [odds, reason].filter((c): c is RowChip => !!c) : [];
