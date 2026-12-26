@@ -109,12 +109,16 @@ async fn program(dir: &Path, far: &str) -> (Proc, String) {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    for _ in 0..200 {
+    // A loaded CI runner can take longer than 10 s to start a debug server: wait up to 60 s, and say so if it never listens.
+    let mut up = false;
+    for _ in 0..1200 {
         if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
+            up = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    assert!(up, "the server never listened on port {port}");
     (Proc(child), format!("http://127.0.0.1:{port}"))
 }
 
