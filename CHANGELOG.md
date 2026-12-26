@@ -1,5 +1,11 @@
 # w1giv
 
+## 1.15.4
+
+### Patch Changes
+
+- e36b009: Rust server: right after a start the power boost counts as off until its setting has been read.
+
 ## 1.15.3
 
 ### Patch Changes
