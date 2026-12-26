@@ -2,7 +2,7 @@
 # the Rust server and its Leptos pages (/next/), used only with W1GIV_SERVER=rust (scripts/w1giv-start.sh).
 
 # ── tqsl-crq helper: built against tqsllib from the distro's trustedqsl package ─────────────────
-FROM node:24-trixie-slim AS native
+FROM node:26-trixie-slim AS native
 ARG TQSL_VERSION=2.8.1
 ARG TQSL_SHA256=fed1ccb7b4cdf22ece32aa6e9b58c2245af1ad0b77483e3466b693af2c57e7a6
 RUN apt-get update && apt-get install -y --no-install-recommends trustedqsl g++ curl ca-certificates \
@@ -58,7 +58,7 @@ COPY notices/rust ./notices/rust
 RUN node scripts/rust-notices.mjs --out /rust-notices.txt
 
 # ── app build ───────────────────────────────────────────────────────────────────────────────────
-FROM node:24-trixie-slim AS build
+FROM node:26-trixie-slim AS build
 RUN corepack enable
 WORKDIR /app
 COPY package.json yarn.lock .yarnrc.yml ./
@@ -125,7 +125,7 @@ RUN set -eux; cd rust/crates/web; touch ../core/src/lib.rs src/main.rs; \
     trunk build --release --locked --dist /next && rm -f /next/.trunk-lock
 
 # ── runtime ─────────────────────────────────────────────────────────────────────────────────────
-FROM node:24-trixie-slim
+FROM node:26-trixie-slim
 ARG W1GIV_VERSION=0.0.0
 ARG W1GIV_COMMIT=
 LABEL org.opencontainers.image.title="W1GIV" \
