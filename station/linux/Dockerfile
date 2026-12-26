@@ -3,7 +3,7 @@
 # WSJT-X is the official 3.0.2 build (GPL-3.0, github.com/WSJTX/wsjtx), checked against its published SHA-256. Its
 # source and the source of the Hamlib it links (4.7.1, commit d042479) are attached to every W1GIV release.
 
-FROM node:24-trixie-slim AS app
+FROM node:26-trixie-slim AS app
 WORKDIR /src
 COPY package.json yarn.lock .yarnrc.yml ./
 RUN corepack enable && yarn install --immutable --mode=skip-build
@@ -16,7 +16,7 @@ RUN W1GIV_VERSION=${W1GIV_VERSION} node station/build.mjs \
   && node scripts/notices.mjs --out station/dist/THIRD_PARTY_NOTICES.txt --meta station/dist/meta.json --node \
   && rm station/dist/meta.json
 
-FROM node:24-trixie-slim
+FROM node:26-trixie-slim
 ARG TARGETARCH
 ARG WSJTX_VERSION=3.0.2
 ARG WSJTX_SHA256_AMD64=a0a00ebb74f2159b45930be1b2694b22f1a83a802622cd1d2edacb7c11e80e15
