@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use w1giv_station::agent::{Agent, spawn_loop};
 use w1giv_station::client::{Client, ServerError};
-use w1giv_station::home::{home_dir, read_pairing};
+use w1giv_station::home::{RunLock, home_dir, lock_run, read_pairing};
 use w1giv_station::log::{log, log_to};
 use w1giv_station::pair::{node_platform, pair, station_name};
 use w1giv_station::platform::{self, Platform};
@@ -164,6 +164,15 @@ async fn run_main(argv: Vec<String>) -> Result<i32> {
         );
         return Ok(1);
     };
+    let RunLock::Alone(_running) = lock_run(&home) else {
+        let why =
+            "a station app is already running for this folder: one app at a time holds the radio";
+        eprintln!("{why}");
+        // a hidden window has no stderr: the log file says why this start ended
+        log_to(&home);
+        log("station", why);
+        return Ok(1);
+    };
     log_to(&home);
     log(
         "station",
@@ -197,6 +206,7 @@ async fn run_main(argv: Vec<String>) -> Result<i32> {
     job!("vna", vna_step);
     job!("civ", civ_step);
     job!("link", link_step);
+    job!("unkey", unkey_step);
     let sig = wait_for_signal().await;
     if !stop.swap(true, Ordering::SeqCst) {
         // WSJT-X and rigctld keep running: stopping the app (an update) must not drop the station off the air

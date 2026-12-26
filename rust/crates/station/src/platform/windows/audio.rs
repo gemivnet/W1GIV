@@ -308,7 +308,8 @@ impl Play {
         }
     }
 
-    fn start_inner(&self, t: &Ticket, name: &str, path: &str) -> Result<()> {
+    /// The playback device whose name contains `name`.
+    fn find(name: &str) -> Result<u32> {
         // SAFETY: winmm device queries into properly sized structs.
         let (found, have) = unsafe {
             let n = waveOutGetNumDevs();
@@ -337,29 +338,28 @@ impl Play {
                 have.join(", ")
             ));
         };
-        let f = std::fs::read(path)?;
-        if f.len() < 28 {
-            return Err(anyhow!("not a WAV file"));
-        }
-        let rate = i32::from_le_bytes([f[24], f[25], f[26], f[27]]);
-        let (mut at, mut found_data) = (12usize, None);
-        while at + 8 <= f.len() {
-            let sz = i32::from_le_bytes([f[at + 4], f[at + 5], f[at + 6], f[at + 7]]);
-            if &f[at..at + 4] == b"data" {
-                let start = at + 8;
-                found_data = Some((start, (sz.max(0) as usize).min(f.len() - start)));
-                break;
-            }
-            at += 8 + sz.max(0) as usize;
-        }
-        let Some((start, len)) = found_data else {
-            return Err(anyhow!("not a WAV file"));
+        Ok(id)
+    }
+
+    /// Everything `start` needs, without opening anything; "" when it is all there.
+    pub fn check(name: &str, path: &str) -> String {
+        let look = || -> Result<()> {
+            Self::find(name)?;
+            crate::platform::wav_data(&std::fs::read(path)?)?;
+            Ok(())
         };
+        look().err().map(|e| e.to_string()).unwrap_or_default()
+    }
+
+    fn start_inner(&self, t: &Ticket, name: &str, path: &str) -> Result<()> {
+        let id = Self::find(name)?;
+        let f = std::fs::read(path)?;
+        let (rate, start, len) = crate::platform::wav_data(&f)?;
         let fmt = WAVEFORMATEX {
             wFormatTag: WAVE_FORMAT_PCM as u16,
             nChannels: 1,
-            nSamplesPerSec: rate as u32,
-            nAvgBytesPerSec: rate as u32 * 2,
+            nSamplesPerSec: rate,
+            nAvgBytesPerSec: rate * 2,
             nBlockAlign: 2,
             wBitsPerSample: 16,
             cbSize: 0,

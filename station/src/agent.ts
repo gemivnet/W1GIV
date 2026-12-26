@@ -147,6 +147,16 @@ export class Agent {
     return Object.values(networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i!.address);
   }
 
+  /** For the Halts: false only when a look, answered in time, says WSJT-X is not running. A failed or late look counts
+   *  as running (a Halt with nothing there does nothing), and a hung one never holds the Halt up. */
+  private async wsjtxMayRun(): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<null>((r) => { timer = setTimeout(() => r(null), 1000); });
+    const found = await Promise.race([this.p.processes(this.p.wsjtxImage).catch(() => null), late]);
+    clearTimeout(timer);
+    return found === null || found.length > 0;
+  }
+
   async report(full: boolean): Promise<Record<string, unknown>> {
     this.problems.clear();
     const r = this.config.radio;
@@ -186,9 +196,12 @@ export class Agent {
     try {
       const a = await this.client.call<HelloAnswer>('/api/station/hello', await this.report(full), 20_000);
       const radioChanged = JSON.stringify(a.config.radio ?? null) !== JSON.stringify(this.config.radio ?? null);
+      const wsjtxMoved = (a.config?.wsjtx?.path ?? '') !== (this.config.wsjtx?.path ?? '');
       this.hello = a; this.config = a.config ?? {};
       this.serverOk();
       this.set('server', 'ok', `${this.client.server}, version ${a.server.version}`);
+      // a WSJT-X path from the site is looked for now, not at the next full report 10 minutes on
+      if (wsjtxMoved) await this.discover();
       if (radioChanged && this.rigWanted) { log('rigctld', 'the radio settings changed: starting rigctld again'); await this.haltBeforeRigStop(); await this.stopRigctld(); await this.startRigctld(); }
       await this.settingsStep(a);
       await this.updateStep(a);
@@ -258,11 +271,15 @@ export class Agent {
       log('wsjtx', 'start asked from the site, but WSJT-X runs without sending: closing it first');
       await this.haltBeforeRigStop();
       log('wsjtx', `close: ${await this.p.closeWsjtx(20_000).catch((e: Error) => e.message)}`);
-      // a WSJT-X killed while it keyed the radio over CAT leaves PTT on in rigctld: take it off
-      try { log('rigctld', `PTT off: ${(await rigQuery(this.rigPort(), ['T 0'], (t) => /RPRT/.test(t), 5000)).trim()}`); } catch { log('rigctld', 'PTT off: no answer'); }
+      await this.pttOffAfterClose();
       await sleep(2000);
     } else log('wsjtx', 'start asked from the site');
     await this.startWsjtx();
+  }
+
+  /** A WSJT-X killed while it keyed the radio over CAT leaves PTT on in rigctld: take it off. */
+  private async pttOffAfterClose(): Promise<void> {
+    try { log('rigctld', `PTT off: ${(await rigQuery(this.rigPort(), ['T 0'], (t) => /RPRT/.test(t), 5000)).trim()}`); } catch { log('rigctld', 'PTT off: no answer'); }
   }
 
   async startStation(): Promise<void> {
@@ -303,7 +320,7 @@ export class Agent {
   async startRigctld(): Promise<void> {
     this.rigWanted = true;
     if (!this.rigctldExe || !this.config.radio?.model) { this.set('rigctld', 'waiting', !this.rigctldExe ? 'rigctld not found' : 'no radio chosen'); return; }
-    if ((await this.rigctldPids()).length) { this.set('rigctld', 'ok', 'already running'); return; }
+    if ((await this.rigctldPids()).length) { this.set('rigctld', 'ok', 'already running'); this.unkeySoon(); return; }
     this.spawnRigctld();
   }
 
@@ -312,6 +329,7 @@ export class Agent {
     const c = spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: true, cwd: dirname(exe) });
     this.rigChild = c;
     this.set('rigctld', 'ok', `started: ${args.join(' ')}`);
+    this.unkeySoon(); // (also the start again after it exits)
     c.on('exit', (code) => {
       if (this.rigChild !== c) return;
       this.rigChild = null;
@@ -325,12 +343,13 @@ export class Agent {
   /** Before rigctld is stopped under a running WSJT-X: Halt Tx, and a moment for WSJT-X to unkey through rigctld,
    *  so the radio is never left keyed with nothing left to unkey it. */
   async haltBeforeRigStop(): Promise<void> {
-    if (!this.wsjtxExe || !(await this.p.processes(this.p.wsjtxImage).catch(() => [])).length) return;
+    if (!this.wsjtxExe || !(await this.wsjtxMayRun())) return;
     log('rigctld', `Halt Tx first: ${await this.p.pressHaltTx().catch((e: Error) => e.message)}`);
     await sleep(1500);
   }
 
   async stopRigctld(): Promise<void> {
+    await this.unkeyStep(); // the last chance through this rigctld
     this.rigWanted = false;
     const c = this.rigChild; this.rigChild = null;
     c?.kill();
@@ -344,6 +363,7 @@ export class Agent {
     this.lastWsjtxRestart = this.now();
     log('wsjtx', `restarting WSJT-X: ${why}`);
     await this.p.closeWsjtx(20_000).catch(() => '');
+    await this.pttOffAfterClose();
     await sleep(2000);
     await this.startWsjtx();
   }
@@ -357,7 +377,7 @@ export class Agent {
     this.rigState = state;
     if (state === 'ok') {
       this.rigBad = 0; this.rigBackoff = 30_000;
-      if (this.radioDown) log('rigctld', 'radio answering again');
+      if (this.radioDown) { log('rigctld', 'radio answering again'); await this.unkeyStep(); }
       if (this.radioDown || this.needWsjtx) await this.restartWsjtx('rig back');
       if (this.on('clock') && (this.radioDown || this.now() >= this.nextClock)) {
         this.nextClock = this.now() + 3600_000;
@@ -502,21 +522,45 @@ export class Agent {
     } catch { return 1; }
   }
 
+  /** From before a 'T 1' until 't' reads receive after a 'T 0': unkeyStep repeats the 'T 0' until then. */
+  mayBeKeyed = false;
+
   /** PTT over the station's rigctld: 'T 1' or 'T 0', then read back. True when the radio says it took it. */
   async ptt(on: boolean): Promise<boolean> {
+    if (on) this.mayBeKeyed = true;
     for (let i = 0; i < 3; i++) {
       // a stop that came in meanwhile wins: no new try at keying may go out after its unkey
       if (on && this.sstvStopping) return false;
       try {
-        await rigQuery(this.rigPort(), [`T ${on ? 1 : 0}`], (t) => /RPRT -?\d+/.test(t), 3000);
+        try { await rigQuery(this.rigPort(), [`T ${on ? 1 : 0}`], (t) => /RPRT -?\d+/.test(t), 3000); }
+        // again: an unkey that ran while this 'T 1' was on its way saw receive
+        finally { if (on) this.mayBeKeyed = true; }
         // rigctld answers from its memory of our own command for half a second: only after that is it the radio's word
         if (!on) await new Promise((r) => setTimeout(r, 600));
         const t = await rigQuery(this.rigPort(), ['t'], (x) => x.includes('\n'), 3000);
-        if (t.trim().split('\n')[0]!.trim() === (on ? '1' : '0')) return true;
+        if (t.trim().split('\n')[0]!.trim() === (on ? '1' : '0')) { if (!on) this.mayBeKeyed = false; return true; }
       } catch { /* tried again */ }
     }
     return false;
   }
+
+  /** While the radio may still be keyed and no picture is going out: 'T 0' (never anything else that writes), read
+   *  back. Runs every few seconds, and at once when rigctld starts or the radio answers again. */
+  async unkeyStep(): Promise<number> {
+    const wanted = () => this.mayBeKeyed && !this.sstvStarting && this.sstv?.state !== 'playing';
+    if (!wanted()) return 3000;
+    try {
+      await rigQuery(this.rigPort(), ['T 0'], (t) => /RPRT/.test(t), 3000);
+      // past rigctld's memory of the command (see ptt)
+      await new Promise((r) => setTimeout(r, 600));
+      const t = await rigQuery(this.rigPort(), ['t'], (x) => x.includes('\n'), 3000);
+      if (t.trim().split('\n')[0]!.trim() === '0' && wanted()) { this.mayBeKeyed = false; log('rigctld', 'the radio is back on receive'); }
+    } catch { /* again in a few seconds */ }
+    return 3000;
+  }
+
+  /** unkeyStep as soon as a rigctld just started can be listening. */
+  private unkeySoon(): void { setTimeout(() => void this.unkeyStep(), 1000).unref(); }
 
   /** Back to receive after a picture that did not start: `why`, and that the radio may still be keyed when it is. */
   private async unkeyed(why: string): Promise<string> {
@@ -551,6 +595,10 @@ export class Agent {
     const g = this.wsjtxGain();
     if (g < 1) for (let i = at + 8; i + 1 < wav.length; i += 2) wav.writeInt16LE(Math.round(wav.readInt16LE(i) * g), i);
     writeFileSync(path, wav);
+    if (gone()) { try { unlinkSync(path); } catch { /* gone */ } return; }
+    // nothing keys for a picture that cannot be played
+    const bad = await this.p.playCheck(device, path).catch((e: Error) => e.message);
+    if (bad) return fail(bad);
     if (gone()) { try { unlinkSync(path); } catch { /* gone */ } return; }
     // fetching can take up to 30 s and nothing was asked meanwhile: Stop or Halt may have been pressed. Without the
     // server's word that the picture may still go out, nothing keys
@@ -625,7 +673,7 @@ export class Agent {
       // no new try once stopping is set, so the one under way ends within 6 s (3 s for T 1, 3 s for the read back)
       await Promise.race([starting.catch(() => {}), new Promise((r) => setTimeout(r, 10_000))]);
       await this.ptt(false);
-    }
+    } else if (this.mayBeKeyed) await this.ptt(false);
   }
 
   // ── control link ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -636,10 +684,12 @@ export class Agent {
       try { await this.client.call('/api/station/beat', {}, 5000); this.serverOk(); } catch { /* counted below */ }
     }
     if (this.haltedForOutage || this.now() - this.lastServerOk < 60_000) return 5000;
-    if (!this.wsjtxExe || !(await this.p.processes(this.p.wsjtxImage).catch(() => [])).length) return 5000;
+    if (!this.wsjtxExe || !(await this.wsjtxMayRun())) return 5000;
     const secs = Math.round((this.now() - this.lastServerOk) / 1000);
     try {
       const r = await this.p.pressHaltTx();
+      // only a press counts: "no WSJT-X window" (no button found) pressed nothing
+      if (!String(r).startsWith('pressed')) throw new Error(String(r));
       this.haltedForOutage = true;
       log('link', `no answer from the server for ${secs} s: Halt Tx in WSJT-X (${r})`);
     } catch (e) {

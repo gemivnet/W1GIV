@@ -97,6 +97,7 @@ async function main(argv: string[]): Promise<number> {
   loop('vna', () => a.vnaStep(), stop);
   loop('civ', () => a.civStep(), stop);
   loop('link', () => a.linkStep(), stop);
+  loop('unkey', () => a.unkeyStep(), stop);
   return -1; // keep running
 }
 

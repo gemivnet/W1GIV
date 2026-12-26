@@ -7,12 +7,27 @@
 ; UI Automation has to run in the user's own session, so it is not a service.
 ;
 ; Silent install with pairing: W1GIV-Station-Setup-X.Y.Z.exe /VERYSILENT /SERVER=http://host:8080 /CODE=ABCD-EFGH
+;
+; installer-rust.iss builds the same installer around the Rust station app (W1GIV-Station-Rust-Setup-X.Y.Z.exe). It is
+; deliberately the same product (AppId, folders, Startup shortcut, pairing), so either one installs over the other and
+; exactly one station app is left. Each app updates itself only with its own installer's name.
 
 #ifndef Version
   #define Version "0.0.0"
 #endif
 #ifndef SourceDir
-  #define SourceDir "..\dist\win"
+  #ifdef Rust
+    #define SourceDir "..\..\rust\target\release"
+  #else
+    #define SourceDir "..\dist\win"
+  #endif
+#endif
+#ifdef Rust
+  #define Kind " (Rust)"
+  #define Output "W1GIV-Station-Rust-Setup-"
+#else
+  #define Kind ""
+  #define Output "W1GIV-Station-Setup-"
 #endif
 #ifndef Notices
   #define Notices "..\..\THIRD_PARTY_NOTICES.txt"
@@ -22,7 +37,7 @@
 AppId={{F7341D6D-53B9-493D-95A9-0B9F4CF95A29}
 AppName=W1GIV Station
 AppVersion={#Version}
-AppVerName=W1GIV Station {#Version}
+AppVerName=W1GIV Station{#Kind} {#Version}
 AppPublisher=W1GIV project
 AppPublisherURL=https://github.com/gemivnet/W1GIV
 AppSupportURL=https://github.com/gemivnet/W1GIV/issues
@@ -38,17 +53,20 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 LicenseFile=before-you-install.txt
 OutputDir=..\dist
-OutputBaseFilename=W1GIV-Station-Setup-{#Version}
+OutputBaseFilename={#Output}{#Version}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayName=W1GIV Station
+UninstallDisplayName=W1GIV Station{#Kind}
 UninstallDisplayIcon={app}\w1giv-station.exe
 CloseApplications=no
 
 [Files]
 Source: "{#SourceDir}\w1giv-station.exe"; DestDir: "{app}"; Flags: ignoreversion
+#ifndef Rust
 Source: "{#SourceDir}\host.ps1"; DestDir: "{app}"; Flags: ignoreversion
+#endif
+Source: "idle-check.ps1"; Flags: dontcopy
 Source: "..\..\LICENSE"; DestDir: "{app}\licenses"; DestName: "LICENSE.txt"
 Source: "..\..\LICENSE-EXCEPTION.txt"; DestDir: "{app}\licenses"
 Source: "{#Notices}"; DestDir: "{app}\licenses"; DestName: "THIRD_PARTY_NOTICES.txt"
@@ -78,6 +96,8 @@ const
 var
   PairPage: TInputQueryWizardPage;
   DownloadPage: TDownloadWizardPage;
+  // whether this run stopped a running station app, and whether it started one
+  Stopped, Started: Boolean;
 
 function HomeDir(): String;
 begin
@@ -142,18 +162,48 @@ begin
   end;
 end;
 
-// The running app holds its exe open: stop it (and its PowerShell hosts) before the files are replaced. WSJT-X and
+// Replacing a running app is held to the rule its self-update keeps: only while the server says the station is idle
+// (idle-check.ps1). What cannot be read counts as busy. Then:
+// the running app holds its exe open: stop it (and its PowerShell hosts) before the files are replaced. WSJT-X and
 // rigctld keep running; the new app takes them over.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
 begin
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM w1giv-station.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  ExtractTemporaryFile('idle-check.ps1');
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\idle-check.ps1') + '" -HomeDir "' +
+      HomeDir() + '"', '', SW_HIDE, ewWaitUntilTerminated, Code)
+     or (Code <> 0) then begin
+    Result := 'The station app is running and the server does not say the station is idle (transmitting, Enable Tx on, ' +
+      'a transmission in the last 30 minutes, or the server cannot be asked). Nothing was changed. Try again later, ' +
+      'or stop the station app first.';
+    exit;
+  end;
+  // taskkill answers 0 only when it ended something
+  Stopped := Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM w1giv-station.exe', '', SW_HIDE, ewWaitUntilTerminated, Code)
+    and (Code = 0);
   Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
     '-NoProfile -NonInteractive -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq ''powershell.exe'' -and ' +
     '$_.CommandLine -like ''*W1GIV Station*host.ps1*'' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"',
     '', SW_HIDE, ewWaitUntilTerminated, Code);
   Result := '';
+end;
+
+procedure StartApp();
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\conhost.exe'), '--headless "' + ExpandConstant('{app}\w1giv-station.exe') + '" run',
+    ExpandConstant('{app}'), SW_HIDE, ewNoWait, Code);
+  Started := True;
+end;
+
+// A run that failed or was cancelled after it stopped the app: the installed one runs again.
+procedure DeinitializeSetup();
+begin
+  if Stopped and not Started and FileExists(ExpandConstant('{app}\w1giv-station.exe')) then
+    StartApp();
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -185,7 +235,12 @@ begin
       SuppressibleMsgBox('Pairing did not work. Check the address and get a new code on the server''s Setup page, then run this setup again.', mbError, MB_OK, IDOK);
   end;
   // started here, after any pairing, so it reads the new pairing (PrepareToInstall stopped the old one)
-  if CurStep = ssPostInstall then
-    Exec(ExpandConstant('{sys}\conhost.exe'), '--headless "' + ExpandConstant('{app}\w1giv-station.exe') + '" run',
-      ExpandConstant('{app}'), SW_HIDE, ewNoWait, Code);
+  if CurStep = ssPostInstall then begin
+#ifdef Rust
+    // the TypeScript app's PowerShell host: the Rust app makes the Windows calls itself. Only now, when the new exe is
+    // in place: a run that fails before leaves the old app whole
+    DeleteFile(ExpandConstant('{app}\host.ps1'));
+#endif
+    StartApp();
+  end;
 end;

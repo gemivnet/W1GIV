@@ -33,6 +33,7 @@ const HALT: &str = "MainWindow.centralWidget.lower_panel_widget.stopTxButton";
 /// The ids of the running processes with this image name (`wsjtx.exe`), case-insensitive.
 pub fn pids_named(image: &str) -> Vec<u32> {
     super::procs::list(image)
+        .unwrap_or_default()
         .into_iter()
         .map(|p| p.pid)
         .collect()
@@ -90,8 +91,11 @@ fn find_control(automation_id: &str) -> Result<Option<Control>> {
         let wins = root.FindAll(TreeScope_Children, &pc)?;
         for i in 0..wins.Length()? {
             let w = wins.GetElement(i)?;
-            if let Ok(b) = w.FindFirst(TreeScope_Descendants, &ac) {
-                return Ok(Some(Control { el: b, pid }));
+            match w.FindFirst(TreeScope_Descendants, &ac) {
+                Ok(b) => return Ok(Some(Control { el: b, pid })),
+                // nothing found comes back as an error without a failure code; anything else is a failure to look
+                Err(e) if e.code().is_ok() => {}
+                Err(e) => return Err(e.into()),
             }
         }
     }

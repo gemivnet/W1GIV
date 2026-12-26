@@ -11,7 +11,7 @@
 #   wsjtx.close         WM_CLOSE to the main "WSJT-X  v..." window (CloseMainWindow can pick the Wide Graph), kill after 20 s
 #   noise.start/drain   receive audio meter: 50 ms blocks, median 300-2700 Hz power, RMS, peak (winmm waveIn, W1Noise)
 #   noise.pcm           the same receive audio at 12 kHz (each 4 samples averaged), base64 s16le, for SSTV pictures
-#   play.start/state/stop  a WAV file to the radio's sound card (winmm waveOut, W1Play): an SSTV picture; keying is the app's
+#   play.check/start/state/stop  a WAV file to the radio's sound card (winmm waveOut, W1Play): an SSTV picture; keying is the app's
 #   vna.find/run/close  the NanoVNA's USB serial shell (STM32 VCP 0483:5740)
 #   serial.xfer/close   the CI-V bus: write bytes, read until the radio's answer is in (framing in civ.ts)
 #   devices             serial ports with USB ids, playback and capture device names
@@ -253,21 +253,34 @@ public static class W1Play {
   static string err = "";
   public static string Error { get { return err; } }
 
-  /** Play a mono 16-bit WAV on the playback device whose name contains `name`; "" when it started. */
-  public static string Start(string name, string path) {
-    Stop();
-    uint n = waveOutGetNumDevs(); int found = -1; var names = new List<string>();
+  /** The playback device and the samples of the WAV; "" when both are there. Opens nothing. */
+  static string Find(string name, string path, out int found, out byte[] f, out int rate, out int start, out int len) {
+    f = null; rate = 0; start = -1; len = 0; found = -1;
+    uint n = waveOutGetNumDevs(); var names = new List<string>();
     for (uint i = 0; i < n; i++) {
       var c = new WAVEOUTCAPS(); waveOutGetDevCaps((UIntPtr)i, ref c, (uint)Marshal.SizeOf(typeof(WAVEOUTCAPS)));
       names.Add(c.szPname);
       // winmm cuts names at 31 characters: either may hold the other
       if (found < 0 && (c.szPname.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf(c.szPname, StringComparison.OrdinalIgnoreCase) >= 0)) found = (int)i;
     }
-    if (found < 0) { err = "no playback device named like '" + name + "' (have: " + string.Join(", ", names) + ")"; return err; }
-    byte[] f = File.ReadAllBytes(path);
-    int rate = BitConverter.ToInt32(f, 24), at = 12, start = -1, len = 0;
-    while (at + 8 <= f.Length) { int sz = BitConverter.ToInt32(f, at + 4); if (f[at] == 'd' && f[at + 1] == 'a' && f[at + 2] == 't' && f[at + 3] == 'a') { start = at + 8; len = Math.Min(sz, f.Length - start); break; } at += 8 + sz; }
-    if (start < 0) { err = "not a WAV file"; return err; }
+    if (found < 0) return "no playback device named like '" + name + "' (have: " + string.Join(", ", names) + ")";
+    f = File.ReadAllBytes(path);
+    if (f.Length < 28 || f[0] != 'R' || f[1] != 'I' || f[2] != 'F' || f[3] != 'F' || f[8] != 'W' || f[9] != 'A' || f[10] != 'V' || f[11] != 'E') return "not a WAV file";
+    rate = BitConverter.ToInt32(f, 24); int at = 12;
+    while (at + 8 <= f.Length) { int sz = BitConverter.ToInt32(f, at + 4); if (f[at] == 'd' && f[at + 1] == 'a' && f[at + 2] == 't' && f[at + 3] == 'a') { start = at + 8; len = Math.Min(sz, f.Length - start); break; } if (sz < 0) break; at += 8 + sz; }
+    if (start < 0 || rate <= 0 || len < 2) return "not a WAV file";
+    return "";
+  }
+  public static string Check(string name, string path) {
+    int found, rate, start, len; byte[] f;
+    return Find(name, path, out found, out f, out rate, out start, out len);
+  }
+  /** Play a mono 16-bit WAV on the playback device whose name contains `name`; "" when it started. */
+  public static string Start(string name, string path) {
+    Stop();
+    int found, rate, start, len; byte[] f;
+    string why = Find(name, path, out found, out f, out rate, out start, out len);
+    if (why != "") { err = why; return err; }
     var fmt = new WAVEFORMATEX { wFormatTag = 1, nChannels = 1, nSamplesPerSec = (uint)rate, wBitsPerSample = 16, nBlockAlign = 2, nAvgBytesPerSec = (uint)rate * 2, cbSize = 0 };
     uint r = waveOutOpen(out dev, (uint)found, ref fmt, IntPtr.Zero, IntPtr.Zero, 0);
     if (r != 0) { dev = IntPtr.Zero; err = "waveOutOpen failed: " + r; return err; }
@@ -487,7 +500,7 @@ function Invoke-Command1($cmd, $a) {
   switch ($cmd) {
     'ping' { return 'pong' }
     'devices' { return (Get-Devices) }
-    'processes' { return @(Get-CimInstance Win32_Process -Filter ("Name='{0}'" -f ([string]$a.name -replace "'", '')) -ErrorAction SilentlyContinue | ForEach-Object { @{ pid = $_.ProcessId; cmd = $_.CommandLine } }) }
+    'processes' { return @(Get-CimInstance Win32_Process -Filter ("Name='{0}'" -f ([string]$a.name -replace "'", '')) -ErrorAction Stop | ForEach-Object { @{ pid = $_.ProcessId; cmd = $_.CommandLine } }) }
     'radio.present' { return (Test-Radio ([string]$a.port) ([string]$a.capture)) }
     'volume.get' { return [W1Vol]::Get([string]$a.device) }
     'volume.set' { return [W1Vol]::Set([string]$a.device, [float]$a.value) }
@@ -500,6 +513,7 @@ function Invoke-Command1($cmd, $a) {
     'noise.drain' { return @{ blocks = [W1Noise]::Drain(); device = [W1Noise]::DeviceName; error = [W1Noise]::Error; idle = [W1Noise]::Idle } }
     'noise.stop' { [W1Noise]::Stop(); return $true }
     'noise.pcm' { return @{ pcm = [W1Noise]::Pcm(); rate = 12000 } }
+    'play.check' { return [W1Play]::Check([string]$a.device, [string]$a.path) }
     'play.start' { return [W1Play]::Start([string]$a.device, [string]$a.path) }
     'play.state' { return @{ playing = [W1Play]::Playing(); error = [W1Play]::Error } }
     'play.stop' { [W1Play]::Stop(); return $true }
