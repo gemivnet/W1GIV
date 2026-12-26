@@ -59,7 +59,7 @@ impl Default for Env {
             rig: RigInfo::default(),
             home_dxcc: None,
             psk_on: false,
-            boost_on: true,
+            boost_on: false, // until the setting has been read
         }
     }
 }
