@@ -1,7 +1,10 @@
 # Every merged pull request is a release. On a push to main with changesets waiting: version and CHANGELOG
 # (changesets), fresh screenshots, a release commit and tag (pushed with the deploy key, the one actor the main
-# ruleset lets push), both images to GHCR for amd64 and arm64 with SBOM and provenance, the Windows installer, and a
+# ruleset lets push), the images to GHCR for amd64 and arm64 with SBOM and provenance (the station's twice: with the
+# TypeScript app and, tagged -rust, with the Rust one), both Windows installers, and a
 # GitHub Release with the compose files, the checksums and their signature. One release at a time, in merge order.
+# The tag is pushed before anything is built, so a part of the Rust station app that fails does not stop the release:
+# it is left out (the run still shows it) and the notes say so. Everything else must succeed.
 name: release
 
 on:
@@ -132,6 +135,8 @@ jobs:
       packages: write
       id-token: write
       attestations: write
+    # a failed Rust image leaves only that image out (publish asks the registry whether it is there)
+    continue-on-error: ${{ matrix.suffix == '-rust' }}
     strategy:
       matrix:
         include:
@@ -139,6 +144,10 @@ jobs:
             file: Dockerfile
           - name: w1giv-station
             file: station/linux/Dockerfile
+          # the Rust station app: the same image name, every tag ending -rust, so no station takes it by itself
+          - name: w1giv-station
+            file: station/linux/Dockerfile.rust
+            suffix: -rust
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -156,9 +165,10 @@ jobs:
         env:
           V: ${{ needs.version.outputs.version }}
           IMG: ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}
+          S: ${{ matrix.suffix }}
         run: |
           IMG=$(echo "$IMG" | tr 'A-Z' 'a-z')
-          echo "tags=$IMG:$V,$IMG:${V%.*},$IMG:${V%%.*},$IMG:latest" >> "$GITHUB_OUTPUT"
+          echo "tags=$IMG:$V$S,$IMG:${V%.*}$S,$IMG:${V%%.*}$S,$IMG:latest$S" >> "$GITHUB_OUTPUT"
           echo "image=$IMG" >> "$GITHUB_OUTPUT"
       - id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -173,8 +183,8 @@ jobs:
             W1GIV_COMMIT=${{ needs.version.outputs.sha }}
           provenance: mode=max
           sbom: true
-          cache-from: type=gha,scope=release-${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=release-${{ matrix.name }}
+          cache-from: type=gha,scope=release-${{ matrix.name }}${{ matrix.suffix }}
+          cache-to: type=gha,mode=max,scope=release-${{ matrix.name }}${{ matrix.suffix }}
 
   windows:
     needs: version
@@ -204,8 +214,44 @@ jobs:
           name: windows-installer
           path: station/dist/W1GIV-Station-Setup-*.exe
 
+  # the installer with the Rust station app, under a name of its own: the TypeScript app never looks for it
+  windows-rust:
+    needs: [version, windows]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v${{ needs.version.outputs.version }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-installer
+          path: ts
+      - name: toolchain (rustup is on the runner image)
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup default 1.100.0
+      - name: build
+        shell: pwsh
+        env:
+          W1GIV_VERSION: ${{ needs.version.outputs.version }}
+        run: ./station/windows/build-rust.ps1
+      - name: silent install, the move over from the TypeScript app and back, silent uninstall
+        shell: pwsh
+        run: ./station/windows/check-install-rust.ps1 -Installer (Get-ChildItem station/dist/W1GIV-Station-Rust-Setup-*.exe).FullName -TsInstaller (Get-ChildItem ts/W1GIV-Station-Setup-*.exe).FullName
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer-rust
+          path: station/dist/W1GIV-Station-Rust-Setup-*.exe
+
   publish:
-    needs: [version, images, windows]
+    needs: [version, images, windows, windows-rust]
+    # not windows-rust: when it fails, its installer is left out
+    if: ${{ !cancelled() && needs.version.outputs.version && needs.images.result == 'success' && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -225,17 +271,41 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-installer
-          path: out
+          path: installers/ts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.windows-rust.result == 'success'
+        with:
+          name: windows-installer-rust
+          path: installers/rust
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      - name: the installers, and which parts of the Rust station app there are
+        id: rust
+        env:
+          BUILT: ${{ needs.windows-rust.result }}
+        run: |
+          owner=$(echo "${{ github.repository_owner }}" | tr 'A-Z' 'a-z')
+          ./scripts/release-installers.sh installers/ts "W1GIV-Station-Setup-$V.exe" out
+          if [ "$BUILT" = success ]; then
+            ./scripts/release-installers.sh installers/rust "W1GIV-Station-Rust-Setup-$V.exe" out
+            echo "installer=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::no Rust installer in this release: its job did not succeed"
+          fi
+          if docker manifest inspect "ghcr.io/$owner/w1giv-station:$V-rust" >/dev/null; then
+            echo "image=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::no Rust station image in this release: it was not pushed"
+          fi
       - name: WSJT-X and Hamlib source, once per WSJT-X version (GPL), on a release of their own
         run: ./scripts/release-sources.sh
       - name: assets
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          RUST_IMAGE: ${{ steps.rust.outputs.image }}
         run: |
           owner=$(echo "${{ github.repository_owner }}" | tr 'A-Z' 'a-z')
           cp deploy/compose.yaml out/compose.yaml
@@ -244,11 +314,14 @@ jobs:
           c=$(docker create "ghcr.io/$owner/w1giv:$V")
           docker cp "$c:/app/THIRD_PARTY_NOTICES.txt" out/THIRD_PARTY_NOTICES.txt
           docker rm "$c" >/dev/null
-          ./scripts/release-sources-md.sh "$V" "ghcr.io/$owner" > out/SOURCES.md
+          ./scripts/release-sources-md.sh "$V" "ghcr.io/$owner" ${RUST_IMAGE:+rust} > out/SOURCES.md
           (cd out && sha256sum -- * > SHA256SUMS)
           node scripts/sign-sums.mjs out/SHA256SUMS
           ls -l out
       - name: GitHub Release
+        env:
+          RUST_INSTALLER: ${{ steps.rust.outputs.installer }}
+          RUST_IMAGE: ${{ steps.rust.outputs.image }}
         run: |
           awk -v v="## $V" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.md
           cat >> notes.md <<EOF
@@ -259,11 +332,18 @@ jobs:
           - Linux station computer: \`install-station.sh\` (not yet proven on a radio).
           - Source of this version: https://github.com/${{ github.repository }}/tree/v$V. Third-party source: \`SOURCES.md\`.
           EOF
+          steps_url="https://github.com/${{ github.repository }}/blob/v$V/rust/STATION-SWITCH.md"
+          win="\`W1GIV-Station-Rust-Setup-$V.exe\` on Windows"
+          [ -n "$RUST_INSTALLER" ] || win="no Windows installer in this release (its build failed)"
+          lin="\`install-station.sh --app rust\` on Linux (image \`w1giv-station:$V-rust\`)"
+          [ -n "$RUST_IMAGE" ] || lin="no Linux image in this release (its build failed)"
+          echo "- Station app in Rust (not yet proven on a radio, and no station moves to it by itself): $win, $lin. Steps there and back: $steps_url" >> notes.md
           gh release create "v$V" out/* --title "W1GIV $V" --notes-file notes.md --verify-tag
 
   docs:
     needs: [version, publish]
-    if: needs.version.outputs.version && vars.DOCS_LIVE == 'true'
+    # (!cancelled(): a failed Rust job upstream must not skip the docs of a published release)
+    if: ${{ !cancelled() && needs.publish.result == 'success' && vars.DOCS_LIVE == 'true' }}
     uses: ./.github/workflows/docs.yml
     with:
       ref: v${{ needs.version.outputs.version }}

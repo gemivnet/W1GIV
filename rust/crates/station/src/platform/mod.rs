@@ -23,6 +23,18 @@ pub struct SerialDevice {
     pub pid: Option<String>,
 }
 
+/// A Windows serial port's name as the Station page shows it: the device's friendly name, which ends with the port
+/// already ("USB Serial Port (COM6)"), as host.ps1 sent it.
+pub fn port_label(friendly: Option<&str>, port: &str) -> String {
+    let base = friendly.filter(|f| !f.is_empty()).unwrap_or("Serial Port");
+    let end = format!("({port})");
+    if base.ends_with(&end) {
+        base.to_string()
+    } else {
+        format!("{base} {end}")
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Devices {
     pub serial: Vec<SerialDevice>,
@@ -99,6 +111,8 @@ pub trait Platform: Send + Sync {
     async fn pcm_drain(&self) -> Result<Vec<u8>>;
     /// Play a WAV file (an SSTV picture) on the playback device: "" when it started, else why not. Keying is the app's.
     async fn play_start(&self, device: &str, path: &str) -> Result<String>;
+    /// Before anything keys: "" when the playback device is there and the player can read the file, else why not.
+    async fn play_check(&self, device: &str, path: &str) -> Result<String>;
     async fn play_state(&self) -> Result<PlayState>;
     async fn play_stop(&self) -> Result<()>;
     async fn vna_find(&self) -> Result<Option<String>>;
@@ -128,4 +142,28 @@ pub fn native() -> std::sync::Arc<dyn Platform> {
     {
         std::sync::Arc::new(linux::LinuxPlatform::new())
     }
+}
+
+/// A WAV as the players read it: (sample rate, where the samples start, how many bytes of them).
+pub fn wav_data(f: &[u8]) -> Result<(u32, usize, usize)> {
+    let bad = || anyhow::anyhow!("not a WAV file");
+    if f.len() < 28 || &f[..4] != b"RIFF" || &f[8..12] != b"WAVE" {
+        return Err(bad());
+    }
+    let word = |at: usize| u32::from_le_bytes([f[at], f[at + 1], f[at + 2], f[at + 3]]);
+    let rate = word(24);
+    let mut at = 12usize;
+    while at + 8 <= f.len() {
+        let size = word(at + 4) as usize;
+        if &f[at..at + 4] == b"data" {
+            let len = size.min(f.len() - at - 8);
+            return if rate > 0 && len >= 2 {
+                Ok((rate, at + 8, len))
+            } else {
+                Err(bad())
+            };
+        }
+        at = at.saturating_add(8).saturating_add(size);
+    }
+    Err(bad())
 }

@@ -167,6 +167,8 @@ jobs:
         run: station/linux/smoke/run.sh w1giv-station:ci
       - name: installer and updater script
         run: sh -n station/linux/install-station.sh
+      - name: moving a station to the Rust app and back, the idle rule, the updater (a throwaway container, docker and curl stood in for)
+        run: docker run --rm --network none -v "$PWD/station/linux:/s:ro" node:24-trixie-slim sh /s/check-install.sh
 
   # The release builds both images for arm64 too: built and tried here first, on an arm64 runner (no emulation), so
   # an arm64-only failure (the WSJT-X aarch64 build, a native module) shows on the pull request, not in a release.
@@ -205,6 +207,18 @@ jobs:
         run: scripts/image-smoke.sh w1giv:arm64
       - name: headless WSJT-X (aarch64 build) decodes FT8 and takes the AT-SPI presses (Rig None, nothing keys)
         run: station/linux/smoke/run.sh w1giv-station:arm64
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: station/linux/Dockerfile.rust
+          load: true
+          tags: w1giv-station-rust:arm64
+          cache-from: type=gha,scope=station-rust-arm64
+          cache-to: type=gha,mode=max,scope=station-rust-arm64
+      - name: the same with the Rust station app, on arm64
+        run: |
+          docker run --rm w1giv-station-rust:arm64 version
+          station/linux/smoke/run.sh w1giv-station-rust:arm64
 
   rust:
     name: rust
@@ -229,8 +243,8 @@ jobs:
         run: cargo build -p w1giv-web -p w1giv-core --target wasm32-unknown-unknown
       - name: the station app's Windows code compiles
         run: cargo check -p w1giv-station --target x86_64-pc-windows-gnu
-      # The headless station image with the Rust station app, built beside the TypeScript one (station-image) and
-      # tried with the same smoke test. Not a release image.
+      # The headless station image with the Rust station app (the release's -rust tags), built beside the TypeScript
+      # one (station-image) and tried with the same smoke test.
       - name: "Docker Hub: pull anonymously if the runner's own login is refused"
         working-directory: .
         run: docker pull -q moby/buildkit:buildx-stable-1 >/dev/null 2>&1 || { echo "Docker Hub refused the runner's login, logging out"; docker logout; }
@@ -248,7 +262,17 @@ jobs:
         run: |
           v=$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' package.json | head -n1)
           docker run --rm w1giv-station-rust:ci version | tee /dev/stderr | grep -q "$v"
+          docker run --rm --entrypoint cat w1giv-station-rust:ci /app/THIRD_PARTY_NOTICES.txt | grep -q 'Rust crates'
           station/linux/smoke/run.sh w1giv-station-rust:ci
+      # the release cross-compiles the arm64 image's program on amd64: tried here (the build stage alone, no emulation)
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: station/linux/Dockerfile.rust
+          target: build
+          platforms: linux/arm64
+          cache-from: type=gha,scope=station-rust-cross
+          cache-to: type=gha,mode=max,scope=station-rust-cross
 
   rust-tests:
     name: rust-tests (${{ matrix.group }})
@@ -280,6 +304,7 @@ jobs:
 
   rust-windows:
     name: rust-windows
+    needs: windows
     runs-on: windows-latest
     timeout-minutes: 40
     defaults:
@@ -287,43 +312,33 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # the TypeScript installer of this same commit, to move over from and back to
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-installer
+          path: ts
       - name: toolchain (rustup is on the runner image)
         run: |
           rustup toolchain install stable --profile minimal -c clippy
           rustup default stable
       - name: the station app's tests on Windows
         run: cargo test -p w1giv-station
-      - name: release build, with the version the TypeScript app gets (package.json)
-        shell: pwsh
-        run: |
-          $v = (Get-Content ../package.json -Raw | ConvertFrom-Json).version
-          $env:W1GIV_STATION_VERSION = $v
-          cargo build -p w1giv-station --release --locked
-          if ($LASTEXITCODE) { exit 1 }
-          $out = & target\release\w1giv-station.exe version
-          $out
-          if (-not ("$out" -match [regex]::Escape($v))) { throw "the binary does not report version $v" }
-          "W1GIV_VERSION=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-      - name: the Rust preview installer (Inno Setup, same as the windows job)
+      - name: release build and installer, with the version the TypeScript app gets (package.json)
         shell: pwsh
         working-directory: .
-        run: |
-          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $iscc) {
-            choco install innosetup -y --no-progress | Out-Null
-            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          }
-          & $iscc "/DVersion=$env:W1GIV_VERSION" station\windows\installer-rust.iss
-          if ($LASTEXITCODE) { throw "ISCC failed ($LASTEXITCODE)" }
-      - name: silent install, self-test, silent uninstall (nothing of the live app touched)
+        run: ./station/windows/build-rust.ps1
+      - name: silent install, the move over from the TypeScript app and back (and the idle rule), silent uninstall
         shell: pwsh
         working-directory: .
-        run: ./station/windows/check-install-rust.ps1 -Installer (Get-ChildItem station/dist/W1GIV-Station-Rust-Preview-Setup-*.exe).FullName
-      # a workflow artifact only, never a release asset
+        run: ./station/windows/check-install-rust.ps1 -Installer (Get-ChildItem station/dist/W1GIV-Station-Rust-Setup-*.exe).FullName -TsInstaller (Get-ChildItem ts/W1GIV-Station-Setup-*.exe).FullName
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-installer-rust-preview
-          path: station/dist/W1GIV-Station-Rust-Preview-Setup-*.exe
+          name: windows-installer-rust
+          path: station/dist/W1GIV-Station-Rust-Setup-*.exe
           retention-days: 7
 
   windows:
@@ -342,7 +357,7 @@ jobs:
         shell: pwsh
         run: |
           Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
-          $r = Invoke-ScriptAnalyzer -Path station/windows/host.ps1 -Severity Error
+          $r = @('host.ps1', 'idle-check.ps1', 'build-rust.ps1', 'check-install-rust.ps1') | ForEach-Object { Invoke-ScriptAnalyzer -Path "station/windows/$_" -Severity Error }
           $r | Format-Table -AutoSize
           if ($r) { exit 1 }
       - name: the host's CI-V serial calls fail cleanly on a port that is not there

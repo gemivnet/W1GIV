@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { LineHost } from './host.js';
 import { NoiseMeter, RATE } from '../noise.js';
 import { civReplyIn } from '../civ.js';
+import { wavData } from './wav.js';
 import type { Devices, NoiseDrain, Platform, Proc, SerialDevice } from './types.js';
 
 const run = promisify(execFile);
@@ -148,6 +149,10 @@ export class LinuxPlatform implements Platform {
 
   private player: ChildProcess | null = null;
   private playError = '';
+  async playCheck(device: string, path: string) {
+    if (!(await this.sink(device))) return `no playback device named like '${device}'`;
+    try { wavData(readFileSync(path)); return ''; } catch (e) { return (e as Error).message; }
+  }
   async playStart(device: string, path: string) {
     await this.playStop();
     const s = await this.sink(device);

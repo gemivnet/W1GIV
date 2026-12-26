@@ -878,6 +878,15 @@ The station app runs on the computer beside the radio. It links WSJT-X, rigctld 
 - **Clean uninstall** that leaves WSJT-X and its settings.
 - **Command line**: `pair`, `run`, `status`, `self-test`, `open`, `version`.
 
+### The station app in Rust (not yet proven on a radio)
+
+- **A second station app with the same jobs**, written in Rust, for Windows (`W1GIV-Station-Rust-Setup`) and Linux
+  (`w1giv-station` images tagged `-rust`, amd64 and arm64). No station moves to it by itself.
+- **Move over and back** with the installer on Windows, or `install-station.sh --app rust` and `--app typescript` on
+  Linux: pairing, settings and WSJT-X's settings file stay, one app is left, and a running station is replaced only when
+  the server says it is idle.
+- **Updates itself only to Rust releases**, under the same rules as below.
+
 ### Headless Linux station (not yet proven on a radio)
 
 - **One container** (`ghcr.io/gemivnet/w1giv-station`, amd64 and arm64): the official WSJT-X 3.0.2 build, hamlib, a

@@ -48,8 +48,15 @@ for (const [name, dir] of [...pkgs].sort(([a], [b]) => a.localeCompare(b))) {
 }
 
 if (args.includes('--node')) {
-  const res = await fetch(`https://raw.githubusercontent.com/nodejs/node/${process.version}/LICENSE`);
-  if (!res.ok) throw new Error(`Node's LICENSE for ${process.version}: HTTP ${res.status}`);
+  const url = `https://raw.githubusercontent.com/nodejs/node/${process.version}/LICENSE`;
+  // the file server says 503 now and then: asked again a few times before the build fails
+  let res, why = '';
+  for (let n = 0; n < 5; n++) {
+    if (n) await new Promise((r) => setTimeout(r, 3000 * n));
+    try { res = await fetch(url, { signal: AbortSignal.timeout(20_000) }); why = `HTTP ${res.status}`; } catch (e) { res = undefined; why = e.message; }
+    if (res?.ok || res?.status === 404) break;
+  }
+  if (!res?.ok) throw new Error(`Node's LICENSE for ${process.version}: ${why}`);
   sections.push(`Node.js ${process.version} (MIT, and the licences of the components it includes)\nhttps://nodejs.org\n\n${(await res.text()).trim()}`);
 }
 for (const f of many('--extra')) sections.push(readFileSync(f, 'utf8').trim());

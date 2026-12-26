@@ -19,3 +19,4 @@ __pycache__/
 THIRD_PARTY_NOTICES.txt
 site/
 .cache/
+rust-notices.txt

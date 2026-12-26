@@ -292,6 +292,8 @@ pub struct State {
     pub sstv_stopping: bool,
     /// An sstv_start is under way (it may be inside its T 1): sstv_abort waits for it, then unkeys once more.
     pub sstv_starting: bool,
+    /// From before a 'T 1' until 't' reads receive after a 'T 0': [`Agent::unkey_step`] repeats the 'T 0' until then.
+    pub may_be_keyed: bool,
     sstv_ok: i64,
     // vna
     vna_last_use: i64,
@@ -393,7 +395,7 @@ pub struct Agent {
     me: Weak<Agent>,
     /// Tests turn the waits between steps of one job off (the waits for a radio to settle).
     pub no_sleep: AtomicBool,
-    /// Never update (a preview build): from W1GIV_STATION_NO_UPDATE at start; a test sets it on its own agent.
+    /// Never update: from W1GIV_STATION_NO_UPDATE at start; a test sets it on its own agent.
     pub no_update: AtomicBool,
     pub st: Mutex<State>,
 }
@@ -458,6 +460,7 @@ impl Agent {
                 sstv: None,
                 sstv_stopping: false,
                 sstv_starting: false,
+                may_be_keyed: false,
                 sstv_ok: 0,
                 vna_last_use: 0,
                 vna_open: false,
@@ -591,6 +594,13 @@ impl Agent {
             .await
             .map(|v| v.len())
             .unwrap_or(0)
+    }
+
+    /// For the Halts: false only when a look, answered in time, says WSJT-X is not running. A failed or late look
+    /// counts as running (a Halt with nothing there does nothing), and a hung one never holds the Halt up.
+    async fn wsjtx_may_run(&self) -> bool {
+        let look = self.p.processes(self.p.wsjtx_image());
+        !matches!(tokio::time::timeout(Duration::from_secs(1), look).await, Ok(Ok(v)) if v.is_empty())
     }
 
     pub async fn report(&self, full: bool) -> Value {
@@ -777,12 +787,17 @@ impl Agent {
                 .client
                 .call("/api/station/hello", Body::Json(report), 20_000)
                 .await?;
-            let (radio_changed, rig_wanted) = {
+            let (radio_changed, wsjtx_moved, rig_wanted) = {
                 let mut s = self.st();
                 let changed = a.config.radio != s.config.radio;
+                let path = |c: &StationConfig| {
+                    let p = c.wsjtx.as_ref().and_then(|w| w.path.clone());
+                    p.unwrap_or_default()
+                };
+                let moved = path(&a.config) != path(&s.config);
                 s.hello = Some(a.clone());
                 s.config = a.config.clone();
-                (changed, s.rig_wanted)
+                (changed, moved, s.rig_wanted)
             };
             self.server_ok();
             self.set(
@@ -793,6 +808,10 @@ impl Agent {
                     self.client.server, a.server.version
                 )),
             );
+            // a WSJT-X path from the site is looked for now, not at the next full report 10 minutes on
+            if wsjtx_moved {
+                self.discover().await?;
+            }
             if radio_changed && rig_wanted {
                 log(
                     "rigctld",
@@ -977,16 +996,20 @@ impl Agent {
                 .await
                 .unwrap_or_else(|e| err_text(&e));
             log("wsjtx", &format!("close: {r}"));
-            // a WSJT-X killed while it keyed the radio over CAT leaves PTT on in rigctld: take it off
-            match rig_query(self.rig_port(), &["T 0"], |t| t.contains("RPRT"), 5000).await {
-                Ok(t) => log("rigctld", &format!("PTT off: {}", t.trim())),
-                Err(_) => log("rigctld", "PTT off: no answer"),
-            }
+            self.ptt_off_after_close().await;
             self.sleep(2000).await;
         } else {
             log("wsjtx", "start asked from the site");
         }
         self.start_wsjtx().await
+    }
+
+    /// A WSJT-X killed while it keyed the radio over CAT leaves PTT on in rigctld: take it off.
+    async fn ptt_off_after_close(&self) {
+        match rig_query(self.rig_port(), &["T 0"], |t| t.contains("RPRT"), 5000).await {
+            Ok(t) => log("rigctld", &format!("PTT off: {}", t.trim())),
+            Err(_) => log("rigctld", "PTT off: no answer"),
+        }
     }
 
     pub async fn start_station(&self) -> Result<()> {
@@ -1117,6 +1140,7 @@ impl Agent {
         }
         if self.rigctld_running().await {
             self.set("rigctld", "ok", Some("already running"));
+            self.unkey_soon();
             return Ok(());
         }
         self.spawn_rigctld();
@@ -1166,6 +1190,7 @@ impl Agent {
             "ok",
             Some(&format!("started: {}", args.join(" "))),
         );
+        self.unkey_soon(); // (also the start again after it exits)
         let me = self.me.clone();
         tokio::spawn(async move {
             let code = tokio::select! {
@@ -1221,7 +1246,7 @@ impl Agent {
     /// Before rigctld is stopped under a running WSJT-X: Halt Tx, and a moment for WSJT-X to unkey through rigctld,
     /// so the radio is never left keyed with nothing left to unkey it.
     pub async fn halt_before_rig_stop(&self) {
-        if self.wsjtx_exe().is_none() || self.wsjtx_running_count().await == 0 {
+        if self.wsjtx_exe().is_none() || !self.wsjtx_may_run().await {
             return;
         }
         let r = self
@@ -1234,6 +1259,7 @@ impl Agent {
     }
 
     pub async fn stop_rigctld(&self) {
+        let _ = self.unkey_step().await; // the last chance through this rigctld
         let child = {
             let mut s = self.st();
             s.rig_wanted = false;
@@ -1258,6 +1284,7 @@ impl Agent {
         self.st().last_wsjtx_restart = self.now();
         log("wsjtx", &format!("restarting WSJT-X: {why}"));
         let _ = self.p.close_wsjtx(20_000).await;
+        self.ptt_off_after_close().await;
         self.sleep(2000).await;
         self.start_wsjtx().await
     }
@@ -1294,6 +1321,7 @@ impl Agent {
             };
             if down {
                 log("rigctld", "radio answering again");
+                self.unkey_step().await?;
             }
             if down || need {
                 self.restart_wsjtx("rig back", false).await?;
@@ -1394,7 +1422,8 @@ impl Agent {
             .as_ref()
             .and_then(|h| h.udp.clone())
             .unwrap_or_default();
-        let udp_host = match udp.host.clone().filter(|h| !h.is_empty()) {
+        // `??` as the TypeScript has it: an empty host from the server writes no UDPServer
+        let udp_host = match udp.host.clone() {
             Some(h) => h,
             None => reqwest::Url::parse(&self.client.server)?
                 .host_str()
@@ -1717,6 +1746,9 @@ impl Agent {
         let want = if on { "1" } else { "0" };
         let re = regex::Regex::new(r"RPRT -?\d+").unwrap();
         let mut unheard = false;
+        if on {
+            self.st().may_be_keyed = true;
+        }
         for n in 0..3 {
             // a stop that came in meanwhile wins: nothing more is tried towards keying after its unkey
             if on && self.st().sstv_stopping {
@@ -1741,6 +1773,10 @@ impl Agent {
                         .is_some_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused),
                 };
                 unheard |= on && lost;
+                if on {
+                    // again: an unkey that ran while this 'T 1' was on its way saw receive
+                    self.st().may_be_keyed = true;
+                }
                 if said.is_err() {
                     continue;
                 }
@@ -1751,6 +1787,9 @@ impl Agent {
                 tokio::time::sleep(Duration::from_millis(600)).await;
             }
             if self.reads_ptt(want).await {
+                if !on {
+                    self.st().may_be_keyed = false;
+                }
                 return (true, false);
             }
         }
@@ -1759,6 +1798,46 @@ impl Agent {
             self.watch_late_key().await;
         }
         (false, unheard)
+    }
+
+    /// While the radio may still be keyed and no picture is going out: 'T 0' (never anything else that writes), read
+    /// back. Runs every few seconds, and at once when rigctld starts or the radio answers again.
+    pub async fn unkey_step(&self) -> Result<u64> {
+        let wanted = |s: &State| {
+            s.may_be_keyed
+                && !s.sstv_starting
+                && !s
+                    .sstv
+                    .as_ref()
+                    .is_some_and(|x| x.state == SstvState::Playing)
+        };
+        if wanted(&self.st())
+            && rig_query(self.rig_port(), &["T 0"], |t| t.contains("RPRT"), 3000)
+                .await
+                .is_ok()
+        {
+            // past rigctld's memory of the command (see ptt)
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            if self.reads_ptt("0").await {
+                let mut s = self.st();
+                if wanted(&s) {
+                    s.may_be_keyed = false;
+                    log("rigctld", "the radio is back on receive");
+                }
+            }
+        }
+        Ok(3000)
+    }
+
+    /// [`Self::unkey_step`] as soon as a rigctld just started can be listening.
+    fn unkey_soon(&self) {
+        let me = self.me.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            if let Some(a) = me.upgrade() {
+                let _ = a.unkey_step().await;
+            }
+        });
     }
 
     async fn reads_ptt(&self, want: &str) -> bool {
@@ -1911,11 +1990,21 @@ impl Agent {
             let _ = std::fs::remove_file(&path);
             return;
         }
+        // nothing keys for a picture that cannot be played
+        match self.p.play_check(&device, &path.to_string_lossy()).await {
+            Ok(why) if why.is_empty() => {}
+            Ok(why) => return fail(&why),
+            Err(e) => return fail(&err_text(&e)),
+        }
+        if gone() {
+            let _ = std::fs::remove_file(&path);
+            return;
+        }
         // fetching took a while and nothing was asked meanwhile: Stop may have been pressed. Without the site's word
         // nothing keys
         let mut ask = self.sstv_report();
         ask["playing"] = json!({ "id": job.id, "state": SstvState::Playing.word() });
-        match self
+        let cancel = match self
             .client
             .call_value("/api/sstv/agent", Body::Json(ask), 3000)
             .await
@@ -1926,21 +2015,33 @@ impl Agent {
                     err_text(&e)
                 ));
             }
-            Ok(v) if v["cancel"].as_f64() == Some(job.id as f64) => {
-                if let Some(s) = self.st().sstv.as_mut() {
-                    s.state = SstvState::Stopped;
-                    s.error = Some("stopped from the site".into());
-                }
-                log(
-                    "sstv",
-                    &format!("picture {} not sent: stopped from the site", job.id),
+            // an answer that cannot be read (a proxy's page, an empty body) is no word at all
+            Ok(v) if !v.is_object() => {
+                return fail(
+                    "the server did not say it may still go out: its answer cannot be read",
                 );
-                let _ = std::fs::remove_file(&path);
-                return;
             }
-            Ok(_) => self.st().sstv_ok = self.now(),
-        }
+            Ok(v) => v["cancel"].as_f64() == Some(job.id as f64),
+        };
+        // the server was heard from: the 10 s of a picture and the 60 s of the Halt start again
+        self.st().sstv_ok = self.now();
+        self.server_ok();
         if gone() {
+            let _ = std::fs::remove_file(&path);
+            return;
+        }
+        if cancel {
+            if let Some(s) = self.st().sstv.as_mut() {
+                s.state = SstvState::Stopped;
+                s.error = Some("stopped from the site".into());
+            }
+            log(
+                "sstv",
+                &format!(
+                    "picture {} stopped from the site before it was keyed",
+                    job.id
+                ),
+            );
             let _ = std::fs::remove_file(&path);
             return;
         }
@@ -2165,6 +2266,8 @@ impl Agent {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             self.ptt(false).await;
+        } else if self.st().may_be_keyed {
+            self.ptt(false).await;
         }
     }
 
@@ -2188,23 +2291,24 @@ impl Agent {
         if halted || self.now() - last < 60_000 {
             return Ok(5000);
         }
-        if self.wsjtx_exe().is_none() || self.wsjtx_running_count().await == 0 {
+        if self.wsjtx_exe().is_none() || !self.wsjtx_may_run().await {
             return Ok(5000);
         }
         let secs = num(js_round((self.now() - last) as f64 / 1000.0));
         match self.p.press_halt_tx().await {
-            Ok(r) => {
+            // only a press counts: "no WSJT-X window" (no button found) pressed nothing
+            Ok(r) if r.starts_with("pressed") => {
                 self.st().halted_for_outage = true;
                 log(
                     "link",
                     &format!("no answer from the server for {secs} s: Halt Tx in WSJT-X ({r})"),
                 );
             }
-            Err(e) => log(
+            r => log(
                 "link",
                 &format!(
                     "no answer from the server for {secs} s: Halt Tx did not work ({}), trying again",
-                    err_text(&e)
+                    r.unwrap_or_else(|e| err_text(&e))
                 ),
             ),
         }
@@ -2440,11 +2544,11 @@ impl Agent {
             .as_ref()
             .map(|u| u.version.clone())
             .unwrap_or_default();
-        // a preview build (the Rust installer sets this) never replaces itself with the released app
+        // W1GIV_STATION_NO_UPDATE: an app run by hand beside an installed one must not install anything
         if self.no_update.load(Ordering::SeqCst) {
             self.st().update_state = JobState {
                 state: "current".into(),
-                detail: Some("updates are off in this preview build".into()),
+                detail: Some("updates are off (W1GIV_STATION_NO_UPDATE)".into()),
             };
             return;
         }
@@ -2506,7 +2610,8 @@ impl Agent {
     /// `host` is `https://github.com`; tests give a fake one.
     pub async fn update_windows(&self, version: &str, host: &str) -> Result<PathBuf> {
         let base = format!("{host}/{REPO}/releases/download/v{version}");
-        let file = format!("W1GIV-Station-Setup-{version}.exe");
+        // the Rust installer: never the TypeScript one, whose name the TypeScript app looks for
+        let file = format!("W1GIV-Station-Rust-Setup-{version}.exe");
         let http = reqwest::Client::builder().no_proxy().build()?;
         let sums = http
             .get(format!("{base}/SHA256SUMS"))

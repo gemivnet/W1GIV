@@ -598,6 +598,18 @@ impl Platform for LinuxPlatform {
         Ok(c.meter.locked().drain_pcm())
     }
 
+    async fn play_check(&self, device: &str, path: &str) -> Result<String> {
+        if self.sink(device).await.is_none() {
+            return Ok(format!("no playback device named like '{device}'"));
+        }
+        Ok(std::fs::read(path)
+            .map_err(anyhow::Error::from)
+            .and_then(|f| crate::platform::wav_data(&f))
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default())
+    }
+
     async fn play_start(&self, device: &str, path: &str) -> Result<String> {
         self.play_stop().await?;
         let Some(s) = self.sink(device).await else {

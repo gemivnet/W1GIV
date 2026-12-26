@@ -3,7 +3,9 @@
 name: w1giv-station
 services:
   station:
-    image: ghcr.io/gemivnet/w1giv-station:${W1GIV_VERSION:?set W1GIV_VERSION in .env}
+    # W1GIV_IMAGE_SUFFIX=-rust (install-station.sh --app rust) takes the image with the Rust station app; the updater
+    # changes the version only, so a station stays with the app it has
+    image: ghcr.io/gemivnet/w1giv-station:${W1GIV_VERSION:?set W1GIV_VERSION in .env}${W1GIV_IMAGE_SUFFIX:-}
     restart: unless-stopped
     env_file: .env
     # the radio's USB comes and goes with its power: the whole /dev is shared, and only sound (116) and USB serial

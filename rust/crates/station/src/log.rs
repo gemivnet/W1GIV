@@ -56,7 +56,9 @@ pub fn iso_now() -> String {
 
 pub fn log(topic: &str, text: &str) {
     let line = format!("{} {}: {}", iso_now(), topic, text);
-    println!("{line}");
+    // not println!, which panics when nobody reads stdout any more (a pipe or a session that closed): no log line may
+    // end a job, above all not the Halt's or the unkey's
+    let _ = writeln!(std::io::stdout(), "{line}");
     let file = state().locked().file.clone();
     let Some(file) = file else { return };
     rotate(&file);

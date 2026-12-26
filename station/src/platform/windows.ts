@@ -1,6 +1,6 @@
 // Windows: the PowerShell host (station/windows/host.ps1) does the Windows-only work, one host per lane so a slow
 // device query never holds up an Enable Tx press: ui (volume, presses), watch (devices, processes, closing WSJT-X),
-// noise (receive audio), play (an SSTV picture out), vna (the NanoVNA's serial port), civ (the CI-V bus's serial port).
+// procs (the process list: a hung device query never hides WSJT-X), noise (receive audio), play (an SSTV picture out), vna (the NanoVNA's serial port), civ (the CI-V bus's serial port).
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -34,7 +34,7 @@ export class WindowsPlatform implements Platform {
     return { serial: asList(d.serial), playback: asList<string>(d.playback), capture: asList<string>(d.capture) };
   }
   radioPresent(port: string, capture?: string) { return this.lane('watch').call<boolean>('radio.present', { port, capture: capture ?? '' }, 30_000); }
-  async processes(image: string): Promise<Proc[]> { return asList<Proc>(await this.lane('watch').call('processes', { name: image }, 30_000)); }
+  async processes(image: string): Promise<Proc[]> { return asList<Proc>(await this.lane('procs').call('processes', { name: image }, 30_000)); }
   kill(pid: number): void { try { process.kill(pid); } catch { /* already gone */ } }
 
   async findWsjtx(hint?: string) {
@@ -71,6 +71,7 @@ export class WindowsPlatform implements Platform {
   async noiseStop() { await this.lane('noise').call('noise.stop').catch(() => {}); }
   async pcmDrain() { const r = await this.lane('noise').call<{ pcm: string }>('noise.pcm'); return Buffer.from(r.pcm ?? '', 'base64'); }
   // playback has a lane of its own: a long noise read never delays a stop
+  playCheck(device: string, path: string) { return this.lane('play').call<string>('play.check', { device, path }, 30_000); }
   playStart(device: string, path: string) { return this.lane('play').call<string>('play.start', { device, path }, 30_000); }
   async playState() { const r = await this.lane('play').call<{ playing: boolean; error: string }>('play.state'); return { playing: !!r.playing, error: r.error ?? '' }; }
   async playStop() { await this.lane('play').call('play.stop', {}, 10_000).catch(() => {}); }

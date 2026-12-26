@@ -71,3 +71,27 @@ pub fn write_pairing(dir: &Path, p: &Pairing) -> std::io::Result<()> {
     }
     Ok(())
 }
+
+/// One running station app per home folder: two would both command the radio. The file is held (and locked) for as long
+/// as the value lives. A folder that cannot be locked at all gives `Alone(None)`: the station must not stay off for
+/// that.
+pub enum RunLock {
+    Alone(Option<std::fs::File>),
+    Taken,
+}
+
+pub fn lock_run(dir: &Path) -> RunLock {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("run.lock"));
+    let Ok(file) = file else {
+        return RunLock::Alone(None);
+    };
+    match file.try_lock() {
+        Ok(()) => RunLock::Alone(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => RunLock::Taken,
+        Err(std::fs::TryLockError::Error(_)) => RunLock::Alone(None),
+    }
+}

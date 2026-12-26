@@ -1,27 +1,113 @@
-# CI: installs the Rust preview silently, checks what it installed and that it did NOT register itself anywhere the
-# live station app uses, runs its self-test, then uninstalls silently and checks it is all gone. No radio, no server.
-param([Parameter(Mandatory)] [string] $Installer)
+# CI: moving a station computer from the TypeScript station app to the Rust one and back, with both release installers,
+# silently. Checks what each leaves installed, that pairing and WSJT-X's settings stay, that exactly one app runs and
+# one starts at logon, that neither installer replaces a running app unless the server says the station is idle, that
+# a run that cannot replace the program leaves the old app whole and running, and that the uninstall removes it all. No radio: a stand-in server (fake-server.mjs) pairs the app and refuses its hello.
+param([Parameter(Mandatory)] [string] $Installer, [Parameter(Mandatory)] [string] $TsInstaller)
 $ErrorActionPreference = 'Stop'
-$app = Join-Path $env:LOCALAPPDATA 'Programs\W1GIV Station Rust preview'
-$live = Join-Path $env:LOCALAPPDATA 'Programs\W1GIV Station'
-$startup = [Environment]::GetFolderPath('Startup')
-
-$p = Start-Process $Installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/LOG=install-rust.log' -Wait -PassThru
-if ($p.ExitCode) { Get-Content install-rust.log -Tail 40; throw "install exit $($p.ExitCode)" }
-foreach ($f in 'w1giv-station.exe', 'licenses\LICENSE.txt', 'licenses\LICENSE-EXCEPTION.txt', 'unins000.exe') {
-  if (-not (Test-Path (Join-Path $app $f))) { throw "missing after install: $f" }
-}
-if (Test-Path $live) { throw 'the preview touched the live install folder' }
-if (Get-ChildItem $startup -Filter 'W1GIV*' -ErrorAction SilentlyContinue) { throw 'the preview registered itself at startup' }
-if (Test-Path (Join-Path $app 'host.ps1')) { throw 'host.ps1 is not needed by the Rust app' }
+$app = Join-Path $env:LOCALAPPDATA 'Programs\W1GIV Station'
 $exe = Join-Path $app 'w1giv-station.exe'
-& $exe version
-$env:W1GIV_STATION_HOME = Join-Path $env:ProgramData 'W1GIV Station Rust preview'
-& $exe self-test
-if ($LASTEXITCODE) { throw "self-test exit $LASTEXITCODE" }
+$startup = [Environment]::GetFolderPath('Startup')
+$homeDir = Join-Path $env:ProgramData 'W1GIV Station'
+$pairing = Join-Path $homeDir 'pairing.json'
+$port = 18765
+$state = Join-Path $env:TEMP 'w1giv-idle.txt'
+$ini = Join-Path $env:LOCALAPPDATA 'WSJT-X\WSJT-X.ini'
+if (Test-Path $exe) { throw 'a station app is installed here already: this test installs and uninstalls, run it on a throwaway computer' }
 
-$p = Start-Process (Join-Path $app 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
-if ($p.ExitCode) { throw "uninstall exit $($p.ExitCode)" }
-Start-Sleep 3
-if (Test-Path $exe) { throw 'w1giv-station.exe still there after uninstall' }
-'rust preview: install, self-test and uninstall ok'
+function Set-Idle([string] $v) { Set-Content -Path $state -Value $v }
+function Get-Apps { @(Get-Process w1giv-station -ErrorAction SilentlyContinue) }
+function Wait-For([string] $what, [scriptblock] $done) {
+  foreach ($i in 1..120) { if (& $done) { return }; Start-Sleep -Milliseconds 500 }
+  throw "never: $what"
+}
+# not -Wait: that would also wait for the station app the installer starts, which runs on
+function Invoke-Setup([string] $file, [string] $log, [string[]] $more = @()) {
+  $p = Start-Process $file -ArgumentList (@('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$log") + $more) -PassThru
+  $null = $p.Handle
+  if (-not $p.WaitForExit(600000)) { throw "$file did not end" }
+  $p.ExitCode
+}
+function Assert-Installed([string] $file, [string] $log, [bool] $rust, [string[]] $more = @()) {
+  $code = Invoke-Setup $file $log $more
+  if ($code) { Get-Content $log -Tail 40; throw "install exit $code" }
+  foreach ($f in 'w1giv-station.exe', 'licenses\LICENSE.txt', 'licenses\LICENSE-EXCEPTION.txt', 'licenses\THIRD_PARTY_NOTICES.txt', 'unins000.exe') {
+    if (-not (Test-Path (Join-Path $app $f))) { throw "missing after install: $f" }
+  }
+  if ((Test-Path (Join-Path $app 'host.ps1')) -eq $rust) { throw "host.ps1 is $(if ($rust) { 'left behind' } else { 'missing' })" }
+  $links = @(Get-ChildItem $startup -Filter 'W1GIV*')
+  if ($links.Count -ne 1) { throw "$($links.Count) Startup shortcuts, not one" }
+  $names = @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.DisplayName -like 'W1GIV Station*' })
+  if ($names.Count -ne 1 -or ($names[0].DisplayName -like '*(Rust)*') -ne $rust) { throw "installed apps listed: $($names.DisplayName -join ', ')" }
+  Wait-For 'one station app running from the install folder' { $a = Get-Apps; $a.Count -eq 1 -and $a[0].Path -eq $exe }
+  $who = (Get-Acl $homeDir).Access | ForEach-Object { "$($_.IdentityReference)" }
+  if ($who -match '\\Users$|Everyone|Authenticated Users') { throw "the station folder is open to other users: $($who -join ', ')" }
+  if (-not ($who -match [regex]::Escape($env:USERNAME))) { throw "the installing user has no access to the station folder: $($who -join ', ')" }
+  & $exe self-test
+  if ($LASTEXITCODE) { throw "self-test exit $LASTEXITCODE" }
+}
+function Assert-Refused([string] $file, [string] $log) {
+  $before = (Get-FileHash $exe).Hash
+  $was = (Get-Apps)[0].Id
+  $code = Invoke-Setup $file $log
+  if (-not $code) { throw "$file replaced a station that was not known to be idle" }
+  if ((Get-FileHash $exe).Hash -ne $before) { throw 'the refused install changed the program' }
+  $a = Get-Apps
+  if ($a.Count -ne 1 -or $a[0].Id -ne $was) { throw 'the refused install stopped the running app' }
+}
+# a run that cannot replace the program fails, leaves the installed app whole and starts it again
+function Assert-Undone([string] $file, [string] $log) {
+  $list = { @(Get-ChildItem $app -Recurse -File | Where-Object { $_.Name -notlike 'unins*' } | Sort-Object FullName | ForEach-Object { "$($_.FullName) $((Get-FileHash $_.FullName).Hash)" }) -join "`n" }
+  $before = & $list
+  $was = (Get-Apps)[0].Id
+  $held = [IO.File]::Open($exe, 'Open', 'Read', 'Read')   # running it stays possible, replacing it does not
+  try {
+    $code = Invoke-Setup $file $log
+    if (-not $code) { throw "$file says it installed over a program that was held open" }
+    Wait-For 'the installed app running again' { $a = Get-Apps; $a.Count -eq 1 -and $a[0].Id -ne $was -and $a[0].Path -eq $exe }
+  } finally { $held.Close() }
+  if ((& $list) -ne $before) { Get-Content $log -Tail 40; throw 'the failed install left a mix of old and new files' }
+}
+function Assert-Kept {
+  if ((Get-FileHash $pairing).Hash -ne $script:paired) { throw 'the pairing changed' }
+  if ((Get-Content $ini -Raw) -ne $script:iniText) { throw "WSJT-X's settings changed" }
+}
+
+New-Item -ItemType Directory -Force (Split-Path $ini) | Out-Null
+Set-Content -Path $ini -Value "[Configuration]`r`nMyCall=N0CALL`r`nMyGrid=DM79wa"
+$script:iniText = Get-Content $ini -Raw
+Set-Idle 'true'
+$server = Start-Process node -ArgumentList "`"$PSScriptRoot\fake-server.mjs`" $port `"$state`"" -PassThru -WindowStyle Hidden
+try {
+  # the TypeScript app, installed and paired, running
+  Assert-Installed $TsInstaller 'install-ts.log' $false @("/SERVER=http://127.0.0.1:$port", '/CODE=ABCD-EFGH')
+  $script:paired = (Get-FileHash $pairing).Hash
+
+  # over to Rust: not while busy, not while the answer cannot be read
+  Set-Idle 'false'; Assert-Refused $Installer 'rust-busy.log'
+  Set-Idle 'garbage'; Assert-Refused $Installer 'rust-unreadable.log'
+  Set-Idle 'true'; Assert-Undone $Installer 'rust-held.log'
+  Assert-Installed $Installer 'install-rust.log' $true
+  Assert-Kept
+
+  # and back, under the same rule; /UPDATE is what an app's self-update passes
+  Set-Idle 'false'; Assert-Refused $TsInstaller 'ts-busy.log'
+  Set-Idle 'true'; Assert-Installed $TsInstaller 'back-ts.log' $false @('/UPDATE')
+  Assert-Kept
+
+  # over to Rust once more, then the server is gone: nothing is replaced
+  Assert-Installed $Installer 'again-rust.log' $true @('/UPDATE')
+  Stop-Process -Id $server.Id -Force
+  $server.WaitForExit()
+  Assert-Refused $TsInstaller 'no-server.log'
+  Assert-Refused $Installer 'no-server-rust.log'
+  Assert-Kept
+
+  $code = Invoke-Setup (Join-Path $app 'unins000.exe') 'uninstall.log'
+  if ($code) { throw "uninstall exit $code" }
+  Wait-For 'the program is gone' { -not (Test-Path $exe) }
+  if (Get-ChildItem $startup -Filter 'W1GIV*') { throw 'Startup shortcut still there after uninstall' }
+  if (Get-Apps) { throw 'the station app is still running after uninstall' }
+} finally {
+  if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }
+}
+'moving to the Rust station app and back: ok'
