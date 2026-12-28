@@ -57,7 +57,7 @@ impl Drop for Ts {
     }
 }
 
-fn start(dir: &Path, mode: &str, stations: &Path) -> Ts {
+fn start(dir: &Path, mode: &str, stations: &Path, now: &str) -> Ts {
     use std::os::unix::process::CommandExt;
     let root = repo_root();
     let mut child = Command::new(root.join("node_modules/.bin/tsx"))
@@ -66,6 +66,7 @@ fn start(dir: &Path, mode: &str, stations: &Path) -> Ts {
         .arg(mode)
         .current_dir(&root)
         .env("W1GIV_STATIONS", stations)
+        .env("W1GIV_FAKE_NOW", now)
         .process_group(0)
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -102,7 +103,7 @@ async fn pair() -> Pair {
     let stations = work.path().join("stations.yaml");
     std::fs::write(&stations, STATIONS).unwrap();
     let seed = work.path().join("seed");
-    let mut s = start(&seed, "seed", &stations);
+    let mut s = start(&seed, "seed", &stations, "");
     assert!(s.child.wait().unwrap().success(), "seeding failed");
     let (da, db) = (work.path().join("a"), work.path().join("b"));
     for d in [&da, &db] {
@@ -110,9 +111,17 @@ async fn pair() -> Pair {
         std::fs::copy(seed.join("w1giv.sqlite"), d.join("w1giv.sqlite")).unwrap();
         std::fs::write(d.join("settings.json"), SETTINGS).unwrap();
     }
-    let a = start(&da, "serve", &stations);
-    let c = start(&db, "serve", &stations);
+    // One frozen clock for both servers: a request answered a second apart would log a different TIME_ON.
+    let now = w1giv_core::log::iso_from_ms(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64,
+    );
+    let a = start(&da, "serve", &stations, &now);
+    let c = start(&db, "serve", &stations, &now);
     let env: HashMap<String, String> = [
+        ("W1GIV_FAKE_NOW", now.as_str()),
         ("W1GIV_DATA", db.to_str().unwrap()),
         ("W1GIV_STATIONS", stations.to_str().unwrap()),
         ("TZ", "America/Denver"),
@@ -370,7 +379,7 @@ async fn locks_books_and_antennas() {
     let work = tempfile::tempdir().unwrap();
     let stations = work.path().join("stations.yaml");
     std::fs::write(&stations, STATIONS).unwrap();
-    let mut s = start(work.path(), "seed", &stations);
+    let mut s = start(work.path(), "seed", &stations, "");
     assert!(s.child.wait().unwrap().success(), "seeding failed");
     let c = Connection::open(work.path().join("w1giv.sqlite")).unwrap();
     let now = 1_750_000_000_000;

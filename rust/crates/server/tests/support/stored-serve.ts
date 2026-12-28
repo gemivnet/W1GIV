@@ -4,7 +4,7 @@
 //   tsx stored-serve.ts <dir> serve   serve the log in <dir> with the TypeScript server on 127.0.0.1 (nothing started),
 //                                     writing every request line to <dir>/requests.log
 //
-// W1GIV_STATIONS names the station profiles. Both print one JSON line {port, db} when done.
+// W1GIV_STATIONS names the station profiles; W1GIV_FAKE_NOW, when set, is the clock (the test gives both servers the same one). Both print one JSON line {port, db} when done.
 
 import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync } from 'node:fs';
@@ -16,7 +16,7 @@ const dir = resolve(process.argv[2] ?? '');
 const mode = process.argv[3];
 if (!process.argv[2] || (mode !== 'seed' && mode !== 'serve')) throw new Error('usage: stored-serve.ts <dir> seed|serve');
 mkdirSync(dir, { recursive: true });
-for (const k of Object.keys(process.env)) if (k !== 'W1GIV_STATIONS' && /^(QRZ_|LOTW_|TQSL|P12_|KUMA_|W1GIV_|SATS_|CLUBLOG_|HAMQTH_|WRL_|RIGS_)/.test(k)) delete process.env[k];
+for (const k of Object.keys(process.env)) if (k !== 'W1GIV_STATIONS' && k !== 'W1GIV_FAKE_NOW' && /^(QRZ_|LOTW_|TQSL|P12_|KUMA_|W1GIV_|SATS_|CLUBLOG_|HAMQTH_|WRL_|RIGS_)/.test(k)) delete process.env[k];
 Object.assign(process.env, {
   W1GIV_POTA: '0', W1GIV_DXCLUSTER: 'off', W1GIV_CTY_URL: 'off', W1GIV_CALLOOK: 'off', W1GIV_WSJTX_PORT: 'off',
   W1GIV_DATA: dir, TQSLDIR: join(dir, 'tqsl'), TZ: 'America/Denver',
