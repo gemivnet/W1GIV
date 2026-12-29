@@ -44,7 +44,7 @@
     "postject": "1.0.0-alpha.6",
     "react": "^19",
     "react-dom": "^19",
-    "stylesheet": "https://github.com/gemivnet/stylesheet/archive/refs/tags/v1.0.2.tar.gz",
+    "stylesheet": "https://github.com/gemivnet/stylesheet/archive/refs/tags/v1.2.0.tar.gz",
     "tsx": "^4.23.16",
     "typescript": "^5.9.0",
     "typescript-eslint": "^8"

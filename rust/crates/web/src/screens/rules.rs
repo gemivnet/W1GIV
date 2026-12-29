@@ -340,7 +340,7 @@ pub fn Rules() -> impl IntoView {
                                         {(!head.is_empty()).then(|| view! { <thead>{head.iter().map(|r| view! { <tr>{r.iter().map(|c| view! { <th style="white-space: normal"><Text text=c.clone() resolve=res.clone() /></th> }).collect_view()}</tr> }).collect_view()}</thead> })}
                                         <tbody>{rows.iter().map(|r| view! { <tr>{r.iter().enumerate().map(|(j, c)| view! { <td class=(j > 0).then_some("m") style="white-space: normal"><Text text=c.clone() resolve=res.clone() /></td> }).collect_view()}</tr> }).collect_view()}</tbody>
                                     </table></div> }.into_any(),
-                                Block::Note { text } => view! { <div class="soft" style="padding: 8px 12px; margin: 6px 0; font-size: 13px; color: var(--ink-2)"><Text text=text.clone() resolve=res.clone() /></div> }.into_any(),
+                                Block::Note { text } => view! { <div class="ss-well" style="margin: 6px 0; font-size: 13px; color: var(--ink-2)"><Text text=text.clone() resolve=res.clone() /></div> }.into_any(),
                                 Block::P { level, text } => view! { <p style=format!("margin: 0 0 8px; padding-left: {}px", level * 22)><Text text=text.clone() resolve=res.clone() /></p> }.into_any(),
                             }).collect_view()}
                         </div>

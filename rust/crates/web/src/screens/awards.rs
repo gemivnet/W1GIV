@@ -1,5 +1,6 @@
 //! Awards: DXCC, WAS, WAZ, VUCC, counted live by /api/awards for one station (web/src/screens/Awards.tsx), with the
 //! detail card (web/src/components/awards/AwardDetail.tsx): who is on the air for a square now, and the contacts behind it.
+use crate::components::ss::Progress;
 use crate::{
     api::{
         self, awards as aw_api,
@@ -66,10 +67,7 @@ fn Tile(
                 <span class="m" style="font-size: 28px; font-weight: 600">{n(conf)}</span>
                 <span style="font-size: 13px; color: var(--muted)">"of "{n(goal)}" · "{n(worked)}" worked"</span>
             </div>
-            <div role="img" aria-label=format!("{conf} confirmed, {worked} worked, of {goal}") style="height: 6px; border-radius: 3px; background: var(--sunken); position: relative; overflow: hidden">
-                <div style=format!("position: absolute; left: 0; top: 0; bottom: 0; width: {wp}%; background: var(--worked)")></div>
-                <div style=format!("position: absolute; left: 0; top: 0; bottom: 0; width: {cp}%; background: var(--accent-ink)")></div>
-            </div>
+            <Progress value=cp behind=wp fill="border-radius: 0" attr:role="img" attr:aria-label=format!("{conf} confirmed, {worked} worked, of {goal}") />
             <div style="font-size: 12px; color: var(--muted)">{next}</div>
             {(!scope.is_empty()).then(|| view! { <div style="font-size: 11px; color: var(--muted)">{scope.clone()}</div> })}
         </div>

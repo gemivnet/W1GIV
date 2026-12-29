@@ -1,5 +1,6 @@
 //! Spots & propagation: live spots from the DX cluster, POTA and (optionally) RBN, marked against the log; solar data
 //! and band conditions from N0NBH; "who hears me" from RBN skimmers (web/src/screens/Spots.tsx).
+use crate::components::ss::{Dot, Progress};
 use crate::{
     api::{
         self, contest, psk, reminders, rigs, solar,
@@ -81,7 +82,7 @@ fn SolarCard(solar: Load<solar::Solar>) -> impl IntoView {
                         let warn: Vec<String> = [d.stale.clone(), d.error.as_ref().map(|e| format!("The last fetch failed: {e}"))].into_iter().flatten().collect();
                         view! {
                             <div style="display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px">
-                                {tiles.into_iter().map(|(k, v)| view! { <div class="soft" style="padding: 8px 10px"><div class="ss-label">{k}</div><div class="m" style="font-size: 18px; font-weight: 600">{v}</div></div> }).collect_view()}
+                                {tiles.into_iter().map(|(k, v)| view! { <div class="ss-well" style="padding: 8px 10px"><div class="ss-label">{k}</div><div class="m" style="font-size: 18px; font-weight: 600">{v}</div></div> }).collect_view()}
                             </div>
                             <div style="font-size: 12px; color: var(--muted)">{line}"Updated "{upd}" by "<a href="https://www.hamqsl.com/solar.html" target="_blank" rel="noreferrer">"N0NBH, hamqsl.com"</a>"."</div>
                             {(!warn.is_empty()).then(|| view! { <div class="ss-tag ss-warn" role="status" style="height: auto; padding: 5px 10px; white-space: normal; align-self: flex-start">{warn.join(". ")}"."</div> })}
@@ -248,12 +249,12 @@ pub fn Spots() -> impl IntoView {
                     Some(x) if x.connected => format!("Connected{}, last spot {}", x.target.as_ref().map(|t| format!(" to {t}")).unwrap_or_default(), ago(x.last_spot.as_deref())), Some(x) => format!("Not connected{}", x.last_error.map(|e| format!(": {e}")).unwrap_or_default()) };
                 view! { <label class="ss-check" title=tip style=move || format!("display: flex; align-items: center; gap: 6px; font-size: 13px;{}", if off() { " color: var(--muted)" } else { "" })>
                     <input type="checkbox" prop:checked=move || !off_list().iter().any(|o| o == key) && !off() disabled=off on:change=move |e| { let mut l = off_list(); if checked_of(&e) { l.retain(|k| k != key); } else { l.push(key.to_string()); } set_off.run(l.join(",")); } />{*label}
-                    {move || s().filter(|x| x.enabled).map(|x| view! { <span role="img" aria-label=if x.connected { "connected" } else { "not connected" } style=format!("width: 6px; height: 6px; border-radius: 3px; background: {}", if x.connected { "var(--good-ink)" } else { "var(--line-strong)" })></span> })}</label> }
+                    {move || s().filter(|x| x.enabled).map(|x| view! { <Dot color={if x.connected { "var(--good-ink)" } else { "var(--line-strong)" }} size=6 attr:role="img" attr:aria-label=if x.connected { "connected" } else { "not connected" } /> })}</label> }
             }).collect_view()}</span>
         </header>
 
-        {move || (alerts.on.get() && alerts.perm.get() == "denied").then(|| view! { <div class="soft" role="status" style="padding: 8px 12px; font-size: 13px">"Alerts are on, but this browser blocks notifications for W1GIV. Allow them in the site settings."</div> })}
-        {move || if hidden() { let h = contest.state.get().data.flatten().unwrap(); Some(view! { <div class="soft" role="status" style="padding: 8px 12px; font-size: 13px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+        {move || (alerts.on.get() && alerts.perm.get() == "denied").then(|| view! { <div class="ss-well" role="status" style="font-size: 13px">"Alerts are on, but this browser blocks notifications for W1GIV. Allow them in the site settings."</div> })}
+        {move || if hidden() { let h = contest.state.get().data.flatten().unwrap(); Some(view! { <div class="ss-well" role="status" style="font-size: 13px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
             <span style="flex: 1 1 260px">{if h.unknown { view! { <span>{contest::NOT_CHECKED}</span> }.into_any() } else { view! { <span>"You are logging "{h.title}" as not assisted, so spots are hidden. "<A to="/contest">"Change that in the contest log"</A>"."</span> }.into_any() }}</span>
             <button type="button" class="ss-btn" on:click=move |_| anyway.set(true)>"Show anyway"</button></div> }) } else { None }}
 
@@ -333,7 +334,7 @@ pub fn Spots() -> impl IntoView {
                         <div style="display: grid; grid-template-columns: 52px 1fr auto auto; gap: 8px 12px; font-size: 13px; align-items: center">
                             <span class="ss-label">"Band"</span><span class="ss-label">"Reporters"</span><span class="ss-label">"Farthest"</span><span class="ss-label">"Best"</span>
                             {h.bands.iter().map(|b| view! { <span style="font-weight: 600">{crate::util::band(&b.band)}</span>
-                                <div title=format!("{} reporters", b.reporters) style="height: 8px; border-radius: 4px; background: var(--sunken); overflow: hidden"><div style=format!("height: 100%; width: {}%; background: var(--accent-ink)", b.reporters as f64 / max * 100.0)></div></div>
+                                <Progress value={b.reporters as f64 / max * 100.0} style="height: 8px; border-radius: 4px" fill="border-radius: 0" attr:title=format!("{} reporters", b.reporters) />
                                 <span class="m" style="font-size: 12px">{b.farthest_km.map(miles).unwrap_or_default()}</span>
                                 <span class="m" style="font-size: 12px">{b.best_snr.map(|s| format!("{}{} dB", if s > 0.0 { "+" } else { "" }, s)).unwrap_or_default()}</span> }).collect_view()}
                         </div>

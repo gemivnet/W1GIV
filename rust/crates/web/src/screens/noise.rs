@@ -11,6 +11,7 @@
 //!   - Delete a scan: DELETE /api/noise/scans/{id} after a confirm (inventory only).
 //!   - Reads only: GET /api/noise (2 s while a scan runs, else 30 s), GET /api/noise/audio every 2 s,
 //!     GET /api/noise/scans/{id} (every 3 s while that scan runs).
+use crate::components::ss::Progress as Bar;
 use crate::{
     api::{
         noise::{
@@ -483,7 +484,7 @@ fn Progress(s: ScanState) -> impl IntoView {
     };
     view! {
         <div style="display: flex; flex-direction: column; gap: 6px">
-            <div style="height: 6px; background: var(--line); border-radius: 3px; overflow: hidden"><div style=format!("width: {}%; height: 100%; background: var(--data-blue)", s.done as f64 / (s.total.max(1) as f64) * 100.0)></div></div>
+            <Bar value={s.done as f64 / (s.total.max(1) as f64) * 100.0} style="background: var(--line)" fill="border-radius: 0; background: var(--data-blue)" />
             <div style="font-size: 13px; color: var(--ink-2)">
                 {txt}
                 {s.before.as_ref().map(|b| format!(" Afterwards the radio goes back to {} MHz {}.", mhz(b.freq), b.mode.clone().unwrap_or_default()))}
@@ -611,7 +612,7 @@ fn ScanCard(v: Memo<NoiseView>, rig_online: Memo<bool>, on_change: Callback<()>)
                     {s.error.as_deref().filter(|e| !e.is_empty()).map(|e| format!(" Stopped: {e}.")).unwrap_or_default()}
                     {s.restore.as_ref().filter(|r| !r.ok).map(|r| format!(" Putting the radio back: {}.", r.warnings.join("; "))).unwrap_or_default()}
                     " "
-                    {(!is_live).then(|| view! { <button class="ss-btn" type="button" style="height: 24px; font-size: 12px; padding: 0 8px; margin-left: 6px" on:click=move |_| { let st = sstart.clone(); spawn_local(async move { if confirm(ask_body("Delete this scan?", &format!("The scan of {} will be forgotten.", when(&st)), "Delete", true)).await { match nz::remove(sid).await { Ok(_) => { set_pick.srun(String::new()); on_change.srun(()); } Err(e) => say(e.message, Tone::Bad) } } }); }>"Delete"</button> })}
+                    {(!is_live).then(|| view! { <button class="ss-btn ss-btn-xs" type="button" style="margin-left: 6px" on:click=move |_| { let st = sstart.clone(); spawn_local(async move { if confirm(ask_body("Delete this scan?", &format!("The scan of {} will be forgotten.", when(&st)), "Delete", true)).await { match nz::remove(sid).await { Ok(_) => { set_pick.srun(String::new()); on_change.srun(()); } Err(e) => say(e.message, Tone::Bad) } } }); }>"Delete"</button> })}
                 </p> }
             })}
         </section>

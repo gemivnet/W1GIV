@@ -173,7 +173,7 @@ pub fn WsjtxSettings(inst: Memo<Option<WInstance>>) -> impl IntoView {
                     <div style="display: flex; flex-direction: column; gap: 6px">
                         <span class="ss-label">{format!("Standard messages ({})", if s.tx_enabled { "sent from the next period" } else { "set only: Enable TX is off" })}</span>
                         <div style="display: flex; gap: 6px; flex-wrap: wrap">
-                            {QUICK_TEXTS.iter().map(|t| { let t = t.to_string(); let tt = t.clone(); view! { <button class="ss-btn m" style="height: 28px; font-size: 12px; padding: 0 8px" disabled=off on:click=move |_| { let id = id(); let on = st().is_some_and(|s| s.tx_enabled); let t = tt.clone(); act(async move { free_text(&id, &t, true).await.map(|_| t) }, move |t| free_text_said(t, on)); }>{t}</button> } }).collect_view()}
+                            {QUICK_TEXTS.iter().map(|t| { let t = t.to_string(); let tt = t.clone(); view! { <button class="ss-btn m ss-btn-xs" style="height: 28px" disabled=off on:click=move |_| { let id = id(); let on = st().is_some_and(|s| s.tx_enabled); let t = tt.clone(); act(async move { free_text(&id, &t, true).await.map(|_| t) }, move |t| free_text_said(t, on)); }>{t}</button> } }).collect_view()}
                         </div>
                     </div>
                     <details>

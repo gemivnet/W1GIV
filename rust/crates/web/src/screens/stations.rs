@@ -1,5 +1,6 @@
 //! Station profiles: stations.yaml through /api/stations, per-station counts from /api/status, a mobile profile's position,
 //! and each profile's QRZ logbook (web/src/screens/Stations.tsx).
+use crate::components::ss::Field;
 use crate::{
     api::{self, CertInfo, Station, StationSummary, profiles, qrz},
     app::{app, live_station},
@@ -526,8 +527,8 @@ fn ProfileForm(
                       ph: &'static str,
                       w: i32| {
         view! {
-        <label style=format!("display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 {w}px")><span class="ss-label">{label}</span>
-            <input class=if mono { "ss-input m" } else { "ss-input" } type=typ placeholder=(!ph.is_empty()).then_some(ph) prop:value=move || get(&f.get()) on:input=move |e| f.update(|x| set(x, value_of(&e))) /></label> }
+        <Field label=label style=format!("flex: 1 1 {w}px")>
+            <input class=if mono { "ss-input m" } else { "ss-input" } type=typ placeholder=(!ph.is_empty()).then_some(ph) prop:value=move || get(&f.get()) on:input=move |e| f.update(|x| set(x, value_of(&e))) /></Field> }
     };
     let title_name = s.as_ref().map(|s| s.name.clone());
     let sname = s.as_ref().map(|s| s.name.clone()).unwrap_or_default();

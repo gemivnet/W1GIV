@@ -566,17 +566,17 @@ pub fn Logbook() -> impl IntoView {
         {move || (!add.get().is_empty()).then(|| view! { <section class="ss-panel" aria-label="Add a QSO" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
             <h2>"Add a QSO"</h2><AddQso draft="logbook.add" on_saved=Callback::new(move |_| reload()) /></section> })}
 
-        {move || (undo() > 0).then(|| view! { <div class="soft" role="status" style="padding: 8px 12px; font-size: 13px; display: flex; gap: 10px; align-items: center">"QSO deleted."
+        {move || (undo() > 0).then(|| view! { <div class="ss-well" role="status" style="font-size: 13px; display: flex; gap: 10px; align-items: center">"QSO deleted."
             <button class="ss-btn" type="button" on:click=move |_| { let u = undo(); spawn_local(async move { match logentry::restore(u).await {
                 Ok(r) => { (a.refresh).srun(()); go(&format!("/qso/{}", r.get("id").and_then(|i| i.as_i64()).unwrap_or(0))); }
                 Err(e) => { note.sset(e.message); set_undo.srun(String::new()); } } }); }>"Undo"</button></div> })}
         <Imports stamp=stamp on_undone=Callback::new(move |_| reload()) />
-        {move || { let t = note.get(); (!t.is_empty()).then(|| view! { <div class="soft" role="status" style="padding: 8px 12px; font-size: 13px">{t}</div> }) }}
-        {move || { let h = held.state.get().data.unwrap_or(0); (h > 0).then(|| view! { <div class="soft" role="status" style="padding: 8px 12px; font-size: 13px">
+        {move || { let t = note.get(); (!t.is_empty()).then(|| view! { <div class="ss-well" role="status" style="font-size: 13px">{t}</div> }) }}
+        {move || { let h = held.state.get().data.unwrap_or(0); (h > 0).then(|| view! { <div class="ss-well" role="status" style="font-size: 13px">
             {h}" QSO"{if h == 1 { "" } else { "s" }}" from WSJT-X "{if h == 1 { "is" } else { "are" }}" held for review and not in the log yet. "<A to="/digital">"Review on the Digital page"</A>"."</div> }) }}
         {move || { let lu = a.status.get().map(|s| s.last_upload).unwrap_or(Value::Null); let failed = lu.get("ok").and_then(|o| o.as_bool()) == Some(false);
             (view_q.get() == "upload" && failed).then(|| { let at = lu.get("at").and_then(|x| x.as_str()).unwrap_or("").to_string(); let retry = a.status.get().and_then(|s| s.retry).and_then(|r| r.get("at").and_then(|x| x.as_str()).map(String::from));
-                view! { <div class="soft" role="status" style="padding: 8px 12px; font-size: 13px; color: var(--warn-ink)">
+                view! { <div class="ss-well" role="status" style="font-size: 13px; color: var(--warn-ink)">
                     "The last LoTW upload failed ("{date(&at)}" "{utc(&at)}" UTC): "{lu.get("summary").and_then(|x| x.as_str()).unwrap_or("").to_string()}"."{match retry { Some(r) => format!(" The server {} again at {} UTC.", if lu.get("summary").and_then(|x| x.as_str()).is_some_and(|x| x.contains(crate::status::NIGHTLY)) { "looks" } else { "tries" }, utc(&r)), None => " It tries again with the nightly sync.".to_string() }}</div> } }) }}
 
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">

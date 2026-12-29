@@ -1,5 +1,6 @@
 //! Left navigation (web/src/components/Sidebar.tsx): live log counts, search, the three versions, and a line when the
 //! server stops answering.
+use crate::components::ss::Dot;
 use crate::{
     api::{rigs, setup},
     app::app,
@@ -292,7 +293,7 @@ pub fn Sidebar(
                         {l.reload_for.map(|v| view! { " · "<button type="button" on:click=|_| reload() style="border: 0; background: none; padding: 0; color: var(--accent-ink); font: inherit; cursor: pointer">"reload for "{v}</button> })}</span> }).collect_view()}
             </div>
             <Show when=move || a.down.get()>
-                <div class="side-status" role="status"><div style="background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 8px 10px; font-size: 12px; font-weight: 600; display: flex; gap: 7px; align-items: baseline"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--bad-ink)"></span>"Server not answering"</div></div>
+                <div class="side-status" role="status"><div style="background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 8px 10px; font-size: 12px; font-weight: 600; display: flex; gap: 7px; align-items: baseline"><Dot color="var(--bad-ink)" size=7 attr:aria-hidden="true" />"Server not answering"</div></div>
             </Show>
         </nav>
     }

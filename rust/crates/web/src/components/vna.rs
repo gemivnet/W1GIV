@@ -2,6 +2,7 @@
 //! numbers and curves, and what changed against the baseline and the previous scan from the same place
 //! (web/src/components/VnaPanel.tsx). Nothing here transmits: the NanoVNA measures only, and every action that talks to
 //! the analyser (calibrate, measure, live) runs on a click.
+use crate::components::ss::Progress as Bar;
 use crate::{
     api::{
         self,
@@ -557,8 +558,8 @@ pub fn VnaPanel(antenna: Memo<Antenna>, on_scan: Callback<Option<Analysis>>) -> 
                 <button class="ss-btn" on:click=move |_| { if let Some(i) = file.get_untracked() { i.click(); } }>"Import"</button>
                 {move || profile.get().is_some().then(|| view! { <button class=tab("settings") aria-expanded=move || (mode.get() == Some("settings")).to_string() on:click=move |_| toggle("settings")>"Settings"</button> })}
             </div>
-            {move || { let e = err.get(); (!e.is_empty()).then(|| view! { <div class="soft" role="alert" style="padding: 8px 12px; font-size: 13px; color: var(--bad-ink)">{e}</div> }) }}
-            {move || st.get().filter(|s| s.agent.online && s.agent.error.is_some()).map(|s| view! { <div class="soft" style="padding: 8px 12px; font-size: 13px">"Last problem on the PC: "{s.agent.error.clone().unwrap_or_default()}</div> })}
+            {move || { let e = err.get(); (!e.is_empty()).then(|| view! { <div class="ss-well" role="alert" style="font-size: 13px; color: var(--bad-ink)">{e}</div> }) }}
+            {move || st.get().filter(|s| s.agent.online && s.agent.error.is_some()).map(|s| view! { <div class="ss-well" style="font-size: 13px">"Last problem on the PC: "{s.agent.error.clone().unwrap_or_default()}</div> })}
             {move || { let (p, pr) = (profs.get(), profile.get()); match (p, pr) {
                 (Some(p), None) => view! { <SetUp profs=p antenna=antenna done=Callback::new(move |np: Profile| {
                     profs.update(|x| if let Some(x) = x { x.profiles.push(ProfileOf { antenna_id: id, profile: np }); });
@@ -577,7 +578,7 @@ pub fn VnaPanel(antenna: Memo<Antenna>, on_scan: Callback<Option<Analysis>>) -> 
                 }) /> }.into_any()).unwrap_or(().into_any()),
                 _ => ().into_any() })}
             {move || (busy.get() && mode.get().is_none()).then(|| st.get().and_then(|s| s.job).map(|j| view! { <Progress job=j /> }))}
-            {move || { let t = trust(&scans.get()); (!t.is_empty()).then(|| view! { <div class="soft" role="status" style="padding: 10px 14px; font-size: 13px"><b>"Check these figures."</b>" "{t}</div> }) }}
+            {move || { let t = trust(&scans.get()); (!t.is_empty()).then(|| view! { <div class="ss-well" role="status" style="padding: 10px 14px; font-size: 13px"><b>"Check these figures."</b>" "{t}</div> }) }}
             {move || match an.get() {
                 Some(a) => view! { <ScanView an=a /> }.into_any(),
                 None => (scans.get().is_empty() && profile.get().is_some()).then(|| view! { <div class="ss-empty">"No scans of this antenna yet. Calibrate, then Measure; or import a .s1p file."</div> }).into_any() }}
@@ -598,7 +599,7 @@ fn SetUp(profs: Profiles, antenna: Memo<Antenna>, done: Callback<Profile>) -> im
     let e = RwSignal::new(String::new());
     let opts: Vec<(String, String)> = profs.templates.clone();
     view! {
-        <div class="soft" style="padding: 12px 14px; display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap">
+        <div class="ss-well" style="padding: 12px 14px; display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap">
             <label style=format!("{FLD}; flex: 1 1 260px")><span class="ss-label">"What kind of antenna is "{move || antenna.get().name}"?"</span>
                 <select class="ss-input" on:change=move |x| tpl.set(value_of(&x))>{opts.into_iter().map(|(k, l)| { let k1 = k.clone(); let sel = move || tpl.get() == k1; view! { <option value=k prop:selected=sel>{l}</option> } }).collect_view()}</select></label>
             <button class="ss-btn ss-btn-primary" on:click=move |_| { let t = tpl.get_untracked(); let id = antenna.get_untracked().id; spawn_local(async move { match vna::save_profile(id, &json!({ "template": t })).await { Ok(p) => done.srun(p), Err(x) => e.sset(x.message) } }); }>"Set up the NanoVNA for it"</button>
@@ -617,7 +618,7 @@ fn Progress(job: Job) -> impl IntoView {
     view! {
         <div style="display: flex; flex-direction: column; gap: 6px" role="status">
             <div style="font-size: 13px">{job.label.clone()}": "{job.text.clone()}</div>
-            <div style="height: 6px; background: var(--sunken); border-radius: 3px"><div style=format!("width: {pct}%; height: 6px; background: {BLUE}; border-radius: 3px; transition: width .4s")></div></div>
+            <Bar value=pct style="overflow: visible" fill="transition: width .4s; background: var(--data-blue)" />
         </div>
     }
 }
@@ -706,7 +707,7 @@ fn Calibrate(st: RwSignal<Option<VnaStatus>>, err: RwSignal<String>) -> impl Int
         }))
     };
     view! {
-        <div class="soft" style=SOFT>
+        <div class="ss-well" style=SOFT>
             <div aria-label="Calibration steps" role="group" style="display: flex; gap: 6px">
                 {["open", "short", "load"].into_iter().enumerate().map(|(i, s)| view! { <span class=move || { let c = step.get(); if c == s { "ss-tag ss-info" } else if ["short", "load", "done"].iter().position(|x| *x == c).map_or(false, |p| p >= i) { "ss-tag ss-good" } else { "ss-tag" } }>{i + 1}" "{s.to_uppercase()}</span> }).collect_view()}
             </div>
@@ -777,7 +778,7 @@ fn Measure(
     };
     let usual = profile.location.clone();
     view! {
-        <div class="soft" style=SOFT>
+        <div class="ss-well" style=SOFT>
             <div style="font-size: 13px">{profile.connect.clone()}" Never connect the NanoVNA to a radio. Transmitting is held while it measures."</div>
             <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end">
                 <label style=format!("{FLD}; flex: 0 1 170px")><span class="ss-label">"Measured at"</span>
@@ -851,7 +852,7 @@ fn Live(profile: Profile, antenna: Memo<Antenna>) -> impl IntoView {
         }
     });
     view! {
-        <div class="soft" style=SOFT>
+        <div class="ss-well" style=SOFT>
             <div style="display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap">
                 <label style=format!("{FLD}; flex: 0 1 200px")><span class="ss-label">"Sweep"</span>
                     <select class="ss-input" on:change=move |x| sweep.set(value_of(&x))>{names.into_iter().map(|n| { let (n2, n3) = (n.clone(), n.clone()); view! { <option value=n2 prop:selected=move || sweep.get() == n3>{n}</option> } }).collect_view()}</select></label>
@@ -914,7 +915,7 @@ fn Settings(
         }))
     };
     view! {
-        <div class="soft" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 12px">
+        <div class="ss-well" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 12px">
             <div style="display: flex; gap: 10px; flex-wrap: wrap">
                 <label style=format!("{FLD}; flex: 1 1 160px")><span class="ss-label">"Judged as"</span>
                     <select class="ss-input" on:change=move |e| p.update(|x| x.kind = value_of(&e))>
@@ -1042,7 +1043,7 @@ fn ScanView(an: Analysis) -> impl IntoView {
     let head_chip = match &an.verdict { Some(v) => { let (c, l) = level(v); view! { <span class=c>{l}" against earlier scans"</span> }.into_any() } None => view! { <span class="ss-tag">"First scan from the "{an.scan.location.clone()}": the baseline"</span> }.into_any() };
     let legend = roles.iter().map(|r| { let (col, label, dash) = role(r); let extra = if r != "now" { an.comparisons.iter().find(|c| &c.role == r).map(|c| format!(" {}", when(&c.scan.taken))).unwrap_or_default() } else { String::new() };
         view! { <span style="display: flex; align-items: center; gap: 6px"><span style=format!("width: 16px; border-top: 2px {} {}", if dash.is_some() { "dashed" } else { "solid" }, col)></span>{label}{extra}</span> } }).collect_view();
-    let find_v = (!findings.is_empty()).then(|| view! { <div class="soft" style="padding: 8px 12px; display: flex; flex-direction: column; gap: 4px; font-size: 13px">
+    let find_v = (!findings.is_empty()).then(|| view! { <div class="ss-well" style="display: flex; flex-direction: column; gap: 4px; font-size: 13px">
         {findings.iter().map(|(f, role)| { let (c, l) = level(&f.level); view! { <div><span class=c style="margin-right: 6px">{l}</span>{f.item.clone()}": "{f.before.clone()}" → "{f.now.clone()}" ("{if f.change.is_empty() { String::new() } else { format!("{}, ", f.change) }}"against the "{role.clone()}")"{f.hint.as_ref().map(|h| format!(". {h}")).unwrap_or_default()}</div> } }).collect_view()}</div> });
     let table = (!an.bands.is_empty()).then(|| {
         let note = an.bands.iter().find(|b| b.at_antenna.is_some()).and_then(|b| b.at_antenna.clone()).map(|a| view! { <div style="font-size: 12px; color: var(--muted); padding: 6px 12px">
@@ -1172,8 +1173,8 @@ fn History(
                     {s.baseline.then(|| view! { <span class="ss-tag ss-info" style="height: 20px">"baseline"</span> })}
                     {(s.cal != "fresh").then(|| view! { <span class="ss-tag ss-warn" title=s.cal_taken.as_ref().map(|c| format!("Calibrated {}", when(c))).unwrap_or_default() style="height: 20px">{if s.cal == "old" { "old calibration" } else { "calibration unknown" }}</span> })}
                     <span style="flex: 1 1 180px; min-width: min(180px, 100%); color: var(--muted)">{s.note.clone()}</span>
-                    {(!s.baseline).then(|| view! { <button class="ss-btn" style="height: 24px; padding: 0 8px; font-size: 12px" on:click=move |_| { spawn_local(act(err, async move { vna::set_baseline(s1.id).await.map_err(es)?; reload.srun(()); Ok(()) })); }>"Make baseline"</button> })}
-                    <button class="ss-btn" style="height: 24px; padding: 0 8px; font-size: 12px" aria-label=format!("Delete the scan of {}", when(&s2.taken)) on:click=move |_| del()>"Delete"</button>
+                    {(!s.baseline).then(|| view! { <button class="ss-btn ss-btn-xs"  on:click=move |_| { spawn_local(act(err, async move { vna::set_baseline(s1.id).await.map_err(es)?; reload.srun(()); Ok(()) })); }>"Make baseline"</button> })}
+                    <button class="ss-btn ss-btn-xs"  aria-label=format!("Delete the scan of {}", when(&s2.taken)) on:click=move |_| del()>"Delete"</button>
                 </div> } }).collect_view() }}
             {(n > 5).then(|| view! { <button type="button" class="linkbtn" style="align-self: flex-start; padding: 8px 6px; font-size: 12px" on:click=move |_| all.update(|a| *a = !*a)>{move || if all.get() { "Show fewer".to_string() } else { format!("Show all {n}") }}</button> })}
         </div>

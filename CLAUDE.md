@@ -248,6 +248,9 @@ the channel receive only on that radio.
 - Controls and panels come from Stylesheet (gemivnet/stylesheet): its `ss-` classes and tokens, crisp with the azure
   accent, light or dark following the device. No hex colors in the UI: add a `light-dark()` variable in
   `styles.css` for data colors the tokens do not cover. Canvas drawings (the SSTV picture) keep their own.
+  In the Leptos pages a part that is only a class is written as that class (`ss-btn`, `ss-btn-xs`, `ss-input-sm`,
+  `ss-well`, `ss-tag`); a part with markup of its own is in `rust/crates/web/src/components/ss/` (`Field`, `Progress`,
+  `Dot`). A component's children are built untracked, so read signals inside closures there.
 - Real data wherever the backend has it. A panel without a backend shows invented data from `web/src/mock/` (each
   file starts with the `═══ MOCK DATA ═══` banner) and the `<Mock />` chip, never invented numbers passed off as
   real. `web/src/sources.ts` lists every panel of every screen as `real` (with its API) or `mock` (with what it

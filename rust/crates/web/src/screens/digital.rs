@@ -19,6 +19,7 @@
 //!   - The bar, QSO card, status and held cards send their own (components/digital/*.rs, each lists them).
 //!   - Reads only: GET /api/wsjtx (0.5 s), /api/digital/advice, /api/wsjtx/pending (15 s), /api/wsjtx/watching is the
 //!     page heartbeat in app.rs.
+use crate::components::ss::Dot;
 use crate::{
     api::{
         digital::{self, Best, QsoStrip},
@@ -871,7 +872,7 @@ pub fn Digital() -> impl IntoView {
                     view! { <span class="ss-tag ss-bad" role="alert" title=ws.err.get()>"Server not answering, this is the last it said"</span> }.into_any()
                 } else if let Some(i) = inst.get() {
                     if narrow.get() && i.online { ().into_any() } else {
-                        view! { <span class=if i.online { "ss-tag ss-good" } else { "ss-tag ss-warn" }><span style=format!("width: 6px; height: 6px; border-radius: 50%; background: {}", if i.online { "var(--good-ink)" } else { "var(--warn-ink)" })></span>{format!("{}{}{}", i.id, if i.version.is_empty() { String::new() } else { format!(" {}", i.version) }, if i.online { "" } else { " · not heard for a minute" })}</span> }.into_any()
+                        view! { <span class=if i.online { "ss-tag ss-good" } else { "ss-tag ss-warn" }><Dot color={if i.online { "var(--good-ink)" } else { "var(--warn-ink)" }} size=6 />{format!("{}{}{}", i.id, if i.version.is_empty() { String::new() } else { format!(" {}", i.version) }, if i.online { "" } else { " · not heard for a minute" })}</span> }.into_any()
                     }
                 } else if data.get().is_some() { view! { <span class="ss-tag">"WSJT-X not linked"</span> }.into_any() } else { ().into_any() }}
                 {move || { let s = alerts.said.get(); s.first().cloned().filter(|x| !narrow.get() && now.get() - x.at < 120_000.0).map(|x| view! {

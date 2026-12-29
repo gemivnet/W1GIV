@@ -10,6 +10,7 @@
 //!   - "Add to the library": POST /api/rigs/{id}/radio/import (library only, Memories.tsx:95).
 //! Library writes (no radio): memories create/update/delete, channel plan assign/unassign/update, verified marks,
 //! virtual banks, CHIRP import. None of them touches a radio until Write to radio.
+use crate::components::ss::Progress;
 use crate::{
     api::{
         memories::{self as mem, Channel, Memory, RadioJob, VBank, VBankChoice, VBankLayout},
@@ -356,7 +357,7 @@ fn RadioLink(r: Rig, planned: Signal<usize>, on_imported: Callback<String>) -> i
                 let head: AnyView = if j.status == "running" {
                     view! {
                         <span>{if j.kind == "write" { "Writing" } else { "Reading" }}" channel "{j.done + 1}" of "{j.total}</span>
-                        <div style="height: 4px; background: var(--line); border-radius: 2px"><div style=format!("height: 4px; width: {}%; background: var(--accent-ink); border-radius: 2px", js_num(j.done as f64 / j.total as f64 * 100.0))></div></div>
+                        <Progress value={j.done as f64 / j.total as f64 * 100.0} style="height: 4px; background: var(--line); border-radius: 2px; overflow: visible" fill="border-radius: 2px" />
                     }.into_any()
                 } else if j.status == "error" {
                     view! { <span style="color: var(--warn-ink)">"Stopped after "{j.done}" of "{j.total}": "{j.error.clone().unwrap_or_default()}</span> }.into_any()
@@ -372,7 +373,7 @@ fn RadioLink(r: Rig, planned: Signal<usize>, on_imported: Callback<String>) -> i
                 let more = if j.kind == "read" && j.status == "done" && j.read.len() > 8 { Some(j.read.len() - 8) } else { None };
                 let can_import = j.kind == "read" && j.status == "done" && !j.read.is_empty();
                 view! {
-                    <div role="status" class="soft" style="padding: 8px 10px; font-size: 12px; display: flex; flex-direction: column; gap: 4px">
+                    <div role="status" class="ss-well" style="padding: 8px 10px; font-size: 12px; display: flex; flex-direction: column; gap: 4px">
                         {head}
                         {j.note.clone().map(|n| view! { <span style="color: var(--muted)">{n}</span> })}
                         {restore_bad.map(|t| view! { <span style="color: var(--warn-ink)">{t}</span> })}
@@ -424,8 +425,8 @@ fn VBankEditor(r: Rig, banks: Memo<Vec<VBank>>, on_changed: Callback<()>) -> imp
             }
         });
     };
-    let small = "height: 26px; font-size: 12px; padding: 0 8px";
-    let cell = |w: u32| format!("height: 26px; font-size: 12px; width: {w}px; flex: 0 0 {w}px");
+    let small = "height: 26px";
+    let cell = |w: u32| format!("width: {w}px; flex: 0 0 {w}px");
     let rl = rlabel.clone();
     let apply = move || {
         let Some(p) = plan.get_untracked() else {
@@ -480,7 +481,7 @@ fn VBankEditor(r: Rig, banks: Memo<Vec<VBank>>, on_changed: Callback<()>) -> imp
     };
     let rl2 = rlabel.clone();
     view! {
-        <div class="soft" style="padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12px">
+        <div class="ss-well" style="padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12px">
             <span style="color: var(--muted)">"A virtual bank is a run of channels W1GIV keeps together. The same name on another radio keeps the same order there."</span>
             {move || banks.get().into_iter().map(|b| {
                 let id = b.id;
@@ -497,11 +498,11 @@ fn VBankEditor(r: Rig, banks: Memo<Vec<VBank>>, on_changed: Callback<()>) -> imp
                         let body = json!({ "name": v.0, "first": v.1, "last": v.2 });
                         run(Box::pin(async move { es(mem::update_vbank(id, &body).await).map(|_| ()) }), Some(format!("{} saved.", v.0)), Some(Box::new(move || { rows.update(|m| { m.remove(&id); }); })));
                     }>
-                        <input class="ss-input" aria-label="Virtual bank name" prop:value=move || v1().0 on:input=move |e| e1(0, value_of(&e)) style="height: 26px; font-size: 12px; flex: 1 1 120px" />
-                        <input class="ss-input m" aria-label=format!("{bn1} first channel") prop:value=move || v2().1 on:input=move |e| e2(1, value_of(&e)) style=cell(52) />
-                        <input class="ss-input m" aria-label=format!("{bn2} last channel") prop:value=move || v3().2 on:input=move |e| e3(2, value_of(&e)) style=cell(52) />
-                        {move || rows.with(|m| m.contains_key(&id)).then(|| view! { <button class="ss-btn" type="submit" style=small>"Save"</button> })}
-                        <button class="ss-btn" type="button" style=small aria-label=format!("Delete the virtual bank {bn3}") on:click={ let bn = bname.clone(); move |_| { let bn = bn.clone(); run(Box::pin(async move { es(mem::remove_vbank(id).await).map(|_| ()) }), Some(format!("{bn} deleted. Its channels stay as they are.")), None) } }>"Delete"</button>
+                        <input class="ss-input ss-input-sm" aria-label="Virtual bank name" prop:value=move || v1().0 on:input=move |e| e1(0, value_of(&e)) style="flex: 1 1 120px" />
+                        <input class="ss-input ss-input-sm m" aria-label=format!("{bn1} first channel") prop:value=move || v2().1 on:input=move |e| e2(1, value_of(&e)) style=cell(52) />
+                        <input class="ss-input ss-input-sm m" aria-label=format!("{bn2} last channel") prop:value=move || v3().2 on:input=move |e| e3(2, value_of(&e)) style=cell(52) />
+                        {move || rows.with(|m| m.contains_key(&id)).then(|| view! { <button class="ss-btn ss-btn-xs" type="submit" style=small>"Save"</button> })}
+                        <button class="ss-btn ss-btn-xs" type="button" style=small aria-label=format!("Delete the virtual bank {bn3}") on:click={ let bn = bname.clone(); move |_| { let bn = bn.clone(); run(Box::pin(async move { es(mem::remove_vbank(id).await).map(|_| ()) }), Some(format!("{bn} deleted. Its channels stay as they are.")), None) } }>"Delete"</button>
                     </form>
                 }
             }).collect_view()}
@@ -511,17 +512,17 @@ fn VBankEditor(r: Rig, banks: Memo<Vec<VBank>>, on_changed: Callback<()>) -> imp
                 let body = json!({ "name": n, "first": f, "last": l });
                 run(Box::pin(async move { es(mem::create_vbank(rid, &body).await).map(|_| ()) }), Some(format!("{} added.", n.trim())), Some(Box::new(move || nu.set(Default::default()))));
             }>
-                <input class="ss-input" aria-label="New virtual bank name" placeholder="New virtual bank" prop:value=move || nu.get().0 on:input=move |e| nu.update(|x| x.0 = value_of(&e)) style="height: 26px; font-size: 12px; flex: 1 1 120px" />
-                <input class="ss-input m" aria-label="New virtual bank first channel" placeholder="First" prop:value=move || nu.get().1 on:input=move |e| nu.update(|x| x.1 = value_of(&e)) style=cell(52) />
-                <input class="ss-input m" aria-label="New virtual bank last channel" placeholder="Last" prop:value=move || nu.get().2 on:input=move |e| nu.update(|x| x.2 = value_of(&e)) style=cell(52) />
-                <button class="ss-btn" type="submit" style=small disabled=move || { let n = nu.get(); n.0.trim().is_empty() || n.1.trim().is_empty() || n.2.trim().is_empty() }>"Add"</button>
+                <input class="ss-input ss-input-sm" aria-label="New virtual bank name" placeholder="New virtual bank" prop:value=move || nu.get().0 on:input=move |e| nu.update(|x| x.0 = value_of(&e)) style="flex: 1 1 120px" />
+                <input class="ss-input ss-input-sm m" aria-label="New virtual bank first channel" placeholder="First" prop:value=move || nu.get().1 on:input=move |e| nu.update(|x| x.1 = value_of(&e)) style=cell(52) />
+                <input class="ss-input ss-input-sm m" aria-label="New virtual bank last channel" placeholder="Last" prop:value=move || nu.get().2 on:input=move |e| nu.update(|x| x.2 = value_of(&e)) style=cell(52) />
+                <button class="ss-btn ss-btn-xs" type="submit" style=small disabled=move || { let n = nu.get(); n.0.trim().is_empty() || n.1.trim().is_empty() || n.2.trim().is_empty() }>"Add"</button>
             </form>
             <div style="display: flex; gap: 6px; flex-wrap: wrap">
-                {move || banks.get().is_empty().then(|| { let rl = rl2.clone(); view! { <button class="ss-btn" style=small on:click=move |_| {
+                {move || banks.get().is_empty().then(|| { let rl = rl2.clone(); view! { <button class="ss-btn ss-btn-xs" style=small on:click=move |_| {
                     let rl = rl.clone();
                     run(Box::pin(async move { let made = es(mem::seed_vbanks(rid).await)?; say(format!("{} virtual banks made from the categories on {rl}. Nothing moved.", made.len()), Tone::Ok); Ok(()) }), None, None)
                 }>"Make from categories"</button> } })}
-                {move || (!banks.get().is_empty()).then(|| view! { <button class="ss-btn" style=small on:click=move |_| { spawn_local(async move { match mem::layout_vbanks(rid, false, None).await { Ok(p) => plan.sset(Some(p)), Err(e) => say(e.message, Tone::Bad) } }); }>"Lay out with 2 free in each"</button> })}
+                {move || (!banks.get().is_empty()).then(|| view! { <button class="ss-btn ss-btn-xs" style=small on:click=move |_| { spawn_local(async move { match mem::layout_vbanks(rid, false, None).await { Ok(p) => plan.sset(Some(p)), Err(e) => say(e.message, Tone::Bad) } }); }>"Lay out with 2 free in each"</button> })}
             </div>
             {move || plan.get().map(|p| {
                 let apply = apply.clone();
@@ -530,8 +531,8 @@ fn VBankEditor(r: Rig, banks: Memo<Vec<VBank>>, on_changed: Callback<()>) -> imp
                         {p.banks.iter().map(|b| view! { <span class="m">{format!("{}: {} to {}, {} entries{}", b.name, b.from, b.to, b.entries, if b.took_out.is_empty() { String::new() } else { format!("; off: {}", b.took_out.iter().map(|x| x.name.clone()).collect::<Vec<_>>().join(", ")) })}</span> }).collect_view()}
                         <span>{if p.moved != 0 { format!("{} channels change.", p.moved) } else { "Nothing moves.".into() }}{if p.took_out.is_empty() { String::new() } else { format!(" {} unverified entries come off to make room; verified ones never do.", p.took_out.len()) }}</span>
                         <div style="display: flex; gap: 6px">
-                            <button class="ss-btn ss-btn-primary" style=small disabled=p.moved == 0 on:click=move |_| apply()>"Apply"</button>
-                            <button class="ss-btn" style=small on:click=move |_| plan.set(None)>"Cancel"</button>
+                            <button class="ss-btn ss-btn-primary ss-btn-xs" style=small disabled=p.moved == 0 on:click=move |_| apply()>"Apply"</button>
+                            <button class="ss-btn ss-btn-xs" style=small on:click=move |_| plan.set(None)>"Cancel"</button>
                         </div>
                     </div>
                 }
@@ -639,7 +640,7 @@ fn AddToVBank(e: Memory, names: Vec<String>, on_done: Callback<()>) -> impl Into
     view! {
         <div style="flex: 1 1 100%; display: flex; flex-direction: column; gap: 4px; font-size: 12px; padding-bottom: 3px">
             <label style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap"><span class="ss-label">"Add to virtual bank"</span>
-                <select class="ss-input" on:change=move |ev| name.set(value_of(&ev)) style="height: 26px; font-size: 12px; width: auto">
+                <select class="ss-input ss-input-sm" on:change=move |ev| name.set(value_of(&ev)) style="width: auto">
                     {names.iter().map(|n| { let n2 = n.clone(); view! { <option value=n.clone() selected=move || name.get() == n2>{n.clone()}</option> } }).collect_view()}
                 </select></label>
             {move || match choices.get() {
@@ -1238,9 +1239,9 @@ pub fn Memories() -> impl IntoView {
                                <div style="flex: 1 1 100%; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 12px">
                                    <span class="ss-label">"Verified"</span>
                                    <span>{vtext}</span>
-                                   <button class="ss-btn" style="height: 24px; font-size: 12px; padding: 0 8px" on:click=move |_| mark(s3.clone(), "rx")>"Heard"{rl.clone().map(|l| format!(" on {l}"))}</button>
-                                   <button class="ss-btn" style="height: 24px; font-size: 12px; padding: 0 8px" on:click=move |_| mark(s4.clone(), "txrx")>"Worked"{rl.clone().map(|l| format!(" on {l}"))}</button>
-                                   {s.verified.is_some().then(|| view! { <button class="ss-btn" style="height: 24px; font-size: 12px; padding: 0 8px" on:click=move |_| mark(s5.clone(), "")>"Clear mark"</button> })}
+                                   <button class="ss-btn ss-btn-xs"  on:click=move |_| mark(s3.clone(), "rx")>"Heard"{rl.clone().map(|l| format!(" on {l}"))}</button>
+                                   <button class="ss-btn ss-btn-xs"  on:click=move |_| mark(s4.clone(), "txrx")>"Worked"{rl.clone().map(|l| format!(" on {l}"))}</button>
+                                   {s.verified.is_some().then(|| view! { <button class="ss-btn ss-btn-xs"  on:click=move |_| mark(s5.clone(), "")>"Clear mark"</button> })}
                                    {heard_chip.map(|t| view! { <span class="ss-tag ss-info">{t}</span> })}
                                </div>
                                {(!names.is_empty()).then(|| view! { <AddToVBank e=s6.clone() names=names.clone() on_done=Callback::new(move |_| cx.reload_all()) /> })}
@@ -1491,7 +1492,7 @@ where
             {c.no_tone.then(|| view! { <span class="ss-tag ss-warn" title=w2.clone()>"No tone"</span> })}
             {c.misfit.clone().map(|m| view! { <span class="ss-tag ss-bad" title=m>"Does not fit"</span> })}
             {(!keys.is_empty()).then(|| view! { <span style="flex: 1 1 100%; display: flex; gap: 6px; flex-wrap: wrap; padding-left: 40px">{key_views}</span> })}
-            <button class="ss-btn" aria-label=format!("Take {} out of {}", mname_btn, rl) style="height: 24px; padding: 0 8px; font-size: 12px" on:click=move |_| {
+            <button class="ss-btn ss-btn-xs" aria-label=format!("Take {} out of {}", mname_btn, rl)  on:click=move |_| {
                 let (m, rl, nm, label) = (m_for_remove.clone(), rl2.clone(), name_for_unassign.clone(), undo_label.clone());
                 let (un, us) = (undo_name.clone(), undo_settings.clone());
                 spawn_local(async move {

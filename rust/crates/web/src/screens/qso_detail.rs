@@ -1,5 +1,6 @@
 //! QSO detail: one contact from /api/qsos/<id>, every ADIF field, its LoTW history, other contacts with the call,
 //! and a callsign lookup with each field's source (web/src/screens/QsoDetail.tsx).
+use crate::components::ss::Dot;
 use crate::{
     api::{
         self, Qso, Station, logentry, logsvc,
@@ -998,8 +999,8 @@ fn Detail(q: Qso, list: String, on_changed: Callback<()>) -> impl IntoView {
             {(!busted).then(|| { let rm = rm.clone(); view! { <button class="ss-btn" type="button" on:click=move |_| rm()>{if sent { "Mark busted" } else { "Delete" }}</button> } })}
             <A class="ss-btn" to=l_book>"Back to logbook"</A>
         </header>
-        {move || { let t = msg.get(); (!t.is_empty()).then(|| view! { <div class="soft" role="status" style="padding: 8px 12px; font-size: 13px">{t}</div> }) }}
-        {busted.then(|| view! { <div class="soft" role="status" style="padding: 8px 12px; font-size: 13px; color: var(--warn-ink)">
+        {move || { let t = msg.get(); (!t.is_empty()).then(|| view! { <div class="ss-well" role="status" style="font-size: 13px">{t}</div> }) }}
+        {busted.then(|| view! { <div class="ss-well" role="status" style="font-size: 13px; color: var(--warn-ink)">
             "This QSO is marked busted. "{if sent { "It stays in LoTW as it was sent, but it" } else { "It" }}" no longer counts for awards and is off QRZ."
             {(!corrected_by.is_empty()).then(|| view! { " The corrected contact is "<A to=format!("/qso/{corrected_by}")>"QSO "{corrected_by.clone()}</A>"." })}</div> })}
         {move || editing.get().then(|| { let l = l_edit.clone(); view! { <EditQso q=q_edit.clone() archive=archive on_cancel=Callback::new(move |_| editing.set(false)) on_done=Callback::new(move |r: logentry::Edited| {
@@ -1027,7 +1028,7 @@ fn Detail(q: Qso, list: String, on_changed: Callback<()>) -> impl IntoView {
                 </div>
                 <ol style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px">
                     {events.into_iter().map(|e| view! { <li style="display: flex; gap: 12px">
-                        <span style=format!("width: 10px; height: 10px; border-radius: 50%; margin-top: 4px; flex: none; background: {}", e.c)></span>
+                        <Dot color=e.c size=10 style="margin-top: 4px" />
                         <div style="flex: 1; min-width: 0"><div style="font-size: 13px; font-weight: 600">{e.title}</div><div style="font-size: 12px; color: var(--muted); overflow-wrap: anywhere">{e.sub}</div></div>
                         <span class="m" style="font-size: 12px; color: var(--muted)">{e.d}</span></li> }).collect_view()}
                 </ol>

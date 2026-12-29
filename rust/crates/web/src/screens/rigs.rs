@@ -8,6 +8,7 @@
 //!   - power alone: POST /api/rigs/{id}/set {power}, asked again on 409 up to 4 times (rigs.ts:146, api/rigs.rs set_power).
 //!   - Make active: POST /api/rigs/{id}/activate (Rigs.tsx:383), only for a non accessory rig that is not active.
 //! Inventory writes (no radio): POST /api/rigs, PUT /api/rigs/{id}, DELETE /api/rigs/{id} (after a confirm).
+use crate::components::ss::Dot;
 use crate::{
     api::rigs::{self, Antenna, Rig, RigState},
     router::{A, query_state},
@@ -850,7 +851,7 @@ pub fn Rigs() -> impl IntoView {
                                         view! {
                                             <a href=href aria-current=on.then_some("true") on:click=move |e| { e.prevent_default(); pick(id); }
                                                 style=format!("display: flex; align-items: center; gap: 12px; padding: 10px 14px; margin: 0; border-top: 1px solid var(--line); text-decoration: none; color: var(--ink); background: {}", if on { "var(--accent-soft)" } else { "transparent" })>
-                                                <span style=move || format!("width: 8px; height: 8px; border-radius: 50%; flex: none; background: {}", ls.get().1) aria-hidden="true"></span>
+                                                <Dot color=Signal::derive(move || ls.get().1.to_string()) attr:aria-hidden="true" />
                                                 <div style="flex: 1; min-width: 0">
                                                     <div style="font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 6px">{r.name.clone()}{r.active.then(|| view! { <span class="ss-tag ss-info" style="height: 18px; font-size: 11px">"Active"</span> })}</div>
                                                     <div style="font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{sub}</div>

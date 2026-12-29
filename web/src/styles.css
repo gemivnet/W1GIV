@@ -42,6 +42,14 @@ body { -webkit-text-size-adjust: 100%; }
 select.ss-input { padding-right: 28px; background-position: right 8px center; }
 textarea.ss-input { height: auto; min-height: 64px; padding: 8px 10px; }
 .ss-input[type="file"] { padding-block: 4px; }
+/* Stylesheet's compact controls, labelled fields and bars, at this console's sizes */
+.ss-btn-xs { height: 24px; font-size: 12px; }
+.ss-input-sm { height: 26px; font-size: 12px; padding: 5px 10px; }
+.ss-field { align-content: start; }
+.ss-progress { box-shadow: none; }
+.ss-progress > .ss-progress-behind { background: var(--worked); border-radius: 0; }
+/* a well in a row keeps its content's width, so a long line moves below instead of being squeezed */
+.ss-well { min-width: auto; }
 .ss-seg { gap: 2px; }
 .ss-seg button { min-height: 0; height: 24px; padding: 0 10px; font-size: 12px; }
 .ss-seg.lg button { height: 26px; padding: 0 12px; font-size: 13px; }
