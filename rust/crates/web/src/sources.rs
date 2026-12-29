@@ -225,6 +225,10 @@ pub static SOURCES: &[Screen] = &[
                 panel: "Paper card",
                 source: Source::Real("/api/qsl/qso/:id"),
             },
+            Panel {
+                panel: "Do they send cards, and the mark",
+                source: Source::Real("/api/qsl/desk/station, /api/qsl/desk/mark"),
+            },
         ],
     },
     Screen {
@@ -237,8 +241,12 @@ pub static SOURCES: &[Screen] = &[
                 source: Source::Real("/api/qsos?confirmed=true&sort=qsl, /api/status"),
             },
             Panel {
-                panel: "Paper and bureau cards, postage, scans, suggestions, labels",
-                source: Source::Real("/api/qsl (cards, scans, labels)"),
+                panel: "To send, copy sheet, tracking, checks and marks, pictures, paper awards, settings",
+                source: Source::Real("/api/qsl/desk (this server only)"),
+            },
+            Panel {
+                panel: "Manager and notes on a card, labels, return address, older scans",
+                source: Source::Real("/api/qsl (cards, scans, labels, settings)"),
             },
         ],
     },

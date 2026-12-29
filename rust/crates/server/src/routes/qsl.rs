@@ -110,6 +110,28 @@ fn card_for(cx: &Cx, qso_id: f64) -> R<Option<CardRow>> {
         .optional()?)
 }
 
+/// The card a contact is one of the other contacts of (`qsl_card_qsos`, the card manager's). The call must still be
+/// the card's: a deleted contact's id may be used again. TypeScript has no such table and answers no card.
+fn shared_card(cx: &Cx, qso_id: i64) -> R<Option<CardRow>> {
+    if !crate::db::has_table(cx.c(), "qsl_card_qsos") {
+        return Ok(None);
+    }
+    let found = cx
+        .c()
+        .query_row(
+            "SELECT c.*, m.call AS main_call, q.call AS own_call FROM qsl_card_qsos e JOIN qsl_cards c ON c.id = e.card_id JOIN qsos m ON m.id = c.qso_id JOIN qsos q ON q.id = e.qso_id WHERE e.qso_id = ? ORDER BY c.id DESC LIMIT 1",
+            [qso_id],
+            |r| Ok((card(r)?, r.get::<_, String>("main_call")?, r.get::<_, String>("own_call")?)),
+        )
+        .optional()?;
+    Ok(found
+        .filter(|(_, m, o)| {
+            crate::routes::lookup::home_call(&m.to_uppercase())
+                == crate::routes::lookup::home_call(&o.to_uppercase())
+        })
+        .map(|f| f.0))
+}
+
 /// `log.qso(Number(x))`.
 fn qso(cx: &Cx, id: f64) -> R<Option<QsoRow>> {
     if id != id.trunc() || id.abs() >= 9e15 {
@@ -132,7 +154,7 @@ fn field<'a>(f: &'a Map<String, Value>, k: &str) -> R<Option<&'a str>> {
 }
 
 /// (DXCC number, entity name) of a QSO.
-fn entity_of(cx: &Cx, q: &QsoRow) -> R<(Option<f64>, Option<String>)> {
+pub(super) fn entity_of(cx: &Cx, q: &QsoRow) -> R<(Option<f64>, Option<String>)> {
     let f = record(&q.fields)?;
     let r = cx.app.cty(cx.c()).resolve(&q.call);
     let adif = field(&f, "DXCC")?.map(jsutil::number).filter(|n| *n > 0.0);
@@ -255,7 +277,7 @@ fn to_card(cx: &Cx, row: CardRow, conf: Option<&mut By>) -> R<Card> {
     let waiting_days = match (set(&row.sent_at), set(&row.rcvd_at)) {
         (Some(sent), None) => Some(
             w1giv_core::adif::iso_ms(&sent)
-                .map(|t| ((cx.clock - t) as f64 / 86_400_000.0).floor())
+                .map(|t| ((cx.clock - t) as f64 / 86_400_000.0).floor().max(0.0))
                 .ok_or(Stop::Forward)?,
         ),
         _ => None,
@@ -419,6 +441,11 @@ fn card_warnings(cx: &Cx, qso_id: i64) -> R<Vec<String>> {
 
 fn for_qso(cx: &Cx, id: i64) -> R<Reply> {
     let card = match card_for(cx, id as f64)? {
+        Some(c) => Some(c),
+        // the card manager puts up to three contacts on one card: this one may be on another contact's
+        None => shared_card(cx, id)?,
+    };
+    let card = match card {
         Some(c) => to_card(cx, c, Some(&mut By::default()))?.json(),
         None => Value::Null,
     };
@@ -1025,6 +1052,18 @@ fn default_postage(cx: &Cx, c: &CardRow) -> R<f64> {
     })
 }
 
+/// The card manager keeps whether he emptied the manager by hand, so none is put back (its own table).
+fn hand_cleared(cx: &Cx, card: i64, was: &str, is: &str) -> R<()> {
+    if (was.is_empty() && is.is_empty()) || !crate::db::has_table(cx.c(), "qsl_card_notes") {
+        return Ok(());
+    }
+    cx.c().execute(
+        "INSERT INTO qsl_card_notes (card_id, via_cleared) VALUES (?1, ?2) ON CONFLICT(card_id) DO UPDATE SET via_cleared = ?2",
+        params![card, is.is_empty()],
+    )?;
+    Ok(())
+}
+
 /// Change a card.
 fn update_card(cx: &Cx, id: f64, b: &Map<String, Value>) -> R<Card> {
     let Some(c) = card_row(cx, id)? else {
@@ -1087,6 +1126,9 @@ fn update_card(cx: &Cx, id: f64, b: &Map<String, Value>) -> R<Card> {
     }
     if b.get("skip") == Some(&Value::Bool(true)) {
         next.queued_at = None;
+    }
+    if b.contains_key("via") {
+        hand_cleared(cx, c.id, &c.via, &next.via)?;
     }
     cx.c().execute(
         "UPDATE qsl_cards SET route = ?, via = ?, reason = ?, note = ?, queued_at = ?, sent_at = ?, postage_cents = ?, enclosed = ?,

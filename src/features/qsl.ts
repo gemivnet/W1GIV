@@ -137,7 +137,7 @@ function toCard(log: Log, c: CardRow, conf?: Conf): Card {
     qso: { call: q.call, ts: q.ts, band: q.band, mode: q.submode || q.mode, freq: q.freq, rstSent: f.RST_SENT ?? '', rstRcvd: f.RST_RCVD ?? '', station: q.station },
     entity: e.entity, dxcc: e.dxcc, domestic: e.dxcc !== null && US_POST.has(e.dxcc),
     lotwConfirmed: e.dxcc !== null && !!conf?.(q.station).lotw.has(e.dxcc),
-    waitingDays: c.sent_at && !c.rcvd_at ? Math.floor((now - Date.parse(c.sent_at)) / 86_400_000) : null,
+    waitingDays: c.sent_at && !c.rcvd_at ? Math.max(0, Math.floor((now - Date.parse(c.sent_at)) / 86_400_000)) : null,
     scans,
   };
 }

@@ -129,6 +129,8 @@ pub struct AppState {
     pub(crate) spots: Mutex<crate::spots::Mem>,
     /// The radios, when this server runs them (`W1GIV_RUST_OWNS` unit `radio`).
     pub radio: crate::radio::Radio,
+    /// The card manager's background reader (`routes/desk/worker.rs`).
+    pub qsl: crate::routes::desk::worker::Worker,
     /// When this server last brought `heard_daily` up to date.
     pub(crate) heard_refreshed: Mutex<i64>,
     /// The satellite passes last computed.
@@ -224,6 +226,7 @@ impl AppState {
             contests: Mutex::new(None),
             solar: Mutex::new(crate::solar::Mem::default()),
             qrz: Mutex::new(None),
+            qsl: Default::default(),
             perf_kept: Default::default(),
             psk_kept: Default::default(),
             psk: Mutex::new(crate::psk::Mem::default()),

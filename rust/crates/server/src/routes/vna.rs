@@ -180,7 +180,9 @@ pub(crate) fn radio_save_scan(
     sweeps: Vec<(String, Scan)>,
 ) -> Result<J, (u16, String)> {
     let went = |e: rusqlite::Error| (500, e.to_string());
-    let tx = c.unchecked_transaction().map_err(went)?;
+    // it reads, then writes: the write lock at once
+    let tx = rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)
+        .map_err(went)?;
     let saved = save_scan(
         &tx,
         NewScan {

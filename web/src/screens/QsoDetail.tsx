@@ -387,7 +387,7 @@ function PaperCard({ qsoId }: { qsoId: number }) {
           <div style={{ display: 'grid', gridTemplateColumns: '90px 1fr', gap: '6px 12px', fontSize: 13 }}>
             <span style={{ color: 'var(--muted)' }}>Route</span><span>{ROUTE[c.route]}{c.via ? ` via ${c.via}` : ''}</span>
             <span style={{ color: 'var(--muted)' }}>Sent</span><span>{c.sentAt ? `${c.sentAt.slice(0, 10)}${c.postageCents ? ` · ${dollars(c.postageCents)}` : ''}` : c.queuedAt ? 'Queued to send' : 'Not sending'}</span>
-            <span style={{ color: 'var(--muted)' }}>Received</span><span>{c.rcvdAt ? c.rcvdAt.slice(0, 10) : c.waitingDays !== null ? `Waiting ${c.waitingDays} days` : 'No'}</span>
+            <span style={{ color: 'var(--muted)' }}>Received</span><span>{c.rcvdAt ? c.rcvdAt.slice(0, 10) : c.sentAt && c.sentAt.slice(0, 10) > new Date().toISOString().slice(0, 10) ? `Mailed on ${c.sentAt.slice(0, 10)}` : c.waitingDays !== null ? `Waiting ${c.waitingDays} days` : 'No'}</span>
           </div>
           {c.scans.length > 0 && <a href={qslApi.scanUrl(c.scans[0]!)} target="_blank" rel="noreferrer"><img src={qslApi.scanUrl(c.scans[0]!)} alt={`QSL card from ${c.qso.call}`} style={{ width: '100%', borderRadius: 8, border: '1px solid var(--line)' }} /></a>}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

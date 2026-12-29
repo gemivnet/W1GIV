@@ -290,6 +290,9 @@ export default function Qsl() {
   const lotw = view === 'lotw';
   return (
     <>
+      <div>
+        <a className="ss-btn ss-btn-primary" href="/next/qsl">Open the new QSL cards page</a>
+      </div>
       <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <h1>QSL Cards</h1>
         <Seg label="Section" large value={lotw ? 'lotw' : 'cards'} options={[{ value: 'cards', label: 'Paper cards' }, { value: 'lotw', label: 'LoTW confirmations' }]} onChange={setView} />

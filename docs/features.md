@@ -565,22 +565,46 @@ receive audio to it and plays a picture into the radio's sound card. No SSTV pro
 
 ## Paper QSL cards
 
-- **A card for each QSO**: to send, awaiting reply, received; direct, bureau or via a QSL manager.
-- **Route advice**: manager when known, direct for US calls, bureau otherwise; a manager from the QRZ lookup sets the
-  route and address; a station that does not return paper cards is never suggested for a direct card; LoTW and eQSL
-  users are flagged as the alternative.
-- **Warnings before queuing**: busted QSO, entity already confirmed, entity from the callsign only, station does not
-  return cards or uses LoTW.
-- **Worth a card**: one QSO per entity worked but not confirmed, up to 30, with route and alternatives.
-- **Postage**: mark cards mailed one at a time or many, default postage for domestic and international mail (both
-  settable), what was enclosed, totals for the year and all time.
-- **Waiting time** per card, flagged after 180 days.
-- **Their card arrived**: marks it received and queues a reply card unless you decline.
-- **Card scans**: photos or scans (JPEG, PNG, WebP, under 12 MB) matched to the QSO by the call on the card.
+The card manager is at `/next/qsl` and needs the Rust server (`W1GIV_SERVER=rust`).
+
+- **Who replies**: one verdict per station (replies, probably, through a manager, needs an envelope, bureau only,
+  suspected no, unknown, or your own yes or no), each with the exact words behind it, where they come from and their
+  date. Read from your marks, paper cards received, the QRZ QSL information and QSL sentences of the QRZ page (English,
+  Spanish, Italian, German, French and Portuguese wording), the QRZ mail flag, unanswered cards, the mailing address and
+  the licence status.
+- **To send**: states and countries with no paper card yet come first, one station each, ranked by how likely it
+  replies; then everyone else who replies direct. Overseas only for a country not confirmed on LoTW, QRZ or paper.
+  Stations asking for an SASE, an envelope or money have their own list. Only contacts of stations that are not
+  archives are suggested; filters, search, sorting, adding many at once, and "Not now" for 90 days. Progress to WAS and
+  DXCC on paper, confirmed and mailed-and-waiting counted apart (WAS from profiles within 50 miles of the live one,
+  DXCC from profiles in its entity).
+- **Does not direct QSL**: a mark only you set. Stations that may not send cards, cards unanswered after 6 months (12
+  overseas) and addresses that differ between QRZ and FCC data are listed to check, with "They do reply" and "Ask me
+  later" (30 days). Marks can be undone, searched and edited, and set from a contact or the callsign panel. A paper card
+  received later clears a "no" mark.
+- **Copy sheet** for writing cards by hand, on a phone, tablet or desktop, laid out like the back of the card: a table of
+  the contacts, station boxes, PSE or TNX, how to answer (direct always, LoTW while a contact is not confirmed there,
+  the bureau only if you tick it), and the address with an ATTN line. One tap on "Write card" from a contact, a ticked
+  logbook row or the callsign panel opens it; the address in block capitals, what is missing or odd, keyboard and swipe, the screen kept awake where the
+  browser can, and a printout of all cards. Up to 3 contacts with a station on one card. "To radio" is the call as
+  logged; one card is never filled with two logged calls on its own.
+- **My card layout**: box numbers, labels, values and formats, contact rows, address lines and preprinted boxes.
+- **Tracking**: to write, written, mailed, answered; mail many at once; postcard and international postage and the stamps
+  you have left, with a warning when the queue needs more; totals by year; reply rate and usual days to a reply, by
+  country and by verdict; a timeline for each station.
+- **Card scans and electronic cards**: many at once by drop, file picker, camera or paste (JPEG, PNG, WebP, PDF; HEIC
+  where the browser can turn it into JPEG, the original kept beside it), up to 20 MB each. Matched by the call in the file name, fronts paired with
+  backs (numbered ones by their numbers), turned and cropped with the original kept, searched by call, country, state, year and kind. A paper card marks
+  their card received; an electronic card is kept with the contact and never counts as paper or as a confirmation.
+  Deleting can be undone for 30 days; the file stays on disk.
+- **Paper awards**: states and countries confirmed by paper cards. The Awards page is not changed by this.
+- **QRZ pages in the background**, for candidate stations only, one request every few seconds, stopping for the day on a
+  session or limit error or after three requests without an answer. Pages are read only when `W1GIV_RUST_OWNS` includes `lookup`; off with a switch in the QSL
+  settings or `W1GIV_QSL_FETCH=off`.
 - **Printable labels** on 30-up letter sheets (Avery 5160 layout): QSO labels for the back of a card, or address labels
   with the manager's address and your return address.
 - **LoTW confirmations on the same page**, listed by QSL date.
-- **Card state in ADIF exports** and on the QSO page.
+- **Card state in ADIF exports** and on the QSO page, for every contact on the card.
 
 ## Callsign lookup
 

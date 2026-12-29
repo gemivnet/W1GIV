@@ -152,6 +152,24 @@ impl Proxy {
         )
     }
 
+    /// `GET <path and query>` on the TypeScript server, as its JSON. None when it does not answer with one.
+    pub async fn get_json(&self, path_and_query: &str) -> Option<serde_json::Value> {
+        let req = Request::builder()
+            .method("GET")
+            .uri(self.address(path_and_query)?)
+            .body(Body::empty())
+            .ok()?;
+        let res = tokio::time::timeout(Duration::from_secs(60), self.client.request(req))
+            .await
+            .ok()?
+            .ok()?;
+        if !res.status().is_success() {
+            return None;
+        }
+        let body = res.into_body().collect().await.ok()?.to_bytes();
+        serde_json::from_slice(&body).ok()
+    }
+
     /// Send the request on and give back the answer as it is.
     pub async fn forward(&self, req: Request<Body>) -> Response<Body> {
         let (mut parts, body) = req.into_parts();
