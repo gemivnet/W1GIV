@@ -260,6 +260,8 @@ the channel receive only on that radio.
 ## Work
 
 `yarn test`, `yarn typecheck`, `yarn screenshots`. Changing what the CLI prints changes the screenshots: run it.
+A new file in `rust/crates/server/tests` goes into one group in `rust/ci-tests.sh` (`rust/ci-tests.sh check`, run by
+the `quality` check, fails otherwise). The image layer cache is written only by runs on main, never by a pull request.
 Deploying an image with an unchanged tag: remove the old container before redeploying, or compose keeps it.
 
 - Club Log REST API (clublog.org/api/v1, read 2026-12-16 from the support knowledge base; the OpenAPI page needs a login):

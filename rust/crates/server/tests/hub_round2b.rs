@@ -293,16 +293,22 @@ async fn nothing_goes_to_psk_reporter_while_its_switch_cannot_be_read() {
         o.connect(&idle()).await;
         ok(&o, "/api/psk/upload", json!({"on": true})).await;
         fresh_slot().await;
-        give(&o, &decode_at("CQ K1ABC FN42", -7, 2200.0)).await;
+        // before the report is there: a send can fall due at any moment, and until then it is right to send
         if !readable {
             o.sql("ALTER TABLE state RENAME TO state_away");
         }
+        give(&o, &decode_at("CQ K1ABC FN42", -7, 2200.0)).await;
         nap(3_500).await;
-        let sent = o.psk.recv(&mut [0u8; 2000]).is_ok();
+        let sent = || o.psk.recv(&mut [0u8; 2000]).is_ok();
+        let first = sent();
         if !readable {
             o.sql("ALTER TABLE state_away RENAME TO state");
         }
-        assert_eq!(sent, readable, "readable {readable}");
+        assert_eq!(first, readable, "readable {readable}");
+        if !readable {
+            // kept, not lost: it goes once the switch reads on again
+            wait_for("the report that waited", sent).await;
+        }
     }
 }
 
