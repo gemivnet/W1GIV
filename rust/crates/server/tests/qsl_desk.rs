@@ -1324,6 +1324,88 @@ async fn the_released_server_reads_the_log_afterwards() {
     get("/api/qsl/cards?tab=recv").await;
 }
 
+/// Every contact of a shared card deleted and put back, in every order of both: one card, all three on it, its picture
+/// and its date kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_card_is_one_card_after_any_order_of_delete_and_undo() {
+    if skip() {
+        return;
+    }
+    let d = desk().await;
+    let q = d.ok("POST", "queue", json!({ "calls": ["K8AAA"] })).await;
+    let id = q["queued"][0]["cardId"].as_i64().unwrap();
+    d.ok("POST", "mail", json!({ "ids": [id], "at": "2025-06-13" }))
+        .await;
+    d.sql()
+        .execute(
+            "INSERT INTO qsl_scans (id, file, mime, call, note, uploaded_at, card_id) VALUES (900, 'a.jpg', 'image/jpeg', 'K8AAA', '', '2025-06-20T00:00:00.000Z', ?)",
+            [id],
+        )
+        .unwrap();
+    let on = || -> Vec<i64> {
+        d.sql()
+            .prepare("SELECT qso_id FROM qsl_cards WHERE id = ?1 UNION SELECT qso_id FROM qsl_card_qsos WHERE card_id = ?1 ORDER BY 1")
+            .unwrap()
+            .query_map([id], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    };
+    let three = on();
+    assert_eq!(three.len(), 3);
+    let base = format!("http://127.0.0.1:{}", d.port);
+    let ask = async |m: reqwest::Method, p: String| -> Value {
+        let r = d
+            .client
+            .request(m, format!("{base}{p}"))
+            .header("X-W1GIV", "1")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200, "{p}");
+        r.json().await.unwrap()
+    };
+    let orders = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    for del in orders {
+        for back in orders {
+            let mut undo = [0; 3];
+            for i in del {
+                let r = ask(reqwest::Method::DELETE, format!("/api/qsos/{}", three[i])).await;
+                undo[i] = r["undo"].as_i64().unwrap_or_else(|| panic!("{r}"));
+            }
+            for i in back {
+                ask(
+                    reqwest::Method::POST,
+                    format!("/api/qsos/restore/{}", undo[i]),
+                )
+                .await;
+            }
+            let seen = format!("deleted {del:?}, put back {back:?}");
+            let one = |sql: &str| -> i64 { d.sql().query_row(sql, [], |r| r.get(0)).unwrap() };
+            assert_eq!(one("SELECT COUNT(*) FROM qsl_cards"), 1, "{seen}");
+            assert_eq!(on(), three, "{seen}");
+            assert_eq!(
+                one("SELECT COUNT(*) FROM qsl_cards WHERE sent_at LIKE '2025-06-13%'"),
+                1,
+                "{seen}"
+            );
+            assert_eq!(
+                one("SELECT COALESCE(card_id, 0) FROM qsl_scans WHERE id = 900"),
+                id,
+                "{seen}"
+            );
+            assert_eq!(one("SELECT COUNT(*) FROM qsl_kept"), 0, "{seen}");
+        }
+    }
+}
+
 /// Deliberately unlike TypeScript: a contact that shares a card is answered and exported with that card. TypeScript
 /// keeps one row per contact and says nothing for the others.
 #[tokio::test(flavor = "multi_thread")]

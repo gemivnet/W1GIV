@@ -1537,17 +1537,17 @@ impl<'a> Log<'a> {
             return other(format!("QSO {id} was sent to LoTW"));
         }
         if has_table(self.c, "qsl_cards") {
-            if has_table(self.c, "qsl_scans") {
-                self.c.execute(
-                    "UPDATE qsl_scans SET card_id = NULL WHERE card_id IN (SELECT id FROM qsl_cards WHERE qso_id = ?)",
-                    [id],
-                )?;
-            }
             if has_table(self.c, "qsl_card_qsos") {
-                // a card holding other contacts stays, on one of them
+                // a card holding other contacts stays, on one of them, and its pictures with it
                 self.move_card_off(id)?;
                 self.c.execute(
                     "DELETE FROM qsl_card_qsos WHERE qso_id = ?1 OR card_id IN (SELECT id FROM qsl_cards WHERE qso_id = ?1)",
+                    [id],
+                )?;
+            }
+            if has_table(self.c, "qsl_scans") {
+                self.c.execute(
+                    "UPDATE qsl_scans SET card_id = NULL WHERE card_id IN (SELECT id FROM qsl_cards WHERE qso_id = ?)",
                     [id],
                 )?;
             }
@@ -1750,6 +1750,26 @@ impl<'a> Log<'a> {
                 )?;
                 continue;
             }
+            // the same card is back already with another of its contacts, which was put back first: one card, not a copy
+            if has_table(self.c, "qsl_card_qsos")
+                && self
+                    .c
+                    .query_row(
+                        "SELECT 1 FROM qsl_cards WHERE id = ? AND created_at IS ?",
+                        [
+                            sql_of(&cid),
+                            sql_of(c.get("created_at").unwrap_or(&Value::Null)),
+                        ],
+                        |_| Ok(()),
+                    )
+                    .is_ok()
+            {
+                self.c.execute(
+                    "INSERT OR IGNORE INTO qsl_card_qsos (card_id, qso_id) VALUES (?, ?)",
+                    rusqlite::params![sql_of(&cid), id],
+                )?;
+                continue;
+            }
             let taken = self
                 .c
                 .query_row(
@@ -1798,14 +1818,22 @@ impl<'a> Log<'a> {
             }
         }
         // a contact that was one of a card's others goes back on that card
+        // (also while the card itself is not back yet: it finds its contacts there; card numbers are never used again)
         if has_table(self.c, "qsl_card_qsos") {
             for e in Self::rows_of(l, "cardQsos") {
                 if e.get("qso_id") == l.get("mainQso") {
                     self.c.execute(
-                        "INSERT OR IGNORE INTO qsl_card_qsos (card_id, qso_id) SELECT id, ?2 FROM qsl_cards WHERE id = ?1 AND qso_id != ?2",
+                        "INSERT OR IGNORE INTO qsl_card_qsos (card_id, qso_id) SELECT ?1, ?2 WHERE NOT EXISTS (SELECT 1 FROM qsl_cards WHERE id = ?1 AND qso_id = ?2)",
                         rusqlite::params![sql_of(e.get("card_id").unwrap_or(&Value::Null)), id],
                     )?;
                 }
+            }
+            // the contact a card is on is not one of its others too
+            if has_table(self.c, "qsl_cards") {
+                self.c.execute(
+                    "DELETE FROM qsl_card_qsos WHERE qso_id = ?1 AND card_id IN (SELECT id FROM qsl_cards WHERE qso_id = ?1)",
+                    [id],
+                )?;
             }
         }
         if has_table(self.c, "contest_qsos") {

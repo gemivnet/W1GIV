@@ -103,17 +103,7 @@ pub fn local_today() -> String {
 /// The day a card is to be mailed, while that day has not come.
 pub fn mailed_later(sent: Option<&str>) -> Option<String> {
     let day = sent?.get(..10)?;
-    (day > today_here().as_str()).then(|| day.to_string())
-}
-/// Today where he is, YYYY-MM-DD.
-pub fn today_here() -> String {
-    let d = js_sys::Date::new_0();
-    format!(
-        "{:04}-{:02}-{:02}",
-        d.get_full_year(),
-        d.get_month() + 1,
-        d.get_date()
-    )
+    (day > local_today().as_str()).then(|| day.to_string())
 }
 pub fn utc_iso() -> String {
     js_sys::Date::new_0()
