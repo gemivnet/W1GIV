@@ -136,7 +136,7 @@ export class Tracker {
     // Every command goes through here: once stop is asked for, nothing more is sent (the restore excepted)
     const cmd = (x: string) => { if (this.stopFlag) throw new Stopped(); return c!.command(x); };
     /** PTT right now: true only when the rig says it is receiving. */
-    let pttBad = false;
+    let pttBad: boolean;
     const receiving = async () => {
       if (this.stopFlag) throw new Stopped();
       const p = await readPtt(c!);
@@ -162,7 +162,7 @@ export class Tracker {
           let ptt: string | null = null;
           try { ptt = first(await cmd('t')).trim(); } catch (e) {
             if (e instanceof Stopped) throw e;
-            if (!(e instanceof RigctldError) || e.code === undefined) throw new Error(`could not read the rig before tracking, so nothing was changed: ${(e as Error).message}`);
+            if (!(e instanceof RigctldError) || e.code === undefined) throw new Error(`could not read the rig before tracking, so nothing was changed: ${(e as Error).message}`, { cause: e });
           }
           if (ptt !== '0') {
             if (ptt === null && ++pttFails >= PTT_FAIL_LIMIT) throw new Error(`PTT could not be read ${PTT_FAIL_LIMIT} times in a row, so tracking did not start`);
@@ -172,7 +172,7 @@ export class Tracker {
           }
           pttFails = 0;
           try { snap = await snapshotVfo(c, { vfo: true, b: true }); } catch (e) {
-            throw new Error(`could not read the rig before tracking, so nothing was changed: ${(e as Error).message}`);
+            throw new Error(`could not read the rig before tracking, so nothing was changed: ${(e as Error).message}`, { cause: e });
           }
         }
         s.status = 'tracking';

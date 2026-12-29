@@ -217,7 +217,7 @@ export class NoiseScan {
   private async run(): Promise<void> {
     const s = this.state, db = this.log.db;
     let c: CommandLink | null = null, snap: VfoSnapshot | null = null;
-    let preamp: string | null = null, att: string | null = null;
+    let preamp: string | null, att: string | null;
     let end: ScanState['status'] = 'done';
     try {
       c = await this.link();

@@ -96,6 +96,8 @@ export async function qrzPost(key: string, form: Record<string, string>, fetchIm
     });
   } catch (e) {
     if (e instanceof LockLost) throw e;
+    // no `cause`: the original message is not redacted and could show the API key
+    // eslint-disable-next-line preserve-caught-error
     throw new Error(`QRZ did not answer: ${redact((e as Error).message, key)}`);
   }
   const text = await res.text();

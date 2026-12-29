@@ -895,7 +895,7 @@ export class Log {
     if (d.restored) throw new Conflict('that QSO was already put back');
     const c = core(fields), dup = c && this.probableDuplicates(c).find((r) => !isBusted(r));
     if (dup) throw new Conflict(`${dup.call} is in the log around that time again (QSO ${dup.id}), so the deleted one was not put back.`);
-    let id = 0;
+    let id: number;
     if (d.row && !this.qso(d.row.id)) {
       // QRZ still has its copy while the delete waits its turn; once that has gone out it is new to QRZ again
       const onQrz = !!d.row.qrz_logid && Number(this.db.prepare('DELETE FROM qrz_deletes WHERE station = ? AND logid = ?').run(d.row.station, d.row.qrz_logid).changes) > 0;
