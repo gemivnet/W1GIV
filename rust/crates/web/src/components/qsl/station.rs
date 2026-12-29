@@ -28,6 +28,7 @@ pub fn StationDialog(call: String) -> impl IntoView {
             on:close=move |_| { pg.station.try_set(None); }>
             <div class="qsl-head">
                 <h2 class="m">{call.clone()}</h2>
+                <Qrz call=call.clone() />
                 <button type="button" class="ss-btn" on:click=move |_| { pg.station.set(None); }>"Close"</button>
             </div>
             {render(st, move |s| {

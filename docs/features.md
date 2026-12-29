@@ -582,6 +582,7 @@ The card manager is at `/next/qsl` and needs the Rust server (`W1GIV_SERVER=rust
   overseas) and addresses that differ between QRZ and FCC data are listed to check, with "They do reply" and "Ask me
   later" (30 days). Marks can be undone, searched and edited, and set from a contact or the callsign panel. A paper card
   received later clears a "no" mark.
+- **QRZ link** beside every station in the lists and in its details, opening its QRZ page in a new tab.
 - **Copy sheet** for writing cards by hand, on a phone, tablet or desktop, laid out like the back of the card: a table of
   the contacts, station boxes, PSE or TNX, how to answer (direct always, LoTW while a contact is not confirmed there,
   the bureau only if you tick it), and the address with an ATTN line. One tap on "Write card" from a contact, a ticked

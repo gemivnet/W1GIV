@@ -127,6 +127,10 @@ for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
     await go('/qsl', 'Others who reply direct');
     await page.getByText('states on paper').waitFor();
     await shot('send', false);
+    const row = page.locator('.qsl-row').filter({ has: page.locator('.qsl-call') }).first();
+    const rowCall = await row.locator('.qsl-call').innerText();
+    const qrz = row.getByRole('link', { name: `${rowCall} on QRZ` });
+    check((await qrz.count()) === 1 && (await qrz.getAttribute('target')) === '_blank' && /^https:\/\/www\.qrz\.com\/db\/\w+$/.test(await qrz.getAttribute('href')), `${at}: no link to QRZ beside ${rowCall}`);
     const first = page.getByRole('region', { name: 'New state' }).locator('.qsl-row');
     const calls = [await first.nth(0).locator('.qsl-call').innerText(), await first.nth(1).locator('.qsl-call').innerText()];
     await page.getByRole('checkbox', { name: `Select ${calls[0]}` }).check();

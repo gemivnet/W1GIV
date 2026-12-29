@@ -137,6 +137,7 @@ fn Station(r: Row, sel: RwSignal<BTreeSet<String>>, selectable: bool) -> impl In
         <div class="qsl-main">
             <div class="qsl-line">
                 <button type="button" class="linkbtn m qsl-call" aria-label=format!("Details of {c4}") on:click=move |_| pg.station.set(Some(c4.clone()))>{r.call.clone()}</button>
+                <Qrz call=r.call.clone() />
                 <span>{r.name.clone()}</span>
                 <span class="ss-muted">{r.place.clone()}</span>
             </div>
