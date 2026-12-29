@@ -1,5 +1,7 @@
 # Checks every pull request must pass before it can merge (the ruleset on main requires each job by name).
 # Releases are release.yml, run when a pull request has merged.
+# The image layer cache is written only by the runs on main; pull requests read it. Each pull request's own entries,
+# which only that pull request could read, filled the repository's 10 GB cache and pushed older entries out.
 name: CI
 
 on:
@@ -28,6 +30,9 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: corepack enable
       - run: yarn install --immutable
+      # here because this check is required: a Rust test file in no group, or a group CI does not run, cannot merge
+      - name: every Rust server test file is in a test group
+        run: rust/ci-tests.sh check
       - run: yarn lint
       - name: ruff (Python helpers)
         run: uvx ruff@0.14 check station
@@ -120,7 +125,7 @@ jobs:
           tags: w1giv:ci
           build-args: W1GIV_COMMIT=${{ github.sha }}
           cache-from: type=gha,scope=server
-          cache-to: type=gha,mode=max,scope=server
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=server' || '' }}
       - name: smoke test
         run: |
           docker run -d --name w1giv -v w1giv-ci:/data -p 127.0.0.1:8080:8080 w1giv:ci
@@ -162,7 +167,7 @@ jobs:
           load: true
           tags: w1giv-station:ci
           cache-from: type=gha,scope=station
-          cache-to: type=gha,mode=max,scope=station
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=station' || '' }}
       - name: headless WSJT-X decodes FT8, reports over UDP and takes the AT-SPI presses (Rig None, nothing keys)
         run: station/linux/smoke/run.sh w1giv-station:ci
       - name: installer and updater script
@@ -185,7 +190,7 @@ jobs:
           load: true
           tags: w1giv:arm64
           cache-from: type=gha,scope=server-arm64
-          cache-to: type=gha,mode=max,scope=server-arm64
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=server-arm64' || '' }}
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -193,7 +198,7 @@ jobs:
           load: true
           tags: w1giv-station:arm64
           cache-from: type=gha,scope=station-arm64
-          cache-to: type=gha,mode=max,scope=station-arm64
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=station-arm64' || '' }}
       - name: the server starts and answers
         run: |
           docker run -d --name w1giv -p 127.0.0.1:8080:8080 w1giv:arm64
@@ -242,7 +247,7 @@ jobs:
           load: true
           tags: w1giv-station-rust:ci
           cache-from: type=gha,scope=station-rust
-          cache-to: type=gha,mode=max,scope=station-rust
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=station-rust' || '' }}
       - name: the Rust station image reports its version, decodes FT8, reports over UDP and takes the AT-SPI presses (Rig None, nothing keys)
         working-directory: .
         run: |
@@ -257,7 +262,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [services, lotw, feeds, rest]
+        group: [services, lotw, feeds, hub, sstv, owns, rest]
     defaults:
       run:
         working-directory: rust

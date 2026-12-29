@@ -24,6 +24,6 @@ Read `CLAUDE.md`, `rust/PLAN.md` and a finished port first: `routes/nets.rs` (re
 - Working beside others: small additive edits in shared files, re-read just before; your own `CARGO_TARGET_DIR` (on a local disk outside
   the checkout, never in it: they took about 9 GB each on average; remove it when you are done) and scratch
   folder; stop only processes you started, by PID (never pkill or killall); no git command that changes anything.
-- Before reporting: `rust/ci-tests.sh services|lotw|feeds|rest` side by side after one build, clippy `-D warnings`, fmt, the
+- Before reporting: `rust/ci-tests.sh services|lotw|feeds|hub|sstv|owns|rest` (a new server test file goes into one of those lists; `rust/ci-tests.sh check` says if not) side by side after one build, clippy `-D warnings`, fmt, the
   wasm32 build of core, `tsx --test test/*.test.ts`, tsc, eslint. Report what is native, what is forwarded and why, the
   numbers, every TypeScript line changed, bugs found, and what was not verified.
