@@ -8,8 +8,11 @@ use serialport::{
     ClearBuffer, DataBits, FlowControl, Parity, SerialPort, SerialPortType, StopBits,
 };
 use std::collections::HashMap;
+use std::os::windows::io::AsRawHandle;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use windows::Win32::Devices::Communication::SetupComm;
+use windows::Win32::Foundation::HANDLE;
 
 pub fn ports() -> Result<Vec<crate::platform::SerialDevice>> {
     // a failure to list them is an error, not an empty list (which would read as the radio being gone)
@@ -27,10 +30,9 @@ pub fn ports() -> Result<Vec<crate::platform::SerialDevice>> {
                 _ => (None, None, None),
             };
             crate::platform::SerialDevice {
-                name: Some(format!(
-                    "{} ({})",
-                    product.unwrap_or_else(|| "Serial Port".into()),
-                    p.port_name
+                name: Some(crate::platform::port_label(
+                    product.as_deref(),
+                    &p.port_name,
                 )),
                 path: p.port_name,
                 vid,
@@ -110,13 +112,18 @@ impl Vna {
             .stop_bits(StopBits::One)
             .flow_control(FlowControl::None)
             .timeout(Duration::from_millis(50))
-            .open()
+            .open_native()
             .map_err(|e| {
                 anyhow!("can't open {com} ({e}). Is NanoVNA-Saver or another program using it?")
             })?;
+        // a scan's answer is long: room for it while this thread is not reading (as host.ps1 asks)
+        // SAFETY: the handle is the port just opened, which `p` keeps open over this call.
+        unsafe {
+            let _ = SetupComm(HANDLE(p.as_raw_handle()), 1 << 20, 4096);
+        }
         let _ = p.write_data_terminal_ready(true);
         let _ = p.write_request_to_send(true);
-        self.sp = Some(p);
+        self.sp = Some(Box::new(p));
         self.buf.clear();
         let mut ok = false;
         for _ in 0..3 {

@@ -11,6 +11,8 @@ export function rigQuery(port: number, lines: string[], done: (text: string) => 
     s.once('connect', () => s.write(lines.map((l) => `${l}\n`).join('')));
     s.on('data', (d) => { text += d.toString('latin1'); if (done(text)) { clearTimeout(t); s.end(); resolve(text); } });
     s.once('error', (e) => { clearTimeout(t); reject(e); });
+    // closed without the whole answer: what there is
+    s.once('close', () => { clearTimeout(t); resolve(text); });
   });
 }
 

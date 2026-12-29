@@ -1,9 +1,9 @@
 // Awards and what is needed for them, recomputed here by a second method from the seeded records themselves; the detail
 // and missing routes; spot alerts; satellite payload sizes. Invented calls, grids and contacts only, no network.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync as realMkdtemp, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Log } from '../src/db.ts';
@@ -26,6 +26,17 @@ import { passRecord } from '../web/src/components/sats/passRecord.ts';
 import type { Spot as WebSpot } from '../web/src/api/spots.ts';
 import type { SatInfo } from '../web/src/api/sats.ts';
 import type { Session } from '../web/src/api/contest.ts';
+
+// Every folder this file makes is removed when the file's tests end.
+const madeDirs: string[] = [];
+const mkdtempSync = (prefix: string): string => {
+  const d = realMkdtemp(prefix);
+  madeDirs.push(d);
+  return d;
+};
+after(() => {
+  for (const d of madeDirs) rmSync(d, { recursive: true, force: true });
+});
 
 process.env.W1GIV_CTY_URL = 'off';
 const YAML = readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8');

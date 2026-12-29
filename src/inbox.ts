@@ -39,10 +39,14 @@ export async function processInbox(cfg: Config, log: Log, opts: { p12Password?: 
     const text = (r.stdout + r.stderr).trim().slice(-2000);
     const certs = await listCertificates(cfg).catch(() => []);
     const active = certs.filter((c) => c.status === 'active');
-    const ok = r.code === 0 && active.length > 0;
+    // A backup of a certificate that is already in the store is answered "Duplicate Callsign certificate" with a
+    // non-zero code: that is done, not a failure, as long as an active certificate is listed.
+    const already = r.code !== 0 && /duplicate callsign certificate/i.test(text) && active.length > 0;
+    const ok = (r.code === 0 || already) && active.length > 0;
     log.setState(key, JSON.stringify({ name, at: new Date().toISOString(), ok, code: r.code }));
-    log.event('certificate', ok, ok ? `installed ${name}: ${active.map((c) => `${c.call} until ${c.expires}`).join(', ')}` : `could not install ${name} (TQSL exit ${r.code})`, { output: text });
-    let detail = ok ? 'installed' : `TQSL exit ${r.code}: ${text}`;
+    const have = active.map((c) => `${c.call} until ${c.expires}`).join(', ');
+    log.event('certificate', ok, ok ? `${already ? 'already installed' : 'installed'} ${name}: ${have}` : `could not install ${name} (TQSL exit ${r.code})`, { output: text });
+    let detail = ok ? (already ? 'already installed' : 'installed') : `TQSL exit ${r.code}: ${text}`;
     if (ok && opts.p12Password) {
       const backupDir = opts.backupDir ?? join(cfg.dataDir, 'backup');
       mkdirSync(backupDir, { recursive: true });

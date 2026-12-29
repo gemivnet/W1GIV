@@ -1,13 +1,24 @@
 // The schema version moves with the schema, upgrades leave a backup, and a newer log is refused.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, existsSync, readdirSync } from 'node:fs';
+import { mkdtempSync as realMkdtemp, existsSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Log } from '../src/db.ts';
 import { applySchemas } from '../src/features/index.ts';
 import { checkSchema, markSchema, NewerSchema, SCHEMA_FINGERPRINTS, SCHEMA_VERSION, schemaFingerprint } from '../src/schema.ts';
+
+// Every folder this file makes is removed when the file's tests end.
+const madeDirs: string[] = [];
+const mkdtempSync = (prefix: string): string => {
+  const d = realMkdtemp(prefix);
+  madeDirs.push(d);
+  return d;
+};
+after(() => {
+  for (const d of madeDirs) rmSync(d, { recursive: true, force: true });
+});
 
 test('the schema fingerprint is recorded for SCHEMA_VERSION (bump it when the schema changes)', () => {
   const log = new Log(':memory:', []);

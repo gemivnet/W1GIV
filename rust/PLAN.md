@@ -40,7 +40,8 @@ rust/
 - **station**: the same pairing, home folder, settings from the server, jobs and protocol. Windows: waveIn and waveOut,
   UI Automation, the endpoint volume and the focus guard through the `windows` crate, replacing `host.ps1` and the
   Node single executable. Linux: PulseAudio and AT-SPI as now. Updates: the same signed `SHA256SUMS`, the same pinned
-  Ed25519 key, the same installer name, so a TypeScript app updates itself to the Rust one and nothing is copied by hand.
+  Ed25519 key, but an installer name and image tag of its own, so no TypeScript app updates itself to the Rust one
+  (see "How the station app moves").
 
 ## The contracts that must not change
 
@@ -145,10 +146,13 @@ site page by page would break client-side navigation, so the switch is all at on
 
 ## How the station app moves
 
-Built in CI for Windows (x86_64, MSVC) and for the Linux image (amd64 and arm64). Released as station app 2.0 only when
-the Linux CI smoke test (WSJT-X decodes a simulated FT8 CQ and takes every press), the Windows checks, and the station
-app tests all pass, and after one supervised session on the air with the owner: Enable Tx, Halt, the Tx frequency,
-drive level, SSTV receive. The TypeScript app stays released and installable until then.
+Every release carries both station apps, the Rust one under names of its own (`W1GIV-Station-Rust-Setup-X.Y.Z.exe`,
+image tag `X.Y.Z-rust`), so no installed TypeScript app takes it by itself. The operator moves a computer over and back
+with the steps in `STATION-SWITCH.md`; on Windows both installers are the same product, so either installs over the
+other. CI proves it: the Linux smoke test on both architectures, `check-install-rust.ps1` (over and back, the idle
+rule), `station/linux/check-install.sh` (the same on Linux), the station app tests, and `tests/differential.rs` (both
+programs, one fake server, one day). It is called station app 2.0 only after one supervised session on the air with the
+owner: Enable Tx, Halt, the Tx frequency, drive level, SSTV receive. Until then both are released.
 
 ## CI and releases
 
@@ -164,7 +168,7 @@ drive level, SSTV receive. The TypeScript app stays released and installable unt
 | Rust toolchain on the build host | rustc 1.100.1, wasm32 and windows-gnu targets, trunk 0.22.2 (2026-12-19) |
 | Workspace and CI | rust, rust-tests (4 groups side by side, `rust/ci-tests.sh`) and rust-windows jobs on PR #38 (held, CI only); not yet required checks |
 | core | ADIF, QSO, geo, config, stations, privileges, contests, SSTV codec: 45 tests. Next: DXCC/cty resolver |
-| station app | ported: 67 tests, lint clean (Linux, Windows). Four Opus reviews 2026-12-20/21: all findings fixed; three were TS bugs too, fixed live (v1.14.1 to v1.14.3). Packaging beside the TS app, proven in CI on PR #38 (2026-12-21): the Linux image (station/linux/Dockerfile.rust) passes the same smoke test as the TS image (version 1.14.3, starts WSJT-X, decodes FT8, Enable Tx and Halt pressed once each, Rig None); on Windows the tests pass and the preview installer (installer-rust.iss: own AppId, folder and pairing, no Startup, no self-update) installs, self-tests and uninstalls without touching the live app; CI artifact only. Open hardware question: the CI-V port opens with RTS and DTR asserted, as in TS. Windows code never run |
+| station app | ported, and level with station/src of v1.15.4. Four Opus reviews 2026-12-20/21: all findings fixed (three were TS bugs too, fixed in v1.14.1 to v1.14.3). Released beside the TS app under its own names, with a way over and back (`STATION-SWITCH.md`). Open: never run a real radio; Windows code has run in CI only; the CI-V port opens with RTS and DTR asserted, as in TS |
 | server: read-only | native and contract-proven: health, version, licenses, stations, facets, status, contests (file), qsos list/ADIF/one, Part 97. Next: DXCC resolver, awards, grids, maps, service status reads Added 2026-12-21: DXCC, awards, grids, maps, service status, solar (unit `solar`), the live contest feed, nets and calendar reads, lookups that need no network. Still TypeScript: satellite passes in the calendar, lookups that ask QRZ or callook. |
 | server: log and sync | log writes native (2026-12-21): the whole write model (add, merge, assign, edit, delete, busted, restore, imports, undo), proven by a differential test (8000 ops seed 7, 4005 seed 1, 3000 seed 42: every table equal after every op) and 131 write requests byte-identical; uploads still started by TS through its internal kick route. Before it goes live: an Opus review of the write port. Next: reassign and the rest, the sync engine and scheduler under W1GIV_RUST_OWNS Opus review 2026-12-21, three rounds, all findings fixed: one write at a time inside `BEGIN IMMEDIATE`, the time zone read as Node reads it (other forms refused at start and in Settings), imports let other saves in between chunks, a panic never leaves a lock or a half-done transaction. |
 | server: radio data | native 2026-12-21: antennas, sweeps, the memory library, CHIRP, virtual banks (radio inventory: reads only), NanoVNA scans and analysis, satellites and passes (unit `sats`), reminders. Two Opus rounds on the radio data: all findings fixed; unreadable stored text is never read as a default (`tests/stored_json_guard.rs`), an unreadable profile transmits nowhere. Forwarded: adding or changing a radio (it touches the watchers), VNA measuring, Doppler |

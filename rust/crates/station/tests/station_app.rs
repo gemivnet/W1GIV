@@ -9,13 +9,14 @@ use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use w1giv_station::agent::{
-    HelloAnswer, JobsConfig, SstvState, StationConfig, VersionRef, WsjtxConfig,
+    Agent, HelloAnswer, JobsConfig, SstvJobInfo, SstvState, StationConfig, VersionRef, WsjtxConfig,
 };
+use w1giv_station::client::Client;
 use w1giv_station::home::read_pairing;
 use w1giv_station::ini::{
     WsjtxWants, change_value, edit_ini, ini_value, js_trim, variants, wanted_settings,
@@ -341,7 +342,8 @@ async fn agent_start_wsjtx_from_the_site_starts_it_when_it_is_not_running_and_no
 
 #[tokio::test]
 async fn agent_start_wsjtx_on_one_that_runs_without_sending_halts_it_closes_it_then_starts_it() {
-    let c = agent_with(with_hello(hello(), |_, _| {
+    let rig = fake_rigctld().await;
+    let c = agent_with(with_hello(rig_hello(rig.port), |_, _| {
         Reply::Json(json!({ "volume": null, "pollMs": 5000, "startWsjtx": true }))
     }))
     .await;
@@ -513,9 +515,12 @@ async fn agent_wsjtx_open_with_settings_to_change_is_restarted_once_only_while_t
 {
     let idle = Arc::new(AtomicBool::new(false));
     let i2 = idle.clone();
+    let rig = fake_rigctld().await;
+    let port = rig.port;
     let c = agent_with(move |_, _| {
         let i = i2.load(Ordering::SeqCst);
         Reply::Json(hello_json(&hello_with(|h| {
+            h.config.radio.as_mut().unwrap().rigctld_port = Some(port);
             h.idle = w1giv_station::agent::IdleAnswer {
                 idle: i,
                 reason: if i {
@@ -544,13 +549,13 @@ async fn agent_wsjtx_open_with_settings_to_change_is_restarted_once_only_while_t
     c.a.hello_step().await.unwrap();
     assert_eq!(
         c.p.calls(),
-        vec!["closeWsjtx", "startWsjtx"],
+        vec!["haltTx", "closeWsjtx", "startWsjtx"],
         "idle: closed and started again with its settings"
     );
     c.a.hello_step().await.unwrap();
     assert_eq!(
         c.p.calls(),
-        vec!["closeWsjtx", "startWsjtx"],
+        vec!["haltTx", "closeWsjtx", "startWsjtx"],
         "the same settings are never tried twice"
     );
 }
@@ -615,6 +620,69 @@ async fn agent_an_update_waits_while_the_station_is_not_idle_on_linux_it_hands_t
 }
 
 #[tokio::test]
+async fn agent_a_version_that_did_not_install_waits_after_a_restart_and_longer_after_three_tries() {
+    let c = agent_with(update_hello(Arc::new(AtomicBool::new(true)))).await;
+    let desired = c.home.path().join("desired-version");
+    let clock = Arc::new(AtomicI64::new(1_000_000));
+    // a new app on the same computer: the app, and whether it tried to install
+    let restarted = async |ms: i64| {
+        clock.fetch_add(ms, Ordering::SeqCst);
+        let _ = std::fs::remove_file(&desired);
+        let now = clock.clone();
+        let a = Agent::with_clock(
+            c.p.clone(),
+            Client::new(&format!("{}/", c.srv.url()), Some("tok")),
+            "1.2.0",
+            c.home.path(),
+            Arc::new(move || now.load(Ordering::SeqCst)),
+        );
+        a.no_sleep.store(true, Ordering::SeqCst);
+        a.hello_step().await.unwrap();
+        let tried = desired.exists();
+        (a, tried)
+    };
+    assert!(restarted(0).await.1);
+    assert!(!restarted(60_000).await.1);
+    let (a, tried) = restarted(600_000).await;
+    assert!(!tried);
+    assert_eq!(a.st().update_state.state, "failed");
+    a.hello_step().await.unwrap();
+    assert!(
+        a.st()
+            .problems
+            .iter()
+            .any(|m| m.contains("1.3.0 did not work")),
+        "shown as a problem"
+    );
+    assert!(restarted(3_600_000).await.1);
+    assert!(restarted(3_600_000).await.1);
+    assert!(!restarted(3_600_000).await.1, "three tries: now a day");
+    assert!(restarted(86_400_000).await.1);
+}
+
+#[tokio::test]
+async fn agent_a_version_that_was_put_back_is_not_installed_again() {
+    let c = agent_with(update_hello(Arc::new(AtomicBool::new(true)))).await;
+    std::fs::write(c.home.path().join("failed-version"), "1.3.0\n").unwrap();
+    c.a.hello_step().await.unwrap();
+    assert!(!c.home.path().join("desired-version").exists());
+    assert_eq!(c.a.st().update_state.state, "failed");
+    c.a.hello_step().await.unwrap();
+    assert!(
+        c.a.st()
+            .problems
+            .iter()
+            .any(|m| m.contains("did not stay running")),
+        "{:?}",
+        c.a.st().problems
+    );
+    // a newer release than the one that failed is installed
+    std::fs::write(c.home.path().join("failed-version"), "1.2.9\n").unwrap();
+    c.a.hello_step().await.unwrap();
+    assert!(c.home.path().join("desired-version").exists());
+}
+
+#[tokio::test]
 async fn agent_with_updates_off_a_newer_release_is_never_downloaded_or_installed() {
     let idle = Arc::new(AtomicBool::new(true));
     let c = agent_with(update_hello(idle)).await;
@@ -666,7 +734,7 @@ async fn agent_a_windows_installer_is_run_only_from_sha256sums_signed_by_the_rel
     const P: &str = "/gemivnet/W1GIV/releases/download/v1.3.0/";
     let files: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::new()));
     files.lock().unwrap().insert(
-        format!("{P}W1GIV-Station-Setup-1.3.0.exe"),
+        format!("{P}W1GIV-Station-Rust-Setup-1.3.0.exe"),
         b"not the real installer".to_vec(),
     );
     let f2 = files.clone();
@@ -689,11 +757,15 @@ async fn agent_a_windows_installer_is_run_only_from_sha256sums_signed_by_the_rel
     };
     let err = |r: anyhow::Result<std::path::PathBuf>| r.unwrap_err().to_string();
 
-    let t = format!("{}  W1GIV-Station-Setup-1.3.0.exe\n", "0".repeat(64));
+    let t = format!("{}  W1GIV-Station-Rust-Setup-1.3.0.exe\n", "0".repeat(64));
     sums(&t, signed(&t));
     assert!(
         err(c.a.update_windows("1.3.0", &host.url()).await).contains("does not match its checksum")
     );
+    // a release with only the TypeScript installer: the Rust app takes nothing from it
+    let ts = format!("{}  W1GIV-Station-Setup-1.3.0.exe\n", "0".repeat(64));
+    sums(&ts, signed(&ts));
+    assert!(err(c.a.update_windows("1.3.0", &host.url()).await).contains("does not list"));
     sums("abc  other.exe\n", signed("abc  other.exe\n"));
     assert!(err(c.a.update_windows("1.3.0", &host.url()).await).contains("does not list"));
     // the right checksum, but the file was changed after signing, or signed by another key, or not signed at all
@@ -701,11 +773,11 @@ async fn agent_a_windows_installer_is_run_only_from_sha256sums_signed_by_the_rel
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    let good = format!("{real}  W1GIV-Station-Setup-1.3.0.exe\n");
+    let good = format!("{real}  W1GIV-Station-Rust-Setup-1.3.0.exe\n");
     sums(
         &good,
         signed(&format!(
-            "{}  W1GIV-Station-Setup-1.3.0.exe\n",
+            "{}  W1GIV-Station-Rust-Setup-1.3.0.exe\n",
             "1".repeat(64)
         )),
     );
@@ -1625,4 +1697,281 @@ async fn agent_after_a_stop_keying_makes_no_new_try_so_no_t_1_reaches_the_radio_
         "nothing keyed after the stop finished"
     );
     assert_eq!(rig.ptt.load(Ordering::SeqCst), 0);
+}
+
+// ── parity with the TypeScript app ──────────────────────────────────────────────────────────────────────────────
+#[tokio::test]
+async fn agent_an_answer_before_keying_that_cannot_be_read_keys_nothing() {
+    // what a proxy or a captive portal gives: 200 and not the server's answer
+    for body in [&b"<html>sign in</html>"[..], b"", b"null", b"true"] {
+        let body = body.to_vec();
+        let (c, rig, _) = asked_before_keying(move || Reply::Status(200, body.clone())).await;
+        never_keyed(&c, &rig);
+        let sent = c.a.st().sstv.clone();
+        assert_eq!(
+            sent.map(|s| (s.state, s.error.clone().unwrap_or_default())),
+            Some((
+                w1giv_station::agent::SstvState::Error,
+                "the server did not say it may still go out: its answer cannot be read".to_string()
+            )),
+        );
+    }
+}
+
+#[tokio::test]
+async fn agent_the_answer_before_keying_counts_for_the_control_link() {
+    let rig = fake_rigctld().await;
+    let clock: Arc<std::sync::OnceLock<Arc<std::sync::atomic::AtomicI64>>> = Default::default();
+    let c2 = clock.clone();
+    let c = agent_with(with_hello(rig_hello(rig.port), move |path, _| match path {
+        "/api/sstv/agent" => Reply::Json(json!({ "job": { "id": 9, "seconds": 60 } })),
+        // a slow download: the last poll is 30 s old when the app asks again
+        "/api/sstv/agent/wav/9" => {
+            c2.get().unwrap().fetch_add(30_000, Ordering::SeqCst);
+            Reply::Bytes(sstv_wav(100))
+        }
+        _ => Reply::Json(json!({})),
+    }))
+    .await;
+    clock.set(c.clock.clone()).unwrap();
+    c.a.hello_step().await.unwrap();
+    c.a.st().station_on = true;
+    c.a.sstv_step().await.unwrap();
+    assert_eq!(c.a.st().last_server_ok, c.a.now());
+}
+
+#[tokio::test]
+async fn agent_an_empty_udp_host_from_the_server_writes_no_udp_server() {
+    for (host, want) in [
+        (Some(""), None),
+        (None, Some("UDPServer=127.0.0.1")),
+        (Some("192.0.2.9"), Some("UDPServer=192.0.2.9")),
+    ] {
+        let h = hello_with(|h| {
+            h.udp = Some(w1giv_station::agent::UdpInfo {
+                host: host.map(str::to_string),
+                port: Some(2237),
+            })
+        });
+        let c = agent_with(with_hello(h, |_, _| Reply::Json(json!({})))).await;
+        c.a.hello_step().await.unwrap();
+        let (_, _, next, _) = c.a.wsjtx_settings_edit().unwrap();
+        assert_eq!(
+            next.lines().find(|l| l.starts_with("UDPServer=")),
+            want,
+            "{host:?}"
+        );
+    }
+}
+
+#[test]
+fn a_serial_port_is_named_once() {
+    use w1giv_station::platform::port_label;
+    assert_eq!(
+        port_label(Some("USB Serial Port (COM6)"), "COM6"),
+        "USB Serial Port (COM6)"
+    );
+    assert_eq!(port_label(Some("CP210x"), "COM6"), "CP210x (COM6)");
+    assert_eq!(port_label(None, "COM1"), "Serial Port (COM1)");
+}
+
+#[tokio::test]
+async fn agent_a_picture_ended_while_the_server_was_asked_keeps_how_it_ended() {
+    let agent: Arc<std::sync::OnceLock<Arc<w1giv_station::agent::Agent>>> = Default::default();
+    let a2 = agent.clone();
+    let rig = fake_rigctld().await;
+    let c = agent_with(with_hello(
+        rig_hello(rig.port),
+        move |path, body| match path {
+            "/api/sstv/agent" => match a2.get() {
+                Some(a) if body.is_some_and(|b| b["playing"]["state"] == "playing") => {
+                    // it ended (Halt, the app stopping) before the answer, and the site says cancel too
+                    if let Some(s) = a.st().sstv.as_mut() {
+                        s.state = w1giv_station::agent::SstvState::Stopped;
+                        s.error = Some("the station app stopped".into());
+                    }
+                    Reply::Json(json!({ "cancel": 9 }))
+                }
+                _ => Reply::Json(json!({ "job": { "id": 9, "seconds": 60 } })),
+            },
+            "/api/sstv/agent/wav/9" => Reply::Bytes(sstv_wav(100)),
+            _ => Reply::Json(json!({})),
+        },
+    ))
+    .await;
+    let _ = agent.set(c.a.clone());
+    c.a.hello_step().await.unwrap();
+    c.a.st().station_on = true;
+    c.a.sstv_step().await.unwrap();
+    never_keyed(&c, &rig);
+    assert_eq!(
+        c.a.st().sstv.clone().unwrap().error.as_deref(),
+        Some("the station app stopped")
+    );
+}
+
+#[tokio::test]
+async fn agent_a_wsjtx_path_set_on_the_site_is_looked_for_at_once() {
+    let c = agent_with(with_hello(
+        hello_with(|h| {
+            h.config.wsjtx = Some(w1giv_station::agent::WsjtxConfig {
+                path: Some("/opt/wsjtx/bin/wsjtx".into()),
+                manage: None,
+            })
+        }),
+        |_, _| Reply::Json(json!({})),
+    ))
+    .await;
+    let want = vec![None, Some("/opt/wsjtx/bin/wsjtx".to_string())];
+    c.a.hello_step().await.unwrap();
+    assert_eq!(*c.p.wsjtx_hints.lock().unwrap(), want);
+    c.a.hello_step().await.unwrap();
+    assert_eq!(*c.p.wsjtx_hints.lock().unwrap(), want, "the same path once");
+}
+
+#[tokio::test]
+async fn agent_a_failed_or_hung_look_for_wsjtx_never_holds_up_the_halt() {
+    for broken in [1, 2] {
+        let up = Arc::new(AtomicBool::new(true));
+        let u2 = up.clone();
+        let c = agent_with(move |_, _| {
+            if u2.load(Ordering::SeqCst) {
+                Reply::Json(hello_json(&hello()))
+            } else {
+                Reply::Err(502, "down".into())
+            }
+        })
+        .await;
+        c.a.hello_step().await.unwrap();
+        c.a.st().wsjtx_exe = Some(WSJTX.into());
+        c.p.procs_broken.store(broken, Ordering::SeqCst);
+        up.store(false, Ordering::SeqCst);
+        c.tick(61_000);
+        tokio::time::timeout(std::time::Duration::from_secs(5), c.a.link_step())
+            .await
+            .expect("the Halt waited for the look")
+            .unwrap();
+        assert_eq!(c.p.calls(), vec!["haltTx"], "look {broken}");
+    }
+}
+
+// a picture ended while rigctld could not unkey: the radio is left keyed
+async fn left_keyed() -> (common::Ctx, common::FakeRigctld) {
+    let rig = fake_rigctld().await;
+    let c = agent_with(with_hello(rig_hello(rig.port), |_, _| {
+        Reply::Json(json!({}))
+    }))
+    .await;
+    c.a.hello_step().await.unwrap();
+    assert!(c.a.ptt(true).await);
+    rig.stuck.store(true, Ordering::SeqCst);
+    assert!(!c.a.ptt(false).await);
+    rig.stuck.store(false, Ordering::SeqCst);
+    assert_eq!(rig.ptt.load(Ordering::SeqCst), 1);
+    rig.log.lock().unwrap().clear();
+    (c, rig)
+}
+
+#[tokio::test]
+async fn agent_an_unkey_that_failed_is_sent_again_until_the_radio_reads_receive() {
+    let (c, rig) = left_keyed().await;
+    rig.stuck.store(true, Ordering::SeqCst);
+    for _ in 0..4 {
+        c.a.unkey_step().await.unwrap();
+    }
+    assert_eq!(rig.ptt.load(Ordering::SeqCst), 1);
+    rig.stuck.store(false, Ordering::SeqCst);
+    c.a.unkey_step().await.unwrap();
+    assert_eq!(rig.ptt.load(Ordering::SeqCst), 0);
+    assert!(!rig.log.lock().unwrap().iter().any(|l| l == "T 1"));
+    rig.log.lock().unwrap().clear();
+    c.a.unkey_step().await.unwrap();
+    assert!(rig.log.lock().unwrap().is_empty(), "done: nothing more");
+}
+
+#[tokio::test]
+async fn agent_a_radio_that_may_be_keyed_is_unkeyed_when_rigctld_starts_and_when_the_radio_returns()
+{
+    let (c, rig) = left_keyed().await;
+    c.a.st().rigctld_exe = Some("/nonexistent/rigctld".into());
+    c.p.rigctld_procs.lock().unwrap().push(Proc {
+        pid: 7,
+        cmd: format!("rigctld -t {}", rig.port),
+    });
+    c.a.start_rigctld().await.unwrap();
+    for _ in 0..200 {
+        if rig.ptt.load(Ordering::SeqCst) == 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(rig.ptt.load(Ordering::SeqCst), 0, "rigctld started");
+
+    let (c, rig) = left_keyed().await;
+    rig.healthy.store(true, Ordering::SeqCst);
+    c.p.rigctld_procs.lock().unwrap().push(Proc {
+        pid: 7,
+        cmd: format!("rigctld -t {}", rig.port),
+    });
+    {
+        let mut s = c.a.st();
+        s.station_on = true;
+        s.rig_wanted = true;
+        s.radio_down = true;
+    }
+    c.a.rig_step().await.unwrap();
+    assert_eq!(rig.ptt.load(Ordering::SeqCst), 0, "the radio is back");
+}
+
+#[tokio::test]
+async fn agent_a_picture_that_cannot_be_played_never_keys() {
+    for no_speaker in [false, true] {
+        let rig = fake_rigctld().await;
+        let c = agent_with(with_hello(rig_hello(rig.port), move |path, _| {
+            Reply::Bytes(if path == "/api/sstv/agent/wav/5" {
+                let mut w = sstv_wav(100);
+                if !no_speaker {
+                    w[16] = 200; // a chunk length that runs past the samples
+                }
+                w
+            } else {
+                b"{}".to_vec()
+            })
+        }))
+        .await;
+        c.a.hello_step().await.unwrap();
+        c.p.no_speaker.store(no_speaker, Ordering::SeqCst);
+        c.a.sstv_start(&SstvJobInfo {
+            id: 5,
+            seconds: 2.0,
+        })
+        .await;
+        assert!(
+            !rig.log.lock().unwrap().iter().any(|l| l == "T 1"),
+            "no_speaker {no_speaker}"
+        );
+        assert!(c.p.calls_where(|x| x.starts_with("play ")).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn agent_a_restart_of_wsjtx_takes_ptt_off_after_closing_it() {
+    let rig = fake_rigctld().await;
+    let c = agent_with(with_hello(rig_hello(rig.port), |_, _| {
+        Reply::Json(json!({}))
+    }))
+    .await;
+    c.a.hello_step().await.unwrap();
+    c.a.st().wsjtx_exe = Some(WSJTX.into());
+    rig.ptt.store(1, Ordering::SeqCst); // a WSJT-X that was killed while it keyed
+    c.a.restart_wsjtx("test", true).await.unwrap();
+    assert_eq!(rig.ptt.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn the_nanovna_port_asks_for_the_read_buffer_host_ps1_asks_for() {
+    let ps = include_str!("../../../../station/windows/host.ps1");
+    assert!(ps.contains("$p.ReadBufferSize = 1048576"));
+    let rs = include_str!("../src/platform/windows/serial.rs");
+    assert!(rs.contains("SetupComm(HANDLE(p.as_raw_handle()), 1 << 20,"));
 }

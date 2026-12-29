@@ -37,6 +37,8 @@ export interface Platform {
   pcmDrain(): Promise<Buffer>;
   /** Play a WAV file (an SSTV picture) on the playback device: '' when it started, else why not. Keying is the app's. */
   playStart(device: string, path: string): Promise<string>;
+  /** Before anything keys: '' when the playback device is there and the player can read the file, else why not. */
+  playCheck(device: string, path: string): Promise<string>;
   playState(): Promise<{ playing: boolean; error: string }>;
   playStop(): Promise<void>;
   vnaFind(): Promise<string | null>;
@@ -46,5 +48,8 @@ export interface Platform {
    * starting with `until` through its FD. The port stays open between calls; serialClose lets it go. */
   serialXfer(port: string, baud: number, data: Buffer, waitMs: number, until: Buffer): Promise<Buffer>;
   serialClose(port: string): Promise<void>;
+  /** Hold off sleep while `on`. When the computer goes to sleep or the user logs off all the same, the radio behind the
+   *  rigctld on `rigPort` is switched to receive. (Linux: install-station.sh's sleep hook does the second part.) */
+  power?(on: boolean, rigPort: number): Promise<void>;
   close(): void;
 }

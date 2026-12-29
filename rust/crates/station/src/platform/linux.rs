@@ -598,6 +598,24 @@ impl Platform for LinuxPlatform {
         Ok(c.meter.locked().drain_pcm())
     }
 
+    async fn play_check(&self, device: &str, path: &str) -> Result<String> {
+        let Some(s) = self.sink(device).await else {
+            return Ok(format!("no playback device named like '{device}'"));
+        };
+        if let Err(e) = std::fs::read(path)
+            .map_err(anyhow::Error::from)
+            .and_then(|f| crate::platform::wav_data(&f))
+        {
+            return Ok(e.to_string());
+        }
+        // the device is opened as for a picture, with a hundredth of a second of silence
+        Ok(open_sink(&s.name)
+            .await
+            .err()
+            .map(|e| format!("the playback device did not open: {e}"))
+            .unwrap_or_default())
+    }
+
     async fn play_start(&self, device: &str, path: &str) -> Result<String> {
         self.play_stop().await?;
         let Some(s) = self.sink(device).await else {
@@ -843,4 +861,24 @@ fn read_until(f: &mut File, term: &str, ms: u64) -> Result<String> {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
+}
+
+async fn open_sink(sink: &str) -> Result<()> {
+    let file = std::env::temp_dir().join(format!("w1giv-check-{}.wav", std::process::id()));
+    std::fs::write(&file, crate::platform::silent_wav())?;
+    let mut c = Command::new("paplay");
+    c.arg(format!("--device={sink}"))
+        .arg(&file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(10), c.output()).await;
+    let _ = std::fs::remove_file(&file);
+    let out = out.map_err(|_| anyhow::anyhow!("paplay got no answer"))??;
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr);
+        return Err(anyhow::anyhow!("paplay: {}", said.trim()));
+    }
+    Ok(())
 }

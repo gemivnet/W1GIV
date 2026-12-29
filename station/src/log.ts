@@ -26,6 +26,9 @@ export function log(topic: string, text: string): void {
   try { appendFileSync(file, `${line}\n`); } catch { /* the folder went away: stdout still has it */ }
 }
 
+/** The next logChange on this topic is written whatever it says. */
+export function forget(topic: string): void { last.delete(topic); }
+
 /** Log only when what a topic says changes. */
 export function logChange(topic: string, text: string): void {
   if (last.get(topic) === text) return;

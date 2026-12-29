@@ -7,8 +7,8 @@
 //! the lane is let go (its thread ends when the stuck call returns) and its "epoch" moves on. Every job checks at the
 //! start, and again right before its side effect (`Ticket::check`: an Invoke, SetValue, waveOutWrite, PostMessage,
 //! process kill), that its caller still waits and the helper was not restarted, and does nothing otherwise. Jobs queued
-//! behind a timed-out one are dropped (the host's pending calls were rejected). A lane made `always` (Halt Tx: a late
-//! Halt is harmless) skips the checks and always runs.
+//! behind a timed-out one are dropped (the host's pending calls were rejected). Halt Tx asks too: a Halt that hung and
+//! woke up when the server was back would stop a transmission the operator had started since.
 use anyhow::{Result, anyhow};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
@@ -21,14 +21,12 @@ pub struct Ticket {
     alive: Arc<AtomicBool>,
     epoch: Arc<AtomicU64>,
     mine: u64,
-    always: bool,
 }
 
 impl Ticket {
     /// True while the caller still waits for the answer and the lane was not restarted.
     pub fn ok(&self) -> bool {
-        self.always
-            || (self.alive.load(Ordering::SeqCst) && self.epoch.load(Ordering::SeqCst) == self.mine)
+        self.alive.load(Ordering::SeqCst) && self.epoch.load(Ordering::SeqCst) == self.mine
     }
 
     /// `Err` when the job is late: the caller gave up, so the action must not happen.
@@ -56,7 +54,6 @@ impl Drop for AliveGuard {
 
 pub struct Lane {
     label: String,
-    always: bool,
     closed: AtomicBool,
     epoch: Arc<AtomicU64>,
     tx: Mutex<Option<(Sender<Queued>, u64)>>,
@@ -66,18 +63,9 @@ impl Lane {
     pub fn new(name: &str) -> Lane {
         Lane {
             label: format!("host:{name}"),
-            always: false,
             closed: AtomicBool::new(false),
             epoch: Arc::new(AtomicU64::new(0)),
             tx: Mutex::new(None),
-        }
-    }
-
-    /// A lane whose jobs always run, late or not (Halt Tx).
-    pub fn always(name: &str) -> Lane {
-        Lane {
-            always: true,
-            ..Lane::new(name)
         }
     }
 
@@ -92,7 +80,7 @@ impl Lane {
         }
         let mine = self.epoch.load(Ordering::SeqCst);
         let (tx, rx) = channel::<Queued>();
-        let (epoch, always) = (self.epoch.clone(), self.always);
+        let epoch = self.epoch.clone();
         std::thread::Builder::new()
             .name(self.label.clone())
             .spawn(move || {
@@ -110,7 +98,6 @@ impl Lane {
                         alive: job.alive,
                         epoch: epoch.clone(),
                         mine,
-                        always,
                     };
                     (job.run)(&t);
                 }

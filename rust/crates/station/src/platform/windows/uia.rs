@@ -1,7 +1,7 @@
 //! WSJT-X's buttons through UI Automation (the way host.ps1 pressed them), the focus guard that hands the foreground
 //! back, WM_CLOSE to its main window, and the process list.
 use crate::lane::Ticket;
-use anyhow::Result;
+use anyhow::{Result, bail};
 use std::mem::ManuallyDrop;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
@@ -29,10 +29,12 @@ const ENABLE: &str = "MainWindow.centralWidget.lower_panel_widget.autoButton";
 const HOLD: &str = "MainWindow.centralWidget.lower_panel_widget.controls_stack_widget.page.QSO_controls_widget.cbHoldTxFreq";
 const TXDF: &str = "MainWindow.centralWidget.lower_panel_widget.controls_stack_widget.page.QSO_controls_widget.TxFreqSpinBox";
 const HALT: &str = "MainWindow.centralWidget.lower_panel_widget.stopTxButton";
+const TUNE: &str = "MainWindow.centralWidget.lower_panel_widget.tuneButton";
 
 /// The ids of the running processes with this image name (`wsjtx.exe`), case-insensitive.
 pub fn pids_named(image: &str) -> Vec<u32> {
     super::procs::list(image)
+        .unwrap_or_default()
         .into_iter()
         .map(|p| p.pid)
         .collect()
@@ -90,8 +92,11 @@ fn find_control(automation_id: &str) -> Result<Option<Control>> {
         let wins = root.FindAll(TreeScope_Children, &pc)?;
         for i in 0..wins.Length()? {
             let w = wins.GetElement(i)?;
-            if let Ok(b) = w.FindFirst(TreeScope_Descendants, &ac) {
-                return Ok(Some(Control { el: b, pid }));
+            match w.FindFirst(TreeScope_Descendants, &ac) {
+                Ok(b) => return Ok(Some(Control { el: b, pid })),
+                // nothing found comes back as an error without a failure code; anything else is a failure to look
+                Err(e) if e.code().is_ok() => {}
+                Err(e) => return Err(e.into()),
             }
         }
     }
@@ -129,14 +134,76 @@ pub fn enable_tx(t: &Ticket) -> Result<String> {
     Ok("pressed".into())
 }
 
-/// Halt Tx (WSJT-X's stopTxButton): Enable Tx off, Tune off, the CQ dropped. Pressed when the app loses the server.
-pub fn halt_tx() -> Result<String> {
-    let Some(c) = find_control(HALT)? else {
-        return Ok("no WSJT-X window".into());
+/// WSJT-X's main windows, found by their title: the Halt asks for no process list (one that fails or hangs would leave
+/// the radio transmitting). A list that cannot be made is an error, never "no window".
+fn main_windows() -> Result<Vec<isize>> {
+    let mut c = Collect {
+        pids: None,
+        found: vec![],
     };
-    focus_keep(c.pid);
-    invoke(&c.el)?;
-    Ok("pressed".into())
+    // SAFETY: the callback only reads the Collect through the pointer passed here, alive until EnumWindows returns.
+    unsafe {
+        EnumWindows(Some(enum_cb), LPARAM(&mut c as *mut Collect as isize))?;
+    }
+    Ok(c.found)
+}
+
+/// How long WSJT-X has to untick Enable Tx after a press of Halt Tx.
+const HALT_WAIT: Duration = Duration::from_millis(1500);
+
+/// Halt Tx in one window: false when it has no such button, an error unless Enable Tx and Tune read off afterwards.
+fn halt_one(t: &Ticket, window: isize) -> Result<bool> {
+    let hwnd = HWND(window as *mut core::ffi::c_void);
+    // SAFETY: plain UI Automation calls on a COM object created on this (COM-initialised) thread.
+    let (halt, enable, tune) = unsafe {
+        let auto: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+        let w = auto.ElementFromHandle(hwnd)?;
+        let find = |id: &str| -> Result<Option<IUIAutomationElement>> {
+            let ac =
+                auto.CreatePropertyCondition(UIA_AutomationIdPropertyId, &Var::string(id).0)?;
+            match w.FindFirst(TreeScope_Descendants, &ac) {
+                Ok(b) => Ok(Some(b)),
+                Err(e) if e.code().is_ok() => Ok(None),
+                Err(e) => Err(e.into()),
+            }
+        };
+        let Some(halt) = find(HALT)? else {
+            return Ok(false);
+        };
+        (halt, find(ENABLE), find(TUNE))
+    };
+    // a Halt that hung until the caller gave up must not press: the operator may be transmitting again by then
+    t.check()?;
+    focus_keep(pid_of(hwnd).0);
+    invoke(&halt)?;
+    // Invoke returning says nothing about WSJT-X: Enable Tx is read back
+    let Some(enable) = enable? else {
+        bail!("Halt Tx pressed, but Enable Tx could not be read back");
+    };
+    let until = Instant::now() + HALT_WAIT;
+    // (a Tune button that is not there cannot be on; one that cannot be looked for is an error)
+    let tune = tune?;
+    loop {
+        let enabled = toggle_on(&enable)?;
+        let tuning = match &tune {
+            Some(b) => toggle_on(b)?,
+            None => false,
+        };
+        if !enabled && !tuning {
+            break;
+        }
+        if Instant::now() >= until {
+            let what = if enabled { "Enable Tx" } else { "Tune" };
+            bail!("{what} is still on after Halt Tx");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(true)
+}
+
+/// Halt Tx (WSJT-X's stopTxButton): Enable Tx off, Tune off, the CQ dropped. Pressed when the app loses the server.
+pub fn halt_tx(t: &Ticket) -> Result<String> {
+    crate::platform::halt_windows(&main_windows()?, |w| halt_one(t, *w))
 }
 
 pub fn hold(t: &Ticket, tick: bool) -> Result<Option<bool>> {
@@ -225,7 +292,8 @@ pub fn focus_keep(wsjtx_pid: u32) {
 
 // ── closing WSJT-X ──────────────────────────────────────────────────────────────────────────────────────────────
 struct Collect {
-    pids: Vec<u32>,
+    /// Only windows of these processes; None: whoever has the title.
+    pids: Option<Vec<u32>>,
     found: Vec<isize>,
 }
 
@@ -233,16 +301,13 @@ unsafe extern "system" fn enum_cb(h: HWND, l: LPARAM) -> BOOL {
     // SAFETY: l is the address of the Collect that close_wsjtx keeps alive for the whole EnumWindows call.
     let c = unsafe { &mut *(l.0 as *mut Collect) };
     let (pid, _) = pid_of(h);
-    if c.pids.contains(&pid) {
+    if c.pids.as_ref().is_none_or(|p| p.contains(&pid)) {
         let mut buf = [0u16; 256];
         // SAFETY: the buffer is 256 UTF-16 units, as the length says.
         let n = unsafe { GetWindowTextW(h, &mut buf) } as usize;
         let title = String::from_utf16_lossy(&buf[..n]);
         // the main "WSJT-X  v..." window (CloseMainWindow can pick the Wide Graph)
-        if title
-            .strip_prefix("WSJT-X")
-            .is_some_and(|r| r.starts_with(char::is_whitespace) && r.trim_start().starts_with('v'))
-        {
+        if crate::platform::main_window_title(&title) {
             c.found.push(h.0 as isize);
         }
     }
@@ -256,7 +321,7 @@ pub fn close_wsjtx(t: &Ticket, wait_ms: u64) -> Result<String> {
         return Ok("not running".into());
     }
     let mut c = Collect {
-        pids: pids.clone(),
+        pids: Some(pids.clone()),
         found: vec![],
     };
     t.check()?;

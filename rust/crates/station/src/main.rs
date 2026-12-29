@@ -4,6 +4,7 @@
 //!
 //!   w1giv-station pair --server http://host:8080 --code ABCD-EFGH     pair with the server (code from its Station page)
 //!   w1giv-station run                                                   run (the installer and the image start this)
+//!   w1giv-station supervise [--app PATH]                                run it, and again if it crashes (Windows)
 //!   w1giv-station status                                                what it would report, without running
 //!   w1giv-station self-test                                             checks the computer side works (CI uses it)
 //!   w1giv-station open                                                  this station's page on the server, in the browser
@@ -15,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use w1giv_station::agent::{Agent, spawn_loop};
 use w1giv_station::client::{Client, ServerError};
-use w1giv_station::home::{home_dir, read_pairing};
+use w1giv_station::home::{RunLock, home_dir, lock_run, read_pairing};
 use w1giv_station::log::{log, log_to};
 use w1giv_station::pair::{node_platform, pair, station_name};
 use w1giv_station::platform::{self, Platform};
@@ -42,6 +43,31 @@ async fn run_main(argv: Vec<String>) -> Result<i32> {
     if cmd == "version" || cmd == "--version" {
         println!("{VERSION}");
         return Ok(0);
+    }
+    if cmd == "supervise" {
+        // (the installer asks an older app whether it can do this: an older one answers "unknown command")
+        if rest.iter().any(|a| a == "--probe") {
+            return Ok(0);
+        }
+        let app = match arg(&rest, "app") {
+            Some(a) => a.into(),
+            None => std::env::current_exe()?,
+        };
+        log_to(&home);
+        let (tell, stop) = tokio::sync::watch::channel(false);
+        tokio::spawn(async move {
+            wait_for_signal().await;
+            let _ = tell.send(true);
+        });
+        let rules = w1giv_station::supervise::Rules::default();
+        return Ok(w1giv_station::supervise::supervise(
+            &app,
+            &["run".to_string()],
+            &home,
+            &rules,
+            stop,
+        )
+        .await);
     }
     if cmd == "pair" {
         let (server, code) = (
@@ -164,6 +190,24 @@ async fn run_main(argv: Vec<String>) -> Result<i32> {
         );
         return Ok(1);
     };
+    // (a few tries: the app an installer just stopped may still be letting go)
+    let mut running = lock_run(&home);
+    for _ in 0..20 {
+        if matches!(running, RunLock::Alone(_)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        running = lock_run(&home);
+    }
+    let RunLock::Alone(_running) = running else {
+        let why =
+            "a station app is already running for this folder: one app at a time holds the radio";
+        eprintln!("{why}");
+        // a hidden window has no stderr: the log file says why this start ended
+        log_to(&home);
+        log("station", why);
+        return Ok(1);
+    };
     log_to(&home);
     log(
         "station",
@@ -197,15 +241,25 @@ async fn run_main(argv: Vec<String>) -> Result<i32> {
     job!("vna", vna_step);
     job!("civ", civ_step);
     job!("link", link_step);
+    job!("unkey", unkey_step);
     let sig = wait_for_signal().await;
     if !stop.swap(true, Ordering::SeqCst) {
-        // WSJT-X and rigctld keep running: stopping the app (an update) must not drop the station off the air
+        // in the Linux image they are stopped with the app; elsewhere WSJT-X and rigctld keep running: stopping the app
+        // (an update) must not drop the station off the air
+        let everything_dies = p.name() == "linux";
         log(
             "station",
-            &format!("{sig}: stopping (WSJT-X and rigctld keep running)"),
+            &format!(
+                "{sig}: stopping ({})",
+                if everything_dies {
+                    "WSJT-X is halted and the radio unkeyed first"
+                } else {
+                    "WSJT-X and rigctld keep running"
+                }
+            ),
         );
         // an SSTV picture going out stops and the radio goes back to receive before anything closes
-        a.sstv_abort().await;
+        let _ = tokio::time::timeout(Duration::from_secs(30), a.shutdown(everything_dies)).await;
         p.close();
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
@@ -215,23 +269,26 @@ async fn run_main(argv: Vec<String>) -> Result<i32> {
 #[cfg(unix)]
 async fn wait_for_signal() -> &'static str {
     use tokio::signal::unix::{SignalKind, signal};
-    let (mut int, mut term) = (
+    let (mut int, mut term, mut hup) = (
         signal(SignalKind::interrupt()).expect("SIGINT"),
         signal(SignalKind::terminate()).expect("SIGTERM"),
+        signal(SignalKind::hangup()).expect("SIGHUP"),
     );
-    tokio::select! { _ = int.recv() => "SIGINT", _ = term.recv() => "SIGTERM" }
+    tokio::select! { _ = int.recv() => "SIGINT", _ = term.recv() => "SIGTERM", _ = hup.recv() => "SIGHUP" }
 }
 
 #[cfg(windows)]
 async fn wait_for_signal() -> &'static str {
-    use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_shutdown};
+    use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_logoff, ctrl_shutdown};
+    // (a logoff also reaches the app as WM_ENDSESSION, in platform/windows/power.rs)
+    let mut off = ctrl_logoff().expect("ctrl-logoff");
     let (mut c, mut b, mut cl, mut sh) = (
         ctrl_c().expect("ctrl-c"),
         ctrl_break().expect("ctrl-break"),
         ctrl_close().expect("ctrl-close"),
         ctrl_shutdown().expect("ctrl-shutdown"),
     );
-    tokio::select! { _ = c.recv() => "SIGINT", _ = b.recv() => "SIGBREAK", _ = cl.recv() => "SIGHUP", _ = sh.recv() => "SIGTERM" }
+    tokio::select! { _ = c.recv() => "SIGINT", _ = b.recv() => "SIGBREAK", _ = cl.recv() => "SIGHUP", _ = sh.recv() => "SIGTERM", _ = off.recv() => "logoff" }
 }
 
 #[tokio::main]

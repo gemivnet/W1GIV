@@ -4,6 +4,7 @@
 //
 //   w1giv-station pair --server http://host:8080 --code ABCD-EFGH     pair with the server (code from its Station page)
 //   w1giv-station run                                                   run (the installer and the image start this)
+//   w1giv-station supervise [--app PATH]                                run it, and again if it crashes (Windows)
 //   w1giv-station status                                                what it would report, without running
 //   w1giv-station self-test                                             checks the computer side works (CI uses it)
 //   w1giv-station open                                                  this station's page on the server, in the browser
@@ -12,10 +13,12 @@ import { spawn } from 'node:child_process';
 import { Agent, loop } from './agent.js';
 import { Client, ServerError } from './client.js';
 import { homeDir, readPairing } from './home.js';
+import { lockRun } from './runlock.js';
 import { pair, stationName } from './pair.js';
 import { VERSION } from './version.js';
 import { log, logTo } from './log.js';
 import type { Platform } from './platform/types.js';
+import { supervise } from './supervise.js';
 
 
 async function platform(): Promise<Platform> {
@@ -34,6 +37,17 @@ async function main(argv: string[]): Promise<number> {
   const [cmd = 'run', ...rest] = argv;
   const home = homeDir();
   if (cmd === 'version' || cmd === '--version') { console.log(VERSION); return 0; }
+  if (cmd === 'supervise') {
+    // (the installer asks an older app whether it can do this: an older one answers "unknown command")
+    if (rest.includes('--probe')) return 0;
+    const app = arg(rest, 'app') ?? process.execPath;
+    // (run from its source there is a script to name; the built app is the program itself)
+    const script = /\.(ts|js|mjs|cjs)$/.test(process.argv[1] ?? '') && app === process.execPath;
+    const stop = new AbortController();
+    for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'] as const) process.on(sig, () => stop.abort());
+    logTo(home);
+    return supervise(app, script ? [...process.execArgv, process.argv[1]!, 'run'] : ['run'], app, home, undefined, stop.signal);
+  }
   if (cmd === 'pair') {
     const server = arg(rest, 'server') ?? process.env.W1GIV_SERVER, code = arg(rest, 'code') ?? process.env.W1GIV_PAIR_CODE;
     if (!server || !code) { console.error('usage: w1giv-station pair --server http://host:8080 --code ABCD-EFGH'); return 2; }
@@ -74,20 +88,33 @@ async function main(argv: string[]): Promise<number> {
   }
   if (cmd !== 'run') { console.error(`unknown command ${cmd}`); return 2; }
   if (!pr) { console.error('not paired yet: run w1giv-station pair --server http://host:8080 --code ABCD-EFGH (the code is on the server\'s Station page)'); return 1; }
+  // held until this process ends (both apps take it: never two on one radio)
+  const running = await lockRun(home, (text) => console.error(text));
   logTo(home);
+  if (!running) {
+    const why = 'a station app is already running for this folder: one app at a time holds the radio';
+    console.error(why);
+    log('station', why);
+    return 1;
+  }
   log('station', `W1GIV station ${VERSION} on ${process.platform}, server ${pr.server}`);
   const p = await platform(), a = new Agent(p, new Client(pr.server, pr.token), VERSION, home);
   const stop = { stopped: false };
   const end = (sig: string) => {
     if (stop.stopped) return;
     stop.stopped = true;
-    // WSJT-X and rigctld keep running: stopping the app (an update) must not drop the station off the air
-    log('station', `${sig}: stopping (WSJT-X and rigctld keep running)`);
+    // in the Linux image they are stopped with the app; elsewhere WSJT-X and rigctld keep running: stopping the app (an
+    // update) must not drop the station off the air
+    const everythingDies = p.name === 'linux';
+    log('station', `${sig}: stopping (${everythingDies ? 'WSJT-X is halted and the radio unkeyed first' : 'WSJT-X and rigctld keep running'})`);
     // an SSTV picture going out stops and the radio goes back to receive before anything closes
-    void a.sstvAbort().finally(() => { p.close(); setTimeout(() => process.exit(0), 500); });
+    const late = new Promise<void>((r) => setTimeout(r, 30_000).unref());
+    void Promise.race([a.shutdown(everythingDies), late]).finally(() => { p.close(); setTimeout(() => process.exit(0), 500); });
   };
   process.on('SIGINT', () => end('SIGINT'));
   process.on('SIGTERM', () => end('SIGTERM'));
+  // a closed console window, or terminal
+  process.on('SIGHUP', () => end('SIGHUP'));
   loop('hello', () => a.helloStep(), stop);
   loop('radio-watch', () => a.watchStep(), stop);
   loop('rigctld', () => a.rigStep(), stop);
@@ -97,6 +124,7 @@ async function main(argv: string[]): Promise<number> {
   loop('vna', () => a.vnaStep(), stop);
   loop('civ', () => a.civStep(), stop);
   loop('link', () => a.linkStep(), stop);
+  loop('unkey', () => a.unkeyStep(), stop);
   return -1; // keep running
 }
 
