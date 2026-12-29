@@ -63,10 +63,7 @@ fn word_color(w: &Option<String>) -> &'static str {
     }
 }
 fn iso_of(ms: f64) -> String {
-    js_sys::Date::new(&ms.into())
-        .to_iso_string()
-        .as_string()
-        .unwrap_or_default()
+    iso_string(ms)
 }
 fn note(children: impl IntoView + 'static) -> impl IntoView {
     view! { <div style="font-size: 12px; color: var(--muted)">{children}</div> }
@@ -189,7 +186,7 @@ fn score_tile(
         view! {
         <div style="display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 10px">
             <span class="m" style=format!("white-space: nowrap; font-size: 40px; font-weight: 700; line-height: 1.1; color: {}", word_color(&j.word))>{sdb(j.db, " dB")}</span>
-            <span class="m" style="font-size: 15px; color: var(--ink-2)">{js(j.pct.unwrap())}"%"</span>
+            <span class="m" style="font-size: 15px; color: var(--ink-2)">{js(j.pct.unwrap_or(0.0))}"%"</span>
         </div>
         <div style="font-size: 13px">{standing(&j.word)}" (95% range "{sdb(j.lo, " dB")}" to "{sdb(j.hi, " dB")}")"</div> }.into_any()
     };

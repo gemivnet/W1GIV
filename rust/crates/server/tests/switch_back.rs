@@ -1,7 +1,8 @@
 //! The cutover and the way back (rust/SWITCH.md), with the real TypeScript server: one database, the units switched on
 //! one after another in the order of the plan. At every step the supervised pair writes to the log, is stopped, and the
 //! TypeScript server alone starts on what is there: it must show the same, change nothing by starting, and write on. The
-//! next step reads that back. Fakes only, on 127.0.0.1; the TypeScript servers cannot connect anywhere else. Needs `tsx`
+//! next step reads that back. Then the same for the Rust server alone (`W1GIV_SERVER=rust-only`), with settings and
+//! station profiles changed in it, and back to both other ways. Fakes only, on 127.0.0.1; the TypeScript servers cannot connect anywhere else. Needs `tsx`
 //! and `node`; `W1GIV_SKIP_CONTRACT=1` skips it on purpose. Invented data only.
 
 #[path = "support/harness.rs"]
@@ -22,6 +23,9 @@ use w1giv_core::wsjtx::types::{Decode, Status};
 const ORDER: [&str; 8] = [
     "solar", "psk", "spots", "lookup", "sats", "sync", "services", "radio",
 ];
+
+/// `World::start`: the Rust server with no TypeScript server at all.
+const ALONE: &str = "rust-only";
 
 const TLE: &str = "ISS (ZARYA)\r\n1 25544U 98067A   26342.22910186  .00008710  00000+0  16156-3 0  9993\r\n2 25544  51.6296 158.7492 0007309 107.1355 253.0434 15.49783396598736\r\n";
 
@@ -234,6 +238,11 @@ impl World {
                 c.args(ts);
                 c
             }
+            Some(ALONE) => {
+                let mut c = Command::new(env!("CARGO_BIN_EXE_w1giv-server"));
+                c.arg("serve");
+                c
+            }
             Some(_) => {
                 let mut c = Command::new(env!("CARGO_BIN_EXE_w1giv-server"));
                 c.args(["supervise", "node"]).args(ts);
@@ -246,7 +255,7 @@ impl World {
             .env("PORT", port.to_string())
             .stdout(out.try_clone().unwrap())
             .stderr(out);
-        if let Some(u) = units {
+        if let Some(u) = units.filter(|u| *u != ALONE) {
             c.env("W1GIV_TS_PORT", free_port().to_string())
                 .env("W1GIV_RUST_OWNS", u);
         }
@@ -258,6 +267,8 @@ impl World {
         // the front answers before the server behind it does: wait for one of its routes
         self.until(&run, "/api/version", |v| v["version"].is_string())
             .await;
+        // and for one only the server behind answers, when there is one
+        self.until(&run, "/api/wsjtx", |v| v.is_object()).await;
         run
     }
 
@@ -610,5 +621,88 @@ async fn each_unit_in_turn_and_back_to_typescript_alone() {
         !std::fs::read_to_string(w.dir.path().join("lotw.log"))
             .unwrap()
             .is_empty()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_server_alone_and_back_to_both_other_ways() {
+    if std::env::var("W1GIV_SKIP_CONTRACT").as_deref() == Ok("1") {
+        eprintln!("W1GIV_SKIP_CONTRACT=1: the switch-back test did NOT run");
+        return;
+    }
+    let w = world();
+    let ts = w.start("today", None).await;
+    w.write(&ts, "A").await;
+    let before = w.seen(&ts).await;
+    w.stop(ts);
+
+    let alone = w.start("alone", Some(ALONE)).await;
+    for ((path, ts), (_, rust)) in before.iter().zip(w.seen(&alone).await) {
+        assert_eq!(*ts, rust, "alone: {path}");
+    }
+    w.write(&alone, "AB").await;
+    for unit in ["sync", "services"] {
+        w.exercise(&alone, unit).await;
+    }
+    w.ok(
+        &alone,
+        "PUT",
+        "/api/settings",
+        Some(json!({ "HAMQTH_USERNAME": "n0call-alone" })),
+    )
+    .await;
+    w.ok(
+        &alone,
+        "POST",
+        "/api/stations",
+        Some(json!({ "name": "Cabin", "grid": "DN70aa", "state": "CO", "upload": false })),
+    )
+    .await;
+    let mut shown = w.seen(&alone).await;
+    let mut settings = w.ok(&alone, "GET", "/api/settings", None).await["settings"].clone();
+    w.stop(alone);
+
+    let others = ORDER[..ORDER.len() - 1].join(",");
+    let ways: [(&str, Option<&str>); 4] = [
+        ("back-typescript", None),
+        ("back-rust", Some(&others)),
+        ("alone-again", Some(ALONE)),
+        ("back-typescript-again", None),
+    ];
+    for (i, (name, units)) in ways.into_iter().enumerate() {
+        let tables = w.log_tables();
+        let run = w.start(name, units).await;
+        for ((path, was), (_, is)) in shown.iter().zip(w.seen(&run).await) {
+            assert_eq!(*was, is, "{name}: {path}");
+        }
+        assert_eq!(tables, w.log_tables(), "{name}: starting changed the log");
+        let now = w.ok(&run, "GET", "/api/settings", None).await["settings"].clone();
+        assert_eq!(settings, now, "{name}: the settings");
+        assert!(now.to_string().contains("n0call-alone"), "{name}: {now}");
+        let stations = w.ok(&run, "GET", "/api/stations", None).await.to_string();
+        assert!(stations.contains("\"Cabin\""), "{name}: {stations}");
+        // it works on: a contact, and a setting and a profile changed for the next way to find
+        w.write(&run, &"C".repeat(i + 3)).await;
+        w.ok(
+            &run,
+            "PUT",
+            "/api/settings",
+            Some(json!({ "HAMQTH_USERNAME": format!("n0call-alone-{i}") })),
+        )
+        .await;
+        w.ok(
+            &run,
+            "PUT",
+            "/api/stations/cabin",
+            Some(json!({ "name": "Cabin", "grid": "DN70aa", "state": "CO", "rig": format!("Example {i}"), "upload": false })),
+        )
+        .await;
+        shown = w.seen(&run).await;
+        settings = w.ok(&run, "GET", "/api/settings", None).await["settings"].clone();
+        w.stop(run);
+    }
+    assert_eq!(
+        w.count("SELECT COUNT(*) FROM pragma_integrity_check WHERE integrity_check <> 'ok'"),
+        0
     );
 }

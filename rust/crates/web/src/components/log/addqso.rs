@@ -31,10 +31,7 @@ pub struct Suggest {
     pub state: String,
 }
 fn today() -> String {
-    String::from(js_sys::Date::new_0().to_iso_string())
-        .chars()
-        .take(10)
-        .collect()
+    utc_iso().chars().take(10).collect()
 }
 
 #[component]

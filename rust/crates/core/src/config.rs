@@ -226,13 +226,52 @@ fn is_locator(g: &str) -> bool {
         && (b.len() == 4 || (f(b[4], b'X') && f(b[5], b'X')))
 }
 
+/// A `stations.yaml` text as the TypeScript server's YAML reads it: a byte order mark at the start is passed over,
+/// and an unquoted number with a leading zero is that number (007 is 7), where the library here keeps a string.
+fn document(text: &str) -> Result<Value, yaml_serde::Error> {
+    static LEADING_ZERO: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(^|[\s:\[\{,])([-+]?)(0[0-9]+(?:\.[0-9]*)?)").expect("a fixed pattern")
+    });
+    let text = text.trim_start_matches('\u{feff}');
+    let mut doc: Value = if text.trim().is_empty() {
+        return Ok(Value::Null);
+    } else {
+        yaml_serde::from_str(text)?
+    };
+    // the same text with those written without their zeros: a value that turns into a number was not quoted
+    let bare = LEADING_ZERO.replace_all(text, |c: &regex::Captures| {
+        let n: f64 = c[3].parse().unwrap_or(0.0);
+        format!("{}{}{n}", &c[1], &c[2])
+    });
+    if bare != text
+        && let Ok(other) = yaml_serde::from_str::<Value>(&bare)
+    {
+        numbers_from(&mut doc, &other);
+    }
+    Ok(doc)
+}
+
+/// Where `doc` has a string of digits with a leading zero and `bare` a number at the same place, the number.
+fn numbers_from(doc: &mut Value, bare: &Value) {
+    match (doc, bare) {
+        (Value::Sequence(a), Value::Sequence(b)) => {
+            for (a, b) in a.iter_mut().zip(b) {
+                numbers_from(a, b);
+            }
+        }
+        (Value::Mapping(a), Value::Mapping(b)) => {
+            for ((_, a), (_, b)) in a.iter_mut().zip(b) {
+                numbers_from(a, b);
+            }
+        }
+        (doc @ Value::String(_), bare @ Value::Number(_)) => *doc = bare.clone(),
+        _ => {}
+    }
+}
+
 /// The profiles of a `stations.yaml` text. Errors say which profile and what is wrong.
 pub fn parse_stations(text: &str) -> Result<Vec<Station>, ConfigError> {
-    let doc: Value = if text.trim().is_empty() {
-        Value::Null
-    } else {
-        yaml_serde::from_str(text).map_err(|e| ConfigError(format!("stations.yaml: {e}")))?
-    };
+    let doc = document(text).map_err(|e| ConfigError(format!("stations.yaml: {e}")))?;
     let default_call = doc
         .get("callsign")
         .filter(|v| !matches!(v, Value::Null))
@@ -451,5 +490,16 @@ mod tests {
         assert!(!real_day("2023-02-29"));
         assert!(!real_day("2024-2-29"));
         assert!(!real_day("2024-13-01"));
+    }
+
+    #[test]
+    fn leading_zeros_and_a_byte_order_mark_are_read_as_typescript_reads_them() {
+        let s = parse_stations("\u{feff}callsign: N0CALL\nstations:\n  - id: 007\n    name: 010\n    grid: DM79\n    county: '007'\n    rig: Model 007\n    antenna: \"a: 010\"\n    cq_zone: 04\n").unwrap();
+        let a = &s[0];
+        assert_eq!((a.id.as_str(), a.name.as_str()), ("7", "10"));
+        assert_eq!(a.county.as_deref(), Some("007"));
+        assert_eq!(a.rig.as_deref(), Some("Model 007"));
+        assert_eq!(a.antenna.as_deref(), Some("a: 010"));
+        assert_eq!(a.cq_zone, Some(Num(4.0)));
     }
 }

@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-groups=(services lotw feeds hub sstv owns rest)
+groups=(services lotw feeds hub sstv owns rest alone)
 services=(services_sync digital_fuzz digital_hub front_second hub_boost hub_round2 lookup_providers radio_round3
   rigs_contract spots_feed writes_routes) # services_sync 244, hub_round2 69, rigs_contract 52
 lotw=(lotw_sync writes_diff hub_page hub_radio hub_round2b json_numbers radio_refusals radio_round2 sats_sgp4
@@ -23,6 +23,7 @@ owns=(owns_table contests_feed digital_busy hub_halt locks_round3 qsl_contest ra
   sats_feed sstv_live stored_json_guard supervise) # owns_table 192, locks_round3 72, sats_feed 68
 rest=(contract digital_speed hub_held hub_job hub_live owns_internal pages_contract radio_review sats_contract
   setup_contract sstv_late station_routes) # radio_review 72, hub_live 69, sstv_late 55
+alone=(alone alone_answers alone_background alone_cli alone_faults alone_pages) # alone_cli 213, alone_answers 55
 
 check() {
   local bad=0 g t f listed=" " matrix want

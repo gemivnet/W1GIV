@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use w1giv_core::adif::{AdifRecord, parse_adif, write_adif};
 use w1giv_core::config::Station;
-use w1giv_core::log::{js_string, js_truthy};
+use w1giv_core::log::{JsDate, js_string, js_truthy, parse_js_date};
 use w1giv_core::qso::upload_problem;
 use w1giv_core::stations::{assign_station, new_qso_problems};
 
@@ -39,9 +39,8 @@ fn error(status: u16, m: impl Into<String>) -> Out {
 }
 
 fn id_of(s: &str) -> Option<i64> {
-    (!s.is_empty() && s.len() < 16 && s.bytes().all(|c| c.is_ascii_digit()))
-        .then(|| s.parse().ok())
-        .flatten()
+    // digits past an i64 name nothing, as the number JavaScript makes of them does
+    (!s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())).then(|| s.parse().unwrap_or(i64::MAX))
 }
 
 /// Which write route a request is (so the guard runs before it and the body is read).
@@ -307,7 +306,7 @@ fn budget(app: &AppState) -> std::time::Duration {
 
 /// Whether the body alone settles that the request is the TypeScript server's (a number too large for a double, or a
 /// body that is no object where the route wants one), so no transaction is taken for it.
-fn forwards_early(req: &Req, ct: Option<&str>, body: &[u8]) -> bool {
+fn forwards_early(app: &AppState, req: &Req, ct: Option<&str>, body: &[u8]) -> bool {
     let text = String::from_utf8_lossy(body);
     let parsed = if is_json(ct) || req.path.starts_with("/api/qsos/") {
         Some(w1giv_core::jsutil::from_js::<Value>(if text.is_empty() {
@@ -320,13 +319,11 @@ fn forwards_early(req: &Req, ct: Option<&str>, body: &[u8]) -> bool {
     };
     match parsed {
         Some(Err(e)) => matches!(bad_json(&e), Out::Forward),
-        Some(Ok(v)) => {
-            req.method == Method::PUT
-                && req.path.starts_with("/api/qsos/")
-                && !v.is_object()
-                && !text.is_empty()
+        // an edit that is nothing: refused in TypeScript's own words, while it is there to say them
+        Some(Ok(Value::Null)) => {
+            !app.only && req.method == Method::PUT && req.path.starts_with("/api/qsos/")
         }
-        None => false,
+        _ => false,
     }
 }
 
@@ -340,8 +337,22 @@ fn reads_only(req: &Req) -> bool {
 
 const FAILED: &str = "the request failed inside the server; see its log";
 
+/// An edit of a QSO whose time this server does not read.
+fn loose_time(app: &AppState, req: &Req, body: &[u8]) -> bool {
+    req.method == Method::PUT
+        && (req.path.starts_with("/api/qsos/") || req.path.starts_with("/api/logentry/"))
+        && serde_json::from_slice::<Value>(body)
+            .ok()
+            .and_then(|v| v.get("time")?.as_str().map(String::from))
+            .is_some_and(|t| matches!(parse_js_date(&t, app.tz().as_deref()), JsDate::Unsupported))
+}
+
 /// A write request, answered here or handed back.
 pub async fn write(app: &Arc<AppState>, req: &Req, ct: Option<String>, body: Vec<u8>) -> Out {
+    // a time only JavaScript's looser reader takes: with no TypeScript server to hand it to, it is refused in words
+    if app.only && loose_time(app, req, &body) {
+        return error(422, "time: not a date (use the form 2026-06-01T12:00:00Z)");
+    }
     let a = app.clone();
     let q = Req {
         method: req.method.clone(),
@@ -350,7 +361,7 @@ pub async fn write(app: &Arc<AppState>, req: &Req, ct: Option<String>, body: Vec
     };
     let started = std::time::Instant::now();
     let budget = budget(app);
-    if wants_tx(&q) && forwards_early(&q, ct.as_deref(), &body) {
+    if wants_tx(&q) && forwards_early(app, &q, ct.as_deref(), &body) {
         return Out::Forward;
     }
     let _held = if reads_only(&q) || is_import(&q) {
@@ -665,9 +676,14 @@ fn run(app: &AppState, log: &Log, req: &Req, ct: Option<&str>, body: &[u8]) -> O
                 Ok(b) => b,
                 Err(e) => return bad_json(&e),
             };
-            if !b.is_object() {
-                return Out::Forward;
+            // TypeScript reads nothing from a list, a number or a text: an edit that changes no field
+            if b.is_null() {
+                if !app.only {
+                    return Out::Forward;
+                }
+                return error(422, "send JSON");
             }
+            let b = if b.is_object() { b } else { json!({}) };
             edit_route(log, &qrz, id, &b, false)
         }
         ("POST", "/api/import") => {

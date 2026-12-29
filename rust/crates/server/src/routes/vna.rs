@@ -83,9 +83,8 @@ fn now_ms() -> i64 {
 
 /// An id of the path (`\d+`), short enough that JavaScript's number and SQLite's are the same.
 fn id_of(s: &str) -> Option<i64> {
-    (!s.is_empty() && s.len() < 16 && s.bytes().all(|c| c.is_ascii_digit()))
-        .then(|| s.parse().ok())
-        .flatten()
+    // digits past an i64 name nothing, as the number JavaScript makes of them does
+    (!s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())).then(|| s.parse().unwrap_or(i64::MAX))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -599,7 +598,12 @@ fn body_of(ct: Option<&str>, body: &[u8]) -> R<Value> {
 /// `obj(c)`: an object (or array) from either form of body.
 fn object_body(ct: Option<&str>, body: &[u8]) -> R<Value> {
     let v = match body_of(ct, body)? {
-        Value::String(s) => serde_json::from_str(if s.is_empty() { "{}" } else { &s })?,
+        Value::String(s) => match serde_json::from_str(if s.is_empty() { "{}" } else { &s }) {
+            Ok(v) => v,
+            // an escape JavaScript may read and this does not: not refused in its words
+            Err(e) if s.contains("\\u") => return Err(e.into()),
+            Err(_) => return refuse("expected a JSON body"),
+        },
         v => v,
     };
     Ok(if v.is_object() || v.is_array() {

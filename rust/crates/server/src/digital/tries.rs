@@ -115,7 +115,7 @@ pub fn in_log(cx: &Ctx, call: &str, band: &str, from: i64, to: i64) -> R<bool> {
     let yes = row(
         cx.c,
         "SELECT 1 FROM qsos WHERE call = ? AND upper(band) = ? AND ts >= ? AND ts <= ?
-         AND coalesce(json_extract(fields, '$.APP_W1GIV_BUSTED'), '') != 'Y'",
+         AND coalesce(json_extract(iif(json_valid(fields), fields, NULL), '$.APP_W1GIV_BUSTED'), '') != 'Y'",
         params![
             call,
             band,

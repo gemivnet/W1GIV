@@ -98,14 +98,7 @@ pub fn SoundsButton(
 
 /// HH:MM:SS UTC of a time in ms.
 fn utc_iso_of(ms: f64) -> String {
-    js_sys::Date::new(&ms.into())
-        .to_iso_string()
-        .as_string()
-        .unwrap_or_default()
-        .chars()
-        .skip(11)
-        .take(8)
-        .collect()
+    iso_string(ms).chars().skip(11).take(8).collect()
 }
 
 const KEYS: [(&str, &str); 4] = [

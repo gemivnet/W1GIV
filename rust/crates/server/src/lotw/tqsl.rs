@@ -517,18 +517,16 @@ pub fn export_backup(
     cfg: &Cfg,
     out: &Path,
     p12_password: &str,
-    call: &str,
+    call: Option<&str>,
 ) -> Result<RunResult, SyncError> {
     let Some(key) = cfg.key_password.as_deref() else {
         return Err(SyncError("TQSL_KEY_PASSWORD is not set".into()));
     };
+    let mut args = vec!["export".to_string(), out.to_string_lossy().into_owned()];
+    args.extend(call.map(str::to_string));
     run(
         &cfg.helper,
-        &[
-            "export".to_string(),
-            out.to_string_lossy().into_owned(),
-            call.to_string(),
-        ],
+        &args,
         &tqsl_env(
             cfg,
             &[("TQSL_KEY_PASSWORD", key), ("P12_PASSWORD", p12_password)],

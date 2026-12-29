@@ -73,7 +73,8 @@ fn refs(s: &str) -> Vec<(usize, usize)> {
     let b = s.as_bytes();
     let mut out = vec![];
     let mut i = 0;
-    let lower = s.to_lowercase();
+    // byte for byte as long as `s`: its places are cut out of `s`
+    let lower = s.to_ascii_lowercase();
     while i < b.len() {
         if b[i] == b'9'
             && s[i..].starts_with("97.")

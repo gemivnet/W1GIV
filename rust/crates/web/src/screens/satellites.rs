@@ -122,8 +122,8 @@ fn SkyPlot(p: SatPass, track: Vec<TrackPoint>, now: Signal<f64>) -> impl IntoVie
         .map(|(i, (x, y))| format!("{}{:.1} {:.1}", if i > 0 { 'L' } else { 'M' }, x, y))
         .collect::<Vec<_>>()
         .join(" ");
-    let (rx, ry) = pts[0];
-    let (sx, sy) = pts[pts.len() - 1];
+    let (rx, ry) = pts.first().copied().unwrap_or_default();
+    let (sx, sy) = pts.last().copied().unwrap_or_default();
     let (px, py) = xy(p.max_az, p.max_el);
     let label = format!(
         "Sky plot: {} rises in the {}, peaks at {} degrees, sets in the {}",
@@ -474,12 +474,7 @@ pub fn Satellites() -> impl IntoView {
         if sel.get().is_some() {
             format!(
                 "Doppler tracking can be armed from {} UTC, 15 minutes before AOS. The rig stays yours until then.",
-                hhmm(
-                    &js_sys::Date::new(&arm_from.get().into())
-                        .to_iso_string()
-                        .as_string()
-                        .unwrap_or_default()
-                )
+                hhmm(&iso_string(arm_from.get()))
             )
         } else {
             String::new()

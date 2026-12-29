@@ -752,16 +752,17 @@ pub fn start(app: &Arc<AppState>) {
     }
     let (record_tx, record_rx) = mpsc::channel(10_000);
     tokio::spawn(record(app.clone(), record_rx));
-    let var = |k: &str| app.settings.var(k);
+    // as the Settings page set them, when the environment does not
+    let var = |k: &str| app.settings.effective(k);
     let mut feeds = vec![];
-    let cluster = var("W1GIV_DXCLUSTER").unwrap_or(CLUSTER);
+    let cluster = var("W1GIV_DXCLUSTER");
+    let cluster = cluster.as_deref().unwrap_or(CLUSTER);
     if !call.is_empty() && !["", "off", "0"].contains(&cluster) {
         feeds.push((Source::Cluster, host_port(cluster, 23.0)));
     }
-    if !call.is_empty() && var("W1GIV_RBN") == Some("1") {
-        let at = var("W1GIV_RBN_ADDR")
-            .filter(|v| !v.is_empty())
-            .unwrap_or(RBN);
+    if !call.is_empty() && var("W1GIV_RBN").as_deref() == Some("1") {
+        let at = var("W1GIV_RBN_ADDR").filter(|v| !v.is_empty());
+        let at = at.as_deref().unwrap_or(RBN);
         feeds.push((Source::Rbn, host_port(at, 7000.0)));
     }
     for (source, (host, port)) in feeds {
@@ -784,11 +785,10 @@ pub fn start(app: &Arc<AppState>) {
         };
         tokio::spawn(feed.run());
     }
-    if var("W1GIV_POTA") != Some("0") {
+    if var("W1GIV_POTA").as_deref() != Some("0") {
         let url = var("W1GIV_POTA_URL")
             .filter(|v| !v.is_empty())
-            .unwrap_or(POTA)
-            .to_string();
+            .unwrap_or_else(|| POTA.to_string());
         {
             let mut m = mem(app);
             m.status.pota.enabled = true;

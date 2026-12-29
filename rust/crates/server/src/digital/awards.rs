@@ -211,7 +211,7 @@ fn need(cx: &Ctx) -> R<Arc<Need>> {
     let all = rows(
         cx.c,
         &format!(
-            "SELECT call, band, ts FROM qsos WHERE coalesce(json_extract(fields, '$.APP_W1GIV_BUSTED'), '') != 'Y'{filter} ORDER BY ts"
+            "SELECT call, band, ts FROM qsos WHERE coalesce(json_extract(iif(json_valid(fields), fields, NULL), '$.APP_W1GIV_BUSTED'), '') != 'Y'{filter} ORDER BY ts"
         ),
         rusqlite::params_from_iter(ids.iter().flatten()),
         |r| Ok((text(r, 0)?, text(r, 1)?, text(r, 2)?)),

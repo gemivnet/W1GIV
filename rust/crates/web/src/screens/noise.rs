@@ -311,7 +311,7 @@ fn ScanChart(d: ScanDetail) -> impl IntoView {
     if let Some(g) = segs.last() {
         ends.push(("Your floor".into(), y(g.floor), true));
     }
-    ends.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+    ends.sort_by(|a, b| a.1.total_cmp(&b.1));
     for i in 1..ends.len() {
         ends[i].1 = ends[i].1.max(ends[i - 1].1 + 14.0);
     }
@@ -669,11 +669,11 @@ fn LogChart(series: Vec<LogPoint>, ref_db: f64) -> impl IntoView {
                     hover.set(Some(best));
                 } />
             </svg>
-            {move || hover.get().map(|i| { let p = pts[i].clone(); view! { <div class="ss-panel" role="tooltip" style=tip_style(x(p.at))>
+            {move || hover.get().and_then(|i| pts.get(i).cloned()).map(|p| view! { <div class="ss-panel" role="tooltip" style=tip_style(x(p.at))>
                 <div style="font-weight: 700">{intl(p.at, "", r#"{"weekday":"short","hour":"numeric","minute":"2-digit"}"#)}</div>
                 <div>{s_meter(p.db)}", about "{dbm(p.db)}" dBm"</div>
                 {p.setup.clone().filter(|s| !s.is_empty()).map(|s| view! { <div style="color: var(--muted)">{s}</div> })}
-            </div> } })}
+            </div> })}
         </div></div>
     }.into_any()
 }

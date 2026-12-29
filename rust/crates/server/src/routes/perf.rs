@@ -50,9 +50,7 @@ pub fn is_path(app: &AppState, p: &str) -> bool {
 /// `/api/perf/variants/<digits>`.
 fn variant_id(p: &str) -> Option<i64> {
     let i = p.strip_prefix("/api/perf/variants/")?;
-    (!i.is_empty() && i.len() < 16 && i.bytes().all(|c| c.is_ascii_digit()))
-        .then(|| i.parse().ok())
-        .flatten()
+    (!i.is_empty() && i.bytes().all(|c| c.is_ascii_digit())).then(|| i.parse().unwrap_or(i64::MAX))
 }
 
 pub fn is_write(req: &Req) -> bool {
@@ -981,13 +979,22 @@ pub async fn write(app: &Arc<AppState>, req: &Req, ct: Option<&str>, body: Vec<u
                 .trim()
                 .eq_ignore_ascii_case("application/json")
         });
-        let Some(value) = std::str::from_utf8(&body)
-            .ok()
-            .filter(|_| json_type)
-            .and_then(|t| serde_json::from_str::<Value>(t).ok())
-        else {
-            return Out::Forward;
+        // `obj(c)`: a text body, an empty one, a number or null is refused; a list has none of the fields
+        let value = if !json_type || body.is_empty() {
+            Value::Null
+        } else {
+            match std::str::from_utf8(&body)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(t).ok())
+            {
+                Some(Value::Array(_)) => Value::Object(serde_json::Map::new()),
+                Some(v) => v,
+                None => return Out::Forward,
+            }
         };
+        if !value.is_object() {
+            return reply(400, json!({ "error": "send JSON" }));
+        }
         let Some(stations) = app.stations() else {
             return Out::Forward;
         };

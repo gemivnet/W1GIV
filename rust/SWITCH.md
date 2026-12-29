@@ -1,7 +1,7 @@
 # Switching a server over to the Rust front door
 
 For the operator. The image holds both programs. With today's settings it runs the TypeScript server alone, exactly as
-before. Two settings in `.env` change that:
+before. Two settings in `.env` change that (step 9 below is a third way, with no TypeScript server):
 
 ```
 W1GIV_SERVER=rust            # the Rust server takes the port, the TypeScript server runs behind it on loopback
@@ -74,6 +74,31 @@ If anything is wrong: Halt, switch the radio off if it does not return to receiv
 
 If the Rust server is killed while it is keying, nothing unkeys the radio until the container is up again (a few
 seconds; the server then resumes unkeying a tune). This is one more reason the operator is there for this step.
+
+## Step 9, the Rust server alone: only after the radio unit has proven itself
+
+```
+W1GIV_SERVER=rust-only       # one program, no Node: every part on, nothing forwarded
+```
+
+Take this step only when step 8 has run for a while with nothing wrong. It is never the default. `W1GIV_RUST_OWNS` is
+ignored, and the radio's rules are those of step 8: be at the station for the first start, with auto-tune off.
+
+What changes:
+
+- The pages at `/` are the Rust ones; old `/next/` links still work. `W1GIV_PAGES=react` keeps the pages you know.
+- The server writes `stations.yaml` (comments kept), `settings.json` and `secret.key` itself. Both other ways read them.
+- Restart in Settings ends the program and docker starts it again, with the same refusals as before.
+- The command line is `docker compose exec w1giv w1giv-server <command>`; `w1giv <command>` (TypeScript) still works too.
+- If something this server cannot read exactly is stored or sent, it refuses that request in words and writes nothing.
+
+The first start on a log TypeScript has not used since an upgrade does the same migrations, with the same copy in
+`backups/` first. Going back is the same as at every step: set `W1GIV_SERVER=rust` with the full list, or remove it.
+One thing first: this server leaves contacts where they are when a changed `stations.yaml` would take more than 25 of them
+(or 5% of the log) off their station at once, and says so in its log and on the Events list. TypeScript does not hold
+them back and would also take them off QRZ, so put `stations.yaml` right before going back.
+`tests/switch_back.rs` does that both ways after contacts, settings and a station profile were changed by the server
+alone, and `scripts/image-smoke.sh` does it with the image. Neither covers real services or a real radio.
 
 ## Is the station idle? (with the radio on the Rust server)
 

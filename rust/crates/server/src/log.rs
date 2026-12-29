@@ -4,6 +4,7 @@
 //! writes it. `tests/writes_diff.rs` runs both implementations side by side and compares every table.
 
 use crate::db::{self, QsoRow, has_table, parse_record};
+use crate::services::common::MASS_DELETE;
 use rusqlite::types::{Value as Sql, ValueRef};
 use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use serde_json::{Map, Value, json};
@@ -16,6 +17,7 @@ use w1giv_core::qso::{
     mode_group,
 };
 use w1giv_core::records::{Row as RecRow, qrz_adif, qrz_fields, sha1_hex};
+use w1giv_core::stations::UNASSIGNED;
 use w1giv_core::stations::{assign_station, local_day};
 
 /// Why a log operation did not happen. Nothing was changed.
@@ -643,7 +645,7 @@ impl<'a> Log<'a> {
             .map(|i| Sql::Integer(*i))
             .collect();
         let out = format!(
-            "(json_extract(fields, '$.APP_W1GIV_BUSTED') = 'Y' OR (ts < '{}' AND qrz_logid IS NULL))",
+            "(json_extract(iif(json_valid(fields), fields, NULL), '$.APP_W1GIV_BUSTED') = 'Y' OR (ts < '{}' AND qrz_logid IS NULL))",
             self.qrz_from
         );
         changed += self.c.execute(
@@ -665,6 +667,9 @@ impl<'a> Log<'a> {
             &args,
         )?;
         for r in rows {
+            if !r.readable() {
+                continue;
+            }
             let Some(st) = self.station(&r.station) else {
                 continue;
             };
@@ -743,7 +748,18 @@ impl<'a> Log<'a> {
     /// write lock; it is taken only when something has to be written, and each such row is read again inside it
     /// (one a program changed in between is worked out afresh), so nothing to change takes no lock at all.
     pub fn reassign(&self) -> R<(usize, usize)> {
-        let rows = self.qso_where("SELECT * FROM qsos", &[])?;
+        self.reassign_with(false)
+    }
+
+    /// `unassign`: a person asked for it (`w1giv-server reassign --allow-unassign`). Without that, more than 25
+    /// contacts (or 5% of the log) about to lose their station at once stay where they are, with their copies at QRZ:
+    /// that is more likely a profile lost or mistyped in stations.yaml than what anyone meant.
+    pub fn reassign_with(&self, unassign: bool) -> R<(usize, usize)> {
+        let mut rows = self.qso_where("SELECT * FROM qsos", &[])?;
+        let total = rows.len();
+        // a damaged contact stays exactly as it is
+        rows.retain(QsoRow::readable);
+        self.note_damaged()?;
         let mut held: std::collections::BTreeMap<i64, Value> = Default::default();
         let mut todo: Vec<(QsoRow, Change)> = vec![];
         for r in rows {
@@ -755,6 +771,14 @@ impl<'a> Log<'a> {
                 todo.push((r, c));
             }
         }
+        let loses = |r: &QsoRow, c: &Change| c.0 == UNASSIGNED && r.station != UNASSIGNED;
+        let lost = todo.iter().filter(|(r, c)| loses(r, c)).count();
+        let many = MASS_DELETE.max((total as f64 * 0.05).ceil() as usize);
+        let keep = !unassign && lost > many;
+        if keep {
+            todo.retain(|(r, c)| !loses(r, c));
+        }
+        self.note_kept(if keep { lost } else { 0 })?;
         let before: usize = self
             .get_state("reassign.held")
             .map(|v| jsutil::number(&v))
@@ -771,6 +795,7 @@ impl<'a> Log<'a> {
                 // read again under the lock: a row changed meanwhile is worked out afresh
                 match self.qso(seen.id)? {
                     None => continue,
+                    Some(now) if !now.readable() => continue,
                     Some(now) => {
                         let same = now.fields == seen.fields
                             && now.defaults == seen.defaults
@@ -785,8 +810,8 @@ impl<'a> Log<'a> {
                                 held.insert(now.id, h);
                             }
                             match c {
-                                Some(c) => change = c,
-                                None => continue,
+                                Some(c) if !(keep && loses(&now, &c)) => change = c,
+                                _ => continue,
                             }
                         }
                     }
@@ -834,6 +859,39 @@ impl<'a> Log<'a> {
         Ok((changed, held.len()))
     }
 
+    /// An event naming the contacts that cannot be read, when the list changes.
+    pub fn note_damaged(&self) -> R<()> {
+        let ids = db::damaged_ids(self.c)?;
+        let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        if self.get_state("damaged.ids").unwrap_or_default() == list {
+            return Ok(());
+        }
+        self.set_state("damaged.ids", &list)?;
+        if !ids.is_empty() {
+            let words = db::damaged_words(&ids);
+            tracing::warn!("{words}");
+            self.event("damaged", false, &words, None)?;
+        }
+        Ok(())
+    }
+
+    /// Say once how many contacts a reassign left on their station, and again when the number changes.
+    fn note_kept(&self, kept: usize) -> R<()> {
+        let before = self.get_state("reassign.kept");
+        if before.as_deref().unwrap_or("0") == kept.to_string() {
+            return Ok(());
+        }
+        self.set_state("reassign.kept", &kept.to_string())?;
+        if kept > 0 {
+            let words = format!(
+                "{kept} QSOs would lose their station with the profiles as they are now; they were left where they are and nothing was taken off QRZ. If that is right, run w1giv-server reassign --allow-unassign"
+            );
+            tracing::warn!("{words}");
+            self.event("reassign", false, &words, None)?;
+        }
+        Ok(())
+    }
+
     /// `Log.lotwWins`: rows merged before LoTW's confirmation fields won take them from the confirming LoTW record.
     pub fn lotw_wins(&self) -> R<usize> {
         let mut st = self.c.prepare(
@@ -847,9 +905,11 @@ impl<'a> Log<'a> {
         let mut n = 0;
         for (id, fields, qslf) in rows {
             let Some(qslf) = qslf else { continue };
-            let mut f = parse_record(&fields)?;
+            let (Ok(mut f), Ok(qsl)) = (parse_record(&fields), parse_record(&qslf)) else {
+                continue;
+            };
             let before = record_json(&sort_keys(&f));
-            apply_lotw_qsl(&mut f, &parse_record(&qslf)?);
+            apply_lotw_qsl(&mut f, &qsl);
             let after = record_json(&sort_keys(&f));
             if after == before {
                 continue;
@@ -900,7 +960,7 @@ impl<'a> Log<'a> {
     pub fn requeue_stuck(&self, older_than_hours: i64) -> R<usize> {
         let cutoff = iso_from_ms(self.now_ms - older_than_hours * 3_600_000);
         Ok(self.c.execute(
-            "UPDATE qsos SET lotw_status = 'new' WHERE lotw_status = 'uploaded' AND lotw_uploaded_at < ? AND COALESCE(json_extract(fields, '$.APP_W1GIV_BUSTED'), '') != 'Y'",
+            "UPDATE qsos SET lotw_status = 'new' WHERE lotw_status = 'uploaded' AND lotw_uploaded_at < ? AND COALESCE(json_extract(iif(json_valid(fields), fields, NULL), '$.APP_W1GIV_BUSTED'), '') != 'Y'",
             [cutoff],
         )?)
     }
@@ -1997,6 +2057,8 @@ impl<'a> Log<'a> {
                 &format!("QSO {id} ({call}) put back after a delete"),
                 Some(&json!({ "id": id })),
             )?;
+            // one put back as damaged as it was deleted is named at once
+            self.note_damaged()?;
             Ok(id)
         })();
         match done {

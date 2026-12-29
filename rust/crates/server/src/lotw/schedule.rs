@@ -1,7 +1,7 @@
 //! The nightly schedule, the catch-up after a restart, the retries after a network failure and the inbox timer:
 //! `schedule`, `catchUp`, `retryLater`, `missedSync` and `watchInbox` of `src/server.ts`.
 
-use super::inbox::{InboxResult, process_inbox};
+use super::inbox::{ByHand, InboxResult, process_inbox, process_inbox_with};
 use super::job::{Outcome, is_running, run_sync};
 use super::upload::{By, Waiting, only_capped, waiting_retry};
 use super::{Cfg, now_ms};
@@ -435,15 +435,23 @@ fn sync_waiting(app: &Arc<AppState>, what: &str) {
 
 /// A certificate uploaded on the page: `place` puts the file in the inbox and gives its name, then the inbox is read,
 /// with the watcher kept out so this request is the one that installs it. The name and what `processInbox` said.
+/// `p12_password`: the one typed with a .p12.
 pub fn install_now(
     app: &Arc<AppState>,
+    p12_password: Option<String>,
     place: impl FnOnce() -> Result<String, String>,
 ) -> Result<(String, Vec<InboxResult>), String> {
     let cfg = Cfg::load(app);
     let _one = app.inbox.blocking_lock();
     let name = place()?;
-    let done = with_log(app, |l| process_inbox(&cfg, l).map_err(|e| e.0))
-        .ok_or("the log cannot be opened")??;
+    let by_hand = ByHand {
+        file: name.clone(),
+        p12_password,
+    };
+    let done = with_log(app, |l| {
+        process_inbox_with(&cfg, l, Some(&by_hand)).map_err(|e| e.0)
+    })
+    .ok_or("the log cannot be opened")??;
     Ok((name, done))
 }
 

@@ -90,12 +90,13 @@ fn source(s: &str) -> String {
 /// 14.074.000 from MHz text.
 fn freq(f: &str) -> String {
     match f.parse::<f64>() {
-        Ok(m) => {
+        // "inf" and "nan" are numbers to the parser and have no point
+        Ok(m) if m.is_finite() => {
             let s = format!("{m:.6}");
             let (a, b) = s.split_once('.').unwrap();
             format!("{a}.{}.{}", &b[..3], &b[3..6])
         }
-        Err(_) => f.to_string(),
+        _ => f.to_string(),
     }
 }
 

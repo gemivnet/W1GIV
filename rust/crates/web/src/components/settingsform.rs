@@ -2,13 +2,43 @@
 //! never shown (only that it is set, and its last four characters), and every change is saved at once with its checks
 //! (web/src/components/SettingsForm.tsx).
 use crate::{
-    api::setup::{self, Setting},
+    api::{
+        ApiError, ApiResult,
+        setup::{self, Saved, Setting},
+    },
     ui::*,
     util::*,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Saves; when the server says its key file is lost, asks first whether to make a new one.
+pub async fn save_asking(changes: &BTreeMap<String, Option<String>>) -> ApiResult<Saved> {
+    let lost = |x: &ApiError| {
+        x.body
+            .as_ref()
+            .is_some_and(|b| b["secretKeyLost"].as_bool() == Some(true))
+    };
+    match setup::save(changes).await {
+        Err(x) if lost(&x) => {
+            let body = "secret.key in the data folder is missing or unusable, so the saved passwords and keys cannot be opened. If you have a backup of it, cancel and put it back. A new key saves what you just typed; every other saved password and key then has to be typed again, including the certificate key passphrase.";
+            if confirm(ask_body(
+                "Make a new secret key?",
+                body,
+                "Make a new key",
+                true,
+            ))
+            .await
+            {
+                setup::save_with_new_key(changes).await
+            } else {
+                Err(x)
+            }
+        }
+        other => other,
+    }
+}
 
 #[component]
 pub fn SettingsForm(
@@ -51,7 +81,7 @@ pub fn SettingsForm(
         err.set(String::new());
         let rows3 = rows2.clone();
         spawn_local(async move {
-            match setup::save(&changes).await {
+            match save_asking(&changes).await {
                 Ok(r) => {
                     draft.sset(Default::default());
                     clear.sset(Default::default());

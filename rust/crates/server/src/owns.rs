@@ -62,6 +62,9 @@ pub fn owned_units(v: Option<&str>) -> Result<Vec<String>, String> {
 
 /// This server is set to run `unit`.
 pub fn configured(app: &AppState, unit: &str) -> bool {
+    if app.only {
+        return UNITS.contains(&unit);
+    }
     owned_units(app.settings.var("W1GIV_RUST_OWNS"))
         .map(|u| u.iter().any(|x| x == unit))
         .unwrap_or(false)
@@ -188,6 +191,10 @@ pub enum Agreed {
 /// At start: a list that is not valid, or one the TypeScript server answers with that differs, stops the start.
 /// Asked with an empty list too: the other server may be leaving something to this one.
 pub fn check_agree(app: &AppState) -> Result<Agreed, String> {
+    // there is nobody to agree with
+    if app.only {
+        return Ok(Agreed::Yes);
+    }
     let mine = owned_units(app.settings.var("W1GIV_RUST_OWNS"))?;
     let Some(token) = app
         .settings
@@ -406,6 +413,9 @@ fn tell(app: &AppState, problem: &Problem) {
 /// From then on: start the owned loops when the lists are first confirmed, hold new work back while they differ, and say
 /// what is wrong. It never stops the server. Asked every 10 s (`W1GIV_OWNS_CHECK_MS`), every second until confirmed.
 pub fn watch(app: Arc<AppState>, agreed: Agreed, serving: AbortHandle) {
+    if app.only {
+        return;
+    }
     let every = app
         .settings
         .var("W1GIV_OWNS_CHECK_MS")

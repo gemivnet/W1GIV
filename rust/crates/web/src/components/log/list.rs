@@ -48,7 +48,7 @@ pub fn list_params(search: &str) -> Vec<(&'static str, String)> {
         (
             "since",
             if view == "month" {
-                String::from(month.to_iso_string())
+                iso_string(month.get_time())
             } else {
                 String::new()
             },

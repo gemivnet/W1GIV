@@ -117,9 +117,8 @@ pub fn bad<T>(m: impl Into<String>) -> R<T> {
 
 /// A number from a path: digits only, and small enough to be exact.
 pub fn id_of(s: &str) -> Option<i64> {
-    (!s.is_empty() && s.len() < 16 && s.bytes().all(|c| c.is_ascii_digit()))
-        .then(|| s.parse().ok())
-        .flatten()
+    // digits past an i64 name nothing, as the number JavaScript makes of them does
+    (!s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())).then(|| s.parse().unwrap_or(i64::MAX))
 }
 
 fn plain_text(v: &Value) -> bool {

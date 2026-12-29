@@ -141,7 +141,7 @@ fn def_of(s: &Session) -> R<&'static ContestDef> {
 fn scored(cx: &Cx, s: &Session) -> R<Vec<ContestQso>> {
     let d = def_of(s)?;
     let mut st = cx.c().prepare(
-        "SELECT c.*, (m.id IS NOT NULL AND json_extract(m.fields, '$.APP_W1GIV_BUSTED') IS NULL) AS kept FROM contest_qsos c
+        "SELECT c.*, (m.id IS NOT NULL AND json_extract(iif(json_valid(m.fields), m.fields, NULL), '$.APP_W1GIV_BUSTED') IS NULL) AS kept FROM contest_qsos c
     LEFT JOIN qsos m ON m.id = COALESCE(c.qso_id, (SELECT x.id FROM qsos x WHERE x.call = c.call AND x.band = c.band AND ABS(strftime('%s', x.ts) - strftime('%s', c.ts)) <= 120 LIMIT 1)) WHERE c.session = ? ORDER BY c.ts, c.id",
     )?;
     let mut q = st.query([s.id])?;

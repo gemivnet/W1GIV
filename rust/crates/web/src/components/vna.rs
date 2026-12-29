@@ -219,9 +219,9 @@ fn SwrPlot(
                 let ticks: Vec<f64> = (0..nt).map(|i| lo + (span * i as f64) / (nt as f64 - 1.0)).collect();
                 let mut best: Option<(f64, f64)> = None;
                 if let Some(n) = curves.iter().find(|c| c.role == "now") {
-                    for (i, f) in n.f.iter().enumerate() {
-                        if *f >= lo && *f <= hi && best.map_or(true, |b| n.swr[i] < b.1) {
-                            best = Some((*f, n.swr[i]));
+                    for (f, s) in n.f.iter().zip(n.swr.iter()) {
+                        if *f >= lo && *f <= hi && best.map_or(true, |b| *s < b.1) {
+                            best = Some((*f, *s));
                         }
                     }
                 }
@@ -242,7 +242,7 @@ fn SwrPlot(
                 let grid_d = SWR_TICKS.into_iter().filter(|t| *t <= top).map(|t| format!("M{} {:.1}H{}", x0, y(t), x1)).collect::<Vec<_>>().join(" ");
                 let mk = markers.get_value().into_iter().filter(|m| *m >= lo && *m <= hi).map(|m| view! { <path d=format!("M{:.1} {}V{}", x(m), y0, y1) stroke="var(--line-strong)" stroke-dasharray="3 3" /> }).collect_view();
                 let curve_views = curves.iter().rev().map(|c| {
-                    let d = c.f.iter().enumerate().filter(|(_, f)| **f >= lo && **f <= hi).enumerate().map(|(i, (j, f))| format!("{}{:.1} {:.1}", if i > 0 { "L" } else { "M" }, x(*f), y(c.swr[j]))).collect::<Vec<_>>().join(" ");
+                    let d = c.f.iter().enumerate().filter(|(_, f)| **f >= lo && **f <= hi).filter_map(|(j, f)| c.swr.get(j).map(|s| (f, *s))).enumerate().map(|(i, (f, s))| format!("{}{:.1} {:.1}", if i > 0 { "L" } else { "M" }, x(*f), y(s))).collect::<Vec<_>>().join(" ");
                     let (col, _, dash) = role(&c.role);
                     view! { <path d=d fill="none" stroke=col stroke-width=if c.role == "now" { "2" } else { "1.5" } stroke-dasharray=dash /> }
                 }).collect_view();
@@ -324,7 +324,7 @@ fn DtfPlot(dtf: Dtf) -> impl IntoView {
             shown.sort_by(|a, b| b.db.partial_cmp(&a.db).unwrap_or(std::cmp::Ordering::Equal));
             shown.truncate(5);
             let grid = [0.0, -10.0, -20.0, -30.0, -40.0, -50.0, -60.0].iter().map(|d| format!("M{} {:.1}H{}", x0, y(*d), x1)).collect::<Vec<_>>().join(" ");
-            let d = dtf.ft.iter().enumerate().map(|(i, f)| format!("{}{:.1} {:.1}", if i > 0 { "L" } else { "M" }, x(*f), y(dtf.db[i]))).collect::<Vec<_>>().join(" ");
+            let d = dtf.ft.iter().zip(dtf.db.iter()).enumerate().map(|(i, (f, db))| format!("{}{:.1} {:.1}", if i > 0 { "L" } else { "M" }, x(*f), y(*db))).collect::<Vec<_>>().join(" ");
             view! {
                 <svg viewBox=format!("0 0 {w} {h}") role="img" aria-label=format!("Reflections along the coax; the far end at {} ft", dtf.far_end_ft.map(|f| format!("{f:.1}")).unwrap_or("?".into())) style=format!("width: 100%; height: {h}px; display: block")>
                     <g stroke=GRID><path d=grid /></g>

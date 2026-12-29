@@ -331,9 +331,7 @@ fn Hits(hits: Memo<Vec<ScanHit>>, scanning: Memo<bool>, on_clear: Callback<()>) 
                     .unwrap_or(0.0)
                     .partial_cmp(&b.peak.unwrap_or(0.0))
                     .unwrap_or(std::cmp::Ordering::Equal),
-                _ => js_sys::Date::parse(&a.at)
-                    .partial_cmp(&js_sys::Date::parse(&b.at))
-                    .unwrap_or(std::cmp::Ordering::Equal),
+                _ => js_sys::Date::parse(&a.at).total_cmp(&js_sys::Date::parse(&b.at)),
             };
             if desc { c.reverse() } else { c }
         });

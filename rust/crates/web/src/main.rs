@@ -161,6 +161,7 @@ mod boundary;
 
 fn main() {
     console_error_panic_hook_init();
+    boundary::watch();
     mount_to_body(|| {
         router::provide();
         app::provide();

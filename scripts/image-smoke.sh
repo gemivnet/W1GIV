@@ -1,6 +1,7 @@
 #!/bin/sh
-# Starts the server image both ways and tries what a release must not break: healthz, version, the pages, a contact
-# written to the log, a clean stop on SIGTERM, Restart, and (the Rust way) either program killed.
+# Starts the server image all three ways and tries what a release must not break: healthz, version, the pages, a contact
+# written to the log, a clean stop on SIGTERM, Restart, and (the Rust way) either program killed. Then the data the Rust
+# server alone wrote, settings and stations changed included, is opened by the two other ways.
 #   scripts/image-smoke.sh <image> [name prefix]
 # The containers are on a network with no way out, so nothing they run reaches an outside service; only this machine
 # reaches them, at their own address. Everything made here is removed again. Invented data only.
@@ -11,7 +12,7 @@ net="$p-net"
 here=$(cd "$(dirname "$0")/.." && pwd)
 
 cleanup() {
-  for c in "$p-ts" "$p-rust"; do
+  for c in "$p-back-typescript" "$p-back-rust" "$p-back-rust-only" "$p-ts" "$p-rust" "$p-alone"; do
     docker rm -f "$c" >/dev/null 2>&1 || true
     docker volume rm "$c" >/dev/null 2>&1 || true
   done
@@ -56,20 +57,47 @@ pid_of() {
   docker exec -e P="$1" "$c" sh -c 'for d in /proc/[0-9]*; do case "$(tr "\0" " " < $d/cmdline 2>/dev/null)" in *"$P"*) [ ${d#/proc/} = 1 ] || { echo ${d#/proc/}; break; } ;; esac; done'
 }
 
-for way in ts rust; do
+# run a way on the data of another: a new container on the same volume
+on_volume() {
+  c="$p-back-$1"
+  volume=$2
+  set -- --name "$c" --network "$net" --memory 1g --memory-swap 1g -v "$volume:/data" \
+    -e W1GIV_LOTW_USERS=off -e W1GIV_CALLOOK=off -e W1GIV_CTY_URL=off -e W1GIV_SERVER="$1"
+  docker run -d "$@" "$image" >/dev/null
+  healthy
+}
+
+for way in ts rust alone; do
   c="$p-$way"
   echo "smoke: the $way way"
   set -- --name "$c" --network "$net" --restart unless-stopped --memory 1g --memory-swap 1g -v "$c:/data" \
     -e W1GIV_LOTW_USERS=off -e W1GIV_CALLOOK=off -e W1GIV_CTY_URL=off
   # the TypeScript way with a list of units left over from the Rust way: it must start all the same (the way back)
-  if [ "$way" = rust ]; then set -- "$@" -e W1GIV_SERVER=rust; else set -- "$@" -e W1GIV_RUST_OWNS=solar,psk; fi
+  case $way in
+    ts) set -- "$@" -e W1GIV_RUST_OWNS=solar,psk ;;
+    rust) set -- "$@" -e W1GIV_SERVER=rust ;;
+    alone) set -- "$@" -e W1GIV_SERVER=rust-only -e W1GIV_RUST_OWNS=solar,psk -e W1GIV_ECFR_URL=off -e W1GIV_WSPR_POLL=off ;;
+  esac
   docker create "$@" "$image" >/dev/null
   docker cp "$here/test/fixtures/stations.yaml" "$c:/data/stations.yaml"
   docker start "$c" >/dev/null
   healthy
 
   get /api/version | grep -q '"version"' || fail "no version"
-  get / | grep -q '<div id="root">' || fail "/ is not the web app"
+  if [ "$way" = alone ]; then
+    page=$(get /)
+    echo "$page" | grep -q 'wasm' || fail "/ is not the Leptos page"
+    echo "$page" | grep -q '/next/' && fail "/ names files under /next/"
+    for f in $(echo "$page" | grep -oE "/[A-Za-z0-9_-]+\.(js|wasm|css)" | sort -u); do
+      get "$f" >/dev/null || fail "$f"
+    done
+    get /grids | grep -q 'wasm' || fail "a deep link"
+    get /next/grids | grep -q '/next/' || fail "an old link under /next/"
+    get /maps/dxcc.json >/dev/null || fail "/maps"
+    get /tick.js >/dev/null || fail "/tick.js"
+  else
+    get / | grep -q '<div id="root">' || fail "/ is not the web app"
+  fi
   notices=$(get /licenses)
   for want in TrustedQSL 'ported from satellite.js' 'Rust crates in the server'; do
     echo "$notices" | grep -q "$want" || fail "/licenses lacks $want"
@@ -79,7 +107,11 @@ for way in ts rust; do
   docker exec "$c" node -e "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" || fail "the health check"
   first=$(docker exec "$c" sh -c 'tr "\0" " " < /proc/1/cmdline')
 
-  if [ "$way" = ts ]; then
+  if [ "$way" = alone ]; then
+    [ "$first" = "w1giv-server serve " ] || fail "the first process is $first"
+    [ -z "$(pid_of 'dist/cli.js')" ] || fail "a Node server runs"
+    docker exec "$c" w1giv-server qsos >/dev/null || fail "the command line"
+  elif [ "$way" = ts ]; then
     [ "$first" = "node dist/cli.js serve " ] || fail "the first process is $first"
     [ -z "$(pid_of w1giv-server)" ] || fail "the Rust server runs unasked"
     get /next/ | grep -q '<div id="root">' || fail "/next/ changed the TypeScript way"
@@ -134,5 +166,20 @@ for way in ts rust; do
       logged
     done
   fi
+done
+
+# back to both other ways on what the Rust server alone wrote
+c="$p-alone"
+curl -sSf --max-time 10 -X PUT -H 'X-W1GIV: 1' -H 'Content-Type: application/json' -d '{"LOTW_USERNAME":"n0call"}' \
+  "$(url)/api/settings" >/dev/null || fail "saving a setting"
+post /api/stations '{"name":"Cabin","grid":"DN70aa","state":"CO","upload":false}' >/dev/null || fail "adding a station"
+docker stop -t 20 "$c" >/dev/null
+for way in typescript rust rust-only; do
+  echo "smoke: back the $way way on the same data"
+  on_volume "$way" "$p-alone"
+  logged
+  get /api/stations | grep -q '"Cabin"' || fail "the station added is gone"
+  get /api/settings | grep -q '"n0call"' || fail "the setting saved is gone"
+  docker rm -f "$c" >/dev/null
 done
 echo "smoke: passed"

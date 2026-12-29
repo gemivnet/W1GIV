@@ -149,7 +149,7 @@ pub fn QsoCard(
                     <div style=row>
                         <span class="ss-label" style="width: 52px">"SWR"</span>
                         <select class="ss-input" style="width: auto" aria-label="SWR guard"
-                            on:change=move |e| { let v = value_of(&e); let p: Vec<f64> = v.split(',').map(|x| x.parse().unwrap_or(0.0)).collect(); let (w, x) = (p[0], p[1]); act(async move { set_swr(w, x).await }, move |_| format!("Warn at SWR {}, stop TX at {}.", num(w), num(x))); }>
+                            on:change=move |e| { let v = value_of(&e); let p: Vec<f64> = v.split(',').map(|x| x.parse().unwrap_or(0.0)).collect(); let (Some(&w), Some(&x)) = (p.first(), p.get(1)) else { return }; act(async move { set_swr(w, x).await }, move |_| format!("Warn at SWR {}, stop TX at {}.", num(w), num(x))); }>
                             {swr_opts.into_iter().map(|v| { let (a, b) = v.split_once(',').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or_default(); let sel = v == swr_cur; view! { <option value=v.clone() selected=sel>{format!("warn {a}, stop {b}")}</option> } }).collect_view()}
                         </select>
                         <span style="font-size: 11px; color: var(--muted)">"read from the radio during every transmission"</span>

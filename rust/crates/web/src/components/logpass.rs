@@ -42,7 +42,7 @@ fn parse_time(s: &str) -> Option<(u32, u32)> {
     let (h, m) = match s.split_once(':') {
         Some((h, m)) => (h.to_string(), m.to_string()),
         None => {
-            if s.len() < 3 || s.len() > 4 {
+            if s.len() < 3 || s.len() > 4 || !s.is_ascii() {
                 return None;
             }
             (s[..s.len() - 2].to_string(), s[s.len() - 2..].to_string())
@@ -193,7 +193,7 @@ pub fn LogPass(sats: Vec<SatInfo>, start: Option<SatInfo>) -> impl IntoView {
         if l.contains(&m.as_str()) {
             m
         } else {
-            l[0].to_string()
+            l.first().map(|x| x.to_string()).unwrap_or_default()
         }
     };
     let live = move || live_station(&a.stations.get(), &local_today());

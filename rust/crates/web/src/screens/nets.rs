@@ -61,16 +61,10 @@ fn num(s: &str, a: usize, b: usize) -> f64 {
         .unwrap_or(f64::NAN)
 }
 fn utc_of(d: &str) -> f64 {
-    js_sys::Date::parse(&d.chars().take(10).collect::<String>())
+    utc_of_day(d)
 }
 fn iso(ms: f64) -> String {
-    js_sys::Date::new(&ms.into())
-        .to_iso_string()
-        .as_string()
-        .unwrap_or_default()
-        .chars()
-        .take(10)
-        .collect()
+    iso_string(ms).chars().take(10).collect()
 }
 fn add_days(d: &str, n: i64) -> String {
     iso(utc_of(d) + n as f64 * 86_400_000.0)
@@ -133,7 +127,9 @@ fn zone_abbr(ms: f64, zone: &str) -> String {
     let o = js_sys::Object::new();
     let _ = js_sys::Reflect::set(&o, &"timeZone".into(), &zone.into());
     let _ = js_sys::Reflect::set(&o, &"timeZoneName".into(), &"short".into());
-    let f = js_sys::Intl::DateTimeFormat::new(&js_sys::Array::of1(&"en-US".into()), &o);
+    let Some(f) = date_format(&js_sys::Array::of1(&"en-US".into()), &o) else {
+        return String::new();
+    };
     let Ok(func) = js_sys::Reflect::get(&f, &"formatToParts".into()) else {
         return String::new();
     };
@@ -188,18 +184,18 @@ fn range_label(month: bool, from: &str, to: &str) -> String {
         return format!(
             "{} {}",
             MONTH_NAMES[(num(from, 5, 7) as usize).saturating_sub(1).min(11)],
-            &from[..4]
+            from.get(..4).unwrap_or(from)
         );
     }
     format!(
         "{} - {}, {}",
         short(from),
-        if from[..7] == to[..7] {
+        if from.get(..7) == to.get(..7) {
             dnum(to).to_string()
         } else {
             short(to)
         },
-        &to[..4]
+        to.get(..4).unwrap_or(to)
     )
 }
 fn s_of(o: &Option<String>) -> &str {
@@ -1075,7 +1071,7 @@ fn Hamfests(list: Vec<Hamfest>, source: SourceState) -> impl IntoView {
         (Some(s), Some(e)) if e != s => format!(
             "{} - {}",
             short(s),
-            if e[5..7] == s[5..7] {
+            if e.get(5..7) == s.get(5..7) {
                 dnum(e).to_string()
             } else {
                 short(e)
@@ -1134,6 +1130,12 @@ fn when_text(e: &CalEvent, now: f64, today: &str) -> String {
     }
     if min < 180 {
         return format!("In {} h {} min", min / 60, min % 60);
+    }
+    // the calendar has not answered yet: no "today" to say it against
+    if today.is_empty() {
+        return format!("{} {}", short(&e.date), s_of(&e.time))
+            .trim()
+            .to_string();
     }
     let day = if e.date == today {
         "Today".to_string()

@@ -20,7 +20,7 @@ pub fn UtcClock(
         )
     };
     let day = move || {
-        String::from(now.get().to_iso_string())
+        iso_string(now.get().get_time())
             .chars()
             .take(10)
             .collect::<String>()

@@ -182,6 +182,10 @@ to the source of the version they run. Private-pattern check: the `PII_PATTERNS`
   in `sats_meta` (`noticeData`). Rust's SGP4 gives satellite.js' digits bit for bit (`crates/server/tests/sats_sgp4.rs`; run it
   again when satellite.js or Node changes). Tests: `SATS_TLE_URL`, `SATS_TX_URL`, `W1GIV_SATS_EVERY_MS`,
   `W1GIV_SATS_TLE_EVERY_MS`, `W1GIV_SATS_TX_EVERY_MS`, `W1GIV_SATS_RETRY_MS`.
+- `W1GIV_SERVER=rust-only` (`w1giv-server serve`, `rust/crates/server/src/alone/`): the Rust server with nothing behind
+  it, never the default. A new TypeScript route, table or column, timer or outside fetch needs its Rust side there too:
+  regenerate `alone/schema.json` (`tsx scripts/rust-schema.ts`, checked by `test/rust-schema.test.ts`), and keep PLAN.md's
+  "Rust alone" tables true. With `rust` the file writes stay TypeScript's: two writers must never exist.
 - The Digital page's advice in Rust (`rust/crates/server/src/digital/`, sums in `rust/crates/core/src/digital/`; part of
   the unit `radio`, no unit of its own). Native now: `GET /api/digital/messages`, `GET /api/wsjtx/pending`,
   `POST /api/wsjtx/pending/retry` and `/log`, and with the hub `GET /api/digital/advice`, `/review`, `POST /api/digital/log` and the

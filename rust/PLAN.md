@@ -184,10 +184,11 @@ owner: Enable Tx, Halt, the Tx frequency, drive level, SSTV receive. Until then 
 
 ## What still reaches the TypeScript server (2026-12-25)
 
-With every unit owned, a page or the station app is answered by the Rust server on every route but these. Before the
-TypeScript server can be removed, each needs what is named.
+This is about `W1GIV_SERVER=rust`, where the TypeScript server runs behind. With every unit owned, a page or the
+station app is answered by the Rust server on every route but these, and they stay forwarded there: two writers must
+never exist. With `W1GIV_SERVER=rust-only` there is nothing behind, and each is answered as "Rust alone" says below.
 
-| Route | What has to happen first |
+| Route | Why it is forwarded with `rust` |
 |---|---|
 | `POST`, `PUT`, `DELETE /api/stations` | The Rust server writes `stations.yaml` keeping its comments, and reloads the station list, reassigns the log and rewrites TQSL's `station_data` itself. The TypeScript server holds that list in memory, so two writers would diverge. |
 | `PUT /api/settings`; `POST /api/setup/operator` when the license class changes; the certificate request or upload when a passphrase has to be made or kept | The Rust server writes `settings.json` and `secret.key` (sealing as `src/settings.ts` does) and applies restart settings itself. Not while the TypeScript server runs: it holds these in its environment. |
@@ -198,8 +199,54 @@ TypeScript server can be removed, each needs what is named.
 | Inputs and stored values this server does not read as JavaScript does (the `Forward` cases in `routes/`) | Each needs an answer of its own (a refusal, or the value read) before there is nothing behind. |
 | Radio database routes on a log TypeScript has not yet migrated (`routes/rigs.rs` `ready`) | The Rust server runs the lazy migrations of `src/features/rigs`. |
 
-Also still the TypeScript server's, though no page route: the WSPR poll (its state reaches `/api/perf/status` through
-`state` key `perf.wspr`), the Part 97 and country file refreshes, and the other background fetches no unit names.
+## Rust alone (`W1GIV_SERVER=rust-only`, 2026-12-25)
+
+One process, `w1giv-server serve`, every unit on, nothing forwarded. Never the default. What the routes above became:
+
+| What | Where |
+|---|---|
+| `POST`, `PUT`, `DELETE /api/stations` | `alone/profiles.rs`, `alone/yaml_edit.rs`: `stations.yaml` written with its comments kept, atomically; reload, reassign, TQSL `station_data` |
+| `PUT /api/settings`, license class, passphrases | `alone/settings_write.rs`, `routes/setup.rs`: sealed as `src/settings.ts` does, so either server reads it afterwards |
+| `POST /api/restart` | `alone/restart.rs`: the same refusals, then the process ends and docker starts it again |
+| Certificate upload limits | `routes/setup.rs` (413) |
+| `GET /api/health` | `routes/health.rs`: every unit is owned, so it is always native |
+| Web app files | `static_files.rs`: the Leptos pages at `/` (`/next/` too), React with `W1GIV_PAGES=react` |
+| The lazy migrations, an older or newer log, an empty data folder | `alone/migrate.rs` (`alone/schema.json` is generated from TypeScript by `scripts/rust-schema.ts`) |
+| A `Forward` case in a route | `alone/refuse.rs`: a route TypeScript has is refused in words with nothing written, anything else is not found |
+| The command line (`src/cli.ts`) | `cli.rs`: `w1giv-server <command>`, same output and exit codes |
+
+Every timer and outside fetch of the TypeScript server, and where Rust does it. Those in `alone/background.rs` start only
+in this way; the rest belong to a unit or to the radio and run the same with `rust`.
+
+| Timer or fetch | TypeScript | Rust |
+|---|---|---|
+| LoTW: nightly sync, catch-up of a missed one, retries after a failure, heartbeat to the monitor | `server.ts` | `lotw/schedule.rs`, `lotw/job.rs` |
+| LoTW: certificate inbox, every 5 minutes | `server.ts` `watchInbox` | `lotw/schedule.rs` `start_inbox` |
+| Upload kicks of QRZ and Club Log, and the one 60 s after a start | `qrzlog/sync.ts`, `clublog/sync.ts`, `cli.ts` | `services/job.rs`, `lib.rs` `start_owned` |
+| Lock beat | `db.ts` | `locks.rs` |
+| Asking the other server which units it runs | `owns.ts` | none: there is no other server |
+| Solar feed (N0NBH) | `features/solar.ts` | `solar.rs` |
+| CelesTrak and SatNOGS | `features/sats.ts` | `sats.rs` |
+| PSK Reporter polls, live feed (MQTT), queue of heard stations | `features/psk.ts`, `digital/mqtt.ts` | `psk.rs` |
+| Spotting to PSK Reporter (UDP) | `features/pskupload.ts` | `radio/hub_psk.rs`; the default at start: `alone/mod.rs` |
+| DX cluster, RBN, POTA, self-spot, pruning | `features/spots.ts` | `spots.rs` |
+| Country file (AD1C), first after 5 s, then every 6 h | `features/dxcc.ts` | `alone/background.rs` |
+| Net directory and hamfest sheets, at start and every 30 minutes | `features/nets.ts` | `alone/background.rs` |
+| Part 97 from eCFR, weekly | `features/part97.ts` | `alone/background.rs` |
+| WSPR poll, 20 s then every 30 minutes | `features/perf.ts` | `alone/background.rs` |
+| LoTW users list, daily (the TypeScript server fetches it while it runs) | `features/digital/lotw.ts` | `radio/hub_log.rs` |
+| Heard grids for the Map page, every 5 minutes | `features/maps.ts` | `alone/background.rs` |
+| Contest calendar (on request, cached 6 h) | `extras.ts` | `routes/contests.rs` |
+| FCC license build (read again when `manifest.json` changes), QRZ XML, callook (on request) | `features/lookup.ts` | `routes/lookup.rs`, `providers.rs` |
+| Reminders (worked out on request, no timer) | `features/reminders.ts` | `routes/reminders.rs` |
+| Digital advice clocks: finished contacts (10 s), settling (60 s), decode and message buffers | `features/digital/` | `radio/hub_log.rs` and the hub's clock threads (`radio/hub_jobs.rs`) |
+| Unlogged contacts retried | `features/unlogged.ts` | `radio/hub_log.rs` |
+| WSJT-X link, call CQ again, queue next, name lookups, power boost, SWR guard, orphan unkey, receive width | `features/wsjtx.ts`, `boost.ts`, `rxwidth.ts` | `radio/hub*.rs` |
+| Tune watchdog and a carrier left on by the last run, scanner, Doppler tracking, memory jobs, NanoVNA waits, rig polls | `features/tune.ts`, `scanner.ts`, `doppler.ts`, `rigs/`, `vna/` | `radio/rig_*.rs` |
+| Noise log and scans (a scan cut short is marked at start) | `features/noise.ts` | `radio/rig_noise*.rs` |
+| SSTV watchdog | `features/sstv/` | `radio/sstv*.rs` |
+| Restart from Settings | `features/setup.ts` | `alone/restart.rs` |
+| Worker threads for long sums, deferred writes to a busy log | `offload.ts`, `dbsafe.ts` | server worker threads and the busy timeout |
 
 ## Decided from the reviews (2026-12-21)
 

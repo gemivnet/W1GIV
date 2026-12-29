@@ -65,6 +65,8 @@ pub struct WsjtxStatus {
 /// No method may need a lock that its caller holds, and none may wait for the radio or the log: they are called from
 /// Halt, from unkeying threads and from jobs that hold a rig.
 pub trait Hub: Send + Sync {
+    /// The Settings page saved something: what must not wait for the next look is read now.
+    fn settings_saved(&self) {}
     /// Why transmitting is held now (the analyzer, SSTV, a job with the radio), or None. `for_wsjtx` false leaves out
     /// the holds that keep only WSJT-X quiet.
     fn held_reason(&self, for_wsjtx: bool) -> Option<String>;

@@ -1401,6 +1401,10 @@ pub async fn route_write(app: &Arc<AppState>, req: &Req, ct: Option<String>, bod
             _ => {
                 if let Some((id, tail)) = item(p, "qso").filter(|(_, t)| *t == "/received") {
                     let _ = tail;
+                    // a list has JavaScript's own `at`, which is no date
+                    if json_list(ct.as_deref(), &body) {
+                        return bad("not a date");
+                    }
                     let b = b()?;
                     let reply = b.get("reply") != Some(&Value::Bool(false));
                     return Ok(ok(receive(
@@ -1423,4 +1427,12 @@ pub async fn route_write(app: &Arc<AppState>, req: &Req, ct: Option<String>, bod
         }
     })
     .await
+}
+
+fn json_list(ct: Option<&str>, body: &[u8]) -> bool {
+    ct.is_some_and(|t| t.starts_with("application/json"))
+        && matches!(
+            serde_json::from_slice::<serde_json::Value>(body),
+            Ok(serde_json::Value::Array(_))
+        )
 }

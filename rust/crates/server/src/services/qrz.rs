@@ -488,6 +488,7 @@ fn upload_book(
         q.query_map(rusqlite::params![st.id, budget], QsoRow::from_row)
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
+            .filter(QsoRow::readable)
             .collect()
     } else {
         vec![]

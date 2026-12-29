@@ -3462,6 +3462,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "w1giv-core",
+ "yaml_serde",
 ]
 
 [[package]]

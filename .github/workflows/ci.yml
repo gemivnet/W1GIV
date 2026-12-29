@@ -1,5 +1,6 @@
 # Checks every pull request must pass before it can merge (the ruleset on main requires each job by name).
-# Releases are release.yml, run when a pull request has merged.
+# A pull request runs what its files can break, in a few minutes; a job skipped for that counts as passed. Everything
+# runs on main after the merge, where it holds nothing up. Releases are release.yml, run when a pull request has merged.
 # The image layer cache is written only by the runs on main; pull requests read it. Each pull request's own entries,
 # which only that pull request could read, filled the repository's 10 GB cache and pushed older entries out.
 name: CI
@@ -13,15 +14,66 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event.pull_request.number || 'main' }}
   cancel-in-progress: true
 
 jobs:
+  # What a pull request touches. A job that needs this runs when it says yes, and also when this job itself failed.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      image: ${{ steps.f.outputs.image }}
+      station: ${{ steps.f.outputs.station }}
+      rust: ${{ steps.f.outputs.rust }}
+      radio: ${{ steps.f.outputs.radio }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: f
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          has() {
+            if [ -z "$BASE" ] || git diff --name-only "$BASE...HEAD" | grep -qE "$2"; then v=true; else v=false; fi
+            echo "$1=$v" | tee -a "$GITHUB_OUTPUT"
+          }
+          has image '^(Dockerfile|\.dockerignore|package\.json|yarn\.lock|rust/Cargo\.(toml|lock)|native/|notices/|scripts/(notices|rust-notices|image-smoke|w1giv-start)|\.github/workflows/)'
+          has station '^(station/|rust/crates/station/|\.github/workflows/)'
+          has rust '^(rust/|\.github/workflows/)'
+          has radio '^(rust/crates/station/|rust/crates/server/src/radio/)'
+
+  tests:
+    name: tests (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: corepack enable
+      - run: yarn install --immutable
+      - name: tests (the Python helpers' tests included)
+        run: yarn tsx --test --test-shard=${{ matrix.shard }}/4 test/*.test.ts
+
   quality:
     name: quality
+    # always: this check is required, and a skipped job would count as passed when a test failed
+    needs: tests
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: every test passed
+        run: '[ "${{ needs.tests.result }}" = success ]'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -37,13 +89,12 @@ jobs:
       - name: ruff (Python helpers)
         run: uvx ruff@0.14 check station
       - run: yarn typecheck
-      - name: tests (the Python helpers' tests included)
-        run: yarn test
       - run: node web/build.mjs
       - run: node station/build.mjs
       - name: no known high or critical vulnerability in production dependencies
         run: yarn npm audit --environment production --severity high --recursive
       - name: every page opens without an error (invented demo log)
+        if: github.event_name == 'push'
         run: |
           npx playwright install --with-deps chromium
           yarn screenshots
@@ -111,6 +162,8 @@ jobs:
 
   server-image:
     name: server-image
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.image == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -141,7 +194,7 @@ jobs:
           docker logs w1giv
           docker rm -f w1giv
       # the image holds the Rust server and the Leptos pages too (built with trunk in the Dockerfile)
-      - name: both ways of running (TypeScript alone, Rust in front), a contact written, clean stop, restart after a crash
+      - name: all three ways of running (TypeScript alone, Rust in front, Rust alone), a contact written, clean stop, restart
         run: scripts/image-smoke.sh w1giv:ci
       - name: no fixable high or critical vulnerability in the image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -153,6 +206,8 @@ jobs:
 
   station-image:
     name: station-image
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.station == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -179,6 +234,8 @@ jobs:
   # an arm64-only failure (the WSJT-X aarch64 build, a native module) shows on the pull request, not in a release.
   arm64:
     name: arm64
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.image == 'true' || needs.changes.outputs.station == 'true') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
@@ -208,7 +265,7 @@ jobs:
           curl -sf http://127.0.0.1:8080/healthz
           docker exec w1giv tqsl-crq list
           docker rm -f w1giv
-      - name: both ways of running on arm64
+      - name: all three ways of running on arm64
         run: scripts/image-smoke.sh w1giv:arm64
       - name: headless WSJT-X (aarch64 build) decodes FT8 and takes the AT-SPI presses (Rig None, nothing keys)
         run: station/linux/smoke/run.sh w1giv-station:arm64
@@ -227,6 +284,8 @@ jobs:
 
   rust:
     name: rust
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -251,10 +310,13 @@ jobs:
       # The headless station image with the Rust station app (the release's -rust tags), built beside the TypeScript
       # one (station-image) and tried with the same smoke test.
       - name: "Docker Hub: pull anonymously if the runner's own login is refused"
+        if: github.event_name == 'push'
         working-directory: .
         run: docker pull -q moby/buildkit:buildx-stable-1 >/dev/null 2>&1 || { echo "Docker Hub refused the runner's login, logging out"; docker logout; }
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: github.event_name == 'push'
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        if: github.event_name == 'push'
         with:
           context: .
           file: station/linux/Dockerfile.rust
@@ -263,6 +325,7 @@ jobs:
           cache-from: type=gha,scope=station-rust
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=station-rust' || '' }}
       - name: the Rust station image reports its version, decodes FT8, reports over UDP and takes the AT-SPI presses (Rig None, nothing keys)
+        if: github.event_name == 'push'
         working-directory: .
         run: |
           v=$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' package.json | head -n1)
@@ -271,6 +334,7 @@ jobs:
           station/linux/smoke/run.sh w1giv-station-rust:ci
       # the release cross-compiles the arm64 image's program on amd64: tried here (the build stage alone, no emulation)
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        if: github.event_name == 'push'
         with:
           context: .
           file: station/linux/Dockerfile.rust
@@ -281,12 +345,15 @@ jobs:
 
   rust-tests:
     name: rust-tests (${{ matrix.group }})
+    needs: changes
+    # after the merge, and before it for what can key a radio
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || github.event_name == 'push' || needs.changes.outputs.radio == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        group: [services, lotw, feeds, hub, sstv, owns, rest]
+        group: [services, lotw, feeds, hub, sstv, owns, rest, alone]
     defaults:
       run:
         working-directory: rust
@@ -348,6 +415,8 @@ jobs:
 
   windows:
     name: windows
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.station == 'true') }}
     runs-on: windows-latest
     timeout-minutes: 40
     steps:

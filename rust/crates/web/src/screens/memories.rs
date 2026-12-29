@@ -1123,7 +1123,11 @@ pub fn Memories() -> impl IntoView {
         }
     };
     let dget = move |k: &'static str| {
-        form.with(|f| f.as_ref().map(|(_, d)| d[k].clone()).unwrap_or_default())
+        form.with(|f| {
+            f.as_ref()
+                .and_then(|(_, d)| d.get(k).cloned())
+                .unwrap_or_default()
+        })
     };
     let error = Memo::new(move |_| mems.state.get().error.or(rigsl.state.get().error));
     let ready =
@@ -1390,6 +1394,9 @@ fn move_entry(cx: Cx, b: VBank, rows: Vec<Slot>, i: usize, dir: i64) {
     spawn_local(async move {
         let mut ids: Vec<i64> = rows.iter().map(|x| x.m.id).collect();
         let j = (i as i64 + dir) as usize;
+        if i >= ids.len() || j >= ids.len() {
+            return;
+        }
         ids.swap(i, j);
         let name = rows[i].m.name.clone();
         cx.act(

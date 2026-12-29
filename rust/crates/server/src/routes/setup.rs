@@ -7,9 +7,9 @@
 //! changes the license class, and a certificate request or upload that needs a passphrase made or kept, go there too.
 //!
 //! A secret's value is never sent: only its last four characters, as the TypeScript server does. Anything that cannot
-//! be read exactly (a stored file that does not parse, a secret that does not open with a good key) is forwarded, so no
-//! doubt ever reads as "set" or as "accepted".
+//! be read exactly (a stored file that does not parse) is forwarded, so no doubt ever reads as "set" or as "accepted".
 
+use crate::alone::settings_write;
 use crate::db::has_table;
 use crate::lotw::{self, report};
 use crate::respond::Reply;
@@ -42,6 +42,7 @@ pub fn is_path(p: &str) -> bool {
 pub fn is_write(app: &AppState, req: &Req) -> bool {
     let p = req.path.as_str();
     req.method == Method::PUT && POSITION.is_match(p)
+        || app.only && req.method == Method::PUT && p == "/api/settings"
         || req.method == Method::POST
             && (matches!(
                 p,
@@ -71,12 +72,12 @@ pub async fn read(app: &Arc<AppState>, req: &Req) -> Option<Reply> {
 
 // ── GET /api/settings ───────────────────────────────────────────────────────────────────────────────────────────
 
-struct Def {
-    key: &'static str,
+pub(crate) struct Def {
+    pub(crate) key: &'static str,
     group: &'static str,
-    label: &'static str,
+    pub(crate) label: &'static str,
     help: &'static str,
-    secret: bool,
+    pub(crate) secret: bool,
     restart: bool,
 }
 
@@ -100,7 +101,7 @@ const fn d(
 
 /// `SETTINGS` of `src/settings.ts`, as the page is told of them (the checks stay with the writes, over there).
 #[rustfmt::skip]
-const DEFS: [Def; 25] = [
+pub(crate) const DEFS: [Def; 25] = [
     d("W1GIV_LICENSE_CLASS", "operator", "Control operator license class", "With a US class set, Enable Tx is turned off before WSJT-X sends data outside that class's privileges (47 CFR 97.301, 97.305). Not a US license, or not set: nothing is checked, and your own license and country's rules apply.", false, false),
     d("W1GIV_HOME_LATLON", "operator", "Home position", "Latitude, longitude of the station, used only for the distance and bearing of each Memories entry. Empty: the centre of the home station's grid square.", false, false),
     d("LOTW_USERNAME", "lotw", "LoTW username", "Your Logbook of The World website login, usually your callsign.", false, false),
@@ -156,23 +157,23 @@ fn store(app: &AppState) -> Option<Store> {
     }
     let secrets = part("secrets")?;
     // a key that is missing or not 32 bytes opens nothing, there as here
-    let key_is_good = match std::fs::metadata(app.data_dir.join("secret.key")) {
-        Ok(m) => m.len() == 32,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+    let key = match std::fs::read(app.data_dir.join("secret.key")) {
+        Ok(k) => Some(k).filter(|k| k.len() == 32),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(_) => return None,
     };
-    let opened = crate::settings::stored(&app.data_dir);
+    // each secret on its own: one that does not open (another key, a damaged value) is listed as unreadable, can be
+    // typed again, and hides nothing else
     for (k, v) in secrets {
-        v.as_str()?;
-        if !key_is_good {
-            out.unreadable.push(k);
-        } else {
-            // a plain value of the same name would hide a secret that did not open: theirs to read
-            if out.values.contains_key(&k) {
-                return None;
+        let sealed = v.as_str()?;
+        match key
+            .as_deref()
+            .and_then(|key| crate::settings::open(key, sealed))
+        {
+            Some(plain) => {
+                out.values.insert(k, plain);
             }
-            let plain = opened.get(&k)?.clone();
-            out.values.insert(k, plain);
+            None => out.unreadable.push(k),
         }
     }
     Some(out)
@@ -445,6 +446,9 @@ pub async fn write(
     if req.path == "/api/setup/operator" {
         return operator(app, ct, body).await;
     }
+    if app.only && req.path == "/api/settings" {
+        return put_settings(app, ct, body).await;
+    }
     let Some(b) = object(ct.as_deref(), &body) else {
         return Out::Forward;
     };
@@ -597,13 +601,21 @@ async fn operator(app: &Arc<AppState>, ct: Option<String>, body: Vec<u8>) -> Out
                     "Control operator license class is set by the server's environment (W1GIV_LICENSE_CLASS); change it there",
                 );
             }
-            // the file as it is now, not what an earlier reading of it held
-            let now = store(cx.app)
-                .ok_or(Stop::Forward)?
-                .values
-                .remove("W1GIV_LICENSE_CLASS");
-            if now.unwrap_or_default() != jsutil::trim(&v) {
-                return Err(Stop::Forward);
+            // alone, the class is written here, before the acceptance it goes with
+            if cx.app.only {
+                let v = Some(v).filter(|v| !v.is_empty());
+                if let Err(e) = settings_write::set(cx.app, &[("W1GIV_LICENSE_CLASS".into(), v)]) {
+                    return refuse(e.words());
+                }
+            } else {
+                // the file as it is now, not what an earlier reading of it held
+                let now = store(cx.app)
+                    .ok_or(Stop::Forward)?
+                    .values
+                    .remove("W1GIV_LICENSE_CLASS");
+                if now.unwrap_or_default() != jsutil::trim(&v) {
+                    return Err(Stop::Forward);
+                }
             }
         }
         if let Some(Value::Bool(on)) = b.get("psk") {
@@ -617,6 +629,116 @@ async fn operator(app: &Arc<AppState>, ct: Option<String>, body: Vec<u8>) -> Out
     .await
 }
 
+// ── PUT /api/settings, when this server runs alone ──────────────────────────────────────────────────────────────
+
+/// The body as `c.body()` and `obj()` of `setup.ts` give it: an object, else nothing; bad JSON is 400.
+fn put_body(ct: Option<&str>, body: &[u8]) -> Result<Map<String, Value>, Out> {
+    let json_type = ct
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .eq_ignore_ascii_case("application/json");
+    if !json_type || body.is_empty() {
+        return Ok(Map::new());
+    }
+    match jsutil::from_js::<Value>(&String::from_utf8_lossy(body)) {
+        Ok(Value::Object(m)) => Ok(m),
+        Ok(_) => Ok(Map::new()),
+        Err(_) => Err(reply(400, json!({ "error": "send JSON" }))),
+    }
+}
+
+async fn put_settings(app: &Arc<AppState>, ct: Option<String>, body: Vec<u8>) -> Out {
+    let b = match put_body(ct.as_deref(), &body) {
+        Ok(b) => b,
+        Err(out) => return out,
+    };
+    let a = app.clone();
+    tokio::task::spawn_blocking(move || put_changes(&a, b))
+        .await
+        .unwrap_or_else(|_| reply(500, json!({ "error": "the write stopped" })))
+}
+
+fn put_changes(app: &AppState, mut b: Map<String, Value>) -> Out {
+    // the confirmation of the Settings page that a lost secret.key is to be replaced
+    let new_key = b.remove("newSecretKey") == Some(Value::Bool(true));
+    static ONE_BOOK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^QRZ_LOGBOOK:(.+)$").unwrap());
+    static BOOK_KEY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{4,64}$").unwrap());
+    let mut changes: Vec<(String, Option<String>)> = vec![];
+    let mut books: Option<Vec<(String, String)>> = None;
+    for (k, v) in &b {
+        let text = (!v.is_null()).then(|| w1giv_core::log::js_string(v));
+        let Some(id) = ONE_BOOK.captures(k).map(|m| m[1].to_string()) else {
+            changes.push((k.clone(), text));
+            continue;
+        };
+        let Some(stations) = app.stations() else {
+            return refused("stations.yaml cannot be read".into());
+        };
+        if !stations.iter().any(|s| s.id == id) {
+            return refused(format!("no station profile {id}"));
+        }
+        let key = jsutil::trim(text.as_deref().unwrap_or("")).to_string();
+        if !key.is_empty() && !BOOK_KEY.is_match(&key) {
+            return refused("a QRZ Logbook API key is letters, digits and dashes".into());
+        }
+        let books = books.get_or_insert_with(|| {
+            let now = ts_env(app, "QRZ_LOGBOOKS").unwrap_or_default();
+            let keys = w1giv_core::config::parse_qrz_logbooks(Some(&now));
+            logbook_ids(&now)
+                .into_iter()
+                .filter_map(|id| Some((id.clone(), keys.get(&id)?.clone())))
+                .collect()
+        });
+        match books.iter().position(|(x, _)| *x == id) {
+            Some(i) if key.is_empty() => {
+                books.remove(i);
+            }
+            Some(i) => books[i].1 = key,
+            None if !key.is_empty() => books.push((id, key)),
+            None => {}
+        }
+    }
+    if let Some(books) = books {
+        let text: Vec<String> = books.iter().map(|(i, k)| format!("{i}={k}")).collect();
+        changes.retain(|(k, _)| k != "QRZ_LOGBOOKS");
+        changes.push((
+            "QRZ_LOGBOOKS".into(),
+            Some(text.join(",")).filter(|t| !t.is_empty()),
+        ));
+    }
+    let set = settings_write::set_with(app, &changes, new_key);
+    // who may talk to the WSJT-X link holds from this answer on, not from the hub's next look
+    if let Some(h) = app.radio.hub() {
+        h.settings_saved();
+    }
+    let changed = match set {
+        Ok(c) => c,
+        Err(settings_write::SetError::Lost(e)) => return lost(e),
+        Err(settings_write::SetError::Refused(e)) => return refused(e),
+        Err(settings_write::SetError::Failed(e)) => return reply(500, json!({ "error": e })),
+    };
+    let restart: Vec<&str> = DEFS
+        .iter()
+        .filter(|d| d.restart && changed.iter().any(|c| c == d.key))
+        .map(|d| d.key)
+        .collect();
+    let list = settings(app).and_then(|r| serde_json::from_slice::<Value>(&r.body).ok());
+    let Some(list) = list else {
+        return reply(
+            500,
+            json!({ "error": "saved; the settings cannot be shown" }),
+        );
+    };
+    reply(
+        200,
+        json!({ "changed": changed, "restart": restart, "settings": list["settings"] }),
+    )
+}
+
 // ── the certificate ─────────────────────────────────────────────────────────────────────────────────────────────
 
 /// `realDay`: YYYY-MM-DD and a day there is.
@@ -625,6 +747,45 @@ fn real_day(s: &str) -> bool {
         let n = |a: usize, b: usize| s[a..b].parse::<u32>().unwrap_or(0);
         chrono::NaiveDate::from_ymd_opt(n(0, 4) as i32, n(5, 7), n(8, 10)).is_some()
     }
+}
+
+fn have(v: &Option<String>) -> bool {
+    v.as_deref().is_some_and(|v| !v.is_empty())
+}
+
+/// The passphrases an upload makes or keeps, as `uploadCertificate` of `setup.ts` does. An answer: stop there.
+fn passphrases(app: &AppState, p12: bool, pass: &str, cfg: &lotw::Cfg) -> Option<Out> {
+    use settings_write::SetError;
+    let failed = |e: SetError| match e {
+        SetError::Lost(e) => lost(e),
+        e => reply(500, json!({ "error": e.words() })),
+    };
+    let needed = || refused("set TQSL_KEY_PASSWORD in the server environment first".into());
+    if p12 {
+        if pass.is_empty() {
+            return None;
+        }
+        // the typed one is saved only once it has opened the file
+        match settings_write::ensure_passphrase(app, "TQSL_KEY_PASSWORD") {
+            Ok(_) => None,
+            Err(SetError::Refused(_)) => Some(needed()),
+            Err(e) => Some(failed(e)),
+        }
+    } else {
+        // without a key passphrase the .tq6 is refused below
+        if !have(&cfg.key_password) {
+            return None;
+        }
+        match settings_write::ensure_passphrase(app, "P12_PASSWORD") {
+            Ok(_) | Err(SetError::Refused(_) | SetError::Lost(_)) => None,
+            Err(e) => Some(failed(e)),
+        }
+    }
+}
+
+/// What is sealed cannot be opened: the page may ask to make a new key.
+fn lost(e: String) -> Out {
+    reply(422, json!({ "error": e, "secretKeyLost": true }))
 }
 
 fn refused(e: String) -> Out {
@@ -698,12 +859,25 @@ async fn request_certificate(app: &Arc<AppState>, b: Map<String, Value>) -> Out 
     if !(dxcc.fract() == 0.0 && (1.0..=600.0).contains(&dxcc)) {
         return refused("dxcc is an entity number (291 is the USA)".into());
     }
-    let cfg = lotw::Cfg::load(app);
+    let mut cfg = lotw::Cfg::load(app);
+    if app.only && !have(&cfg.key_password) {
+        match settings_write::ensure_passphrase(app, "TQSL_KEY_PASSWORD") {
+            Ok(p) => cfg.key_password = Some(p),
+            Err(settings_write::SetError::Refused(_)) => {
+                return refused("set TQSL_KEY_PASSWORD in the server environment first".into());
+            }
+            Err(settings_write::SetError::Lost(e)) => return lost(e),
+            Err(e) => return reply(500, json!({ "error": e.words() })),
+        }
+    }
     let Some(pass) = cfg.key_password.clone().filter(|p| !p.is_empty()) else {
         return Out::Forward;
     };
     // a NUL cannot go into the helper's environment
     if fields.iter().any(|v| v.contains('\0')) {
+        if app.only {
+            return refused("one line per field".into());
+        }
         return Out::Forward;
     }
     let dir = app.data_dir.join("requests");
@@ -809,20 +983,31 @@ async fn upload_certificate(
     if !p12 && !lower.ends_with(".tq6") {
         return refused("send a .tq6 (from ARRL) or a .p12 (a certificate backup)".into());
     }
-    // past the limit the TypeScript server words the refusal
+    // past the limit the TypeScript server words the refusal; alone, its words are these
     if bytes.len() > 256 * 1024 {
+        if app.only {
+            return reply(413, json!({ "error": "body too large" }));
+        }
         return Out::Forward;
     }
     if bytes.is_empty() {
         return refused("the file is empty".into());
     }
-    let cfg = lotw::Cfg::load(app);
-    let have = |v: &Option<String>| v.as_deref().is_some_and(|v| !v.is_empty());
+    let mut cfg = lotw::Cfg::load(app);
+    if app.only {
+        if let Some(out) = passphrases(app, p12, &pass, &cfg) {
+            return out;
+        }
+        cfg = lotw::Cfg::load(app);
+    }
     if p12 {
         if pass.is_empty() {
             return refused("a .p12 needs the passphrase it was saved with".into());
         }
-        if cfg.p12_password.as_deref() != Some(pass.as_str()) || !have(&cfg.key_password) {
+        // alone, the key passphrase was made or kept above
+        if !app.only && cfg.p12_password.as_deref() != Some(pass.as_str())
+            || !have(&cfg.key_password)
+        {
             return Out::Forward;
         }
     } else {
@@ -832,16 +1017,31 @@ async fn upload_certificate(
                     .into(),
             );
         }
-        if !have(&cfg.p12_password) {
+        if !app.only && !have(&cfg.p12_password) {
             return Out::Forward;
         }
     }
     let a = app.clone();
+    let typed = p12.then_some(pass);
     let done = tokio::task::spawn_blocking(move || -> Result<(bool, String), String> {
         let dir = a.data_dir.join("inbox");
-        let (target, results) = crate::lotw::schedule::install_now(&a, || {
+        let (target, results) = crate::lotw::schedule::install_now(&a, typed.clone(), || {
             put(&dir, &name, &bytes).map_err(|e| e.to_string())
         })?;
+        // it opened the file: now it is the one to keep
+        let mut not_saved = String::new();
+        if a.only
+            && let Some(pass) = typed
+            && results.iter().any(|r| r.ok && r.file == target)
+            && cfg.p12_password.as_deref() != Some(pass.as_str())
+        {
+            match settings_write::set(&a, &[("P12_PASSWORD".into(), Some(pass))]) {
+                Ok(_) | Err(settings_write::SetError::Refused(_)) => {}
+                Err(e) => {
+                    not_saved = format!("; the passphrase could not be saved: {}", e.words());
+                }
+            }
+        }
         let mine = results
             .iter()
             .find(|r| r.file == target)
@@ -851,7 +1051,7 @@ async fn upload_certificate(
             mine.map_or_else(
                 || "this file was installed before".into(),
                 |r| r.detail.clone(),
-            ),
+            ) + &not_saved,
         ))
     })
     .await;

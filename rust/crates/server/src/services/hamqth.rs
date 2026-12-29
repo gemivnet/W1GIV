@@ -342,6 +342,9 @@ struct Plan {
     send: Vec<Item>,
     problems: Vec<(Item, String)>,
     gone: Vec<Prev>,
+    /// Callsigns whose log there holds a contact that cannot be read here: that log is never replaced by a file,
+    /// which would leave the contact out of it.
+    damaged: std::collections::HashSet<String>,
     current: Vec<Item>,
 }
 
@@ -415,11 +418,19 @@ fn plan(svc: &Svc, retry_errors: bool) -> Res<Plan> {
         send: vec![],
         problems: vec![],
         gone: vec![],
+        damaged: Default::default(),
         current: vec![],
     };
     let now = crate::lotw::now_ms();
     for f in log_rows(svc.c, None).map_err(|e| e.to_string())? {
         let r = &f.row;
+        // damaged: left out, and never taken for one that was deleted
+        if !r.readable() {
+            if let Some(p) = prev.shift_remove(&r.id) {
+                out.damaged.insert(p.call);
+            }
+            continue;
+        }
         if off_reason(&svc.stations, r).is_some() {
             continue;
         }
@@ -833,6 +844,11 @@ fn run(svc: &Svc, login: &Login, opts: &RunOpts) -> Value {
                 p.gone.len()
             ));
         }
+        if opts.replace && !p.damaged.is_empty() {
+            notes.push(
+                "The log at HamQTH was not replaced: it holds QSOs that cannot be read here".into(),
+            );
+        }
         for (it, why) in &p.problems {
             if let Some(pv) = &it.prev
                 && let Some(k) = pv.key.as_deref().filter(|k| !k.is_empty())
@@ -884,8 +900,9 @@ fn run(svc: &Svc, login: &Login, opts: &RunOpts) -> Value {
                         },
                     );
                 }
-                let may_replace =
-                    !hold && (opts.replace || svc.get_state(&state).as_deref() == Some("ours"));
+                let may_replace = !hold
+                    && !p.damaged.contains(own)
+                    && (opts.replace || svc.get_state(&state).as_deref() == Some("ours"));
                 if may_replace
                     && (opts.replace || send.len() + gone.len() > opts.whole_at.unwrap_or(WHOLE_AT))
                 {

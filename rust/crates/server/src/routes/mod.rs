@@ -19,10 +19,10 @@ mod qsos;
 pub mod reminders;
 pub mod rigs;
 mod sats;
-mod services;
+pub(crate) mod services;
 pub mod setup;
 pub(crate) mod spots;
-mod status;
+pub(crate) mod status;
 pub mod vna;
 pub mod write;
 
@@ -112,7 +112,7 @@ pub async fn native(app: &Arc<AppState>, req: &Req) -> Option<Reply> {
             if id.is_empty() || !id.bytes().all(|c| c.is_ascii_digit()) {
                 return None;
             }
-            qsos::one(app, id.parse().ok()?).await
+            qsos::one(app, id.parse().unwrap_or(i64::MAX)).await
         }
     }
 }

@@ -12,7 +12,7 @@ use std::time::Duration;
 /// `listCertificates`: one line a certificate, tab separated, `call\tkey=value...`.
 /// None: nothing to say (the folder cannot be made, or the helper did not answer in ten minutes). Err: the words
 /// TypeScript's `listCertificates` throws.
-pub(super) async fn certificates(app: &AppState) -> Option<Result<Value, String>> {
+pub(crate) async fn certificates(app: &AppState) -> Option<Result<Value, String>> {
     std::fs::create_dir_all(app.tqsl_dir()).ok()?;
     let helper = app.tqsl_helper();
     let mut cmd = tokio::process::Command::new(&helper);
