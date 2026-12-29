@@ -497,6 +497,7 @@ receive audio to it and plays a picture into the radio's sound card. No SSTV pro
       dropping it in the inbox folder (checked every 5 minutes, each file installed once).
     - From the wizard or the inbox, the waiting QSOs go up right after the install.
     - From the inbox, a `.p12` backup of certificate and key is written after each install (needs `P12_PASSWORD`).
+    - With the Rust server, a certificate file that is installed already is noted once and not tried again.
     - `w1giv cert list` shows call, DXCC, status, QSO date range and expiry; `w1giv cert backup` exports a `.p12`.
 
 ## QRZ Logbook
@@ -565,7 +566,8 @@ receive audio to it and plays a picture into the radio's sound card. No SSTV pro
 
 ## Paper QSL cards
 
-The card manager is at `/next/qsl` and needs the Rust server (`W1GIV_SERVER=rust`).
+The card manager needs the Rust server: at `/next/qsl` with `W1GIV_SERVER=rust`, at `/qsl` with
+`W1GIV_SERVER=rust-only`.
 
 - **Who replies**: one verdict per station (replies, probably, through a manager, needs an envelope, bureau only,
   suspected no, unknown, or your own yes or no), each with the exact words behind it, where they come from and their
@@ -1112,6 +1114,14 @@ The station app runs on the computer beside the radio. It links WSJT-X, rigctld 
   release is refused and the backup named.
 - **Backups**: the log is one SQLite file; back up the whole data volume (profiles, secrets key, certificate and key
   files with it), as the docs show, with a restore onto a new server.
+- **Three ways to run the server**: as released by default; with a Rust front server (`W1GIV_SERVER=rust`); or as one
+  Rust program with no Node process (`W1GIV_SERVER=rust-only`, new and opt-in), which serves the Rust web pages, or the
+  usual ones with `W1GIV_PAGES=react`. All three work on the same data folder, so switching back needs no conversion.
+- **The `rust-only` server guards the log**: station profiles are not saved over a missing or empty `stations.yaml`;
+  more than 25 contacts (or 5% of the log) never lose their station without `reassign --allow-unassign`; a contact
+  that cannot be read is left out of every upload and export, named in `/api/health`, and never deleted at a service;
+  a lost `secret.key` is replaced only after a confirmation on the Settings page; the backup before a database upgrade
+  is checked before it gets its name.
 - **Configuration** in the app or by environment variables.
 - **Nightly jobs**: LoTW, QRZ, Club Log, HamQTH and World Radio League sync at a time you choose, caught up after downtime, retried after an outage,
   with an optional push-monitor heartbeat (Uptime Kuma and the like).

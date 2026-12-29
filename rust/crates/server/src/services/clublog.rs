@@ -234,6 +234,11 @@ fn plan(svc: &Svc, retry_errors: bool) -> Res<Plan> {
     let now = crate::lotw::now_ms();
     for f in log_rows(svc.c, None).map_err(|e| e.to_string())? {
         let r = &f.row;
+        // damaged: left out, and never taken for one that was deleted
+        if !r.readable() {
+            seen.insert(r.id);
+            continue;
+        }
         if off_reason(&svc.stations, r).is_some() {
             continue;
         }

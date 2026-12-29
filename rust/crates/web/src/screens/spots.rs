@@ -254,7 +254,7 @@ pub fn Spots() -> impl IntoView {
         </header>
 
         {move || (alerts.on.get() && alerts.perm.get() == "denied").then(|| view! { <div class="ss-well" role="status" style="font-size: 13px">"Alerts are on, but this browser blocks notifications for W1GIV. Allow them in the site settings."</div> })}
-        {move || if hidden() { let h = contest.state.get().data.flatten().unwrap(); Some(view! { <div class="ss-well" role="status" style="font-size: 13px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+        {move || if let Some(h) = contest.state.get().data.flatten().filter(|_| hidden()) { Some(view! { <div class="ss-well" role="status" style="font-size: 13px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
             <span style="flex: 1 1 260px">{if h.unknown { view! { <span>{contest::NOT_CHECKED}</span> }.into_any() } else { view! { <span>"You are logging "{h.title}" as not assisted, so spots are hidden. "<A to="/contest">"Change that in the contest log"</A>"."</span> }.into_any() }}</span>
             <button type="button" class="ss-btn" on:click=move |_| anyway.set(true)>"Show anyway"</button></div> }) } else { None }}
 

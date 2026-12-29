@@ -180,7 +180,7 @@ fn plan(c: &Connection, stations: &[Station], rows: &[Full], kind: &str) -> Opti
     let now = now_ms();
     for f in rows {
         let r = &f.row;
-        if off(r, stations) {
+        if !r.readable() || off(r, stations) {
             continue;
         }
         let st = stations.iter().find(|s| s.id == r.station)?;

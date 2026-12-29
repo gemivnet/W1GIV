@@ -137,6 +137,13 @@ impl QsoRow {
         })
     }
 
+    /// Whether what is stored for the contact can be read: JSON objects holding texts (a null is as good as absent).
+    /// One that cannot is never shown, exported or sent anywhere as if it held less than it does.
+    pub fn readable(&self) -> bool {
+        let defaults = Some(self.defaults.as_str()).filter(|d| !d.is_empty());
+        parse_record(&self.fields).is_ok() && defaults.is_none_or(|d| parse_record(d).is_ok())
+    }
+
     /// Every field of a QSO as served and exported: the station's defaults under what the sources said.
     pub fn full_fields(&self) -> AdifRecord {
         let mut out = AdifRecord::new();
@@ -150,7 +157,9 @@ impl QsoRow {
         ] {
             if let Ok(Value::Object(m)) = jsutil::from_js(text) {
                 for (k, v) in m {
-                    out.insert(k, json_text(&v));
+                    if !v.is_null() {
+                        out.insert(k, json_text(&v));
+                    }
                 }
             }
         }
@@ -386,7 +395,7 @@ impl QsoFilter {
                 "STATE",
             ]
             .iter()
-            .map(|k| format!("json_extract(fields, '$.{k}') LIKE ? ESCAPE '\\'"))
+            .map(|k| format!("json_extract(iif(json_valid(fields), fields, NULL), '$.{k}') LIKE ? ESCAPE '\\'"))
             .collect();
             w.push(format!(
                 "(call LIKE ? ESCAPE '\\' OR {})",
@@ -443,6 +452,41 @@ pub fn qso(c: &Connection, id: i64) -> rusqlite::Result<Option<QsoRow>> {
     let mut st = c.prepare("SELECT * FROM qsos WHERE id = ?")?;
     let mut rows = st.query_map([id], QsoRow::from_row)?;
     rows.next().transpose()
+}
+
+/// The ids of the contacts `QsoRow::readable` refuses.
+pub fn damaged_ids(c: &Connection) -> rusqlite::Result<Vec<i64>> {
+    // the common row (an object of texts and nulls) is settled by SQLite; only the others are read here
+    let sound = |col: &str| {
+        format!(
+            "CASE WHEN NOT json_valid({col}) THEN 0 WHEN json_type({col}) != 'object' THEN 0 \
+             ELSE NOT EXISTS (SELECT 1 FROM json_each({col}) WHERE type NOT IN ('text', 'null')) END"
+        )
+    };
+    let mut st = c.prepare(&format!(
+        "SELECT * FROM qsos WHERE NOT ({}) OR (defaults != '' AND NOT ({})) ORDER BY id",
+        sound("fields"),
+        sound("defaults")
+    ))?;
+    let rows: Vec<QsoRow> = st
+        .query_map([], QsoRow::from_row)?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows
+        .iter()
+        .filter(|r| !r.readable())
+        .map(|r| r.id)
+        .collect())
+}
+
+/// How damaged contacts are named, in health and in the events.
+pub fn damaged_words(ids: &[i64]) -> String {
+    let named: Vec<String> = ids.iter().take(50).map(i64::to_string).collect();
+    let more = if ids.len() > 50 { " and more" } else { "" };
+    format!(
+        "{} QSOs cannot be read and are left out of every upload and export (id {}{more})",
+        ids.len(),
+        named.join(", ")
+    )
 }
 
 /// `Log.facets`: bands and modes in the log.
@@ -587,11 +631,17 @@ pub fn parse_record(text: &str) -> Result<AdifRecord, CorruptJson> {
     match jsutil::from_js::<Value>(text) {
         Ok(Value::Object(m)) => {
             for (k, v) in m {
-                out.insert(k, json_text(&v));
+                match v {
+                    Value::String(v) => {
+                        out.insert(k, v);
+                    }
+                    // as good as absent, never the text "null"
+                    Value::Null => {}
+                    _ => return Err(CorruptJson),
+                }
             }
         }
-        Ok(Value::Null) | Err(_) => return Err(CorruptJson),
-        Ok(_) => {}
+        _ => return Err(CorruptJson),
     }
     Ok(out)
 }

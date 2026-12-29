@@ -54,12 +54,19 @@ fn i_of(v: &Value, k: &str) -> Option<i64> {
 fn put(c: &mut Value, path: &[&str], v: Option<Value>) {
     let mut cur = c;
     for k in &path[..path.len() - 1] {
+        // settings of a shape this page does not know are not indexed into
+        if !cur.is_object() {
+            *cur = json!({});
+        }
         if !cur.get(*k).map_or(false, |x| x.is_object()) {
             cur[*k] = json!({});
         }
         cur = &mut cur[*k];
     }
     let last = path[path.len() - 1];
+    if !cur.is_object() {
+        *cur = json!({});
+    }
     match v {
         Some(v) => {
             cur[last] = v;
@@ -136,7 +143,7 @@ fn CivFields(a: Agent, c: RwSignal<Value>) -> impl IntoView {
                             {radios.iter().cloned().enumerate().map(|(i, r)| {
                                 let tcp = i_of(&r, "tcp").unwrap_or(0); let model = s_of(&r, "model");
                                 let st = a.civ.get("radios").and_then(|x| x.as_array()).and_then(|l| l.iter().find(|x| i_of(x, "tcp") == Some(tcp) && s_of(x, "model") == model).cloned());
-                                let set_r = move |k: &'static str, v: Option<Value>| c.update(|x| { if let Some(o) = x.pointer_mut(&format!("/civ/radios/{i}")) { match v { Some(v) => { o[k] = v; } None => { if let Some(m) = o.as_object_mut() { m.remove(k); } } } } });
+                                let set_r = move |k: &'static str, v: Option<Value>| c.update(|x| { if let Some(o) = x.pointer_mut(&format!("/civ/radios/{i}")).filter(|o| o.is_object()) { match v { Some(v) => { o[k] = v; } None => { if let Some(m) = o.as_object_mut() { m.remove(k); } } } } });
                                 let ph = CIV_MODELS.iter().find(|m| m.0 == model).map(|m| m.2).unwrap_or("");
                                 let status: AnyView = match &st { None => view! { <span class="ss-muted">"Saved settings reach the station app within a minute"</span> }.into_any(),
                                     Some(s) => match s.get("answering").and_then(|x| x.as_bool()) { Some(true) => view! { <span class="ss-tag ss-good">"Answering"</span> }.into_any(), Some(false) => view! { <span style="color: var(--warn-ink)">"Not answering"{Some(s_of(s, "detail")).filter(|d| !d.is_empty()).map(|d| format!(": {d}"))}</span> }.into_any(), None => view! { <span class="ss-muted">"Not asked yet"</span> }.into_any() } };
@@ -146,7 +153,7 @@ fn CivFields(a: Agent, c: RwSignal<Value>) -> impl IntoView {
                                     <label style=lbl_col("0 1 110px")><span class="ss-label">"CI-V address"</span><input class="ss-input m" prop:value=s_of(&r, "address") placeholder=ph on:input=move |e| { let v = value_of(&e); set_r("address", if v.is_empty() { None } else { Some(json!(v)) }) } /></label>
                                     <label style=lbl_col("0 1 110px")><span class="ss-label">"rigctld port"</span><input class="ss-input m" type="number" prop:value=tcp on:input=move |e| set_r("tcp", Some(json!(value_of(&e).parse::<i64>().unwrap_or(0))))/></label>
                                     <span style="flex: 2 1 220px; font-size: 13px; padding-bottom: 8px">{status}<span class="ss-muted">" · Rigs page address "{host.clone()}":"{tcp}</span></span>
-                                    <button class="ss-btn" type="button" aria-label=format!("Remove {m2}") on:click=move |_| c.update(|x| { if let Some(l) = x.pointer_mut("/civ/radios").and_then(|l| l.as_array_mut()) { l.remove(i); } })>"Remove"</button>
+                                    <button class="ss-btn" type="button" aria-label=format!("Remove {m2}") on:click=move |_| c.update(|x| { if let Some(l) = x.pointer_mut("/civ/radios").and_then(|l| l.as_array_mut()) { if i < l.len() { l.remove(i); } } })>"Remove"</button>
                                 </div> } }).collect_view()}
                             <div><button class="ss-btn" type="button" on:click=move |_| { let p = next_port(); c.update(|x| { if let Some(l) = x.pointer_mut("/civ/radios").and_then(|l| l.as_array_mut()) { l.push(json!({ "model": "IC-R7100", "tcp": p })); } }); }>"Add a radio on this bus"</button></div>
                             <span class="ss-muted" style="font-size: 12px">"Frequency, mode, memories and the S-meter (where the radio has one) over CI-V. Nothing on this bus can transmit. Turn CI-V transceive off on each radio and give every radio its own address."</span>

@@ -129,17 +129,17 @@ fn a_discarded_contact_is_not_logged_by_itself() {
 }
 
 #[test]
-fn a_contact_that_cannot_be_looked_up_holds_up_no_other_and_is_tried_again() {
+fn a_contact_whose_row_is_damaged_counts_as_logged_and_holds_up_no_other() {
     if skipped() {
         return;
     }
     let _one = ONE.blocking_lock();
     let log = finished("lookup");
-    // a second finished contact, on 40 m, whose decodes hold a row that cannot be read
+    // a second finished contact, on 40 m
     let t = NOW - 700_000;
     sent(&log, t + 5_000, "K2DEF N0CALL -12");
     heard(&log, t + 20_000, "K2DEF", "N0CALL K2DEF R-09");
-    // its own row in the log cannot be read: asking whether it is logged fails, for this station alone
+    // its own row in the log cannot be read: it is in the log all the same, and is not logged a second time
     log.sql(&format!(
         "UPDATE perf_tx SET band = '40M' WHERE msg LIKE 'K2DEF%';
          UPDATE digital_messages SET band = '40M' WHERE call = 'K2DEF';
@@ -176,9 +176,8 @@ fn a_contact_that_cannot_be_looked_up_holds_up_no_other_and_is_tried_again() {
         .unwrap();
         (asked, failed)
     };
-    assert_eq!(run(), (vec!["K1ABC"], (1, true)));
-    log.sql("DELETE FROM qsos WHERE id = 99");
-    assert_eq!(run(), (vec!["K2DEF"], (1, false)));
+    assert_eq!(run(), (vec!["K1ABC"], (1, false)));
+    assert_eq!(run(), (vec![], (0, false)));
 }
 
 fn held_row(log: &Log, call: &str, time: &str) {

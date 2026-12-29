@@ -34,10 +34,7 @@ fn mhz(hz: f64) -> String {
 }
 const SM: &str = "height: 26px; padding: 0 9px; font-size: 12px";
 fn hhmm(iso: &str) -> String {
-    js_sys::Date::new(&iso.into())
-        .to_iso_string()
-        .as_string()
-        .unwrap_or_default()
+    iso_string(js_sys::Date::parse(iso))
         .chars()
         .skip(11)
         .take(5)

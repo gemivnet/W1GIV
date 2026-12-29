@@ -300,7 +300,7 @@ type Counts = HashMap<String, (f64, Option<String>)>;
 fn rig_counts(c: &Connection) -> R<Counts> {
     let got = rows(
         c,
-        "SELECT UPPER(COALESCE(json_extract(fields, '$.MY_RIG'), json_extract(defaults, '$.MY_RIG'))) AS rig, COUNT(*) AS n, MAX(ts) AS last FROM qsos GROUP BY 1",
+        "SELECT UPPER(COALESCE(json_extract(iif(json_valid(fields), fields, NULL), '$.MY_RIG'), json_extract(iif(json_valid(defaults), defaults, NULL), '$.MY_RIG'))) AS rig, COUNT(*) AS n, MAX(ts) AS last FROM qsos GROUP BY 1",
         [],
         |r| Ok((string_at(r, 0)?, number_of(r, 1)?, string_at(r, 2)?)),
     )?;

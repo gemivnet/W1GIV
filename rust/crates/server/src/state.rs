@@ -49,13 +49,30 @@ fn text_env(
 }
 
 impl Options {
-    pub fn from_env() -> anyhow::Result<Options> {
-        let env = text_env(std::env::vars_os());
-        let ts_url = env.get("W1GIV_TS_URL").cloned().ok_or_else(|| {
-            anyhow::anyhow!(
+    /// `alone`: the server that runs alone was asked for (`serve`, or a subcommand of the command line). Without it
+    /// `W1GIV_SERVER` in the environment does not count: started as the front door this is the front door.
+    pub fn from_env(alone: bool) -> anyhow::Result<Options> {
+        let mut env = text_env(std::env::vars_os());
+        if alone {
+            env.insert("W1GIV_SERVER".into(), crate::alone::MODE.into());
+        } else if env
+            .get("W1GIV_SERVER")
+            .is_some_and(|v| v == crate::alone::MODE)
+        {
+            env.remove("W1GIV_SERVER");
+        }
+        let ts_url = match env.get("W1GIV_TS_URL") {
+            Some(u) => u.clone(),
+            None if env
+                .get("W1GIV_SERVER")
+                .is_some_and(|v| v == crate::alone::MODE) =>
+            {
+                String::new()
+            }
+            None => anyhow::bail!(
                 "W1GIV_TS_URL is not set: the address of the TypeScript server behind this one"
-            )
-        })?;
+            ),
+        };
         let app_root = env
             .get("W1GIV_APP_ROOT")
             .map(PathBuf::from)
@@ -84,6 +101,10 @@ pub struct AppState {
     pub commit: Option<String>,
     pub source_url: String,
     pub proxy: Proxy,
+    /// `W1GIV_SERVER=rust-only`: no TypeScript server; every unit is this one's and nothing is passed on.
+    pub only: bool,
+    /// Set once the fetches of `alone::background` run.
+    pub background: std::sync::OnceLock<()>,
     cache: Mutex<Cached>,
     /// A sync of this server is running (`running` in `src/server.ts`).
     pub sync_running: std::sync::atomic::AtomicBool,
@@ -198,6 +219,11 @@ impl AppState {
             version,
             commit,
             source_url,
+            background: Default::default(),
+            only: o
+                .env
+                .get("W1GIV_SERVER")
+                .is_some_and(|v| v == crate::alone::MODE),
             proxy: Proxy::new(&o.ts_url).ending_after(
                 o.env
                     .get("W1GIV_FORWARD_END_MS")

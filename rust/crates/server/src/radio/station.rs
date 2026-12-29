@@ -293,7 +293,7 @@ fn udp(app: &AppState) -> Value {
     };
     let host = app
         .settings
-        .var("W1GIV_WSJTX_ADVERTISE")
+        .effective("W1GIV_WSJTX_ADVERTISE")
         .filter(|h| !h.is_empty());
     json!({ "host": host, "port": Num(port) })
 }

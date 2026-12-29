@@ -245,7 +245,7 @@ impl Hub {
         });
         let advertise = app
             .settings
-            .var("W1GIV_WSJTX_ADVERTISE")
+            .effective("W1GIV_WSJTX_ADVERTISE")
             .filter(|s| !s.is_empty());
         let mut m = Map::new();
         let mut put = |k: &str, v: Value| {

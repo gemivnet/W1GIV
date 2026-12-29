@@ -118,6 +118,9 @@ pub fn export_records(
     rows: &[QsoRow],
     internal: bool,
 ) -> rusqlite::Result<Vec<AdifRecord>> {
+    if !rows.iter().all(QsoRow::readable) {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
     let mut cards: HashMap<i64, Card> = HashMap::new();
     if has_table(c, "qsl_cards") {
         let mut st = c.prepare(
@@ -270,6 +273,9 @@ pub async fn list(app: &Arc<AppState>, req: &Req) -> Option<Reply> {
         f.limit = limit.or(if adi { None } else { Some(500) });
         f.offset = offset;
         let rows = qsos(&c, &f).ok()?;
+        if !rows.iter().all(QsoRow::readable) {
+            return None;
+        }
         if adi {
             let internal = db::query_get(&q, "internal").as_deref() == Some("1");
             let recs = export_records(&c, &rows, internal).ok()?;
@@ -312,6 +318,7 @@ pub async fn one(app: &Arc<AppState>, id: i64) -> Option<Reply> {
         let stations = a.stations()?;
         let c = a.db.ready()?;
         Some(match db::qso(&c, id).ok()? {
+            Some(r) if !r.readable() => return None,
             Some(r) => {
                 let lk = otherlogs::linked(&a);
                 let all = otherlogs::Linked {

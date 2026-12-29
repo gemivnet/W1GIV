@@ -49,4 +49,6 @@ if (cmd === 'sign') {
   process.exit(code);
 }
 log();
+if (cmd === 'import' && cfg.import?.stdout) process.stdout.write(cfg.import.stdout);
+if (cmd === 'import' && cfg.import?.password && process.env.P12_PASSWORD !== cfg.import.password) process.exit(1);
 process.exit(cfg[cmd]?.code ?? 0);

@@ -237,7 +237,11 @@ fn ring_path(pts: &[(f64, f64)]) -> String {
             ));
         }
         if round {
-            s.push_str(&format!("V{}H{}", yy(-90.0), xx(xs[0] + by)));
+            s.push_str(&format!(
+                "V{}H{}",
+                yy(-90.0),
+                xx(xs.first().copied().unwrap_or(0.0) + by)
+            ));
         }
         s.push('Z');
         s
@@ -513,10 +517,7 @@ fn key(c: &'static str, label: String, boxed: &'static str) -> impl IntoView {
     view! { <span style="display: inline-flex; gap: 6px; align-items: center"><span style=format!("width: 14px; height: 10px; border-radius: 2px; background: {c}; box-sizing: border-box; {boxed}")></span>{label}</span> }
 }
 fn heard_line(h: &HeardCall) -> String {
-    let iso = js_sys::Date::new(&h.last.into())
-        .to_iso_string()
-        .as_string()
-        .unwrap_or_default();
+    let iso = iso_string(h.last as f64);
     format!(
         "{}, {}{}",
         h.bands

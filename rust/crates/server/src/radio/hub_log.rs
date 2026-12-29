@@ -553,7 +553,8 @@ impl Hub {
                 last[n] = Instant::now();
                 guarded("a clock of the Digital page", || self.digital_tick(n));
             }
-            if lotw_at.elapsed() >= lotw_wait {
+            // with the TypeScript server running it fetches the list: once is enough
+            if self.app.only && lotw_at.elapsed() >= lotw_wait {
                 (lotw_at, lotw_wait) = (Instant::now(), Duration::from_secs(24 * 3600));
                 let app = self.app.clone();
                 self.rt.spawn(async move {

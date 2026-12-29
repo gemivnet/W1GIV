@@ -92,6 +92,8 @@ pub struct Hub {
     handled: AtomicU64,
     /// Held by a test between a reading of the settings and its being kept.
     env_hold: Mutex<()>,
+    /// `W1GIV_WSJTX_ALLOW` as last read: who the link listens to.
+    allow: Mutex<String>,
     /// Where a test has a job wait, and whether one does.
     pause: Mutex<Option<Pause>>,
     env_waiting: AtomicBool,
@@ -161,6 +163,7 @@ pub fn install(app: &Arc<AppState>) -> Arc<Hub> {
         ticked: AtomicU64::new(0),
         asked: AtomicU64::new(0),
         env_hold: Mutex::default(),
+        allow: Mutex::default(),
         pause: Mutex::default(),
         env_waiting: AtomicBool::new(false),
         reads: AtomicU64::new(0),
@@ -393,19 +396,12 @@ impl Hub {
                 error: None,
             };
         }
-        let allow = self
-            .app
-            .settings
-            .var("W1GIV_WSJTX_ALLOW")
-            .filter(|s| !s.is_empty())
-            .unwrap_or(link::DEFAULT_ALLOW)
-            .to_string();
         let me = self.clone();
-        let receiver = spawn("wsjtx-udp", move || me.receive_loop(recv, allow));
+        let receiver = spawn("wsjtx-udp", move || me.receive_loop(recv));
         lk(&self.workers).receiver = receiver;
     }
 
-    fn receive_loop(&self, sock: UdpSocket, allow: String) {
+    fn receive_loop(&self, sock: UdpSocket) {
         let mut buf = vec![0u8; 65_536];
         // at a stop, what is already here is still taken (not for ever: a talker cannot hold the server up)
         let mut left = 4096;
@@ -415,7 +411,9 @@ impl Hub {
             }
             match sock.recv_from(&mut buf) {
                 Ok((n, from)) => {
-                    if n > link::MAX_PACKET || !link::allowed(&from.ip().to_string(), &allow) {
+                    if n > link::MAX_PACKET
+                        || !link::allowed(&from.ip().to_string(), &lk(&self.allow))
+                    {
                         continue;
                     }
                     // a full queue waits here: the kernel drops what does not fit, as it does for a busy server
@@ -588,11 +586,25 @@ impl Hub {
         }
     }
 
+    /// Who the link listens to, as it is set now. A settings file that was never read lets nobody in.
+    pub(super) fn read_allow(&self) {
+        // read under the lock: an older reading never lands on a newer one
+        let mut allow = lk(&self.allow);
+        *allow = match self.app.settings.checked("W1GIV_WSJTX_ALLOW") {
+            Ok(v) => v
+                .or_else(|| self.app.settings.var("W1GIV_WSJTX_ALLOW").map(String::from))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| link::DEFAULT_ALLOW.to_string()),
+            Err(_) => "none".to_string(),
+        };
+    }
+
     // ── what is kept in memory of the log ─────────────────────────────────────────────────────────────────────────
 
     /// Read the settings and the log's states again. What cannot be read counts as no: not accepted, not a class.
     pub(super) fn refresh_env(&self) {
         let app = &self.app;
+        self.read_allow();
         let read = self.reads.fetch_add(1, Ordering::SeqCst) + 1;
         let cls = self.read_class();
         let gain = gain_dbd(app.settings.var("W1GIV_60M_GAIN_DBD"));

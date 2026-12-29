@@ -106,10 +106,32 @@ pub fn mailed_later(sent: Option<&str>) -> Option<String> {
     (day > local_today().as_str()).then(|| day.to_string())
 }
 pub fn utc_iso() -> String {
-    js_sys::Date::new_0()
+    iso_string(now_ms())
+}
+/// `toISOString`, and "" for what is no time (a date from the server that does not parse, an empty one): the
+/// browser's throws there, and an exception through WebAssembly takes the whole app down. Nothing else calls it.
+pub fn iso_string(ms: f64) -> String {
+    // the range of a JavaScript Date
+    if !ms.is_finite() || ms.abs() > 8.64e15 {
+        return String::new();
+    }
+    js_sys::Date::new(&ms.into())
         .to_iso_string()
         .as_string()
         .unwrap_or_default()
+}
+/// Midnight UTC of "YYYY-MM-DD", as `Date.UTC` of its parts; NaN for anything else.
+pub fn utc_of_day(d: &str) -> f64 {
+    let part = |a: usize, b: usize| d.get(a..b).and_then(|x| x.parse::<i64>().ok());
+    let (Some(y), Some(m), Some(day)) = (part(0, 4), part(5, 7), part(8, 10)) else {
+        return f64::NAN;
+    };
+    let (y, m) = (y + (m - 1).div_euclid(12), (m - 1).rem_euclid(12) + 1);
+    let y = if m <= 2 { y - 1 } else { y };
+    let (era, yoe) = (y.div_euclid(400), y.rem_euclid(400));
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    ((era * 146_097 + doe - 719_468) * 86_400_000) as f64
 }
 
 /// Run `f` every `ms` while the calling scope lives.
@@ -241,12 +263,25 @@ pub fn intl(ms: f64, locale: &str, opts: &str) -> String {
     if !locale.is_empty() {
         loc.push(&locale.into());
     }
-    let f = js_sys::Intl::DateTimeFormat::new(&loc, o.unchecked_ref());
-    f.format()
+    let Some(f) = date_format(&loc, &o) else {
+        return String::new();
+    };
+    f.unchecked_into::<js_sys::Intl::DateTimeFormat>()
+        .format()
         .call1(&wasm_bindgen::JsValue::NULL, &js_sys::Date::new(&ms.into()))
         .ok()
         .and_then(|v| v.as_string())
         .unwrap_or_default()
+}
+/// `new Intl.DateTimeFormat(locales, options)`, or nothing where it would throw (a time zone the browser does not know).
+pub fn date_format(
+    locales: &js_sys::Array,
+    options: &wasm_bindgen::JsValue,
+) -> Option<wasm_bindgen::JsValue> {
+    let intl = js_sys::Reflect::get(&js_sys::global(), &"Intl".into()).ok()?;
+    let ctor = js_sys::Reflect::get(&intl, &"DateTimeFormat".into()).ok()?;
+    let args = js_sys::Array::of2(locales, options);
+    js_sys::Reflect::construct(ctor.unchecked_ref::<js_sys::Function>(), &args).ok()
 }
 /// 14074000 Hz -> "14.074.00"
 pub fn fmt_freq(hz: f64) -> String {

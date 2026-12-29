@@ -226,6 +226,19 @@ async fn the_settings_and_setup_pages_read_like_typescript() {
         ],
     )
     .await;
+    // one secret that does not open with a good key: that one reads as unreadable, the others as they are
+    let one = seeded(stored_settings(), &[], CERTS, true);
+    let file = one.dir.join("settings.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let bad = text.replacen("\"LOTW_PASSWORD\": \"", "\"LOTW_PASSWORD\": \"x", 1);
+    assert_ne!(text, bad);
+    std::fs::write(&file, bad).unwrap();
+    n += same_reads(
+        "one damaged secret",
+        &one,
+        &[("/api/settings", "\"source\":\"unreadable\"")],
+    )
+    .await;
     // no helper at all
     let mut gone = seeded(json!({}), &[], "exit 0", false);
     gone.env
@@ -256,8 +269,6 @@ async fn a_doubtful_file_is_the_typescript_servers() {
         "{".to_string(),
         "[]".to_string(),
         r#"{"values":{"SYNC_AT":5}}"#.to_string(),
-        // a secret that does not open with a good key
-        good.replacen("\"LOTW_PASSWORD\": \"", "\"LOTW_PASSWORD\": \"x", 1),
     ] {
         std::fs::write(&file, &bad).unwrap();
         assert_eq!(status("/api/settings").await, 502, "{bad}");

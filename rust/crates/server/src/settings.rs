@@ -144,6 +144,12 @@ impl Settings {
             .filter(|v| !v.is_empty())
     }
 
+    /// What `process.env[key]` holds in the TypeScript server: the environment, else the stored value, else an empty
+    /// variable as it is.
+    pub fn effective(&self, key: &str) -> Option<String> {
+        self.get(key).or_else(|| self.var(key).map(String::from))
+    }
+
     /// A setting: the environment wins, then the stored value. Read from disk each time (a few hundred bytes), so a
     /// change made on the page shows at once.
     pub fn get(&self, key: &str) -> Option<String> {
@@ -211,7 +217,8 @@ fn read_file(data_dir: &Path) -> File {
     File::Read(out)
 }
 
-fn open(key: &[u8], sealed: &str) -> Option<String> {
+/// A sealed value, when this key opens it.
+pub(crate) fn open(key: &[u8], sealed: &str) -> Option<String> {
     let mut parts = sealed.split('.');
     let iv = URL_SAFE_NO_PAD.decode(parts.next()?).ok()?;
     let tag = URL_SAFE_NO_PAD.decode(parts.next()?).ok()?;

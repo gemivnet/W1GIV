@@ -104,6 +104,37 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "stored_profile: unreadable is Refusal::Forward",
     ),
     (
+        "routes/setup.rs",
+        "serde_json::from_slice::<Value>(&r.body).ok()",
+        "a reply this server has just printed; None says the settings cannot be shown",
+    ),
+    (
+        "alone/yaml_edit.rs",
+        "match yaml_serde::from_str::<Value>(source).ok()? {",
+        "None refuses the write",
+    ),
+    ("alone/refuse.rs", "include_str!", "a file compiled in"),
+    (
+        "alone/refuse.rs",
+        "serde_json::from_slice::<serde::de::IgnoredAny>(&b).is_err()",
+        "a request body; an unreadable one is what it asks about",
+    ),
+    (
+        "routes/write.rs",
+        "serde_json::from_slice::<Value>(body)",
+        "a request body; None leaves the refusal to the route",
+    ),
+    (
+        "routes/vna.rs",
+        "match serde_json::from_str(if s.is_empty()",
+        "a request body; unreadable is refused",
+    ),
+    (
+        "core/src/config.rs",
+        "yaml_serde::from_str::<Value>(&bare)",
+        "stations.yaml read a second time for its numbers; the first reading stands",
+    ),
+    (
         "src/proxy.rs",
         "serde_json::from_slice(&body).ok()",
         "the TypeScript server's answer to a request just made, not stored text; None is no answer",

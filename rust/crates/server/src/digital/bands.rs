@@ -137,7 +137,7 @@ pub fn session_now(cx: &Ctx) -> R<Value> {
     let iso = iso_seconds(since);
     let all = rows(
         cx.c,
-        "SELECT call, station, fields FROM qsos WHERE ts >= ? AND coalesce(json_extract(fields, '$.APP_W1GIV_BUSTED'), '') != 'Y' ORDER BY ts",
+        "SELECT call, station, fields FROM qsos WHERE ts >= ? AND coalesce(json_extract(iif(json_valid(fields), fields, NULL), '$.APP_W1GIV_BUSTED'), '') != 'Y' ORDER BY ts",
         [&iso],
         |r| {
             Ok(Qso {
@@ -232,7 +232,7 @@ fn new_in(cx: &Ctx, qsos: &[Qso], iso: &str, dxcc: &[String], was: &[String]) ->
         let earlier = rows(
             cx.c,
             &format!(
-                "SELECT call, fields FROM qsos WHERE ts < ? AND station IN ({marks}) AND coalesce(json_extract(fields, '$.APP_W1GIV_BUSTED'), '') != 'Y'"
+                "SELECT call, fields FROM qsos WHERE ts < ? AND station IN ({marks}) AND coalesce(json_extract(iif(json_valid(fields), fields, NULL), '$.APP_W1GIV_BUSTED'), '') != 'Y'"
             ),
             rusqlite::params_from_iter(args),
             |r| Ok((text(r, 0)?, text(r, 1)?)),

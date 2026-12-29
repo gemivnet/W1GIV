@@ -31,6 +31,10 @@ impl Hub {
 }
 
 impl RadioSide for Hub {
+    fn settings_saved(&self) {
+        self.read_allow();
+    }
+
     fn held_reason(&self, for_wsjtx: bool) -> Option<String> {
         self.hold_reason(for_wsjtx)
     }

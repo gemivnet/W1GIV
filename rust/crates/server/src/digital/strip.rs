@@ -151,7 +151,7 @@ pub fn logged(cx: &Ctx, inst: Option<&Instance>, x: &Exchange) -> R<bool> {
     Ok(in_hub
         || row(
             cx.c,
-            "SELECT 1 FROM qsos WHERE call = ? AND upper(band) = ? AND ts >= ? AND COALESCE(json_extract(fields, '$.APP_W1GIV_BUSTED'), '') != 'Y'",
+            "SELECT 1 FROM qsos WHERE call = ? AND upper(band) = ? AND ts >= ? AND COALESCE(json_extract(iif(json_valid(fields), fields, NULL), '$.APP_W1GIV_BUSTED'), '') != 'Y'",
             params![x.call, x.band, iso_seconds(x.start - KEEP_MS)],
             |_| Ok(()),
         )?

@@ -172,6 +172,10 @@ impl Proxy {
 
     /// Send the request on and give back the answer as it is.
     pub async fn forward(&self, req: Request<Body>) -> Response<Body> {
+        // the server that runs alone has nothing behind it
+        if self.base.is_empty() {
+            return crate::alone::refuse::answer(req).await;
+        }
         let (mut parts, body) = req.into_parts();
         let pq = parts
             .uri

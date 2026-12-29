@@ -346,7 +346,7 @@ pub fn Tune() -> impl IntoView {
                         let band = r.band.clone();
                         view! { <tr style=on.then_some("background: var(--accent-soft)")>
                             <td style="font-weight: 600"><button type="button" class="linkbtn" aria-pressed=on.to_string() title="Show this check above" on:click=move |_| { result.set(None); set_want.run(band.clone()); } style="font-weight: 600">{if r.band.is_empty() { "other".to_string() } else { r.band.to_lowercase() }}</button></td>
-                            <td class="m" style="color: var(--muted)">{at_short(&r.at)}" UTC"</td><td>{if r.points.len() == 1 { mhz(r.points[0].freq) } else { format!("{} to {}", mhz(r.points[0].freq), mhz(r.points.last().unwrap().freq)) }}</td>
+                            <td class="m" style="color: var(--muted)">{at_short(&r.at)}" UTC"</td><td>{match (r.points.first(), r.points.last()) { (Some(a), _) if r.points.len() == 1 => mhz(a.freq), (Some(a), Some(b)) => format!("{} to {}", mhz(a.freq), mhz(b.freq)), _ => "–".into() }}</td>
                             <td><span class=cls>{text}</span></td><td class="m">{r.points.first().and_then(|p| p.fwd).map(js).unwrap_or("–".into())}" W"</td>
                             <td>{here.into_iter().enumerate().map(|(i, a)| view! { <span>{(i > 0).then_some(", ")}<A to=format!("/antenna-lab?antenna={}", a.id) title="Its NanoVNA scans">{a.name}</A></span> }).collect_view()}</td>
                         </tr> }

@@ -141,6 +141,7 @@ pub async fn pair_full(
         ("W1GIV_POTA", "0"),
         ("W1GIV_CALLOOK", "off"),
         ("W1GIV_CTY_URL", "off"),
+        ("W1GIV_ECFR_URL", "off"),
         ("W1GIV_WSJTX_PORT", "off"),
         ("W1GIV_SOLAR_URL", "http://127.0.0.1:9"),
         ("W1GIV_PSK_URL", "http://127.0.0.1:9"),

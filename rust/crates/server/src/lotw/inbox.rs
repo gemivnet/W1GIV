@@ -15,7 +15,22 @@ pub struct InboxResult {
     pub detail: String,
 }
 
+/// A file uploaded on the page just now, under its name in the inbox: it is tried at once however lately it failed,
+/// and a .p12 with the passphrase typed for it.
+pub struct ByHand {
+    pub file: String,
+    pub p12_password: Option<String>,
+}
+
 pub fn process_inbox(cfg: &Cfg, log: &Log) -> Result<Vec<InboxResult>, SyncError> {
+    process_inbox_with(cfg, log, None)
+}
+
+pub fn process_inbox_with(
+    cfg: &Cfg,
+    log: &Log,
+    by_hand: Option<&ByHand>,
+) -> Result<Vec<InboxResult>, SyncError> {
     let mut files: Vec<(String, PathBuf)> = vec![];
     let dirs: Vec<PathBuf> = cfg
         .inbox_dir
@@ -52,17 +67,35 @@ pub fn process_inbox(cfg: &Cfg, log: &Log) -> Result<Vec<InboxResult>, SyncError
             .map(|b| format!("{b:02x}"))
             .collect();
         let key = format!("inbox.{sha}");
+        let hand =
+            by_hand.filter(|h| h.file == name && path.starts_with(cfg.data_dir.join("inbox")));
+        // a file uploaded by hand does not wait; one already installed is done all the same
+        let now = if hand.is_some() { i64::MAX } else { log.now_ms };
         if log
             .get_state(&key)
-            .is_some_and(|seen| done_or_waiting(&seen, log.now_ms))
+            .is_some_and(|seen| done_or_waiting(&seen, now))
         {
             continue;
         }
+        let own;
+        let cfg = match hand.and_then(|h| h.p12_password.as_ref()) {
+            Some(p) => {
+                own = Cfg {
+                    p12_password: Some(p.clone()),
+                    ..cfg.clone()
+                };
+                &own
+            }
+            None => cfg,
+        };
         let r = import_certificate(cfg, &path)?;
         let text = tail(jsutil::trim(&format!("{}{}", r.stdout, r.stderr)), 2000);
         let certs = list_certificates(cfg).unwrap_or_default();
         let active: Vec<_> = certs.iter().filter(|c| c.status == "active").collect();
-        let ok = r.code == 0 && !active.is_empty();
+        // TQSL fails a file whose certificate it has already: that one is installed, and trying it again every six
+        // hours would only write the same failure for ever
+        let there = r.code != 0 && only_duplicates(&r.stdout) && !active.is_empty();
+        let ok = there || r.code == 0 && !active.is_empty();
         log.set_state(
             &key,
             &w1giv_core::jsutil::to_json(
@@ -75,7 +108,8 @@ pub fn process_inbox(cfg: &Cfg, log: &Log) -> Result<Vec<InboxResult>, SyncError
             ok,
             &if ok {
                 format!(
-                    "installed {name}: {}",
+                    "{}installed {name}: {}",
+                    if there { "already " } else { "" },
                     active
                         .iter()
                         .map(|c| format!(
@@ -91,7 +125,9 @@ pub fn process_inbox(cfg: &Cfg, log: &Log) -> Result<Vec<InboxResult>, SyncError
             },
             Some(&json!({ "output": text })),
         )?;
-        let mut detail = if ok {
+        let mut detail = if there {
+            "already installed".to_string()
+        } else if ok {
             "installed".to_string()
         } else {
             format!("TQSL exit {}: {text}", r.code)
@@ -100,7 +136,7 @@ pub fn process_inbox(cfg: &Cfg, log: &Log) -> Result<Vec<InboxResult>, SyncError
             let dir = cfg.data_dir.join("backup");
             std::fs::create_dir_all(&dir).map_err(|e| SyncError(e.to_string()))?;
             let target = dir.join(format!("{}-{}.p12", active[0].call, &now_iso()[..10]));
-            let b = export_backup(cfg, &target, p12, &active[0].call)?;
+            let b = export_backup(cfg, &target, p12, Some(&active[0].call))?;
             log.event(
                 "certificate",
                 b.code == 0,
@@ -126,12 +162,19 @@ pub fn process_inbox(cfg: &Cfg, log: &Log) -> Result<Vec<InboxResult>, SyncError
     Ok(out)
 }
 
+/// Every result the helper gave is that a certificate is there already (or was loaded), one of them the callsign's.
+fn only_duplicates(stdout: &str) -> bool {
+    let results = || stdout.lines().filter_map(|l| l.strip_prefix("result: "));
+    results().any(|r| r.starts_with("Duplicate Callsign certificate"))
+        && results().all(|r| r.starts_with("Duplicate ") || r.starts_with("Loaded: "))
+}
+
 /// What `inbox.<sha>` says of a file met before: installed files are done; a failed one is tried again every 6 hours.
 fn done_or_waiting(seen: &str, now_ms: i64) -> bool {
     let prev = crate::db::js_value(seen).unwrap_or_default();
     let ok = prev["ok"].as_bool().unwrap_or(false);
     let at = prev["at"].as_str().and_then(w1giv_core::adif::iso_ms);
-    ok || at.is_some_and(|a| (now_ms - a) < 6 * 3_600_000)
+    ok || at.is_some_and(|a| now_ms.saturating_sub(a) < 6 * 3_600_000)
 }
 
 #[cfg(test)]

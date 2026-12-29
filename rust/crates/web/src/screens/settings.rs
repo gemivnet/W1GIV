@@ -3,7 +3,7 @@
 use crate::{
     api::setup::{self, Setting},
     app::app,
-    components::settingsform::SettingsForm,
+    components::settingsform::{SettingsForm, save_asking},
     router::A,
     ui::*,
     util::*,
@@ -102,7 +102,7 @@ fn QrzBooks(settings: Vec<Setting>, on_saved: Callback<Vec<Setting>>) -> impl In
         spawn_local(async move {
             let mut c = BTreeMap::new();
             c.insert(format!("QRZ_LOGBOOK:{id}"), value.clone());
-            match setup::save(&c).await {
+            match save_asking(&c).await {
                 Ok(r) => {
                     say(
                         if value.is_some() {

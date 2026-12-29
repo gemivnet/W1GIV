@@ -270,6 +270,44 @@ async fn health_says_the_wsjtx_listener() {
     }
 }
 
+/// With the TypeScript server behind, it is the one that fetches the LoTW users list: not this one as well.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_lotw_list_is_left_to_typescript_while_it_runs() {
+    if skip() {
+        return;
+    }
+    let list = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    list.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/lotw.csv", list.local_addr().unwrap());
+    let port = std::net::UdpSocket::bind("0.0.0.0:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+        .to_string();
+    let owns = [
+        ("W1GIV_RUST_OWNS", "solar,spots,radio"),
+        ("W1GIV_RUST_URL", NOWHERE),
+        ("W1GIV_INTERNAL_TOKEN", harness::TOKEN),
+        ("W1GIV_SOLAR_URL", NOWHERE),
+        ("W1GIV_RBN", "0"),
+    ];
+    let _p = pair_full(
+        None,
+        &owns,
+        &[],
+        &[
+            ("W1GIV_WSJTX_PORT", &port),
+            ("W1GIV_LOTW_USERS_URL", &url),
+            ("W1GIV_LOTW_FIRST_MS", "10"),
+        ],
+    )
+    .await;
+    // many times the wait that was asked for
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(list.accept().is_err(), "the list was fetched here too");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn tune_performance_and_status_like_typescript() {
     if skip() {

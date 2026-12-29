@@ -5,11 +5,32 @@ use w1giv_server::{Options, serve_state, state};
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // no word is the front door; any other word is the command line's, which says so of one it does not know. With
+    // no TypeScript server named there is no front door to be, and no word asks for help; so does `serve --help`.
+    let first = args.first().map(String::as_str);
+    let help = first == Some("serve") && args.iter().any(|a| a == "-h" || a == "--help")
+        || first.is_none() && std::env::var_os("W1GIV_TS_URL").is_none();
+    if help || first.is_some_and(|a| a != "serve" && a != "supervise") {
+        std::process::exit(w1giv_server::cli::run(args).await);
+    }
+    // alone, an error reads as the TypeScript command line says it
+    if args.first().is_some_and(|a| a == "serve") {
+        if let Err(e) = run(args).await {
+            eprintln!("w1giv: {e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    run(args).await
+}
+
+async fn run(args: Vec<String>) -> anyhow::Result<()> {
     if args.first().is_some_and(|a| a == "supervise") {
         std::process::exit(w1giv_server::supervise::run(&args[1..]).await);
     }
     tracing_subscriber::fmt::init();
-    let o = Options::from_env()?;
+    // `serve`: the server that runs alone (W1GIV_SERVER=rust-only in the image)
+    let o = Options::from_env(args.first().is_some_and(|a| a == "serve"))?;
     let host = o
         .env
         .get("HOST")
@@ -32,10 +53,14 @@ async fn main() -> anyhow::Result<()> {
         _ = term.recv() => return Ok(()),
         _ = int.recv() => return Ok(()),
     };
-    println!(
-        "w1giv-server listening on {bound}, passing the rest to {}",
-        o.ts_url
-    );
+    if state.only {
+        println!("w1giv-server listening on {bound}, running alone");
+    } else {
+        println!(
+            "w1giv-server listening on {bound}, passing the rest to {}",
+            o.ts_url
+        );
+    }
     tokio::select! {
         r = task => r?,
         _ = term.recv() => {}

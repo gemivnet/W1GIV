@@ -2,7 +2,10 @@
 //! request is passed on (`proxy`), so the two can take turns route by route. Both open the same SQLite log; this one
 //! never changes its schema in this phase.
 
+pub mod alone;
 pub mod app;
+pub mod cli;
+mod cli_help;
 pub mod db;
 pub mod digital;
 pub mod entry;
@@ -49,6 +52,9 @@ pub async fn serve_state(
     addr: SocketAddr,
 ) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
     state::check_tz(state.tz().as_deref()).map_err(|e| anyhow::anyhow!("{e}"))?;
+    if state.only {
+        alone::prepare(&state)?;
+    }
     schema::check_schema(&state.db.path, &state.version).map_err(|e| anyhow::anyhow!("{}", e.0))?;
     // the site names and the license class are in it: not knowing them is not the same as not having them
     if state.settings.checked("W1GIV_HOSTS").is_err() {
@@ -142,6 +148,10 @@ pub(crate) fn start_owned(state: &Arc<AppState>) {
     }
     if start("spots") {
         spots::start(state);
+    }
+    // no TypeScript server behind: the fetches no unit names are this server's too
+    if state.only && state.background.set(()).is_ok() {
+        alone::background::start(state);
     }
     // held back or not: what it does at a start only unkeys and puts the radio back
     if owns::configured(state, "radio") && owns::first_start(state, "radio") {

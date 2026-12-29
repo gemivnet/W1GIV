@@ -41,8 +41,31 @@ async fn handle(
     }
 }
 
+/// The request with its path as a URL parser leaves it.
+fn as_url(mut req: Request<Body>) -> Request<Body> {
+    let Some(pq) = req.uri().path_and_query().map(|p| p.as_str()) else {
+        return req;
+    };
+    if !pq.starts_with('/') || req.uri().scheme().is_some() || req.uri().authority().is_some() {
+        return req;
+    }
+    let Ok(u) = url::Url::parse(&format!("http://local{pq}")) else {
+        return req;
+    };
+    let clean = match u.query() {
+        Some(q) => format!("{}?{q}", u.path()),
+        None => u.path().to_string(),
+    };
+    if clean != pq
+        && let Ok(uri) = clean.parse()
+    {
+        *req.uri_mut() = uri;
+    }
+    req
+}
+
 /// What has a transmitter now, as this server sees it.
-fn on_air(app: &AppState) -> Option<String> {
+pub(crate) fn on_air(app: &AppState) -> Option<String> {
     if let Some(job) = crate::radio::keying(app) {
         return Some(format!("{job} has the radio"));
     }
@@ -53,6 +76,8 @@ fn on_air(app: &AppState) -> Option<String> {
 }
 
 async fn answer(app: Arc<AppState>, peer: SocketAddr, req: Request<Body>) -> Response {
+    // the path as `new URL` reads it (dot segments, backslashes): the TypeScript server routes by that
+    let req = if app.only { as_url(req) } else { req };
     // no route reads more than this, here or in the server behind
     if req
         .headers()
@@ -116,6 +141,9 @@ async fn answer(app: Arc<AppState>, peer: SocketAddr, req: Request<Body>) -> Res
     }
     // the TypeScript server restarts for new settings only when the station is idle; with the radio here it cannot
     // see the link to WSJT-X or our jobs, so this is asked here first
+    if app.only && path == "/api/restart" && req.method() == Method::POST {
+        return crate::alone::restart::answer(&app, req.headers()).await;
+    }
     if path == "/api/restart"
         && req.method() == Method::POST
         && crate::owns::configured(&app, "radio")
@@ -244,8 +272,11 @@ async fn write(app: &Arc<AppState>, req: Request<Body>, path: String) -> Respons
     let contest = routes::contest::is_write(&r);
     let spot = routes::spots::is_write(app, &r);
     let nets = routes::nets::is_write(&r);
+    // the profiles are the TypeScript server's, except when there is none
+    let profile = app.only && crate::alone::profiles::is_write(&r.method, &r.path);
     let desk = routes::desk::is_write(&r);
-    if !desk
+    if !profile
+        && !desk
         && !setup
         && !digital
         && !reminder
@@ -296,7 +327,9 @@ async fn write(app: &Arc<AppState>, req: Request<Body>, path: String) -> Respons
     let a = app.clone();
     let written = tokio::spawn(async move {
         let app = &a;
-        let out = if desk {
+        let out = if profile {
+            crate::alone::profiles::write(app.clone(), r.method, r.path, ct, bytes.clone()).await
+        } else if desk {
             routes::desk::route_write(app, &r, ct, bytes.clone().into()).await
         } else if spot {
             routes::spots::write(app, ct, bytes.clone()).await

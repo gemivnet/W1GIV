@@ -485,7 +485,7 @@ fn us_cq_zone(state: &str) -> Option<f64> {
     Some(f64::from(z))
 }
 
-fn us_itu_zone(grid: &str) -> Option<f64> {
+pub(crate) fn us_itu_zone(grid: &str) -> Option<f64> {
     let ll = w1giv_core::geo::grid_to_lat_lon(grid)?;
     Some(if ll.lon < -110.0 {
         6.0
@@ -629,6 +629,17 @@ pub fn upload(
     stations: &[Station],
     by: By,
 ) -> Result<Vec<UploadSummary>, SyncError> {
+    upload_or_count(cfg, log, stations, by, false)
+}
+
+/// `upload`; with `dry` only what would be sent is counted (`w1giv upload --dry-run`).
+pub fn upload_or_count(
+    cfg: &Cfg,
+    log: &Log,
+    stations: &[Station],
+    by: By,
+    dry: bool,
+) -> Result<Vec<UploadSummary>, SyncError> {
     // never without the sync lock: what it guards is that nothing is sent twice
     let path = log.c.path().unwrap_or("").to_string();
     let _lock = match crate::locks::held_id(&path, "sync") {
@@ -643,8 +654,10 @@ pub fn upload(
         }
     };
     let mut out: Vec<UploadSummary> = vec![];
-    let certs = list_certificates(cfg)?;
-    prune_unanswered(log)?;
+    let certs = if dry { vec![] } else { list_certificates(cfg)? };
+    if !dry {
+        prune_unanswered(log)?;
+    }
     let tz = log.tz;
     for st in stations.iter().filter(|s| s.upload || s.archive) {
         let all: Vec<QsoRow> = db::qsos(
@@ -656,7 +669,7 @@ pub fn upload(
             },
         )?
         .into_iter()
-        .filter(|r| !r.is_busted())
+        .filter(|r| !r.is_busted() && r.readable())
         .collect();
         let mut wrong: Vec<(i64, String, String)> = vec![];
         for r in &all {
@@ -664,7 +677,7 @@ pub fn upload(
                 wrong.push((r.id, r.call.clone(), why));
             }
         }
-        if !wrong.is_empty() {
+        if !wrong.is_empty() && !dry {
             log.event(
                 "upload",
                 false,
@@ -716,12 +729,14 @@ pub fn upload(
                 )
             };
             let meaning = format!("{WAITING_WORDS}; sent {}, {then}", utc(last));
-            log.event(
-                "upload",
-                true,
-                &format!("{}: {} QSOs {meaning}", st.id, these.len()),
-                None,
-            )?;
+            if !dry {
+                log.event(
+                    "upload",
+                    true,
+                    &format!("{}: {} QSOs {meaning}", st.id, these.len()),
+                    None,
+                )?;
+            }
             // no failure: nothing is wrong that a person could put right, and a retry or the nightly run sends them
             out.push(UploadSummary::new(&st.id, these.len(), true, &meaning));
         }
@@ -774,6 +789,10 @@ pub fn upload(
                 false,
                 "dated outside the profile",
             ));
+            continue;
+        }
+        if dry {
+            out.push(UploadSummary::new(&st.id, rows.len(), true, "dry run"));
             continue;
         }
         let Some(cert) = certificate_for(&certs, &st.callsign) else {
@@ -1033,7 +1052,7 @@ pub fn upload(
 pub fn stuck_uploads(log: &Log, hours: i64) -> Result<i64, SyncError> {
     let cutoff = iso_from_ms(log.now_ms - hours * 3_600_000);
     Ok(log.c.query_row(
-        "SELECT COUNT(*) n FROM qsos WHERE lotw_status = 'uploaded' AND lotw_uploaded_at < ? AND COALESCE(json_extract(fields, '$.APP_W1GIV_BUSTED'), '') != 'Y'",
+        "SELECT COUNT(*) n FROM qsos WHERE lotw_status = 'uploaded' AND lotw_uploaded_at < ? AND COALESCE(json_extract(iif(json_valid(fields), fields, NULL), '$.APP_W1GIV_BUSTED'), '') != 'Y'",
         [cutoff],
         |r| r.get(0),
     )?)

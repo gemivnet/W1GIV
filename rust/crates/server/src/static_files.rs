@@ -2,8 +2,8 @@
 //! the app's own pages, never cached and naming its script and stylesheet by content; a file asked for by its current
 //! hash may be kept for a year. Without a built web app here the TypeScript server answers.
 //!
-//! The Leptos pages are served under `/next/` from `web/next` when they are built there, never as
-//! the default page. The same rules: index.html is checked again every time; a file whose name carries trunk's hash of
+//! The Leptos pages are served under `/next/` from `web/next` when they are built there, and with no TypeScript server
+//! behind (`W1GIV_SERVER=rust-only`) at `/` too, unless `W1GIV_PAGES=react`. The same rules: index.html is checked again every time; a file whose name carries trunk's hash of
 //! its content may be kept for a year. index.html holds one inline script (it loads the WebAssembly), so this page's
 //! policy names that script by its hash and allows compiling WebAssembly; no other page's policy changes.
 
@@ -200,10 +200,14 @@ pub async fn serve(
     let next = app.app_root.join("web").join("next");
     let asked = asked.clone();
     let path = url.path().to_string();
+    let leptos = app.only && app.settings.var("W1GIV_PAGES") != Some("react");
     tokio::task::spawn_blocking(move || {
         if (path == "/next" || path.starts_with("/next/"))
             && let Some(res) = serve_next(&next, &path["/next".len()..], &asked)
         {
+            return Some(res);
+        }
+        if leptos && let Some(res) = serve_at_root(&next, &root, &path, &asked) {
             return Some(res);
         }
         let file = file_for(&root, &path)?;
@@ -253,19 +257,56 @@ fn next_policy(html: &str) -> String {
         })
 }
 
+/// The Leptos pages as the pages at `/`. They are built for `/next/`: index.html is answered with its own files named
+/// from `/` (the app reads its base path from the address it was opened at), and the policy names the inline script as
+/// it then reads. A file the build does not have (`tick.js`, an old bookmark's `favicon.svg`) comes from `web/dist`.
+/// None when the pages are not built here.
+fn serve_at_root(next: &Path, dist: &Path, path: &str, asked: &Asked) -> Option<Response<Body>> {
+    let file = file_for(next, path)?;
+    if !file.file_name().is_some_and(|n| n == "index.html") {
+        return Some(send_file(
+            &*cached(&file)?,
+            content_type(&file),
+            None,
+            hashed_name(&file),
+            asked,
+        ));
+    }
+    if let Some(other) =
+        file_for(dist, path).filter(|f| f.file_name().is_some_and(|n| n != "index.html"))
+    {
+        return Some(send_file(
+            &*cached(&other)?,
+            content_type(&other),
+            None,
+            false,
+            asked,
+        ));
+    }
+    let html = String::from_utf8_lossy(&cached(&file)?.data)
+        .replace("\"/next/", "\"/")
+        .replace("'/next/", "'/");
+    Some(page(html, asked))
+}
+
+/// An index.html of the Leptos pages, under its own policy.
+fn page(html: String, asked: &Asked) -> Response<Body> {
+    let policy = next_policy(&html);
+    let mut res = finish(asked, Reply::text(200, html, "text/html"));
+    if let Ok(v) = HeaderValue::from_str(&policy) {
+        res.headers_mut()
+            .insert(HeaderName::from_static("content-security-policy"), v);
+    }
+    res
+}
+
 /// A path under `/next`: the file when there is one, else the app's index.html (a deep link). None when the pages are
 /// not built here.
 fn serve_next(root: &Path, path: &str, asked: &Asked) -> Option<Response<Body>> {
     let file = file_for(root, path)?;
     if file.file_name().is_some_and(|n| n == "index.html") {
         let html = String::from_utf8_lossy(&cached(&file)?.data).into_owned();
-        let policy = next_policy(&html);
-        let mut res = finish(asked, Reply::text(200, html, "text/html"));
-        if let Ok(v) = HeaderValue::from_str(&policy) {
-            res.headers_mut()
-                .insert(HeaderName::from_static("content-security-policy"), v);
-        }
-        return Some(res);
+        return Some(page(html, asked));
     }
     Some(send_file(
         &*cached(&file)?,

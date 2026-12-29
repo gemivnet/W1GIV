@@ -300,6 +300,21 @@ fn feeds(app: &AppState, c: &rusqlite::Connection, now: i64) -> Option<Vec<Feed>
         false,
     );
 
+    // there only when something is wrong
+    let damaged = crate::db::damaged_ids(c).ok()?;
+    if !damaged.is_empty() {
+        add(
+            "damaged",
+            "Contacts that cannot be read",
+            true,
+            Value::Null,
+            crate::db::damaged_words(&damaged).into(),
+            None,
+            true,
+            true,
+        );
+    }
+
     if !has_table(c, "nets_sources") {
         return None;
     }

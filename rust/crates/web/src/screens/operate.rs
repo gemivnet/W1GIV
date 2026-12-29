@@ -640,8 +640,7 @@ pub fn Operate() -> impl IntoView {
             .collect();
         l.sort_by(|a, b| {
             js_sys::Date::parse(a.start.as_deref().unwrap_or(""))
-                .partial_cmp(&js_sys::Date::parse(b.start.as_deref().unwrap_or("")))
-                .unwrap_or(std::cmp::Ordering::Equal)
+                .total_cmp(&js_sys::Date::parse(b.start.as_deref().unwrap_or("")))
         });
         l.into_iter().next()
     });
@@ -992,12 +991,7 @@ pub fn Operate() -> impl IntoView {
             .map(|p| p.field("QTH").to_string())
             .unwrap_or_default()
     });
-    let today = move || {
-        String::from(js_sys::Date::new(&now.get().into()).to_iso_string())
-            .chars()
-            .take(10)
-            .collect::<String>()
-    };
+    let today = move || iso_string(now.get()).chars().take(10).collect::<String>();
     let freq_label = move || freq(&mhz.get().to_string());
     let rig_name = move || {
         rig_data

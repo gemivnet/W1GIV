@@ -72,6 +72,14 @@ pub async fn save(
 ) -> ApiResult<Saved> {
     put("/api/settings", changes).await
 }
+/// The same changes, with the person's yes to a new `secret.key` in place of the lost one.
+pub async fn save_with_new_key(
+    changes: &std::collections::BTreeMap<String, Option<String>>,
+) -> ApiResult<Saved> {
+    let mut body = serde_json::to_value(changes).unwrap_or_default();
+    body["newSecretKey"] = Value::Bool(true);
+    put("/api/settings", &body).await
+}
 pub async fn restart() -> ApiResult<Value> {
     post("/api/restart", &serde_json::json!({})).await
 }

@@ -43,7 +43,7 @@ fn zone_label(ms: f64) -> String {
         .unwrap_or_default()
 }
 fn iso_of(ms: f64) -> String {
-    String::from(js_sys::Date::new(&ms.into()).to_iso_string())
+    iso_string(ms)
 }
 fn span(c: &Item) -> (String, String) {
     let Some(start) = c.start.as_deref().filter(|s| !s.is_empty()) else {
@@ -73,7 +73,7 @@ fn span(c: &Item) -> (String, String) {
         e.map(|e| format!("–{}", z(e))).unwrap_or_default(),
         intl(s, "en-US", UTC_DAY),
         match e {
-            Some(e) if iso_of(e)[..10] != iso_of(s)[..10] =>
+            Some(e) if iso_of(e).get(..10) != iso_of(s).get(..10) =>
                 format!(" to {}", intl(e, "en-US", UTC_DAY)),
             _ => String::new(),
         }
@@ -1033,7 +1033,7 @@ fn Logger(id: i64, on_ended: Callback<()>) -> impl IntoView {
                 {(!blank.is_empty() && !ended).then(|| view! { <SentForm id=id session=s_a.clone() fields=blank.clone() done=reload /> })}
                 {(off_band && !ended).then(|| view! { <div class="ss-well" role="status" style="font-size: 13px; padding: 10px 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
                     <span style="flex: 1 1 220px"><b>"The radio is on "{band_now.to_lowercase()}"."</b>" This contest uses "{d_a.bands.iter().map(|b| b.to_lowercase()).collect::<Vec<_>>().join(", ")}"."</span>
-                    <button type="button" class="ss-btn" on:click=go_band>"Go to "{d_a.bands[0].to_lowercase()}</button></div> })}
+                    <button type="button" class="ss-btn" on:click=go_band>"Go to "{d_a.bands.first().map(|b| b.to_lowercase()).unwrap_or_default()}</button></div> })}
                 {d.generic.then(|| view! { <div class="ss-well" style="font-size: 13px; padding: 10px 14px"><b>"Generic scoring."</b>" "{d_b.note.clone().unwrap_or_default()}</div> })}
 
                 <div class="ct-stats" style="display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 12px">

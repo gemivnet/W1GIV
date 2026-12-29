@@ -732,14 +732,14 @@ async fn a_busy_log_delays_a_request_by_one_budget_at_most() {
         .unwrap();
     let other = rig.conn();
     other.execute_batch("BEGIN IMMEDIATE").unwrap();
-    // handed on before any wait: the body is no object, which the TypeScript server answers
+    // handed on before any wait: the body is null, which the TypeScript server answers
     let t = std::time::Instant::now();
     let (status, _) = rig
         .send(
             "PUT",
             &format!("/api/qsos/{id}"),
             "application/json",
-            "[1]".into(),
+            "null".into(),
         )
         .await;
     assert_eq!(status, 200, "the stand-in answers {{}}");
