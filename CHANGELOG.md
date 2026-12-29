@@ -1,5 +1,37 @@
 # w1giv
 
+## 1.17.0
+
+### Minor Changes
+
+- d90d09e: Station computer: the Rust station app is released beside the TypeScript one (its own Windows installer and `-rust` images), with a way over and back. No station moves by itself. A WSJT-X path set on the Station Computer page is now looked for at once.
+
+### Patch Changes
+
+- d90d09e: Station app: more ways a transmitter could be left on are closed (a lost server, a container stop, a refused unkey, sleep, logoff, a hung sound player or process list), and on Windows a crashed or failed new version no longer leaves the station off.
+- d90d09e: Station app: a rigctld that goes silent while WSJT-X holds the key is replaced, the note that the radio may be keyed survives a crash or an update, a restart with the server away can still unkey, a fresh WSJT-X is not restarted in the middle of a transmission, a start missed on a failed look is made, an older installer no longer leaves two apps running, and a failed download on Linux is tried again.
+  
+  Also: an update that was put back on a Windows computer because it did not stay up is not installed there again by itself, and an install that fails part way starts the station app again.
+- d90d09e: Station app: after losing the server, Halt Tx is tried again until the button was really pressed (it counted as done when no WSJT-X window was found), and a hung or failed look at the running programs no longer holds it back.
+  
+  Station app: a radio that did not confirm it went back to receive is sent the unkey again every few seconds until it does.
+  
+  Station app: a picture that cannot be played no longer keys the radio first.
+  
+  Station app: a restart of WSJT-X takes PTT off after closing it, as Start WSJT-X does.
+- d90d09e: Station app: rigctld is never stopped or restarted while the radio may be keyed: a picture is ended, WSJT-X halted and the radio read back on receive first, also after WSJT-X was closed.
+  
+  Station app (Windows): Halt Tx finds every WSJT-X window without listing programs, reads Enable Tx back, and a Halt that hung never presses later.
+  
+  Station app: a version that did not install is not installed again at once after the restart, and less often after three tries.
+  
+  Station app (TypeScript): a second station app for the same folder, this one or the Rust one, does not start.
+  
+  Station app: before keying for a picture the playback device is opened, not only looked up.
+  
+  Station app: a WSJT-X that quits while its settings wait, or after an error, is noticed too, and the radio unkeyed.
+- d90d09e: A server stopped in the instant a sync ended no longer leaves the sync's lock behind, which held up the next sync for two minutes.
+
 ## 1.16.1
 
 ### Patch Changes
