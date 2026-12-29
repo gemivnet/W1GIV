@@ -10,6 +10,7 @@ const MAX: u64 = 2 * 1024 * 1024;
 
 struct State {
     file: Option<PathBuf>,
+    quiet: bool,
     last: HashMap<String, String>,
 }
 
@@ -18,6 +19,7 @@ fn state() -> &'static Mutex<State> {
     S.get_or_init(|| {
         Mutex::new(State {
             file: None,
+            quiet: false,
             last: HashMap::new(),
         })
     })
@@ -25,6 +27,11 @@ fn state() -> &'static Mutex<State> {
 
 pub fn log_to(dir: &Path) {
     state().locked().file = Some(dir.join("station.log"));
+}
+
+/// Nothing to stdout: for a test that runs the agent thousands of times.
+pub fn quiet() {
+    state().locked().quiet = true;
 }
 
 fn with_suffix(f: &Path, n: u8) -> PathBuf {
@@ -56,8 +63,15 @@ pub fn iso_now() -> String {
 
 pub fn log(topic: &str, text: &str) {
     let line = format!("{} {}: {}", iso_now(), topic, text);
-    println!("{line}");
-    let file = state().locked().file.clone();
+    // not println!, which panics when nobody reads stdout any more (a pipe or a session that closed): no log line may
+    // end a job, above all not the Halt's or the unkey's
+    let (file, quiet) = {
+        let s = state().locked();
+        (s.file.clone(), s.quiet)
+    };
+    if !quiet {
+        let _ = writeln!(std::io::stdout(), "{line}");
+    }
     let Some(file) = file else { return };
     rotate(&file);
     // the folder went away: stdout still has it
@@ -68,6 +82,11 @@ pub fn log(topic: &str, text: &str) {
     {
         let _ = writeln!(f, "{line}");
     }
+}
+
+/// The next `log_change` on this topic is written whatever it says.
+pub fn forget(topic: &str) {
+    state().locked().last.remove(topic);
 }
 
 /// Log only when what a topic says changes.

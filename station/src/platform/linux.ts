@@ -1,13 +1,14 @@
 // Linux (the headless station image, or any Linux desktop): PulseAudio for the radio's sound card, the AT-SPI helper
 // (station/linux/atspi.py) for the presses WSJT-X's UDP link cannot make, /dev/serial/by-id and sysfs for ports.
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, openSync, closeSync, readFileSync, readdirSync, readlinkSync, realpathSync, writeSync, readSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { mkdtempSync, rmSync, writeFileSync, existsSync, openSync, closeSync, readFileSync, readdirSync, readlinkSync, realpathSync, writeSync, readSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { LineHost } from './host.js';
 import { NoiseMeter, RATE } from '../noise.js';
 import { civReplyIn } from '../civ.js';
+import { silentWav, wavData } from './wav.js';
 import type { Devices, NoiseDrain, Platform, Proc, SerialDevice } from './types.js';
 
 const run = promisify(execFile);
@@ -148,6 +149,21 @@ export class LinuxPlatform implements Platform {
 
   private player: ChildProcess | null = null;
   private playError = '';
+  async playCheck(device: string, path: string) {
+    if (!(await this.sink(device))) return `no playback device named like '${device}'`;
+    try { wavData(readFileSync(path)); } catch (e) { return (e as Error).message; }
+    // the device is opened as for a picture, with a hundredth of a second of silence
+    const dir = mkdtempSync(join(tmpdir(), 'w1giv-check-'));
+    try {
+      writeFileSync(join(dir, 'silence.wav'), silentWav());
+      await run('paplay', [`--device=${(await this.sink(device))!.name}`, join(dir, 'silence.wav')], { timeout: 10_000 });
+      return '';
+    } catch (e) {
+      return `the playback device did not open: ${((e as { stderr?: string }).stderr || (e as Error).message).trim().slice(-300)}`;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
   async playStart(device: string, path: string) {
     await this.playStop();
     const s = await this.sink(device);

@@ -1,6 +1,6 @@
 //! Windows, natively: the Win32 APIs where `station/windows/host.ps1` used PowerShell with embedded C#. One lane
 //! (worker thread) per kind of work, as the host per lane was: ui (volume, presses), halt (Halt Tx has a lane of its own:
-//! it never waits behind a slow volume read or another press), watch (devices, processes, closing WSJT-X), noise,
+//! it never waits behind a slow volume read or another press), watch (devices, closing WSJT-X), procs (the process list), noise,
 //! play (a long noise read never delays a stop), vna, civ (a slow radio never holds up a press or the NanoVNA).
 use super::{Devices, NoiseDrain, Platform, PlayState, Proc, VnaCommand, WsjtxInfo};
 use crate::LockExt;
@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 mod audio;
+mod power;
 mod procs;
 mod serial;
 mod uia;
@@ -18,6 +19,7 @@ pub struct WindowsPlatform {
     ui: Lane,
     halt: Lane,
     watch: Lane,
+    procs_lane: Lane,
     noise_lane: Lane,
     play_lane: Lane,
     vna_lane: Lane,
@@ -38,8 +40,9 @@ impl WindowsPlatform {
     pub fn new() -> WindowsPlatform {
         WindowsPlatform {
             ui: Lane::new("ui"),
-            halt: Lane::always("halt"),
+            halt: Lane::new("halt"),
             watch: Lane::new("watch"),
+            procs_lane: Lane::new("procs"),
             noise_lane: Lane::new("noise"),
             play_lane: Lane::new("play"),
             vna_lane: Lane::new("vna"),
@@ -97,8 +100,9 @@ impl Platform for WindowsPlatform {
     }
     async fn processes(&self, image: &str) -> Result<Vec<Proc>> {
         let image = image.to_string();
-        self.watch
-            .call("processes", 30_000, move |_t| Ok(procs::list(&image)))
+        // a lane of its own: a hung device query (watch) never hides whether WSJT-X runs
+        self.procs_lane
+            .call("processes", 30_000, move |_t| procs::list(&image))
             .await
     }
     fn kill(&self, pid: u32) {
@@ -188,9 +192,7 @@ impl Platform for WindowsPlatform {
     }
     // Halt has a lane of its own: it never waits behind a slow volume read or another press
     async fn press_halt_tx(&self) -> Result<String> {
-        self.halt
-            .call("uia.haltTx", 10_000, |_| uia::halt_tx())
-            .await
+        self.halt.call("uia.haltTx", 10_000, uia::halt_tx).await
     }
     async fn hold(&self, tick: bool) -> Result<Option<bool>> {
         self.ui
@@ -238,6 +240,14 @@ impl Platform for WindowsPlatform {
         let (p, d, f) = (self.play.clone(), device.to_string(), path.to_string());
         self.play_lane
             .call("play.start", 30_000, move |t| p.start(t, &d, &f))
+            .await
+    }
+    async fn play_check(&self, device: &str, path: &str) -> Result<String> {
+        let (d, f) = (device.to_string(), path.to_string());
+        self.play_lane
+            .call("play.check", 30_000, move |_t| {
+                Ok(audio::Play::check(&d, &f))
+            })
             .await
     }
     async fn play_state(&self) -> Result<PlayState> {
@@ -331,12 +341,17 @@ impl Platform for WindowsPlatform {
         Ok(())
     }
 
+    async fn power(&self, on: bool, rig_port: u16) {
+        power::set(on, rig_port);
+    }
+
     fn close(&self) {
         // lanes first: nothing new starts, what is queued is dropped
         for l in [
             &self.ui,
             &self.halt,
             &self.watch,
+            &self.procs_lane,
             &self.noise_lane,
             &self.play_lane,
             &self.vna_lane,

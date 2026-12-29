@@ -1,7 +1,7 @@
 // Callsign lookup: local license build, callook, QRZ XML, the cache and the merge. Invented data; no network.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync as realMkdtemp, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -9,6 +9,17 @@ import { fnv, homeCall, LicenseStore, lookupCached, lookupCall, merge, parseCall
 import { applySchemas } from '../src/features/index.ts';
 import { Log } from '../src/db.ts';
 import { parseStations } from '../src/config.ts';
+
+// Every folder this file makes is removed when the file's tests end.
+const madeDirs: string[] = [];
+const mkdtempSync = (prefix: string): string => {
+  const d = realMkdtemp(prefix);
+  madeDirs.push(d);
+  return d;
+};
+after(() => {
+  for (const d of madeDirs) rmSync(d, { recursive: true, force: true });
+});
 
 const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
 const freshLog = () => { const l = new Log(':memory:', stations); applySchemas(l); return l; };

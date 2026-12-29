@@ -1,19 +1,43 @@
-# The headless station with the Rust station app (rust/crates/station) in place of the Node bundle. Built beside the
-# TypeScript image (Dockerfile) and not yet a release image. Same WSJT-X, Xvfb, PulseAudio, AT-SPI and entrypoint steps.
+# The headless station with the Rust station app (rust/crates/station) in place of the Node bundle: the release's
+# w1giv-station:X.Y.Z-rust images. Built beside the TypeScript image (Dockerfile), with the same WSJT-X, Xvfb,
+# PulseAudio, AT-SPI and entrypoint steps; install-station.sh --app rust moves a station to it.
 # Build from the repo root: docker build -f station/linux/Dockerfile.rust .
 # (station/linux/Dockerfile.rust.dockerignore keeps the cargo target folders out of the context.)
 
-FROM rust:1-trixie AS build
+# built on the runner's own architecture and cross-compiled for the other, as the server's image is (no emulation)
+FROM --platform=$BUILDPLATFORM rust:1.100.0-slim-trixie AS rust-base
 WORKDIR /src
+
+FROM rust-base AS build
+ARG TARGETARCH
+RUN set -eux; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) t=x86_64-unknown-linux-gnu; gnu=x86_64-linux-gnu; pkg=gcc-x86-64-linux-gnu ;; \
+      arm64) t=aarch64-unknown-linux-gnu; gnu=aarch64-linux-gnu; pkg=gcc-aarch64-linux-gnu ;; \
+      *) echo "no Rust build for $TARGETARCH"; exit 1 ;; \
+    esac; \
+    command -v "$gnu-gcc" || { apt-get update; apt-get install -y --no-install-recommends "$pkg" "libc6-dev-${TARGETARCH}-cross"; rm -rf /var/lib/apt/lists/*; }; \
+    rustup target add "$t"; \
+    v=$(echo "$t" | tr - _); V=$(echo "$v" | tr a-z A-Z); \
+    printf 'export T=%s CC_%s=%s-gcc CARGO_TARGET_%s_LINKER=%s-gcc\n' "$t" "$v" "$gnu" "$V" "$gnu" > /cross.env
 COPY package.json ./
 COPY rust ./rust
 ARG W1GIV_VERSION
 # the version the TypeScript build uses: W1GIV_VERSION, else package.json's
-RUN set -eux; \
+RUN set -eux; . /cross.env; \
     v="${W1GIV_VERSION:-$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' package.json | head -n1)}"; \
     test -n "$v"; \
-    cd rust; W1GIV_STATION_VERSION="$v" cargo build --release --locked -p w1giv-station; \
-    cp target/release/w1giv-station /w1giv-station
+    cd rust; W1GIV_STATION_VERSION="$v" cargo build --release --locked -p w1giv-station --target "$T"; \
+    cp "target/$T/release/w1giv-station" /w1giv-station
+
+# the licenses of the Rust crates; stops the build on one without its notice
+FROM --platform=$BUILDPLATFORM node:24-trixie-slim AS node-tool
+FROM rust-base AS rust-notices
+COPY --from=node-tool /usr/local/bin/node /usr/local/bin/node
+COPY rust ./rust
+COPY scripts/rust-notices.mjs ./scripts/
+COPY notices/rust ./notices/rust
+RUN node scripts/rust-notices.mjs --out /rust-notices.txt
 
 FROM debian:trixie-slim
 ARG TARGETARCH
@@ -37,12 +61,13 @@ RUN set -eux; \
     useradd -m -u 1001 -G audio,dialout station; \
     mkdir -p /var/lib/w1giv-station /app; chown station:station /var/lib/w1giv-station
 COPY --from=build /w1giv-station /app/w1giv-station
+COPY --from=rust-notices /rust-notices.txt /app/THIRD_PARTY_NOTICES.txt
 COPY station/linux/atspi.py station/linux/pulse.pa /app/
 COPY station/linux/entrypoint-rust.sh /app/entrypoint.sh
 COPY LICENSE LICENSE-EXCEPTION.txt /app/
 ARG W1GIV_VERSION
 ARG W1GIV_COMMIT
-LABEL org.opencontainers.image.title="W1GIV station (Rust preview)" \
+LABEL org.opencontainers.image.title="W1GIV station (Rust)" \
       org.opencontainers.image.description="Headless WSJT-X station for a W1GIV server, Rust station app" \
       org.opencontainers.image.source="https://github.com/gemivnet/W1GIV" \
       org.opencontainers.image.licenses="AGPL-3.0-only AND GPL-3.0-or-later" \

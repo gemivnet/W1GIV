@@ -50,8 +50,11 @@ test('missedSync: a retry lost with the old process runs at its time, at the ear
 /** A server's log and config with LoTW credentials and no upload key (so a sync only pulls), fetch stubbed. */
 function setup() {
   const log = new Log(':memory:', stations);
+  // schedule() reads the real clock: the nightly time is always 6 hours ago here, so the night's own run never comes
+  // due inside a test (with a fixed 03:30 these failed when run at 03:28)
+  const slot = new Date(Date.now() - 6 * 3600_000);
   const cfg = {
-    stations, syncAt: '03:30',
+    stations, syncAt: `${String(slot.getHours()).padStart(2, '0')}:${String(slot.getMinutes()).padStart(2, '0')}`,
     lotw: { username: 'u', password: 'p', baseUrl: 'https://lotw.invalid' },
     tqsl: { keyPassword: undefined, helper: 'false' },
   } as unknown as Config;

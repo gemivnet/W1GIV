@@ -2,20 +2,35 @@
 // agent's rules (radio watch, the drive presses, the control-link Halt, updates only when idle) against a fake
 // computer and a fake server. Invented data only.
 import { strict as assert } from 'node:assert';
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync as realMkdtemp, readdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { createHash, createPublicKey, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import { RELEASE_PUBLIC_KEY, releaseSigned } from '../station/src/release-key.js';
-import { Agent, type HelloAnswer } from '../station/src/agent.js';
+import { Agent } from '../station/src/agent.js';
 import { Client } from '../station/src/client.js';
+import { agentWith, fakeServer, FakePlatform, HELLO, rigHello, sstvWav } from './fakes/station.js';
 import { readPairing } from '../station/src/home.js';
 import { editIni, iniValue, VARIANTS, wantedSettings } from '../station/src/ini.js';
 import { analyse, BLOCK, NoiseMeter, RATE } from '../station/src/noise.js';
 import { pair, stationName } from '../station/src/pair.js';
+import { lockRun } from '../station/src/runlock.js';
+import { LinuxPlatform } from '../station/src/platform/linux.js';
 import { parseModels } from '../station/src/rigctl.js';
-import type { Devices, Platform, Proc } from '../station/src/platform/types.js';
+import type { Proc } from '../station/src/platform/types.js';
+import { WindowsPlatform } from '../station/src/platform/windows.js';
+
+// Every folder this file makes is removed when the file's tests end.
+const madeDirs: string[] = [];
+const mkdtempSync = (prefix: string): string => {
+  const d = realMkdtemp(prefix);
+  madeDirs.push(d);
+  return d;
+};
+after(() => {
+  for (const d of madeDirs) rmSync(d, { recursive: true, force: true });
+});
 
 // ── WSJT-X.ini ─────────────────────────────────────────────────────────────────────────────────────────────────
 const INI = '[Configuration]\r\nMyCall=N0CALL\r\nRig=None\r\nMacros=TNX 73 GL, RR73\r\n\r\n[Common]\r\nMode=FT8\r\nHoldTxFreq=false\r\n\r\n[MainWindow]\r\ngeometry=@ByteArray(\\x1\\xd9\\xd0\\xcb)\r\n';
@@ -96,84 +111,6 @@ test('models: reads hamlib 4.7 rigctld -l', () => {
 });
 
 // ── the agent against a fake computer and a fake server ────────────────────────────────────────────────────────
-class FakePlatform implements Platform {
-  readonly name = 'linux' as const;
-  readonly wsjtxImage = 'wsjtx';
-  readonly rigctldImages = ['rigctld'];
-  calls: string[] = [];
-  present = false;
-  wsjtxRunning = false;
-  volume = 0.4;
-  devs: Devices = { serial: [{ path: '/dev/ttyUSB0', vid: '10C4', pid: 'EA60' }], playback: ['radio-out'], capture: ['radio-in'] };
-  async devices(): Promise<Devices> { return this.devs; }
-  async radioPresent() { return this.present; }
-  async processes(image: string): Promise<Proc[]> { return image === 'wsjtx' && this.wsjtxRunning ? [{ pid: 4242, cmd: 'wsjtx' }] : []; }
-  kill(pid: number) { this.calls.push(`kill ${pid}`); }
-  async findWsjtx() { return null; }
-  async findRigctld() { return null; }
-  startWsjtx() { this.calls.push('startWsjtx'); }
-  async closeWsjtx() { this.calls.push('closeWsjtx'); return 'closed'; }
-  wsjtxIni() { return '/nonexistent/WSJT-X.ini'; }
-  async volumeGet() { return this.volume; }
-  async volumeSet(_d: string, v: number) { this.calls.push(`volume ${v}`); this.volume = v; return true; }
-  async pressEnableTx() { this.calls.push('enableTx'); return 'pressed'; }
-  async pressHaltTx() { this.calls.push('haltTx'); return 'pressed'; }
-  async hold(tick: boolean) { if (tick) this.calls.push('tickHold'); return true; }
-  async setTxDf(hz: number) { this.calls.push(`txdf ${hz}`); return 'set'; }
-  async noiseStart() { this.calls.push('noiseStart'); return ''; }
-  async noiseDrain() { return { blocks: [], device: 'radio-in', error: '', idleMs: 0 }; }
-  async noiseStop() { this.calls.push('noiseStop'); }
-  pcm = Buffer.alloc(0);
-  async pcmDrain() { const b = this.pcm; this.pcm = Buffer.alloc(0); return b; }
-  playing = false;
-  played: Buffer | null = null;
-  async playStart(device: string, path: string) { this.calls.push(`play ${device}`); this.played = readFileSync(path); this.playing = true; return ''; }
-  async playState() { return { playing: this.playing, error: '' }; }
-  async playStop() { this.calls.push('playStop'); this.playing = false; }
-  async vnaFind() { return null; }
-  async vnaRun() { return []; }
-  async vnaClose() {}
-  /** A one-wire CI-V bus with one IC-R7100 (34h) on 162.55 MHz: the echo, then its answer to a frequency read. */
-  civUp = true;
-  async serialXfer(port: string, _baud: number, data: Buffer) {
-    this.calls.push(`serial ${port} ${data.toString('hex')}`);
-    if (!this.civUp) throw new Error(`could not open ${port}`);
-    if (data[2] === 0x34 && data[4] === 0x03) return Buffer.concat([data, Buffer.from('fefee034030000551601fd', 'hex')]);
-    return Buffer.from(data);
-  }
-  async serialClose(port: string) { this.calls.push(`serialClose ${port}`); }
-  close() {}
-}
-
-type Handler = (path: string, body: unknown) => unknown;
-function fakeServer(handle: Handler) {
-  const seen: { path: string; body: unknown; headers: Record<string, string> }[] = [];
-  const f = (async (url: string, init: RequestInit) => {
-    const path = new URL(url).pathname;
-    const body = init.body ? JSON.parse(String(init.body)) : undefined;
-    seen.push({ path, body, headers: init.headers as Record<string, string> });
-    const out = handle(path, body);
-    if (out instanceof Error) return new Response(JSON.stringify({ error: out.message }), { status: Number((out as { status?: number }).status ?? 500) });
-    if (Buffer.isBuffer(out)) return new Response(out, { status: 200 });
-    return new Response(JSON.stringify(out ?? {}), { status: 200 });
-  }) as unknown as typeof fetch;
-  return { f, seen };
-}
-
-const HELLO = (over: Partial<HelloAnswer> = {}): HelloAnswer => ({
-  id: 1, name: 'shack', server: { version: '1.2.0' }, update: null, idle: { idle: false, reason: 'transmitted 2 min ago' },
-  config: { radio: { model: 3070, port: '/dev/ttyUSB0' }, audio: { playback: 'radio-out', capture: 'radio-in' } }, ...over,
-});
-
-function agentWith(handle: Handler, version = '1.2.0') {
-  const p = new FakePlatform();
-  const srv = fakeServer(handle);
-  let clock = 1_000_000;
-  const home = mkdtempSync(join(tmpdir(), 'w1giv-station-'));
-  const a = new Agent(p, new Client('http://192.0.2.1:8080/', 'tok', srv.f), version, home, () => clock);
-  return { a, p, srv, home, tick: (ms: number) => { clock += ms; } };
-}
-
 test('agent: every call carries the write header and the station token', async () => {
   const { a, srv } = agentWith(() => HELLO());
   await a.helloStep();
@@ -241,12 +178,14 @@ test('agent: Start WSJT-X from the site starts it when it is not running, and no
 });
 
 test('agent: Start WSJT-X on one that runs without sending halts it, closes it, then starts it', async () => {
-  const { a, p } = agentWith((path) => (path === '/api/station/hello' ? HELLO() : { volume: null, pollMs: 5000, startWsjtx: true }));
+  const rig = await fakeRigctld();
+  const { a, p } = agentWith((path) => (path === '/api/station/hello' ? rigHello(rig.port) : { volume: null, pollMs: 5000, startWsjtx: true }));
   await a.helloStep();
   a.wsjtxExe = '/usr/bin/wsjtx'; a.stationOn = true; p.wsjtxRunning = true;
   p.closeWsjtx = async () => { p.calls.push('closeWsjtx'); p.wsjtxRunning = false; return 'closed'; };
   await a.driveStep();
   assert.deepEqual(p.calls, ['haltTx', 'closeWsjtx', 'startWsjtx'], 'Halt first, so nothing is left keyed');
+  rig.close();
 });
 
 test('agent: Start WSJT-X is ignored when WSJT-X is run by hand', async () => {
@@ -332,15 +271,26 @@ test('agent: a Halt that fails during an outage is pressed again until it works'
   p.wsjtxRunning = true;
   up = false;
   let fails = 2;
-  p.pressHaltTx = async () => { p.calls.push('haltTx'); if (fails-- > 0) throw new Error('no WSJT-X window'); return 'pressed'; };
-  tick(61_000);
-  for (let i = 0; i < 5; i++) { await a.linkStep(); tick(5000); }
-  assert.deepEqual(p.calls, ['haltTx', 'haltTx', 'haltTx'], 'two failures, then it worked, then no more');
+  p.pressHaltTx = async () => { p.calls.push('haltTx'); if (fails-- > 0) return 'no WSJT-X window'; return 'pressed'; };
+  const lines: string[] = [];
+  const write = process.stdout.write.bind(process.stdout);
+  process.stdout.write = ((s: string | Uint8Array, ...rest: unknown[]) => { if (String(s).includes('Halt Tx did not work (no WSJT-X window)')) lines.push(String(s)); return (write as (...a: unknown[]) => boolean)(s, ...rest); }) as typeof process.stdout.write;
+  try {
+    tick(61_000);
+    for (let i = 0; i < 5; i++) { await a.linkStep(); tick(5000); }
+    assert.deepEqual(p.calls, ['haltTx', 'haltTx', 'haltTx'], 'two failures, then it worked, then no more');
+    assert.equal(lines.length, 1, 'the same failure is logged once');
+    // the next silence says it again
+    up = true; await a.helloStep(); up = false; fails = 1; tick(61_000);
+    await a.linkStep();
+    assert.equal(lines.length, 2);
+  } finally { process.stdout.write = write; }
 });
 
 test('agent: WSJT-X open with settings to change is restarted once, only while the station is idle', async () => {
   let idle = false;
-  const { a, p } = agentWith(() => HELLO({ idle: { idle, reason: idle ? 'no transmission for 45 min' : 'transmitted 1 min ago' } }));
+  const rig = await fakeRigctld();
+  const { a, p } = agentWith(() => rigHello(rig.port, { idle: { idle, reason: idle ? 'no transmission for 45 min' : 'transmitted 1 min ago' } }));
   p.findWsjtx = async () => ({ exe: '/usr/bin/wsjtx', version: '3.0.2' });
   p.wsjtxRunning = true;
   a.stationOn = true;
@@ -349,9 +299,10 @@ test('agent: WSJT-X open with settings to change is restarted once, only while t
   assert.match(JSON.stringify(a.jobs.wsjtx), /wait until the station is idle/);
   idle = true;
   await a.helloStep();
-  assert.deepEqual(p.calls, ['closeWsjtx', 'startWsjtx'], 'idle: closed and started again with its settings');
+  assert.deepEqual(p.calls, ['haltTx', 'closeWsjtx', 'startWsjtx'], 'idle: closed and started again with its settings');
   await a.helloStep();
-  assert.deepEqual(p.calls, ['closeWsjtx', 'startWsjtx'], 'the same settings are never tried twice');
+  assert.deepEqual(p.calls, ['haltTx', 'closeWsjtx', 'startWsjtx'], 'the same settings are never tried twice');
+  rig.close();
 });
 
 test('agent: no Halt when WSJT-X is not running', async () => {
@@ -372,6 +323,20 @@ test('agent: an update waits while the station is not idle; on Linux it hands th
   idle = true;
   await a.helloStep();
   assert.equal(readFileSync(join(home, 'desired-version'), 'utf8').trim(), '1.3.0');
+});
+
+test('agent: a version that was put back is not installed again', async () => {
+  const { a, home } = agentWith(() => HELLO({ server: { version: '1.3.0' }, update: { version: '1.3.0' }, idle: { idle: true, reason: 'radio off' } }));
+  writeFileSync(join(home, 'failed-version'), '1.3.0\n');
+  await a.helloStep();
+  assert.equal(existsSync(join(home, 'desired-version')), false);
+  assert.equal(a.updateState.state, 'failed');
+  await a.helloStep();
+  assert.match([...a.problems].join(' '), /did not stay running/);
+  // a newer release than the one that failed is installed
+  writeFileSync(join(home, 'failed-version'), '1.2.9\n');
+  await a.helloStep();
+  assert.ok(existsSync(join(home, 'desired-version')));
 });
 
 test('agent: never updates to a version that is not a release', async () => {
@@ -492,7 +457,7 @@ test('agent: the CI-V bus serves each radio on its own port, says which answer, 
 // ── SSTV ───────────────────────────────────────────────────────────────────────────────────────────────────────
 /** A rigctld that keeps PTT: 'T 1' / 'T 0' set it, 't' reads it. */
 /** keyDelay: a T 1 takes effect (and is answered) that many ms late, as a slow rig would; onKey runs when one arrives. */
-async function fakeRigctld(opts: { keyDelay?: number; onKey?: () => void; dropKeys?: number; stuck?: boolean } = {}) {
+async function fakeRigctld(opts: { keyDelay?: number; onKey?: () => void; dropKeys?: number; stuck?: boolean; healthy?: boolean } = {}) {
   const { createServer } = await import('node:net');
   const st = { ptt: 0, log: [] as string[], pending: 0 };
   let dropped = 0;
@@ -504,6 +469,7 @@ async function fakeRigctld(opts: { keyDelay?: number; onKey?: () => void; dropKe
         st.pending++; opts.onKey?.();
         setTimeout(() => { st.pending--; st.ptt = 1; c.write('RPRT 0\n'); }, opts.keyDelay);
       } else if (line === 'T 0' && opts.stuck) c.write('RPRT -9\n');
+      else if (line === 'f' && opts.healthy) c.write('14074000\n');
       else if (/^T [01]$/.test(line)) { st.ptt = Number(line[2]); c.write('RPRT 0\n'); } else if (line === 't') c.write(`${st.ptt}\n`); else c.write('RPRT -1\n');
     }
   }));
@@ -511,19 +477,11 @@ async function fakeRigctld(opts: { keyDelay?: number; onKey?: () => void; dropKe
   return { st, port: (srv.address() as { port: number }).port, close: () => srv.close() };
 }
 
-function sstvWav(samples: number): Buffer {
-  const b = Buffer.alloc(44 + samples * 2);
-  b.write('RIFF', 0); b.writeUInt32LE(36 + samples * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
-  b.writeUInt32LE(12000, 24); b.writeUInt32LE(24000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(samples * 2, 40);
-  for (let i = 0; i < samples; i++) b.writeInt16LE(20000, 44 + i * 2);
-  return b;
-}
-
 test('agent: SSTV listening starts the capture without the Noise job and posts the audio at 12 kHz', async () => {
   let listen = true;
   const audio: unknown[] = [];
   const { a, p } = agentWith((path, body) => {
-    if (path === '/api/station/hello') return HELLO({ config: { radio: { model: 3070, port: '/dev/ttyUSB0' }, audio: { playback: 'radio-out', capture: 'radio-in' }, jobs: { noise: false } } });
+    if (path === '/api/station/hello') return HELLO({ config: { radio: { model: 3070, port: '/dev/ttyUSB0', rigctldPort: 1 }, audio: { playback: 'radio-out', capture: 'radio-in' }, jobs: { noise: false } } });
     if (path === '/api/sstv/agent') return { listen };
     if (path === '/api/sstv/agent/audio') { audio.push(body); return { took: 1 }; }
     return {};
@@ -644,7 +602,8 @@ test('agent: a stop while the key is still on its way to the radio waits for it 
   a.stationOn = true;
   try {
     const step = a.sstvStep();
-    await new Promise((r) => setTimeout(r, 50));
+    // (the key takes 300 ms to arrive; how soon it is sent depends on how busy the computer is)
+    for (let i = 0; i < 1000 && !abort; i++) await new Promise((r) => setTimeout(r, 5));
     assert.ok(abort, 'the stop ran while the key was on its way');
     await abort;
     // the app exits right after this: nothing may still be on its way, and the radio must be unkeyed
@@ -762,4 +721,197 @@ test('agent: a picture that did not start and a radio that will not unkey: both 
     assert.equal(a.sstv!.error, 'the player is broken; the radio did not confirm it went back to receive');
     assert.deepEqual(pictures(9103), []);
   } finally { rig.close(); }
+});
+
+test('agent: a WSJT-X path set on the site is looked for at once, not at the next full report', async () => {
+  const c = agentWith(() => HELLO({ config: { wsjtx: { path: '/opt/wsjtx/bin/wsjtx' } } }));
+  const hints: (string | undefined)[] = [];
+  c.p.findWsjtx = async (hint?: string) => { hints.push(hint); return hint ? { exe: hint } : null; };
+  await c.a.helloStep();
+  assert.equal(c.a.wsjtxExe, '/opt/wsjtx/bin/wsjtx');
+  assert.deepEqual(hints, [undefined, '/opt/wsjtx/bin/wsjtx']);
+  await c.a.helloStep();
+  assert.equal(hints.length, 2, 'the same path is not looked for again');
+});
+
+test('agent: a failed or hung look for WSJT-X never holds up the Halt', async () => {
+  for (const broken of ['fails', 'hangs']) {
+    let up = true;
+    const { a, p, tick } = agentWith(() => (up ? HELLO() : Object.assign(new Error('down'), { status: 502 })));
+    await a.helloStep();
+    a.wsjtxExe = '/usr/bin/wsjtx';
+    p.processes = () => (broken === 'fails' ? Promise.reject(new Error('cannot look')) : new Promise<Proc[]>(() => {}));
+    up = false;
+    tick(61_000);
+    let held: NodeJS.Timeout | undefined;
+    await Promise.race([a.linkStep(), new Promise((_, no) => { held = setTimeout(() => no(new Error('the Halt waited for the look')), 5000); })]);
+    clearTimeout(held);
+    assert.deepEqual(p.calls, ['haltTx'], broken);
+  }
+});
+
+test('windows: the process list has a lane of its own, apart from the device queries', async () => {
+  const p = new WindowsPlatform();
+  const asked: string[] = [];
+  (p as unknown as { lane: (n: string) => unknown }).lane = (name) => ({ call: async (cmd: string) => { asked.push(`${name} ${cmd}`); return []; } });
+  await p.devices();
+  await p.processes('wsjtx.exe');
+  assert.deepEqual(asked, ['watch devices', 'procs processes']);
+});
+
+/** A picture ended while rigctld could not unkey: the radio is left keyed. */
+async function leftKeyed(opts: { healthy?: boolean } = {}) {
+  const o = { ...opts, stuck: false };
+  const rig = await fakeRigctld(o);
+  const { a, p } = agentWith((path) => (path === '/api/station/hello' ? HELLO({ config: { radio: { model: 3070, port: '/dev/ttyUSB0', rigctldPort: rig.port } } }) : {}));
+  await a.helloStep();
+  assert.equal(await a.ptt(true), true);
+  o.stuck = true;
+  assert.equal(await a.ptt(false), false);
+  o.stuck = false;
+  assert.equal(rig.st.ptt, 1);
+  rig.st.log.length = 0;
+  p.processes = async (image: string) => (image === 'rigctld' ? [{ pid: 7, cmd: `rigctld -t ${rig.port}` }] : []);
+  return { a, p, rig, o };
+}
+
+test('agent: an unkey that failed is sent again until the radio reads receive', async () => {
+  const { a, rig, o } = await leftKeyed();
+  try {
+    o.stuck = true;
+    for (let i = 0; i < 4; i++) await a.unkeyStep();
+    assert.equal(rig.st.ptt, 1);
+    o.stuck = false;
+    await a.unkeyStep();
+    assert.equal(rig.st.ptt, 0);
+    assert.ok(!rig.st.log.includes('T 1'));
+    rig.st.log.length = 0;
+    await a.unkeyStep();
+    assert.deepEqual(rig.st.log, [], 'done: nothing more');
+  } finally { rig.close(); }
+});
+
+test('agent: a radio that may be keyed is unkeyed when rigctld starts and when the radio returns', async () => {
+  const started = await leftKeyed();
+  try {
+    started.a.rigctldExe = '/nonexistent/rigctld';
+    await started.a.startRigctld();
+    for (let i = 0; i < 200 && started.rig.st.ptt; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(started.rig.st.ptt, 0, 'rigctld started');
+  } finally { started.rig.close(); }
+  const back = await leftKeyed({ healthy: true });
+  try {
+    back.a.stationOn = true;
+    Object.assign(back.a, { rigWanted: true, radioDown: true });
+    await back.a.rigStep();
+    assert.equal(back.rig.st.ptt, 0, 'the radio is back');
+  } finally { back.rig.close(); }
+});
+
+test('agent: a picture that cannot be played never keys', async () => {
+  for (const noSpeaker of [false, true]) {
+    const rig = await fakeRigctld();
+    const wav = sstvWav(100);
+    if (!noSpeaker) wav[16] = 200; // a chunk length that runs past the samples
+    const { a, p } = agentWith((path) => {
+      if (path === '/api/station/hello') return HELLO({ config: { radio: { model: 3070, port: '/dev/ttyUSB0', rigctldPort: rig.port }, audio: { playback: 'radio-out', capture: 'radio-in' } } });
+      if (path === '/api/sstv/agent/wav/5') return wav;
+      return {};
+    });
+    try {
+      await a.helloStep();
+      p.noSpeaker = noSpeaker;
+      await a.sstvStart({ id: 5, seconds: 2 });
+      assert.ok(!rig.st.log.includes('T 1'), `noSpeaker ${noSpeaker}`);
+      assert.ok(!p.calls.some((c) => c.startsWith('play ')));
+    } finally { rig.close(); }
+  }
+});
+
+test('agent: a restart of WSJT-X takes PTT off after closing it', async () => {
+  const rig = await fakeRigctld();
+  const { a } = agentWith((path) => (path === '/api/station/hello' ? HELLO({ config: { radio: { model: 3070, port: '/dev/ttyUSB0', rigctldPort: rig.port } } }) : {}));
+  try {
+    await a.helloStep();
+    a.wsjtxExe = '/usr/bin/wsjtx';
+    rig.st.ptt = 1; // a WSJT-X that was killed while it keyed
+    await a.restartWsjtx('test', true);
+    assert.equal(rig.st.ptt, 0);
+  } finally { rig.close(); }
+});
+
+test('host.ps1: the Halt lists no processes, tries every window and reads Enable Tx back', () => {
+  const ps = readFileSync(join(import.meta.dirname, '..', 'station', 'windows', 'host.ps1'), 'utf8');
+  const halt = ps.slice(ps.indexOf('function Get-WsjtxWindows'), ps.indexOf('function Get-Hold'));
+  assert.ok(halt.length > 0);
+  for (const never of ['Get-Process', 'Get-CimInstance', 'Get-WmiObject', 'Find-Control']) assert.ok(!halt.includes(never), `${never} in the Halt path`);
+  assert.match(halt, /foreach \(\$h in \(Get-WsjtxWindows\)\)/);
+  assert.ok(halt.indexOf('.Invoke()') < halt.indexOf('still on after Halt Tx'));
+});
+
+test('agent: a version that did not install is not tried again by a restarted app, and less often after three tries', async () => {
+  const first = agentWith(() => HELLO({ update: { version: '1.3.0' }, idle: { idle: true, reason: 'radio off' } }));
+  const { srv, home } = first;
+  let clock = 1_000_000;
+  const desired = join(home, 'desired-version');
+  /** A new app on the same computer: did it try to install? */
+  const restarted = async (ms: number) => {
+    clock += ms;
+    rmSync(desired, { force: true });
+    const a = new Agent(new FakePlatform(), new Client('http://192.0.2.1:8080/', 'tok', srv.f), '1.2.0', home, () => clock);
+    await a.helloStep();
+    return { a, tried: existsSync(desired) };
+  };
+  assert.equal((await restarted(0)).tried, true);
+  assert.equal((await restarted(60_000)).tried, false);
+  const later = await restarted(600_000);
+  assert.equal(later.tried, false);
+  assert.equal(later.a.updateState.state, 'failed');
+  await later.a.helloStep();
+  assert.ok((srv.seen.at(-1)!.body as { state?: { problems?: string[] } }) !== null);
+  assert.ok([...later.a.problems].some((m) => m.includes('1.3.0 did not work')), 'shown as a problem');
+  assert.equal((await restarted(3_600_000)).tried, true);
+  assert.equal((await restarted(3_600_000)).tried, true);
+  assert.equal((await restarted(3_600_000)).tried, false, 'three tries: now a day');
+  assert.equal((await restarted(86_400_000)).tried, true);
+});
+
+test('run.lock: a second app for the folder is refused until the first lets go', { skip: process.platform === 'win32' }, async () => {
+  const home = mkdtempSync(join(tmpdir(), 'w1giv-lock-'));
+  const warned: string[] = [];
+  const first = await lockRun(home, (t) => warned.push(t));
+  assert.ok(first);
+  assert.equal(await lockRun(home, (t) => warned.push(t)), null);
+  first.release();
+  const next = await lockRun(home, (t) => warned.push(t));
+  assert.ok(next);
+  next.release();
+  assert.deepEqual(warned, []);
+  assert.match(readFileSync(join(import.meta.dirname, '..', 'station', 'src', 'main.ts'), 'utf8'), /if \(!running\)/);
+});
+
+test('play check: the playback device is opened, not only listed (both Windows hosts too)', { skip: process.platform === 'win32' }, async () => {
+  const bin = mkdtempSync(join(tmpdir(), 'w1giv-pa-'));
+  writeFileSync(join(bin, 'pactl'), '#!/bin/sh\necho \'[{"name":"radio_out","description":"Radio out"}]\'\n', { mode: 0o755 });
+  writeFileSync(join(bin, 'paplay'), `#!/bin/sh\necho "$1" >> ${join(bin, 'opened')}\n[ -e ${join(bin, 'busy')} ] && { echo 'Stream error: busy' >&2; exit 1; }\nexit 0\n`, { mode: 0o755 });
+  const wav = join(bin, 'picture.wav');
+  writeFileSync(wav, sstvWav(100));
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    const p = new LinuxPlatform();
+    assert.equal(await p.playCheck('radio', wav), '');
+    assert.equal(readFileSync(join(bin, 'opened'), 'utf8'), '--device=radio_out\n');
+    writeFileSync(join(bin, 'busy'), '');
+    assert.match(await p.playCheck('radio', wav), /did not open: Stream error: busy/);
+    p.close();
+  } finally { process.env.PATH = path; }
+  const read = (f: string) => readFileSync(join(import.meta.dirname, '..', f), 'utf8');
+  const ps = read('station/windows/host.ps1');
+  const at = ps.indexOf('public static class W1Play');
+  const check = ps.slice(ps.indexOf('public static string Check(', at), ps.indexOf('public static string Start(', at));
+  assert.ok(check.includes('waveOutOpen(') && check.includes('waveOutClose('));
+  const rs = read('rust/crates/station/src/platform/windows/audio.rs');
+  const rust = rs.slice(rs.indexOf('pub fn check('), rs.indexOf('fn start_inner('));
+  assert.ok(rust.includes('waveOutOpen(') && rust.includes('waveOutClose('));
 });

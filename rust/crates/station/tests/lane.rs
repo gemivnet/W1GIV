@@ -2,7 +2,7 @@
 //! behind it runs (the PowerShell host this replaces was killed, so nothing late ever happened).
 use anyhow::Result;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use w1giv_station::lane::Lane;
 
@@ -105,28 +105,6 @@ async fn lane_a_caller_that_goes_away_cancels_its_job() {
     hold.await.unwrap().unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!acted.load(Ordering::SeqCst));
-}
-
-#[tokio::test]
-async fn lane_a_halt_lane_runs_a_late_job_anyway() {
-    let lane = Lane::always("halt");
-    let count = Arc::new(AtomicU32::new(0));
-    let c = count.clone();
-    let r: Result<()> = lane
-        .call("halt", 50, move |t| {
-            std::thread::sleep(Duration::from_millis(200));
-            t.check()?; // always passes on this lane
-            c.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
-        .await;
-    assert!(r.is_err());
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    assert_eq!(
-        count.load(Ordering::SeqCst),
-        1,
-        "a late Halt is harmless and still goes out"
-    );
 }
 
 #[tokio::test]

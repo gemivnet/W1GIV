@@ -23,6 +23,18 @@ pub struct SerialDevice {
     pub pid: Option<String>,
 }
 
+/// A Windows serial port's name as the Station page shows it: the device's friendly name, which ends with the port
+/// already ("USB Serial Port (COM6)"), as host.ps1 sent it.
+pub fn port_label(friendly: Option<&str>, port: &str) -> String {
+    let base = friendly.filter(|f| !f.is_empty()).unwrap_or("Serial Port");
+    let end = format!("({port})");
+    if base.ends_with(&end) {
+        base.to_string()
+    } else {
+        format!("{base} {end}")
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Devices {
     pub serial: Vec<SerialDevice>,
@@ -89,6 +101,10 @@ pub trait Platform: Send + Sync {
     async fn press_enable_tx(&self) -> Result<String>;
     /// WSJT-X's Halt Tx: Enable Tx off, Tune off.
     async fn press_halt_tx(&self) -> Result<String>;
+    /// Hold off sleep while `on`. When the computer goes to sleep or the user logs off all the same, the radio behind the
+    /// rigctld on `rig_port` is switched to receive. (Linux: install-station.sh's sleep hook does the second part; a
+    /// container cannot hold off the host's sleep.)
+    async fn power(&self, _on: bool, _rig_port: u16) {}
     async fn hold(&self, tick: bool) -> Result<Option<bool>>;
     async fn set_tx_df(&self, hz: u32) -> Result<String>;
     /// Start the receive capture: "" when it started, else why not.
@@ -99,6 +115,8 @@ pub trait Platform: Send + Sync {
     async fn pcm_drain(&self) -> Result<Vec<u8>>;
     /// Play a WAV file (an SSTV picture) on the playback device: "" when it started, else why not. Keying is the app's.
     async fn play_start(&self, device: &str, path: &str) -> Result<String>;
+    /// Before anything keys: "" when the playback device is there and the player can read the file, else why not.
+    async fn play_check(&self, device: &str, path: &str) -> Result<String>;
     async fn play_state(&self) -> Result<PlayState>;
     async fn play_stop(&self) -> Result<()>;
     async fn vna_find(&self) -> Result<Option<String>>;
@@ -128,4 +146,88 @@ pub fn native() -> std::sync::Arc<dyn Platform> {
     {
         std::sync::Arc::new(linux::LinuxPlatform::new())
     }
+}
+
+/// WSJT-X's main window by its title ("WSJT-X  v3.0.2 ..."), not the Wide Graph or another of its windows.
+pub fn main_window_title(title: &str) -> bool {
+    title
+        .strip_prefix("WSJT-X")
+        .is_some_and(|r| r.starts_with(char::is_whitespace) && r.trim_start().starts_with('v'))
+}
+
+/// Halt Tx in every WSJT-X main window. `press` answers false when that window has no Halt Tx button. A window that
+/// fails does not keep the others from being halted; its error is what comes back afterwards, so the Halt is retried.
+pub fn halt_windows<W>(windows: &[W], mut press: impl FnMut(&W) -> Result<bool>) -> Result<String> {
+    let mut failed = None;
+    let mut pressed = false;
+    for w in windows {
+        match press(w) {
+            Ok(p) => pressed |= p,
+            Err(e) => {
+                failed.get_or_insert(e);
+            }
+        }
+    }
+    match failed {
+        Some(e) => Err(e),
+        None if pressed => Ok("pressed".into()),
+        None => Ok("no WSJT-X window".into()),
+    }
+}
+
+/// 80 samples of silence at 8 kHz, mono, 16 bit: what a player is given to open its device with.
+pub fn silent_wav() -> Vec<u8> {
+    let mut b = vec![];
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&196u32.to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    for v in [16u32, 0x0001_0001, 8000, 16_000, 0x0010_0002] {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&160u32.to_le_bytes());
+    b.resize(b.len() + 160, 0);
+    b
+}
+
+/// A WAV as the players read it: (sample rate, where the samples start, how many bytes of them).
+pub fn wav_data(f: &[u8]) -> Result<(u32, usize, usize)> {
+    let bad = || anyhow::anyhow!("not a WAV file");
+    if f.len() < 28 || &f[..4] != b"RIFF" || &f[8..12] != b"WAVE" {
+        return Err(bad());
+    }
+    let word = |at: usize| u32::from_le_bytes([f[at], f[at + 1], f[at + 2], f[at + 3]]);
+    let rate = word(24);
+    let mut at = 12usize;
+    while at + 8 <= f.len() {
+        let size = word(at + 4) as usize;
+        if &f[at..at + 4] == b"data" {
+            let len = size.min(f.len() - at - 8);
+            return if rate > 0 && len >= 2 {
+                Ok((rate, at + 8, len))
+            } else {
+                Err(bad())
+            };
+        }
+        at = at.saturating_add(8).saturating_add(size);
+    }
+    Err(bad())
+}
+
+/// The computer is going to sleep, or the user is logging off: 'T 0' to rigctld, and its answer waited for a moment so
+/// that it is out before the computer stops. Plain blocking calls: this runs inside the system's notice.
+pub fn notice_unkey(port: u16) -> bool {
+    use std::io::{Read, Write};
+    use std::time::Duration;
+    let wait = Duration::from_secs(1);
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, wait) else {
+        return false;
+    };
+    let _ = s.set_read_timeout(Some(wait));
+    let _ = s.set_write_timeout(Some(wait));
+    let mut answer = [0u8; 64];
+    s.write_all(b"T 0\n").is_ok()
+        && s.read(&mut answer)
+            .is_ok_and(|n| answer[..n].starts_with(b"RPRT 0"))
 }

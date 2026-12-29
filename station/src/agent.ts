@@ -26,20 +26,21 @@
 //                 97.213(b) asks for no more than 3 minutes. Nothing is started again when the server comes back.
 import { createHash } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, createWriteStream, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, createWriteStream, unlinkSync, rmSync } from 'node:fs';
 import { hostname, networkInterfaces, tmpdir, arch } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { Client } from './client.js';
 import { editIni, wantedSettings } from './ini.js';
-import { log, logChange } from './log.js';
+import { forget, log, logChange } from './log.js';
 import { parseModels, powerOn, rigHealth, rigQuery, syncRadioClock, type RigModel } from './rigctl.js';
 import { iniValue } from './ini.js';
 import type { Devices, Platform } from './platform/types.js';
 import { RELEASE_PUBLIC_KEY, releaseSigned } from './release-key.js';
+import { FAILED } from './supervise.js';
 import { CivBus, CivRadio, serveRadio } from './civ.js';
-import type { Server } from 'node:net';
+import { createConnection, type Server } from 'node:net';
 
 export const REPO = 'gemivnet/W1GIV';
 
@@ -57,6 +58,17 @@ export interface HelloAnswer {
 type JobState = { state: string; detail?: string };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const UPDATE_TRIED = 'update-tried.json';
+/** Holds the rigctld port while this app may have left the radio keyed. */
+const KEYED = 'keyed';
+const PTT_UNREADABLE = 'The radio does not say whether it is transmitting: check that it is on receive.';
+/** How every refusal text begins. */
+const REFUSES = 'The radio refuses';
+const SAVED_RADIO = 'radio.json';
+const UNKEY_REFUSED_KEYED = 'The radio refuses to be switched to receive and says it is still transmitting: switch the radio off, then on again.';
+const UNKEY_REFUSED_UNREACHED = 'The radio refuses to be switched to receive: rigctld does not reach it. Check the cable and that the radio is on and not transmitting, then press Restart radio on the Station Computer page.';
+const UNKEY_REFUSED = 'The radio refuses to be switched to receive: check that it is not transmitting (switch it off if it is), then press Start WSJT-X on the Station Computer page.';
+const WSJTX_WAITS = 'WSJT-X is not started: the radio has not confirmed it is on receive. Check that it is switched on and not transmitting.';
 const RELEASE = /^\d+\.\d+\.\d+(-[\w.]+)?$/;
 
 /** Pictures sent since the start, for the names of their files. */
@@ -95,6 +107,8 @@ export class Agent {
   nextClock = 0;
   lastWsjtxRestart = 0;
   private nextWsjtxCheck = 0;
+  /** WSJT-X was running at the last look: its going is noticed. */
+  private wsjtxSeen = false;
   rigState: 'ok' | 'radio' | 'dead' | 'gone' | null = null;
   // drive
   private hold: boolean | null = null;
@@ -115,7 +129,8 @@ export class Agent {
   civRadios: { radio: CivRadio; tcp: number; server: Server | null; listening: string | null }[] = [];
   // update
   updateState: JobState = { state: 'current' };
-  private updateTried = new Map<string, number>();
+  /** Why the newest version is not installed yet, shown among the problems. */
+  private updateProblem: string | null = null;
   private fullReportAt = 0;
   // link
   lastServerOk: number;
@@ -126,16 +141,51 @@ export class Agent {
 
   constructor(readonly p: Platform, readonly client: Client, readonly version: string, readonly home: string, private now = () => Date.now()) {
     this.lastServerOk = now();
+    // the radio settings the app before this one was told, so that a restart with the server away can still unkey
+    try { this.config = JSON.parse(readFileSync(join(home, SAVED_RADIO), 'utf8')) as StationConfig; } catch { /* none kept */ }
+    try { this.keyedPort = Number(readFileSync(join(home, KEYED), 'utf8')) || null; } catch { /* nothing was left keyed */ }
+    this.mayBeKeyed = this.keyedPort !== null;
   }
 
   private serverOk(): void {
     if (this.haltedForOutage) log('link', 'the server answers again (Enable Tx stays off until the operator turns it on)');
     this.lastServerOk = this.now(); this.haltedForOutage = false;
+    forget('link.halt');
   }
 
   // ── what the app reports ────────────────────────────────────────────────────────────────────────────────────
   private manage = () => this.config.wsjtx?.manage !== false;
-  private rigPort = () => this.config.radio?.rigctldPort ?? 4532;
+  // (before the server said anything: where the app before this one left the radio keyed)
+  private rigPort = () => (this.config.radio ? this.config.radio.rigctldPort ?? 4532 : this.keyedPort ?? 4532);
+
+  /** What an app started while the server is away needs to reach the radio. No token and no password is in it. */
+  private saveConfig(c: StationConfig): void {
+    const file = join(this.home, SAVED_RADIO);
+    try {
+      if (!c.radio) { rmSync(file, { force: true }); return; }
+      writeFileSync(file, JSON.stringify({ radio: c.radio, wsjtx: { manage: c.wsjtx?.manage } }));
+    } catch (e) { logChange('radio.saved', `could not keep the radio settings: ${(e as Error).message}`); }
+  }
+
+  private noteKeyed(): void {
+    try { writeFileSync(join(this.home, KEYED), String(this.rigPort())); } catch (e) { logChange('keyed', `could not note that the radio is keyed: ${(e as Error).message}`); }
+  }
+
+  /** The radio is known to be on receive (or cannot say, and was told). */
+  private offKey(): void {
+    this.mayBeKeyed = false;
+    this.unkeyRefused = 0;
+    this.forgetRefusal();
+    rmSync(join(this.home, KEYED), { force: true });
+    // what waits for the radio is done now, not at the end of a long backoff and in the middle of a transmission
+    if (this.needWsjtx || this.radioDown) this.nextRig = 0;
+  }
+  private forgetRefusal(): void { for (const m of this.problems) if (m.startsWith(REFUSES)) this.problems.delete(m); }
+  /** Where "Start WSJT-X" does not override (see startWsjtxFromSite), the text says what does help. */
+  private refusal(): string {
+    if (this.saidKeyed) return UNKEY_REFUSED_KEYED;
+    return this.refusedCode === -5 || this.refusedCode === -6 ? UNKEY_REFUSED_UNREACHED : UNKEY_REFUSED;
+  }
   private on = (k: keyof NonNullable<StationConfig['jobs']>) => this.config.jobs?.[k] !== false;
   private set(job: string, state: string, detail?: string) {
     const was = this.jobs[job];
@@ -147,8 +197,22 @@ export class Agent {
     return Object.values(networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i!.address);
   }
 
+  /** For the Halts: false only when a look, answered in time, says WSJT-X is not running. A failed or late look counts
+   *  as running (a Halt with nothing there does nothing), and a hung one never holds the Halt up. */
+  private async wsjtxMayRun(): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<null>((r) => { timer = setTimeout(() => r(null), 1000); });
+    const found = await Promise.race([this.p.processes(this.p.wsjtxImage).catch(() => null), late]);
+    clearTimeout(timer);
+    return found === null || found.length > 0;
+  }
+
   async report(full: boolean): Promise<Record<string, unknown>> {
     this.problems.clear();
+    if (this.pttUnknown) this.problems.add(PTT_UNREADABLE);
+    if (this.unkeyRefused >= 3) this.problems.add(this.refusal());
+    if (this.wsjtxDeferred) this.problems.add(WSJTX_WAITS);
+    if (this.updateProblem) this.problems.add(this.updateProblem);
     const r = this.config.radio;
     if (this.manage() && (!r?.model || !r.port)) this.problems.add('Choose the radio (model and serial port) on the Station Computer page.');
     if (this.on('drive') && !this.config.audio?.playback) this.problems.add('Choose the sound device toward the radio (transmit).');
@@ -186,10 +250,17 @@ export class Agent {
     try {
       const a = await this.client.call<HelloAnswer>('/api/station/hello', await this.report(full), 20_000);
       const radioChanged = JSON.stringify(a.config.radio ?? null) !== JSON.stringify(this.config.radio ?? null);
+      const wsjtxMoved = (a.config?.wsjtx?.path ?? '') !== (this.config.wsjtx?.path ?? '');
+      // the old rigctld is let go under the old settings: the unkey goes to its port
+      const restartRig = radioChanged && this.rigWanted;
+      if (restartRig) { log('rigctld', 'the radio settings changed: starting rigctld again'); await this.stopRigctld(); }
       this.hello = a; this.config = a.config ?? {};
+      this.saveConfig(this.config);
       this.serverOk();
       this.set('server', 'ok', `${this.client.server}, version ${a.server.version}`);
-      if (radioChanged && this.rigWanted) { log('rigctld', 'the radio settings changed: starting rigctld again'); await this.haltBeforeRigStop(); await this.stopRigctld(); await this.startRigctld(); }
+      // a WSJT-X path from the site is looked for now, not at the next full report 10 minutes on
+      if (wsjtxMoved) await this.discover();
+      if (restartRig) await this.startRigctld();
       await this.settingsStep(a);
       await this.updateStep(a);
     } catch (e) {
@@ -216,6 +287,8 @@ export class Agent {
   }
 
   async watchStep(): Promise<number> {
+    // sleep is held off while the station is on, and let go again after
+    await this.p.power?.(this.stationOn && this.manage(), this.rigPort());
     if (!this.hello) return 5000; // nothing until the server has said what the radio is
     if (!this.manage()) {
       // WSJT-X and rigctld are run by hand: the helpers run whenever their sound device is there
@@ -225,6 +298,8 @@ export class Agent {
     const r = this.config.radio;
     if (!r?.port) { this.set('radio-watch', 'waiting', 'no radio chosen yet'); return 5000; }
     let now: boolean;
+    // on its own: a sound or device look that fails must not hide a WSJT-X that died
+    await this.checkWsjtxRunning();
     try { now = await this.p.radioPresent(r.port, this.config.audio?.capture); } catch (e) { this.set('radio-watch', 'error', (e as Error).message); return 5000; }
     if (now === this.seen) this.seenCount++; else { this.seen = now; this.seenCount = 1; }
     if (this.seenCount >= 2 && now !== this.radioPresent) {
@@ -237,16 +312,23 @@ export class Agent {
       }
     }
     this.set('radio-watch', 'ok', this.radioPresent ? 'radio connected' : this.goneWhy ? `radio not connected: ${this.goneWhy}` : 'radio not connected');
-    await this.checkWsjtxRunning();
     return 5000;
   }
 
-  /** Every 30 s while the station is on: WSJT-X started here and gone since (closed or quit) is reported, not hidden. */
+  /** Every 30 s while the station is on: WSJT-X started here or seen running, and gone since (closed or quit), is
+   *  reported, not hidden, and the radio unkeyed. */
   async checkWsjtxRunning(): Promise<void> {
-    if (!this.stationOn || !this.wsjtxExe || this.jobs.wsjtx?.state !== 'ok' || this.now() < this.nextWsjtxCheck) return;
+    // (also with the station off: one started by Restart radio or by hand may die keyed all the same)
+    if (!this.wsjtxExe || this.now() < this.nextWsjtxCheck) return;
     this.nextWsjtxCheck = this.now() + 30_000;
-    if ((await this.p.processes(this.p.wsjtxImage).catch(() => [{ pid: 0, cmd: '' }])).length) return;
-    this.set('wsjtx', 'off', 'not running: it was closed or quit. Start WSJT-X on the site starts it again');
+    // a failed look counts as running
+    if ((await this.p.processes(this.p.wsjtxImage).catch(() => [{ pid: 0, cmd: '' }])).length) { this.wsjtxSeen = true; return; }
+    // one that was open while its job waits (settings to change) or is in error counts too
+    const ok = this.jobs.wsjtx?.state === 'ok';
+    if (!ok && !this.wsjtxSeen) return;
+    this.wsjtxSeen = false;
+    if (ok) this.set('wsjtx', 'off', 'not running: it was closed or quit. Start WSJT-X on the site starts it again');
+    await this.wsjtxClosed();
   }
 
   /** "Start WSJT-X" from the site: started if it is not running; one that runs but sends the server nothing is
@@ -254,33 +336,69 @@ export class Agent {
   async startWsjtxFromSite(): Promise<void> {
     if (!this.wsjtxExe || !this.manage()) return;
     this.lastWsjtxRestart = this.now();
-    if ((await this.p.processes(this.p.wsjtxImage).catch(() => [])).length) {
+    // the way out of a radio that only ever refuses 'T 0' (a person has looked at it and pressed Start): not while it
+    // says it transmits, nor when the refusal was rigctld not reaching it
+    if (this.unkeyRefused >= 3 && !this.saidKeyed && this.refusedCode !== -5 && this.refusedCode !== -6) {
+      log('rigctld', "started by hand although the radio refuses 'T 0'");
+      this.offKey(); this.startedOnce = true; this.wsjtxSeen = false; this.wsjtxDeferred = false;
+    }
+    // (a failed look counts as running: what keys is halted before anything is done to it)
+    if ((await this.p.processes(this.p.wsjtxImage).catch(() => [{ pid: 0, cmd: '' }])).length) {
       log('wsjtx', 'start asked from the site, but WSJT-X runs without sending: closing it first');
-      await this.haltBeforeRigStop();
-      log('wsjtx', `close: ${await this.p.closeWsjtx(20_000).catch((e: Error) => e.message)}`);
-      // a WSJT-X killed while it keyed the radio over CAT leaves PTT on in rigctld: take it off
-      try { log('rigctld', `PTT off: ${(await rigQuery(this.rigPort(), ['T 0'], (t) => /RPRT/.test(t), 5000)).trim()}`); } catch { log('rigctld', 'PTT off: no answer'); }
-      await sleep(2000);
+      await this.haltAndCloseWsjtx();
+      await this.pause(2000);
     } else log('wsjtx', 'start asked from the site');
     await this.startWsjtx();
   }
 
+  /** Halt and unkey before what keys is closed (and, after 20 s, killed); then once more, as after any close. */
+  private async haltAndCloseWsjtx(): Promise<void> {
+    await this.haltBeforeRigStop();
+    await this.unkeyWithin(3000);
+    log('wsjtx', `close: ${await this.p.closeWsjtx(20_000).catch((e: Error) => e.message)}`);
+    await this.wsjtxClosed();
+  }
+
+  /** After any close, kill or disappearance of WSJT-X: it may have left the radio keyed over CAT. */
+  private async wsjtxClosed(): Promise<void> {
+    this.wsjtxSeen = false;
+    if (!this.hasRig()) return;
+    this.mayBeKeyed = true;
+    await this.unkeyWithin(5000);
+  }
+
+  private hasRig(): boolean { return !!this.config.radio?.model; }
+
   async startStation(): Promise<void> {
     if (!this.rigWanted) await this.startRigctld();
-    await sleep(3000);
-    if (this.wsjtxExe && !(await this.p.processes(this.p.wsjtxImage)).length) await this.startWsjtx();
-    else if (this.wsjtxExe) this.set('wsjtx', 'ok', 'already running'); // so its quitting later is noticed too
+    await this.pause(3000);
+    if (this.wsjtxExe) {
+      try {
+        if (!(await this.p.processes(this.p.wsjtxImage)).length) await this.startWsjtx();
+        else { this.wsjtxSeen = true; this.set('wsjtx', 'ok', 'already running'); } // so its quitting later is noticed too
+      } catch (e) {
+        // no second one is started on a guess: the next look that works says whether it runs
+        this.wsjtxSeen = true; this.wsjtxOwed = true; this.set('wsjtx', 'waiting', `could not see whether it runs: ${(e as Error).message}`);
+      }
+    }
     this.stationOn = true;
     this.nextRig = this.now() + 30_000;
   }
 
   async stopStation(): Promise<void> {
-    // the helpers first: the drive job would otherwise start rigctld again
-    this.stationOn = false;
-    await this.p.noiseStop(); this.noiseStarted = false;
-    if (this.wsjtxExe) log('wsjtx', `close: ${await this.p.closeWsjtx(20_000).catch((e: Error) => e.message)}`);
-    await this.stopRigctld();
-    this.rigState = null; this.radioDown = false; this.rigBad = 0; this.needWsjtx = false;
+    this.rigStopping++;
+    try {
+      // the helpers first: the drive job would otherwise start rigctld again
+      this.stationOn = false; this.wsjtxDeferred = false; this.wsjtxOwed = false;
+      await this.letGoOfRadio('the station is stopping');
+      await this.p.noiseStop(); this.noiseStarted = false;
+      if (this.wsjtxExe) {
+        log('wsjtx', `close: ${await this.p.closeWsjtx(20_000).catch((e: Error) => e.message)}`);
+        await this.wsjtxClosed();
+      }
+      await this.stopRigctld();
+      this.rigState = null; this.radioDown = false; this.rigBad = 0; this.needWsjtx = false;
+    } finally { this.rigStopping--; }
   }
 
   // ── rigctld ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -295,15 +413,36 @@ export class Agent {
   }
 
   async rigctldPids(): Promise<number[]> {
+    return (await this.rigctldScan()).pids;
+  }
+
+  private async rigctldScan(): Promise<{ pids: number[]; failed: boolean }> {
     const port = String(this.rigPort());
-    const all = (await Promise.all(this.p.rigctldImages.map((i) => this.p.processes(i).catch(() => [])))).flat();
-    return all.filter((x) => new RegExp(`(-t|--port)[ =]?${port}(\\s|$)`).test(x.cmd) || !/-t\s/.test(x.cmd)).map((x) => x.pid);
+    let failed = false;
+    const all = (await Promise.all(this.p.rigctldImages.map((i) => this.p.processes(i).catch(() => { failed = true; return []; })))).flat();
+    const pids = all.filter((x) => new RegExp(`(-t|--port)[ =]?${port}(\\s|$)`).test(x.cmd) || !/-t\s/.test(x.cmd)).map((x) => x.pid);
+    return { pids, failed };
+  }
+
+  /** Whether a rigctld runs, and whether that is known. A look at the programs that failed is "do not know": then one
+   *  that takes connections on its port runs. */
+  private async rigctldLook(): Promise<{ running: boolean; sure: boolean }> {
+    const { pids, failed } = await this.rigctldScan();
+    if (pids.length) return { running: true, sure: true };
+    if (!failed) return { running: false, sure: true };
+    const listens = await new Promise<boolean>((r) => {
+      const c = createConnection({ host: '127.0.0.1', port: this.rigPort() });
+      const end = (ok: boolean) => { clearTimeout(t); c.destroy(); r(ok); };
+      const t = setTimeout(() => end(false), 3000);
+      c.once('connect', () => end(true)).once('error', () => end(false));
+    });
+    return { running: listens, sure: false };
   }
 
   async startRigctld(): Promise<void> {
     this.rigWanted = true;
     if (!this.rigctldExe || !this.config.radio?.model) { this.set('rigctld', 'waiting', !this.rigctldExe ? 'rigctld not found' : 'no radio chosen'); return; }
-    if ((await this.rigctldPids()).length) { this.set('rigctld', 'ok', 'already running'); return; }
+    if ((await this.rigctldLook()).running) { this.set('rigctld', 'ok', 'already running'); this.unkeySoon(); return; }
     this.spawnRigctld();
   }
 
@@ -312,12 +451,16 @@ export class Agent {
     const c = spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: true, cwd: dirname(exe) });
     this.rigChild = c;
     this.set('rigctld', 'ok', `started: ${args.join(' ')}`);
+    this.unkeySoon(); // (also the start again after it exits)
     c.on('exit', (code) => {
       if (this.rigChild !== c) return;
       this.rigChild = null;
       log('rigctld', `exited with code ${code}`);
+      // whatever keyed through it cannot unkey now
+      this.mayBeKeyed = true;
+      void this.haltBeforeRigStop();
       // like the old .cmd loop: started again after 2 s while it is wanted
-      if (this.rigWanted) setTimeout(() => { if (this.rigWanted && !this.rigChild) void this.rigctldPids().then((p) => { if (!p.length && this.rigWanted) this.spawnRigctld(); }); }, 2000);
+      if (this.rigWanted) setTimeout(() => { if (this.rigWanted && !this.rigChild) void this.rigctldLook().then((l) => { if (!l.running && this.rigWanted) this.spawnRigctld(); }); }, 2000);
     });
     c.on('error', (e) => { log('rigctld', `could not start ${exe}: ${e.message}`); if (this.rigChild === c) this.rigChild = null; });
   }
@@ -325,17 +468,32 @@ export class Agent {
   /** Before rigctld is stopped under a running WSJT-X: Halt Tx, and a moment for WSJT-X to unkey through rigctld,
    *  so the radio is never left keyed with nothing left to unkey it. */
   async haltBeforeRigStop(): Promise<void> {
-    if (!this.wsjtxExe || !(await this.p.processes(this.p.wsjtxImage).catch(() => [])).length) return;
+    if (!this.wsjtxExe || !(await this.wsjtxMayRun())) return;
+    if (this.hasRig()) this.mayBeKeyed = true; // it uses the rigctld about to go
     log('rigctld', `Halt Tx first: ${await this.p.pressHaltTx().catch((e: Error) => e.message)}`);
-    await sleep(1500);
+    await this.pause(1500);
   }
 
+  /** Everything that keys lets go of the radio: a picture ends, WSJT-X is halted. */
+  private async letGoOfRadio(why: string): Promise<void> {
+    // a 'T 1' on its way ends first, so that the unkey comes after it
+    for (let i = 0; i < 500 && this.keying; i++) await sleep(20);
+    await this.sstvEnd('stopped', why);
+    await this.haltBeforeRigStop();
+  }
+
+  /** The only way rigctld is stopped by this app: the radio is let go of and unkeyed, within a bounded time, first. */
   async stopRigctld(): Promise<void> {
-    this.rigWanted = false;
-    const c = this.rigChild; this.rigChild = null;
-    c?.kill();
-    for (const pid of await this.rigctldPids()) this.p.kill(pid);
-    this.set('rigctld', 'off');
+    this.rigStopping++;
+    try {
+      await this.letGoOfRadio('the radio link is stopping');
+      await this.unkeyWithin(8000);
+      this.rigWanted = false;
+      const c = this.rigChild; this.rigChild = null;
+      c?.kill();
+      for (const pid of await this.rigctldPids()) this.p.kill(pid);
+      this.set('rigctld', 'off');
+    } finally { this.rigStopping--; }
   }
 
   async restartWsjtx(why: string, force = false): Promise<void> {
@@ -343,28 +501,45 @@ export class Agent {
     if (!force && this.now() - this.lastWsjtxRestart < 120_000) return;
     this.lastWsjtxRestart = this.now();
     log('wsjtx', `restarting WSJT-X: ${why}`);
-    await this.p.closeWsjtx(20_000).catch(() => '');
-    await sleep(2000);
+    await this.haltAndCloseWsjtx();
+    await this.pause(2000);
     await this.startWsjtx();
+  }
+
+  /** rigctld answers 't' with nothing, not even an error. */
+  private async rigctldSilent(): Promise<boolean> {
+    // 8 s, as the health look gives the frequency: a rigctld that is only slow is not cut off in a transmission (two
+    // looks in a row must hear nothing; a test that shortens the waits shortens this one too)
+    const limit = Math.min(8000, Math.max(500, (8000 * this.rigSettleMs) / 600));
+    return rigQuery(this.rigPort(), ['t'], (x) => x.includes('\n'), limit).then((t) => !t.trim(), () => true);
   }
 
   async rigStep(): Promise<number> {
     if (!this.stationOn || !this.manage() || !this.rigWanted) return 5000;
     if (this.now() < this.nextRig) return Math.min(5000, this.nextRig - this.now());
     this.nextRig = this.now() + 30_000;
-    const running = (await this.rigctldPids()).length > 0;
-    const state = running ? await rigHealth(this.rigPort()) : 'gone';
+    const { running, sure } = await this.rigctldLook();
+    // (not seen is not gone: nothing is unkeyed on a guess)
+    let state: 'ok' | 'radio' | 'dead' | 'gone' = running ? await rigHealth(this.rigPort()) : sure ? 'gone' : 'dead';
+    // while the radio may be keyed, by this app or by a running WSJT-X (whose own unkey may get lost here), a rigctld
+    // that says nothing at all is a hung one, not a radio that is off (that one gets an error for an answer): it is
+    // replaced, or nothing could ever unkey
+    if (state === 'radio' && (this.mayBeKeyed || (this.hasRig() && this.wsjtxExe && await this.wsjtxMayRun()))
+      && await this.rigctldSilent()) state = 'dead';
     this.rigState = state;
     if (state === 'ok') {
       this.rigBad = 0; this.rigBackoff = 30_000;
-      if (this.radioDown) log('rigctld', 'radio answering again');
-      if (this.radioDown || this.needWsjtx) await this.restartWsjtx('rig back');
+      if (this.radioDown) { log('rigctld', 'radio answering again'); await this.unkeyStep(); }
+      // (read after the unkey: it may have started a fresh WSJT-X, which needs no restart)
+      // a restart waits until a picture is over
+      const held = (this.radioDown || this.needWsjtx) && this.pictureActive();
+      if ((this.radioDown || this.needWsjtx) && !held) await this.restartWsjtx('rig back');
       if (this.on('clock') && (this.radioDown || this.now() >= this.nextClock)) {
         this.nextClock = this.now() + 3600_000;
         const m = await syncRadioClock(this.rigPort()).catch(() => null);
         if (m) log('rigctld', m);
       }
-      this.radioDown = false; this.needWsjtx = false;
+      this.radioDown = false; this.needWsjtx = held;
       this.set('rigctld', 'ok', 'radio answering');
     } else if (state === 'radio') {
       this.rigBad = 0;
@@ -372,10 +547,11 @@ export class Agent {
       this.radioDown = true;
       this.set('rigctld', 'waiting', 'the radio does not answer');
     } else {
+      if (state === 'gone' && this.hasRig()) this.mayBeKeyed = true;
       this.rigBad++;
       if (this.rigBad >= 2) {
         log('rigctld', `rigctld ${state}: restarting it`);
-        await this.haltBeforeRigStop(); await this.stopRigctld(); await this.startRigctld();
+        await this.stopRigctld(); await this.startRigctld();
         // a rigctld that keeps failing waits longer each time instead of a restart storm
         this.rigBad = 0; this.needWsjtx = true; this.nextRig = this.now() + this.rigBackoff; this.rigBackoff = Math.min(this.rigBackoff * 2, 600_000);
       }
@@ -386,10 +562,10 @@ export class Agent {
   /** "Restart radio" from the site: rigctld fresh, a CAT power-on, WSJT-X fresh, past the watchdog's limits. */
   async restartRadioLink(): Promise<void> {
     log('rigctld', 'restart asked from the site: rigctld, power on, WSJT-X');
-    await this.haltBeforeRigStop(); await this.stopRigctld(); await this.startRigctld();
-    await sleep(5000);
+    await this.stopRigctld(); await this.startRigctld();
+    await this.pause(5000);
     try { log('rigctld', `power on: ${(await powerOn(this.rigPort())).trim()}`); } catch { log('rigctld', 'power on: no answer'); }
-    await sleep(3000);
+    await this.pause(3000);
     await this.restartWsjtx('restart asked from the site', true);
     this.rigBad = 0; this.radioDown = false; this.needWsjtx = false; this.rigBackoff = 30_000;
     this.nextRig = this.now() + 40_000;
@@ -438,9 +614,24 @@ export class Agent {
   }
 
   async startWsjtx(): Promise<void> {
-    if (!this.wsjtxExe) return;
+    if (!this.wsjtxExe || this.quitting) return;
+    // one that ran and is gone without anyone having looked yet may have left the radio keyed, and so may anything
+    // before this app's first start (an app or a container that was stopped while transmitting)
+    if ((this.wsjtxSeen || !this.startedOnce) && this.hasRig() && !(await this.p.processes(this.p.wsjtxImage).catch(() => [{ pid: 0, cmd: '' }])).length) {
+      // (a computer with no rigctld has nothing to ask)
+      if (this.rigctldExe || (await this.rigctldPids()).length) { this.mayBeKeyed = true; this.startedOnce = true; }
+    }
+    // never beside a radio that may still be keyed: the repeated 'T 0' would cut what it sends (see mayBeKeyed)
+    await this.unkeyWithin(3000);
+    this.wsjtxDeferred = this.mayBeKeyed;
+    if (this.wsjtxDeferred) { this.set('wsjtx', 'waiting', 'starts when the radio is back on receive'); return; }
     await this.applyWsjtxSettings().catch((e: Error) => log('wsjtx', `settings not written: ${e.message}`));
+    // asked again: a rigctld may have died while the settings were written
+    if (this.mayBeKeyed) { this.wsjtxDeferred = true; return; }
     this.p.startWsjtx(this.wsjtxExe);
+    this.wsjtxSeen = true;
+    // a fresh one owes no restart, for the radio's return or for a new rigctld
+    this.wsjtxOwed = false; this.needWsjtx = false; this.radioDown = false;
     this.set('wsjtx', 'ok', 'started');
   }
 
@@ -457,7 +648,7 @@ export class Agent {
       if (r.volume !== null && r.volume !== undefined) await this.p.volumeSet(device, r.volume);
       if (r.tickHold) this.hold = await this.p.hold(true).catch(() => null);
       if (r.txDf) logChange('drive.txdf', `Tx frequency ${r.txDf} Hz: ${await this.p.setTxDf(r.txDf).catch((e: Error) => e.message)}`);
-      if (r.enableTx) log('drive', `Enable Tx asked by the server: ${await this.p.pressEnableTx().catch((e: Error) => e.message)}`);
+      if (r.enableTx && !this.quitting) log('drive', `Enable Tx asked by the server: ${await this.p.pressEnableTx().catch((e: Error) => e.message)}`);
       if (r.restartRig && this.manage()) await this.restartRadioLink();
       else if (r.startWsjtx && this.manage()) await this.startWsjtxFromSite();
       if (r.restartWsjtx) await this.restartWsjtx('keyed with 0 W out: no audio reaching the radio');
@@ -502,21 +693,198 @@ export class Agent {
     } catch { return 1; }
   }
 
+  /** The radio may be keyed with nobody left to unkey it. THE RULE: set only for our own 'T 1', and when what keyed is
+   *  taken away (WSJT-X closed, killed or gone) or its way to the radio is (rigctld stopped, hung or gone). While it is
+   *  set, unkeyStep repeats 'T 0' (never during a picture) and the app starts no WSJT-X: so the repeated 'T 0' never
+   *  cuts a transmission of a WSJT-X running normally. It clears when 't' reads receive, or when the radio takes 'T 0'
+   *  but cannot say what it does (then a problem is shown). */
+  private keyedFlag = false;
+  /** The radio may be keyed. Kept on disk too while it is set, so that an app started after this one (a crash, an
+   *  update, a logoff) takes the key off. */
+  get mayBeKeyed(): boolean { return this.keyedFlag; }
+  set mayBeKeyed(v: boolean) { this.keyedFlag = v; if (v) this.noteKeyed(); }
+  /** A 'T 1' is under way. */
+  keying = false;
+  /** WSJT-X was about to be started once: before the first start nobody knows what an app before this one left. */
+  private startedOnce = false;
+  /** How often the radio has refused 'T 0' while it could not be shown to be on receive, and Hamlib's code for it. */
+  unkeyRefused = 0;
+  private refusedCode = 0;
+  /** What the last 't' said was "transmitting". */
+  private saidKeyed = false;
+  /** The app is stopping: nothing new is started, pressed or keyed. */
+  quitting = false;
+  /** The rigctld port an app before this one left keyed (read at start). */
+  private keyedPort: number | null = null;
+  /** A rigctld is up only to take a key off (the station is stopped). */
+  private reviving = false;
+  private nextRevive = 0;
+  /** rigctld or the station is being stopped: nothing new keys. */
+  rigStopping = 0;
+  private pttUnreadable = 0;
+  private pttUnknown = false;
+  /** WSJT-X is to be started once the radio is back on receive. */
+  wsjtxDeferred = false;
+  /** The station's start could not see whether WSJT-X runs: the first look that works and finds none starts it. */
+  wsjtxOwed = false;
+  /** The wait past rigctld's memory of a command (see ptt), shorter in tests. */
+  rigSettleMs = 600;
+  lateWatchMs = 5000;
+  /** The other waits, which a test may skip. */
+  pause = (ms: number): Promise<unknown> => sleep(ms);
+
   /** PTT over the station's rigctld: 'T 1' or 'T 0', then read back. True when the radio says it took it. */
   async ptt(on: boolean): Promise<boolean> {
+    if (!on) return this.pttTry(false);
+    if (this.rigStopping) return false;
+    this.mayBeKeyed = true; this.keying = true; this.pttUnreadable = 0;
+    try { return await this.pttTry(true); } finally { this.keying = false; }
+  }
+
+  private async pttTry(on: boolean): Promise<boolean> {
+    let unheard = false;
     for (let i = 0; i < 3; i++) {
-      // a stop that came in meanwhile wins: no new try at keying may go out after its unkey
-      if (on && this.sstvStopping) return false;
+      // a stop that came in meanwhile wins: nothing more is tried towards keying after its unkey
+      if (on && (this.sstvStopping || this.rigStopping)) break;
       try {
-        await rigQuery(this.rigPort(), [`T ${on ? 1 : 0}`], (t) => /RPRT -?\d+/.test(t), 3000);
+        // 'T 1' is sent once only: one with no answer may still be carried out, and a second would key again after
+        // whatever unkeyed the first. The reading is asked for up to three times. ('T 0' is repeated.)
+        if (!on || i === 0) {
+          try {
+            const said = await rigQuery(this.rigPort(), [`T ${on ? 1 : 0}`], (t) => /RPRT -?\d+/.test(t), 3000);
+            // (-5 is Hamlib's time out, -6 its input or output error: the radio may have had the command)
+            unheard ||= on && /RPRT -[56]\b/.test(said);
+          } catch (e) {
+            // (nothing listening: the command never left)
+            unheard ||= on && (e as NodeJS.ErrnoException).code !== 'ECONNREFUSED';
+            throw e;
+            // again: an unkey that ran while this 'T 1' was on its way saw receive
+          } finally { if (on) this.mayBeKeyed = true; }
+        }
         // rigctld answers from its memory of our own command for half a second: only after that is it the radio's word
-        if (!on) await new Promise((r) => setTimeout(r, 600));
+        if (!on) await this.settle();
         const t = await rigQuery(this.rigPort(), ['t'], (x) => x.includes('\n'), 3000);
-        if (t.trim().split('\n')[0]!.trim() === (on ? '1' : '0')) return true;
+        if (t.trim().split('\n')[0]!.trim() === (on ? '1' : '0')) { if (!on) this.offKey(); return true; }
       } catch { /* tried again */ }
+    }
+    if (unheard) {
+      await rigQuery(this.rigPort(), ['T 0'], (t) => t.includes('RPRT'), 3000).catch(() => '');
+      await this.watchLateKey();
     }
     return false;
   }
+
+  /** A 'T 1' that got no answer may still be carried out: the radio's PTT is watched for a while, and switched back. */
+  private async watchLateKey(): Promise<void> {
+    const end = Date.now() + this.lateWatchMs;
+    // (a stop ends it: sstvAbort unkeys once more when this is over)
+    while (Date.now() < end && !this.sstvStopping) {
+      const said = await rigQuery(this.rigPort(), ['t'], (x) => x.includes('\n'), 3000).catch(() => '');
+      if (said.trim().split('\n')[0]!.trim() === '1') {
+        log('sstv', 'the radio keyed late: switching it back to receive');
+        await rigQuery(this.rigPort(), ['T 0'], (t) => t.includes('RPRT'), 3000).catch(() => '');
+      }
+      await sleep(Math.max(1, this.lateWatchMs / 10));
+    }
+  }
+
+  /** While the radio may still be keyed and no picture is going out: 'T 0' (never anything else that writes), read
+   *  back. Runs every few seconds, and at once when rigctld starts or the radio answers again. */
+  async unkeyStep(): Promise<number> {
+    if (this.mayBeKeyed && !this.pictureActive()) { await this.unkeyOnce(); await this.reviveRigctld(); }
+    if (((this.wsjtxDeferred && !this.mayBeKeyed) || this.wsjtxOwed) && !this.rigStopping) {
+      const running = await this.p.processes(this.p.wsjtxImage).then((v) => v.length > 0).catch(() => null);
+      if (running === null) return 3000; // asked again
+      const owed = this.wsjtxOwed;
+      this.wsjtxDeferred = false; this.wsjtxOwed = false;
+      if (!running) await this.startWsjtx();
+      else if (owed) { this.wsjtxSeen = true; this.set('wsjtx', 'ok', 'already running'); }
+    }
+    return 3000;
+  }
+
+  /** The radio may be keyed and the station is stopped, so no rigctld runs: one is started for the unkey alone, and
+   *  stopped again. (While the station runs, rigStep starts it.) */
+  private async reviveRigctld(): Promise<void> {
+    const port = this.config.radio?.port;
+    // (one wanted while the station is off, after Restart radio, has no watchdog but this)
+    const not = () => (this.rigWanted && this.stationOn) || this.rigStopping > 0 || this.reviving;
+    if (!this.mayBeKeyed || !this.manage() || not() || !this.rigctldExe || !this.hasRig() || !port || this.now() < this.nextRevive) return;
+    if ((await this.rigctldLook()).running) {
+      if (!(await this.rigctldSilent())) return;
+      // one that is hung can never unkey: it goes, as rigStep does with it while the station runs
+      for (const pid of await this.rigctldPids()) this.p.kill(pid);
+    }
+    // a serial port that is not there cannot be spoken to
+    if (!(await this.p.radioPresent(port).catch(() => false))) return;
+    if (not()) return;
+    this.reviving = true;
+    this.nextRevive = this.now() + 30_000;
+    try {
+      log('rigctld', 'the radio may still be keyed: rigctld for the unkey');
+      this.spawnRigctld();
+      const end = Date.now() + (6000 * this.rigSettleMs) / 600 + 200;
+      while (this.mayBeKeyed && Date.now() < end) {
+        await sleep(Math.max(10, this.rigSettleMs));
+        await this.unkeyOnce();
+      }
+    } finally { this.reviving = false; }
+    // (a station that started meanwhile keeps it; asked again, as it may have changed while this waited)
+    if (this.rigWanted as boolean) return;
+    const c = this.rigChild; this.rigChild = null;
+    c?.kill();
+    this.set('rigctld', 'off');
+  }
+
+  private pictureActive(): boolean { return !!this.sstvStarting || this.sstv?.state === 'playing'; }
+
+  private settle(): Promise<unknown> { return sleep(this.rigSettleMs); }
+
+  /** One 'T 0' and a read back. False when there is no rigctld to ask. */
+  private async unkeyOnce(): Promise<boolean> {
+    try {
+      const r = await rigQuery(this.rigPort(), ['T 0'], (t) => /RPRT -?\d+/.test(t), 3000);
+      const refused = Number(/RPRT (-?\d+)/.exec(r)?.[1] ?? -1);
+      // past rigctld's memory of the command (see ptt)
+      await this.settle();
+      // the radio is asked also when it refused: one that reads receive is on receive
+      const said = (await rigQuery(this.rigPort(), ['t'], (x) => x.includes('\n'), 3000)).trim().split('\n')[0]!.trim();
+      if (this.keying) return true;
+      this.saidKeyed = said === '1';
+      // (-4 and -11: Hamlib 4.7.1 rig.h RIG_ENIMPL and RIG_ENAVAIL, a radio or setup with no PTT over CAT)
+      const noPtt = refused === -4 || refused === -11;
+      if (said !== '0' && refused !== 0 && !(said.startsWith('RPRT') && noPtt)) {
+        this.pttUnreadable = 0; this.refusedCode = refused;
+        if (++this.unkeyRefused === 3) { this.problems.add(this.refusal()); log('rigctld', this.refusal()); }
+        return true;
+      }
+      if (said === '0') {
+        this.pttUnreadable = 0; this.offKey(); this.pttUnknown = false; this.problems.delete(PTT_UNREADABLE);
+        log('rigctld', 'the radio is back on receive');
+      } else if (said.startsWith('RPRT')) {
+        if (++this.pttUnreadable >= 5) {
+          // this radio cannot say: 'T 0' was taken each time, or it has no PTT over CAT at all
+          this.pttUnreadable = 0; this.offKey(); this.pttUnknown = true; this.problems.add(PTT_UNREADABLE);
+          log('rigctld', PTT_UNREADABLE);
+        }
+      } else this.pttUnreadable = 0;
+    } catch (e) { return (e as NodeJS.ErrnoException).code !== 'ECONNREFUSED'; }
+    return true;
+  }
+
+  /** unkeyOnce until the radio reads receive, for `limit` at most; not while a picture goes out, unless the radio link
+   *  is stopping (the picture has been ended then). */
+  private async unkeyWithin(limit: number): Promise<void> {
+    // (the limits are for the real wait of 600 ms: a test that shortens it shortens them alike)
+    const end = Date.now() + (limit * this.rigSettleMs) / 600;
+    while (Date.now() < end && this.mayBeKeyed && (this.rigStopping || !this.pictureActive())) {
+      if (!(await this.unkeyOnce())) return;
+      if (this.mayBeKeyed) await this.settle();
+    }
+  }
+
+  /** unkeyStep as soon as a rigctld just started can be listening. */
+  private unkeySoon(): void { setTimeout(() => void this.unkeyStep(), 1000).unref(); }
 
   /** Back to receive after a picture that did not start: `why`, and that the radio may still be keyed when it is. */
   private async unkeyed(why: string): Promise<string> {
@@ -552,6 +920,10 @@ export class Agent {
     if (g < 1) for (let i = at + 8; i + 1 < wav.length; i += 2) wav.writeInt16LE(Math.round(wav.readInt16LE(i) * g), i);
     writeFileSync(path, wav);
     if (gone()) { try { unlinkSync(path); } catch { /* gone */ } return; }
+    // nothing keys for a picture that cannot be played
+    const bad = await this.p.playCheck(device, path).catch((e: Error) => e.message);
+    if (bad) return fail(bad);
+    if (gone()) { try { unlinkSync(path); } catch { /* gone */ } return; }
     // fetching can take up to 30 s and nothing was asked meanwhile: Stop or Halt may have been pressed. Without the
     // server's word that the picture may still go out, nothing keys
     let last: SstvAnswer;
@@ -565,7 +937,10 @@ export class Agent {
     }
     if (!(await this.ptt(true))) return fail(await this.unkeyed('the radio did not key (rigctld)'));
     if (gone()) { await this.ptt(false); return; }
-    const e = await this.p.playStart(device, path).catch((x: Error) => x.message);
+    // keyed from here: a player that hangs is not waited for
+    const started = await this.player(this.p.playStart(device, path).catch((x: Error) => x.message));
+    const e = started ?? 'the player did not start the picture';
+    if (started === null) void this.p.playStop().catch(() => {});
     if (e) return fail(await this.unkeyed(e));
     if (gone()) { await Promise.all([this.ptt(false), this.p.playStop().catch(() => {})]); return; }
     log('sstv', `picture ${job.id}: keyed, playing ${job.seconds} s at ${Math.round(20 * Math.log10(g) * 10) / 10} dB`);
@@ -582,10 +957,19 @@ export class Agent {
     return r;
   }
 
+  /** The sound player or recorder, given 5 s (null after that): while a picture is keyed nothing may wait on one that hangs. */
+  private async player<T>(call: Promise<T>): Promise<T | null> {
+    // (the limit is for the real wait of 600 ms: a test that shortens it shortens this alike)
+    const limit = Math.max(100, (5000 * this.rigSettleMs) / 600);
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<null>((r) => { timer = setTimeout(() => r(null), limit); });
+    try { return await Promise.race([call, late]); } finally { clearTimeout(timer); }
+  }
+
   async sstvStep(): Promise<number> {
     const s = this.sstv;
     if (s?.state === 'playing') {
-      const st = await this.p.playState().catch(() => ({ playing: false, error: 'the player did not answer' }));
+      const st = await this.player(this.p.playState().catch(() => null)) ?? { playing: false, error: 'the player did not answer' };
       if (!st.playing) await this.sstvEnd(st.error ? 'error' : 'done', st.error || undefined);
       else if (this.now() - s.startedAt > (s.seconds + 10) * 1000) await this.sstvEnd('error', 'it ran past its length');
     }
@@ -604,7 +988,7 @@ export class Agent {
     if (r.job && !this.sstv) { this.sstvStarting = this.sstvStart(r.job); try { await this.sstvStarting; } finally { this.sstvStarting = null; } }
     this.sstvListen = !!r.listen;
     if (this.noiseStarted) {
-      const pcm = await this.p.pcmDrain().catch(() => Buffer.alloc(0));
+      const pcm = await this.player(this.p.pcmDrain().catch(() => null)) ?? Buffer.alloc(0);
       if (this.sstvListen && pcm.length) await this.client.call('/api/sstv/agent/audio', { rate: 12_000, pcm: pcm.toString('base64') }, 10_000).catch(() => {});
     }
     this.set('sstv', this.sstv?.state === 'playing' ? 'sending' : this.sstvListen ? (this.noiseStarted ? 'listening' : 'waiting') : 'off');
@@ -625,7 +1009,27 @@ export class Agent {
       // no new try once stopping is set, so the one under way ends within 6 s (3 s for T 1, 3 s for the read back)
       await Promise.race([starting.catch(() => {}), new Promise((r) => setTimeout(r, 10_000))]);
       await this.ptt(false);
-    }
+    } else if (this.mayBeKeyed) await this.ptt(false);
+  }
+
+  /** The app stops. A picture ends. Where WSJT-X and rigctld go with it (the Linux image, a logoff), WSJT-X is halted
+   *  and the radio read back on receive first: nothing may transmit after this. */
+  async shutdown(everythingDies: boolean): Promise<void> {
+    this.quitting = true;
+    if (!everythingDies) return this.sstvAbort();
+    this.rigStopping++;
+    try {
+      // (the Halt goes first and waits for nothing)
+      await Promise.all([this.haltBeforeRigStop(), this.sstvAbort()]);
+      if (!this.hasRig()) return;
+      this.mayBeKeyed = true;
+      const end = Date.now() + 10_000;
+      while (this.mayBeKeyed && Date.now() < end) {
+        await this.unkeyOnce();
+        if (this.mayBeKeyed) await this.settle();
+      }
+      if (this.mayBeKeyed) log('station', 'stopping with the radio not confirmed on receive');
+    } finally { this.rigStopping--; }
   }
 
   // ── control link ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -636,17 +1040,26 @@ export class Agent {
       try { await this.client.call('/api/station/beat', {}, 5000); this.serverOk(); } catch { /* counted below */ }
     }
     if (this.haltedForOutage || this.now() - this.lastServerOk < 60_000) return 5000;
-    if (!this.wsjtxExe || !(await this.p.processes(this.p.wsjtxImage).catch(() => [])).length) return 5000;
+    if (!this.wsjtxExe || !(await this.wsjtxMayRun())) return 5000;
     const secs = Math.round((this.now() - this.lastServerOk) / 1000);
     try {
       const r = await this.p.pressHaltTx();
+      // only a press counts: "no WSJT-X window" (no button found) pressed nothing
+      if (!String(r).startsWith('pressed')) throw new Error(String(r));
       this.haltedForOutage = true;
+      // "pressed" proves Enable Tx off, not a radio on receive
+      this.unkeyAfterHalt();
       log('link', `no answer from the server for ${secs} s: Halt Tx in WSJT-X (${r})`);
     } catch (e) {
-      log('link', `no answer from the server for ${secs} s: Halt Tx did not work (${(e as Error).message}), trying again`);
+      this.unkeyAfterHalt();
+      // once per change, not every 5 s (so without the seconds); serverOk forgets it for the next silence
+      logChange('link.halt', `no answer from the server: Halt Tx did not work (${(e as Error).message}), trying again every 5 s`);
     }
     return 5000;
   }
+
+  /** The server is gone and Halt was tried: nothing may transmit now, so unkeyStep takes the key off. */
+  private unkeyAfterHalt(): void { if (this.hasRig()) this.mayBeKeyed = true; }
 
   // ── CI-V bus ─────────────────────────────────────────────────────────────────────────────────────────────────
   async civStep(): Promise<number> {
@@ -708,20 +1121,51 @@ export class Agent {
   // ── update ───────────────────────────────────────────────────────────────────────────────────────────────────
   async updateStep(a: HelloAnswer): Promise<void> {
     const want = a.update?.version;
-    if (!want || !RELEASE.test(want) || want === this.version) { this.updateState = { state: 'current' }; return; }
+    const file = join(this.home, UPDATE_TRIED);
+    // what was tried is on disk: an installer that fails starts this app again, which must not install at once
+    let tried: { version: string; at: number; tries: number } | null = null;
+    try { tried = JSON.parse(readFileSync(file, 'utf8')); } catch { /* nothing tried yet */ }
+    if (tried?.version === this.version) rmSync(file, { force: true });
+    if (!want || !RELEASE.test(want) || want === this.version) { this.updateProblem = null; this.updateState = { state: 'current' }; return; }
     if (!a.idle.idle) { this.updateState = { state: 'waiting', detail: `version ${want} waits until the station is idle (${a.idle.reason})` }; return; }
-    const last = this.updateTried.get(want);
-    if (last !== undefined && this.now() - last < 3600_000) return; // one try an hour per version
-    this.updateTried.set(want, this.now());
+    // put back by the supervisor (Windows) or the host updater (Linux): not installed again
+    let failed = '';
+    try { failed = readFileSync(join(this.home, FAILED), 'utf8').trim(); } catch { /* none */ }
+    if (failed === want) {
+      this.updateFailed(want, `version ${want} did not stay up and was put back`);
+      this.updateProblem = `Version ${want} did not stay running here, so the one before is back. A newer release is installed when there is one.`;
+      return;
+    }
+    const now = this.now();
+    if (tried?.version !== want) tried = null;
+    if (tried) {
+      // an hour between tries of one version, a day once it has failed three times
+      const since = now - tried.at;
+      if (since >= 0 && since < (tried.tries >= 3 ? 86_400_000 : 3_600_000)) {
+        // the installer may still be at work; after ten minutes it has not worked
+        if (since >= 600_000) this.updateFailed(want, `version ${want} did not install (tried ${tried.tries} times)`);
+        return;
+      }
+    }
+    // written before anything is installed; without the note nothing is, or it could go round for ever
+    try { writeFileSync(file, JSON.stringify({ version: want, at: now, tries: (tried?.tries ?? 0) + 1 })); } catch (e) {
+      this.updateFailed(want, `version ${want} is not installed: the try could not be noted (${(e as Error).message})`);
+      return;
+    }
     try {
       this.updateState = { state: 'installing', detail: `version ${want}` };
       log('update', `updating ${this.version} -> ${want} (the station is idle: ${a.idle.reason})`);
       if (this.p.name === 'win32') await this.updateWindows(want);
       else this.updateLinux(want);
     } catch (e) {
-      this.updateState = { state: 'failed', detail: (e as Error).message };
-      log('update', `failed: ${(e as Error).message}`);
+      this.updateFailed(want, (e as Error).message);
     }
+  }
+
+  private updateFailed(want: string, why: string): void {
+    logChange('update.failed', `failed: ${why}`);
+    this.updateState = { state: 'failed', detail: why };
+    this.updateProblem = `The update to version ${want} did not work. It is tried again later; its installer can also be run by hand.`;
   }
 
   /** Download the release's installer and its checksums from GitHub (never from the server), check, run it silently. */

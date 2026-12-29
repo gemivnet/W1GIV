@@ -208,10 +208,38 @@ pub fn stop(path: &str, name: &str) -> Option<String> {
     Some(h.id)
 }
 
-/// Whether this process holds any lock in this database.
+/// The locks being given up right now, by database file: no longer held, their row still there.
+static LEAVING: Mutex<Vec<String>> = Mutex::new(vec![]);
+
+fn leaving() -> std::sync::MutexGuard<'static, Vec<String>> {
+    LEAVING.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+struct Leaving(String);
+
+impl Leaving {
+    fn new(path: &str) -> Self {
+        let path = key(path);
+        leaving().push(path.clone());
+        Self(path)
+    }
+}
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        let mut l = leaving();
+        if let Some(i) = l.iter().position(|p| *p == self.0) {
+            l.swap_remove(i);
+        }
+    }
+}
+
+/// Whether this process holds any lock in this database, or is still taking the row of one away: a shutdown that did
+/// not wait for that would leave a lock behind, and no sync for two minutes.
 pub fn holds_any(path: &str) -> bool {
     let path = key(path);
-    held().keys().any(|(p, _)| *p == path)
+    let held = held().keys().any(|(p, _)| *p == path);
+    held || leaving().contains(&path)
 }
 
 /// Shutdown: give up what this process still holds in this database.
@@ -273,6 +301,7 @@ const UNLOCK_WAIT_MS: u64 = 500;
 /// Give up a lock this process took. Without that there is nothing to give up: a row there is somebody else's.
 pub fn give_up(c: &Connection, name: &str) {
     let k = format!("lock.{name}");
+    let _leaving = Leaving::new(c.path().unwrap_or(""));
     // no more beats from here on, so the row holds still while it is removed
     let Some(id) = stop(c.path().unwrap_or(""), name) else {
         return;
@@ -388,6 +417,27 @@ mod tests {
         }));
         assert!(r.is_err() && c.is_autocommit());
         assert!(!has(&c, "lock.wrl") && !holds_any(&path));
+    }
+
+    #[test]
+    fn a_lock_counts_as_held_until_its_row_is_gone() {
+        let (_dir, c) = file();
+        let path = c.path().unwrap().to_string();
+        put(&c, "lock.sync", r#"{"id":"mine"}"#);
+        start(&path, "sync", "mine".into());
+        let busy = Connection::open(&path).unwrap();
+        busy.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let ending = std::thread::spawn(move || {
+            give_up(&c, "sync");
+            c
+        });
+        while held().keys().any(|(p, _)| *p == key(&path)) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(has(&busy, "lock.sync") && holds_any(&path));
+        busy.execute_batch("ROLLBACK").unwrap();
+        let c = ending.join().unwrap();
+        assert!(!has(&c, "lock.sync") && !holds_any(&path));
     }
 
     #[test]

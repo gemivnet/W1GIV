@@ -11,7 +11,7 @@
 #   wsjtx.close         WM_CLOSE to the main "WSJT-X  v..." window (CloseMainWindow can pick the Wide Graph), kill after 20 s
 #   noise.start/drain   receive audio meter: 50 ms blocks, median 300-2700 Hz power, RMS, peak (winmm waveIn, W1Noise)
 #   noise.pcm           the same receive audio at 12 kHz (each 4 samples averaged), base64 s16le, for SSTV pictures
-#   play.start/state/stop  a WAV file to the radio's sound card (winmm waveOut, W1Play): an SSTV picture; keying is the app's
+#   play.check/start/state/stop  a WAV file to the radio's sound card (winmm waveOut, W1Play): an SSTV picture; keying is the app's
 #   vna.find/run/close  the NanoVNA's USB serial shell (STM32 VCP 0483:5740)
 #   serial.xfer/close   the CI-V bus: write bytes, read until the radio's answer is in (framing in civ.ts)
 #   devices             serial ports with USB ids, playback and capture device names
@@ -253,21 +253,41 @@ public static class W1Play {
   static string err = "";
   public static string Error { get { return err; } }
 
-  /** Play a mono 16-bit WAV on the playback device whose name contains `name`; "" when it started. */
-  public static string Start(string name, string path) {
-    Stop();
-    uint n = waveOutGetNumDevs(); int found = -1; var names = new List<string>();
+  /** The playback device and the samples of the WAV; "" when both are there. */
+  static string Find(string name, string path, out int found, out byte[] f, out int rate, out int start, out int len) {
+    f = null; rate = 0; start = -1; len = 0; found = -1;
+    uint n = waveOutGetNumDevs(); var names = new List<string>();
     for (uint i = 0; i < n; i++) {
       var c = new WAVEOUTCAPS(); waveOutGetDevCaps((UIntPtr)i, ref c, (uint)Marshal.SizeOf(typeof(WAVEOUTCAPS)));
       names.Add(c.szPname);
       // winmm cuts names at 31 characters: either may hold the other
       if (found < 0 && (c.szPname.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf(c.szPname, StringComparison.OrdinalIgnoreCase) >= 0)) found = (int)i;
     }
-    if (found < 0) { err = "no playback device named like '" + name + "' (have: " + string.Join(", ", names) + ")"; return err; }
-    byte[] f = File.ReadAllBytes(path);
-    int rate = BitConverter.ToInt32(f, 24), at = 12, start = -1, len = 0;
-    while (at + 8 <= f.Length) { int sz = BitConverter.ToInt32(f, at + 4); if (f[at] == 'd' && f[at + 1] == 'a' && f[at + 2] == 't' && f[at + 3] == 'a') { start = at + 8; len = Math.Min(sz, f.Length - start); break; } at += 8 + sz; }
-    if (start < 0) { err = "not a WAV file"; return err; }
+    if (found < 0) return "no playback device named like '" + name + "' (have: " + string.Join(", ", names) + ")";
+    f = File.ReadAllBytes(path);
+    if (f.Length < 28 || f[0] != 'R' || f[1] != 'I' || f[2] != 'F' || f[3] != 'F' || f[8] != 'W' || f[9] != 'A' || f[10] != 'V' || f[11] != 'E') return "not a WAV file";
+    rate = BitConverter.ToInt32(f, 24); int at = 12;
+    while (at + 8 <= f.Length) { int sz = BitConverter.ToInt32(f, at + 4); if (f[at] == 'd' && f[at + 1] == 'a' && f[at + 2] == 't' && f[at + 3] == 'a') { start = at + 8; len = Math.Min(sz, f.Length - start); break; } if (sz < 0) break; at += 8 + sz; }
+    if (start < 0 || rate <= 0 || len < 2) return "not a WAV file";
+    return "";
+  }
+  public static string Check(string name, string path) {
+    int found, rate, start, len; byte[] f;
+    string why = Find(name, path, out found, out f, out rate, out start, out len);
+    if (why != "") return why;
+    // opened as Start will open it, and closed again with nothing written
+    var fmt = new WAVEFORMATEX { wFormatTag = 1, nChannels = 1, nSamplesPerSec = (uint)rate, wBitsPerSample = 16, nBlockAlign = 2, nAvgBytesPerSec = (uint)rate * 2, cbSize = 0 };
+    IntPtr h; uint r = waveOutOpen(out h, (uint)found, ref fmt, IntPtr.Zero, IntPtr.Zero, 0);
+    if (r != 0) return "the playback device did not open (waveOutOpen " + r + ")";
+    waveOutClose(h);
+    return "";
+  }
+  /** Play a mono 16-bit WAV on the playback device whose name contains `name`; "" when it started. */
+  public static string Start(string name, string path) {
+    Stop();
+    int found, rate, start, len; byte[] f;
+    string why = Find(name, path, out found, out f, out rate, out start, out len);
+    if (why != "") { err = why; return err; }
     var fmt = new WAVEFORMATEX { wFormatTag = 1, nChannels = 1, nSamplesPerSec = (uint)rate, wBitsPerSample = 16, nBlockAlign = 2, nAvgBytesPerSec = (uint)rate * 2, cbSize = 0 };
     uint r = waveOutOpen(out dev, (uint)found, ref fmt, IntPtr.Zero, IntPtr.Zero, 0);
     if (r != 0) { dev = IntPtr.Zero; err = "waveOutOpen failed: " + r; return err; }
@@ -313,6 +333,7 @@ $Ids = @{
   hold   = 'MainWindow.centralWidget.lower_panel_widget.controls_stack_widget.page.QSO_controls_widget.cbHoldTxFreq'
   txdf   = 'MainWindow.centralWidget.lower_panel_widget.controls_stack_widget.page.QSO_controls_widget.TxFreqSpinBox'
   halt   = 'MainWindow.centralWidget.lower_panel_widget.stopTxButton'
+  tune   = 'MainWindow.centralWidget.lower_panel_widget.tuneButton'
 }
 
 function Find-Control([string]$automationId) {
@@ -336,12 +357,50 @@ function Invoke-EnableTx {
   return 'pressed'
 }
 
+# WSJT-X's main windows, by their title: the Halt asks for no process list (one that fails or hangs would leave the
+# radio transmitting). A list that cannot be made is an error, never "no window".
+function Get-WsjtxWindows {
+  $found = New-Object System.Collections.ArrayList
+  $ok = [W1Win]::EnumWindows({ param($h, $l) $sb = New-Object Text.StringBuilder 256; [void][W1Win]::GetWindowText($h, $sb, 256)
+    if ($sb.ToString() -cmatch '^WSJT-X\s+v') { [void]$found.Add($h) }
+    $true }, [IntPtr]::Zero)
+  if (-not $ok) { throw 'could not list the windows' }
+  return ,$found
+}
+
+function Find-In($window, [string]$automationId) {
+  $ac = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, $automationId)
+  return $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $ac)
+}
+
 # Halt Tx (WSJT-X's stopTxButton): Enable Tx off, Tune off, the CQ dropped. Pressed when the app loses the server.
+# Every main window is tried; Enable Tx is read back, and a failure is thrown after the others had their press.
 function Invoke-HaltTx {
-  $c = Find-Control $Ids.halt
-  if (-not $c) { return 'no WSJT-X window' }
-  [W1Focus]::Keep($c.pid); $c.el.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-  return 'pressed'
+  $failed = $null; $pressed = $false
+  foreach ($h in (Get-WsjtxWindows)) {
+    try {
+      $w = [Windows.Automation.AutomationElement]::FromHandle($h)
+      $halt = Find-In $w $Ids.halt
+      if (-not $halt) { continue }
+      $enable = Find-In $w $Ids.enable
+      $q = [uint32]0; [void][W1Win]::GetWindowThreadProcessId($h, [ref]$q)
+      [W1Focus]::Keep([int]$q); $halt.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+      if (-not $enable) { throw 'Halt Tx pressed, but Enable Tx could not be read back' }
+      $t = $enable.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+      for ($i = 0; $i -lt 30 -and $t.Current.ToggleState -eq [Windows.Automation.ToggleState]::On; $i++) { Start-Sleep -Milliseconds 50 }
+      if ($t.Current.ToggleState -eq [Windows.Automation.ToggleState]::On) { throw 'Enable Tx is still on after Halt Tx' }
+      $tune = Find-In $w $Ids.tune
+      if ($tune) {
+        $u = $tune.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+        for ($i = 0; $i -lt 30 -and $u.Current.ToggleState -eq [Windows.Automation.ToggleState]::On; $i++) { Start-Sleep -Milliseconds 50 }
+        if ($u.Current.ToggleState -eq [Windows.Automation.ToggleState]::On) { throw 'Tune is still on after Halt Tx' }
+      }
+      $pressed = $true
+    } catch { if (-not $failed) { $failed = $_.Exception.Message } }
+  }
+  if ($failed) { throw $failed }
+  if ($pressed) { return 'pressed' }
+  return 'no WSJT-X window'
 }
 
 function Get-Hold([bool]$tick) {
@@ -483,11 +542,51 @@ function Invoke-SerialXfer([string]$port, [int]$baud, [string]$data, [int]$waitM
   } catch { Close-Serial $port; throw }
 }
 
+# Sleep and logoff. A hidden window on a thread of its own hears the system's notices, and the same thread holds off
+# sleep (the execution state belongs to the thread that set it). Going to sleep or logging off: 'T 0' to rigctld.
+Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @"
+using System; using System.Net.Sockets; using System.Text; using System.Threading; using System.Windows.Forms;
+using System.Runtime.InteropServices;
+public class W1Power : NativeWindow {
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
+  [DllImport("kernel32.dll")] static extern bool SetProcessShutdownParameters(uint level, uint flags);
+  static int port = 4532; static IntPtr window = IntPtr.Zero; static ManualResetEvent ready = new ManualResetEvent(false);
+  static void Unkey() {
+    try {
+      using (var c = new TcpClient()) {
+        if (!c.ConnectAsync("127.0.0.1", port).Wait(1000)) return;
+        var s = c.GetStream(); s.ReadTimeout = 1000; s.WriteTimeout = 1000;
+        var t = Encoding.ASCII.GetBytes("T 0\n"); s.Write(t, 0, t.Length); s.Read(new byte[64], 0, 64);
+      }
+    } catch { }
+  }
+  protected override void WndProc(ref Message m) {
+    if (m.Msg == 0x8000) { port = (int)m.LParam; SetThreadExecutionState(m.WParam != IntPtr.Zero ? 0x80000001u : 0x80000000u); return; }
+    if (m.Msg == 0x11) { m.Result = (IntPtr)1; return; }
+    if (m.Msg == 0x16 && m.WParam != IntPtr.Zero) { Unkey(); return; }
+    if (m.Msg == 0x218 && (int)m.WParam == 4) { Unkey(); m.Result = (IntPtr)1; return; }
+    base.WndProc(ref m);
+  }
+  public static void Set(bool on, int rigPort) {
+    if (window == IntPtr.Zero) {
+      var thread = new Thread(() => {
+        var w = new W1Power(); w.CreateHandle(new CreateParams()); window = w.Handle;
+        SetProcessShutdownParameters(0x3FF, 0); ready.Set(); Application.Run();
+      });
+      thread.IsBackground = true; thread.SetApartmentState(ApartmentState.STA); thread.Start(); ready.WaitOne(5000);
+    }
+    PostMessage(window, 0x8000, (IntPtr)(on ? 1 : 0), (IntPtr)rigPort);
+  }
+}
+"@
+
 function Invoke-Command1($cmd, $a) {
   switch ($cmd) {
     'ping' { return 'pong' }
+    'power' { [W1Power]::Set([bool]$a.on, [int]$a.port); return $true }
     'devices' { return (Get-Devices) }
-    'processes' { return @(Get-CimInstance Win32_Process -Filter ("Name='{0}'" -f ([string]$a.name -replace "'", '')) -ErrorAction SilentlyContinue | ForEach-Object { @{ pid = $_.ProcessId; cmd = $_.CommandLine } }) }
+    'processes' { return @(Get-CimInstance Win32_Process -Filter ("Name='{0}'" -f ([string]$a.name -replace "'", '')) -ErrorAction Stop | ForEach-Object { @{ pid = $_.ProcessId; cmd = $_.CommandLine } }) }
     'radio.present' { return (Test-Radio ([string]$a.port) ([string]$a.capture)) }
     'volume.get' { return [W1Vol]::Get([string]$a.device) }
     'volume.set' { return [W1Vol]::Set([string]$a.device, [float]$a.value) }
@@ -500,6 +599,7 @@ function Invoke-Command1($cmd, $a) {
     'noise.drain' { return @{ blocks = [W1Noise]::Drain(); device = [W1Noise]::DeviceName; error = [W1Noise]::Error; idle = [W1Noise]::Idle } }
     'noise.stop' { [W1Noise]::Stop(); return $true }
     'noise.pcm' { return @{ pcm = [W1Noise]::Pcm(); rate = 12000 } }
+    'play.check' { return [W1Play]::Check([string]$a.device, [string]$a.path) }
     'play.start' { return [W1Play]::Start([string]$a.device, [string]$a.path) }
     'play.state' { return @{ playing = [W1Play]::Playing(); error = [W1Play]::Error } }
     'play.stop' { [W1Play]::Stop(); return $true }

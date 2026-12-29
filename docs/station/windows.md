@@ -32,7 +32,7 @@ Get-FileHash .\W1GIV-Station-Setup-1.0.0.exe -Algorithm SHA256
 |---|---|
 | `%LOCALAPPDATA%\Programs\W1GIV Station` | `w1giv-station.exe`, its PowerShell host `host.ps1`, the licences |
 | `%ProgramData%\W1GIV Station` | the pairing (`pairing.json`) and `station.log` |
-| Startup folder | "W1GIV Station": starts the app at logon under `conhost.exe --headless`, so there is no window to close by mistake |
+| Startup folder | "W1GIV Station": starts the app at logon under `conhost.exe --headless`, so there is no window to close by mistake. It runs as `w1giv-watch.exe`, which starts the app again if it crashes |
 | Start menu | "W1GIV Station" opens this station's page on the server |
 
 It runs in your own Windows session, not as a service, because pressing WSJT-X's buttons (UI Automation) needs the
@@ -49,6 +49,13 @@ accept connections, allow it on private networks only. See [Radios](radios.md).
 
 Turn the radio on: the app starts rigctld, writes WSJT-X's settings ([what it sets](wsjtx.md)) and starts WSJT-X.
 Turn it off: it stops WSJT-X, then rigctld.
+
+## Crashes, sleep and logoff
+
+A crashed app is started again (after 30 s, twice, then 2 min and twice 10 min; then not until the next logon). An
+update that does not stay running for two minutes is put back to the version before, and that version is not installed
+again. Windows is asked to stay awake while the station is on. If the computer sleeps or you log off all the same, the
+radio is told to go back to receive first.
 
 ## Pairing again
 

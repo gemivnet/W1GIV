@@ -39,6 +39,14 @@ pub type Handler = Arc<dyn Fn(&str, Option<&Value>) -> Reply + Send + Sync>;
 pub struct FakeServer {
     pub port: u16,
     pub seen: Arc<Mutex<Vec<Seen>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+/// It stops listening with the test's end: a test that makes thousands must not keep their ports.
+impl Drop for FakeServer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 impl FakeServer {
@@ -58,7 +66,7 @@ pub async fn fake_server(handle: Handler) -> FakeServer {
     let port = l.local_addr().unwrap().port();
     let seen = Arc::new(Mutex::new(vec![]));
     let s2 = seen.clone();
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         loop {
             let Ok((mut sock, _)) = l.accept().await else {
                 return;
@@ -129,11 +137,16 @@ pub async fn fake_server(handle: Handler) -> FakeServer {
                 );
                 let _ = sock.write_all(out.as_bytes()).await;
                 let _ = sock.write_all(&bytes).await;
-                let _ = sock.shutdown().await;
+                // the app closes first, then the connection is reset: no TIME_WAIT on either side, so a test that
+                // runs thousands of agents does not use up the computer's ports
+                let _ =
+                    tokio::time::timeout(std::time::Duration::from_secs(1), sock.read(&mut chunk))
+                        .await;
+                let _ = sock.set_zero_linger();
             });
         }
     });
-    FakeServer { port, seen }
+    FakeServer { port, seen, task }
 }
 
 // ── a fake rigctld that keeps PTT: 'T 1' / 'T 0' set it, 't' reads it ───────────────────────────────────────────────
@@ -147,6 +160,10 @@ pub struct FakeRigctld {
     pub delay_t1_ms: Arc<std::sync::atomic::AtomicU64>,
     /// The radio takes `T 0` and goes on transmitting, while `t` answers from memory for 500 ms, as Hamlib does.
     pub deaf: Arc<std::sync::atomic::AtomicBool>,
+    /// 'T 0' is answered with an error and changes nothing.
+    pub stuck: Arc<std::sync::atomic::AtomicBool>,
+    /// 'f' answers with a frequency, so the rig reads as healthy.
+    pub healthy: Arc<std::sync::atomic::AtomicBool>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -165,6 +182,9 @@ pub async fn fake_rigctld() -> FakeRigctld {
     let dr2 = drops.clone();
     let deaf = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let de2 = deaf.clone();
+    let stuck = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let healthy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (st2, he2) = (stuck.clone(), healthy.clone());
     let said = Arc::new(Mutex::new(None::<std::time::Instant>));
     let (p2, l2, d2) = (ptt.clone(), log.clone(), delay.clone());
     let task = tokio::spawn(async move {
@@ -174,6 +194,7 @@ pub async fn fake_rigctld() -> FakeRigctld {
             };
             let (ptt, log, delay, drops) = (p2.clone(), l2.clone(), d2.clone(), dr2.clone());
             let (deaf, said) = (de2.clone(), said.clone());
+            let (stuck, healthy) = (st2.clone(), he2.clone());
             tokio::spawn(async move {
                 let mut chunk = [0u8; 1024];
                 let mut pending = String::new();
@@ -205,7 +226,11 @@ pub async fn fake_rigctld() -> FakeRigctld {
                                 tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
                             }
                         }
-                        let reply = if line == "T 1" || line == "T 0" {
+                        let reply = if line == "T 0" && stuck.load(Ordering::SeqCst) {
+                            "RPRT -9\n".to_string()
+                        } else if line == "f" && healthy.load(Ordering::SeqCst) {
+                            "14074000\n".to_string()
+                        } else if line == "T 1" || line == "T 0" {
                             if line == "T 0" && deaf.load(Ordering::SeqCst) {
                                 *said.lock().unwrap() = Some(std::time::Instant::now());
                             } else {
@@ -237,24 +262,28 @@ pub async fn fake_rigctld() -> FakeRigctld {
         ptt,
         log,
         drop_keys: drops,
+        stuck,
+        healthy,
         delay_t1_ms: delay,
         deaf,
         task,
     }
 }
 
-/// A port nothing listens on.
+/// A port nothing listens on: 1, which no test server is ever given (a port that was free a moment ago can be).
 pub fn closed_port() -> u16 {
-    static P: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
-    *P.get_or_init(|| {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        l.local_addr().unwrap().port()
-    })
+    1
 }
 
 // ── the fake computer ──────────────────────────────────────────────────────────────────────────────────────────
 pub struct FakePlatform {
     pub calls: Mutex<Vec<String>>,
+    pub wsjtx_hints: Mutex<Vec<Option<String>>>,
+    pub procs_broken: AtomicI32,
+    pub no_speaker: AtomicBool,
+    /// Told of every call the moment it is made.
+    #[allow(clippy::type_complexity)]
+    pub hook: Mutex<Option<std::sync::Arc<dyn Fn(&str) + Send + Sync>>>,
     pub present: AtomicBool,
     pub wsjtx_running: AtomicBool,
     pub volume: Mutex<f64>,
@@ -267,6 +296,19 @@ pub struct FakePlatform {
     pub wsjtx_found: Mutex<Option<WsjtxInfo>>,
     /// How many Halt Tx presses still fail.
     pub halt_fails: AtomicI32,
+    /// Halt Tx fails outright.
+    pub halt_error: AtomicBool,
+    /// Halt Tx never answers.
+    pub halt_hangs: AtomicBool,
+    /// The sound player never answers a start or a question.
+    pub play_hangs: AtomicBool,
+    /// Run before the running programs are listed.
+    #[allow(clippy::type_complexity)]
+    pub before_processes: Mutex<Option<std::sync::Arc<dyn Fn() + Send + Sync>>>,
+    /// Every change of what was asked about sleep: (held off, rigctld's port).
+    pub power: Mutex<Vec<(bool, u16)>>,
+    /// The look for the radio and its sound device fails.
+    pub present_error: AtomicBool,
     /// Closing WSJT-X really ends it.
     pub close_stops: AtomicBool,
     /// The rigctld processes the computer shows.
@@ -276,6 +318,10 @@ pub struct FakePlatform {
 impl FakePlatform {
     pub fn new(ini: PathBuf) -> FakePlatform {
         FakePlatform {
+            wsjtx_hints: Mutex::new(vec![]),
+            procs_broken: AtomicI32::new(0),
+            no_speaker: AtomicBool::new(false),
+            hook: Mutex::new(None),
             calls: Mutex::new(vec![]),
             present: AtomicBool::new(false),
             wsjtx_running: AtomicBool::new(false),
@@ -297,6 +343,12 @@ impl FakePlatform {
             ini: Mutex::new(ini),
             wsjtx_found: Mutex::new(None),
             halt_fails: AtomicI32::new(0),
+            halt_hangs: AtomicBool::new(false),
+            play_hangs: AtomicBool::new(false),
+            before_processes: Mutex::new(None),
+            power: Mutex::new(vec![]),
+            present_error: AtomicBool::new(false),
+            halt_error: AtomicBool::new(false),
             close_stops: AtomicBool::new(false),
             rigctld_procs: Mutex::new(vec![]),
         }
@@ -311,7 +363,12 @@ impl FakePlatform {
         self.calls.lock().unwrap().clear();
     }
     fn rec(&self, s: impl Into<String>) {
-        self.calls.lock().unwrap().push(s.into());
+        let s = s.into();
+        let hook = self.hook.lock().unwrap().clone();
+        if let Some(h) = hook {
+            h(&s);
+        }
+        self.calls.lock().unwrap().push(s);
     }
 }
 
@@ -329,10 +386,29 @@ impl Platform for FakePlatform {
     async fn devices(&self) -> Result<Devices> {
         Ok(self.devs.lock().unwrap().clone())
     }
+    async fn power(&self, on: bool, rig_port: u16) {
+        let mut power = self.power.lock().unwrap();
+        if power.last() != Some(&(on, rig_port)) {
+            power.push((on, rig_port));
+        }
+    }
     async fn radio_present(&self, _port: &str, _capture: Option<&str>) -> Result<bool> {
+        if self.present_error.load(Ordering::SeqCst) {
+            return Err(anyhow!("cannot list the sound devices"));
+        }
         Ok(self.present.load(Ordering::SeqCst))
     }
     async fn processes(&self, image: &str) -> Result<Vec<Proc>> {
+        let before = self.before_processes.lock().unwrap().clone();
+        if let Some(f) = before {
+            f();
+        }
+        // 1: the look fails; 2: it never answers (a hung host)
+        match self.procs_broken.load(Ordering::SeqCst) {
+            1 => return Err(anyhow!("cannot look")),
+            2 => std::future::pending().await,
+            _ => {}
+        }
         Ok(
             if image == "wsjtx" && self.wsjtx_running.load(Ordering::SeqCst) {
                 vec![Proc {
@@ -349,7 +425,11 @@ impl Platform for FakePlatform {
     fn kill(&self, pid: u32) {
         self.rec(format!("kill {pid}"));
     }
-    async fn find_wsjtx(&self, _hint: Option<&str>) -> Result<Option<WsjtxInfo>> {
+    async fn find_wsjtx(&self, hint: Option<&str>) -> Result<Option<WsjtxInfo>> {
+        self.wsjtx_hints
+            .lock()
+            .unwrap()
+            .push(hint.map(String::from));
         Ok(self.wsjtx_found.lock().unwrap().clone())
     }
     async fn find_rigctld(&self, _w: Option<&str>) -> Result<Option<String>> {
@@ -383,8 +463,14 @@ impl Platform for FakePlatform {
     }
     async fn press_halt_tx(&self) -> Result<String> {
         self.rec("haltTx");
+        if self.halt_hangs.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
+        if self.halt_error.load(Ordering::SeqCst) {
+            return Err(anyhow!("Enable Tx is still on after Halt Tx"));
+        }
         if self.halt_fails.fetch_sub(1, Ordering::SeqCst) > 0 {
-            return Err(anyhow!("no WSJT-X window"));
+            return Ok("no WSJT-X window".into());
         }
         Ok("pressed".into())
     }
@@ -419,11 +505,26 @@ impl Platform for FakePlatform {
     }
     async fn play_start(&self, device: &str, path: &str) -> Result<String> {
         self.rec(format!("play {device}"));
+        if self.play_hangs.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         *self.played.lock().unwrap() = Some(std::fs::read(path)?);
         self.playing.store(true, Ordering::SeqCst);
         Ok(String::new())
     }
+    async fn play_check(&self, _device: &str, path: &str) -> Result<String> {
+        if self.no_speaker.load(Ordering::SeqCst) {
+            return Ok("no playback device named like that".into());
+        }
+        Ok(w1giv_station::platform::wav_data(&std::fs::read(path)?)
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default())
+    }
     async fn play_state(&self) -> Result<PlayState> {
+        if self.play_hangs.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         Ok(PlayState {
             playing: self.playing.load(Ordering::SeqCst),
             error: String::new(),
@@ -577,4 +678,21 @@ pub fn with_hello(
             other(path, body)
         }
     }
+}
+
+/// A shell script a test runs. Written by a shell of its own: a file this process held open for writing is inherited
+/// by whatever another test forks at that moment, and then cannot be run ("Text file busy").
+#[cfg(unix)]
+#[allow(dead_code)]
+pub fn write_script(path: &std::path::Path, body: &str) {
+    use std::io::Write;
+    let mut sh = std::process::Command::new("sh")
+        .args(["-c", "cat > \"$0\" && chmod 755 \"$0\""])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let text = format!("#!/bin/sh\n{body}\n");
+    sh.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+    assert!(sh.wait().unwrap().success());
 }

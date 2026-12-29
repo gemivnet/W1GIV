@@ -1,10 +1,21 @@
 // Settings made in the web app: secrets sealed at rest, the environment always wins, bad values refused whole.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync as realMkdtemp, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { applyChanges, applyStoredSettings, SettingError, SettingsStore } from '../src/settings.ts';
+
+// Every folder this file makes is removed when the file's tests end.
+const madeDirs: string[] = [];
+const mkdtempSync = (prefix: string): string => {
+  const d = realMkdtemp(prefix);
+  madeDirs.push(d);
+  return d;
+};
+after(() => {
+  for (const d of madeDirs) rmSync(d, { recursive: true, force: true });
+});
 
 const fresh = () => mkdtempSync(join(tmpdir(), 'w1giv-settings-'));
 

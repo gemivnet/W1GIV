@@ -14,6 +14,7 @@ pub mod pair;
 pub mod platform;
 pub mod release_key;
 pub mod rigctl;
+pub mod supervise;
 pub mod version;
 
 /// JavaScript's `Math.round` (halves round toward +infinity), which the server's numbers were produced with.
