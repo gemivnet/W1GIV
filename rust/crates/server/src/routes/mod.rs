@@ -5,6 +5,7 @@ pub(crate) mod awards;
 mod basic;
 pub mod contest;
 pub(crate) mod contests;
+pub mod desk;
 pub mod digital;
 mod feature;
 mod health;

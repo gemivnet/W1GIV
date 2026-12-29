@@ -152,6 +152,38 @@ impl Qrz {
         }
     }
 
+    /// The biography page of a call, as QRZ sends it (`?s=<key>;html=<call>`). An answer that is QRZ's XML is an
+    /// error: one new login for a session that ran out, anything else is said.
+    pub async fn bio(&self, app: &AppState, call: &str) -> Result<String, String> {
+        let base = app
+            .settings
+            .var("W1GIV_QRZ_XML_URL")
+            .filter(|v| !v.is_empty())
+            .unwrap_or(QRZ_URL);
+        let call: String = url::form_urlencoded::byte_serialize(call.as_bytes()).collect();
+        let held = self.key.lock().unwrap().clone();
+        let mut key = match held {
+            Some(k) => k,
+            None => self.login(app).await?,
+        };
+        for again in [true, false] {
+            let s: String = url::form_urlencoded::byte_serialize(key.as_bytes()).collect();
+            let text = get(&format!("{base}?s={s};html={call}"), "QRZ").await?;
+            if !text.contains("<QRZDatabase") {
+                return Ok(text);
+            }
+            let p = parse_qrz(&text);
+            let error = p.error.unwrap_or_default();
+            if again && error.to_ascii_lowercase().contains("session") {
+                *self.key.lock().unwrap() = None;
+                key = self.login(app).await?;
+                continue;
+            }
+            return Err(format!("QRZ: {}", redact(&error, &[&self.pass, &key])));
+        }
+        Err("QRZ: no page".into())
+    }
+
     /// The record for a call, or None when QRZ does not know it.
     pub async fn lookup(
         &self,

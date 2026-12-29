@@ -1044,6 +1044,7 @@ fn Detail(q: Qso, list: String, on_changed: Callback<()>) -> impl IntoView {
             <div style="display: flex; flex-direction: column; gap: 16px; min-width: 0">
                 <LookupCard call=q_call.clone() state=lk />
                 <PaperCard qso_id=q.id />
+                <section class="ss-panel qsl-panel" aria-label="Does this station send cards"><h2>"Do they send cards"</h2><button type="button" class="ss-btn ss-btn-primary" on:click={let c = q.call.clone(); let id = q.id; move |_| crate::components::qsl::mark::write_card(c.clone(), Some(id))}>"Write card"</button><crate::components::qsl::mark::MarkControl call=q.call.clone() /></section>
                 <section class="ss-panel" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 8px">
                     <h2>"Notes"</h2>
                     {if notes.is_empty() { view! { <p style="margin: 0; font-size: 13px; color: var(--muted)">"No comment or notes on this contact."</p> }.into_any() }
@@ -1240,7 +1241,7 @@ fn PaperCard(qso_id: i64) -> impl IntoView {
                     <div style="display: grid; grid-template-columns: 90px 1fr; gap: 6px 12px; font-size: 13px">
                         <span style="color: var(--muted)">"Route"</span><span>{qsl::route_name(&c.route)}{if c.via.is_empty() { String::new() } else { format!(" via {}", c.via) }}</span>
                         <span style="color: var(--muted)">"Sent"</span><span>{match &c.sent_at { Some(a) => format!("{}{}", a.chars().take(10).collect::<String>(), c.postage_cents.filter(|p| *p > 0).map(|p| format!(" · {}", qsl::dollars(p))).unwrap_or_default()), None => if queued { "Queued to send".into() } else { "Not sending".into() } }}</span>
-                        <span style="color: var(--muted)">"Received"</span><span>{match &c.rcvd_at { Some(a) => a.chars().take(10).collect::<String>(), None => match c.waiting_days { Some(d) => format!("Waiting {d} days"), None => "No".into() } }}</span>
+                        <span style="color: var(--muted)">"Received"</span><span>{match &c.rcvd_at { Some(a) => a.chars().take(10).collect::<String>(), None => match (crate::util::mailed_later(c.sent_at.as_deref()), c.waiting_days) { (Some(day), _) => format!("Mailed on {day}"), (None, Some(d)) => format!("Waiting {d} days"), _ => "No".into() } }}</span>
                     </div>
                     {c.scans.first().map(|s| view! { <a href=qsl::scan_url(*s) target="_blank" rel="noreferrer"><img src=qsl::scan_url(*s) alt=format!("QSL card from {}", c.qso.call) style="width: 100%; border-radius: 8px; border: 1px solid var(--line)" /></a> })}
                     <div style="display: flex; gap: 8px; flex-wrap: wrap">

@@ -70,6 +70,8 @@ pub async fn serve_state(
         }
     }
     let (bound, task) = spawn_on(state.clone(), addr).await?;
+    routes::desk::sweep_uploads(&state.data_dir);
+    routes::desk::worker::start(&state);
     // what this server runs by itself starts only once the TypeScript server has confirmed the list: until then both
     // could be running it
     if agreed == owns::Agreed::Yes {

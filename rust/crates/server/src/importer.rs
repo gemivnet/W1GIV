@@ -377,11 +377,19 @@ struct Plan {
 
 fn plan(log: &Log, imp: &ImportRow) -> R<Plan> {
     let in_lotw = ids(log, "SELECT DISTINCT qso_id id FROM lotw_records", &[])?;
-    let cards = if has_table(log.c, "qsl_cards") {
+    let mut cards = if has_table(log.c, "qsl_cards") {
         ids(log, "SELECT DISTINCT qso_id id FROM qsl_cards", &[])?
     } else {
         HashSet::new()
     };
+    // the other contacts on a card
+    if has_table(log.c, "qsl_card_qsos") {
+        cards.extend(ids(
+            log,
+            "SELECT qso_id id FROM qsl_card_qsos WHERE card_id IN (SELECT id FROM qsl_cards)",
+            &[],
+        )?);
+    }
     let contest = if has_table(log.c, "contest_qsos") {
         ids(
             log,

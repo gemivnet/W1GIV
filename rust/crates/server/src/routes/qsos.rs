@@ -141,6 +141,36 @@ pub fn export_records(
             cards.insert(id, card);
         }
     }
+    // contacts that share a card (the card manager's `qsl_card_qsos`) say what that card says
+    if has_table(c, "qsl_cards") && has_table(c, "qsl_card_qsos") {
+        let mut st = c.prepare(
+            "SELECT e.qso_id, c.route, c.queued_at, c.sent_at, c.rcvd_at, c.rcvd_route, m.call, q.call FROM qsl_card_qsos e JOIN qsl_cards c ON c.id = e.card_id JOIN qsos m ON m.id = c.qso_id JOIN qsos q ON q.id = e.qso_id ORDER BY c.id DESC",
+        )?;
+        let it = st.query_map([], |r| {
+            let t = |i: usize| r.get_ref(i).map(db::text);
+            let base = |i: usize| {
+                t(i).map(|s| {
+                    crate::routes::lookup::home_call(&s.unwrap_or_default().to_uppercase())
+                })
+            };
+            Ok((
+                r.get::<_, i64>(0)?,
+                base(6)? == base(7)?,
+                Card {
+                    route: t(1)?.unwrap_or_default(),
+                    queued_at: t(2)?,
+                    sent_at: t(3)?,
+                    rcvd_at: t(4)?,
+                    rcvd_route: t(5)?,
+                },
+            ))
+        })?;
+        for (id, same, card) in it.filter_map(Result::ok) {
+            if same {
+                cards.entry(id).or_insert(card);
+            }
+        }
+    }
     let from_lotw: HashSet<i64> = {
         let mut st = c.prepare("SELECT DISTINCT qso_id FROM lotw_records")?;
         st.query_map([], |r| r.get::<_, Option<i64>>(0))?

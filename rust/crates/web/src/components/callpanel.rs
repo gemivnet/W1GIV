@@ -201,6 +201,8 @@ fn Panel(info: CallInfo, path: String) -> impl IntoView {
                                 <PathLine l=l.clone() info=info_p.clone() logged=logged />
                                 {l.utc_offset.map(|o| view! { <div class="ss-muted" style="font-size: 13px">"Their time "{lookup::local_time(o)}</div> })}
                                 {qsl.map(|q| view! { <div class="ss-muted" style="font-size: 13px">"QSL: "{q}</div> })}
+                                <button type="button" class="ss-btn ss-btn-primary" on:click={let c = l.call.clone(); move |_| { close_call(); crate::components::qsl::mark::write_card(c.clone(), None); }}>"Write card"</button>
+                                <crate::components::qsl::mark::MarkControl call=l.call.clone() />
                             }.into_any()
                         }
                     }

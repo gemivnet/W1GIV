@@ -22,6 +22,7 @@ pub mod profiles;
 pub mod psk;
 pub mod qrz;
 pub mod qsl;
+pub mod qsl_desk;
 pub mod reminders;
 pub mod rigs;
 pub mod sats;
@@ -244,8 +245,9 @@ pub async fn awards_full(station: &str, via: &str) -> ApiResult<Awards> {
     .await
 }
 
-/// POST raw bytes (an ADIF file): the body goes as it is, so byte lengths in the file stay true.
-pub async fn post_buffer<T: DeserializeOwned>(
+/// Send raw bytes (an ADIF file): the body goes as it is, so byte lengths in the file stay true.
+async fn send_buffer<T: DeserializeOwned>(
+    method: gloo_net::http::Method,
     path: &str,
     buf: &js_sys::ArrayBuffer,
 ) -> ApiResult<T> {
@@ -255,7 +257,7 @@ pub async fn post_buffer<T: DeserializeOwned>(
         body: None,
     };
     let req = gloo_net::http::RequestBuilder::new(path)
-        .method(gloo_net::http::Method::POST)
+        .method(method)
         .header("X-W1GIV", "1")
         .header("Content-Type", "application/octet-stream")
         .body(buf)
@@ -272,4 +274,16 @@ pub async fn post_buffer<T: DeserializeOwned>(
         return Err(fail(&r));
     }
     decode(&r)
+}
+pub async fn post_buffer<T: DeserializeOwned>(
+    path: &str,
+    buf: &js_sys::ArrayBuffer,
+) -> ApiResult<T> {
+    send_buffer(gloo_net::http::Method::POST, path, buf).await
+}
+pub async fn put_buffer<T: DeserializeOwned>(
+    path: &str,
+    buf: &js_sys::ArrayBuffer,
+) -> ApiResult<T> {
+    send_buffer(gloo_net::http::Method::PUT, path, buf).await
 }

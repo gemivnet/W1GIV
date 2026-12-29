@@ -104,6 +104,16 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "stored_profile: unreadable is Refusal::Forward",
     ),
     (
+        "src/proxy.rs",
+        "serde_json::from_slice(&body).ok()",
+        "the TypeScript server's answer to a request just made, not stored text; None is no answer",
+    ),
+    (
+        "routes/desk/mod.rs",
+        "match serde_json::from_slice::<Value>(body) {",
+        "a request body; None refuses the request",
+    ),
+    (
         "core/src/jsutil.rs",
         "serde_json::from_str(text)",
         "js_value itself",

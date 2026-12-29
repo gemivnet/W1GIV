@@ -615,6 +615,7 @@ pub fn Logbook() -> impl IntoView {
                 <div style="flex: 1"></div>
                 <button class="ss-btn" style=btn_dark on:click=move |_| sel.set(BTreeSet::new())>"Clear"</button>
                 <button class="ss-btn" style=btn_dark on:click=move |_| export_selected()>"Export ADIF"</button>
+                {move || (sel.get().len() == 1).then(|| view! { <button class="ss-btn" style=btn_dark on:click=move |_| { if let Some(id) = sel.get_untracked().iter().next().copied() { crate::components::qsl::mark::write_card(String::new(), Some(id)); } }>"Write card"</button> })}
             </div> })}
 
         <section class="ss-panel" aria-label="Contacts" style="overflow: hidden">

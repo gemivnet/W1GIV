@@ -5,7 +5,7 @@
 
 use crate::db::{self, QsoRow, has_table, parse_record};
 use rusqlite::types::{Value as Sql, ValueRef};
-use rusqlite::{Connection, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use serde_json::{Map, Value, json};
 use w1giv_core::adif::{AdifRecord, iso_ms, timestamp_ms};
 use w1giv_core::config::Station;
@@ -1543,6 +1543,15 @@ impl<'a> Log<'a> {
                     [id],
                 )?;
             }
+            if has_table(self.c, "qsl_card_qsos") {
+                // a card holding other contacts stays, on one of them
+                self.move_card_off(id)?;
+                self.c.execute(
+                    "DELETE FROM qsl_card_qsos WHERE qso_id = ?1 OR card_id IN (SELECT id FROM qsl_cards WHERE qso_id = ?1)",
+                    [id],
+                )?;
+            }
+            self.keep_card_record(id)?;
             self.c
                 .execute("DELETE FROM qsl_cards WHERE qso_id = ?", [id])?;
         }
@@ -1555,6 +1564,84 @@ impl<'a> Log<'a> {
         self.c
             .execute("DELETE FROM lotw_records WHERE qso_id = ?", [id])?;
         self.c.execute("DELETE FROM qsos WHERE id = ?", [id])?;
+        Ok(())
+    }
+
+    /// A card that was mailed or received has nowhere left to go with its contact: what happened stays on record
+    /// (the card manager's own tables).
+    fn keep_card_record(&self, id: i64) -> R<()> {
+        if !has_table(self.c, "qsl_kept") {
+            return Ok(());
+        }
+        type Kept = (
+            i64,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+            String,
+        );
+        let card: Option<Kept> = self
+            .c
+            .query_row(
+                "SELECT c.id, q.call, q.ts, c.sent_at, c.rcvd_at, c.postage_cents, COALESCE(c.via, '') FROM qsl_cards c JOIN qsos q ON q.id = c.qso_id
+                 WHERE c.qso_id = ? AND (c.sent_at IS NOT NULL OR c.rcvd_at IS NOT NULL)",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+            )
+            .optional()?;
+        let Some((card, call, ts, sent, rcvd, cents, via)) = card else {
+            return Ok(());
+        };
+        self.c.execute(
+            "INSERT OR REPLACE INTO qsl_kept (card_id, call, ts, sent_at, rcvd_at, postage_cents, via, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+            rusqlite::params![card, call, ts, sent, rcvd, cents, via],
+        )?;
+        let day = |d: &Option<String>| d.as_deref().and_then(|d| d.get(..10)).map(str::to_string);
+        let words = [
+            Some(format!(
+                "the contact of {} was deleted",
+                ts.get(..10).unwrap_or(&ts)
+            )),
+            day(&sent).map(|d| format!("our card was mailed {d}")),
+            day(&rcvd).map(|d| format!("theirs arrived {d}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ");
+        self.c.execute(
+            "INSERT INTO qsl_history (call, at, kind, words) VALUES (?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'card record kept', ?)",
+            rusqlite::params![crate::routes::lookup::home_call(&call.to_uppercase()), words],
+        )?;
+        Ok(())
+    }
+
+    fn move_card_off(&self, id: i64) -> R<()> {
+        let next: Option<(i64, i64)> = self
+            .c
+            .query_row(
+                "SELECT c.id, e.qso_id FROM qsl_cards c JOIN qsl_card_qsos e ON e.card_id = c.id JOIN qsos q ON q.id = e.qso_id
+                 WHERE c.qso_id = ?1 AND e.qso_id != ?1
+                   AND NOT EXISTS (SELECT 1 FROM qsl_cards o WHERE o.qso_id = e.qso_id AND (o.queued_at IS NOT NULL OR o.sent_at IS NOT NULL OR o.rcvd_at IS NOT NULL))
+                 ORDER BY q.ts DESC LIMIT 1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((card, to)) = next else {
+            return Ok(());
+        };
+        // an unused row the old page may have left on that contact
+        self.c
+            .execute("DELETE FROM qsl_cards WHERE qso_id = ?", [to])?;
+        self.c
+            .execute("UPDATE qsl_cards SET qso_id = ? WHERE id = ?", [to, card])?;
+        self.c.execute(
+            "DELETE FROM qsl_card_qsos WHERE card_id = ? AND qso_id = ?",
+            [card, to],
+        )?;
         Ok(())
     }
 
@@ -1572,13 +1659,26 @@ impl<'a> Log<'a> {
                 json!([])
             })
         };
-        Ok(json!({
+        let mut out = json!({
             "cards": all("qsl_cards", "SELECT * FROM qsl_cards WHERE qso_id = ?")?,
             "scans": all("qsl_scans", "SELECT id, card_id FROM qsl_scans WHERE card_id IN (SELECT id FROM qsl_cards WHERE qso_id = ?)")?,
             "contest": all("contest_qsos", "SELECT id, call, ts, created_main FROM contest_qsos WHERE qso_id = ?")?,
             "lotw": all("lotw_records", "SELECT * FROM lotw_records WHERE qso_id = ?")?,
             "imports": all("log_import_rows", "SELECT * FROM log_import_rows WHERE qso_id = ?")?,
-        }))
+        });
+        // the card manager's shared cards: only said when there is one, as TypeScript knows nothing of them
+        if has_table(self.c, "qsl_card_qsos") {
+            let shared = query_maps(
+                self.c,
+                "SELECT card_id, qso_id FROM qsl_card_qsos WHERE qso_id = ?1 OR card_id IN (SELECT id FROM qsl_cards WHERE qso_id = ?1)",
+                &[Sql::Integer(id)],
+            )?;
+            if !shared.is_empty() {
+                out["cardQsos"] = Value::Array(shared.into_iter().map(Value::Object).collect());
+                out["mainQso"] = json!(id);
+            }
+        }
+        Ok(out)
     }
 
     /// `insert`: the row's own columns that the table has, in the table's order.
@@ -1621,6 +1721,35 @@ impl<'a> Log<'a> {
                 continue;
             }
             let cid = c.get("id").cloned().unwrap_or(Value::Null);
+            // the card moved to another of its contacts when this one went: it comes home, not copied
+            let moved: Option<i64> = if has_table(self.c, "qsl_card_qsos") {
+                self.c
+                    .query_row(
+                        "SELECT qso_id FROM qsl_cards WHERE id = ?",
+                        [sql_of(&cid)],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .optional()?
+                    .filter(|now| {
+                        Self::rows_of(l, "cardQsos").iter().any(|e| {
+                            e.get("card_id") == Some(&cid)
+                                && e.get("qso_id").and_then(Value::as_i64) == Some(*now)
+                        })
+                    })
+            } else {
+                None
+            };
+            if let Some(now) = moved {
+                self.c.execute(
+                    "UPDATE qsl_cards SET qso_id = ?1 WHERE id = ?2",
+                    rusqlite::params![id, sql_of(&cid)],
+                )?;
+                self.c.execute(
+                    "INSERT OR IGNORE INTO qsl_card_qsos (card_id, qso_id) VALUES (?, ?)",
+                    rusqlite::params![sql_of(&cid), now],
+                )?;
+                continue;
+            }
             let taken = self
                 .c
                 .query_row(
@@ -1640,12 +1769,41 @@ impl<'a> Log<'a> {
             }
             row.insert("qso_id".into(), json!(id));
             let card = self.insert("qsl_cards", &row, "")?;
+            if has_table(self.c, "qsl_kept") {
+                // the card is back: its kept record is the card again
+                self.c
+                    .execute("DELETE FROM qsl_kept WHERE card_id = ?", [sql_of(&cid)])?;
+            }
             use_id(self.c, "qsl_cards", card)?;
+            if has_table(self.c, "qsl_card_qsos") {
+                for e in Self::rows_of(l, "cardQsos") {
+                    if e.get("card_id") == Some(&cid) && e.get("qso_id") != l.get("mainQso") {
+                        self.c.execute(
+                            "INSERT OR IGNORE INTO qsl_card_qsos (card_id, qso_id) VALUES (?, ?)",
+                            rusqlite::params![
+                                card,
+                                sql_of(e.get("qso_id").unwrap_or(&Value::Null))
+                            ],
+                        )?;
+                    }
+                }
+            }
             for s in Self::rows_of(l, "scans") {
                 if s.get("card_id") == Some(&cid) {
                     self.c.execute(
                         "UPDATE qsl_scans SET card_id = ? WHERE id = ? AND card_id IS NULL",
                         rusqlite::params![card, sql_of(s.get("id").unwrap_or(&Value::Null))],
+                    )?;
+                }
+            }
+        }
+        // a contact that was one of a card's others goes back on that card
+        if has_table(self.c, "qsl_card_qsos") {
+            for e in Self::rows_of(l, "cardQsos") {
+                if e.get("qso_id") == l.get("mainQso") {
+                    self.c.execute(
+                        "INSERT OR IGNORE INTO qsl_card_qsos (card_id, qso_id) SELECT id, ?2 FROM qsl_cards WHERE id = ?1 AND qso_id != ?2",
+                        rusqlite::params![sql_of(e.get("card_id").unwrap_or(&Value::Null)), id],
                     )?;
                 }
             }

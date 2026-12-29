@@ -780,7 +780,10 @@ fn no_transaction_begins_deferred() {
             } else if p.extension().is_some_and(|x| x == "rs") {
                 let text = std::fs::read_to_string(&p).unwrap();
                 for (n, l) in text.lines().enumerate() {
-                    if l.contains("\"BEGIN\"") {
+                    if l.contains("\"BEGIN\"")
+                        || l.contains("unchecked_transaction(")
+                        || l.contains(".transaction()")
+                    {
                         hits.push(format!("{}:{}", p.display(), n + 1));
                     }
                 }
@@ -792,5 +795,25 @@ fn no_transaction_begins_deferred() {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
         &mut hits,
     );
+    // (file, how many, why each is safe): a deferred transaction that never writes holds one snapshot
+    let allowed = [
+        (
+            "src/routes/feature.rs",
+            3,
+            "two reads rolled back, and the planning half under query_only",
+        ),
+        ("src/routes/perf.rs", 2, "reports: SELECTs only"),
+        ("src/routes/vna.rs", 1, "analysis under query_only"),
+        (
+            "src/routes/rigs.rs",
+            1,
+            "one snapshot for an answer's SELECTs",
+        ),
+    ];
+    for (file, count, why) in allowed {
+        let found = hits.iter().filter(|h| h.contains(file)).count();
+        assert_eq!(found, count, "{file} ({why}): {hits:?}");
+        hits.retain(|h| !h.contains(file));
+    }
     assert!(hits.is_empty(), "a deferred BEGIN: {hits:?}");
 }

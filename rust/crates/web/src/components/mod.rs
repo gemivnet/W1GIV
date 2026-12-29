@@ -7,6 +7,7 @@ pub mod icon;
 pub mod log;
 pub mod logpass;
 pub mod palette;
+pub mod qsl;
 pub mod radiogate;
 pub mod settingsform;
 pub mod sidebar;

@@ -721,6 +721,15 @@ pub(crate) fn fcc_license_class(dir: &str, call: &str) -> Result<Option<String>,
     }
 }
 
+/// What the local FCC build in `dir` says of `call` (the fields a lookup would take from it), with no network.
+pub(crate) fn fcc_fields(dir: &str, call: &str) -> Option<Map<String, Value>> {
+    let mut l = LICENSES.lock().unwrap_or_else(|e| e.into_inner());
+    match l.lookup(Path::new(dir), &call.to_uppercase()) {
+        Found::Hit(Some(h)) => Some(h.fields),
+        _ => None,
+    }
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1272,6 +1281,12 @@ async fn look_up(app: &Arc<AppState>, input: &str, refresh: bool) -> Option<Valu
     .ok()
 }
 
+/// What the route takes for a callsign (upper case): nothing else is put to a provider.
+pub(crate) fn is_callsign(call: &str) -> bool {
+    static OK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Z0-9/]{3,20}$").unwrap());
+    OK.is_match(call) && call.bytes().any(|b| b.is_ascii_digit())
+}
+
 pub async fn lookup_route(app: &Arc<AppState>, req: &Req) -> Option<Reply> {
     let raw = req.path.strip_prefix("/api/lookup/")?;
     if raw.is_empty() {
@@ -1279,8 +1294,7 @@ pub async fn lookup_route(app: &Arc<AppState>, req: &Req) -> Option<Reply> {
     }
     let call = crate::routes::decode_component(raw)
         .map_or_else(String::new, |c| jsutil::trim(&c.to_uppercase()).to_string());
-    static OK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Z0-9/]{3,20}$").unwrap());
-    if !OK.is_match(&call) || !call.bytes().any(|b| b.is_ascii_digit()) {
+    if !is_callsign(&call) {
         return Some(Reply::json(400, &json!({ "error": "bad callsign" })));
     }
     // ?refresh=1 asks the providers again

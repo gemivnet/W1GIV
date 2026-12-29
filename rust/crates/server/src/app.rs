@@ -162,6 +162,24 @@ async fn answer(app: Arc<AppState>, peer: SocketAddr, req: Request<Body>) -> Res
     if plain_path(&path) && req.method() != Method::GET && req.method() != Method::HEAD {
         return write(&app, req, path).await;
     }
+    if plain_path(&path) && routes::desk::is_path(&path) {
+        let query: Vec<(String, String)> = req
+            .uri()
+            .query()
+            .map(|q| {
+                form_urlencoded::parse(q.as_bytes())
+                    .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let r = Req {
+            method: req.method().clone(),
+            path,
+            query,
+        };
+        let asked = Asked::from_parts(req.method(), req.headers());
+        return finish(&asked, routes::desk::get(&app, &r).await);
+    }
     if plain_path(&path) || routes::encoded_path(&path) {
         let query: Vec<(String, String)> = req
             .uri()
@@ -226,7 +244,9 @@ async fn write(app: &Arc<AppState>, req: Request<Body>, path: String) -> Respons
     let contest = routes::contest::is_write(&r);
     let spot = routes::spots::is_write(app, &r);
     let nets = routes::nets::is_write(&r);
-    if !setup
+    let desk = routes::desk::is_write(&r);
+    if !desk
+        && !setup
         && !digital
         && !reminder
         && !perf
@@ -276,7 +296,9 @@ async fn write(app: &Arc<AppState>, req: Request<Body>, path: String) -> Respons
     let a = app.clone();
     let written = tokio::spawn(async move {
         let app = &a;
-        let out = if spot {
+        let out = if desk {
+            routes::desk::route_write(app, &r, ct, bytes.clone().into()).await
+        } else if spot {
             routes::spots::write(app, ct, bytes.clone()).await
         } else if digital {
             routes::digital::write(app, &r, ct, &bytes).await
