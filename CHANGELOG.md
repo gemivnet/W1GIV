@@ -1,5 +1,16 @@
 # w1giv
 
+## 1.18.0
+
+### Minor Changes
+
+- 656bd79: A third way to run the server, `W1GIV_SERVER=rust-only`: one Rust program with no Node process. It is opt-in; the default and `rust` work as before. See rust/SWITCH.md.
+
+### Patch Changes
+
+- b7bbbc4: QSL cards: every station in the lists and its details has a link to its QRZ page.
+- 656bd79: The Rust server no longer tries a certificate file that is installed already every six hours, writing a failure each time.
+
 ## 1.17.0
 
 ### Minor Changes
