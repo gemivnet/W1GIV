@@ -1,5 +1,11 @@
 # w1giv
 
+## 1.18.1
+
+### Patch Changes
+
+- c19235f: Updated dependencies: commander 15 for the command line, ESLint 10 for the code checks.
+
 ## 1.18.0
 
 ### Minor Changes
