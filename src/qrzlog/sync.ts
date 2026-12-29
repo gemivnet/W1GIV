@@ -171,7 +171,7 @@ async function uploadBook(log: Log, st: Station, key: string, budget: number, ru
     if (row.qrz_logid || row.qrz_uploaded_at) form.OPTION = 'REPLACE';
     let r: QrzReply;
     try { r = await qrzPost(key, form, opts.fetchImpl); } catch (e) {
-      throw new Error(`${(e as Error).message} after ${count.n} QSOs`);
+      throw new Error(`${(e as Error).message} after ${count.n} QSOs`, { cause: e });
     }
     if (isAuth(r)) throw new Error(`QRZ refused the API key for ${st.id} after ${count.n} QSOs`);
     count.n++;

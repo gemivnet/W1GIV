@@ -23,7 +23,7 @@
     "build:station": "node station/build.mjs"
   },
   "dependencies": {
-    "commander": "^14.0.0",
+    "commander": "^15.1.0",
     "satellite.js": "^7.2.0",
     "topojson-client": "3",
     "world-atlas": "2",
@@ -31,13 +31,13 @@
   },
   "devDependencies": {
     "@changesets/cli": "^3.2.0",
-    "@eslint/js": "^9",
+    "@eslint/js": "^10",
     "@types/node": "^24.0.0",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/topojson-client": "3",
     "esbuild": "^0.28.2",
-    "eslint": "^9",
+    "eslint": "^10",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.15.0",
     "playwright": "^1.66.0",

@@ -10,6 +10,10 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    # the types follow the Node the images run (24, supported to 2028-04): see docker below
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
@@ -18,3 +22,8 @@ updates:
     directories: [/, /station/linux]
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
+    # Node moves to a new major by hand, everywhere at once: both images, CI, the Windows program and @types/node.
+    # From 26 on the image has no corepack, which the builds use to get yarn.
+    ignore:
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
