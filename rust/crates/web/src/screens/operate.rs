@@ -18,6 +18,7 @@
 //!     is not somewhere else than a "work this station" link said (`apart`); the button is disabled on a likely duplicate.
 //!   - Reads only: GET /api/rigs/active, /api/qsos (Recent, worked before), /api/lookup/:call, /api/spots, /api/solar,
 //!     /api/contests, /api/sats/next, /api/nets/next.
+use crate::components::ss::Dot;
 use crate::{
     api::{
         self, Qso,
@@ -1102,7 +1103,7 @@ pub fn Operate() -> impl IntoView {
         <h1 style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)">"Operate"</h1>
         <header style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
             <A to="/rigs" class="ss-btn" aria_label=Signal::derive(move || format!("Rig {}, {}, {}", rig_name(), md.get(), link_text()))>
-                <span style=move || format!("width: 8px; height: 8px; border-radius: 50%; background: {}", if online.get() { "var(--good-ink)" } else { "var(--line-strong)" })></span>
+                <Dot color=Signal::derive(move || if online.get() { "var(--good-ink)" } else { "var(--line-strong)" }.to_string()) />
                 <span style="font-weight: 600">{rig_name}</span>
                 <span style=MUTED>{move || md.get()}" · "{link_text}</span>
             </A>

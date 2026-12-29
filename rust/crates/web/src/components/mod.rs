@@ -12,6 +12,7 @@ pub mod radiogate;
 pub mod settingsform;
 pub mod sidebar;
 pub mod spots;
+pub mod ss;
 pub mod stationpair;
 pub mod statuscard;
 pub mod statusicon;

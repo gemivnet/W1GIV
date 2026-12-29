@@ -1,6 +1,7 @@
 //! Nets & skeds: week and month calendar of followed directory nets, your own nets and skeds, and hamfests (contests are on
 //! the Contest page) (all from /api/nets/calendar), the detail card with check-in, the area net directory and upcoming
 //! hamfests (web/src/screens/Nets.tsx). Tune moves the radio only on a click, and only with a computer controlled active rig.
+use crate::components::ss::Field;
 use crate::{
     api::{self, nets::*, reminders as rm},
     components::{calllink::CallLink, tunelog::TuneLog},
@@ -633,7 +634,7 @@ fn NetDetail(
         {(!mine).then(|| view! { <DirReminder net_key=e.ref_.clone() note=note /> })}
         {(!about.is_empty()).then(|| view! { <div style="font-size: 13px; color: var(--ink-2); line-height: 1.5; white-space: pre-wrap">{about.clone()}</div> })}
         {links(&e.links)}
-        {checked.map(|c| view! { <div class="soft" style="padding: 8px 12px; font-size: 13px">"Checked in at "{local_hm(&c.at, &cal.zone)}{if c.heard.is_empty() { String::new() } else { format!(" · stations heard: {}", c.heard.split(|ch: char| ch.is_whitespace() || ch == ',').filter(|s| !s.is_empty()).count()) }}</div> })}
+        {checked.map(|c| view! { <div class="ss-well" style="font-size: 13px">"Checked in at "{local_hm(&c.at, &cal.zone)}{if c.heard.is_empty() { String::new() } else { format!(" · stations heard: {}", c.heard.split(|ch: char| ch.is_whitespace() || ch == ',').filter(|s| !s.is_empty()).count()) }}</div> })}
         {move || heard_open.get().then(|| { let (ev, run) = (e1.clone(), run.clone()); view! {
             <form on:submit=move |s: web_sys::SubmitEvent| { s.prevent_default(); let (ev, h) = (ev.clone(), heard.get_untracked()); run(Box::pin(async move { check_in(&ev, Some(&h)).await.map(|_| ()) }), "Stations heard saved with the check-in.".into()); } style="display: flex; flex-direction: column; gap: 8px">
                 <label class="ss-label" for="heard">"Stations heard (calls, one per line or separated by spaces)"</label>
@@ -831,7 +832,7 @@ fn NetForm(
             });
         }
     };
-    let field = |label: &'static str, input: AnyView, wide: bool| view! { <label style=format!("display: flex; flex-direction: column; gap: 4px; {} min-width: 0", if wide { "grid-column: 1 / -1;" } else { "" })><span class="ss-label">{label}</span>{input}</label> };
+    let field = |label: &'static str, input: AnyView, wide: bool| view! { <Field label=label style=if wide { "grid-column: 1 / -1" } else { "" }>{input}</Field> };
     let aria = match &nname {
         Some(n) => format!("Edit {n}"),
         None => {

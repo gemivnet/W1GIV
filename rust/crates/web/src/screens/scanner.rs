@@ -10,6 +10,7 @@
 //!   - Work (a hit): POST /api/rigs/{rig}/set {freq, mode}, then opens Operate at that frequency. Disabled while a scan
 //!     runs; it tunes, it does not transmit (Scanner.tsx:165-171, `Hits`).
 //!   - GET /api/scanner every 700 ms while a scan runs, else every 5 s (Scanner.tsx:23).
+use crate::components::ss::Field;
 use crate::{
     api::{
         rigs,
@@ -116,7 +117,7 @@ fn Setup(lists: Memo<Vec<ScanList>>, on_started: Callback<()>) -> impl IntoView 
             }
         });
     };
-    let lbl = |t: String, el: AnyView, w: u32| view! { <label style=format!("display: flex; flex-direction: column; gap: 4px; flex: 1 1 {w}px; min-width: 0")><span class="ss-label">{t}</span>{el}</label> };
+    let lbl = |t: String, el: AnyView, w: u32| view! { <Field label=t style=format!("flex: 1 1 {w}px")>{el}</Field> };
     view! {
         <form class="ss-panel" aria-label="Start a scan" on:submit=start style="padding: 16px 18px; display: flex; flex-direction: column; gap: 14px">
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">

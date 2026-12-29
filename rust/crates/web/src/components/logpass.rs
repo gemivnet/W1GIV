@@ -1,5 +1,6 @@
 //! "Log this pass": a satellite contact with what LoTW needs to match it (PROP_MODE SAT, the satellite's name, the uplink
 //! and downlink bands) filled in from the pass (web/src/components/sats/LogPass.tsx and passRecord.ts).
+use crate::components::ss::Field;
 use crate::{
     api::{self, sats::SatInfo},
     app::{app, live_station},
@@ -265,7 +266,7 @@ pub fn LogPass(sats: Vec<SatInfo>, start: Option<SatInfo>) -> impl IntoView {
             busy.sset(false);
         });
     };
-    let field = |label: &'static str, input: AnyView| view! { <label style="display: flex; flex-direction: column; gap: 4px; min-width: 0"><span class="ss-label">{label}</span>{input}</label> };
+    let field = |label: &'static str, input: AnyView| view! { <Field label=label>{input}</Field> };
     let hint = move || {
         if live().is_none() {
             return "No live station to log from.".to_string();

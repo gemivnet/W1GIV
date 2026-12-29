@@ -1,6 +1,7 @@
 //! The status card on the Logbook page: is everything working, in plain words. The server, LoTW, QRZ, Club Log, HamQTH
 //! and World Radio League (how many QSOs still wait, when it last ran), feeds that stopped, and the reminder switch
 //! (web/src/components/StatusCard.tsx).
+use crate::components::ss::Dot;
 use crate::{
     api::{self, logsvc, qrz, reminders},
     app::app,
@@ -23,7 +24,7 @@ fn dot(t: &str) -> &'static str {
 #[component]
 fn Line(tone: &'static str, children: Children) -> impl IntoView {
     view! { <div style="display: flex; gap: 7px; align-items: baseline">
-    <span aria-hidden="true" style=format!("width: 7px; height: 7px; border-radius: 50%; flex: none; background: {}", dot(tone))></span>
+    <Dot color=dot(tone) size=7 attr:aria-hidden="true" />
     <span style=format!("min-width: 0; overflow-wrap: anywhere; color: {}; font-weight: {}", if tone == "ok" || tone == "off" { "var(--muted)" } else { "var(--ink)" }, if tone == "bad" { 600 } else { 400 })>{children()}</span></div> }
 }
 /// Reminder notifications for this browser: shown when they need something.

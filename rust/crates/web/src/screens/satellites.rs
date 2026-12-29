@@ -239,7 +239,7 @@ fn TrackPanel(t: TrackState, reload: Callback<()>) -> impl IntoView {
             {t.up.is_some().then(|| view! {
                 <div style="display: flex; flex-direction: column; gap: 4px">
                     <span class="ss-label">"Passband offset "{if off >= 0.0 { "+" } else { "" }}{nstr(off)}" Hz"</span>
-                    <span style="display: flex; gap: 4px">{[-1000.0, -100.0, 100.0, 1000.0].into_iter().map(|d| view! { <button class="ss-btn" type="button" style="height: 26px; padding: 0 8px; font-size: 12px" on:click=move |_| nudge(d)>{if d > 0.0 { "+" } else { "" }}{nstr(d)}</button> }).collect_view()}</span>
+                    <span style="display: flex; gap: 4px">{[-1000.0, -100.0, 100.0, 1000.0].into_iter().map(|d| view! { <button class="ss-btn ss-btn-xs" type="button" style="height: 26px" on:click=move |_| nudge(d)>{if d > 0.0 { "+" } else { "" }}{nstr(d)}</button> }).collect_view()}</span>
                 </div> })}
             <div style="flex: 1"></div>
             {(t.tx == Some(true) && is_tracking).then(|| view! { <span class="ss-tag ss-warn">"Holding while you transmit"</span> })}
@@ -543,7 +543,7 @@ pub fn Satellites() -> impl IntoView {
         </header>
         {move || track.get().filter(|t| t.status != "stopped").map(|t| view! { <TrackPanel t=t reload=load_track /> })}
         {move || { let d = rem.state.get().data; let has_grid = passes_q.state.get().data.map_or(false, |r| r.grid.as_deref().map_or(false, |g| !g.is_empty())); (d.is_some() && has_grid).then(|| { let l = set_rems.get(); view! {
-            <div class="soft" style="padding: 8px 12px; font-size: 13px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
+            <div class="ss-well" style="font-size: 13px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
                 {if l.is_empty() { view! { <span>"No pass reminders set. The bell beside a pass reminds you 5 minutes before it rises."</span> }.into_any() } else { view! {
                     <span style="font-weight: 600">"Reminders"</span>
                     {l.into_iter().map(|x| { let id = x.id; let sat = x.sat.clone(); view! { <span class="ss-tag ss-info" style="padding-right: 3px">{x.sat.clone()}" "{hhmm(&x.aos)}" UTC "<button type="button" aria-label=format!("Remove the reminder for {sat}") on:click=move |_| { spawn_local(async move { let _ = rm::remove_sat(id).await; rem.reload(); }); } style="border: 0; background: none; cursor: pointer; color: inherit; font: inherit; padding: 0 5px">"×"</button></span> } }).collect_view()}

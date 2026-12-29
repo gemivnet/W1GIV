@@ -92,7 +92,6 @@ pub fn Held(#[prop(into)] list: Signal<Vec<WPending>>, reload: Callback<()>) -> 
             }
         });
     };
-    let small = "height: 24px; font-size: 12px; padding: 0 8px";
     let row = "display: flex; align-items: center; gap: 10px; font-size: 12px; flex-wrap: wrap";
     let more = |n: usize| {
         (n > 10).then(|| view! { <div style="font-size: 12px; color: var(--muted)">{format!("and {} more", n - 10)}</div> })
@@ -113,8 +112,8 @@ pub fn Held(#[prop(into)] list: Signal<Vec<WPending>>, reload: Callback<()>) -> 
                             <div style=row>
                                 <CallLink call=p.call.clone() />
                                 <span class="m" style="color: var(--muted); flex: 1; min-width: 150px">{when(&p)}</span>
-                                <button class="ss-btn" style=small on:click=move |_| log_anyway(a.clone())>"Log anyway"</button>
-                                <button class="ss-btn" style=small on:click=move |_| discard(b.clone())>"Discard"</button>
+                                <button class="ss-btn ss-btn-xs" on:click=move |_| log_anyway(a.clone())>"Log anyway"</button>
+                                <button class="ss-btn ss-btn-xs" on:click=move |_| discard(b.clone())>"Discard"</button>
                             </div> } }).collect_view()}
                         {more(n)}
                     }
@@ -128,8 +127,8 @@ pub fn Held(#[prop(into)] list: Signal<Vec<WPending>>, reload: Callback<()>) -> 
                                 <CallLink call=p.call.clone() />
                                 <span class="m" style="color: var(--muted)">{when(&p)}</span>
                                 <span style="color: var(--warn-ink); flex: 1; min-width: 200px">{p.reason.clone()}</span>
-                                <button class="ss-btn" style=small on:click=move |_| log_anyway(a.clone())>"Log anyway"</button>
-                                <button class="ss-btn" style=small on:click=move |_| discard(b.clone())>"Discard"</button>
+                                <button class="ss-btn ss-btn-xs" on:click=move |_| log_anyway(a.clone())>"Log anyway"</button>
+                                <button class="ss-btn ss-btn-xs" on:click=move |_| discard(b.clone())>"Discard"</button>
                             </div> } }).collect_view()}
                         {more(n)}
                     }
@@ -146,8 +145,8 @@ pub fn Held(#[prop(into)] list: Signal<Vec<WPending>>, reload: Callback<()>) -> 
                                 <CallLink call=p.call.clone() />
                                 <span class="m" style="color: var(--muted)">{when(&p)}</span>
                                 <span style="color: var(--warn-ink); flex: 1; min-width: 200px">{p.reason.clone()}</span>
-                                <button class="ss-btn" style=small on:click=move |_| retry(Some(id))>"Retry"</button>
-                                <button class="ss-btn" style=small on:click=move |_| discard(b.clone())>"Remove"</button>
+                                <button class="ss-btn ss-btn-xs" on:click=move |_| retry(Some(id))>"Retry"</button>
+                                <button class="ss-btn ss-btn-xs" on:click=move |_| discard(b.clone())>"Remove"</button>
                             </div> } }).collect_view()}
                         {more(n)}
                     }

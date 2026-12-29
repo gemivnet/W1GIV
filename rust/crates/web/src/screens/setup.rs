@@ -1,5 +1,6 @@
 //! First-run setup: the steps a new station goes through, each one saved as it is done and shown done afterwards
 //! (web/src/screens/Setup.tsx).
+use crate::components::ss::Field;
 use crate::{
     api::{self, profiles, setup},
     app::app,
@@ -42,8 +43,8 @@ fn field(
     required: bool,
     upper: bool,
 ) -> impl IntoView {
-    view! { <label style=format!("display: flex; flex-direction: column; gap: 4px; flex: 1 1 {w}px; min-width: 0")><span class="ss-label">{label}</span>
-    <input class=if mono { "ss-input m" } else { "ss-input" } type=ty required=required placeholder=ph prop:value=move || value.get() on:input=move |e| { let v = value_of(&e); value.set(if upper { v.to_uppercase() } else { v }); } /></label> }
+    view! { <Field label=label style=format!("flex: 1 1 {w}px")>
+    <input class=if mono { "ss-input m" } else { "ss-input" } type=ty required=required placeholder=ph prop:value=move || value.get() on:input=move |e| { let v = value_of(&e); value.set(if upper { v.to_uppercase() } else { v }); } /></Field> }
 }
 fn alert(err: RwSignal<String>) -> impl IntoView {
     move || {

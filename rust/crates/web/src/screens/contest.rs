@@ -391,8 +391,8 @@ fn NewSession(
                     {sel("mode", vec![("MIXED", "Follow the QSOs"), ("CW", "CW"), ("PH", "Phone"), ("DG", "Digital")])}
                     {sel("assisted", vec![("ASSISTED", "Assisted"), ("NON-ASSISTED", "Not assisted")])}
                 </div>
-                {note.map(|(n_, generic)| if generic { view! { <div class="soft" style="font-size: 13px; padding: 8px 12px"><b>"Generic scoring. "</b>{n_}</div> }.into_any() } else { view! { <div style="font-size: 12px; color: var(--muted)">{n_}</div> }.into_any() })}
-                {move || begins().filter(|b| parse(b) > now_ms()).map(|b| view! { <div class="soft" style="font-size: 13px; padding: 8px 12px">"It starts "{stamp_z(&b)}", "{until(&b, now_ms())}". You can set the log up now; a QSO before then would not count."</div> })}
+                {note.map(|(n_, generic)| if generic { view! { <div class="ss-well" style="font-size: 13px; padding: 8px 12px"><b>"Generic scoring. "</b>{n_}</div> }.into_any() } else { view! { <div style="font-size: 12px; color: var(--muted)">{n_}</div> }.into_any() })}
+                {move || begins().filter(|b| parse(b) > now_ms()).map(|b| view! { <div class="ss-well" style="font-size: 13px; padding: 8px 12px">"It starts "{stamp_z(&b)}", "{until(&b, now_ms())}". You can set the log up now; a QSO before then would not count."</div> })}
                 {move || { let e = err.get(); (!e.is_empty()).then(|| view! { <div role="status" class="ss-tag ss-bad" style="height: auto; padding: 5px 10px; white-space: normal; align-self: flex-start">{e}</div> }) }}
                 <div><button class="ss-btn ss-btn-primary" type="submit">"Start logging"</button></div>
             }.into_any() }}
@@ -416,7 +416,7 @@ fn SentForm(id: i64, session: Session, fields: Vec<Field>, done: Callback<()>) -
         .collect::<Vec<_>>()
         .join(", ");
     view! {
-    <form class="soft" aria-label="What you send" style="font-size: 13px; padding: 10px 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap"
+    <form class="ss-well" aria-label="What you send" style="font-size: 13px; padding: 10px 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap"
         on:submit=move |e| { e.prevent_default(); if full2() { let mut s = session.sent.clone(); s.extend(v.get_untracked()); spawn_local(async move { match contest::update(id, &json!({ "sent": s })).await { Ok(_) => done.srun(()), Err(x) => err.sset(x.message) } }); } }>
         <span><b>"What do you send?"</b>" This log has no "{labels}" yet."</span>
         {fields.into_iter().map(|f| { let (k, k2) = (f.key.clone(), f.key.clone()); view! { <input class="ss-input m" aria-label=f.label.clone() placeholder=f.label.clone() prop:value=move || v.get().get(&k).cloned().unwrap_or_default() on:input=move |e| { let x = value_of(&e).to_uppercase(); v.update(|m| { m.insert(k2.clone(), x); }); } style="width: 110px" /> } }).collect_view()}
@@ -1028,13 +1028,13 @@ fn Logger(id: i64, on_ended: Callback<()>) -> impl IntoView {
                     <a class="ss-btn" href=contest::cabrillo_url(id) download title=format!("CONTEST: {}", s.cabrillo)>"Export Cabrillo"</a>
                     {(!ended).then(|| view! { <button class="ss-btn" type="button" on:click=end>"End contest"</button> })}
                 </div>
-                {(wait > 0.0 && !ended).then(|| view! { <div class="soft" role="status" style="font-size: 13px; padding: 10px 14px"><b>"Not started."</b>" "{s.title.clone()}" starts "{stamp_z(s.from.as_deref().unwrap_or(""))}", "{until(s.from.as_deref().unwrap_or(""), now_ms())}". A QSO before then does not count."</div> })}
-                {s.to.as_deref().filter(|t| parse(t) <= now_ms() && !ended).map(|t| view! { <div class="soft" role="status" style="font-size: 13px; padding: 10px 14px"><b>"It is over."</b>" "{s.title.clone()}" ended "{stamp_z(t)}". Export the Cabrillo file, then press End contest."</div> })}
+                {(wait > 0.0 && !ended).then(|| view! { <div class="ss-well" role="status" style="font-size: 13px; padding: 10px 14px"><b>"Not started."</b>" "{s.title.clone()}" starts "{stamp_z(s.from.as_deref().unwrap_or(""))}", "{until(s.from.as_deref().unwrap_or(""), now_ms())}". A QSO before then does not count."</div> })}
+                {s.to.as_deref().filter(|t| parse(t) <= now_ms() && !ended).map(|t| view! { <div class="ss-well" role="status" style="font-size: 13px; padding: 10px 14px"><b>"It is over."</b>" "{s.title.clone()}" ended "{stamp_z(t)}". Export the Cabrillo file, then press End contest."</div> })}
                 {(!blank.is_empty() && !ended).then(|| view! { <SentForm id=id session=s_a.clone() fields=blank.clone() done=reload /> })}
-                {(off_band && !ended).then(|| view! { <div class="soft" role="status" style="font-size: 13px; padding: 10px 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
+                {(off_band && !ended).then(|| view! { <div class="ss-well" role="status" style="font-size: 13px; padding: 10px 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
                     <span style="flex: 1 1 220px"><b>"The radio is on "{band_now.to_lowercase()}"."</b>" This contest uses "{d_a.bands.iter().map(|b| b.to_lowercase()).collect::<Vec<_>>().join(", ")}"."</span>
                     <button type="button" class="ss-btn" on:click=go_band>"Go to "{d_a.bands[0].to_lowercase()}</button></div> })}
-                {d.generic.then(|| view! { <div class="soft" style="font-size: 13px; padding: 10px 14px"><b>"Generic scoring."</b>" "{d_b.note.clone().unwrap_or_default()}</div> })}
+                {d.generic.then(|| view! { <div class="ss-well" style="font-size: 13px; padding: 10px 14px"><b>"Generic scoring."</b>" "{d_b.note.clone().unwrap_or_default()}</div> })}
 
                 <div class="ct-stats" style="display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 12px">
                     <div class="ss-panel" style="padding: 12px 14px"><div class="ss-label">"QSOs"</div><div class="m" style="font-size: 26px; font-weight: 600">{n(stats.qsos)}</div></div>
@@ -1071,7 +1071,7 @@ fn Logger(id: i64, on_ended: Callback<()>) -> impl IntoView {
                                         <span><span style="font-weight: 600">"Dupe."</span>" "<CallLink call=c.clone() />" worked on "{dp.band.to_lowercase()}" "{dp.mode.clone()}" at "{hhmm_z(&dp.ts)}" UTC. Press Enter to log anyway (0 points)."</span></div> }.into_any()
                                 } else if let (Some(ck), true) = (ck.as_ref(), c.len() >= 3) {
                                     let parts: Vec<String> = [ck.entity.clone().unwrap_or_default(), if ck.points != 0 { format!("{} pts", ck.points) } else { String::new() }, if ck.new_mults.is_empty() { String::new() } else { format!("new mult {}", ck.new_mults.join(", ")) }, if ck.worked.is_empty() { String::new() } else { format!("worked on {}", ck.worked.iter().map(|w| w.band.to_lowercase()).collect::<Vec<_>>().join(", ")) }].into_iter().filter(|x| !x.is_empty()).collect();
-                                    view! { <div role="status" class="soft" style="padding: 10px 12px; font-size: 13px">{if parts.is_empty() { "Not worked yet.".to_string() } else { parts.join(" · ") }}</div> }.into_any()
+                                    view! { <div role="status" class="ss-well" style="padding: 10px 12px; font-size: 13px">{if parts.is_empty() { "Not worked yet.".to_string() } else { parts.join(" · ") }}</div> }.into_any()
                                 } else { ().into_any() } }}
                             {move || chk.get().filter(|c| !c.problems.is_empty() && c_up().len() >= 3).map(|c| view! { <div role="alert" style="background: var(--warn-soft); border-radius: 10px; padding: 10px 12px; font-size: 13px; color: var(--warn-ink)"><b>"Check:"</b>" "{c.problems.join("; ")}"."</div> })}
                             {move || { let m = msg.get(); (!m.is_empty()).then(|| { let col = if m.starts_with("Not logged") { "var(--warn-ink)" } else { "var(--ink-2)" }; view! { <div role="status" aria-live="polite" style=format!("font-size: 13px; color: {col}")>{m}</div> } }) }}
@@ -1096,8 +1096,8 @@ fn Logger(id: i64, on_ended: Callback<()>) -> impl IntoView {
                                             <td class="m">{match q.freq { Some(f) if f != 0.0 => fmt_freq(f * 1000.0), _ => q.band.to_lowercase() }}</td><td>{q.mode.clone()}</td><td class="m">{exch(&dd, &q.sent, "sent")}</td><td class="m">{exch(&dd, &q.rcvd, "rcvd")}</td>
                                             <td>{state}{mults}</td><td class="m">{q.points}</td>
                                             <td style="white-space: nowrap">
-                                                <button class="ss-btn" type="button" title=q.out.as_deref().map_or(false, |o| o.starts_with("deleted")).then_some("Deleted in the logbook. Fix, then Enter, puts it back.") style="height: 24px; padding: 0 8px; font-size: 12px" on:click=move |_| { editing.set(Some(q1.clone())); call.set(q1.call.clone()); rcvd.set(q1.rcvd.clone()); if let Some(i) = call_ref.get() { let _ = i.focus(); } }>"Fix"</button>" "
-                                                <button class="ss-btn" type="button" style="height: 24px; padding: 0 8px; font-size: 12px" on:click=move |_| { let q = q2.clone(); spawn_local(async move {
+                                                <button class="ss-btn ss-btn-xs" type="button" title=q.out.as_deref().map_or(false, |o| o.starts_with("deleted")).then_some("Deleted in the logbook. Fix, then Enter, puts it back.")  on:click=move |_| { editing.set(Some(q1.clone())); call.set(q1.call.clone()); rcvd.set(q1.rcvd.clone()); if let Some(i) = call_ref.get() { let _ = i.focus(); } }>"Fix"</button>" "
+                                                <button class="ss-btn ss-btn-xs" type="button"  on:click=move |_| { let q = q2.clone(); spawn_local(async move {
                                                     if confirm(Ask { title: format!("Delete {} (QSO {})?", q.call, q.n), body: None, action: Some("Delete".into()), danger: true }).await {
                                                         if let Ok(r) = contest::remove(id, q.id).await { msg.sset(if r.main_log.starts_with("kept") { format!("QSO {} deleted from the contest log. The main logbook {}.", q.n, r.main_log.replace("kept: ", "keeps it: ")) } else { format!("QSO {} deleted.", q.n) }); reload.srun(()); } } }); }>"Delete"</button>
                                             </td></tr> } }).collect_view()}</tbody></table></div> }.into_any() }}
@@ -1213,7 +1213,7 @@ fn Logging(on_logging: Callback<bool>) -> impl IntoView {
         let act = active();
         view! {
             <div id="contest-log" style="display: flex; flex-direction: column; gap: 16px; scroll-margin-top: 70px">
-                {(!s_title.is_empty() && cur.is_none()).then(|| act.map(|a| view! { <div class="soft" role="status" style="padding: 8px 12px; font-size: 13px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap"><span style="flex: 1 1 220px">"Your "{a.title}" log is still running."</span><button type="button" class="ss-btn" on:click=move |_| set_start.run(String::new())>"Back to it"</button></div> })).flatten()}
+                {(!s_title.is_empty() && cur.is_none()).then(|| act.map(|a| view! { <div class="ss-well" role="status" style="font-size: 13px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap"><span style="flex: 1 1 220px">"Your "{a.title}" log is still running."</span><button type="button" class="ss-btn" on:click=move |_| set_start.run(String::new())>"Back to it"</button></div> })).flatten()}
                 {match cur {
                     Some(i) => view! { <Logger id=i on_ended=Callback::new(move |_| { pick.set(None); fresh.set(true); set_start.run(String::new()); list.reload(); }) /> }.into_any(),
                     None => view! { <NewSession start_title=s_title.clone() on_made=Callback::new(move |s: Session| { fresh.set(false); pick.set(Some(s.id)); set_start.run(String::new()); list.reload(); }) /> }.into_any() }}

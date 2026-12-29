@@ -1,6 +1,7 @@
 //! Station Performance: is the station getting better? Everything here is collected by the server around the clock
 //! (src/features/perf.ts). Judged against similar stations at the same moment, never across days: the headline numbers are
 //! "you minus your neighbors". The server decides every word; this page only shows them (web/src/screens/Performance.tsx).
+use crate::components::ss::Field;
 use crate::{
     api::{self, perf::*, rigs},
     router::{A, query_state},
@@ -678,7 +679,7 @@ fn VariantsBody(
             );
         })
     };
-    let lab = |t: &'static str, wide: bool, inner: AnyView| view! { <label style=format!("display: flex; flex-direction: column; gap: 4px; {}", if wide { "grid-column: 1 / -1" } else { "" })><span class="ss-label">{t}</span>{inner}</label> };
+    let lab = |t: &'static str, wide: bool, inner: AnyView| view! { <Field label=t style=if wide { "grid-column: 1 / -1" } else { "" }>{inner}</Field> };
     let vs = variants.clone();
     view! {
         <div style="display: flex; flex-direction: column; gap: 10px">
