@@ -145,6 +145,7 @@ fn Item(c: Card, sel: RwSignal<BTreeSet<i64>>) -> impl IntoView {
         <div class="qsl-main">
             <div class="qsl-line">
                 <button type="button" class="linkbtn m qsl-call" on:click=move |_| pg.station.set(Some(c2.clone()))>{call.clone()}</button>
+                <Qrz call=c.call.clone() />
                 <span>{c.name.clone()}</span><span class="ss-muted">{c.place.clone()}</span>
                 <span class=match c.state.as_str() { "answered" => "ss-tag ss-good", "owed" => "ss-tag ss-warn", _ => "ss-tag" }>{state_words(&c.state)}</span>
                 <span class="ss-tag">{stamp_name(&c.stamp)}</span>

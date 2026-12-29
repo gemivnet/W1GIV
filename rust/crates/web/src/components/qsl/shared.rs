@@ -1,5 +1,6 @@
 //! Pieces the tabs share: the verdict chip, the evidence in its own words, money, and the page's "look again".
 use crate::api::qsl_desk::{Contact, Evidence};
+use crate::components::calllink::qrz_url;
 use crate::util::*;
 use leptos::prelude::*;
 
@@ -32,6 +33,12 @@ pub fn chip(verdict: &str) -> &'static str {
 #[component]
 pub fn Verdict(#[prop(into)] id: String, #[prop(into)] label: String) -> impl IntoView {
     view! { <span class=chip(&id)>{label}</span> }
+}
+
+/// The station's own page on QRZ, in a new tab.
+#[component]
+pub fn Qrz(#[prop(into)] call: String) -> impl IntoView {
+    view! { <a href=qrz_url(&call) target="_blank" rel="noreferrer" aria-label=format!("{call} on QRZ, opens in a new tab")>"QRZ"</a> }
 }
 
 /// Each piece of evidence with its exact words, where they come from and when.

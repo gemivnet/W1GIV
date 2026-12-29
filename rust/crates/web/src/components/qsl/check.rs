@@ -57,6 +57,7 @@ fn Ask_(r: Row) -> impl IntoView {
         <div class="qsl-main">
             <div class="qsl-line">
                 <button type="button" class="linkbtn m qsl-call" on:click=move |_| pg.station.set(Some(c0.clone()))>{r.call.clone()}</button>
+                <Qrz call=r.call.clone() />
                 <span>{r.name.clone()}</span><span class="ss-muted">{r.place.clone()}</span>
                 <Verdict id=r.verdict.clone() label=r.verdict_label.clone() />
             </div>
@@ -99,6 +100,7 @@ fn MarkItem(m: MarkRow) -> impl IntoView {
         <div class="qsl-main">
             <div class="qsl-line">
                 <button type="button" class="linkbtn m qsl-call" on:click=move |_| pg.station.set(Some(c0.clone()))>{m.call.clone()}</button>
+                <Qrz call=m.call.clone() />
                 <span>{m.name.clone()}</span>
                 <span class=if m.mark == "no" { "ss-tag ss-bad" } else { "ss-tag ss-good" }>{if m.mark == "no" { "Does not direct QSL" } else { "Does direct QSL" }}</span>
                 <span class="ss-muted m">{m.date.clone()}</span>
