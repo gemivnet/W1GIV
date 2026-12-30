@@ -308,3 +308,12 @@ body:has(.qsl-sheet) .ss-notes { top: 64px; bottom: auto; }
   .qsl-print .qsl-mark { font-size: 11pt; }
   .qsl-print .qsl-contacts td { height: 6mm; padding: .5mm; }
 }
+
+/* signal strength beside the dB on the Digital page */
+.dg-sig { display: inline-flex; align-items: flex-end; gap: 1.5px; height: 12px; margin-right: 5px; vertical-align: -1px; }
+.dg-sig i { width: 3px; height: 3px; border-radius: 1px; background: var(--ink-2); opacity: .22; }
+.dg-sig i:nth-child(2) { height: 6px; }
+.dg-sig i:nth-child(3) { height: 9px; }
+.dg-sig i:nth-child(4) { height: 12px; }
+.dg-sig i.on { opacity: 1; }
+.dg-db { display: inline-block; min-width: 24px; text-align: right; }

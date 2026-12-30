@@ -1017,6 +1017,36 @@ test('a station called earlier that answers late is switched to, but never out o
   assert.deepEqual([await cold({ click: false }), await cold({ halt: true }), await cold({ job: true }), await cold({ late: true })], [0, 0, 0, 0], 'nobody is operating');
 });
 
+test('the station we called goes first when somebody else is decoded before it in the same period', async (t) => {
+  clean(t);
+  // 2026-12-30: one call to W8ZZM, then a stranger and W8ZZM's report in one period, the stranger decoded first
+  const run = async (o: { halt?: boolean; keyed?: boolean; only?: boolean; ends?: boolean; then?: (s: (x: Partial<WStatus>) => void, h: Hub) => void } = {}) => {
+    const { hub, st, dec, sent, inst } = rig();
+    at('00:00.100'); st(); hub.clicked(inst());
+    const mine = { dxCall: 'W8ZZM', txMessage: `W8ZZM ${me} EM58` };
+    at('00:15.100'); st({ ...mine, txEnabled: true, transmitting: true });
+    at('00:27.800'); st({ ...mine, txEnabled: true }); st(mine);
+    sent.length = 0;
+    at('00:41.900'); dec(`${me} K4ZZQ FN20`); await tick(); await tick();
+    const first = sent.filter((x) => x === 'REPLY').length;
+    if (o.halt) await hub.haltAll(false);
+    st({ ...mine, dxCall: 'K4ZZQ', txEnabled: true, transmitting: !!o.keyed });
+    o.then?.((x) => st({ ...mine, dxCall: 'K4ZZQ', txEnabled: true, ...x }), hub);
+    await tick(); sent.length = 0;
+    at('00:42.300'); if (!o.only) dec(`${me} W8ZZM ${o.ends ? 73 : -15}`); await tick(); await tick();
+    return { first, then: sent.filter((x) => x === 'REPLY').length > 0, to: inst().answered?.call };
+  };
+  assert.deepEqual(await run(), { first: 1, then: true, to: 'W8ZZM' });
+  assert.deepEqual(await run({ only: true }), { first: 1, then: false, to: 'K4ZZQ' }, 'W8ZZM did not answer');
+  assert.equal((await run({ keyed: true })).then, false, 'a transmission under way is not restarted');
+  assert.equal((await run({ halt: true })).then, false, 'Halt since');
+  assert.equal((await run({ ends: true })).to, 'K4ZZQ', 'W8ZZM has signed');
+  assert.equal((await run({ then: (s) => s({ txEnabled: false }) })).then, false, 'Enable Tx off by hand');
+  assert.equal((await run({ then: (s) => s({ dxCall: 'K9ZZX' }) })).then, false, 'another picked in WSJT-X');
+  assert.equal((await run({ then: (s) => s({ dialHz: 7_074_000 }) })).then, false, 'another band');
+  assert.equal((await run({ then: (_s, h) => { h.holdTx('x', 1000); h.releaseTx(); } })).then, false, 'held in between');
+});
+
 test('answer: an R-report from a station that is not in the DX Call box puts it there first, without Generate Std Msgs', async (t) => {
   clean(t);
   const { hub, st, dec, inst } = rig({ dxCall: 'N0ZZD', txEnabled: true, txMessage: `N0ZZD ${me} -17` });
