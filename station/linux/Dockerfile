@@ -8,7 +8,7 @@ WORKDIR /src
 COPY package.json yarn.lock .yarnrc.yml ./
 RUN corepack enable && yarn install --immutable --mode=skip-build
 COPY station ./station
-COPY scripts/notices.mjs ./scripts/
+COPY scripts/notices.mjs scripts/check-esbuild.mjs ./scripts/
 ARG W1GIV_VERSION
 # the notices cover what the bundle pulled in and Node; WSJT-X, Hamlib and the Debian packages carry theirs in
 # /usr/share/doc/<package>/copyright
@@ -18,6 +18,8 @@ RUN W1GIV_VERSION=${W1GIV_VERSION} node station/build.mjs \
 
 FROM node:24-trixie-slim
 ARG TARGETARCH
+# here too, so that every release takes Debian's fixes of its day instead of a cached layer
+ARG W1GIV_VERSION
 ARG WSJTX_VERSION=3.0.2
 ARG WSJTX_SHA256_AMD64=a0a00ebb74f2159b45930be1b2694b22f1a83a802622cd1d2edacb7c11e80e15
 ARG WSJTX_SHA256_ARM64=00f7ef17e6cc6c1bce639378ceddb960bd8db16a28d4cdf0f1ad8f519ec67b52

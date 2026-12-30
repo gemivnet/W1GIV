@@ -3,7 +3,9 @@
 // image runs it with node.
 import { build } from 'esbuild';
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { checkEsbuild } from '../scripts/check-esbuild.mjs';
 
+checkEsbuild();
 const version = process.env.W1GIV_VERSION || JSON.parse(readFileSync('package.json', 'utf8')).version;
 mkdirSync('station/dist', { recursive: true });
 const r = await build({

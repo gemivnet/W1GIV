@@ -13,8 +13,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use w1giv_core::geo::{LatLon, grid_to_lat_lon};
 use w1giv_core::sats::{
-    Pass, Tle, Transmitter, active_set, json_parse_error, parse_tle, parse_transmitters,
-    passes_between, stored_transmitter,
+    Pass, Tle, Transmitter, active_set, elements_ok, json_parse_error, parse_tle,
+    parse_transmitters, passes_between, stored_transmitter,
 };
 use w1giv_core::stations::live_station;
 
@@ -64,7 +64,8 @@ fn set_meta(c: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
     .map(|_| ())
 }
 
-pub fn load_tle(c: &Connection) -> Option<Vec<Tle>> {
+/// The stored elements that still pass [`elements_ok`]: a bad or long stale row is left out, not the page.
+pub fn load_tle_at(c: &Connection, now_ms: i64) -> Option<Vec<Tle>> {
     let mut st = c
         .prepare("SELECT norad, name, line1, line2 FROM sats_tle ORDER BY name")
         .ok()?;
@@ -77,8 +78,22 @@ pub fn load_tle(c: &Connection) -> Option<Vec<Tle>> {
         })
     })
     .ok()?
-    .collect::<rusqlite::Result<_>>()
+    .collect::<rusqlite::Result<Vec<Tle>>>()
     .ok()
+    .map(|mut l| {
+        l.retain(|t| elements_ok(&t.line1, &t.line2, now_ms));
+        l
+    })
+}
+
+/// [`load_tle_at`] where there is no `AppState` at hand (the clock of the process).
+pub fn load_tle(c: &Connection) -> Option<Vec<Tle>> {
+    let now = std::env::var("W1GIV_FAKE_NOW")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .and_then(|v| w1giv_core::adif::iso_ms(&v))
+        .unwrap_or_else(real_ms);
+    load_tle_at(c, now)
 }
 
 /// The stored transmitters by catalog number; None when a row is not what this feature stores.
@@ -141,7 +156,7 @@ pub fn all_passes(
     if !fresh {
         let (from, to) = (now, now + f64::max(hours, PASS_SPAN_H) * HOUR);
         let txs = load_transmitters(c)?;
-        let passes = passes_between(&load_tle(c)?, &txs, &act, obs, from, to);
+        let passes = passes_between(&load_tle_at(c, clock_ms(app))?, &txs, &act, obs, from, to);
         *cache = Some(Cache {
             key,
             from,
@@ -222,12 +237,19 @@ async fn fetch(app: &AppState, name: &str, url: &str) -> Result<Fetched, String>
     if !res.status().is_success() {
         return Err(format!("{host} HTTP {}", res.status().as_u16()));
     }
-    let bytes = res.bytes().await.map_err(|e| transport_error(&e))?;
+    let max = if name == "tle" {
+        crate::http::FEED
+    } else {
+        crate::http::BIG
+    };
+    let bytes = crate::http::read(res, max)
+        .await
+        .map_err(|e| e.words(transport_error))?;
     let text = String::from_utf8_lossy(&bytes);
     // `res.text()` and `res.json()` drop a byte order mark
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let list = if name == "tle" {
-        Fetched::Tle(parse_tle(text))
+        Fetched::Tle(parse_tle(text, clock_ms(app)))
     } else {
         let v: serde_json::Value = serde_json::from_str(text)
             .map_err(|e| json_parse_error(text).unwrap_or_else(|| e.to_string()))?;
@@ -351,7 +373,7 @@ fn warm(app: &AppState) {
     let Some(Some((_, obs))) = observer(app) else {
         return;
     };
-    if load_tle(&c).is_some_and(|l| !l.is_empty()) {
+    if load_tle_at(&c, clock_ms(app)).is_some_and(|l| !l.is_empty()) {
         let _ = all_passes(app, &c, obs, 72.0, clock_ms(app));
     }
 }

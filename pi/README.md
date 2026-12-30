@@ -58,6 +58,9 @@ The script is idempotent: run it again after any change. It
 Firewall: rigctld has no login, so anyone who can reach the port can tune the radio. Keep it on the house LAN. With
 ufw installed, `sudo ALLOW_FROM=<W1GIV server IP> ./setup.sh` opens the ports to that address only.
 
+Nothing filters what this rigctld is sent. Run no web browser on the Pi: a web page could send it rig commands. Hamlib
+older than 4.7.2 has known holes, so let only the server reach the ports.
+
 ### 3. Tell W1GIV where the Pi is
 
 In W1GIV, Rigs > IC-7100 > Edit: control `rigctld`, address `<pi address>:4532`. The rig turns green and shows the

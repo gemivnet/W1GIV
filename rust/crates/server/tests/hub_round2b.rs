@@ -20,7 +20,7 @@ const NO_ACK: &str = "DELETE FROM state WHERE k = 'operator.ack'";
 const QUIET: &[(&str, &str)] = &[("W1GIV_HUB_ENV_MS", "3600000")];
 
 async fn cq(o: &Ours) {
-    assert_eq!(o.call("GET", "/api/wsjtx/watching", None).await.0, 200);
+    assert_eq!(o.call("POST", "/api/wsjtx/watching", None).await.0, 200);
     let body = json!({"text": "CQ N0CALL", "send": true});
     ok(o, "/api/wsjtx/freetext", body).await;
 }
@@ -208,7 +208,7 @@ async fn a_cq_run_calls_again_and_again() {
                 "CQ {n} was not called again: {}",
                 o.view().await["instances"][0]
             );
-            assert_eq!(o.call("GET", "/api/wsjtx/watching", None).await.0, 200);
+            assert_eq!(o.call("POST", "/api/wsjtx/watching", None).await.0, 200);
             // the station app is there
             poll(&o).await;
             nap(200).await;

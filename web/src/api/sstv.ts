@@ -24,6 +24,7 @@ export interface SstvState {
   iss: { track: SstvTrack | null; next: { aos: string; los: string; maxEl: number } | null; freqs: number[] };
   modes: SstvMode[];
   license: string | null;
+  notice: string | null;
 }
 export interface SstvImage {
   id: number; at: string; dir: 'rx' | 'tx'; mode: string; name: string; freq: number | null; call: string | null; to: string | null;

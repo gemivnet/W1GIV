@@ -198,8 +198,29 @@ fn dropped(e: &std::io::Error, what: &str) -> String {
     }
 }
 
-/// A name's addresses, within the time left (a slow resolver must not hold the radio).
+/// A name's addresses, within the time left (a slow resolver must not hold the radio), and only those a radio may be at:
+/// whoever answers for a name on the network must not be able to point the server at itself or at the internet.
 fn resolve(host: &str, port: u32, within: Duration) -> Result<Vec<SocketAddr>, String> {
+    let all = look_up(host, port, within)?;
+    // an address written out was checked when it was saved, and `localhost` can only come from an older log
+    if host.parse::<std::net::IpAddr>().is_ok() || host.eq_ignore_ascii_case("localhost") {
+        return Ok(all);
+    }
+    let ok: Vec<SocketAddr> = all
+        .iter()
+        .copied()
+        .filter(|a| w1giv_core::radio::ip_allowed(a.ip()))
+        .collect();
+    match all.first() {
+        Some(a) if ok.is_empty() => Err(format!(
+            "{host} is at {}, which is not a private network address",
+            a.ip()
+        )),
+        _ => Ok(ok),
+    }
+}
+
+fn look_up(host: &str, port: u32, within: Duration) -> Result<Vec<SocketAddr>, String> {
     let cannot = || format!("cannot resolve {host}");
     let Ok(port) = u16::try_from(port) else {
         return Err(format!("Port should be >= 0 and < 65536. Received {port}."));
@@ -438,5 +459,22 @@ impl Link for RigClient {
 impl Drop for RigClient {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A name the system resolver turns into something else than it looks like is not connected to.
+    #[test]
+    fn a_name_is_judged_by_where_it_leads() {
+        let t = Duration::from_secs(5);
+        // the C library reads the leading zero as octal: this is 8.0.0.1
+        let e = resolve("010.0.0.1", 4532, t).unwrap_err();
+        assert!(e.contains("not a private network address"), "{e}");
+        assert_eq!(resolve("127.0.0.1", 4532, t).unwrap().len(), 1);
+        assert!(!resolve("localhost", 4532, t).unwrap().is_empty());
+        assert!(resolve("10.1", 4532, t).is_ok(), "10.0.0.1");
     }
 }

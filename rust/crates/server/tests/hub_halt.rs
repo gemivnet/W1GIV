@@ -303,7 +303,7 @@ async fn a_late_answer_after_a_halt_is_left_alone() {
     }
     for stop in [false, true] {
         let o = heard(&[]).await;
-        assert_eq!(o.call("GET", "/api/wsjtx/watching", None).await.0, 200);
+        assert_eq!(o.call("POST", "/api/wsjtx/watching", None).await.0, 200);
         assert_eq!(click(&o, 1).await.0, 200);
         o.sent(REPLY, 1).await;
         say(&o, &on(|s| s.dx_call = "K1ABC".into())).await;

@@ -5,6 +5,30 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::time::Duration;
 
+/// What answers us is not trusted to end: every body is read in chunks, up to a size counted as it arrives (never
+/// taken from Content-Length). (The TypeScript twin: limits.ts.) API answers, SHA256SUMS and its signature.
+pub const ANSWER: usize = 2 << 20;
+/// An SSTV picture as WAV: the longest mode is about 7 MB.
+pub const PICTURE: usize = 20 << 20;
+/// An installer or a program.
+pub const PROGRAM: usize = 300 << 20;
+
+pub fn too_large(max: usize) -> anyhow::Error {
+    anyhow!("the answer was too large (over {} MB)", max >> 20)
+}
+
+/// The whole body, at most `max` bytes of it, never held past that.
+pub async fn read(mut res: reqwest::Response, max: usize) -> Result<Vec<u8>> {
+    let mut out = vec![];
+    while let Some(part) = res.chunk().await.map_err(|e| anyhow!("{}", describe(&e)))? {
+        if part.len() > max - out.len() {
+            return Err(too_large(max));
+        }
+        out.extend_from_slice(&part);
+    }
+    Ok(out)
+}
+
 #[derive(Debug)]
 pub struct ServerError {
     pub status: u16,
@@ -82,11 +106,13 @@ impl Client {
             .await
             .map_err(|e| anyhow!("{}", describe(&e)))?;
         let status = res.status();
-        let text = res.text().await.map_err(|e| anyhow!("{}", describe(&e)))?;
+        let text = read(res, ANSWER).await?;
+        let text = String::from_utf8_lossy(&text);
+        let text = text.trim_start_matches('\u{feff}');
         let j: Value = if text.is_empty() {
             Value::Null
         } else {
-            serde_json::from_str(&text).unwrap_or(Value::Null)
+            serde_json::from_str(text).unwrap_or(Value::Null)
         };
         if !status.is_success() {
             let message = j
@@ -131,11 +157,7 @@ impl Client {
             }
             .into());
         }
-        Ok(res
-            .bytes()
-            .await
-            .map_err(|e| anyhow!("{}", describe(&e)))?
-            .to_vec())
+        read(res, PICTURE).await
     }
 }
 

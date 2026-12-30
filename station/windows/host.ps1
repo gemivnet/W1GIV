@@ -551,11 +551,11 @@ public class W1Power : NativeWindow {
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
   [DllImport("kernel32.dll")] static extern bool SetProcessShutdownParameters(uint level, uint flags);
-  static int port = 4532; static IntPtr window = IntPtr.Zero; static ManualResetEvent ready = new ManualResetEvent(false);
+  static int port = 4532; static string host = "127.0.0.1"; static IntPtr window = IntPtr.Zero; static ManualResetEvent ready = new ManualResetEvent(false);
   static void Unkey() {
     try {
       using (var c = new TcpClient()) {
-        if (!c.ConnectAsync("127.0.0.1", port).Wait(1000)) return;
+        if (!c.ConnectAsync(host, port).Wait(1000)) return;
         var s = c.GetStream(); s.ReadTimeout = 1000; s.WriteTimeout = 1000;
         var t = Encoding.ASCII.GetBytes("T 0\n"); s.Write(t, 0, t.Length); s.Read(new byte[64], 0, 64);
       }
@@ -568,7 +568,8 @@ public class W1Power : NativeWindow {
     if (m.Msg == 0x218 && (int)m.WParam == 4) { Unkey(); m.Result = (IntPtr)1; return; }
     base.WndProc(ref m);
   }
-  public static void Set(bool on, int rigPort) {
+  public static void Set(bool on, int rigPort, string rigHost) {
+    if (!String.IsNullOrEmpty(rigHost)) host = rigHost;
     if (window == IntPtr.Zero) {
       var thread = new Thread(() => {
         var w = new W1Power(); w.CreateHandle(new CreateParams()); window = w.Handle;
@@ -584,7 +585,7 @@ public class W1Power : NativeWindow {
 function Invoke-Command1($cmd, $a) {
   switch ($cmd) {
     'ping' { return 'pong' }
-    'power' { [W1Power]::Set([bool]$a.on, [int]$a.port); return $true }
+    'power' { [W1Power]::Set([bool]$a.on, [int]$a.port, [string]$a.host); return $true }
     'devices' { return (Get-Devices) }
     'processes' { return @(Get-CimInstance Win32_Process -Filter ("Name='{0}'" -f ([string]$a.name -replace "'", '')) -ErrorAction Stop | ForEach-Object { @{ pid = $_.ProcessId; cmd = $_.CommandLine } }) }
     'radio.present' { return (Test-Radio ([string]$a.port) ([string]$a.capture)) }

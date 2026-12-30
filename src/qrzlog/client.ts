@@ -8,6 +8,7 @@
 import { LockLost } from '../locks.js';
 import { readFileSync } from 'node:fs';
 import { parseAdif, type AdifRecord } from '../adif.js';
+import { LOG, readText, secretFetch } from '../net.js';
 
 export const QRZ_LOGBOOK_URL = process.env.QRZ_LOGBOOK_URL || 'https://logbook.qrz.com/api';
 
@@ -88,19 +89,19 @@ export function redact(s: string, key: string): string {
 export async function qrzPost(key: string, form: Record<string, string>, fetchImpl: typeof fetch = fetch): Promise<QrzReply> {
   let res: Response;
   try {
-    res = await fetchImpl(QRZ_LOGBOOK_URL, {
+    res = await secretFetch(QRZ_LOGBOOK_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': USER_AGENT },
       body: new URLSearchParams({ KEY: key, ...form }).toString(),
       signal: AbortSignal.timeout(30_000),
-    });
+    }, fetchImpl);
   } catch (e) {
     if (e instanceof LockLost) throw e;
     // no `cause`: the original message is not redacted and could show the API key
     // eslint-disable-next-line preserve-caught-error
     throw new Error(`QRZ did not answer: ${redact((e as Error).message, key)}`);
   }
-  const text = await res.text();
+  const text = await readText(res, LOG);
   if (!res.ok) throw new Error(`QRZ answered HTTP ${res.status}`);
   return parseReply(text);
 }

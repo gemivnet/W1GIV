@@ -107,7 +107,8 @@ test('boost: a server restart still puts the power back; a radio out of reach is
 });
 
 test('boost: when the server sends the repeat itself, the power is up first', async (t) => {
-  const { b, radio, dec, report, st, inst, replies } = setup(); clean(t, b);
+  const { hub, b, radio, dec, report, st, inst, replies } = setup(); clean(t, b);
+  hub.pageAt = Date.parse('2026-06-14T12:00:00Z'); // somebody is at the page, else it does not reply by itself
   report(); inst().wait = { dx: 'K1ABC', since: 0, until: Date.parse('2026-06-14T12:02:00Z'), last: `K1ABC ${me.callsign} R-11`, replied: false };
   st({ txEnabled: false }); replies.length = 0;
   at('00:28.000'); dec(`${me.callsign} K1ABC -11`);

@@ -104,7 +104,7 @@ pub trait Platform: Send + Sync {
     /// Hold off sleep while `on`. When the computer goes to sleep or the user logs off all the same, the radio behind the
     /// rigctld on `rig_port` is switched to receive. (Linux: install-station.sh's sleep hook does the second part; a
     /// container cannot hold off the host's sleep.)
-    async fn power(&self, _on: bool, _rig_port: u16) {}
+    async fn power(&self, _on: bool, _rig_host: &str, _rig_port: u16) {}
     async fn hold(&self, tick: bool) -> Result<Option<bool>>;
     async fn set_tx_df(&self, hz: u32) -> Result<String>;
     /// Start the receive capture: "" when it started, else why not.
@@ -217,10 +217,17 @@ pub fn wav_data(f: &[u8]) -> Result<(u32, usize, usize)> {
 /// The computer is going to sleep, or the user is logging off: 'T 0' to rigctld, and its answer waited for a moment so
 /// that it is out before the computer stops. Plain blocking calls: this runs inside the system's notice.
 pub fn notice_unkey(port: u16) -> bool {
+    notice_unkey_at("127.0.0.1", port)
+}
+
+pub fn notice_unkey_at(host: &str, port: u16) -> bool {
     use std::io::{Read, Write};
     use std::time::Duration;
     let wait = Duration::from_secs(1);
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(ip) = host.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    let addr = std::net::SocketAddr::new(ip, port);
     let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, wait) else {
         return false;
     };

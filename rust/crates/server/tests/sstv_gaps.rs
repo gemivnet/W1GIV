@@ -495,7 +495,7 @@ safety!(switching_on_drops_what_was_planned_for_wsjtx, {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     rs.connect(&idle()).await;
-    assert_eq!(rs.call("GET", "/api/wsjtx/watching", None).await.0, 200);
+    assert_eq!(rs.call("POST", "/api/wsjtx/watching", None).await.0, 200);
     let (c, v) = post(
         &rs,
         "/api/wsjtx/freetext",

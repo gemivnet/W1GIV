@@ -3,6 +3,7 @@
 import { rollback } from '../../dbsafe.js';
 import type { Log } from '../../db.js';
 import { baseCall } from '../../stations.js';
+import { readText, safeFetch, USERS } from '../../net.js';
 
 export const SCHEMA = 'CREATE TABLE IF NOT EXISTS digital_lotw (call TEXT PRIMARY KEY, last TEXT NOT NULL) WITHOUT ROWID;';
 const URL_ = 'https://lotw.arrl.org/lotw-user-activity.csv';
@@ -24,9 +25,9 @@ export async function refreshUsers(log: Log, o: { fetch?: typeof fetch; now?: nu
   const now = o.now ?? Date.now();
   const last = log.getState(KEY);
   if (last && now - Date.parse(last) < WEEK) return 'fresh';
-  const res = await (o.fetch ?? fetch)(process.env.W1GIV_LOTW_USERS_URL || URL_, { headers: { 'User-Agent': 'w1giv-station-manager' }, signal: AbortSignal.timeout(120_000) });
+  const res = await safeFetch(process.env.W1GIV_LOTW_USERS_URL || URL_, { headers: { 'User-Agent': 'w1giv-station-manager' }, signal: AbortSignal.timeout(120_000) }, o.fetch);
   if (!res.ok) throw new Error(`LoTW user list: HTTP ${res.status}`);
-  const users = parseUsers(await res.text());
+  const users = parseUsers(await readText(res, USERS));
   if (users.length < (o.min ?? 10_000)) throw new Error(`LoTW user list: only ${users.length} calls`);
   const ins = log.db.prepare('INSERT INTO digital_lotw (call, last) VALUES (?, ?) ON CONFLICT(call) DO UPDATE SET last = excluded.last');
   for (let i = 0; i < users.length; i += 2000) {

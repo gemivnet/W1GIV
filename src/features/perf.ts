@@ -20,6 +20,7 @@ import { BadQuestion as Bad, forgetAnswers, offload } from '../offload.js';
 import { WSPR_URL, WSPR_BANDS } from './rigs/lab.js';
 import { ensureRefColumns } from './psk.js';
 import { Reply, type Feature } from './types.js';
+import { FEED, readText, safeFetch } from '../net.js';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS perf_variants (
@@ -82,9 +83,9 @@ export async function pollWspr(log: Log, call: string, fromMs: number, fetchFn: 
   if (!/^[A-Z0-9/]{3,15}$/.test(call)) return 0;
   const ts = new Date(fromMs).toISOString().slice(0, 19).replace('T', ' ');
   const sql = `SELECT toUnixTimestamp(time), band, frequency, rx_sign, rx_loc, snr, power FROM wspr.rx WHERE tx_sign = '${call}' AND time >= '${ts}' ORDER BY time LIMIT 50000 FORMAT JSONCompact`;
-  const res = await fetchFn(`${WSPR_URL()}?query=${encodeURIComponent(sql)}`, { headers: { 'User-Agent': 'w1giv-station-manager' }, signal: AbortSignal.timeout(60_000) });
+  const res = await safeFetch(`${WSPR_URL()}?query=${encodeURIComponent(sql)}`, { headers: { 'User-Agent': 'w1giv-station-manager' }, signal: AbortSignal.timeout(60_000) }, fetchFn);
   if (!res.ok) throw new Error(`wspr.live answered HTTP ${res.status}`);
-  const rows = (JSON.parse(await res.text()) as { data?: unknown[][] }).data ?? [];
+  const rows = (JSON.parse(await readText(res, FEED)) as { data?: unknown[][] }).data ?? [];
   const byCode = new Map(Object.entries(WSPR_BANDS).map(([k, v]) => [v, k.replace(' ', '')]));
   const ins = log.db.prepare('INSERT OR IGNORE INTO perf_wspr (at, band, freq, rx_call, rx_grid, snr, dbm) VALUES (?, ?, ?, ?, ?, ?, ?)');
   let n = 0;
@@ -104,9 +105,9 @@ export async function pollWsprNeighbors(log: Log, call: string, grid4: string, f
   const ts = new Date(fromMs).toISOString().slice(0, 19).replace('T', ' ');
   const sql = `SELECT toUnixTimestamp(time), band, rx_sign, rx_loc, tx_sign, snr, power FROM wspr.rx WHERE time >= '${ts}' AND tx_loc LIKE '${grid4.toUpperCase()}%' AND tx_sign != '${call}'`
     + ` AND (time, band, rx_sign) IN (SELECT time, band, rx_sign FROM wspr.rx WHERE tx_sign = '${call}' AND time >= '${ts}') LIMIT 100000 FORMAT JSONCompact`;
-  const res = await fetchFn(`${WSPR_URL()}?query=${encodeURIComponent(sql)}`, { headers: { 'User-Agent': 'w1giv-station-manager' }, signal: AbortSignal.timeout(90_000) });
+  const res = await safeFetch(`${WSPR_URL()}?query=${encodeURIComponent(sql)}`, { headers: { 'User-Agent': 'w1giv-station-manager' }, signal: AbortSignal.timeout(90_000) }, fetchFn);
   if (!res.ok) throw new Error(`wspr.live answered HTTP ${res.status}`);
-  const rows = (JSON.parse(await res.text()) as { data?: unknown[][] }).data ?? [];
+  const rows = (JSON.parse(await readText(res, FEED)) as { data?: unknown[][] }).data ?? [];
   const byCode = new Map(Object.entries(WSPR_BANDS).map(([k, v]) => [v, k.replace(' ', '')]));
   const ins = log.db.prepare('INSERT OR IGNORE INTO perf_wspr_ref (at, band, rx_call, rx_grid, ref_call, snr, dbm) VALUES (?, ?, ?, ?, ?, ?, ?)');
   let n = 0;

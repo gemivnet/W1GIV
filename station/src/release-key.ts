@@ -1,6 +1,7 @@
 // The public half of the key that signs every release's SHA256SUMS (scripts/sign-sums.mjs; the private half is the
 // RELEASE_SIGNING_KEY Actions secret). An update is installed only when SHA256SUMS.sig verifies against it, so a
-// changed release file, or a GitHub account taken over without the key, cannot push code to station computers.
+// release file changed afterwards is refused. It is no guard against somebody who can merge to main: a merge is built
+// and signed by release.yml like any other.
 // Changing the key: ship a release with the new public key here, signed with the old key, before signing with the new.
 import { createPublicKey, verify } from 'node:crypto';
 

@@ -229,7 +229,7 @@ async fn a_reply_the_server_waits_to_send_is_not_sent_while_held() {
     for hold in [false, true] {
         let o = ours(&[], one_try).await;
         o.connect(&idle()).await;
-        assert_eq!(o.call("GET", "/api/wsjtx/watching", None).await.0, 200);
+        assert_eq!(o.call("POST", "/api/wsjtx/watching", None).await.0, 200);
         let mut s = keyed();
         say(&o, &s).await;
         s.transmitting = false;
@@ -259,7 +259,7 @@ async fn a_cq_run_and_a_queued_station_give_up_at_a_hold() {
     }
     let o = ours(&[], "").await;
     o.connect(&idle()).await;
-    assert_eq!(o.call("GET", "/api/wsjtx/watching", None).await.0, 200);
+    assert_eq!(o.call("POST", "/api/wsjtx/watching", None).await.0, 200);
     ok(
         &o,
         "/api/wsjtx/freetext",
@@ -291,7 +291,7 @@ async fn queued() -> Ours {
     // settings are read again only before something that may key: this is what must see the change
     let o = ours(&[("W1GIV_HUB_ENV_MS", "3600000")], "").await;
     o.connect(&idle()).await;
-    assert_eq!(o.call("GET", "/api/wsjtx/watching", None).await.0, 200);
+    assert_eq!(o.call("POST", "/api/wsjtx/watching", None).await.0, 200);
     say(&o, &last_word()).await;
     give(&o, &decode_at("CQ W1AW EM48", -9, 1900.0)).await;
     let v = ok(&o, "/api/wsjtx/reply", json!({"seq": 1, "queue": true})).await;
@@ -443,7 +443,7 @@ async fn a_stop_by_hand_in_wsjtx_ends_a_cq_run() {
     }
     let o = ours(&[], "").await;
     o.connect(&idle()).await;
-    assert_eq!(o.call("GET", "/api/wsjtx/watching", None).await.0, 200);
+    assert_eq!(o.call("POST", "/api/wsjtx/watching", None).await.0, 200);
     ok(
         &o,
         "/api/wsjtx/freetext",
@@ -478,7 +478,7 @@ async fn a_cq_run_ends_when_nobody_is_at_a_page() {
     }
     let o = ours(&[], "").await;
     o.connect(&idle()).await;
-    assert_eq!(o.call("GET", "/api/wsjtx/watching", None).await.0, 200);
+    assert_eq!(o.call("POST", "/api/wsjtx/watching", None).await.0, 200);
     ok(
         &o,
         "/api/wsjtx/freetext",
@@ -503,7 +503,7 @@ async fn a_halt_drops_the_cq_run_and_the_queued_station() {
     }
     let o = ours(&[], "").await;
     o.connect(&idle()).await;
-    assert_eq!(o.call("GET", "/api/wsjtx/watching", None).await.0, 200);
+    assert_eq!(o.call("POST", "/api/wsjtx/watching", None).await.0, 200);
     ok(
         &o,
         "/api/wsjtx/freetext",

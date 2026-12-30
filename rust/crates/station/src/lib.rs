@@ -5,6 +5,7 @@
 pub mod agent;
 pub mod civ;
 pub mod client;
+pub mod guard;
 pub mod home;
 pub mod ini;
 pub mod lane;
@@ -16,6 +17,7 @@ pub mod release_key;
 pub mod rigctl;
 pub mod supervise;
 pub mod version;
+pub mod watch;
 
 /// JavaScript's `Math.round` (halves round toward +infinity), which the server's numbers were produced with.
 pub fn js_round(x: f64) -> f64 {

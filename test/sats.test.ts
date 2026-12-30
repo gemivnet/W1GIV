@@ -37,6 +37,9 @@ const TX = [
 const obs = gridToLatLon('DM79wa')!;
 const T0 = Date.parse('2026-12-08T12:00:00Z');
 
+// the fixtures' epoch: stored elements are used only near theirs, and these tests would otherwise end with 2027
+process.env.W1GIV_FAKE_NOW = '2026-12-08T12:00:00Z';
+
 test('TLE text parses into element sets, skipping junk', () => {
   const list = parseTle(TLE);
   assert.deepEqual(list.map((t) => t.norad), [25544, 27607, 43700]);
@@ -328,13 +331,20 @@ test('Doppler: an inverting linear transponder with no uplink mode is worked LSB
   storeTle(log, parseTle(TLE));
   const lin = { uuid: 'x', alive: true, status: 'active', norad_cat_id: 25544, type: 'Transponder', service: 'Amateur', description: 'Mode V/U - Transponder', uplink_low: 145935000, uplink_high: 145995000, uplink_mode: null, downlink_low: 435610000, downlink_high: 435670000, mode: 'USB', invert: true };
   storeTransmitters(log, parseTransmitters([lin]));
-  const tr = new Tracker(log, { stations } as Config, async () => ({ command: async () => ({ lines: [], values: {} }) }), () => undefined,
+  const track = () => new Tracker(log, { stations } as Config, async () => ({ command: async () => ({ lines: [], values: {} }) }), () => undefined,
     { norad: 25544, sat: 'ISS', rig: 1, aos: '', los: '', maxEl: 0, offsetHz: 0, intervalS: 2 });
+  const tr = track();
   const f = tr.compute(new Date(T0))!;
   assert.equal(f.up!.mode, 'LSB');
   assert.equal(f.down!.mode, 'USB');
   storeTransmitters(log, parseTransmitters([{ ...lin, invert: false }]));
-  assert.equal(tr.compute(new Date(T0))!.up!.mode, 'USB', 'a non-inverting one stays USB');
+  assert.equal(track().compute(new Date(T0))!.up!.mode, 'USB', 'a non-inverting one stays USB');
+  // the list is a download: a pass under way keeps its frequencies, and an uplink off the satellite bands is never set
+  storeTransmitters(log, parseTransmitters([{ ...lin, uplink_low: 121500000, uplink_high: 121500000 }]));
+  assert.ok(Math.abs(tr.compute(new Date(T0))!.up!.hz - 145965000) < 5000, 'the pass keeps the uplink it was armed with');
+  const bad = track().compute(new Date(T0))!;
+  assert.equal(bad.up, null, 'the airband is never put on the transmit VFO');
+  assert.ok(bad.down, 'and it is still received');
 });
 
 test('sats owned by the Rust server: Doppler and the passes follow what it writes into the log, and only then', async () => {
@@ -407,4 +417,10 @@ test('passes are computed once per element refresh and sliced per request; curat
     assert.ok(S.allPasses(log, obs, 24, T0 + 240_000).every((p) => p.active === (p.norad === 27607)));
   } finally { delete process.env.SATS_ACTIVE; }
   log.close();
+});
+
+test('an uplink is only ever an amateur satellite one', async () => {
+  const { uplinkOk } = await import('../src/features/doppler.ts');
+  for (const hz of [145.99e6, 435.25e6, 438e6, 29.4e6, 21.3e6, 18.1e6, 1268e6]) assert.equal(uplinkOk(hz), true, String(hz));
+  for (const hz of [121.5e6, 156.8e6, 155.1e6, 162.55e6, 440e6, 432.15e6, 438.01e6, 146.94e6, 1275e6, 50.1e6, 7.1e6, 14.1e6, 40.68e6, 0, NaN, Infinity, -1]) assert.equal(uplinkOk(hz), false, String(hz));
 });

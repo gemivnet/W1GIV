@@ -21,7 +21,7 @@ approves the maintainer's own, guests wait), carrying a changeset (`yarn changes
 `release.yml`: version and CHANGELOG, screenshots, tag `vX.Y.Z` (pushed with the `RELEASE_DEPLOY_KEY` deploy key, the
 only actor that may push to main, loaded only in the `version` job, which installs nothing and pushes only what the secret-free
 `prepare` job's patch may touch), GHCR images `w1giv` and `w1giv-station` (amd64, arm64), the Windows installer,
-`SHA256SUMS` signed with the Ed25519 key in `RELEASE_SIGNING_KEY` (public half pinned in `station/src/release-key.ts`),
+`SHA256SUMS` signed with the Ed25519 key in `RELEASE_SIGNING_KEY` (both keys live in the environment `release`, usable from `main` only; public half pinned in `station/src/release-key.ts`),
 and the docs site while the repo variable `DOCS_LIVE` is `true`. Release tags are never deleted or moved: servers link
 to the source of the version they run. Private-pattern check: the `PII_PATTERNS` secret, `private-data.yml`.
 
@@ -57,7 +57,7 @@ to the source of the version they run. Private-pattern check: the `PII_PATTERNS`
 | `src/features/boost.ts`, `perf.ts`, `grids.ts` | double power for a repeated report; station performance; the grid squares for the Map page and Digital |
 | `src/features/maps.ts` | the Map page (`/grids`): contacts and heard stations by grid, DXCC, CQ zone, ITU zone, state and province; `heard_daily` sums what we decoded (perf_rx) and who heard us (PSK Reporter, WSPRnet) per day |
 | `scripts/build-maps.ts` | writes the outlines in `web/public/maps/` (Natural Earth, HB9HIL zones under MIT: keep `LICENSE-zones.txt`); its DXCC table was checked entity by entity, so re-check after changing it |
-| `station/` | the station app (`station/src`, one TypeScript program): pairs with the server, takes its settings from it, starts rigctld and WSJT-X when the radio's USB appears and stops them when it goes, writes WSJT-X.ini only while WSJT-X is closed, presses Enable Tx, Hold Tx Freq, Halt and the Tx frequency, drive level, noise meter, NanoVNA, presses Halt after 60 s without the server, updates itself only when idle and only from a signed SHA256SUMS. `station/windows/`: `host.ps1` (JSON-lines PowerShell host with the C# for volume, UI Automation, focus guard, waveIn, NanoVNA), `sea.mjs` (Node single executable), `installer.iss` (Inno Setup, per user, no admin, so silent updates never prompt), `legacy/` (the old scripts). `station/linux/`: the headless image (official WSJT-X 3.0.2 deb, Xvfb, PulseAudio, AT-SPI via `atspi.py`), `install-station.sh` (host updater: systemd path unit on `desired-version`), `smoke/` (CI: decode a simulated FT8 CQ and every press, Rig None). `station/src/civ.ts`: a CI-V bus (CT-17) shared by the old Icoms, each served as its own rigctld port from 4533 (receive and memory only, nothing on it can transmit; `test/civ.test.ts` on a simulated bus). `station/tools/w1giv-noise-mac.py`: the site's noise sweep from a Mac on the radio's USB, posts to `/api/noise/import` (`test/noise-mac.test.ts`) |
+| `station/` | the station app (`station/src`, one TypeScript program): pairs with the server, takes its settings from it, starts rigctld and WSJT-X when the radio's USB appears and stops them when it goes, writes WSJT-X.ini only while WSJT-X is closed, presses Enable Tx, Hold Tx Freq, Halt and the Tx frequency, drive level, noise meter, NanoVNA, presses Halt after 60 s without the server, updates itself only when idle and only from a signed SHA256SUMS. `station/windows/`: `host.ps1` (JSON-lines PowerShell host with the C# for volume, UI Automation, focus guard, waveIn, NanoVNA), `sea.mjs` (Node single executable), `installer.iss` (Inno Setup, per user, no admin, so silent updates never prompt), `legacy/` (the old scripts). rigctld itself listens only on a random loopback address; the app serves the rigctld port and passes on rig commands line by line (`station/src/guard.ts`, `rust/crates/station/src/guard.rs`: a command the server or WSJT-X newly sends must pass its table), with `unkey-watch` (`watch.ts`, `watch.rs`), a child run from a copy of the program, beaten to every second, that unkeys when the app dies or hangs (and ends a hung one). `station/linux/`: the headless image (official WSJT-X 3.0.2 deb, Xvfb, PulseAudio, AT-SPI via `atspi.py`), `install-station.sh` (host updater: systemd path unit on `desired-version`), `smoke/` (CI: decode a simulated FT8 CQ and every press, Rig None). `station/src/civ.ts`: a CI-V bus (CT-17) shared by the old Icoms, each served as its own rigctld port from 4533 (receive and memory only, nothing on it can transmit; `test/civ.test.ts` on a simulated bus). `station/tools/w1giv-noise-mac.py`: the site's noise sweep from a Mac on the radio's USB, posts to `/api/noise/import` (`test/noise-mac.test.ts`) |
 | `rust/crates/server/src/routes/desk/`, `core/src/qsl_{words,who,card}.rs`, `web/src/components/qsl/` | the paper card manager (`/next/qsl`, `/api/qsl/desk/`, Rust only): who replies (words, verdict, score), send list, marks (only the operator sets them), copy sheet, tracking, scans in `data/qsl-files`, paper awards, background QRZ reading (`worker.rs`). Its tables (`store.rs`) are made on first use, have no foreign keys and leave `SCHEMA_VERSION` alone. Tests: `tests/qsl_desk.rs`, browser flow `web/tests/qsl-flow.mjs` |
 | `src/privileges.ts` | US data segments by license class (97.301, 97.305(c)); `W1GIV_LICENSE_CLASS`. wsjtx.ts turns Enable Tx off outside them and halts a transmission starting outside; Tune uses the same class |
 | `src/settings.ts`, `src/features/setup.ts`, `src/features/station.ts` | settings store (env wins; secrets AES-256-GCM with `data/secret.key`), the setup wizard's state and the operator warning acceptance (`operator.ack`), station pairing and hello |
@@ -93,6 +93,10 @@ to the source of the version they run. Private-pattern check: the `PII_PATTERNS`
 - A UDP Configure with "generate messages" set clicks WSJT-X 3.0's Generate Std Msgs button, which queues a click on
   Tx1 (`QTimer::singleShot(0, ...)`). A Reply sent right after it can be undone by that click, so a Configure that
   comes before a Reply never sets it; processMessage writes the messages for the new call itself.
+- The Linux installer and host updater run only an image digest listed in the release asset `station-images.txt`
+  (`scripts/release-station-images.sh`), which the signed `SHA256SUMS` must cover: a release without it is refused.
+- yarn.lock has no checksum for `@esbuild/<platform>`: `scripts/check-esbuild.mjs` checks the installed one against the
+  hashes in the `esbuild` package before each build. Install scripts are off (`.yarnrc.yml`).
 - LoTW can hold the same contact twice (uploaded once with seconds and once rounded); the log merges them.
 - The TQSL program is not used at all. It is wxWidgets even with `-x`: `-i` opens a dialog and hangs, and 2.8.1's
   batch signing builds a progress dialog and segfaults without a window (2026-12-08, even under xvfb). Everything
@@ -208,10 +212,21 @@ to the source of the version they run. Private-pattern check: the `PII_PATTERNS`
   unkey, memory jobs and tracking wait for receive before reading the VFO (that switches it), a scan or Doppler run is put back only once the radio says it receives, a tune sweep stops when an unkey is not
   confirmed, and a tuner with no answer or unreadable PTT is switched off and unkeyed.
 - The scheduler only arms the next `SYNC_AT`, so `serve` catches up at start (`missedSync` in server.ts): no `sync.last` started since the last slot = the nightly run (with QRZ) 2 minutes later; else a `sync.retry` left by the old process runs at its time.
-- Known limit: TQSL only takes the key passphrase as `-p`, so it is visible in the process list inside the host.
-- Calling CQ again needs a person at a page: `pageAt` is set only by `/api/wsjtx/watching`, which the web app sends
+- The key passphrase goes to `tqsl-crq` in its environment (`TQSL_KEY_PASSWORD`, and `P12_PASSWORD`), never on the
+  command line; the same user and root can still read a running process's environment.
+- Outgoing requests go through `src/net.ts` and `rust/crates/server/src/http.rs` (redirect rules; `secretFetch` /
+  `secret_client` for a request with a key), and every answer is read there with a size limit. A source test in each
+  keeps it so. A new TLE field or fixture needs a right checksum and an epoch within 400 days of the app's clock.
+- Calling CQ again needs a person at a page: `pageAt` is set only by `POST /api/wsjtx/watching` (a GET never counts), which the web app sends
   while the page is visible and used in the last 10 minutes; after 150 s without it the run ends and a CQ already
   enabled is halted (legal audit 2026-12-16, 97.109/97.221).
+- A UDP sender proves nothing: anything on an allowed address can say it is WSJT-X. So Halt goes to every sender heard in
+  the last 10 minutes (`heard`), whatever a goodbye or a new instance says; with two addresses nothing is pressed, tuned or
+  reported (`crowded`) unless each is named by itself in `W1GIV_WSJTX_ALLOW`; the radio's own dial decides whether a band
+  change is real; contacts and decodes are capped. A late answer is replied to only when `attended`.
+- What only the station app sends (`HELPER_PATHS`) needs its token once a computer is paired.
+- Every outside request goes through `src/net.ts` or `http.rs` (redirect rules, a size limit counted unpacked); a test in each
+  server refuses any other way of reading an answer.
 - A repeater shift (DUP) left on the radio applies in data modes too as far as the IC-7100 manual tells (its [DUP] key
   has no mode limit; TONE is FM only), so wsjtx.ts `watchShift` reads it while Enable Tx is on and clears it, and a
   tune to any mode but FM clears it first (setRig).

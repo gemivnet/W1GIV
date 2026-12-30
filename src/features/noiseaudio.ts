@@ -10,6 +10,8 @@ import { clock } from '../extras.js';
 export interface Block { t: number; med: number; rms: number; peak: number; tx: boolean }
 
 const KEEP_MS = 15 * 60_000, BLOCK_MS = 50, LIVE_MS = 10_000, STOPPED_MS = 30_000;
+/** A block dated further ahead than this would never age out; 15 minutes of blocks is 18,000. */
+const AHEAD_MS = 5_000, MAX_BLOCKS = 20_000;
 interface Store { blocks: Block[]; offsets: { at: number; off: number }[]; lastPost: number; postingSince: number; lastBlocks: number; device: string; error: string | null; listeners: Set<() => void> }
 const stores = new WeakMap<Log, Store>();
 function store(log: Log): Store {
@@ -38,6 +40,8 @@ export function ingest(log: Log, body: { sent?: unknown; blocks?: unknown; devic
     if (!Array.isArray(b) || b.length < 4) continue;
     const [t, med, rms, peak] = b.map(Number) as [number, number, number, number];
     if (![t, med, rms, peak].every(Number.isFinite)) continue;
+    // judged on the server's clock, so a station computer set wrong loses nothing
+    if (t + off > now + AHEAD_MS || t + off < now - KEEP_MS) continue;
     s.blocks.push({ t: t + off, med, rms, peak, tx });
     n++;
   }
@@ -46,6 +50,7 @@ export function ingest(log: Log, body: { sent?: unknown; blocks?: unknown; devic
     s.blocks.sort((a, b) => a.t - b.t);
     const cut = now - KEEP_MS;
     if (s.blocks[0]!.t < cut) s.blocks = s.blocks.filter((b) => b.t >= cut);
+    if (s.blocks.length > MAX_BLOCKS) s.blocks.splice(0, s.blocks.length - MAX_BLOCKS);
     for (const f of s.listeners) f();
   }
   return n;
@@ -77,7 +82,7 @@ export function audioIn(log: Log, from: number, to: number): { db: number; n: nu
 export function audioLive(log: Log, minutes = 10, now = clock().getTime()) {
   const s = store(log), since = now - minutes * 60_000;
   const by = new Map<number, Block[]>();
-  for (const b of s.blocks) if (b.t >= since) { const k = Math.floor(b.t / 1000); by.set(k, [...(by.get(k) ?? []), b]); }
+  for (const b of s.blocks) if (b.t >= since) { const k = Math.floor(b.t / 1000), l = by.get(k); if (l) l.push(b); else by.set(k, [b]); }
   const series = [...by.entries()].map(([k, bs]) => ({ t: k * 1000, db: Math.round(median(bs.map((b) => b.med))! * 10) / 10, tx: bs.some((b) => b.tx), clipped: bs.some((b) => b.peak > -0.5) }));
   const recent = series.filter((p) => !p.tx && p.t >= now - 5_000);
   return {

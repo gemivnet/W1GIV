@@ -386,7 +386,7 @@ impl Platform for FakePlatform {
     async fn devices(&self) -> Result<Devices> {
         Ok(self.devs.lock().unwrap().clone())
     }
-    async fn power(&self, on: bool, rig_port: u16) {
+    async fn power(&self, on: bool, _rig_host: &str, rig_port: u16) {
         let mut power = self.power.lock().unwrap();
         if power.last() != Some(&(on, rig_port)) {
             power.push((on, rig_port));

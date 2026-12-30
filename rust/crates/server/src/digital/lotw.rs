@@ -121,7 +121,13 @@ pub async fn refresh(
     if !res.status().is_success() {
         return Err(format!("LoTW user list: HTTP {}", res.status().as_u16()));
     }
-    let users = parse_users(&String::from_utf8_lossy(&res.bytes().await.map_err(fail)?));
+    let bytes = crate::http::read(res, crate::http::USERS)
+        .await
+        .map_err(|e| match e {
+            crate::http::Cut::Request(e) => fail(e),
+            e => format!("LoTW user list: {}", e.words(|_| String::new())),
+        })?;
+    let users = parse_users(&String::from_utf8_lossy(&bytes));
     if users.len() < min {
         return Err(format!("LoTW user list: only {} calls", users.len()));
     }

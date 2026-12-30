@@ -10,6 +10,8 @@
 //   w1giv-station open                                                  this station's page on the server, in the browser
 //   w1giv-station version
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { Agent, loop } from './agent.js';
 import { Client, ServerError } from './client.js';
 import { homeDir, readPairing } from './home.js';
@@ -18,7 +20,8 @@ import { pair, stationName } from './pair.js';
 import { VERSION } from './version.js';
 import { log, logTo } from './log.js';
 import type { Platform } from './platform/types.js';
-import { supervise } from './supervise.js';
+import { ON_TRIAL, supervise } from './supervise.js';
+import { prepareWatcher, startUnkeyWatch, unkeyWatch } from './watch.js';
 
 
 async function platform(): Promise<Platform> {
@@ -37,6 +40,8 @@ async function main(argv: string[]): Promise<number> {
   const [cmd = 'run', ...rest] = argv;
   const home = homeDir();
   if (cmd === 'version' || cmd === '--version') { console.log(VERSION); return 0; }
+  // (started by `run`, with a pipe from it: see startUnkeyWatch)
+  if (cmd === 'unkey-watch') { logTo(rest[0] ?? home); await unkeyWatch(rest[0] ?? home, Number(rest[1] ?? 0), rest[2] ?? ''); return 0; }
   if (cmd === 'supervise') {
     // (the installer asks an older app whether it can do this: an older one answers "unknown command")
     if (rest.includes('--probe')) return 0;
@@ -99,14 +104,22 @@ async function main(argv: string[]): Promise<number> {
   }
   log('station', `W1GIV station ${VERSION} on ${process.platform}, server ${pr.server}`);
   const p = await platform(), a = new Agent(p, new Client(pr.server, pr.token), VERSION, home);
+  // the unkey watch's copy is made now, so that it is ready when the guard opens. A new version on trial waits for it
+  // (10 s at most): an older supervisor puts the version before back by writing over the program, so nothing that
+  // outlives a crash may run from the program by then
+  let copy: string | undefined;
+  const made = prepareWatcher(home).then((c) => { copy = c; });
+  if (existsSync(join(home, ON_TRIAL))) await Promise.race([made, new Promise((r) => setTimeout(r, 10_000).unref())]);
+  a.startUnkeyWatch = () => { a.longStep = startUnkeyWatch(home, { copy }).long; };
   const stop = { stopped: false };
   const end = (sig: string) => {
     if (stop.stopped) return;
     stop.stopped = true;
-    // in the Linux image they are stopped with the app; elsewhere WSJT-X and rigctld keep running: stopping the app (an
-    // update) must not drop the station off the air
+    // in the Linux image they are stopped with the app. Elsewhere both processes are left alone, but WSJT-X reaches the
+    // radio through the app's guard: it loses that link (the unkey watch puts the radio on receive) until the app is
+    // back and starts it again
     const everythingDies = p.name === 'linux';
-    log('station', `${sig}: stopping (${everythingDies ? 'WSJT-X is halted and the radio unkeyed first' : 'WSJT-X and rigctld keep running'})`);
+    log('station', `${sig}: stopping (${everythingDies ? 'WSJT-X is halted and the radio unkeyed first' : 'rigctld keeps running; WSJT-X loses its radio link until the app is back'})`);
     // an SSTV picture going out stops and the radio goes back to receive before anything closes
     const late = new Promise<void>((r) => setTimeout(r, 30_000).unref());
     void Promise.race([a.shutdown(everythingDies), late]).finally(() => { p.close(); setTimeout(() => process.exit(0), 500); });

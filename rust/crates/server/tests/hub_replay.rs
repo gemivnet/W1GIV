@@ -69,7 +69,7 @@ async fn act(ts: &Side, e: &Value, bytes: Option<&Vec<u8>>) -> Option<Act> {
         ),
         "stopcq" => post("/api/wsjtx/stop-cq", json!({ "id": id })),
         "halt" => post("/api/wsjtx/halt", json!({ "autoOnly": e["auto"] })),
-        "page" => Some(Act::Get("/api/wsjtx/watching")),
+        "page" => Some(Act::Post("/api/wsjtx/watching", serde_json::json!({}))),
         "poll" => post(
             "/api/wsjtx/audio",
             json!({ "volume": e["volume"], "hold": e["hold"] }),

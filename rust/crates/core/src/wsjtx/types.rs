@@ -411,6 +411,14 @@ pub struct Instance {
     pub last_tx: Option<LastTx>,
     /// When the server last turned Enable Tx off by itself.
     pub halt_sent: Option<f64>,
+    /// When the server last sent something that turns Enable Tx on, or had it pressed.
+    pub keyed_at: Option<f64>,
+    /// When a stop came with a press of Enable Tx still on its way to WSJT-X: it is stopped when it lands.
+    pub late_press: Option<f64>,
+    /// When Enable Tx last went on without the server having done it: somebody at WSJT-X, as good as a click here.
+    pub hand_at: Option<f64>,
+    /// The port the last Status came from: two programs with one id take turns, and that is no hand on Enable Tx.
+    pub status_port: Option<u16>,
     pub dial_since: Option<f64>,
     /// The band WSJT-X was on when a job moved the dial.
     pub job_band: Option<String>,

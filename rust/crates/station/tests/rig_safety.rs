@@ -506,7 +506,9 @@ async fn safety_after_wsjtx_is_closed_the_unkey_is_read_back_and_no_wsjtx_starts
         w.radio.halt_keeps_key.store(true, Ordering::SeqCst);
         w.radio.refuse_t0.store(true, Ordering::SeqCst);
         match how {
-            "restart" => w.a().restart_wsjtx("test", true).await.unwrap(),
+            "restart" => {
+                w.a().restart_wsjtx("test", true).await.unwrap();
+            }
             "start from the site" => w.a().start_wsjtx_from_site().await.unwrap(),
             "station stop" => w.a().stop_station().await.unwrap(),
             _ => {
@@ -1037,6 +1039,11 @@ impl World {
         common::write_script(&exe, &text);
         *self.radio.started.lock().unwrap() = Some(started);
         self.a().st().rigctld_exe = Some(exe.to_string_lossy().into_owned());
+        // (the stand-in rigctld is the fake one, on the station's port)
+        *self.a().pick_rig_addr.lock().unwrap() = Some(w1giv_station::guard::RigAddr {
+            host: "127.0.0.1".into(),
+            port: self.port,
+        });
     }
 }
 
@@ -1281,7 +1288,7 @@ fn safety_windows_hears_of_sleep_and_logoff() {
     for part in [
         "PBT_APMSUSPEND",
         "WM_ENDSESSION",
-        "notice_unkey",
+        "notice_unkey_at",
         "ES_SYSTEM_REQUIRED",
     ] {
         assert!(text.contains(part), "{part}");

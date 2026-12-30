@@ -135,6 +135,7 @@ pub struct SstvState {
     pub iss: Iss,
     pub modes: Vec<SstvMode>,
     pub license: Option<String>,
+    pub notice: Option<String>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, rename_all = "camelCase")]

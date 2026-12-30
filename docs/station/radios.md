@@ -15,12 +15,17 @@ W1GIV reaches the radio through hamlib's `rigctld`, so any radio hamlib supports
 | CI-V address | Icom only, in hex (`88` for the IC-7100) |
 | Sound devices | the radio's USB audio codec, for input and output |
 
-The station app starts `rigctld -m <model> -r <port> -s <baud> [-c 0x<civ>] -T 0.0.0.0 -t 4532`, and WSJT-X uses it as
-"Hamlib NET rigctl" with PTT over CAT. rigctld listens on all of the station computer's addresses, port 4532, because
-the server talks to the radio through it too: add `<station computer>:4532` as the radio's rigctld address on the
-**Rigs** page, so Tune, the meters, the transmit level and the SWR guard work. rigctld has no login and can key the
-radio: keep the station computer on your own network (on Windows, allow rigctld on private networks only when the
-firewall asks), and never forward port 4532 from your router.
+The station app starts `rigctld -m <model> -r <port> -s <baud> [-c 0x<civ>]` on an address inside the computer that
+changes at every start, and itself listens on all of the computer's addresses, port 4532. It passes rig commands on to
+rigctld one line at a time. WSJT-X uses it as "Hamlib NET rigctl" with PTT over CAT, and the server talks to the radio
+through it too: add `<station computer>:4532` as the radio's rigctld address on the **Rigs** page, so Tune, the meters,
+the transmit level and the SWR guard work.
+
+What a web browser sends closes the connection, so a web page open on the computer cannot key the radio. So do raw
+radio commands (`w`, `W`, and `send_raw` in any form but the one W1GIV uses) and commands split over two lines. The
+port still has no login, and any program or computer that can reach it can key the radio: keep the station computer on
+your own network (on Windows, allow W1GIV Station on private networks only when the firewall asks), and never forward
+port 4532 from your router. If you run rigctld yourself, with the app not managing WSJT-X, none of this protects it.
 
 ## Worked example: Icom IC-7100
 
@@ -67,6 +72,8 @@ sends back every byte the computer writes, so its echo comes even with every rad
 with the echo there means that radio: its power, its jack, its address or its baud rate.
 
 The station computer's firewall must let the server reach those ports. Allow them from the server's address only.
+On the [Linux station](linux.md#who-can-reach-rigctld), a port that Docker publishes bypasses ufw, so a ufw rule does
+not limit it.
 
 ## More than one radio at once
 

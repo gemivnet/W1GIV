@@ -811,7 +811,7 @@ fn random_bytes_and_word_salad_never_panic() {
         let salad: String = (0..n)
             .map(|_| {
                 let w = BITS[(noise(&mut seed) as usize) % BITS.len()];
-                if noise(&mut seed) % 3 == 0 {
+                if noise(&mut seed).is_multiple_of(3) {
                     w.to_string()
                 } else {
                     format!("{w} ")

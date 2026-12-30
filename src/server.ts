@@ -32,7 +32,7 @@ import { awards, contests, viaOf } from './extras.js';
 import { isBusy, patientFetch, writable, writeProblem, inTx } from './dbsafe.js';
 import { sendBody, serveStatic } from './http.js';
 import { stationsJson } from './features/profiles.js';
-import { agentsJson } from './features/station.js';
+import { agentsJson, helperRefused } from './features/station.js';
 import { FEATURES } from './features/index.js';
 import { Reply, type Ctx } from './features/types.js';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -59,6 +59,7 @@ import { COMMIT, LICENSE_FILE, NOTICES_FILE, SOURCE_URL, VERSION } from './versi
 import { existsSync, readFileSync } from 'node:fs';
 import { SCHEMA_VERSION } from './schema.js';
 import { serviceWaitMs } from './gap.js';
+import { secretFetch } from './net.js';
 
 /** `linked`: station ids with a QRZ logbook (QRZ_LOGBOOKS); omitted, QRZ state is shown without it. */
 export function qsoJson(r: QsoRow, linked?: Record<string, string>) {
@@ -193,7 +194,7 @@ async function heartbeat(cfg: Config, ok: boolean, msg: string): Promise<void> {
   const u = new URL(cfg.kumaPushUrl);
   u.searchParams.set('status', ok ? 'up' : 'down');
   u.searchParams.set('msg', msg.slice(0, 200));
-  try { await fetch(u, { signal: AbortSignal.timeout(15_000) }); } catch { /* monitor will notice the silence */ }
+  try { await secretFetch(u, { signal: AbortSignal.timeout(15_000) }); } catch { /* monitor will notice the silence */ }
 }
 
 let qrzRunning: Promise<QrzRunSummary> | null = null;
@@ -593,6 +594,8 @@ export function createApp(cfg: Config, log: Log) {
       }
       const refused = guard(req);
       if (refused) return send(res, refused.status, { error: refused.error });
+      const stranger = method === 'POST' ? helperRefused(log, p, req.headers.authorization) : null;
+      if (stranger) return send(res, 401, { error: stranger });
       if (method === 'GET' && p === '/healthz') {
         const problem = writeProblem(log);
         return problem ? send(res, 503, { ok: false, error: `the log cannot be written: ${problem}` }) : send(res, 200, { ok: true });

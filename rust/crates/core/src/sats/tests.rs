@@ -20,7 +20,7 @@ const T0: f64 = 1_796_731_200_000.0;
 
 #[test]
 fn elements_names_and_passes() {
-    let list = parse_tle(TLE);
+    let list = parse_tle(TLE, T0 as i64);
     assert_eq!(
         list.iter().map(|t| t.norad).collect::<Vec<_>>(),
         [25544, 27607, 43700]
@@ -95,4 +95,53 @@ fn json_errors_in_v8s_words() {
         assert_eq!(json_parse_error(text).as_deref(), Some(want), "{text}");
     }
     assert_eq!(json_parse_error(" [1, {\"a\": null}] "), None);
+}
+
+/// A time centuries from the epoch once stepped the deep space integrator for ever, with the satellites' lock held.
+#[test]
+fn a_far_off_time_ends() {
+    let l = parse_tle_lines(TLE);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut rec = twoline2satrec(&l[0], &l[1]);
+        assert!(rec.sgp4(1e99).is_none());
+        assert!(rec.sgp4(f64::INFINITY).is_none());
+        assert!(rec.sgp4(10.0).is_some());
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(10))
+        .expect("sgp4 ends");
+}
+
+/// The geostationary satellite's two element lines: a deep space orbit.
+fn parse_tle_lines(t: &str) -> [String; 2] {
+    let mut l = t.lines().skip_while(|l| !l.starts_with("ES'HAIL")).skip(1);
+    [l.next().unwrap().into(), l.next().unwrap().into()]
+}
+
+#[test]
+fn elements_that_are_not_what_they_claim_are_left_out() {
+    let [l1, l2] = parse_tle_lines(TLE);
+    let now = T0 as i64;
+    assert!(elements_ok(&l1, &l2, now));
+    // the checksum of a changed line, made right again
+    let summed = |l: String| {
+        let n: u32 = l.bytes().take(68).fold(0, |a, c| match c {
+            b'0'..=b'9' => a + u32::from(c - b'0'),
+            b'-' => a + 1,
+            _ => a,
+        });
+        format!("{}{}", &l[..68], n % 10)
+    };
+    let epoch = |e: &str| summed(format!("{}{e:<14}{}", &l1[..18], &l1[32..]));
+    // an epoch of 9e99 days never ended; one out of reach; no number
+    for bad in ["269e99", "24340.96903829", "26xxx.96903829"] {
+        assert!(!elements_ok(&epoch(bad), &l2, now), "{bad}");
+    }
+    assert!(!elements_ok(&l1[..68], &l2, now));
+    assert!(!elements_ok(&format!("{}0", &l1[..68]), &l2, now));
+    let l2x = summed(format!("{}inf     {}", &l2[..8], &l2[16..]));
+    assert!(!elements_ok(&l1, &l2x, now));
+    assert!(!elements_ok(&l1, &l2, now + 500 * 86_400_000));
+    assert!(parse_tle(&format!("X\n{}\n{l2}\n", epoch("269e99")), now).is_empty());
 }

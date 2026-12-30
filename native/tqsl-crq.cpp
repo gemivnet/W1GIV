@@ -24,6 +24,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#ifndef __APPLE__
+#include <sys/resource.h>
+#endif
 
 #include "tqsllib.h"
 #include "tqslerrno.h"
@@ -139,21 +142,59 @@ static int cmd_export(const char *out, const char *call) {
 	return 0;
 }
 
-static int import_cb(int type, const char *message, void *) {
+static int import_cb(int type, const char *message, void *user_certs) {
+	// a user certificate installed, or there already
+	if (user_certs && TQSL_CERT_CB_CALL_TYPE(type) == TQSL_CERT_CB_RESULT &&
+		TQSL_CERT_CB_CERT_TYPE(type) == TQSL_CERT_CB_USER && !(type & TQSL_CERT_CB_ERROR))
+		++*static_cast<int *>(user_certs);
 	printf("%s: %s\n", type == TQSL_CERT_CB_RESULT ? "result" : "note", message ? message : "");
 	return 0;
+}
+
+// A .tq6 may also carry a configuration, which tqsllib writes over config.xml. One that brings no certificate of the
+// operator's must not: whatever config.xml held is put back.
+static int import_tq6(const char *file) {
+	std::string path = std::string(tQSL_BaseDir) + "/config.xml", before;
+	bool had = false;
+	if (FILE *f = fopen(path.c_str(), "rb")) {
+		had = true;
+		char buf[65536];
+		size_t n;
+		while ((n = fread(buf, 1, sizeof buf, f)) > 0) before.append(buf, n);
+		bool bad = ferror(f);
+		fclose(f);
+		if (bad) {
+			fprintf(stderr, "tqsl-crq: cannot read %s\n", path.c_str());
+			return 1;
+		}
+	}
+	int user_certs = 0;
+	int rc = tqsl_importTQSLFile(file, import_cb, &user_certs);
+	if (rc) fail("import");
+	if (user_certs == 0) {
+		if (had) {
+			FILE *f = fopen(path.c_str(), "wb");
+			bool ok = f && fwrite(before.data(), 1, before.size(), f) == before.size();
+			if (f && fclose(f) != 0) ok = false;
+			if (!ok) fprintf(stderr, "tqsl-crq: cannot put %s back\n", path.c_str());
+		} else {
+			remove(path.c_str());
+		}
+		if (!rc) fprintf(stderr, "tqsl-crq: import: no certificate of yours in the file\n");
+		return 1;
+	}
+	return rc ? 1 : 0;
 }
 
 static int cmd_import(const char *file) {
 	std::string f = file;
 	bool p12 = f.size() > 4 && (f.substr(f.size() - 4) == ".p12" || f.substr(f.size() - 4) == ".P12");
-	int rc;
-	if (p12)
-		rc = tqsl_importPKCS12File(file, env("P12_PASSWORD"), env("TQSL_KEY_PASSWORD"), 0, import_cb, 0);
-	else
-		rc = tqsl_importTQSLFile(file, import_cb, 0);
-	if (rc)
-		return fail("import");
+	if (p12) {
+		if (tqsl_importPKCS12File(file, env("P12_PASSWORD"), env("TQSL_KEY_PASSWORD"), 0, import_cb, 0))
+			return fail("import");
+	} else if (import_tq6(file)) {
+		return 1;
+	}
 	printf("imported: %s\n", file);
 	return 0;
 }
@@ -216,15 +257,31 @@ static int cmd_sign(const char *in, const char *out, const char *locname, const 
 	printf("signed=%d skipped=%d\n", signedn, skipped);
 	if (signedn == 0) return 8;
 	FILE *f = fopen(out, "wb");
-	if (!f || fwrite(gabbi.data(), 1, gabbi.size(), f) != gabbi.size()) {
+	bool written = f && fwrite(gabbi.data(), 1, gabbi.size(), f) == gabbi.size();
+	// a full disk often says so only here
+	if (f && fclose(f) != 0) written = false;
+	if (!written) {
+		remove(out);
 		fprintf(stderr, "tqsl-crq: cannot write %s\n", out);
 		return 7;
 	}
-	fclose(f);
 	return skipped ? 9 : 0;
 }
 
+// The files read here come from outside: one that unpacks to gigabytes ends this process, not the machine.
+static void limit_memory() {
+#ifndef __APPLE__
+	const rlim_t most = static_cast<rlim_t>(1) << 30;
+	struct rlimit r;
+	if (getrlimit(RLIMIT_AS, &r) == 0 && (r.rlim_cur == RLIM_INFINITY || r.rlim_cur > most)) {
+		r.rlim_cur = most;
+		setrlimit(RLIMIT_AS, &r);
+	}
+#endif
+}
+
 int main(int argc, char **argv) {
+	limit_memory();
 	if (tqsl_init())
 		return fail("tqsl_init");
 	std::string cmd = argc > 1 ? argv[1] : "";

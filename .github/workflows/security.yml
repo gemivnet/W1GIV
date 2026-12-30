@@ -19,12 +19,13 @@ jobs:
       contents: read
     strategy:
       matrix:
-        language: [javascript-typescript, python, actions]
+        language: [javascript-typescript, python, actions, rust]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
+          build-mode: none
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
 
   dependency-review:
@@ -36,6 +37,35 @@ jobs:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
+
+  # Once a week, whether anything was merged or not: known holes in the Rust crates, and in the images people run now
+  rust-advisories:
+    name: rust-advisories
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cargo install cargo-audit --locked --version 0.23.0
+      - run: cargo audit --file rust/Cargo.lock
+
+  released-images:
+    name: released-images (${{ matrix.image }})
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['w1giv:latest', 'w1giv-station:latest', 'w1giv-station:latest-rust']
+    steps:
+      - name: no fixable high or critical vulnerability (a new release rebuilds the images with Debian's fixes)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ghcr.io/gemivnet/${{ matrix.image }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: 1
 
   gitleaks:
     name: gitleaks

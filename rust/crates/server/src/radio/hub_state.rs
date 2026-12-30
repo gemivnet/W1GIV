@@ -15,6 +15,7 @@ use w1giv_core::wsjtx::answer::Marks;
 use w1giv_core::wsjtx::boost::Boost;
 use w1giv_core::wsjtx::drive::{AudioState, EnableFor, KeepWide, Restart, TxMove, helper_on};
 use w1giv_core::wsjtx::guards::{self, Orphaned, SwrGuard};
+use w1giv_core::wsjtx::link::FORGET_MS;
 use w1giv_core::wsjtx::status::SwrLimits;
 use w1giv_core::wsjtx::types::{Instance, Level};
 
@@ -44,6 +45,8 @@ pub struct Env {
     pub home_dxcc: Option<f64>,
     pub psk_on: bool,
     pub boost_on: bool,
+    /// `W1GIV_WSJTX_ALLOW`.
+    pub allow: String,
 }
 
 impl Default for Env {
@@ -60,6 +63,7 @@ impl Default for Env {
             home_dxcc: None,
             psk_on: false,
             boost_on: false, // until the setting has been read
+            allow: String::new(),
         }
     }
 }
@@ -70,6 +74,19 @@ pub struct Slot {
     pub listed: bool,
     pub swr: Option<SwrWatch>,
 }
+
+/// A sender heard lately, whatever became of its instance.
+pub struct Sender {
+    pub id: String,
+    pub at: SocketAddr,
+    /// For how long it was heard, whatever the clock did.
+    pub held: f64,
+    pub last: f64,
+}
+
+/// How many senders a Halt still goes to.
+const MAX_HEARD: usize = 256;
+pub const CROWDED: &str = "another computer also sends as WSJT-X";
 
 /// The SWR guard of one transmission.
 pub struct SwrWatch {
@@ -111,6 +128,14 @@ pub struct Inner {
     /// What a rule under the lock asked for without being handed the list ([`super::hub::Hub::with`] runs it).
     pub fx: Vec<super::hub_answer::Effect>,
     pub slots: Vec<Slot>,
+    /// Every sender heard in the last 10 minutes: a Halt goes to all of them, so neither a forged goodbye nor packets
+    /// from other ports can draw it away from the real WSJT-X.
+    pub heard: Vec<Sender>,
+    /// When a sender last had to make way: more pose as WSJT-X than a Halt can go to.
+    pub overflow_at: f64,
+    /// Fresh decodes written to the log in the 15 seconds that began then, and QSOs taken in that minute.
+    pub kept: (f64, u32),
+    pub taken: (f64, u32),
     /// Which address each id was first heard from, and when last.
     pub pins: HashMap<String, (String, f64)>,
     pub timers: Vec<Timer>,
@@ -125,6 +150,8 @@ pub struct Inner {
     pub replied_at: f64,
     /// `replied_at` as of the last answer or call that did go out: what a click that fails to go out is put back to.
     pub replied_ok: f64,
+    /// The clock as last seen by a packet, a click, a Halt or a job.
+    pub clock_at: f64,
     pub halted_at: f64,
     pub job_at: f64,
     pub halts: u64,
@@ -170,6 +197,10 @@ impl Default for Inner {
             gate_read: 0,
             psk_set: 0,
             slots: Vec::new(),
+            heard: vec![],
+            overflow_at: f64::NEG_INFINITY,
+            kept: (f64::NEG_INFINITY, 0),
+            taken: (f64::NEG_INFINITY, 0),
             pins: HashMap::new(),
             timers: Vec::new(),
             order: 0,
@@ -184,6 +215,7 @@ impl Default for Inner {
             env: Env::default(),
             replied_at: f64::NEG_INFINITY,
             replied_ok: f64::NEG_INFINITY,
+            clock_at: f64::NEG_INFINITY,
             halted_at: f64::NEG_INFINITY,
             job_at: f64::NEG_INFINITY,
             halts: 0,
@@ -387,6 +419,102 @@ impl Inner {
         self.pressed.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// A packet came from there. Full: the address with the most entries gives one up, the one heard over the shortest
+    /// time, the newest of those. So neither one heard for long nor one that starts in the middle of another address's
+    /// flood is lost.
+    pub fn remember(&mut self, id: &str, at: SocketAddr, now: f64) {
+        let fresh = |h: &Sender| now - h.last <= FORGET_MS;
+        if let Some(h) = self.heard.iter_mut().find(|h| h.id == id && h.at == at)
+            && fresh(h)
+        {
+            h.held += (now - h.last).max(0.0);
+            h.last = now;
+            return;
+        }
+        self.heard
+            .retain(|h| fresh(h) && !(h.id == id && h.at == at));
+        if self.heard.len() >= MAX_HEARD {
+            let mut n: HashMap<std::net::IpAddr, usize> = HashMap::new();
+            for h in &self.heard {
+                *n.entry(h.at.ip()).or_default() += 1;
+            }
+            // of equals the last one, which is the newest
+            let least = (0..self.heard.len()).max_by(|&a, &b| {
+                let (a, b) = (&self.heard[a], &self.heard[b]);
+                (n[&a.at.ip()].cmp(&n[&b.at.ip()])).then(b.held.total_cmp(&a.held))
+            });
+            if let Some(least) = least {
+                self.heard.remove(least);
+            }
+            self.overflow_at = now;
+        }
+        self.heard.push(Sender {
+            id: id.to_string(),
+            at,
+            held: 0.0,
+            last: now,
+        });
+    }
+
+    /// Whether more senders than a Halt can go to were heard lately.
+    pub fn flooded(&self, now: f64) -> bool {
+        now - self.overflow_at <= FORGET_MS
+    }
+
+    /// The senders heard lately that are not where a listed instance is now, the one heard for longest first.
+    pub fn elsewhere(&self, now: f64) -> Vec<&Sender> {
+        let mut out: Vec<&Sender> = self
+            .heard
+            .iter()
+            .filter(|h| {
+                now - h.last <= FORGET_MS
+                    && !self.find(&h.id).is_some_and(|k| {
+                        let i = &self.slots[k].inst;
+                        i.port == h.at.port() && i.address == h.at.ip().to_string()
+                    })
+            })
+            .collect();
+        out.sort_by(|a, b| b.held.total_cmp(&a.held));
+        out
+    }
+
+    /// Halt Tx to them, but for those `send` has just seen to. Nothing is known of whether it arrives.
+    pub fn halt_elsewhere(&mut self, auto_only: bool, seen_to: &[usize], now: f64) {
+        let Some(sock) = &self.sock else { return };
+        let mut full = false;
+        for h in self.elsewhere(now) {
+            let seen = |&k: &usize| {
+                let i = &self.slots[k].inst;
+                i.id == h.id && i.address == h.at.ip().to_string()
+            };
+            if !seen_to.iter().any(seen) {
+                let sent = sock.send_to(&Outgoing::HaltTx { auto_only }.bytes(&h.id), h.at);
+                full |= sent.is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock);
+            }
+        }
+        // no room left to send: not everybody got it, and the answer says so
+        if full {
+            self.overflow_at = now;
+        }
+    }
+
+    /// One more in this window, or no: a flood must not fill the log, which is never pruned.
+    pub fn one_more(window: &mut (f64, u32), ms: f64, max: u32, now: f64) -> bool {
+        if now - window.0 >= ms || now < window.0 {
+            *window = (now, 0);
+        }
+        window.1 = window.1.saturating_add(1);
+        window.1 <= max
+    }
+
+    pub fn crowded(&self, now: f64) -> bool {
+        w1giv_core::wsjtx::link::crowded(
+            self.slots.iter().filter(|s| s.listed).map(|s| &s.inst),
+            &self.env.allow,
+            now,
+        )
+    }
+
     /// Send bytes to an instance. Never blocks.
     pub fn send_bytes(&self, k: usize, bytes: &[u8]) -> Result<(), String> {
         if self
@@ -427,8 +555,24 @@ impl Inner {
             }
             return Err(why);
         }
-        let bytes = o.bytes(&self.slots[k].inst.id);
-        self.send_bytes(k, &bytes)
-            .inspect_err(|e| eprintln!("wsjtx: {e}"))
+        if keys {
+            self.slots[k].inst.keyed_at = Some(cx.now);
+            self.slots[k].inst.late_press = None;
+        }
+        let Instance { id, address, .. } = &self.slots[k].inst;
+        let bytes = o.bytes(id);
+        let sent = self
+            .send_bytes(k, &bytes)
+            .inspect_err(|e| eprintln!("wsjtx: {e}"));
+        // a Halt also goes to the other ports this id was heard on. Not to other addresses: a Halt the server decides on by
+        // itself must not stop a second computer of the operator's. The operator's own goes to everybody (halt_all)
+        if let (Outgoing::HaltTx { .. }, Some(sock)) = (o, &self.sock) {
+            for h in self.elsewhere(cx.now) {
+                if h.id == *id && h.at.ip().to_string() == *address {
+                    let _ = sock.send_to(&bytes, h.at);
+                }
+            }
+        }
+        sent
     }
 }

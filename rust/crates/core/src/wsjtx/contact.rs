@@ -117,9 +117,32 @@ enum WaitReply {
     Reply { note: String },
 }
 
+/// At most `ms` ago; one later than now means the clock was set back, and counts as long ago.
+fn lately(at: f64, now: f64, ms: f64) -> bool {
+    (-5_000.0..=ms).contains(&(now - at))
+}
+
+/// Somebody clicked, here or in WSJT-X, or had the page open lately, or a CQ run (which needs that itself) is on: without
+/// it nothing the server decides by itself may start a transmission (97.109). A contact under way is finished for a few
+/// minutes after the last sign of somebody at a page.
+fn attended(inst: &Instance, env: &LateEnv, now: f64) -> bool {
+    inst.run.is_some()
+        || lately(env.replied_at, now, 2.0 * LATE_MS)
+        || inst
+            .hand_at
+            .is_some_and(|at| lately(at, now, 2.0 * LATE_MS))
+        || lately(env.page_at, now, LATE_MS)
+}
+
 /// After our last allowed call: their answer turns Enable Tx back on through a Reply. Nothing is sent when both sides
-/// have already signed.
-fn wait_reply(inst: &mut Instance, call: &str, message: &str, now: f64) -> WaitReply {
+/// have already signed, nor when nobody is there.
+fn wait_reply(
+    inst: &mut Instance,
+    call: &str,
+    message: &str,
+    attended: bool,
+    now: f64,
+) -> WaitReply {
     let Some(w) = inst
         .wait
         .as_mut()
@@ -136,6 +159,14 @@ fn wait_reply(inst: &mut Instance, call: &str, message: &str, now: f64) -> WaitR
             format!("{call} sent {theirs}: the QSO is complete."),
             None,
         );
+        return WaitReply::Done;
+    }
+    if !attended {
+        let text = format!(
+            "{call} answered ({}), but nobody is at a W1GIV page: not replied. Click to go on.",
+            jsutil::trim(message)
+        );
+        inst.note(now, text, Some(Level::Warn));
         return WaitReply::Done;
     }
     let auto = auto_count(inst, call);
@@ -177,6 +208,8 @@ pub fn still_wanted(d: Decided, marks: Marks, held: Option<&str>) -> bool {
 pub struct LateEnv {
     pub stop_at: f64,
     pub replied_at: f64,
+    /// When a page last said somebody is at it.
+    pub page_at: f64,
     /// [`Marks::halts`] and [`Marks::calls`].
     pub halts: u64,
     pub calls: u64,
@@ -203,8 +236,8 @@ fn late_answer(
         .stop_at
         .max(inst.stopped_at.unwrap_or(f64::NEG_INFINITY));
     let no_cold = inst.no_cold_at.unwrap_or(f64::NEG_INFINITY);
-    let tried =
-        at.is_some_and(|at| now - at <= LATE_MS && stopped < at && (no_cold < at || call == dx));
+    let tried = at
+        .is_some_and(|at| lately(at, now, LATE_MS) && stopped < at && (no_cold < at || call == dx));
     // a cold call from a dupe or a random is left alone
     let newest = inst.decodes.last();
     let cold = opens_qso(message)
@@ -214,13 +247,13 @@ fn late_answer(
         && !st.transmitting
         && (inst.run.as_ref().is_some_and(|r| {
             inst.last_tx.as_ref().map_or(f64::NEG_INFINITY, |l| l.end) >= r.asked_at
-        }) || (now - env.replied_at <= LATE_MS && stopped.max(no_cold) < env.replied_at));
+        }) || (lately(env.replied_at, now, LATE_MS) && stopped.max(no_cold) < env.replied_at));
     let answers =
         is_any_report(&last) || last == "RR73" || last == "RRR" || opens_with_grid(message);
     if !(tried && answers) && !cold {
         return None;
     }
-    if (inst.run.is_none() && now - env.replied_at > 2.0 * LATE_MS)
+    if (inst.run.is_none() && !lately(env.replied_at, now, 2.0 * LATE_MS))
         || env.held.as_deref().is_some_and(|h| !h.is_empty())
         || inst.answered_utc.as_deref() == Some(utc)
     {
@@ -438,7 +471,8 @@ pub fn react(inst: &mut Instance, env: &LateEnv, now: f64) -> React {
         halts: env.halts,
         calls: env.calls,
     };
-    match wait_reply(inst, &call, &x.d.message, now) {
+    let there = attended(inst, env, now);
+    match wait_reply(inst, &call, &x.d.message, there, now) {
         WaitReply::No => {}
         WaitReply::Done => return React::Nothing,
         WaitReply::Reply { note } => {

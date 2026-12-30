@@ -20,6 +20,7 @@ import { ctyFor, resolveCall, usCqZone } from './dxcc.js';
 import { gridToLatLon, pathTo } from '../geo.js';
 import { awardBehind, awardContacts, awardMissing, awards, awardScope, clock, lookupKey, noArrlCredit, stateOf, US_ENTITIES, viaOf, VUCC_GOAL, type AwardKind } from '../extras.js';
 import { AwardNeeds, isNeeded, type SpotNeed } from './spots/needs.js';
+import { FEED, readText, safeFetch, secretFetch, TooLarge } from '../net.js';
 
 export type SpotSource = 'cluster' | 'rbn' | 'pota';
 export type Needed = 'entity' | 'grid' | 'call' | 'band' | 'mode' | null;
@@ -688,18 +689,6 @@ export function telnetChunk(partial: string, chunk: string): { prompt: boolean; 
   };
 }
 
-/** The body of an answer, refused past `max` bytes. */
-async function textUpTo(res: Response, max: number): Promise<string> {
-  const parts: Uint8Array[] = [];
-  let size = 0;
-  for await (const chunk of res.body ?? []) {
-    size += chunk.length;
-    if (size > max) throw new Error('the answer is too large');
-    parts.push(chunk);
-  }
-  return new TextDecoder().decode(Buffer.concat(parts));
-}
-
 /** A telnet line feed that logs in with a callsign and reconnects with backoff. */
 function telnetFeed(name: SpotSource, host: string, port: number, call: string, onLine: (line: string) => void): () => void {
   const st = status[name];
@@ -794,9 +783,9 @@ function followRust(): () => void {
     if (!r || asking) return;
     asking = true;
     try {
-      const res = await fetch(`${r.url}/api/internal/spots`, { headers: { 'x-w1giv-internal': r.token }, signal: AbortSignal.timeout(3000) });
+      const res = await secretFetch(`${r.url}/api/internal/spots`, { headers: { 'x-w1giv-internal': r.token }, signal: AbortSignal.timeout(3000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const got = JSON.parse(await textUpTo(res, 20_000_000)) as { spots: Spot[]; status: Record<SpotSource, SourceStatus>; heard: Spot[] };
+      const got = JSON.parse(await readText(res, FEED)) as { spots: Spot[]; status: Record<SpotSource, SourceStatus>; heard: Spot[] };
       buffer.load(capped(got.spots));
       heardMe.length = 0;
       for (const s of capped(got.heard)) heardMe.push(s);
@@ -845,9 +834,9 @@ function startFeeds(cfg: Config, log: Log): () => void {
     status.pota.enabled = true; status.pota.target = 'api.pota.app';
     const poll = async () => {
       try {
-        const res = await fetch(process.env.W1GIV_POTA_URL || 'https://api.pota.app/spot/activator', { headers: { 'User-Agent': 'w1giv-station-manager' }, signal: AbortSignal.timeout(20_000) });
+        const res = await safeFetch(process.env.W1GIV_POTA_URL || 'https://api.pota.app/spot/activator', { headers: { 'User-Agent': 'w1giv-station-manager' }, signal: AbortSignal.timeout(20_000) });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const list = parsePotaSpots(JSON.parse(await textUpTo(res, MAX_POTA)));
+        const list = parsePotaSpots(JSON.parse(await readText(res, MAX_POTA).catch((e: unknown) => { throw e instanceof TooLarge ? new Error('the answer is too large') : e; })));
         buffer.replace('pota', list);
         status.pota.connected = true; status.pota.lastError = null; status.pota.okAt = new Date().toISOString();
         if (list.length) status.pota.lastSpot = list.map((s) => s.time).sort().at(-1)!;

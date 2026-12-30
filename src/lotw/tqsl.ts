@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { gzipSync } from 'node:zlib';
 import type { Config, Station } from '../config.js';
 import { writeAdif, type AdifRecord } from '../adif.js';
+import { readText, secretFetch, SMALL } from '../net.js';
 
 // TQSL's exit codes (apps/tqslapp.h); the helper and the upload use the same numbers.
 export const TQSL_EXIT: Record<number, string> = {
@@ -147,8 +148,8 @@ export async function signAndUpload(cfg: Config, station: Station, records: Adif
     body.append('upfile', new Blob([gzipSync(readFileSync(out), { level: 9 })], { type: 'application/octet-stream' }), `${station.id}.tq8`);
     let text: string;
     try {
-      const res = await fetchImpl(`${cfg.lotw.baseUrl}${UPLOAD_PATH}`, { method: 'POST', body, signal: AbortSignal.timeout(120_000) });
-      text = await res.text();
+      const res = await secretFetch(`${cfg.lotw.baseUrl}${UPLOAD_PATH}`, { method: 'POST', body, signal: AbortSignal.timeout(120_000) }, fetchImpl);
+      text = await readText(res, SMALL);
       if (!res.ok) return { ok: false, refused: res.status < 500 || res.status === 503, code: res.status === 503 ? 13 : 3, meaning: `LoTW answered HTTP ${res.status}`, output: `${signOut}\n${text.slice(0, 500)}` };
     } catch (e) {
       return { ok: false, refused: neverSent(e), code: 11, meaning: TQSL_EXIT[11]!, output: `${signOut}\n${(e as Error).message}` };

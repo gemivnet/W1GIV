@@ -29,10 +29,12 @@ impl World {
                 let list = &self.slots[k].inst.decodes;
                 let d = list.len().checked_sub(1 + back).map(|n| list[n].clone());
                 if let Some(d) = d.filter(|d| d.call.as_deref().is_some_and(|c| !c.is_empty())) {
+                    self.settle_clock();
                     self.replied_at = now;
                     if answer::answer_click(&mut self.slots[k].inst, &d, queue, now) == Click::Send
                     {
                         self.calls += 1;
+                        self.slots[k].inst.late_press = None;
                         self.send_answer(k, &d);
                     }
                 }
@@ -40,6 +42,8 @@ impl World {
             "tick" => self.tick(),
             "cq" => {
                 if let Some(k) = k {
+                    self.settle_clock();
+                    self.slots[k].inst.late_press = None;
                     self.replied_at = now;
                     self.calls += 1;
                     answer::clicked(&mut self.slots[k].inst);
@@ -107,6 +111,7 @@ impl World {
         let now = self.now;
         for k in self.listed() {
             let env = CqEnv {
+                crowded: None,
                 held: self.held.clone(),
                 page_at: self.page_at,
                 helper_on: self.helper_on(),
@@ -141,6 +146,10 @@ impl World {
             now,
         );
         let mut poll_ms = drive::poll_ms(self.enable_at, inst, now);
+        if press && let Some(k) = live {
+            self.slots[k].inst.keyed_at = Some(now);
+            self.slots[k].inst.late_press = None;
+        }
         if done {
             self.enable_at = None;
             self.enable_for = None;

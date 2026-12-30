@@ -41,6 +41,8 @@ RUN node scripts/rust-notices.mjs --out /rust-notices.txt
 
 FROM debian:trixie-slim
 ARG TARGETARCH
+# here too, so that every release takes Debian's fixes of its day instead of a cached layer
+ARG W1GIV_VERSION
 ARG WSJTX_VERSION=3.0.2
 ARG WSJTX_SHA256_AMD64=a0a00ebb74f2159b45930be1b2694b22f1a83a802622cd1d2edacb7c11e80e15
 ARG WSJTX_SHA256_ARM64=00f7ef17e6cc6c1bce639378ceddb960bd8db16a28d4cdf0f1ad8f519ec67b52

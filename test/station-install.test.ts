@@ -3,6 +3,7 @@
 // Invented data only.
 import { strict as assert } from 'node:assert';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { createServer } from 'node:net';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,9 +23,20 @@ function computer(idle: boolean[]) {
   const at = (p: string) => join(d, p);
   for (const p of ['bin', 'opt', 'lib', 'sbin', 'systemd', 'sleep']) mkdirSync(at(p));
   const tool = (name: string, body: string) => { writeFileSync(at(`bin/${name}`), `#!/bin/sh\n${body}\n`); chmodSync(at(`bin/${name}`), 0o755); };
+  // a release: its files and their checksums, signed with a key of this test's own, which takes the project key's
+  // place in the script under test. The check itself runs as written
+  const key = generateKeyPairSync('ed25519'), sha = (t: string) => createHash('sha256').update(t).digest('hex');
+  mkdirSync(at('release'));
+  const files: Record<string, string> = {
+    'station-compose.yaml': 'image: x${W1GIV_IMAGE_DIGEST:-}\n# W1GIV_IMAGE_SUFFIX\n',
+    'station-images.txt': ['1.3.0', '1.4.0'].map((v) => `${v} sha256:${sha(v)}`).join('\n') + '\n',
+  };
+  files.SHA256SUMS = Object.entries(files).map(([n, t]) => `${sha(t)}  ${n}\n`).join('');
+  files['SHA256SUMS.sig'] = sign(null, Buffer.from(files.SHA256SUMS), key.privateKey).toString('base64');
+  for (const [n, t] of Object.entries(files)) writeFileSync(at(`release/${n}`), t);
   writeFileSync(at('answers'), idle.map((i) => `{"agents":[],"idle":{"idle":${i},"reason":"x"}}`).join('\n'));
   tool('curl', `case "$*" in
-  *station-compose.yaml*) out=""; while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done; printf 'image: x\\n# W1GIV_IMAGE_SUFFIX\\n' > "$out" ;;
+  */releases/download/*) out="" url=""; while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; https://*) url="$1" ;; esac; shift; done; cp "${at('release')}/\${url##*/}" "$out" ;;
   *) n=$(cat ${at('asked')} 2>/dev/null || echo 0); n=$((n+1)); echo $n > ${at('asked')}; line=$(sed -n "\${n}p" ${at('answers')}); [ -n "$line" ] || line=$(tail -n1 ${at('answers')}); echo "$line" ;;
 esac`);
   tool('docker', `echo "docker $*" >> ${at('calls')}
@@ -33,7 +45,10 @@ case "$*" in *"ps -q"*) echo c1 ;; inspect*) echo "running 0" ;; esac`);
   tool('chown', ':');
   tool('sleep', ':');
   tool('id', 'echo 0');
-  const moved = script
+  const pem = key.publicKey.export({ type: 'spki', format: 'pem' }).toString().split('\n')[1]!;
+  const pinned = /(-----BEGIN PUBLIC KEY-----\n).*/;
+  assert.match(script, pinned);
+  const moved = script.replace(pinned, `$1${pem}`)
     .replaceAll('/opt/w1giv-station', at('opt')).replaceAll('/var/lib/w1giv-station', at('lib'))
     .replaceAll('/usr/local/sbin', at('sbin')).replaceAll('/etc/systemd/system', at('systemd'))
     .replaceAll('/usr/lib/systemd/system-sleep', at('sleep'));
@@ -102,6 +117,15 @@ test('install: a pull that fails does not mark the version as failed', { skip },
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.ok(!existsSync(c.at('lib/failed-version')));
   assert.match(readFileSync(c.at('opt/.env'), 'utf8'), /W1GIV_VERSION=1\.3\.0/);
+});
+
+test('install: files signed with another key than the pinned one are refused', { skip }, () => {
+  const c = computer([true]);
+  writeFileSync(c.at('release/SHA256SUMS.sig'), Buffer.alloc(64).toString('base64'));
+  const r = c.run(c.at('install.sh'), INSTALL);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /BAD SIGNATURE/);
+  assert.doesNotMatch(c.calls(), /compose (pull|up)/);
 });
 
 test('the compose file gives a stop time to unkey', () => {

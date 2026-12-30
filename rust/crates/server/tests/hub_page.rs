@@ -219,7 +219,7 @@ async fn a_station_queued_right_after_a_halt_is_called() {
     }
     let o = ours(&[], "").await;
     o.connect(&idle()).await;
-    assert_eq!(o.call("GET", "/api/wsjtx/watching", None).await.0, 200);
+    assert_eq!(o.call("POST", "/api/wsjtx/watching", None).await.0, 200);
     halt(&o).await;
     let last = on(|s| {
         s.tx_enabled = true;

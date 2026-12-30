@@ -35,6 +35,31 @@ impl PullSummary {
     }
 }
 
+/// `clock()`: now, or `W1GIV_FAKE_NOW`.
+fn clock_ms() -> i64 {
+    std::env::var("W1GIV_FAKE_NOW")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .and_then(|v| w1giv_core::adif::iso_ms(&v))
+        .unwrap_or_else(now_ms)
+}
+
+/// Whether LoTW may be asked for what came after `mark` ("YYYY-MM-DD HH:MM:SS", or the date alone): a real time, no
+/// later than a day from `now`. A later one would end all downloads until that day, without a word.
+fn usable_mark(mark: &str, now: i64) -> bool {
+    static SHAPE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?$").expect("a fixed pattern")
+    });
+    let full = if mark.len() == 10 {
+        format!("{mark} 00:00:00")
+    } else {
+        mark.to_string()
+    };
+    SHAPE.is_match(mark)
+        && chrono::NaiveDateTime::parse_from_str(&full, "%Y-%m-%d %H:%M:%S")
+            .is_ok_and(|t| t.and_utc().timestamp_millis() <= now + 86_400_000)
+}
+
 /// `pull`.
 pub fn pull(cfg: &Cfg, log: &Log) -> Result<PullSummary, SyncError> {
     let (Some(username), Some(password)) = (cfg.username.as_deref(), cfg.password.as_deref())
@@ -52,7 +77,8 @@ pub fn pull(cfg: &Cfg, log: &Log) -> Result<PullSummary, SyncError> {
     let asked = now_iso();
     for kind in ["qsos", "qsls"] {
         let key = format!("lotw.{kind}.since");
-        let since = log.get_state(&key);
+        // a mark kept before it was checked is judged too: a full download, not silence until its date
+        let since = log.get_state(&key).filter(|w| usable_mark(w, clock_ms()));
         let r = fetch_report(&creds, kind, since.as_deref())?;
         log.c.execute_batch("BEGIN IMMEDIATE")?;
         let mut run = || -> Result<(), SyncError> {
@@ -67,8 +93,15 @@ pub fn pull(cfg: &Cfg, log: &Log) -> Result<PullSummary, SyncError> {
                     sum.new_qsls += 1;
                 }
             }
-            if let Some(w) = &r.watermark {
-                log.set_state(&key, w)?;
+            match &r.watermark {
+                Some(w) if usable_mark(w, clock_ms()) => log.set_state(&key, w)?,
+                Some(_) => {
+                    let said = format!(
+                        "LoTW's {kind} download gave a date for the next one that is no date or lies ahead: the one before is kept"
+                    );
+                    log.event("pull", false, &said, None)?;
+                }
+                None => {}
             }
             log.c.execute_batch("COMMIT")?;
             Ok(())
@@ -1142,6 +1175,29 @@ pub fn lotw_sync(
         Err(e) => {
             let _ = mk().event("sync", false, &e.0, None);
             Err(e)
+        }
+    }
+}
+
+#[cfg(test)]
+mod mark_tests {
+    use super::usable_mark;
+
+    #[test]
+    fn only_a_past_or_near_date_moves_the_download_mark() {
+        let now = w1giv_core::adif::iso_ms("2026-12-10T12:00:00Z").unwrap();
+        for good in ["2026-12-09 23:59:59", "2026-12-11 11:00:00", "1900-01-01"] {
+            assert!(usable_mark(good, now), "{good}");
+        }
+        for bad in [
+            "2026-12-11 13:00:00",
+            "2999-01-01 00:00:00",
+            "2026-13-01 00:00:00",
+            "2026-1-1",
+            "soon",
+            "",
+        ] {
+            assert!(!usable_mark(bad, now), "{bad}");
         }
     }
 }

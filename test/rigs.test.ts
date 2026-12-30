@@ -9,7 +9,7 @@ import { Socket as NetSocket } from 'node:net';
 import { parseStations } from '../src/config.ts';
 import { Log } from '../src/db.ts';
 import { rigs } from '../src/features/rigs.ts';
-import { RigctldClient, RigWatcher, parseAddress, readState, parseReply } from '../src/features/rigs/rigctld.ts';
+import { RigctldClient, rigIpAllowed, RigWatcher, parseAddress, readState, parseReply } from '../src/features/rigs/rigctld.ts';
 import { parseChirp, writeChirp, csvSplit } from '../src/features/rigs/chirp.ts';
 import { parseS1p } from '../src/features/rigs/lab.ts';
 import {
@@ -510,9 +510,13 @@ test('morse: only in CW inside an amateur band, one send at a time per rig, stop
 test('rigctld addresses saved through the API must be on the shack LAN', async () => {
   const bad = ['127.0.0.1:4532', '127.8.9.1:4532', 'localhost:4532', '[::1]:4532', '0.0.0.0:4532', '172.17.0.1:4532', '172.31.255.1:4532',
     '169.254.1.1:4532', '192.168.1.20:0', '192.168.1.20:70000', '192.168.1.20', 'pi.example.com:4532', '8.8.8.8:4532', 'rigctld:4532', '[fe80::1]:4532', '172.32.0.1:4532', 'evil.arpa:4532', 'home.arpa.example.com:4532'];
+  bad.push('010.010.010.010:4532', '010.0.0.1:80', '192.168.1.05:4532'); // the resolver reads 010 as octal: 8.x
   for (const a of bad) assert.ok(rigAddressError(a), `${a} should be refused`);
   const good = ['192.168.1.20:4532', '10.0.0.5:4533', 'shackpi.lan:4532', 'shack-pi.local:4532', '[fd00::7]:4534', 'shack-pc.home.arpa:4532', 'radio.internal:4532'];
   for (const a of good) assert.equal(rigAddressError(a), null, `${a} should be fine`);
+  await assert.rejects(new RigctldClient('010.0.0.1', 4532).connect(), /not a private network address/);
+  for (const ip of ['10.0.0.3', '192.168.1.2', '172.17.0.1', '100.64.0.9', 'fd00::7', 'fe80::1']) assert.ok(rigIpAllowed(ip), ip);
+  for (const ip of ['127.0.0.1', '0.0.0.0', '169.254.169.254', '8.8.8.8', '::1', '::ffff:127.0.0.1', '2001:db8::1', 'x']) assert.ok(!rigIpAllowed(ip), ip);
   const log = freshLog();
   const post = await call(log, 'POST', '/api/rigs', { name: 'Example HF-100', control: 'rigctld', rigctld: '127.0.0.1:4532' });
   assert.equal(post.status, 400);

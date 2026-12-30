@@ -15,7 +15,8 @@
 // A read the rig cannot do answers `RPRT -11` (not available) or `RPRT -4` (not implemented); we remember that and
 // stop asking until the next reconnect. Other negative codes (a busy rig, a timeout on the CI-V bus) are one-off. A refused connection or a timeout makes the rig "offline": never an exception that escapes.
 import { bandMaxPower } from './power.js';
-import { Socket } from 'node:net';
+import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
+import { BlockList, isIP, isIPv6, Socket, type LookupFunction } from 'node:net';
 import { rustOwns } from '../../owns.js';
 
 export class RigctldError extends Error {
@@ -25,6 +26,27 @@ export class RigctldError extends Error {
 export interface Reply { lines: string[]; values: Record<string, string> }
 
 const lateSets = new Map<string, number>(), setTimes = new Map<string, number>();
+
+const PRIVATE = new BlockList();
+for (const [net, bits] of [['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['100.64.0.0', 10]] as const) PRIVATE.addSubnet(net, bits, 'ipv4');
+PRIVATE.addSubnet('fc00::', 7, 'ipv6');
+PRIVATE.addSubnet('fe80::', 10, 'ipv6');
+/** Whether an address a rig's NAME resolved to may be connected to: private networks only, so whoever answers for the name
+ * cannot point the server at itself or out to the internet. Docker's and Tailscale's (100.64.0.0/10) are real setups. */
+export const rigIpAllowed = (ip: string): boolean => {
+  const v4 = ip.toLowerCase().match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)?.[1];
+  return isIP(ip) !== 0 && PRIVATE.check(v4 ?? ip, !v4 && isIPv6(ip) ? 'ipv6' : 'ipv4');
+};
+/** The resolver for rig names. `localhost` can only come from an older log: saving it is refused. */
+export const rigLookup: LookupFunction = (host, opts, cb) => {
+  dnsLookup(host, { ...opts, all: true }, (e, found) => {
+    if (e) return cb(e, '', 0);
+    const all = found as LookupAddress[];
+    const ok = host.toLowerCase() === 'localhost' ? all : all.filter((a) => rigIpAllowed(a.address));
+    if (!ok.length) return cb(new Error(`${host} is at ${all[0]?.address ?? 'no address'}, which is not a private network address`), '', 0);
+    if (opts.all) cb(null, ok); else cb(null, ok[0]!.address, ok[0]!.family);
+  });
+};
 
 /** One TCP connection to one rigctld, commands sent one at a time. */
 export class RigctldClient {
@@ -57,7 +79,7 @@ export class RigctldClient {
       const fail = (e: Error) => { s.destroy(); if (this.sock === s) this.sock = null; reject(e); };
       const t = setTimeout(() => fail(new RigctldError(`timeout connecting to ${this.host}:${this.port}`)), this.timeoutMs);
       s.once('error', (e) => { clearTimeout(t); fail(new RigctldError(describe(e as NodeJS.ErrnoException, this.host, this.port))); });
-      s.connect(this.port, this.host, () => {
+      s.connect({ port: this.port, host: this.host, lookup: rigLookup }, () => {
         clearTimeout(t);
         s.removeAllListeners('error');
         s.on('error', (e) => this.drop(new RigctldError(describe(e as NodeJS.ErrnoException, this.host, this.port))));

@@ -852,7 +852,10 @@ impl Decoder {
                 let valid = (3..=10).contains(&text.len())
                     && text
                         .bytes()
-                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'/');
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'/')
+                    // a call sign has a letter and a digit
+                    && text.bytes().any(|c| c.is_ascii_uppercase())
+                    && text.bytes().any(|c| c.is_ascii_digit());
                 return Some(if check == (sum & 0x3f) && valid {
                     text
                 } else {
@@ -885,5 +888,47 @@ mod cut_tests {
         d.trim();
         assert_eq!(d.flen, 0);
         assert_eq!(d.base, d.total, "the next audio follows on");
+    }
+}
+
+#[cfg(test)]
+mod id_tests {
+    use crate::sstv::decode::{Decoder, Event};
+    use crate::sstv::encode::{EncodeOpts, Rgb, encode};
+    use crate::sstv::modes::mode_by_id;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn an_id_that_is_no_call_sign_is_not_taken() {
+        let m = mode_by_id("R36").unwrap();
+        let picture = Rgb {
+            width: m.width,
+            height: m.height,
+            data: vec![128; m.width * m.height * 3],
+        };
+        let opts = EncodeOpts {
+            lead_ms: 300.0,
+            ..EncodeOpts::default()
+        };
+        for (id, want) in [
+            ("//////////", None),
+            ("ABC", None),
+            ("123", None),
+            ("N0CALL/P", Some("N0CALL/P")),
+        ] {
+            let heard = Arc::new(Mutex::new(None));
+            let h = heard.clone();
+            let mut d = Decoder::with_events(move |e| {
+                if let Event::Id(_, call) = e {
+                    *h.lock().unwrap() = Some(call.to_string());
+                }
+            });
+            let mut pcm = encode(m, &picture, id, &opts);
+            pcm.extend(vec![0; super::RATE * 3]);
+            for part in pcm.chunks(1200) {
+                d.push(part);
+            }
+            assert_eq!(heard.lock().unwrap().as_deref(), want, "{id}");
+        }
     }
 }

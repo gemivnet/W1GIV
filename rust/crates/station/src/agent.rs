@@ -24,20 +24,22 @@
 //!   link          the server out of reach for over 60 s while WSJT-X runs: Halt Tx pressed once. Nothing else stops a
 //!                 transmission when the operator's control link (the web page, through the server) is gone; 47 CFR
 //!                 97.213(b) asks for no more than 3 minutes. Nothing is started again when the server comes back.
+use crate::LockExt;
 use crate::civ::{BoxFut, CivBus, CivRadio, RadioServer, serve_radio};
+use crate::client::{ANSWER, PROGRAM, read, too_large};
 use crate::client::{Body, Client, status_of};
+use crate::guard::{Guard, HIDDEN, RigAddr, addr_in_cmd, pick_addr, read_hidden};
 use crate::ini::{WsjtxWants, edit_ini, ini_value, wanted_settings};
 use crate::js_round;
 use crate::log::{log, log_change};
 use crate::platform::{Devices, Platform, VnaCommand};
 use crate::release_key::{RELEASE_PUBLIC_KEY, release_signed};
 use crate::rigctl::{
-    RigHealth, RigModel, parse_models, power_on, rig_health, rig_query, sync_radio_clock,
+    RigHealth, RigModel, parse_models, power_on, rig_health_at, rig_query_host, sync_radio_clock,
 };
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -268,6 +270,11 @@ pub struct State {
     // rigctld
     rig_child: Option<RigChild>,
     rig_gen: u64,
+    /// The guarded rigctld's address; None when the one on the station's port is itself rigctld (none of ours guarded).
+    pub hidden: Option<RigAddr>,
+    /// The rigctld that runs is one an older version started: open to the network and to any web page here.
+    open_rigctld: bool,
+    guard_problem: Option<String>,
     pub rig_wanted: bool,
     pub rig_bad: u32,
     pub rig_backoff: i64,
@@ -420,6 +427,13 @@ fn is_release(v: &str) -> bool {
 }
 
 pub struct Agent {
+    pub guard: Guard,
+    /// The pipe to the unkey watch.
+    pub beat: Arc<crate::watch::Beat>,
+    /// Where the next rigctld listens, when a test chooses it.
+    pub pick_rig_addr: Mutex<Option<RigAddr>>,
+    /// Run once, when the guard first listens.
+    guard_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub p: Arc<dyn Platform>,
     pub client: Client,
     pub version: String,
@@ -459,6 +473,14 @@ impl Agent {
             home: home.to_path_buf(),
             now,
             me: me.clone(),
+            guard: {
+                let me = me.clone();
+                let target = move || me.upgrade().and_then(|a| a.st().hidden.clone());
+                Guard::new(Arc::new(target), "0.0.0.0")
+            },
+            pick_rig_addr: Mutex::new(None),
+            guard_hook: Mutex::new(None),
+            beat: Arc::default(),
             no_sleep: AtomicBool::new(false),
             rig_settle_ms: AtomicU64::new(600),
             late_watch_ms: AtomicU64::new(5000),
@@ -482,6 +504,9 @@ impl Agent {
                 radio_present: false,
                 rig_child: None,
                 rig_gen: 0,
+                hidden: read_hidden(home),
+                open_rigctld: false,
+                guard_problem: None,
                 rig_wanted: false,
                 rig_bad: 0,
                 rig_backoff: 30_000,
@@ -580,6 +605,202 @@ impl Agent {
 
     pub fn rig_port(&self) -> u16 {
         port_of(&self.st())
+    }
+
+    /// Where this app itself reaches rigctld: never through its own guard.
+    fn rig_at(&self) -> RigAddr {
+        let s = self.st();
+        let manage = s.config.wsjtx.as_ref().and_then(|w| w.manage) != Some(false);
+        match &s.hidden {
+            Some(a) if manage => a.clone(),
+            _ => RigAddr {
+                host: "127.0.0.1".into(),
+                port: port_of(&s),
+            },
+        }
+    }
+
+    async fn rig(
+        &self,
+        lines: &[&str],
+        done: impl Fn(&str) -> bool,
+        timeout_ms: u64,
+    ) -> Result<String> {
+        let at = self.rig_at();
+        rig_query_host(&at.host, at.port, lines, done, timeout_ms).await
+    }
+
+    fn set_hidden(&self, a: Option<RigAddr>) {
+        let mut s = self.st();
+        // (on the station's own port there is nothing in front of it to hide behind)
+        let a = a.filter(|a| a.port != port_of(&s));
+        if a == s.hidden {
+            return;
+        }
+        let file = self.home.join(HIDDEN);
+        let kept = match &a {
+            Some(a) => std::fs::write(file, json!(a).to_string()),
+            None => match std::fs::remove_file(file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            },
+        };
+        s.hidden = a;
+        if let Err(e) = kept {
+            log_change(
+                "rigctld.hidden",
+                &format!("could not keep where rigctld listens: {e}"),
+            );
+        }
+    }
+
+    /// Once the guard listens, the unkey watch runs beside this app (`exe`, the program it is a copy of) and is beaten
+    /// to from this runtime for as long as the guard takes connections and the app's state can be had.
+    pub fn watched_by(self: &Arc<Self>, exe: std::path::PathBuf) {
+        let (a, home) = (self.clone(), self.home.clone());
+        self.on_guard_up(move || {
+            let b = a.clone();
+            let alive = move || {
+                drop(b.st());
+                b.guard.alive()
+            };
+            tokio::spawn(crate::watch::keep_watch(exe, home, alive, a.beat.clone()));
+        });
+    }
+
+    /// Run `f` once, when the guard first listens.
+    pub fn on_guard_up(&self, f: impl FnOnce() + Send + 'static) {
+        *self.guard_hook.locked() = Some(Box::new(f));
+    }
+
+    /// The guard on the station's port while a hidden rigctld is this app's to serve.
+    pub async fn guard_up(&self) {
+        let port = {
+            let manage = self.manage();
+            let mut s = self.st();
+            if !manage || s.hidden.is_none() {
+                self.guard.close();
+                s.guard_problem = None;
+                return;
+            }
+            port_of(&s)
+        };
+        match self.guard.listen(port).await {
+            Ok(()) => {
+                self.st().guard_problem = None;
+                crate::log::forget("guard");
+                let hook = self.guard_hook.locked().take();
+                if let Some(f) = hook {
+                    f();
+                }
+            }
+            Err(e) => {
+                self.st().guard_problem = Some(format!(
+                    "The station app could not listen on port {port}, so WSJT-X and the server cannot reach the radio. Close the program that holds the port."
+                ));
+                log_change("guard", &format!("could not listen on port {port}: {e}"));
+            }
+        }
+    }
+
+    /// An older version's rigctld gives way to a guarded one, but only while nothing is on the air.
+    pub async fn replace_open_rigctld(&self, idle: bool) -> Result<()> {
+        let ready = {
+            let s = self.st();
+            s.open_rigctld
+                && s.station_on
+                && s.rigctld_exe.is_some()
+                && !s.may_be_keyed
+                && !s.quitting
+        };
+        if !idle || !ready || !self.manage() || !self.has_rig() || self.picture_active() {
+            return Ok(());
+        }
+        // WSJT-X is started again in this same step, on this answer's word that the station is idle: not while a
+        // restart would be put off
+        if self.restart_put_off() {
+            return Ok(());
+        }
+        // (only a plain "on receive" will do)
+        let ptt = self.rig(&["t"], |x| x.contains('\n'), 3000).await;
+        if !ptt.is_ok_and(|t| t.trim().split('\n').next().unwrap_or("").trim() == "0") {
+            return Ok(());
+        }
+        let running = self.st().wsjtx_exe.is_some()
+            && self
+                .p
+                .processes(self.p.wsjtx_image())
+                .await
+                .is_ok_and(|v| !v.is_empty());
+        log(
+            "rigctld",
+            "the rigctld of an older version is replaced by a guarded one",
+        );
+        let old = self.rigctld_pids().await;
+        self.stop_rigctld().await;
+        // the old one still holds the port until it is gone, and would be taken for the new one: 5 s for that
+        self.gone(&old, Duration::from_secs(5)).await;
+        self.st().open_rigctld = false;
+        self.start_rigctld().await?;
+        if running {
+            self.restart_wsjtx("its radio link was replaced", false)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Wait until none of these rigctld processes is listed any more, `limit` of clock time at most.
+    async fn gone(&self, pids: &[u32], limit: Duration) {
+        let end = tokio::time::Instant::now() + limit;
+        let look = async {
+            loop {
+                let mut listed = false;
+                for image in self.p.rigctld_images() {
+                    let all = self.p.processes(image).await;
+                    listed |= all.map_or(true, |v| v.iter().any(|x| pids.contains(&x.pid)));
+                }
+                if !listed || tokio::time::Instant::now() >= end {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        };
+        let _ = tokio::time::timeout_at(end, look).await;
+    }
+
+    /// WSJT-X and rigctld are run by hand now: a guarded rigctld of this app's could not be reached any more, and holds
+    /// the radio's port. It goes, after the key, and its address is forgotten.
+    pub async fn drop_hidden(&self) {
+        self.guard.close();
+        self.st().guard_problem = None;
+        let Some(hidden) = self.st().hidden.clone() else {
+            return;
+        };
+        let mut mine = vec![];
+        for image in self.p.rigctld_images() {
+            let all = self.p.processes(image).await.unwrap_or_default();
+            mine.extend(
+                all.into_iter()
+                    .filter(|x| x.cmd.contains("--port=") && addr_in_cmd(&x.cmd).is_some()),
+            );
+        }
+        if !mine.is_empty() || self.st().rig_child.is_some() {
+            let child = {
+                let mut s = self.st();
+                s.rig_wanted = false;
+                s.rig_child.take()
+            };
+            let at = hidden.clone();
+            let unkey = move || crate::platform::notice_unkey_at(&at.host, at.port);
+            let _ = tokio::task::spawn_blocking(unkey).await;
+            if let Some(Some(k)) = child.map(|c| c.kill) {
+                let _ = k.send(());
+            }
+            for x in mine {
+                self.p.kill(x.pid);
+            }
+        }
+        self.set_hidden(None);
     }
 
     /// What an app started while the server is away needs to reach the radio. No token and no password is in it.
@@ -738,6 +959,12 @@ impl Agent {
         }
         if s.wsjtx_deferred {
             add(&mut s, WSJTX_WAITS);
+        }
+        if let Some(m) = s.guard_problem.clone() {
+            add(&mut s, &m);
+        }
+        if s.open_rigctld {
+            add(&mut s, OPEN_RIGCTLD);
         }
         if let Some(m) = s.update_problem.clone() {
             add(&mut s, &m);
@@ -947,6 +1174,10 @@ impl Agent {
             if radio_changed && rig_wanted {
                 self.start_rigctld().await?;
             }
+            if !self.manage() {
+                self.drop_hidden().await;
+            }
+            self.replace_open_rigctld(a.idle.idle).await?;
             self.settings_step(&a).await?;
             self.update_step(&a).await;
             Ok(())
@@ -988,7 +1219,8 @@ impl Agent {
     pub async fn watch_step(&self) -> Result<u64> {
         // sleep is held off while the station is on, and let go again after
         let on = self.st().station_on && self.manage();
-        self.p.power(on, self.rig_port()).await;
+        let at = self.rig_at();
+        self.p.power(on, &at.host, at.port).await;
         if self.st().hello.is_none() {
             return Ok(5000); // nothing until the server has said what the radio is
         }
@@ -1248,7 +1480,7 @@ impl Agent {
     }
 
     // ── rigctld ─────────────────────────────────────────────────────────────────────────────────────────────────
-    pub fn rig_args(&self) -> Vec<String> {
+    pub fn rig_args(&self, at: &RigAddr) -> Vec<String> {
         let r = self.st().config.radio.clone().unwrap_or_default();
         let mut a: Vec<String> = vec![
             "-m".into(),
@@ -1270,11 +1502,13 @@ impl Agent {
             a.push("-C".into());
             a.push(x.to_string());
         }
-        // the server reaches it over the LAN; the computer's firewall decides from where (docs/station.md)
+        // hidden, with the guard on the station's port. The first port is never used (the last one counts): it is how an
+        // app of an older version, put back over this one, still knows this rigctld as the one on its port and replaces it
+        a.push(format!("--port={}", self.rig_port()));
         a.push("-T".into());
-        a.push("0.0.0.0".into());
+        a.push(at.host.clone());
         a.push("-t".into());
-        a.push(self.rig_port().to_string());
+        a.push(at.port.to_string());
         a
     }
 
@@ -1295,12 +1529,25 @@ impl Agent {
             }
         }
         let (mut ours, mut unreadable) = (vec![], vec![]);
+        // where it listens is read back from its own command line
+        let (mut guarded, mut open) = (None, false);
+        // (every version before this one started it with -T 0.0.0.0)
+        let open_t = regex::Regex::new(r"-T\s*0\.0\.0\.0(\s|$)").unwrap();
         for x in all {
             if x.cmd.trim().is_empty() {
                 unreadable.push(x.pid);
             } else if re.is_match(&x.cmd) || !has_t.is_match(&x.cmd) {
+                guarded = guarded.or_else(|| addr_in_cmd(&x.cmd));
+                open |= open_t.is_match(&x.cmd);
                 ours.push(x.pid);
             }
+        }
+        if let Some(a) = guarded {
+            self.set_hidden(Some(a));
+            self.st().open_rigctld = false;
+        } else if !ours.is_empty() {
+            self.st().open_rigctld = open;
+            self.set_hidden(None);
         }
         (ours, unreadable, failed)
     }
@@ -1325,7 +1572,8 @@ impl Agent {
         if !failed {
             return (false, true);
         }
-        let connect = tokio::net::TcpStream::connect(("127.0.0.1", self.rig_port()));
+        let at = self.rig_at();
+        let connect = tokio::net::TcpStream::connect((at.host.as_str(), at.port));
         let listens = matches!(
             tokio::time::timeout(Duration::from_secs(3), connect).await,
             Ok(Ok(_))
@@ -1356,10 +1604,25 @@ impl Agent {
         }
         if self.rigctld_running().await {
             self.set("rigctld", "ok", Some("already running"));
+            // a hidden one found with no guard up: an app before this one ended, and since then nothing could unkey
+            // through the station's port. The key comes off, and a WSJT-X that lost its radio link is started again
+            if self.st().hidden.is_some() && !self.guard.listening() && self.has_rig() {
+                self.set_keyed(&mut self.st());
+                if self.wsjtx_exe().is_some()
+                    && self
+                        .p
+                        .processes(self.p.wsjtx_image())
+                        .await
+                        .is_ok_and(|v| !v.is_empty())
+                {
+                    self.st().need_wsjtx = true;
+                }
+            }
             self.unkey_soon();
-            return Ok(());
+        } else {
+            self.spawn_rigctld();
         }
-        self.spawn_rigctld();
+        self.guard_up().await;
         Ok(())
     }
 
@@ -1367,7 +1630,11 @@ impl Agent {
         let Some(exe) = self.st().rigctld_exe.clone() else {
             return;
         };
-        let args = self.rig_args();
+        let at = self.pick_rig_addr.locked().clone();
+        let at = at.unwrap_or_else(|| pick_addr(cfg!(target_os = "macos")));
+        self.set_hidden(Some(at.clone()));
+        self.st().open_rigctld = false;
+        let args = self.rig_args(&at);
         let mut c = Command::new(&exe);
         c.args(&args)
             .stdin(Stdio::null())
@@ -1404,7 +1671,11 @@ impl Agent {
         self.set(
             "rigctld",
             "ok",
-            Some(&format!("started: {}", args.join(" "))),
+            // (where it listens is not for the log or the site)
+            Some(&format!(
+                "started: {}",
+                args[..args.iter().position(|a| a == "-T").unwrap_or(args.len())].join(" ")
+            )),
         );
         self.unkey_soon(); // (also the start again after it exits)
         let me = self.me.clone();
@@ -1458,6 +1729,7 @@ impl Agent {
                     let running = a.rigctld_running().await;
                     if !running && a.st().rig_wanted {
                         a.spawn_rigctld();
+                        a.guard_up().await;
                     }
                 }
             }
@@ -1520,18 +1792,25 @@ impl Agent {
         self.set("rigctld", "off", None);
     }
 
-    pub async fn restart_wsjtx(&self, why: &str, force: bool) -> Result<()> {
+    /// At most one restart of WSJT-X in two minutes, unless forced.
+    fn restart_put_off(&self) -> bool {
+        self.now() - self.st().last_wsjtx_restart < 120_000
+    }
+
+    /// False when it is put off: still owed then.
+    pub async fn restart_wsjtx(&self, why: &str, force: bool) -> Result<bool> {
         if self.wsjtx_exe().is_none() || !self.manage() {
-            return Ok(());
+            return Ok(true);
         }
-        if !force && self.now() - self.st().last_wsjtx_restart < 120_000 {
-            return Ok(());
+        if !force && self.restart_put_off() {
+            return Ok(false);
         }
         self.st().last_wsjtx_restart = self.now();
         log("wsjtx", &format!("restarting WSJT-X: {why}"));
         self.halt_and_close_wsjtx().await;
         self.sleep(2000).await;
-        self.start_wsjtx().await
+        self.start_wsjtx().await?;
+        Ok(true)
     }
 
     /// rigctld answers 't' with nothing, not even an error.
@@ -1540,7 +1819,7 @@ impl Agent {
         // (two looks in a row must hear nothing; a test that shortens the waits shortens this one too)
         let ms = self.rig_settle_ms.load(Ordering::SeqCst);
         let limit = (8000 * ms / 600).clamp(500, 8000);
-        let said = rig_query(self.rig_port(), &["t"], |x| x.contains('\n'), limit).await;
+        let said = self.rig(&["t"], |x| x.contains('\n'), limit).await;
         said.map_or(true, |t| t.trim().is_empty())
     }
 
@@ -1557,8 +1836,11 @@ impl Agent {
         }
         self.st().next_rig = self.now() + 30_000;
         let (running, sure) = self.rigctld_look().await;
+        // (the guard is put back if it could not listen before, or stopped)
+        self.guard_up().await;
         let state: &'static str = if running {
-            match rig_health(self.rig_port()).await {
+            let at = self.rig_at();
+            match rig_health_at(&at.host, at.port).await {
                 RigHealth::Ok => "ok",
                 RigHealth::Radio => "radio",
                 RigHealth::Dead => "dead",
@@ -1597,9 +1879,9 @@ impl Agent {
                 (s.radio_down, s.need_wsjtx)
             };
             // a restart waits until a picture is over
-            let held = (again || need) && self.picture_active();
+            let mut held = (again || need) && self.picture_active();
             if (again || need) && !held {
-                self.restart_wsjtx("rig back", false).await?;
+                held = !self.restart_wsjtx("rig back", false).await?;
             }
             let clock_due = {
                 let s = self.st();
@@ -1607,7 +1889,9 @@ impl Agent {
             };
             if self.on("clock") && clock_due {
                 self.st().next_clock = self.now() + 3_600_000;
-                if let Ok(Some(m)) = sync_radio_clock(self.rig_port(), chrono::Local::now()).await {
+                let at = self.rig_at();
+                let now = chrono::Local::now();
+                if let Ok(Some(m)) = sync_radio_clock(&at.host, at.port, now).await {
                     log("rigctld", &m);
                 }
             }
@@ -1665,7 +1949,8 @@ impl Agent {
         self.stop_rigctld().await;
         self.start_rigctld().await?;
         self.sleep(5000).await;
-        match power_on(self.rig_port()).await {
+        let at = self.rig_at();
+        match power_on(&at.host, at.port).await {
             Ok(t) => log("rigctld", &format!("power on: {}", t.trim())),
             Err(_) => log("rigctld", "power on: no answer"),
         }
@@ -1761,7 +2046,8 @@ impl Agent {
         }
         self.st().settings_tried = key.clone(); // one try per set of settings: never a restart loop
         self.restart_wsjtx(&format!("its settings need changing ({key})"), true)
-            .await
+            .await?;
+        Ok(())
     }
 
     /// Write what the station needs into WSJT-X.ini, only while WSJT-X is closed. Returns the keys changed.
@@ -2096,13 +2382,9 @@ impl Agent {
             // 'T 1' is sent once only: one with no answer may still be carried out, and a second would key again after
             // whatever unkeyed the first. The reading is asked for up to three times. ('T 0' is repeated.)
             if !on || n == 0 {
-                let said = rig_query(
-                    self.rig_port(),
-                    &[&format!("T {want}")],
-                    |t| re.is_match(t),
-                    3000,
-                )
-                .await;
+                let said = self
+                    .rig(&[&format!("T {want}")], |t| re.is_match(t), 3000)
+                    .await;
                 // (-5 is Hamlib's time out, -6 its input or output error: the radio may have had the command)
                 let lost = match &said {
                     Ok(t) => t.contains("RPRT -5") || t.contains("RPRT -6"),
@@ -2134,7 +2416,7 @@ impl Agent {
             }
         }
         if unheard {
-            let _ = rig_query(self.rig_port(), &["T 0"], |t| t.contains("RPRT"), 3000).await;
+            let _ = self.rig(&["T 0"], |t| t.contains("RPRT"), 3000).await;
             self.watch_late_key().await;
         }
         (false, unheard)
@@ -2257,7 +2539,7 @@ impl Agent {
 
     /// One 'T 0' and a read back. False when there is no rigctld to ask.
     async fn unkey_once(&self) -> bool {
-        let taken = match rig_query(self.rig_port(), &["T 0"], |t| t.contains("RPRT"), 3000).await {
+        let taken = match self.rig(&["T 0"], |t| t.contains("RPRT"), 3000).await {
             Err(e) => {
                 return !e
                     .downcast_ref::<std::io::Error>()
@@ -2274,7 +2556,7 @@ impl Agent {
         // past rigctld's memory of the command (see ptt)
         self.settle().await;
         // the radio is asked also when it refused: one that reads receive is on receive
-        let Ok(said) = rig_query(self.rig_port(), &["t"], |x| x.contains('\n'), 3000).await else {
+        let Ok(said) = self.rig(&["t"], |x| x.contains('\n'), 3000).await else {
             return true;
         };
         let said = said.trim().split('\n').next().unwrap_or("").trim();
@@ -2357,7 +2639,7 @@ impl Agent {
     }
 
     async fn reads_ptt(&self, want: &str) -> bool {
-        let said = rig_query(self.rig_port(), &["t"], |x| x.contains('\n'), 3000).await;
+        let said = self.rig(&["t"], |x| x.contains('\n'), 3000).await;
         said.is_ok_and(|t| t.trim().split('\n').next().unwrap_or("").trim() == want)
     }
 
@@ -2369,7 +2651,7 @@ impl Agent {
         while tokio::time::Instant::now() < end && !self.st().sstv_stopping {
             if self.reads_ptt("1").await {
                 log("sstv", "the radio keyed late: switching it back to receive");
-                let _ = rig_query(self.rig_port(), &["T 0"], |t| t.contains("RPRT"), 3000).await;
+                let _ = self.rig(&["T 0"], |t| t.contains("RPRT"), 3000).await;
             }
             tokio::time::sleep(Duration::from_millis((watch / 10).max(1))).await;
         }
@@ -3240,20 +3522,16 @@ impl Agent {
         // the Rust installer: never the TypeScript one, whose name the TypeScript app looks for
         let file = format!("W1GIV-Station-Rust-Setup-{version}.exe");
         let http = reqwest::Client::builder().no_proxy().build()?;
-        let sums = http
-            .get(format!("{base}/SHA256SUMS"))
-            .timeout(Duration::from_secs(60))
-            .send()
-            .await?
-            .text()
-            .await?;
-        let sig = http
-            .get(format!("{base}/SHA256SUMS.sig"))
-            .timeout(Duration::from_secs(60))
-            .send()
-            .await?
-            .text()
-            .await?;
+        let text = async |name: &str| -> Result<String> {
+            let res = http
+                .get(format!("{base}/{name}"))
+                .timeout(Duration::from_secs(60))
+                .send()
+                .await?;
+            Ok(String::from_utf8_lossy(&read(res, ANSWER).await?).into_owned())
+        };
+        let sums = text("SHA256SUMS").await?;
+        let sig = text("SHA256SUMS.sig").await?;
         let key = self.st().release_key.clone();
         if !release_signed(sums.as_bytes(), &sig, &key) {
             return Err(anyhow!(
@@ -3271,7 +3549,7 @@ impl Agent {
             return Err(anyhow!("SHA256SUMS of {version} does not list {file}"));
         };
         let target = std::env::temp_dir().join(&file);
-        let res = http
+        let mut res = http
             .get(format!("{base}/{file}"))
             .timeout(Duration::from_secs(600))
             .send()
@@ -3282,16 +3560,32 @@ impl Agent {
                 res.status().as_u16()
             ));
         }
-        let bytes = res.bytes().await?;
-        std::fs::write(&target, &bytes)?;
-        let got: String = Sha256::digest(std::fs::read(&target)?)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        // counted as it is written; one that does not end, or not well, leaves no file
+        let written: Result<()> = async {
+            let mut to = std::fs::File::create(&target)?;
+            let mut size = 0;
+            while let Some(part) = res.chunk().await? {
+                size += part.len();
+                if size > PROGRAM {
+                    return Err(too_large(PROGRAM));
+                }
+                std::io::Write::write_all(&mut to, &part)?;
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&target);
+            return Err(e);
+        }
+        // (off the runtime's threads, and in pieces: the file is large)
+        let on_disk = target.clone();
+        let got = tokio::task::spawn_blocking(move || crate::watch::sha256_hex(&on_disk)).await??;
         if got != want {
             return Err(anyhow!("{file} does not match its checksum: not installed"));
         }
-        // the installer stops this app, replaces it and starts it again; WSJT-X and rigctld keep running
+        // the installer stops this app, replaces it and starts it again; rigctld keeps running, and WSJT-X is started
+        // again (its radio link went through the app)
         let mut c = std::process::Command::new(&target);
         c.args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/UPDATE"])
             .stdin(Stdio::null())
@@ -3302,7 +3596,13 @@ impl Agent {
             use std::os::windows::process::CommandExt;
             c.creation_flags(0x0000_0208); // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
         }
-        let child = c.spawn()?;
+        // starting it can block for seconds (a virus scanner looks first). Never while the radio may transmit
+        let keyed = self.st().may_be_keyed;
+        let child = if keyed {
+            c.spawn()
+        } else {
+            self.beat.long_step(|| c.spawn())
+        }?;
         drop(child);
         Ok(target)
     }
@@ -3367,6 +3667,7 @@ fn saved_config(home: &Path) -> StationConfig {
 }
 
 const SAVED_RADIO: &str = "radio.json";
+const OPEN_RIGCTLD: &str = "A rigctld of an older version still runs without the guard: it is replaced when the station is idle.";
 const WSJTX_WAITS: &str = "WSJT-X is not started: the radio has not confirmed it is on receive. Check that it is switched on and not transmitting.";
 
 struct Stopping<'a>(&'a Agent);

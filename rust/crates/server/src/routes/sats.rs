@@ -7,7 +7,7 @@
 use super::Req;
 use crate::db::{has_table, query_get};
 use crate::respond::Reply;
-use crate::sats::{active, all_passes, clock_ms, load_tle, load_transmitters, meta, observer};
+use crate::sats::{active, all_passes, clock_ms, load_tle_at, load_transmitters, meta, observer};
 use crate::state::AppState;
 use rusqlite::Connection;
 use serde::Serialize;
@@ -233,7 +233,7 @@ fn live(app: &AppState, c: &Connection, norad: &str, q: &[(String, String)]) -> 
             "No live (non-archive) station with a grid in stations.yaml",
         );
     };
-    let Some(t) = load_tle(c)?
+    let Some(t) = load_tle_at(c, clock_ms(app))?
         .into_iter()
         .find(|x| x.norad.to_string() == norad)
     else {
@@ -287,7 +287,7 @@ fn list(app: &AppState, c: &Connection) -> Option<Reply> {
     let act = active(app);
     let mut m = status(c);
     let grid = observer(app)?.map(|(g, _)| g);
-    let sats: Vec<Value> = load_tle(c)?
+    let sats: Vec<Value> = load_tle_at(c, clock_ms(app))?
         .iter()
         .map(|t| sat_info(t, txs.get(&t.norad).map_or(&[][..], Vec::as_slice), &act))
         .collect::<Option<_>>()?;

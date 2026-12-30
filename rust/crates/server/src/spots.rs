@@ -654,7 +654,7 @@ async fn pota_once(
     cty: &mut Resolver,
     url: &str,
 ) -> Result<Vec<Spot>, String> {
-    let failed = |e: reqwest::Error| {
+    let failed = |e: &reqwest::Error| {
         if e.is_timeout() {
             "The operation was aborted due to timeout".to_string()
         } else if e.is_body() || e.is_decode() {
@@ -663,25 +663,23 @@ async fn pota_once(
             "fetch failed".to_string()
         }
     };
-    let mut res = app
+    let res = app
         .http()
         .get(url)
         .header("user-agent", UA)
         .timeout(Duration::from_secs(20))
         .send()
         .await
-        .map_err(failed)?;
+        .map_err(|e| failed(&e))?;
     if !res.status().is_success() {
         return Err(format!("HTTP {}", res.status().as_u16()));
     }
-    // refused past the limit while it is read, never held whole first
-    let mut bytes = vec![];
-    while let Some(part) = res.chunk().await.map_err(failed)? {
-        if bytes.len() + part.len() > MAX_POTA {
-            return Err("the answer is too large".into());
-        }
-        bytes.extend_from_slice(&part);
-    }
+    let bytes = crate::http::read(res, MAX_POTA)
+        .await
+        .map_err(|e| match e {
+            crate::http::Cut::Request(e) => failed(&e),
+            _ => "the answer is too large".into(),
+        })?;
     cty.refresh(app).await;
     let cty = cty.current();
     tokio::task::spawn_blocking(move || {

@@ -4,6 +4,7 @@
 
 use super::hub::{Hub, guarded};
 use super::hub_rules::{Facts, Heard, RadioFacts};
+use super::hub_state::Inner;
 use super::rig_lease::lk;
 use crate::digital::{advice, kept, lotw, messages, pending, record, strip, unlogged, with_log};
 use std::net::SocketAddr;
@@ -11,6 +12,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 use w1giv_core::adif::{AdifRecord, parse_adif_str};
+use w1giv_core::jsutil;
 use w1giv_core::stations::new_qso_problems;
 use w1giv_core::wsjtx::guards::TxRow;
 use w1giv_core::wsjtx::logged;
@@ -249,7 +251,25 @@ impl Hub {
         let _one = lk(&self.logging);
         let at = self.now();
         let mut out = vec![];
-        for rec in parse_adif_str(adif).records {
+        // a packet holds one contact; each one more is a write of its own on the thread that hears WSJT-X
+        for rec in parse_adif_str(adif)
+            .records
+            .into_iter()
+            .take(link::MAX_LOGGED)
+        {
+            if !by_hand {
+                if rec.get("CALL").is_none_or(|c| jsutil::trim(c).is_empty()) {
+                    continue;
+                }
+                let mut i = lk(&self.inner);
+                if !Inner::one_more(&mut i.taken, 60_000.0, link::MAX_LOGGED_MINUTE, at) {
+                    if let Some(k) = i.by_born(born) {
+                        let text = "Too many contacts arrived from WSJT-X in one minute: the rest were not taken. Import its log file if they are yours.";
+                        i.note(k, at, text, Some(Level::Bad));
+                    }
+                    break;
+                }
+            }
             out.push(self.log_one(born, rec, at, by_hand));
         }
         let mut i = lk(&self.inner);

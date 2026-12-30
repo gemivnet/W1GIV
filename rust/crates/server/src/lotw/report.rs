@@ -66,8 +66,9 @@ pub fn fetch_report(c: &Creds, kind: &str, since: Option<&str>) -> Result<Report
         since,
     );
     let url = format!("{}/lotwuser/lotwreport.adi?{}", c.base_url, q.finish());
-    let client = crate::http::blocking()
-        .timeout(std::time::Duration::from_secs(600))
+    let time = std::time::Duration::from_secs(600);
+    let client = crate::http::secret_blocking()
+        .timeout(time)
         // the password is in the query: a redirect must not carry it on as a Referer (`fetch` sends none)
         .build()
         .map_err(|e| SyncError(e.to_string()))?;
@@ -82,7 +83,8 @@ pub fn fetch_report(c: &Creds, kind: &str, since: Option<&str>) -> Result<Report
             res.status().as_u16()
         )));
     }
-    let body = res.bytes().map_err(|e| SyncError(net_error(&e)))?;
+    let body = crate::http::read_blocking(res, crate::http::LOG, time)
+        .map_err(|e| SyncError(e.words(net_error)))?;
     parse_report(&body)
 }
 

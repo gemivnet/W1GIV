@@ -44,6 +44,10 @@ pub fn needed_mode(mode: &str, status_mode: Option<&str>) -> String {
 
 /// The period start in ms: today's date with WSJT-X's time of day (yesterday's when that is ahead of the clock).
 pub fn period_at(time_ms: u32, wall: f64) -> f64 {
+    // no time of day is a day or more (Qt's "no time" is all ones): what is heard then counts as heard now
+    if time_ms >= 86_400_000 {
+        return wall;
+    }
     let day = (wall / 86_400_000.0).floor() * 86_400_000.0;
     let t = f64::from(time_ms);
     if day + t > wall + 60_000.0 {
@@ -295,4 +299,20 @@ pub fn stalled_s(inst: &Instance, now: f64) -> Option<f64> {
     let last = inst.last_decode_at.filter(|&t| t != 0.0)?;
     (now - inst.last_seen < super::link::STALE_MS && now - last > 3.0 * st.period_ms())
         .then(|| jsutil::round((now - last) / 1000.0))
+}
+
+#[cfg(test)]
+mod time_tests {
+    use super::period_at;
+
+    #[test]
+    fn a_time_past_the_end_of_a_day_is_not_believed() {
+        let day = 86_400_000.0;
+        let wall = 20_000.0 * day + 3_600_000.0;
+        assert_eq!(period_at(0, wall), 20_000.0 * day);
+        assert_eq!(period_at(86_399_000, wall), 19_999.0 * day + 86_399_000.0);
+        for t in [86_400_000, 300_000_000, u32::MAX] {
+            assert_eq!(period_at(t, wall), wall, "{t}");
+        }
+    }
 }

@@ -228,9 +228,40 @@ pub fn run_sends(inst: &mut Instance, st: &Status, now: f64) -> Vec<Act> {
 pub struct CqEnv {
     /// Why transmitting is held.
     pub held: Option<String>,
+    /// Two computers say they are WSJT-X: the reason to give.
+    pub crowded: Option<String>,
     /// When a page last said someone is at it.
     pub page_at: f64,
     pub helper_on: bool,
+}
+
+/// How long a press of Enable Tx the station app was handed may take to show in WSJT-X.
+const LATE_PRESS_MS: f64 = 5_000.0;
+
+/// Enable Tx was pressed or a call sent a moment ago and does not show yet: it is stopped when it lands.
+pub fn press_under_way(inst: &mut Instance, now: f64) {
+    let off = inst.status.as_ref().is_none_or(|s| !s.tx_enabled);
+    if off && inst.keyed_at.is_some_and(|t| now - t < LATE_PRESS_MS) {
+        inst.late_press = Some(now);
+    }
+}
+
+/// The press handed over before a stop: it is stopped as it lands.
+pub fn late_press(inst: &mut Instance, next: &Status, now: f64) -> Vec<Act> {
+    if !next.tx_enabled {
+        return Vec::new();
+    }
+    match inst.late_press.take() {
+        Some(at) if now - at < LATE_PRESS_MS => {
+            let mut out = stop(inst, false, now);
+            out.push(Act::Note {
+                text: "Enable Tx came on after it was stopped, so it was turned off again.".into(),
+                level: Some(Level::Warn),
+            });
+            out
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// Twice a second: the next CQ, when the contact is over. `ignored`: a dupe or a random on that band
@@ -248,22 +279,27 @@ pub fn cq_tick(
         .status
         .as_ref()
         .is_some_and(|s| s.tx_enabled || s.transmitting);
+    let cq = run.asked == RunAsked::Cq;
+    // a CQ already on the air is stopped too; a contact under way is left to end
+    let quit = |inst: &mut Instance| {
+        if cq && tx_on {
+            return stop(inst, false, now);
+        }
+        if cq {
+            press_under_way(inst, now);
+        }
+        Vec::new()
+    };
     if let Some(held) = env.held.as_deref().filter(|h| !h.is_empty()) {
-        return end_run(inst, held, true, now);
+        let mut out = quit(inst);
+        out.extend(end_run(inst, held, true, now));
+        return out;
     }
-    let cq_on = run.asked == RunAsked::Cq && tx_on;
-    if nobody_there(env.page_at, now) {
-        let mut out = if cq_on {
-            stop(inst, false, now)
-        } else {
-            Vec::new()
-        };
-        out.extend(end_run(
-            inst,
-            "nobody is at a W1GIV page (none open, or none used for 10 minutes)",
-            true,
-            now,
-        ));
+    let nobody = nobody_there(env.page_at, now)
+        .then_some("nobody is at a W1GIV page (none open, or none used for 10 minutes)");
+    if let Some(why) = env.crowded.as_deref().or(nobody) {
+        let mut out = quit(inst);
+        out.extend(end_run(inst, why, true, now));
         return out;
     }
     // logged a moment ago, or worked from where they are now: not answered by itself
@@ -290,11 +326,7 @@ pub fn cq_tick(
     }
     if let CqStep::End(why) = &step {
         // the CQ itself must not go on somewhere else, with nothing on the page to stop it
-        let mut out = if cq_on {
-            stop(inst, false, now)
-        } else {
-            Vec::new()
-        };
+        let mut out = quit(inst);
         out.extend(end_run(inst, why, true, now));
         return out;
     }

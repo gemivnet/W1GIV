@@ -487,3 +487,48 @@ safety!(there_are_only_so_many_streams, {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 });
+
+// One step of the uplink refused in the middle of a pass: split stays on the last uplink (out of split, PTT would send on
+// the downlink), and the next step is tried again.
+safety!(one_refused_step_of_the_uplink_leaves_split_on, {
+    let now = during_a_pass().await;
+    let o = ours(&[("W1GIV_FAKE_NOW", now.as_str())]).await;
+    o.side.sql(ELEMENTS);
+    let body = json!({ "norad": 25544, "intervalS": 1 });
+    let (status, text) = o.side.call("POST", "/api/sats/track", Some(body)).await;
+    assert_eq!(status, 200, "{text}");
+    let ups = |l: &[radio::fake_rig::Sent]| l.iter().filter(|s| s.cmd.starts_with("I ")).count();
+    wait_until(&o.side.rig, "an uplink", move |l| ups(l) >= 1).await;
+    o.side.rig.rule("I", How::Refuse(-5), 1);
+    let body = json!({ "offsetHz": 5000 });
+    o.side.call("PUT", "/api/sats/track", Some(body)).await;
+    wait_until(&o.side.rig, "the step again", move |l| ups(l) >= 3).await;
+    let sent = o.side.rig.commands();
+    assert!(!sent.iter().any(|c| c == "S 0 VFOA"), "{sent:?}");
+    let mut v = String::new();
+    for _ in 0..200 {
+        v = o.side.call("GET", "/api/sats/track", None).await.1;
+        if !v.contains("refused the last step") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(!v.contains("refused the last step"), "{v}");
+    assert!(v.contains("\"split\":true"), "{v}");
+    // refused until the end: the note is not left behind
+    o.side.rig.rule("I", How::Refuse(-5), 1000);
+    let body = json!({ "offsetHz": -5000 });
+    o.side.call("PUT", "/api/sats/track", Some(body)).await;
+    wait_until(&o.side.rig, "a refused step", move |l| ups(l) >= 4).await;
+    for _ in 0..200 {
+        v = o.side.call("GET", "/api/sats/track", None).await.1;
+        if v.contains("refused the last step") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(v.contains("refused the last step"), "{v}");
+    o.side.call("POST", "/api/sats/track/stop", None).await;
+    let v = o.side.call("GET", "/api/sats/track", None).await.1;
+    assert!(!v.contains("refused the last step"), "{v}");
+});

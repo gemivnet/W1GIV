@@ -206,8 +206,10 @@ fn TrackPanel(t: TrackState, reload: Callback<()>) -> impl IntoView {
     let off = t.offset_hz;
     let nudge = move |d: f64| {
         spawn_local(async move {
-            let _ = track_offset(off + d).await;
-            reload.srun(());
+            match track_offset(off + d).await {
+                Ok(_) => reload.srun(()),
+                Err(e) => say(e.message, Tone::Info),
+            }
         })
     };
     let is_tracking = t.status == "waiting" || t.status == "tracking";

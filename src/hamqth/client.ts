@@ -9,6 +9,7 @@
 import { LockLost } from '../locks.js';
 import { scryptSync } from 'node:crypto';
 import { USER_AGENT } from '../qrzlog/client.js';
+import { LOG, readText, secretFetch } from '../net.js';
 
 export const HAMQTH_API = process.env.HAMQTH_API_URL || 'https://www.hamqth.com/api/v2';
 
@@ -72,7 +73,7 @@ export class Hamqth {
     const form = body instanceof FormData;
     let res: Response;
     try {
-      res = await this.fetchImpl(`${HAMQTH_API}${path}`, {
+      res = await secretFetch(`${HAMQTH_API}${path}`, {
         method,
         headers: {
           'User-Agent': USER_AGENT, Accept: 'application/json',
@@ -81,12 +82,12 @@ export class Hamqth {
         },
         body: body === undefined ? undefined : form ? body as FormData : JSON.stringify(body),
         signal: AbortSignal.timeout(form ? 180_000 : 60_000),
-      });
+      }, this.fetchImpl);
     } catch (e) {
       if (e instanceof LockLost) throw e;
       throw new HamqthError(`HamQTH did not answer: ${this.redact((e as Error).message)}`, 0);
     }
-    const text = await res.text();
+    const text = await readText(res, LOG);
     let json: unknown;
     try { json = text ? JSON.parse(text) : undefined; } catch { json = undefined; }
     if (!res.ok) {

@@ -5,6 +5,7 @@ import type { Log } from './db.js';
 import { kickClublog } from './clublog/sync.js';
 import { kickQrz } from './qrzlog/sync.js';
 import { rustInternal, rustOwns } from './owns.js';
+import { secretFetch } from './net.js';
 
 /** Start the timers here (what the Rust server's own internal route asks for as well). */
 export function kickUploadsHere(cfg: Config, log: Log, delayMs?: number): void {
@@ -25,7 +26,7 @@ export function kickUploads(cfg: Config, log: Log, delayMs?: number): void {
 
 /** Ask the Rust server; false when it does not answer, or answers with anything but ok. */
 const hand = (r: { url: string; token: string }, path: string): Promise<boolean> =>
-  fetch(`${r.url}${path}`, { method: 'POST', headers: { 'x-w1giv-internal': r.token }, signal: AbortSignal.timeout(5000) }).then((res) => res.ok, () => false);
+  secretFetch(`${r.url}${path}`, { method: 'POST', headers: { 'x-w1giv-internal': r.token }, signal: AbortSignal.timeout(5000) }).then((res) => res.ok, () => false);
 
 /** One timer per kind of request, until the Rust server takes it (W1GIV_KICK_RETRY_MS: 30 s). */
 const waiting = new Map<string, NodeJS.Timeout>();

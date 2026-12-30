@@ -35,6 +35,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -46,6 +47,11 @@ jobs:
         name: version from the changesets
         run: |
           echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          # Dependabot's updates merged since the last release carry no changeset: one line each, written here
+          last=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
+          git log --first-parent --author='^dependabot\[bot\] <' --format='%h %s' "$last..HEAD" | while read -r id title; do
+            printf -- '---\n"w1giv": patch\n---\n\n%s\n' "$(printf '%s' "$title" | tr -d '\r\n' | cut -c1-200)" > ".changeset/dependabot-$id.md"
+          done
           pending=$(ls .changeset/*.md 2>/dev/null | grep -v README.md || true)
           if [ -z "$pending" ]; then echo "no changesets waiting: nothing to release"; exit 0; fi
           before=$(node -p "require('./package.json').version")
@@ -70,11 +76,38 @@ jobs:
           name: release-patch
           path: ${{ runner.temp }}/release.patch
 
-  version:
+  # The Rust server is what the image can run alone, and its long tests run only after the merge (ci.yml): nothing is
+  # tagged until they have passed on this very commit. When they fail, the changesets wait for the next merge.
+  rust-passed:
     needs: prepare
     if: needs.prepare.outputs.changed
     runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      checks: read
+    steps:
+      - name: wait for the Rust jobs of ci.yml on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.prepare.outputs.base }}
+          REPO: ${{ github.repository }}
+        run: |
+          for i in $(seq 1 160); do
+            gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100" \
+              --jq '.check_runs[] | select(.app.slug == "github-actions" and (.name | test("^rust(-tests \\(.+\\))?$"))) | [.name, .status, .conclusion // "-"] | @tsv' > runs || true
+            if grep -qP '\tcompleted\t(?!success$)' runs; then cat runs; echo "::error::The Rust tests did not pass on $SHA: nothing is released."; exit 1; fi
+            if [ "$(grep -c '^rust-tests ' runs)" -ge 8 ] && grep -q '^rust	' runs && ! grep -qvP '\tcompleted\tsuccess$' runs; then cat runs; exit 0; fi
+            sleep 30
+          done
+          cat runs; echo "::error::The Rust tests of $SHA did not finish."; exit 1
+
+  version:
+    needs: [prepare, rust-passed]
+    if: needs.prepare.outputs.changed
+    runs-on: ubuntu-latest
     timeout-minutes: 10
+    # RELEASE_DEPLOY_KEY belongs to this environment, which only main can use
+    environment: release
     outputs:
       version: ${{ needs.prepare.outputs.version }}
       sha: ${{ steps.push.outputs.sha }}
@@ -137,8 +170,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      id-token: write
-      attestations: write
     strategy:
       matrix:
         include:
@@ -240,8 +271,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      id-token: write
-      attestations: write
     strategy:
       matrix:
         include:
@@ -331,6 +360,8 @@ jobs:
     if: ${{ !cancelled() && needs.version.outputs.version && needs.images.result == 'success' && needs.image-tags.result == 'success' && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # RELEASE_SIGNING_KEY belongs to this environment, which only main can use
+    environment: release
     permissions:
       contents: write
       packages: read
@@ -393,6 +424,8 @@ jobs:
           docker cp "$c:/app/THIRD_PARTY_NOTICES.txt" out/THIRD_PARTY_NOTICES.txt
           docker rm "$c" >/dev/null
           ./scripts/release-sources-md.sh "$V" "ghcr.io/$owner" ${RUST_IMAGE:+rust} > out/SOURCES.md
+          # what a Linux station pulls: the image digests, covered by the signature below
+          ./scripts/release-station-images.sh "$V" "ghcr.io/$owner" ${RUST_IMAGE:+rust} > out/station-images.txt
           (cd out && sha256sum -- * > SHA256SUMS)
           node scripts/sign-sums.mjs out/SHA256SUMS
           ls -l out

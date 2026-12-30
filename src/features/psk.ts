@@ -17,6 +17,7 @@ import { liveStation } from '../stations.js';
 import { resolveCall } from './dxcc.js';
 import { subscribe, type SubState } from './digital/mqtt.js';
 import type { Feature } from './types.js';
+import { FEED, readText, safeFetch } from '../net.js';
 
 export const PSK_URL = process.env.W1GIV_PSK_URL || 'https://retrieve.pskreporter.info/query';
 /** How long reports of and by neighbors are kept. */
@@ -24,11 +25,12 @@ export const PSK_URL = process.env.W1GIV_PSK_URL || 'https://retrieve.pskreporte
 export interface PskReport { rxCall: string; rxGrid: string; freq: number; mode: string; snr: number | null; at: number; dxcc: string }
 
 /** Reception reports out of PSK Reporter's XML (attributes of <receptionReport .../>); the rest is ignored. */
+/** Every step stops at the next tag or word, so unclosed ones cost no more than closed ones. */
 export function parsePskXml(xml: string): PskReport[] {
   const out: PskReport[] = [];
-  for (const m of xml.matchAll(/<receptionReport\s([^>]*?)\/?>/g)) {
+  for (const m of xml.matchAll(/<receptionReport\s([^<>]*)>/g)) {
     const a: Record<string, string> = {};
-    for (const kv of m[1]!.matchAll(/(\w+)="([^"]*)"/g)) a[kv[1]!] = kv[2]!;
+    for (const kv of m[1]!.matchAll(/\b(\w{1,64})="([^"]*)"/g)) a[kv[1]!] = kv[2]!;
     const at = Number(a.flowStartSeconds), freq = Number(a.frequency);
     if (!a.receiverCallsign || !Number.isFinite(at)) continue;
     const snr = a.sNR !== undefined && a.sNR !== '' ? Number(a.sNR) : null;
@@ -45,9 +47,9 @@ export const pskHealth = () => ({ okAt: state.okAt, error: state.error });
 /** One query: reports of `call` over the last `seconds`, stored (duplicates ignored). Returns how many were new. */
 export async function pollPsk(log: Log, call: string, seconds = 3600, fetchImpl: typeof fetch = fetch): Promise<number> {
   const url = `${PSK_URL}?senderCallsign=${encodeURIComponent(call)}&flowStartSeconds=-${seconds}&rronly=1&noactive=1`;
-  const res = await fetchImpl(url, { headers: { 'User-Agent': 'w1giv-station-console' }, signal: AbortSignal.timeout(60_000) });
+  const res = await safeFetch(url, { headers: { 'User-Agent': 'w1giv-station-console' }, signal: AbortSignal.timeout(60_000) }, fetchImpl);
   if (!res.ok) throw new Error(`PSK Reporter answered HTTP ${res.status}`);
-  const text = await res.text();
+  const text = await readText(res, FEED);
   if (!/<receptionReports/.test(text)) throw new Error(`PSK Reporter sent something else: ${text.slice(0, 80).replace(/\s+/g, ' ')}`);
   const ins = log.db.prepare(`INSERT OR IGNORE INTO psk_reports (call, rx_call, rx_grid, freq, band, mode, snr, at, dxcc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   let n = 0;
@@ -94,9 +96,9 @@ export async function pollNeighbours(log: Log, kind: 'tx' | 'rx', grid4: string,
   const q = kind === 'tx' ? `receiverCallsign=${encodeURIComponent(via.toUpperCase())}` : `callsign=${G}&modify=grid`;
   const url = `${PSK_URL}?${q}&flowStartSeconds=-${seconds}&rronly=1&noactive=1&frange=${Math.round(e[0] * 1e6)}-${Math.round(e[1] * 1e6)}`;
   const asked = Math.floor(Date.now() / 1000);
-  const res = await fetchImpl(url, { headers: { 'User-Agent': 'w1giv-station-console' }, signal: AbortSignal.timeout(90_000) });
+  const res = await safeFetch(url, { headers: { 'User-Agent': 'w1giv-station-console' }, signal: AbortSignal.timeout(90_000) }, fetchImpl);
   if (!res.ok) throw new Error(`PSK Reporter answered HTTP ${res.status}`);
-  const text = await res.text();
+  const text = await readText(res, FEED);
   if (!/<receptionReports/.test(text)) throw new Error(`PSK Reporter sent something else: ${text.slice(0, 80).replace(/\s+/g, ' ')}`);
   const B = band.toUpperCase();
   let n = 0, earliest = Infinity;
@@ -104,7 +106,7 @@ export async function pollNeighbours(log: Log, kind: 'tx' | 'rx', grid4: string,
   const ins = kind === 'tx'
     ? log.db.prepare('INSERT OR IGNORE INTO psk_ref_tx (at, band, rx_call, rx_grid, ref_call, ref_grid, snr, mode, freq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
     : log.db.prepare('INSERT OR IGNORE INTO psk_ref_rx (at, band, sender, rx_call, rx_grid, snr, mode, freq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-  await inChunks(log, [...text.matchAll(/<receptionReport\s([^>]*?)\/?>/g)], 500, (m) => {
+  await inChunks(log, [...text.matchAll(/<receptionReport\s([^<>]*)>/g)], 500, (m) => {
     const a = attrs(m[1]!);
     const at = num(a.flowStartSeconds);
     if (at !== null) earliest = Math.min(earliest, at);
@@ -135,7 +137,7 @@ export function ownWindow(lastOkMs: number | null, now = Date.now()): number {
   if (!lastOkMs) return 86400;
   return Math.min(86400, Math.max(1800, Math.ceil((now - lastOkMs) / 1000) + 300));
 }
-const attrs = (s: string) => { const a: Record<string, string> = {}; for (const kv of s.matchAll(/(\w+)="([^"]*)"/g)) a[kv[1]!] = kv[2]!; return a; };
+const attrs = (s: string) => { const a: Record<string, string> = {}; for (const kv of s.matchAll(/\b(\w{1,64})="([^"]*)"/g)) a[kv[1]!] = kv[2]!; return a; };
 
 interface Row { rx_call: string; rx_grid: string; freq: number; band: string; mode: string; snr: number | null; at: number; dxcc: string }
 const median = (xs: number[]) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m]! : Math.round((s[m - 1]! + s[m]!) / 2); };
@@ -248,7 +250,19 @@ export function storeSpot(log: Log, me: string, grid: string, payload: string | 
   return 'neighbour';
 }
 
-/** Follow the live feed for the live station until stopped. */
+/** A report on the feed is about 250 bytes; one far past that is not a report. */
+const MAX_SPOT = 2048;
+const MAX_QUEUED_BYTES = 4 << 20;
+/** The spots waiting to be stored, limited by count and by size. */
+export interface SpotQueue { spots: string[]; bytes: number }
+export function queueSpot(q: SpotQueue, payload: Buffer): void {
+  if (payload.length > MAX_SPOT || q.spots.length >= 20_000) return;
+  const s = payload.toString();
+  if (q.bytes + s.length > MAX_QUEUED_BYTES) return;
+  q.spots.push(s);
+  q.bytes += s.length;
+}
+
 /**
  * A few seconds' spots, 300 to a transaction. What does not fit this turn, or meets a busy log, stays in the queue for the
  * next: a good opening brings over 500 at once, and everything heard is kept.
@@ -274,10 +288,15 @@ function followLive(cfg: Config, log: Log): () => void {
   const sub = subscribe({
     host: host!, port: Number(port) || 1883, clientId: () => `w1giv-console-${Math.random().toString(16).slice(2, 10)}`,
     topics: () => { const s = st(); return s ? liveTopics(s.callsign, s.grid) : []; },
-    onMessage: (_, payload) => { if (queue.length < 20_000) queue.push(payload.toString()); },
+    onMessage: (_, payload) => queueSpot(queue, payload),
   });
-  const queue: string[] = [];
-  const t = setInterval(() => { const s = st(); if (s) storeQueue(log, s.callsign, s.grid, queue); }, 2000);
+  const queue: SpotQueue = { spots: [], bytes: 0 };
+  const t = setInterval(() => {
+    const s = st();
+    if (!s || !queue.spots.length) return;
+    storeQueue(log, s.callsign, s.grid, queue.spots);
+    queue.bytes = queue.spots.reduce((n, x) => n + x.length, 0);
+  }, 2000);
   t.unref();
   state.live = sub.state;
   return () => { sub.stop(); clearInterval(t); state.live = null; };

@@ -34,6 +34,12 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
       Configure.
     - Only trusted networks may talk to it: loopback and the private IPv4 ranges by default, or the list in
       `W1GIV_WSJTX_ALLOW` (addresses or CIDRs, `!` to exclude one). Everything else is dropped unread.
+    - When two computers send as WSJT-X, Enable Tx and the tuner are not pressed, a CQ run ends and nothing is reported to
+      PSK Reporter, unless each is named by its own address in `W1GIV_WSJTX_ALLOW`. Halt goes to every address and port heard
+      in the last 10 minutes, 256 at most, and says so when there were more.
+    - An answer that comes after the last allowed call is replied to only while somebody is there: a click here or
+      Enable Tx pressed in WSJT-X in the last 10 minutes, or a page in use in the last 5; otherwise it is listed, and one
+      click goes on.
     - Up to 8 WSJT-X instances at once (at most 4 per address), each tied to the address it was first heard from, with a
       selector on the page when more than one is linked.
     - Until WSJT-X is heard, the page shows the exact settings to enter (UDP server address, port, Accept UDP requests).
@@ -195,6 +201,8 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
   CQ, auto-tune, power boost), and sends Halt again at 400 and 1200 ms if WSJT-X still reports transmitting. Works the
   same while WSJT-X is closed or restarting: a CQ planned for its return is dropped. Also ends CW the radio's keyer is
   still sending, and a tune, a sweep or the tuner.
+  Enable Tx that comes on within 5 seconds after a stop, because the press was still on its way, is turned off again.
+  A server clock set back by more than 2 seconds halts everything too.
 - **Stop auto TX**: turns WSJT-X's auto TX off without cutting a transmission under way.
 - **License class privileges** (set in the setup wizard, Settings or `W1GIV_LICENSE_CLASS`: US Technician, General,
   Advanced or Extra; nothing is checked while it is unset): Enable Tx is turned off outside your class's data segments
@@ -320,7 +328,8 @@ receive audio to it and plays a picture into the radio's sound card. No SSTV pro
   about 120 Hz off frequency is measured and followed.
 - **The picture coming in**, line by line on the page, with its mode and how far off frequency the sender is.
 - **Every picture kept**, received and sent, in the database. A picture cut off partway is kept and marked partial
-  (8 seconds without a sync line ends it).
+  (8 seconds without a sync line ends it). Received pictures stop being saved, with a notice on the page, while the
+  disk with the log has under 1 GB free.
 - **The sender's call**: the FSK ID MMSSTV and QSSTV send after a picture (6-bit characters at 45.45 baud, checksum
   checked) is read and shown with the picture.
 - **Log from a picture**: one click opens the call (from the FSK ID), the reports (595 by default) and Log; the contact
@@ -878,6 +887,11 @@ The station app runs on the computer beside the radio. It links WSJT-X, rigctld 
   radio sound card is filled in by itself; the radio model is never guessed.
 - **Follows the radio's power**: when the radio's port and sound card appear, it starts rigctld, WSJT-X and its helpers;
   when they go, it stops them and closes WSJT-X so it saves its settings.
+- **Guards the rigctld port**: rigctld itself listens only inside the computer, on an address that changes at every
+  start; the app serves port 4532 and passes rig commands on. Web browser requests and raw radio commands are refused.
+  It serves 32 connections at once; past that a new one can only switch the transmitter off and read it. One
+  that has sent no command at all within 30 seconds is closed; a client that has sent one may stay quiet.
+  A second process puts the radio back to receive if the app ends or hangs while transmitting.
 - **Keeps rigctld alive**: checked every 30 seconds and restarted with a back-off; WSJT-X restarted when the radio comes
   back (at most every 2 minutes); Halt is pressed before rigctld is ever stopped under a running WSJT-X.
 - **Says when WSJT-X is gone**: WSJT-X closed or quit while the radio is on (started by the app or already running when
@@ -930,7 +944,7 @@ The station app runs on the computer beside the radio. It links WSJT-X, rigctld 
 - **Only when idle**: not transmitting, Enable Tx off and nothing sent for 30 minutes; can be turned off.
 - **Windows, from GitHub, signed**: the installer and its checksums come from the GitHub release, never from your
   server, and are installed only if the Ed25519 signature on `SHA256SUMS` verifies against the key built into the app.
-  The update never stops WSJT-X or rigctld.
+  The update never stops rigctld; WSJT-X is started again after it, because its radio link goes through the app.
 - **Linux**: through the host updater above, which recreates the container (WSJT-X and rigctld restart with it).
 
 ## Old Icoms on a CI-V bus
@@ -991,6 +1005,8 @@ The station app runs on the computer beside the radio. It links WSJT-X, rigctld 
 - **Doppler**: live uplink and downlink frequencies corrected for Doppler, and the drift in Hz per second.
 - **Doppler tracking of the radio** through rigctld, armed for a pass, from AOS to LOS
     - Receive frequency retuned every 1 to 10 seconds, and the transmit frequency too when the rig takes split.
+    - The uplink is set only on the segments for satellites (47 CFR 97.209), the same for the whole pass; one outside them
+      (AO-7 mode B on 432 MHz) is not set, and the page says not to transmit.
     - The uplink CTCSS tone set where the satellite needs one (from SatNOGS, or 141.3 Hz for PO-101).
     - Linear transponders: nudge the offset within the passband, the uplink following the right way on an inverting one.
     - Never retunes while transmitting; the radio's VFOs, mode and split are put back after the pass; a hand retune
@@ -1144,7 +1160,7 @@ The station app runs on the computer beside the radio. It links WSJT-X, rigctld 
 - **Station computers pair** with a one-time code and their own hashed token.
 - **Request size limits**.
 - **The WSJT-X link** only takes packets from trusted addresses.
-- **Private vulnerability reports** through GitHub.
+- **Security problems** are reported in the open, as an issue or a pull request on GitHub.
 
 ## Releases and open source
 

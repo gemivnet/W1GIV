@@ -701,14 +701,15 @@ async fn certificate_uploads_like_typescript() {
         let (status, _, went) = upload(&p, name, pass, bytes).await;
         assert!(status == 422 && !went, "{name}: {status}");
     }
-    let (status, v, went) = upload(&p, "my%20cert.tq6", None, b"invented certificate").await;
+    let (status, v, went) =
+        upload(&p, "my%20cert.tq6", None, b"<usercert>invented</usercert>").await;
     assert!(
         status == 200 && !went && v["installed"] == json!(true),
         "{v}"
     );
-    let (_, v, _) = upload(&p, "my%20cert.tq6", None, b"invented certificate").await;
+    let (_, v, _) = upload(&p, "my%20cert.tq6", None, b"<usercert>invented</usercert>").await;
     assert_eq!(v["detail"], json!("this file was installed before"), "{v}");
-    let (_, v, _) = upload(&p, "my%20cert.tq6", None, b"another certificate").await;
+    let (_, v, _) = upload(&p, "my%20cert.tq6", None, b"<usercert>another</usercert>").await;
     assert_eq!(v["installed"], json!(true), "{v}");
     let (_, v, went) = upload(&p, "b.p12", Some("invented-p12-0002"), b"invented backup").await;
     assert!(!went && v["installed"] == json!(true), "{v}");
@@ -763,10 +764,13 @@ async fn a_forwarded_upload_keeps_the_inbox_watcher_out() {
     };
     // ten rounds of the watcher: an absence cannot be waited for any other way
     let rounds = || tokio::time::sleep(Duration::from_secs(1));
-    let dropped = |name: &str| std::fs::write(p.rdir.join("inbox").join(name), name).unwrap();
+    let dropped = |name: &str| {
+        let file = format!("<usercert>{name}</usercert>");
+        std::fs::write(p.rdir.join("inbox").join(name), file).unwrap();
+    };
 
     // no backup passphrase yet: the upload is the TypeScript server's
-    let up = post("first.tq6", None, "invented certificate");
+    let up = post("first.tq6", None, "<usercert>invented</usercert>");
     until("first.tq6").await;
     rounds().await;
     assert_eq!(count("first.tq6"), 1, "{:?}", calls());
@@ -803,7 +807,7 @@ async fn a_forwarded_upload_keeps_the_inbox_watcher_out() {
         .unwrap();
     assert_eq!(r.status().as_u16(), 502);
     let inbox = p.rdir.join("inbox");
-    std::fs::write(inbox.join("drop3.tq6"), "drop3").unwrap();
+    std::fs::write(inbox.join("drop3.tq6"), "<usercert>drop3</usercert>").unwrap();
     until("drop3.tq6").await;
 }
 

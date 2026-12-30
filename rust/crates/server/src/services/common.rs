@@ -183,7 +183,7 @@ pub fn send(
     timeout: Duration,
     req: impl FnOnce(&reqwest::blocking::Client) -> reqwest::blocking::RequestBuilder,
 ) -> Result<Resp, String> {
-    let client = crate::http::blocking()
+    let client = crate::http::secret_blocking()
         .timeout(timeout)
         .build()
         .map_err(|e| e.to_string())?;
@@ -196,7 +196,11 @@ pub fn send(
         .get("retry-after")
         .and_then(|v| v.to_str().ok())
         .map(String::from);
-    let text = r.text().map_err(|e| crate::lotw::report::net_error(&e))?;
+    // UTF-8 as `res.text()`, without a byte order mark
+    let body = crate::http::read_blocking(r, crate::http::LOG, timeout)
+        .map_err(|e| e.words(crate::lotw::report::net_error))?;
+    let body = String::from_utf8_lossy(&body);
+    let text = body.strip_prefix('\u{feff}').unwrap_or(&body).to_string();
     Ok(Resp {
         status,
         text,

@@ -76,6 +76,10 @@ pub trait Hub: Send + Sync {
     /// The operator asked for a power himself.
     fn power_set(&self, rig: i64);
     fn status(&self) -> Option<WsjtxStatus>;
+    /// Two computers say they are WSJT-X now: nothing is keyed on what either of them says.
+    fn crowded(&self) -> bool {
+        false
+    }
     /// Whether any WSJT-X instance says it is transmitting.
     fn transmitting(&self) -> bool;
     /// Why the server must not be restarted for a setting now (`stationIdle` of `src/idle.ts`, the part that only the

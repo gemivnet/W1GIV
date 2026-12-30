@@ -198,8 +198,10 @@ test('satellites: the pass list without paths is small, the next pass is one pas
   const lines = ['1 25544U 98067A   26342.22910186  .00008710  00000+0  16156-3 0  9993', '2 25544  51.6296 158.7492 0007309 107.1355 253.0434 15.49783396598736'];
   // epoch near now, so SGP4 is inside its range whenever the test runs
   const d = new Date(), doy = (Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - Date.UTC(d.getUTCFullYear(), 0, 0)) / 86400_000;
-  const l1 = lines[0]!.slice(0, 18) + `${String(d.getUTCFullYear()).slice(2)}${String(doy).padStart(3, '0')}.00000000` + lines[0]!.slice(32);
-  storeTle(log, Array.from({ length: 20 }, (_, i) => ({ norad: i ? 90000 + i : 25544, name: i ? `TEST ${i}` : 'ISS (ZARYA)', line1: l1, line2: lines[1]! })), new Date());
+  const l1 = lines[0]!.slice(0, 18) + `${String(d.getUTCFullYear()).slice(2)}${String(doy).padStart(3, '0')}.00000000` + lines[0]!.slice(32, 68);
+  // its checksum: the digits, a minus counting one, modulo 10
+  const sum = [...l1].reduce((a, c) => a + (c === '-' ? 1 : /\d/.test(c) ? Number(c) : 0), 0) % 10;
+  storeTle(log, Array.from({ length: 20 }, (_, i) => ({ norad: i ? 90000 + i : 25544, name: i ? `TEST ${i}` : 'ISS (ZARYA)', line1: l1 + sum, line2: lines[1]! })), new Date());
   storeTransmitters(log, [], new Date());
   await withApp(log, cfg, async (get) => {
     const full = await get('/api/sats/passes?hours=24'), slim = await get('/api/sats/passes?hours=24&track=0'), next = await get('/api/sats/next?minEl=0&active=1');

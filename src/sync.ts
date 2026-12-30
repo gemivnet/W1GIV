@@ -16,6 +16,7 @@ import { clublogSync, kickClublog, type ClublogRun } from './clublog/sync.js';
 import { CHECKS, hamqthSync, type HamqthRun } from './hamqth/sync.js';
 import { wrlSync, type WrlRun } from './wrl/sync.js';
 import { kickUploads } from './kick.js';
+import { clock } from './extras.js';
 
 export interface PullSummary {
   qsos: number;
@@ -40,6 +41,16 @@ export function applyLotwRecord(log: Log, rec: AdifRecord): { created: boolean; 
   return { created: res.created, newQsl: qsl && before.lotw_qsl !== 1 };
 }
 
+/** Whether LoTW may be asked for what came after `mark` ("YYYY-MM-DD HH:MM:SS", or the date alone): a real time, no later
+ *  than a day from now. A later one would end all downloads until that day, without a word. */
+export function usableMark(mark: string, now = clock().getTime()): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}:\d{2})?$/.test(mark)) return false;
+  const full = mark.length === 10 ? `${mark} 00:00:00` : mark;
+  const t = Date.parse(`${full.replace(' ', 'T')}Z`);
+  // the day of the month too: Date rolls 30 February over
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 19).replace('T', ' ') === full && t <= now + 86_400_000;
+}
+
 export async function pull(cfg: Config, log: Log, fetchImpl: typeof fetch = fetch): Promise<PullSummary> {
   const { username, password, baseUrl } = cfg.lotw;
   if (!username || !password) throw new Error('LOTW_USERNAME / LOTW_PASSWORD are not set');
@@ -48,7 +59,9 @@ export async function pull(cfg: Config, log: Log, fetchImpl: typeof fetch = fetc
   const asked = new Date().toISOString();
   for (const kind of ['qsos', 'qsls'] as const) {
     const stateKey = `lotw.${kind}.since`;
-    const since = log.getState(stateKey);
+    // a mark kept before it was checked is judged too: a full download, not silence until its date
+    const kept = log.getState(stateKey);
+    const since = kept && usableMark(kept) ? kept : undefined;
     const r: ReportResult = await fetchReport(creds, { kind, since }, fetchImpl);
     inTx(log.db, () => {
       for (const rec of r.records) {
@@ -57,7 +70,8 @@ export async function pull(cfg: Config, log: Log, fetchImpl: typeof fetch = fetc
         if (a.created) sum.newToLog++;
         if (a.newQsl) sum.newQsls++;
       }
-      if (r.watermark) log.setState(stateKey, r.watermark);
+      if (r.watermark && usableMark(r.watermark)) log.setState(stateKey, r.watermark);
+      else if (r.watermark) log.event('pull', false, `LoTW's ${kind} download gave a date for the next one that is no date or lies ahead: the one before is kept`);
     });
     sum[kind] = r.records.length;
   }

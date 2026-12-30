@@ -87,9 +87,15 @@ Filename: "{app}\w1giv-station.exe"; Parameters: "open"; Description: "Open this
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM w1giv-watch.exe"; Flags: runhidden; RunOnceId: "StopWatch"
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM w1giv-station.exe"; Flags: runhidden; RunOnceId: "StopStation"
+; the unkey watch runs from a copy of the program in the station's folder (watch\w1giv-watcher-*), or when that folder
+; would not take it in {localappdata}\W1GIV Station Watch. It puts the radio on
+; receive when the app above goes: a few seconds for that, then it is ended too, so that the folder can be removed
+Filename: "{sys}\ping.exe"; Parameters: "-n 5 127.0.0.1"; Flags: runhidden; RunOnceId: "LetWatchUnkey"
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /FI ""IMAGENAME eq w1giv-watcher*"""; Flags: runhidden; RunOnceId: "StopUnkeyWatch"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{commonappdata}\W1GIV Station"
+Type: filesandordirs; Name: "{localappdata}\W1GIV Station Watch"
 Type: filesandordirs; Name: "{app}\previous"
 Type: files; Name: "{app}\w1giv-watch.exe"
 
@@ -224,7 +230,7 @@ end;
 // Replacing a running app is held to the rule its self-update keeps: only while the server says the station is idle
 // (idle-check.ps1). What cannot be read counts as busy. Then:
 // the running app holds its exe open: stop it (and its PowerShell hosts) before the files are replaced. WSJT-X and
-// rigctld keep running; the new app takes them over.
+// rigctld keep running; the new app takes them over (and starts WSJT-X again: its radio link went through the app).
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;

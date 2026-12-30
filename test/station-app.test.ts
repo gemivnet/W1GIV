@@ -915,3 +915,39 @@ test('play check: the playback device is opened, not only listed (both Windows h
   const rust = rs.slice(rs.indexOf('pub fn check('), rs.indexOf('fn start_inner('));
   assert.ok(rust.includes('waveOutOpen(') && rust.includes('waveOutClose('));
 });
+
+test('an answer that does not end is cut off at its limit, and the app goes on', async () => {
+  // as much as is asked for, a megabyte at a time: counted, not taken from any header
+  let sent = 0, endless = true;
+  const f = (async () => new Response(endless
+    ? new ReadableStream({ pull(c) { sent++; c.enqueue(new Uint8Array(1 << 20).fill(0x20)); if (sent > 1000) c.close(); } })
+    : '{"ok":true}', { headers: { 'content-length': '2' } })) as unknown as typeof fetch;
+  const client = new Client('http://192.0.2.1:8080', 'tok', f);
+  await assert.rejects(client.call('/api/station/hello', {}), /too large \(over 2 MB\)/);
+  assert.ok(sent < 10, String(sent));
+  sent = 0;
+  await assert.rejects(client.bytes('/api/sstv/agent/wav/1'), /too large \(over 20 MB\)/);
+  assert.ok(sent < 30, String(sent));
+  endless = false;
+  assert.deepEqual(await client.call('/api/station/hello', {}), { ok: true });
+  endless = true; sent = 0;
+  const a = new Agent(new FakePlatform(), client, '1.2.0', mkdtempSync(join(tmpdir(), 'w1giv-limit-')));
+  await assert.rejects(a.updateWindows('1.3.0', f), /too large/);
+  assert.ok(sent < 10, String(sent));
+});
+
+test('agent: the installer is started as a step the watch waits out, but not while the radio may transmit', async () => {
+  const { a } = agentWith(() => HELLO());
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  a.releaseKey = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const exe = 'not a program';
+  const sums = `${createHash('sha256').update(exe).digest('hex')}  W1GIV-Station-Setup-1.3.0.exe\n`;
+  const f = (async (url: string) => new Response(url.endsWith('.sig') ? cryptoSign(null, Buffer.from(sums), privateKey).toString('base64') : url.endsWith('SUMS') ? sums : exe)) as unknown as typeof fetch;
+  let long = 0;
+  a.longStep = (run) => { long++; return run(); };
+  await a.updateWindows('1.3.0', f);
+  assert.equal(long, 1);
+  a.mayBeKeyed = true;
+  await a.updateWindows('1.3.0', f);
+  assert.equal(long, 1);
+});

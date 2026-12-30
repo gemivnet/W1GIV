@@ -1070,7 +1070,8 @@ pub fn tune(app: &Arc<AppState>, b: &Map<String, Value>, seen: u64) -> R<Value> 
 }
 
 /// `POST /api/tune/tuner` and auto-tune.
-pub fn tuner(app: &Arc<AppState>, seen: u64) -> R<Value> {
+/// `band`: what the radio must be on, when it was not a person who pressed.
+pub fn tuner(app: &Arc<AppState>, seen: u64, band: Option<&str>) -> R<Value> {
     may_transmit(app)?;
     let rig = rig(app)?;
     radio_on(app, rig.id)?;
@@ -1099,7 +1100,7 @@ pub fn tuner(app: &Arc<AppState>, seen: u64) -> R<Value> {
         };
         let class = class_of(app)?;
         watchdog(app, &run, limit + Duration::from_secs(5))?;
-        press_tuner(&*c, class.as_deref(), &ctl, limit, &stuck, &late)
+        press_tuner(&*c, class.as_deref(), band, &ctl, limit, &stuck, &late)
     }));
     job.close();
     run.wait_offs();
@@ -1179,6 +1180,9 @@ pub fn band_changed_at(app: &Arc<AppState>, band: &str, mode: &str, me: u64, see
             return;
         }
         let Some(h) = app.radio.hub() else { return };
+        if h.crowded() {
+            return;
+        }
         let Some(st) = h.status() else { return };
         if !band_of_hz(st.dial_hz).is_some_and(|b| b.eq_ignore_ascii_case(&band)) || st.transmitting
         {
@@ -1196,7 +1200,7 @@ pub fn band_changed_at(app: &Arc<AppState>, band: &str, mode: &str, me: u64, see
             );
             return;
         }
-        match tuner(&app, seen) {
+        match tuner(&app, seen, Some(&band)) {
             Ok(r) => {
                 let still = r["warnings"].as_array().and_then(|w| {
                     let has = |t: &str| w.iter().filter_map(Value::as_str).find(|w| w.contains(t));

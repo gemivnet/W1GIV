@@ -803,6 +803,26 @@ fn empty_object() -> J {
     J::Obj(vec![])
 }
 
+// A full measurement is a few thousand points; the analysis of far more would hold the server for a long time.
+const MAX_IMPORT: usize = 10_000;
+
+fn too_many() -> String {
+    format!("at most {MAX_IMPORT} points in one import")
+}
+
+/// The points of a capture or a saved scan, by the longest list of each sweep.
+fn points_in(sweeps: &[Value]) -> usize {
+    sweeps
+        .iter()
+        .map(|w| {
+            ["f", "freq_hz", "re", "im", "rl", "rlLo", "rlHi"]
+                .iter()
+                .filter_map(|k| get(w, k).and_then(Value::as_array).map(Vec::len))
+                .fold(1, usize::max)
+        })
+        .sum()
+}
+
 /// `importScan`.
 fn import_scan(c: &Connection, body: &Value, query: &[(String, String)], tz: Option<&str>) -> R<J> {
     let q = |k: &str| crate::db::query_get(query, k);
@@ -828,6 +848,9 @@ fn import_scan(c: &Connection, body: &Value, query: &[(String, String)], tz: Opt
         let s = import::read_touchstone(text)?;
         if s.f.len() < 2 {
             return refuse("no S11 data found: expected a Touchstone .s1p file");
+        }
+        if s.f.len() > MAX_IMPORT {
+            return refuse(too_many());
         }
         let mut name = q("name").unwrap_or_else(|| "imported".into());
         let n = name.len();
@@ -857,6 +880,9 @@ fn import_scan(c: &Connection, body: &Value, query: &[(String, String)], tz: Opt
 
     let text_of = |k: &str| get(body, k).and_then(Value::as_str);
     let sweeps_in = get(body, "sweeps").and_then(Value::as_array);
+    if sweeps_in.is_some_and(|l| points_in(l) > MAX_IMPORT) {
+        return refuse(too_many());
+    }
     // the Mac capture kit: {kind: 'scan', label, time, raw, sweeps: [{name, start_hz, stop_hz, points, freq_hz, re, im}]}
     if text_of("kind") == Some("scan")
         && let Some(list) = sweeps_in

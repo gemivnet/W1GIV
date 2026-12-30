@@ -150,7 +150,7 @@ pub struct View {
 
 fn ask(url: &str, token: &str) -> (Theirs, Option<String>) {
     let none = |t: Theirs| (t, None);
-    let Ok(client) = crate::http::blocking()
+    let Ok(client) = crate::http::secret_blocking()
         .timeout(Duration::from_secs(3))
         .build()
     else {
@@ -166,7 +166,7 @@ fn ask(url: &str, token: &str) -> (Theirs, Option<String>) {
     if !status.is_success() {
         return none(Theirs::NoAnswer(format!("HTTP {}", status.as_u16())));
     }
-    match r.bytes() {
+    match crate::http::read_blocking(r, crate::http::SMALL, Duration::from_secs(3)) {
         Ok(b) => parse(&b).map_or_else(
             || {
                 none(Theirs::NoAnswer(

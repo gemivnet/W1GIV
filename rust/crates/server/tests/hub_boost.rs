@@ -32,7 +32,7 @@ async fn reported(env: &[(&str, &str)], before: &str) -> Ours {
         r.levels.insert("RFPOWER".into(), "0.29".into());
     });
     o.connect(&idle()).await;
-    assert_eq!(o.call("GET", "/api/wsjtx/watching", None).await.0, 200);
+    assert_eq!(o.call("POST", "/api/wsjtx/watching", None).await.0, 200);
     next_slot().await;
     say(&o, &report()).await;
     say(&o, &after(true)).await;

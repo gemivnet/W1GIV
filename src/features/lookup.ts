@@ -16,9 +16,10 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import type { Log } from '../db.js';
 import { resolveCall, usCqZone, type Resolved } from './dxcc.js';
-import { lookupChanged } from '../extras.js';
+import { lookupChanged, openCdata } from '../extras.js';
 import { rustInternal, rustOwns } from '../owns.js';
 import { Reply, type Feature } from './types.js';
+import { readJson, readText, safeFetch, secretFetch, SMALL } from '../net.js';
 
 export type LookupSource = 'qrz' | 'fcc' | 'callook' | 'cty';
 
@@ -244,9 +245,9 @@ export function parseCallook(json: unknown): Hit | null {
 
 async function callook(call: string, f: typeof fetch): Promise<Hit | null> {
   const base = process.env.W1GIV_CALLOOK_URL || 'https://callook.info';
-  const res = await f(`${base}/${encodeURIComponent(call)}/json`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15_000) });
+  const res = await safeFetch(`${base}/${encodeURIComponent(call)}/json`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15_000) }, f);
   if (!res.ok) throw new Error(`callook HTTP ${res.status}`);
-  return parseCallook(await res.json());
+  return parseCallook(await readJson(res, SMALL));
 }
 
 // ── QRZ XML ────────────────────────────────────────────────────────────
@@ -255,9 +256,32 @@ const QRZ_URL = () => process.env.W1GIV_QRZ_XML_URL || 'https://xmldata.qrz.com/
 
 export interface QrzParsed { key?: string; error?: string; message?: string; callsign?: Record<string, string> }
 
+/**
+ * `<name>value</name>` pairs, the first close of the same name ending each. Where each name closes is found once:
+ * searching the rest for every open tag grows with the square of the answer.
+ */
+function tags(s: string): [string, string][] {
+  const closes = new Map<string, number[]>();
+  for (const m of s.matchAll(/<\/(\w+)>/g)) { const a = closes.get(m[1]!); if (a) a.push(m.index); else closes.set(m[1]!, [m.index]); }
+  const out: [string, string][] = [];
+  let next = 0;
+  for (const m of s.matchAll(/<(\w+)>/g)) {
+    if (m.index < next) continue;
+    const name = m[1]!, start = m.index + m[0].length, at = closes.get(name);
+    if (!at) continue;
+    let lo = 0, hi = at.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (at[mid]! < start) lo = mid + 1; else hi = mid; }
+    const end = at[lo];
+    if (end === undefined) continue;
+    out.push([name, s.slice(start, end)]);
+    next = end + name.length + 3;
+  }
+  return out;
+}
+
 /** The parts of a QRZ XML reply the client needs: session key, error, message and the Callsign record. */
 export function parseQrz(xml: string): QrzParsed {
-  const dec = (s: string) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+  const dec = (s: string) => openCdata(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&amp;/g, '&').trim();
   const block = (tag: string, s: string) => s.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`))?.[1];
   const session = block('Session', xml) ?? '';
@@ -269,7 +293,7 @@ export function parseQrz(xml: string): QrzParsed {
   const cs = block('Callsign', xml);
   if (cs) {
     out.callsign = {};
-    for (const m of cs.matchAll(/<(\w+)>([\s\S]*?)<\/\1>/g)) out.callsign[m[1]!] = dec(m[2]!);
+    for (const [name, value] of tags(cs)) out.callsign[name] = dec(value);
   }
   return out;
 }
@@ -352,9 +376,9 @@ export class Qrz {
   constructor(private user: string, private pass: string, private f: typeof fetch = fetch) {}
 
   private async get(params: Record<string, string>): Promise<QrzParsed> {
-    const res = await this.f(`${QRZ_URL()}?${new URLSearchParams(params)}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15_000) });
+    const res = await secretFetch(`${QRZ_URL()}?${new URLSearchParams(params)}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15_000) }, this.f);
     if (!res.ok) throw new Error(`QRZ HTTP ${res.status}`);
-    return parseQrz(await res.text());
+    return parseQrz(await readText(res, SMALL));
   }
 
   private async login(): Promise<void> {
@@ -393,10 +417,10 @@ async function rustQrz(call: string): Promise<Hit | null> {
   const r = rustInternal();
   if (!r) throw new Error('the Rust server asks QRZ, and W1GIV_RUST_URL is not set');
   // longer than a login, a query, a new login and the query again (15 s each)
-  const res = await fetch(`${r.url}/api/internal/qrz-lookup?call=${encodeURIComponent(call)}`,
+  const res = await secretFetch(`${r.url}/api/internal/qrz-lookup?call=${encodeURIComponent(call)}`,
     { method: 'POST', headers: { 'x-w1giv-internal': r.token }, signal: AbortSignal.timeout(75_000) });
   if (!res.ok) throw new Error(`the Rust server answered ${res.status}`);
-  const b = (await res.json()) as { hit?: Hit | null; error?: string };
+  const b = (await readJson(res, SMALL)) as { hit?: Hit | null; error?: string };
   if (b.error !== undefined) throw new Error(b.error);
   return b.hit ?? null;
 }

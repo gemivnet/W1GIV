@@ -20,6 +20,8 @@ gethostname = "1"
 if-addrs = "0.13"
 regex = "1"
 sha2 = "0.10"
+# TCP keepalive on the guard's connections (tokio has none of its own; already in the tree under it)
+socket2 = "0.6"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

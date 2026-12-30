@@ -6,8 +6,52 @@ use super::{Cfg, now_iso, tail};
 use crate::log::Log;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use w1giv_core::jsutil;
+
+/// Real certificates are a few kilobytes. tqsllib unpacks a .tq6 without a limit, so it is measured here first.
+const MAX_P12: usize = 256 * 1024;
+const MAX_TQ6: usize = 2 * 1024 * 1024;
+
+/// At most `limit` + 1 bytes of a file: enough to tell that it is too large without holding it.
+fn head(path: &Path, limit: usize) -> std::io::Result<Vec<u8>> {
+    let mut out = vec![];
+    std::fs::File::open(path)?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut out)?;
+    Ok(out)
+}
+
+/// Why a file is not handed to tqsllib. A .tq6 is XML, usually gzipped, and must bring a certificate.
+fn refusal(name: &str, bytes: &[u8]) -> Option<&'static str> {
+    let p12 = name.to_lowercase().ends_with(".p12");
+    if bytes.len() > if p12 { MAX_P12 } else { MAX_TQ6 } {
+        return Some("the file is too large to be a certificate");
+    }
+    if p12 {
+        return None;
+    }
+    let mut xml = bytes.to_vec();
+    if bytes.starts_with(&[0x1f, 0x8b]) {
+        xml.clear();
+        // every member, as tqsllib's gzread reads them
+        if flate2::read::MultiGzDecoder::new(bytes)
+            .take(MAX_TQ6 as u64 + 1)
+            .read_to_end(&mut xml)
+            .is_err()
+        {
+            return Some("the file cannot be unpacked");
+        }
+        if xml.len() > MAX_TQ6 {
+            return Some("the file unpacks to more than any certificate holds");
+        }
+    }
+    let brings = xml.windows(10).any(|w| {
+        w.starts_with(b"<usercert") && (w[9].is_ascii_whitespace() || b"/>".contains(&w[9]))
+    });
+    (!brings).then_some("the file holds no certificate of yours (send the .tq6 ARRL sent you)")
+}
 
 pub struct InboxResult {
     pub file: String,
@@ -61,7 +105,7 @@ pub fn process_inbox_with(
             Ok(m) if m.is_file() => {}
             _ => continue,
         }
-        let bytes = std::fs::read(&path).map_err(|e| SyncError(e.to_string()))?;
+        let bytes = head(&path, MAX_TQ6).map_err(|e| SyncError(e.to_string()))?;
         let sha: String = Sha256::digest(&bytes)
             .iter()
             .map(|b| format!("{b:02x}"))
@@ -75,6 +119,27 @@ pub fn process_inbox_with(
             .get_state(&key)
             .is_some_and(|seen| done_or_waiting(&seen, now))
         {
+            continue;
+        }
+        if let Some(why) = refusal(&name, &bytes) {
+            log.set_state(
+                &key,
+                &w1giv_core::jsutil::to_json(
+                    &json!({ "name": name, "at": now_iso(), "ok": false }),
+                )
+                .unwrap_or_default(),
+            )?;
+            log.event(
+                "certificate",
+                false,
+                &format!("could not install {name}: {why}"),
+                None,
+            )?;
+            out.push(InboxResult {
+                file: name,
+                ok: false,
+                detail: why.to_string(),
+            });
             continue;
         }
         let own;
@@ -175,6 +240,40 @@ fn done_or_waiting(seen: &str, now_ms: i64) -> bool {
     let ok = prev["ok"].as_bool().unwrap_or(false);
     let at = prev["at"].as_str().and_then(w1giv_core::adif::iso_ms);
     ok || at.is_some_and(|a| now_ms.saturating_sub(a) < 6 * 3_600_000)
+}
+
+#[cfg(test)]
+mod limits {
+    use super::refusal;
+    use std::io::Write;
+
+    fn gz(b: &[u8]) -> Vec<u8> {
+        let mut e = flate2::write::GzEncoder::new(vec![], flate2::Compression::default());
+        e.write_all(b).unwrap();
+        e.finish().unwrap()
+    }
+
+    #[test]
+    fn only_a_certificate_reaches_tqsllib() {
+        let cert = b"<tqsldata><tqslcerts><usercert>invented</usercert></tqslcerts></tqsldata>";
+        let config = b"<tqsldata><tqslconfig majorversion=\"999\"></tqslconfig></tqsldata>";
+        assert_eq!(refusal("a.tq6", cert), None);
+        assert_eq!(refusal("a.tq6", &gz(cert)), None);
+        assert_eq!(refusal("a.p12", b"backup bytes"), None);
+        for c in [config.to_vec(), gz(config)] {
+            assert!(refusal("a.tq6", &c).unwrap().contains("no certificate"));
+        }
+        let big = vec![b' '; 3 << 20];
+        let two = [gz(cert), gz(&big)].concat();
+        assert!(refusal("a.tq6", &two).unwrap().contains("unpacks to more"));
+        assert!(refusal("a.tq6", &big).unwrap().contains("too large"));
+        assert!(
+            refusal("a.P12", &big[..300 * 1024])
+                .unwrap()
+                .contains("too large")
+        );
+        assert!(refusal("a.tq6", &gz(cert)[..20]).is_some());
+    }
 }
 
 #[cfg(test)]

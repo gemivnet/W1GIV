@@ -53,7 +53,10 @@ async fn refusals_and_settings_answer_the_same() {
     let _ = tx;
     same(
         vec![
-            ("watching", Act::Get("/api/wsjtx/watching")),
+            (
+                "watching",
+                Act::Post("/api/wsjtx/watching", serde_json::json!({})),
+            ),
             (
                 "a click on nothing",
                 post("/api/wsjtx/reply", json!({"seq": 99})),
@@ -159,7 +162,7 @@ async fn an_answer_a_halt_and_a_logged_qso_are_the_same() {
     same(
         vec![
             ("a CQ is heard", Act::Packet(cq)),
-            ("watching", Act::Get("/api/wsjtx/watching")),
+            ("watching", Act::Post("/api/wsjtx/watching", serde_json::json!({}))),
             ("answered", post("/api/wsjtx/reply", json!({"seq": 1, "message": "CQ K1ABC FN42"}))),
             (
                 "WSJT-X calls",
@@ -199,7 +202,10 @@ async fn an_answer_a_halt_and_a_logged_qso_are_the_same() {
 async fn a_cq_and_its_answer_are_the_same() {
     same(
         vec![
-            ("watching", Act::Get("/api/wsjtx/watching")),
+            (
+                "watching",
+                Act::Post("/api/wsjtx/watching", serde_json::json!({})),
+            ),
             (
                 "call CQ",
                 post(
@@ -247,7 +253,10 @@ fn calling(call: &str, last: &str, transmitting: bool) -> Act {
 async fn tries_run_out_the_same_and_a_queued_station_is_called_next() {
     same(
         vec![
-            ("watching", Act::Get("/api/wsjtx/watching")),
+            (
+                "watching",
+                Act::Post("/api/wsjtx/watching", serde_json::json!({})),
+            ),
             ("a CQ", Act::Packet(decode_at("CQ K1ABC FN42", -7, 1200.0))),
             (
                 "another",
@@ -276,7 +285,10 @@ async fn outside_the_license_class_is_halted_the_same() {
     same_env(
         &[("W1GIV_LICENSE_CLASS", "general")],
         vec![
-            ("watching", Act::Get("/api/wsjtx/watching")),
+            (
+                "watching",
+                Act::Post("/api/wsjtx/watching", serde_json::json!({})),
+            ),
             (
                 "Enable Tx below the General segment",
                 with(|s| {

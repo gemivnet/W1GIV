@@ -74,6 +74,13 @@ test('sstv: the FSK ID is the QSSTV / MMSSTV frame', () => {
   assert.deepEqual(fskId('<>?'), [], 'nothing to send');
 });
 
+test('sstv: an FSK ID that is no call sign is not taken', () => {
+  const m = modeById('R36')!;
+  for (const [id, want] of [['//////////', null], ['ABC', null], ['123', null], ['N0CALL/P', 'N0CALL/P']] as const) {
+    assert.equal(decode(encode(m, picture(m.width, m.height), id, { leadMs: 300 })).call, want, id);
+  }
+});
+
 test('sstv: every mode through the encoder and decoder comes back as it went in, with the FSK ID', () => {
   for (const m of MODES) {
     const img = picture(m.width, m.height);

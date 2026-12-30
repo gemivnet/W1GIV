@@ -319,7 +319,7 @@ fn answer(
         T::Memory(w) => rig_set::tune_memory(app, resolve(app, w)?, &object(parsed(b)?))?,
         T::TuneAutoGet => rig_tune_jobs::get_auto(app)?,
         T::TuneAutoSet => rig_tune_jobs::set_auto(app, &b)?,
-        T::Tuner => rig_tune_jobs::tuner(app, seen)?,
+        T::Tuner => rig_tune_jobs::tuner(app, seen, None)?,
         T::Tune => rig_tune_jobs::tune(app, &waited(b), seen)?,
         T::Scanner => rig_scanner::overview(app)?,
         T::Available => rig_scanner::availability(app)?,
@@ -333,7 +333,7 @@ fn answer(
                 return bad("nothing is armed");
             };
             if let Some(hz) = waited(b).get("offsetHz") {
-                t.set_offset(hz);
+                t.set_offset(app, hz)?;
             }
             t.json()
         }

@@ -616,6 +616,8 @@ pub fn halt_again_due(then: &Marks, now: &Marks) -> bool {
 
 /// What Halt does to each instance's plans (the hub drops its own, and tells the boost and the halt listeners).
 pub fn halted(inst: &mut Instance, now: f64) {
+    super::cq::press_under_way(inst, now);
+    forget_future(inst, now);
     inst.wait = None;
     inst.site_cq = None;
     inst.run = None;
@@ -624,8 +626,73 @@ pub fn halted(inst: &mut Instance, now: f64) {
     super::answer::clicked(inst);
 }
 
+/// A clock this much behind the last time seen was set back.
+pub const CLOCK_BACK_MS: f64 = 2_000.0;
+
+/// The clock was set back: no time kept lies ahead of now. The hub takes it as a Halt: times from before it no longer
+/// say what came first, nor how long nobody has been at a page.
+pub fn clock_back(inst: &mut Instance, now: f64) {
+    inst.note(
+        now,
+        "The clock of the server was set back, so transmitting was stopped. Click to go on.",
+        Some(Level::Warn),
+    );
+    inst.last_seen = inst.last_seen.min(now);
+    for at in [
+        &mut inst.stopped_at,
+        &mut inst.no_cold_at,
+        &mut inst.last_decode_at,
+        &mut inst.dial_since,
+        &mut inst.watch_since,
+    ] {
+        *at = at.map(|t| t.min(now));
+    }
+    let sent = inst.sent.iter_mut().map(|x| &mut x.at);
+    let logged = inst.logged.iter_mut().map(|x| &mut x.at);
+    let answered = inst.answered.iter_mut().map(|x| &mut x.at);
+    let asked = inst.asked.iter_mut().map(|x| &mut x.at);
+    let acc = inst.tx_acc.iter_mut().map(|x| &mut x.start);
+    let ends = inst.tries.iter_mut().filter_map(|x| x.tx_end.as_mut());
+    for at in sent
+        .chain(logged)
+        .chain(answered)
+        .chain(asked)
+        .chain(acc)
+        .chain(ends)
+    {
+        *at = at.min(now);
+    }
+    inst.last_tx = inst.last_tx.take().filter(|t| t.end <= now);
+    inst.addressed.retain(|_, c| c.at <= now);
+    inst.seen.retain(|_, at| *at <= now);
+    if inst.keyed_at.is_some_and(|t| t > now) && inst.status.as_ref().is_none_or(|s| !s.tx_enabled)
+    {
+        inst.late_press = Some(now);
+    }
+    // asked again, not taken for fresh
+    for at in [
+        &mut inst.keyed_at,
+        &mut inst.late_press,
+        &mut inst.last_priv,
+        &mut inst.last60,
+        &mut inst.shift_at,
+    ] {
+        *at = at.filter(|t| *t <= now);
+    }
+    inst.power60 = inst.power60.filter(|p| p.at <= now);
+}
+
+/// A click or a call later than now came before a stop pressed now (a clock set back by less than that), so it does not
+/// count.
+pub fn forget_future(inst: &mut Instance, now: f64) {
+    inst.hand_at = inst.hand_at.filter(|at| *at <= now);
+    inst.tried.retain(|_, at| *at <= now);
+}
+
 /// What a job taking the radio does to each instance's plans.
 pub fn job_took_radio(inst: &mut Instance, now: f64) {
+    super::cq::press_under_way(inst, now);
+    forget_future(inst, now);
     super::act::drop_plans(inst);
     inst.stopped_at = Some(now);
     inst.queued = None;
@@ -710,3 +777,59 @@ pub fn orphan_note(inst: &mut Instance, now: f64) {
 
 pub const ORPHAN_NOTE: &str =
     "WSJT-X stopped answering in the middle of a transmission: the radio was told to receive.";
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+
+    #[test]
+    fn no_time_lies_ahead_of_a_clock_set_back() {
+        let mut i = Instance::new("WSJT-X", "127.0.0.1", 1, 900.0);
+        for at in [
+            &mut i.stopped_at,
+            &mut i.no_cold_at,
+            &mut i.keyed_at,
+            &mut i.last_priv,
+            &mut i.last60,
+        ] {
+            *at = Some(500.0);
+        }
+        i.last_tx = Some(super::super::types::LastTx {
+            start: 480.0,
+            end: 500.0,
+            message: "CQ N0CALL".into(),
+        });
+        i.asked = Some(super::super::types::Asked {
+            cq: true,
+            call: None,
+            at: 500.0,
+        });
+        i.dial_since = Some(50.0);
+        i.shift_at = Some(500.0);
+        i.seen.insert("K1ABC|20M".into(), 400.0);
+        clock_back(&mut i, 100.0);
+        assert_eq!([i.stopped_at, i.no_cold_at], [Some(100.0); 2]);
+        assert_eq!([i.keyed_at, i.last_priv, i.last60], [None; 3]);
+        assert_eq!(
+            (i.last_tx.clone(), i.asked.as_ref().unwrap().at),
+            (None, 100.0)
+        );
+        assert_eq!(
+            (i.last_seen, i.dial_since, i.shift_at),
+            (100.0, Some(50.0), None)
+        );
+        assert!(i.seen.is_empty());
+        assert_eq!(i.notices.len(), 1);
+    }
+
+    #[test]
+    fn a_stop_forgets_what_lies_ahead_of_it() {
+        let mut i = Instance::new("WSJT-X", "127.0.0.1", 1, 0.0);
+        i.hand_at = Some(500.0);
+        i.tried.insert("K1ABC|20M".into(), 400.0);
+        i.tried.insert("W1AW|20M".into(), 50.0);
+        halted(&mut i, 100.0);
+        assert_eq!(i.hand_at, None);
+        assert_eq!(i.tried.keys().collect::<Vec<_>>(), ["W1AW|20M"]);
+    }
+}

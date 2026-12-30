@@ -323,8 +323,7 @@ pub fn who(d: &DecodeOut) -> String {
 /// What has happened since that a transmission may not follow.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Disturb {
-    replied_at: f64,
-    stop_at: f64,
+    marks: (f64, f64, u64),
     stops: u32,
     dial: f64,
     mode: Option<String>,
@@ -334,18 +333,18 @@ pub struct Disturb {
 pub const OTHER: &str = "other";
 
 impl Disturb {
-    pub fn new(inst: &Instance, replied_at: f64, stop_at: f64) -> Disturb {
+    pub fn new(inst: &Instance, m: Marks) -> Disturb {
         Disturb {
-            replied_at,
-            stop_at,
+            // the count too: a clock set back cannot hide a Halt
+            marks: (m.replied_at, m.stop_at, m.halts),
             stops: inst.stops,
             dial: inst.status.as_ref().map_or(0.0, |s| s.dial_hz),
             mode: inst.status.as_ref().map(|s| s.mode.clone()),
         }
     }
     /// None (nothing), [`OTHER`], or why in words. A dial of 0 is the radio not answering for a moment.
-    pub fn check(&self, inst: &Instance, replied_at: f64, stop_at: f64) -> Option<&'static str> {
-        if replied_at != self.replied_at || stop_at != self.stop_at {
+    pub fn check(&self, inst: &Instance, m: Marks) -> Option<&'static str> {
+        if (m.replied_at, m.stop_at, m.halts) != self.marks {
             return Some(OTHER);
         }
         if inst.stops != self.stops {
@@ -542,14 +541,11 @@ impl MoveWait {
         MoveWait {
             df,
             end: wall + wait_ms as f64,
-            disturb: Disturb::new(inst, marks.replied_at, marks.stop_at),
+            disturb: Disturb::new(inst, marks),
         }
     }
     pub fn step(&self, inst: &Instance, marks: Marks, wall: f64) -> MoveStep {
-        let other = self
-            .disturb
-            .check(inst, marks.replied_at, marks.stop_at)
-            .is_some();
+        let other = self.disturb.check(inst, marks).is_some();
         let there = inst
             .status
             .as_ref()

@@ -130,6 +130,26 @@ pub fn agent_of(app: &AppState, authorization: Option<&str>) -> R<Option<Agent>>
     Ok(row.and_then(|(a, stored)| same(stored.as_bytes(), hex(&want).as_bytes()).then_some(a)))
 }
 
+/// What only the station app sends.
+pub const HELPER_PATHS: [&str; 4] = [
+    "/api/wsjtx/audio",
+    "/api/noise/audio",
+    "/api/vna/agent",
+    "/api/vna/agent/result",
+];
+
+/// `helperRefused`: whether a request to one of them comes from somebody else than a paired computer. Without a paired
+/// one (the old scripts) they stay open.
+pub fn helper_refused(app: &AppState, authorization: Option<&str>) -> R<bool> {
+    if agent_of(app, authorization)?.is_some() {
+        return Ok(false);
+    }
+    Ok(db(app)?
+        .query_row("SELECT 1 FROM station_agents LIMIT 1", [], |_| Ok(()))
+        .optional()?
+        .is_some())
+}
+
 /// `newPairCode`.
 pub fn pair_code(app: &AppState) -> R<Answer> {
     let mut random = [0u8; 8];

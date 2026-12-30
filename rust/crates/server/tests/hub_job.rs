@@ -205,7 +205,7 @@ async fn nothing_is_answered_by_itself_while_the_log_was_never_read() {
     for unread in [false, true] {
         let o = ours(&[], "").await;
         o.connect(&idle()).await;
-        assert_eq!(o.call("GET", "/api/wsjtx/watching", None).await.0, 200);
+        assert_eq!(o.call("POST", "/api/wsjtx/watching", None).await.0, 200);
         ok(
             &o,
             "/api/wsjtx/freetext",
@@ -264,7 +264,7 @@ async fn a_click_from_before_a_job_answers_nobody_on_a_new_wsjtx() {
     }
     for job in [false, true] {
         let o = heard(&[]).await;
-        assert_eq!(o.call("GET", "/api/wsjtx/watching", None).await.0, 200);
+        assert_eq!(o.call("POST", "/api/wsjtx/watching", None).await.0, 200);
         assert_eq!(click(&o, 1).await.0, 200);
         o.sent(REPLY, 1).await;
         if job {

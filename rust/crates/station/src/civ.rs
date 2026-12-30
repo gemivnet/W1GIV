@@ -15,6 +15,7 @@
 //! writes back to it (its MAX232's receiver output and driver input share the bus wire: CT-17 manual, schematic), so the
 //! controller hears its own frame first, which is skipped. FB = ok, FA = refused, FC = a collision (sent again).
 use crate::LockExt;
+use crate::guard::{LineGate, looks_web};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -711,21 +712,20 @@ pub async fn serve_radio(
                     let Ok((mut sock, _)) = acc else { continue };
                     let radio = radio.clone();
                     conns.spawn(async move {
-                        let mut buf = String::new();
+                        // the same as the rigctld port's guard: what a web browser sends closes the connection
+                        let mut gate = LineGate::default();
                         let mut chunk = [0u8; 4096];
                         loop {
                             let Ok(n) = sock.read(&mut chunk).await else { return };
                             if n == 0 {
                                 return;
                             }
-                            buf.extend(chunk[..n].iter().map(|&b| b as char));
-                            if buf.len() > 4096 {
+                            let (pass, refused) = gate.feed(&chunk[..n], |l| looks_web(l).then_some("web"));
+                            if refused.is_some() {
                                 return;
                             }
-                            while let Some(nl) = buf.find('\n') {
-                                let line: String = buf[..nl].to_string();
-                                buf.drain(..=nl);
-                                match handle_line(&radio, &line).await {
+                            for line in pass.split_terminator('\n') {
+                                match handle_line(&radio, line).await {
                                     None => {
                                         let _ = sock.shutdown().await;
                                         return;

@@ -425,7 +425,8 @@ export class Decoder {
       if (v === 0x01) {
         const check = sym(j + 1);
         if (check === undefined) return undefined;
-        return check === (sum & 0x3f) && /^[A-Z0-9/]{3,10}$/.test(text) ? text : '';
+        // a call sign has a letter and a digit
+        return check === (sum & 0x3f) && /^(?=.*[A-Z])(?=.*[0-9])[A-Z0-9/]{3,10}$/.test(text) ? text : '';
       }
       sum ^= v;
       text += String.fromCharCode(v + 0x20);

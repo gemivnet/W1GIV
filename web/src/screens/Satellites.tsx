@@ -120,7 +120,7 @@ function TrackPanel({ t, reload }: { t: TrackState; reload: () => void }) {
       <span style={{ fontSize: 12, color: 'var(--muted)' }}>{s.hz - s.nominalHz >= 0 ? '+' : ''}{((s.hz - s.nominalHz) / 1000).toFixed(2)} kHz from {(s.nominalHz / 1e6).toFixed(4)}{s.set === null && t.status === 'tracking' ? ' · not set' : ''}</span>
     </div>
   );
-  const nudge = (d: number) => void trackApi.offset(t.offsetHz + d).then(reload);
+  const nudge = (d: number) => void trackApi.offset(t.offsetHz + d).then(reload, (e: Error) => say(e.message));
   return (
     <section className="ss-panel" aria-label="Doppler tracking" style={{ padding: '14px 18px', display: 'flex', gap: 20, flexWrap: 'wrap', alignItems: 'center' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>

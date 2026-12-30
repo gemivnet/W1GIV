@@ -46,6 +46,32 @@ fn min_step(mode: &str) -> f64 {
     if mode == "FM" { 1000.0 } else { 20.0 }
 }
 
+/// Where an Earth station may transmit, in MHz: the segments of 47 CFR 97.209(b) from 17 m to 6 cm that satellites use (the
+/// rule also lists 7.0 to 7.1 and 14.0 to 14.25 MHz), and the amateur band around each.
+const UPLINKS: [(f64, f64, f64, f64); 9] = [
+    (18.068, 18.168, 18.068, 18.168),
+    (21.0, 21.45, 21.0, 21.45),
+    (24.89, 24.99, 24.89, 24.99),
+    (28.0, 29.7, 28.0, 29.7),
+    (144.0, 146.0, 144.0, 148.0),
+    (435.0, 438.0, 420.0, 450.0),
+    (1260.0, 1270.0, 1240.0, 1300.0),
+    (2400.0, 2450.0, 2390.0, 2450.0),
+    (5650.0, 5670.0, 5650.0, 5925.0),
+];
+/// The most a satellite's speed shifts a frequency (8 km/s), and half the width of an FM signal: both must fit in the band.
+const MOST_SHIFT: f64 = 2.7e-5;
+const HALF_WIDTH_HZ: f64 = 8_000.0;
+
+/// Whether the transmit VFO may be put there (the nominal frequency, as the satellite hears it). The list of
+/// frequencies is a download anybody can propose changes to, and the operator only presses PTT.
+fn uplink_ok(hz: f64) -> bool {
+    let m = hz * MOST_SHIFT + HALF_WIDTH_HZ;
+    UPLINKS.iter().any(|(lo, hi, from, to)| {
+        (lo * 1e6..=hi * 1e6).contains(&hz) && hz - m >= from * 1e6 && hz + m <= to * 1e6
+    })
+}
+
 /// The uplink CTCSS tone a transmitter description asks for: `/CTCSS\s*([\d.]+)\s*Hz/i`, 60 to 260 Hz.
 fn uplink_tone(description: &str) -> Option<f64> {
     let low = description.to_ascii_lowercase();
@@ -95,13 +121,32 @@ struct Now {
     el: f64,
     down: Option<Side>,
     up: Option<Side>,
+    /// An uplink that is not set, for where it is.
+    refused: Option<f64>,
     tone: Option<f64>,
+}
+
+const STEP_REFUSED: &str = "The rig refused the last step";
+
+impl S {
+    fn step_refused(&self) -> bool {
+        (self.note.as_deref()).is_some_and(|n| n.starts_with(STEP_REFUSED))
+    }
+
+    /// No step of the uplink is refused any more: the note from before it is back.
+    fn step_taken(&mut self) {
+        if self.step_refused() {
+            self.note = self.before.take();
+        }
+    }
 }
 
 struct S {
     status: &'static str,
     error: Option<String>,
     note: Option<String>,
+    /// The note from before a refused step of the uplink, for when that is over.
+    before: Option<String>,
     az: Option<f64>,
     el: Option<f64>,
     down: Option<Side>,
@@ -217,14 +262,33 @@ impl Tracker {
         lk(&self.s).stop
     }
 
-    pub fn set_offset(&self, hz: &Value) {
+    /// Move within the passband. Refused when it would take the uplink off the satellite segments: split stays right.
+    pub fn set_offset(&self, app: &AppState, hz: &Value) -> R<()> {
         let n = js_number(hz);
         let n = if n.is_nan() { 0.0 } else { n };
-        lk(&self.s).offset = jsutil::round(n).clamp(-100_000.0, 100_000.0);
+        let n = jsutil::round(n).clamp(-100_000.0, 100_000.0);
+        let now = clock_ms(app);
+        let up = |off: Option<f64>| {
+            off.map_or_else(|| self.compute(app, now), |o| self.compute_at(app, now, o))
+                .is_some_and(|x| x.up.is_some())
+        };
+        if up(None) && !up(Some(n)) {
+            return bad(format!(
+                "an offset of {} Hz would move the uplink off the satellite band",
+                ns(n)
+            ));
+        }
+        lk(&self.s).offset = n;
+        Ok(())
     }
 
     /// Frequencies for a moment; None when the elements or the observer are gone.
     fn compute(&self, app: &AppState, at: i64) -> Option<Now> {
+        let off = lk(&self.s).offset;
+        self.compute_at(app, at, off)
+    }
+
+    fn compute_at(&self, app: &AppState, at: i64, off: f64) -> Option<Now> {
         let c = db(app).ok()?;
         let version = format!(
             "{:?},{:?}",
@@ -236,11 +300,17 @@ impl Tracker {
             let t = load_tle(&c)?.into_iter().find(|t| t.norad == self.norad)?;
             let txs = load_transmitters(&c)?.remove(&t.norad).unwrap_or_default();
             let info = sat_info(&t, &txs, &crate::sats::active(app))?;
-            *data = Some(SatData {
-                version,
-                rec: twoline2satrec(&t.line1, &t.line2),
-                info,
-                txs,
+            let rec = twoline2satrec(&t.line1, &t.line2);
+            // the frequencies stay those of the pass as it was armed: a download in the middle of it must not move the
+            // transmitter
+            *data = Some(match data.take() {
+                Some(d) => SatData { version, rec, ..d },
+                None => SatData {
+                    version,
+                    rec,
+                    info,
+                    txs,
+                },
             });
         }
         let d = data.as_mut()?;
@@ -257,6 +327,7 @@ impl Tracker {
                     set: None,
                 }),
                 up: None,
+                refused: None,
                 tone: None,
             });
         }
@@ -269,7 +340,6 @@ impl Tracker {
                 .find(|x| x["description"] == want.as_str())
         });
         let p = followed.or(primary);
-        let off = lk(&self.s).offset;
         let invert = p.is_some_and(|p| p["invert"] == true);
         let linear = d.info["kind"] == "Linear";
         // an inverting linear transponder turns the sideband around: its uplink is LSB unless SatNOGS names a mode
@@ -306,11 +376,14 @@ impl Tracker {
         let tone = has_up
             .then(|| uplink_tone(p.and_then(|p| p["description"].as_str()).unwrap_or("")))
             .flatten();
+        let up = side("uplink", true, if invert { -off } else { off });
+        let refused = up.as_ref().map(|u| u.nominal).filter(|n| !uplink_ok(*n));
         Some(Now {
             az: l.az,
             el: l.el,
             down: side("downlink", false, off),
-            up: side("uplink", true, if invert { -off } else { off }),
+            up: up.filter(|_| refused.is_none()),
+            refused,
             tone,
         })
     }
@@ -326,6 +399,8 @@ impl Tracker {
     ) -> Result<(), End> {
         let mut last_up = 0.0;
         let mut mode_done = false;
+        let mut up_done = false;
+        let mut split_on = false;
         let mut ptt_fails = 0;
         let cmd = |x: &str| -> Result<w1giv_core::radio::Reply, End> {
             if self.stopping() {
@@ -424,7 +499,22 @@ impl Tracker {
                     })?,
                 );
             }
-            lk(&self.s).status = "tracking";
+            {
+                let mut s = lk(&self.s);
+                s.status = "tracking";
+                if let Some(hz) = f.refused {
+                    s.note = Some(format!(
+                        "The uplink {} MHz is outside the segments for satellites (97.209), so it is not set. Do not transmit: the radio would send on the wrong frequency.",
+                        to_fixed(hz / 1e6, 3)
+                    ));
+                } else if s
+                    .note
+                    .as_deref()
+                    .is_some_and(|n| n.starts_with("The uplink "))
+                {
+                    s.note = None;
+                }
+            }
             let mut ptt_bad = false;
             let mut receiving = || -> Result<bool, End> {
                 if self.stopping() {
@@ -457,13 +547,20 @@ impl Tracker {
                     tx = true;
                 }
             }
+            if up.as_ref().is_some_and(|u| {
+                last_up != 0.0
+                    && (u.hz - last_up).abs() < min_step(u.mode.as_deref().unwrap_or("FM"))
+            }) {
+                lk(&self.s).step_taken(); // the last one accepted is right again
+            }
             if let Some(u) = up.filter(|u| {
                 !tx && split != Some(false)
                     && (u.hz - last_up).abs() >= min_step(u.mode.as_deref().unwrap_or("FM"))
             }) {
                 let sent = (|| -> Result<(), End> {
-                    if !mode_done {
+                    if !up_done {
                         cmd("S 1 VFOB")?;
+                        split_on = true;
                         if let Some(m) = &u.mode
                             && let Err(End::Stopped) = cmd(&format!("X {m} 0"))
                         {
@@ -503,12 +600,14 @@ impl Tracker {
                             let _ = c.command("V VFOA");
                             out?;
                         }
+                        up_done = true;
                     }
                     if receiving()? {
                         cmd(&format!("I {}", ns(u.hz)))?;
                         let mut s = lk(&self.s);
                         s.split = Some(true);
                         last_up = u.hz;
+                        s.step_taken();
                         if let Some(side) = s.up.as_mut() {
                             side.set = Some(u.hz);
                         }
@@ -519,10 +618,27 @@ impl Tracker {
                 })();
                 match sent {
                     Ok(()) => {}
+                    Err(End::Rig(e)) if e.said_no() && last_up != 0.0 => {
+                        // it took the uplink before: split stays on the last one, and the next step tries again
+                        let mut s = lk(&self.s);
+                        if !s.step_refused() {
+                            s.before = s.note.take();
+                        }
+                        s.note = Some(format!(
+                            "{STEP_REFUSED} of the uplink, so it is still on {} MHz. It is tried again.",
+                            to_fixed(last_up / 1e6, 4)
+                        ));
+                    }
                     Err(End::Rig(e)) if e.said_no() => {
+                        // in split with the old frequency on the transmit VFO: out of it again
+                        let off = split_on.then(|| c.command("S 0 VFOA").is_ok());
                         let mut s = lk(&self.s);
                         s.split = Some(false);
-                        s.note = Some("The rig refused split, so only the downlink is tracked; set the uplink by hand.".into());
+                        s.note = Some(match off {
+                            None => "The rig refused split, so only the downlink is tracked; set the uplink by hand.",
+                            Some(true) => "The rig refused the uplink frequency, so split is off again and only the downlink is tracked; set the uplink by hand.",
+                            Some(false) => "The rig refused the uplink frequency and stayed in split. Do not transmit: it would send on the old frequency of VFO B.",
+                        }.into());
                     }
                     Err(e) => return Err(e),
                 }
@@ -576,6 +692,7 @@ impl Tracker {
         drop(lease);
         {
             let mut s = lk(&self.s);
+            s.step_taken();
             if error.is_some() {
                 s.status = "error";
             } else if s.status != "done" {
@@ -789,6 +906,7 @@ pub fn arm(app: &Arc<AppState>, b: &Map<String, Value>) -> R<Value> {
             status: "waiting",
             error: None,
             note: None,
+            before: None,
             az: None,
             el: None,
             down: None,
@@ -809,4 +927,37 @@ pub fn arm(app: &Arc<AppState>, b: &Map<String, Value>) -> R<Value> {
     let app = app.clone();
     std::thread::spawn(move || tr.run(&app, lease));
     Ok(answer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::uplink_ok;
+
+    #[test]
+    fn an_uplink_is_only_ever_an_amateur_satellite_one() {
+        for hz in [145.99e6, 435.25e6, 438e6, 29.4e6, 21.3e6, 18.1e6, 1268e6] {
+            assert!(uplink_ok(hz), "{hz}");
+        }
+        for hz in [
+            121.5e6,
+            156.8e6,
+            155.1e6,
+            162.55e6,
+            440e6,
+            432.15e6,
+            438.01e6,
+            146.94e6,
+            1275e6,
+            50.1e6,
+            7.1e6,
+            14.1e6,
+            40.68e6,
+            0.0,
+            f64::NAN,
+            f64::INFINITY,
+            -1.0,
+        ] {
+            assert!(!uplink_ok(hz), "{hz}");
+        }
+    }
 }

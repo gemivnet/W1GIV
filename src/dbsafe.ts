@@ -5,6 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { statfsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Log } from './db.js';
+import { LOG, readBytes } from './net.js';
 
 /** How long the server's own connection may block on a lock (the CLI waits longer: src/db.ts). */
 export const SERVER_BUSY_MS = 40;
@@ -78,9 +79,10 @@ export async function writable(log: Log, ms = 30_000): Promise<boolean> {
 /** fetch, whose answer comes back when nothing else holds the log: what is written after it goes in. */
 export const patientFetch = (log: Log, fetchImpl: typeof fetch = fetch): typeof fetch => async (url, init) => {
   const res = await fetchImpl(url, init);
-  const body = await res.arrayBuffer();
+  // the largest honest answer (a LoTW report); each caller holds its own to its own limit
+  const body = await readBytes(res, LOG);
   await writable(log);
-  return new Response([101, 204, 205, 304].includes(res.status) ? null : body, { status: res.status, statusText: res.statusText, headers: res.headers });
+  return new Response([101, 204, 205, 304].includes(res.status) ? null : new Uint8Array(body), { status: res.status, statusText: res.statusText, headers: res.headers });
 };
 
 /** Many writes, a few at a time: one transaction per chunk, with the event loop (and other processes) let in between. */

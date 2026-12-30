@@ -51,7 +51,7 @@ async fn a_call_made_in_wsjtx_ends_the_cq_run() {
     }
     let o = ours(&[], "").await;
     o.connect(&idle()).await;
-    assert_eq!(o.call("GET", "/api/wsjtx/watching", None).await.0, 200);
+    assert_eq!(o.call("POST", "/api/wsjtx/watching", None).await.0, 200);
     ok(
         &o,
         "/api/wsjtx/freetext",
@@ -90,7 +90,7 @@ async fn no_power_out_twice_restarts_wsjtx() {
     let o = ours(&[("RIGS_POLL_MS", "100")], "").await;
     o.rig.set(|r| r.watts = 0.0);
     o.connect(&idle()).await;
-    assert_eq!(o.call("GET", "/api/wsjtx/watching", None).await.0, 200);
+    assert_eq!(o.call("POST", "/api/wsjtx/watching", None).await.0, 200);
     for _ in 0..2 {
         o.rig.set(|r| {
             r.ptt = 1;

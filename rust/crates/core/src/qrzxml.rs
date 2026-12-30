@@ -3,6 +3,7 @@
 
 use crate::jsutil;
 use serde_json::{Map, Value};
+use std::collections::HashMap;
 
 /// One reply.
 #[derive(Debug, Default, PartialEq)]
@@ -47,19 +48,33 @@ fn block<'a>(tag: &str, s: &'a str) -> Option<&'a str> {
 fn tags(s: &str) -> Map<String, Value> {
     let mut out = Map::new();
     let b = s.as_bytes();
-    let mut i = 0;
-    while let Some(p) = s[i..].find('<') {
-        let at = i + p;
-        let mut e = at + 1;
+    let word = |from: usize| {
+        let mut e = from;
         while e < b.len() && (b[e].is_ascii_alphanumeric() || b[e] == b'_') {
             e += 1;
         }
+        e
+    };
+    // where each name closes, found once: searching the rest for every open tag grows with the square of the answer
+    let mut closes: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (at, _) in s.match_indices("</") {
+        let e = word(at + 2);
+        if e > at + 2 && b.get(e) == Some(&b'>') {
+            closes.entry(&s[at + 2..e]).or_default().push(at);
+        }
+    }
+    let mut i = 0;
+    while let Some(p) = s[i..].find('<') {
+        let at = i + p;
+        let e = word(at + 1);
         if e > at + 1 && e < b.len() && b[e] == b'>' {
             let name = &s[at + 1..e];
-            let close = format!("</{name}>");
-            if let Some(n) = s[e + 1..].find(&close) {
-                out.insert(name.into(), decode(&s[e + 1..e + 1 + n]).into());
-                i = e + 1 + n + close.len();
+            let found = closes
+                .get(name)
+                .and_then(|c| c.get(c.partition_point(|&p| p <= e)));
+            if let Some(&end) = found {
+                out.insert(name.into(), decode(&s[e + 1..end]).into());
+                i = end + name.len() + 3;
                 continue;
             }
         }
@@ -106,5 +121,15 @@ mod tests {
         assert_eq!(r.callsign, None);
         assert_eq!(parse_qrz("<html>"), QrzReply::default());
         assert_eq!(parse_qrz("<Callsign></Callsign>").callsign, None);
+    }
+
+    /// Tags that never close once made each scan the rest of the answer: two megabytes took hours.
+    #[test]
+    fn unclosed_tags_do_not_take_for_ever() {
+        let open: String = (0..200_000).map(|i| format!("<a{i}>")).collect();
+        let xml = format!("<Callsign><call>K1ABC</call>{open}</Callsign>");
+        let t = std::time::Instant::now();
+        assert_eq!(parse_qrz(&xml).callsign.unwrap()["call"], "K1ABC");
+        assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
     }
 }

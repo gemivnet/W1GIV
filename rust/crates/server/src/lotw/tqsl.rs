@@ -360,8 +360,9 @@ fn sign_in(
         .mime_str("application/octet-stream")
         .map_err(|e| SyncError(e.to_string()))?;
     let form = reqwest::blocking::multipart::Form::new().part("upfile", part);
-    let client = crate::http::blocking()
-        .timeout(Duration::from_secs(120))
+    let time = Duration::from_secs(120);
+    let client = crate::http::secret_blocking()
+        .timeout(time)
         .build()
         .map_err(|e| SyncError(e.to_string()))?;
     let res = client
@@ -382,13 +383,13 @@ fn sign_in(
         }
         Ok(res) => {
             let status = res.status();
-            text = match res.bytes() {
+            text = match crate::http::read_blocking(res, crate::http::SMALL, time) {
                 Ok(b) => String::from_utf8_lossy(&b).into_owned(),
                 Err(e) => {
                     return Ok(fail(
                         tqsl_exit(11).unwrap().into(),
                         11,
-                        format!("{sign_out}\n{}", net_error(&e)),
+                        format!("{sign_out}\n{}", e.words(net_error)),
                     ));
                 }
             };

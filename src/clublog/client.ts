@@ -9,6 +9,7 @@
 
 import { LockLost } from '../locks.js';
 import { USER_AGENT } from '../qrzlog/client.js';
+import { LOG, readText, secretFetch } from '../net.js';
 
 export const CLUBLOG_API = process.env.CLUBLOG_API_URL || 'https://clublog.org/api/v1';
 
@@ -24,17 +25,17 @@ export function redact(s: string, token: string): string {
 export async function clublogRequest<T>(token: string, method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown, fetchImpl: typeof fetch = fetch): Promise<T> {
   let res: Response;
   try {
-    res = await fetchImpl(`${CLUBLOG_API}${path}`, {
+    res = await secretFetch(`${CLUBLOG_API}${path}`, {
       method,
       headers: { Authorization: `Bearer ${token}`, 'User-Agent': USER_AGENT, Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(60_000),
-    });
+    }, fetchImpl);
   } catch (e) {
     if (e instanceof LockLost) throw e;
     throw new ClublogError(`Club Log did not answer: ${redact((e as Error).message, token)}`, 0);
   }
-  const text = await res.text();
+  const text = await readText(res, LOG);
   let json: unknown;
   try { json = text ? JSON.parse(text) : undefined; } catch { json = undefined; }
   if (!res.ok) {

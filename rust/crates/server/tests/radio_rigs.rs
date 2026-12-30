@@ -1560,3 +1560,86 @@ safety!(a_tracker_armed_on_a_keyed_radio_changes_nothing, {
     assert!(sent.is_empty(), "sent to a keyed radio: {sent:?}");
     o.side.call("POST", "/api/sats/track/stop", None).await;
 });
+
+/// A linear transponder with its uplink near the end of the band: split and sideband are set before the uplink whenever
+/// it comes in, an offset that would take it out is refused, and one outside for good is not set and says so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_uplink_is_set_only_on_the_satellite_segments_and_never_without_split() {
+    if skip() {
+        return;
+    }
+    let now = during_a_pass().await;
+    let o = ours(&[("W1GIV_FAKE_NOW", now.as_str())]).await;
+    for (lo, hi, offset, ok) in [
+        (438_030_000i64, 438_090_000i64, 80_000, 200),
+        (437_950_000, 438_010_000, -90_000, 422),
+        (432_125_000, 432_175_000, 1000, 200),
+    ] {
+        o.side.sql("DELETE FROM sats_tx");
+        o.side.sql("DELETE FROM sats_tle");
+        let e = ELEMENTS
+            .replace("\"FM repeater\"", "\"T\"")
+            .replace("Transceiver", "Transponder")
+            .replace(
+                "\"mode\":\"FM\",\"uplinkMode\":\"FM\"",
+                "\"mode\":\"USB\",\"uplinkMode\":null",
+            )
+            .replace(
+                "\"uplinkLow\":145990000,\"uplinkHigh\":null",
+                &format!("\"uplinkLow\":{lo},\"uplinkHigh\":{hi}"),
+            )
+            .replace(
+                "\"downlinkLow\":437800000,\"downlinkHigh\":null,\"invert\":false",
+                "\"downlinkLow\":145900000,\"downlinkHigh\":145960000,\"invert\":true",
+            );
+        o.side.sql(&e);
+        o.side.rig.reset();
+        let from = o.side.rig.log().len();
+        let get = async || o.side.call("GET", "/api/sats/track", None).await.1;
+        let body = json!({"norad": 25544, "intervalS": 1});
+        assert_eq!(
+            o.side.call("POST", "/api/sats/track", Some(body)).await.0,
+            200
+        );
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        while !get().await.contains("\"lastAt\":\"") {
+            assert!(std::time::Instant::now() < end, "never tracked");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let first = get().await;
+        if ok == 200 {
+            assert!(first.contains("not set. Do not transmit"), "{first}");
+            assert!(
+                !changes(&o.side.rig, from)
+                    .iter()
+                    .any(|c| c.starts_with("I ") || c.starts_with("S 1"))
+            );
+        }
+        let r = o
+            .side
+            .call("PUT", "/api/sats/track", Some(json!({"offsetHz": offset})))
+            .await;
+        assert_eq!(r.0, ok, "{lo}: {r:?}");
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        let (cmds, state) = (changes(&o.side.rig, from), get().await);
+        if lo == 432_125_000 {
+            assert!(state.contains("\"up\":null"), "{state}");
+        } else {
+            let at = cmds
+                .iter()
+                .position(|c| c.starts_with("I "))
+                .expect("an uplink");
+            for x in ["S 1 VFOB", "X LSB 0"] {
+                assert!(
+                    cmds[..at].iter().any(|c| c == x),
+                    "{x} before the uplink: {cmds:?}"
+                );
+            }
+            assert!(
+                state.contains("\"split\":true") && !state.contains("Do not transmit"),
+                "{state}"
+            );
+        }
+        o.side.call("POST", "/api/sats/track/stop", None).await;
+    }
+}

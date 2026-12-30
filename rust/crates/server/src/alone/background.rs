@@ -87,8 +87,16 @@ async fn get(
 }
 
 /// `res.text()`: UTF-8 whatever the headers say, without a byte order mark.
-async fn text(res: reqwest::Response) -> Result<String, String> {
-    let b = res.bytes().await.map_err(unanswered)?;
+async fn text(res: reqwest::Response, max: usize) -> Result<String, String> {
+    let b = crate::http::read(res, max).await.map_err(|e| {
+        e.words(|e| {
+            if e.is_timeout() {
+                "The operation was aborted due to timeout".into()
+            } else {
+                "fetch failed".into()
+            }
+        })
+    })?;
     let t = String::from_utf8_lossy(&b);
     Ok(t.strip_prefix('\u{feff}').unwrap_or(&t).to_string())
 }
@@ -171,7 +179,7 @@ async fn cty(app: &Arc<AppState>) -> Result<(), String> {
         .get("last-modified")
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    let body = text(res).await?;
+    let body = text(res, crate::http::FEED).await?;
     blocking(app, move |a| {
         let file = Cty::new(&body);
         if file.size() < 300 || file.resolve("W1AW").is_none_or(|r| r.dxcc != 291.0) {
@@ -260,7 +268,7 @@ async fn read_sheet(app: &Arc<AppState>, place: &str) -> Result<String, String> 
     if html {
         return Err("got a web page, not CSV (is the sheet still published?)".into());
     }
-    text(res).await
+    text(res, crate::http::FEED).await
 }
 
 fn mark_ok(
@@ -435,7 +443,7 @@ async fn ecfr(app: &Arc<AppState>, base: &str, now: i64) -> Result<(), String> {
         if !res.status().is_success() {
             return Err(format!("eCFR answered HTTP {}", res.status().as_u16()));
         }
-        text(res).await
+        text(res, crate::http::BIG).await
     };
     let titles = fetch(format!("{base}/api/versioner/v1/titles.json")).await?;
     let titles: Value = serde_json::from_str(&titles).map_err(|e| e.to_string())?;
@@ -564,7 +572,8 @@ async fn wspr_rows(app: &Arc<AppState>, query: &str, secs: u64) -> Result<Vec<Ve
     if !res.status().is_success() {
         return Err(format!("wspr.live answered HTTP {}", res.status().as_u16()));
     }
-    let body: Value = serde_json::from_str(&text(res).await?).map_err(|e| e.to_string())?;
+    let body: Value =
+        serde_json::from_str(&text(res, crate::http::FEED).await?).map_err(|e| e.to_string())?;
     Ok(body["data"]
         .as_array()
         .into_iter()

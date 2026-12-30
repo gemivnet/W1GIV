@@ -86,6 +86,10 @@ impl RadioSide for Hub {
         let _ = super::state_set(&self.app, "wsjtx.boosted", &v);
     }
 
+    fn crowded(&self) -> bool {
+        self.look(|i, cx| i.crowded(cx.now))
+    }
+
     fn status(&self) -> Option<WsjtxStatus> {
         self.look(|i, cx| {
             i.listed().into_iter().find_map(|k| {

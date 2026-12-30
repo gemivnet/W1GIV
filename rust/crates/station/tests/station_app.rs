@@ -1975,3 +1975,46 @@ fn the_nanovna_port_asks_for_the_read_buffer_host_ps1_asks_for() {
     let rs = include_str!("../src/platform/windows/serial.rs");
     assert!(rs.contains("SetupComm(HANDLE(p.as_raw_handle()), 1 << 20,"));
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn agent_the_installer_is_started_as_a_step_the_watch_waits_out_unless_the_radio_may_transmit()
+ {
+    use sha2::{Digest, Sha256};
+    let c = agent_with(|_, _| Reply::Json(hello_json(&hello()))).await;
+    let key = test_key(9);
+    c.a.st().release_key = public_key_pem(&key.verifying_key().to_bytes());
+    let exe = b"not a program".to_vec();
+    let sum: String = Sha256::digest(&exe)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let sums = format!("{sum}  W1GIV-Station-Rust-Setup-1.3.0.exe\n");
+    let sig = STANDARD.encode(key.sign(sums.as_bytes()).to_bytes());
+    let host = fake_server(Arc::new(move |path, _| {
+        let body = if path.ends_with(".sig") {
+            sig.clone().into_bytes()
+        } else if path.ends_with("SUMS") {
+            sums.clone().into_bytes()
+        } else {
+            exe.clone()
+        };
+        Reply::Status(200, body)
+    }))
+    .await;
+    // the watch's end of the pipe, written down
+    let said = c.home.path().join("pipe");
+    let mut cat = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!("cat > '{}'", said.display()))
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    c.a.beat.attach(cat.stdin.take());
+    let _ = c.a.update_windows("1.3.0", &host.url()).await;
+    c.a.st().may_be_keyed = true;
+    let _ = c.a.update_windows("1.3.0", &host.url()).await;
+    c.a.beat.attach(None);
+    cat.wait().unwrap();
+    assert_eq!(std::fs::read_to_string(said).unwrap(), "L.");
+}

@@ -49,7 +49,6 @@ enum Job {
     Resend {
         then: Marks,
         auto: bool,
-        all: Vec<usize>,
     },
     Swr,
 }
@@ -124,6 +123,7 @@ pub struct World {
     no_power_band: Option<String>,
     hold_asked_at: f64,
     replied_at: f64,
+    clock_at: f64,
     halted_at: f64,
     job_at: f64,
     halts: u64,
@@ -173,6 +173,7 @@ impl World {
             no_power_band: None,
             hold_asked_at: f64::NEG_INFINITY,
             replied_at: f64::NEG_INFINITY,
+            clock_at: f64::NEG_INFINITY,
             halted_at: f64::NEG_INFINITY,
             job_at: f64::NEG_INFINITY,
             halts: 0,
@@ -248,6 +249,7 @@ impl World {
         let Some(m) = codec::parse(bytes) else { return };
         let now = self.now;
         let id = m.id().to_string();
+        self.settle_clock();
         for s in &mut self.slots {
             if s.listed && link::forgotten(&s.inst, now) {
                 s.listed = false;

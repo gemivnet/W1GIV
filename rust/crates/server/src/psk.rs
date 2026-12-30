@@ -11,7 +11,7 @@ use crate::routes::write::WRITE_LOCK;
 use crate::state::AppState;
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, Hasher};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -215,7 +215,9 @@ async fn query(app: &AppState, query: &str, timeout: u64) -> Result<String, Stri
             res.status().as_u16()
         ));
     }
-    let bytes = res.bytes().await.map_err(|e| transport_error(&e))?;
+    let bytes = crate::http::read(res, crate::http::FEED)
+        .await
+        .map_err(|e| e.words(transport_error))?;
     let text = String::from_utf8_lossy(&bytes);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     if !text.contains("<receptionReports") {
@@ -520,16 +522,56 @@ fn store_spot(
     Ok(())
 }
 
+/// A report on the feed is about 250 bytes; one far past that is not a report.
+const MAX_SPOT: usize = 2048;
+const MAX_QUEUED: usize = 20_000;
+const MAX_QUEUED_BYTES: usize = 4 << 20;
+
+/// The spots waiting to be stored, limited by count and by size.
+#[derive(Default)]
+struct Queue {
+    spots: VecDeque<String>,
+    bytes: usize,
+}
+
+impl Queue {
+    fn push(&mut self, payload: &[u8]) {
+        if payload.len() > MAX_SPOT || self.spots.len() >= MAX_QUEUED {
+            return;
+        }
+        let s = String::from_utf8_lossy(payload).into_owned();
+        if self.bytes + s.len() > MAX_QUEUED_BYTES {
+            return;
+        }
+        self.bytes += s.len();
+        self.spots.push_back(s);
+    }
+
+    /// The first `n` are in the log.
+    fn stored(&mut self, n: usize) {
+        for s in self.spots.drain(..n) {
+            self.bytes -= s.len();
+        }
+    }
+}
+
 /// Every two seconds the spots gathered go in, 300 to a transaction and up to 10 transactions a turn (`storeQueue`).
 /// What does not fit, or meets a busy log, stays queued; with no live station everything waits.
-async fn flush(app: Arc<AppState>, queue: Arc<Mutex<Vec<String>>>) {
+async fn flush(app: Arc<AppState>, queue: Arc<Mutex<Queue>>) {
     let seen = Arc::new(Mutex::new(OnBand::new()));
     loop {
         tokio::time::sleep(Duration::from_secs(2)).await;
         let Some(st) = station(&app).0 else { continue };
         for _ in 0..10 {
             // only this task takes from the queue, so what is copied here is still at its head afterwards
-            let batch: Vec<String> = queue.lock().unwrap().iter().take(300).cloned().collect();
+            let batch: Vec<String> = queue
+                .lock()
+                .unwrap()
+                .spots
+                .iter()
+                .take(300)
+                .cloned()
+                .collect();
             if batch.is_empty() {
                 break;
             }
@@ -559,7 +601,7 @@ async fn flush(app: Arc<AppState>, queue: Arc<Mutex<Vec<String>>>) {
                 }
                 eprintln!("psk live: {e}");
             }
-            queue.lock().unwrap().drain(..n);
+            queue.lock().unwrap().stored(n);
         }
     }
 }
@@ -592,7 +634,7 @@ async fn connection(
     host: &str,
     port: u16,
     list: &[String],
-    queue: &Mutex<Vec<String>>,
+    queue: &Mutex<Queue>,
     up: &mut Option<i64>,
 ) -> Option<String> {
     let keepalive = Duration::from_secs(u64::from(mqtt::KEEPALIVE_S));
@@ -653,10 +695,7 @@ async fn connection(
                     } else if p.kind == 3 {
                         let Some(payload) = mqtt::payload(p.flags, &p.body) else { continue };
                         set_live(app, |l| l.last_message = Some(iso_from_ms(now_ms())));
-                        let mut q = queue.lock().unwrap();
-                        if q.len() < 20_000 {
-                            q.push(String::from_utf8_lossy(payload).into_owned());
-                        }
+                        queue.lock().unwrap().push(payload);
                     }
                 }
             }
@@ -676,7 +715,7 @@ async fn connection(
 }
 
 /// `subscribe` of `digital/mqtt.ts`: stays connected, slower to come back each time.
-async fn follow(app: Arc<AppState>, host: String, port: u16, queue: Arc<Mutex<Vec<String>>>) {
+async fn follow(app: Arc<AppState>, host: String, port: u16, queue: Arc<Mutex<Queue>>) {
     let (min, max) = (10_000.0f64, 15.0 * 60_000.0);
     let mut wait = min;
     loop {
@@ -727,7 +766,7 @@ pub fn start(app: &Arc<AppState>) {
             .filter(|p| p.fract() == 0.0 && *p >= 1.0 && *p <= 65535.0)
             .map_or(1883, |p| p as u16);
         app.psk.lock().unwrap().live = Some(Sub::default());
-        let queue = Arc::new(Mutex::new(vec![]));
+        let queue = Arc::new(Mutex::new(Queue::default()));
         tokio::spawn(follow(app.clone(), host, port, queue.clone()));
         tokio::spawn(flush(app.clone(), queue));
     }
@@ -752,4 +791,28 @@ pub fn start(app: &Arc<AppState>) {
             tokio::time::sleep(Duration::from_millis(every)).await;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 20,000 packets of 64 KB each were once held: more than a gigabyte.
+    #[test]
+    fn the_queue_is_limited_in_bytes() {
+        let mut q = Queue::default();
+        q.push(&vec![b'x'; 2049]);
+        assert!(q.spots.is_empty());
+        for _ in 0..30_000 {
+            q.push(&[b'x'; 2048]);
+        }
+        assert_eq!((q.spots.len(), q.bytes), (2048, 4 << 20));
+        q.stored(48);
+        assert_eq!((q.spots.len(), q.bytes), (2000, 2000 * 2048));
+        let mut q = Queue::default();
+        for _ in 0..30_000 {
+            q.push(b"{}");
+        }
+        assert_eq!(q.spots.len(), 20_000);
+    }
 }

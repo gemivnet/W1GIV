@@ -11,8 +11,8 @@
 //   PUT    /api/station/agents/:id       (page) { name?, config? }
 //   DELETE /api/station/agents/:id       (page) unpair: its token stops working
 //
-// The token proves which station computer is talking; the helper endpoints it uses besides these (/api/wsjtx/audio,
-// /api/noise/audio, /api/vna/agent) keep the server's usual rules, so pairing never opens anything that was closed.
+// The token proves which station computer is talking. The helper endpoints it uses besides these (HELPER_PATHS) need it
+// too once a computer is paired: what they answer (press Enable Tx, a job for the analyzer) is for that computer only.
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import type { Log } from '../db.js';
 import type { Station } from '../config.js';
@@ -87,6 +87,15 @@ export function pair(log: Log, b: { code?: unknown; name?: unknown; platform?: u
     .run(name, hash(token), now(), String(b.platform ?? '').slice(0, 20), host, String(b.version ?? '').slice(0, 40));
   log.event('station', true, `station computer paired: ${name}`);
   return { id: Number(r.lastInsertRowid), token, name };
+}
+
+const NOT_PAIRED = 'this station computer is not paired with this server (or was unpaired): pair it again';
+/** What only the station app sends. */
+export const HELPER_PATHS = ['/api/wsjtx/audio', '/api/noise/audio', '/api/vna/agent', '/api/vna/agent/result'];
+/** Why a request to one of them is refused, or null. Without a paired computer (the old scripts) they stay open. */
+export function helperRefused(log: Log, path: string, authorization: string | string[] | undefined): string | null {
+  if (!HELPER_PATHS.includes(path) || agentOf(log, authorization)) return null;
+  return log.db.prepare('SELECT 1 FROM station_agents LIMIT 1').get() ? NOT_PAIRED : null;
 }
 
 interface AgentRow { id: number; name: string; token_hash: string; created_at: string; last_seen: string | null; version: string | null; platform: string | null; host: string | null; report: string | null; config: string }
@@ -238,14 +247,14 @@ export const station: Feature = {
     {
       method: 'POST', path: '/api/station/hello', handle: async (c) => {
         const agent = agentOf(c.log, c.req.headers.authorization);
-        if (!agent) return new Reply(401, { error: 'this station computer is not paired with this server (or was unpaired): pair it again' });
+        if (!agent) return new Reply(401, { error: NOT_PAIRED });
         return hello(c.log, agent, await obj(c), VERSION, c.cfg.stations);
       },
     },
     {
       // the station app's link check: answered at once, nothing written, so a quiet station still knows the server is there
       method: 'POST', path: '/api/station/beat', handle: (c) => agentOf(c.log, c.req.headers.authorization)
-        ? { ok: true } : new Reply(401, { error: 'this station computer is not paired with this server (or was unpaired): pair it again' }),
+        ? { ok: true } : new Reply(401, { error: NOT_PAIRED }),
     },
     { method: 'GET', path: '/api/station/agents', handle: ({ log }) => ({ agents: agentsJson(log), server: { version: VERSION }, idle: stationIdle(log) }) },
     {
