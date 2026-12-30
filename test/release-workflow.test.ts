@@ -77,3 +77,51 @@ test('installer: host.ps1 goes in before the program, a held file or session 0 e
   assert.match(prepare, /Replaceable\('host\.ps1'\) or not Replaceable\('w1giv-station\.exe'\)/);
   assert.match(readFileSync(join(root, 'rust/STATION-SWITCH.md'), 'utf8'), /Register-ScheduledTask .* -Force/);
 });
+
+test('release: the tag stays on the tested commit, and what merged meanwhile is joined', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'w1giv-push-'));
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+  const git = (at: string, ...a: string[]) => {
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: join(dir, at), encoding: 'utf8', env });
+    assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  const commit = (at: string, files: Record<string, string>, m: string) => { for (const [f, t] of Object.entries(files)) writeFileSync(join(dir, at, f), t); git(at, 'add', '-A'); git(at, 'commit', '-qm', m); return git(at, 'rev-parse', 'HEAD'); };
+  const push = (tag: string) => spawnSync('sh', [join(root, 'scripts/release-push.sh'), join(dir, 'main.git'), tag], { cwd: join(dir, 'release'), encoding: 'utf8',
+    env: { ...env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' } });
+  const pkg = (version: string, dep: string) => `{\n  "name": "w1giv",\n  "version": "${version}",\n  "type": "module",\n  "main": "x",\n  "bin": "y",\n  "dependencies": {\n    "a": "${dep}"\n  }\n}\n`;
+  try {
+    git('.', 'init', '-q', '--bare', '-b', 'main', 'main.git');
+    git('.', 'clone', '-q', 'main.git', 'work');
+    git('work', 'checkout', '-qb', 'main');
+    commit('work', { 'package.json': pkg('1.0.0', '1'), 'CHANGELOG.md': 'old\n', 'code.ts': 'a\n' }, 'first');
+    git('work', 'push', '-q', 'origin', 'main');
+    git('.', 'clone', '-q', 'main.git', 'release');
+    const release = (v: string) => { const c = commit('release', { 'package.json': pkg(v, '1'), 'CHANGELOG.md': `${v}\nold\n` }, `chore(release): v${v}`); git('release', 'tag', '-a', `v${v}`, '-m', v); return c; };
+    // nothing merged meanwhile: main is the release commit itself
+    const one = release('1.0.1');
+    assert.equal(push('v1.0.1').status, 0);
+    assert.equal(git('main.git', 'rev-parse', 'main'), one);
+    // an update merges while the tests run
+    const two = release('1.0.2');
+    git('work', 'pull', '-q', 'origin', 'main');
+    const late = commit('work', { 'package.json': pkg('1.0.1', '2'), 'code.ts': 'b\n' }, 'an update');
+    git('work', 'push', '-q', 'origin', 'main');
+    assert.equal(push('v1.0.2').status, 0);
+    assert.equal(git('main.git', 'rev-parse', 'v1.0.2^{commit}'), two, 'the tag is on what was tested');
+    assert.equal(git('main.git', 'show', 'main:package.json'), pkg('1.0.2', '2').trim());
+    assert.equal(git('main.git', 'show', 'main:code.ts'), 'b');
+    // the next release still finds the late one
+    assert.equal(git('main.git', 'describe', '--tags', '--abbrev=0', 'main'), 'v1.0.2');
+    assert.ok(git('main.git', 'log', '--first-parent', '--format=%H', 'v1.0.2..main').split('\n').includes(late));
+    // a merge that does not fit leaves both alone
+    git('release', 'checkout', '-q', '--detach', git('main.git', 'rev-parse', 'main'));
+    release('1.0.3');
+    git('work', 'pull', '-q', 'origin', 'main');
+    const now = commit('work', { 'CHANGELOG.md': 'another\n' }, 'the same lines');
+    git('work', 'push', '-q', 'origin', 'main');
+    assert.notEqual(push('v1.0.3').status, 0);
+    assert.equal(git('main.git', 'rev-parse', 'main'), now);
+    assert.equal(git('main.git', 'tag', '-l', 'v1.0.3'), '');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
