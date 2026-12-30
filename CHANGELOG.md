@@ -1,5 +1,25 @@
 # w1giv
 
+## 1.18.2
+
+### Patch Changes
+
+- Bump the minor-and-patch group in /rust with 2 updates (#74)
+- Bump sha1 from 0.10.7 to 0.11.0 in /rust (#75)
+- 9644a12: Bump the minor-and-patch group with 4 updates
+- Bump the minor-and-patch group with 4 updates (#72)
+- Bump the minor-and-patch group with 5 updates (#79)
+- a0a6c6a: The published compose file runs the server read-only, without extra rights and with a memory limit, and listens on IPv4 only (or on the one address in `W1GIV_BIND`). Releases wait for the Rust tests.
+- a0a6c6a: Answers from outside services are limited in size and checked before use, redirects are followed only where they are safe, and a bad date from LoTW no longer stops later downloads.
+- a0a6c6a: Programs that only claim to be WSJT-X can do less: Enable Tx and the tuner are not pressed while two computers send as WSJT-X, the radio's own dial decides whether a band change is real, Halt goes to every sender heard in the last 10 minutes, a flood of contacts or decodes no longer fills the log, and an answer is not replied to when nobody has used a page or WSJT-X lately. Two computers of your own: name each address in W1GIV_WSJTX_ALLOW. Satellite tracking sets only uplinks on the satellite segments (not AO-7 mode B on 432 MHz), says so when it does not, and keeps the frequencies a pass was started with. Reload pages left open: an old page no longer counts as somebody being there, and a CQ run would end. Halt also stops an Enable Tx that comes on up to 5 seconds later because the press was still on its way, and a server clock set back by more than 2 seconds halts everything.
+- a0a6c6a: Once a station computer is paired, its audio, noise and NanoVNA reports are taken only with its token. The W1GIV Station app already sends it; the older helper scripts have to be replaced by the app.
+- a0a6c6a: The Linux station installer and updater now run only an image listed in the release's signed checksums, the container
+  drops its capabilities, `W1GIV_RIGCTLD_BIND` limits where rigctld is published, and the build's package checks are
+  stricter. Run the new installer once on an existing Linux station.
+- a0a6c6a: A radio's rigctld address with leading zeros (`010.0.0.1`, which a system reads as 8.0.0.1) is refused, and a radio given by name is connected to only when the name leads to a private network address.
+- a0a6c6a: The station app now stands in front of rigctld on port 4532 and passes on only rig commands, so a web page open on the radio computer cannot reach the radio, and it puts the radio back to receive if the app ends or hangs. It also stops reading a download or a server answer that grows past a limit. After the update, Windows may ask once, or need you, to allow W1GIV Station through the firewall (private networks only) before the server reaches the radio again.
+- a0a6c6a: Uploads are now limited to what an honest one holds: noise sweeps and audio, certificate files, SSTV audio and analyzer imports. Received SSTV pictures are not saved while the disk with the log has under 1 GB free.
+
 ## 1.18.1
 
 ### Patch Changes
