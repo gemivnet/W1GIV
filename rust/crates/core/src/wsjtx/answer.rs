@@ -109,10 +109,21 @@ pub fn answer(inst: &mut Instance, d: &DecodeOut, marks: Marks, now: f64) -> Ans
     if call.is_empty() {
         return out;
     }
+    let back = inst
+        .passed
+        .as_ref()
+        .filter(|p| bare(&p.wait.dx) == call)
+        .filter(|p| {
+            p.back
+                .is_some_and(|at| (0.0..2_000.0).contains(&(now - at)))
+        })
+        .map(|p| p.to.clone());
     // a Reply or Configure now would replace the rest of a contact with someone else
     if let Some(mid) = exchange_with(inst, now)
         && !mid.is_empty()
         && mid != call
+        // nothing has gone out to the one answered a moment ago instead of the station we called
+        && back.as_ref() != Some(&mid)
     {
         inst.note(
             now,
@@ -171,7 +182,8 @@ pub fn answer(inst: &mut Instance, d: &DecodeOut, marks: Marks, now: f64) -> Ans
         out.sends.push_back(Outgoing::Reply(cq));
     } else if let Some(s) = &st
         && d.to_me
-        && dx != call
+        // gone back to: WSJT-X may hold the other one already, though its Status has not said so
+        && (dx != call || back.is_some())
         && !opens_with_grid(&d.d.message)
     {
         // WSJT-X takes a report as part of our contact only from the station in its DX Call box. Without "Generate

@@ -299,6 +299,8 @@ export interface Instance {
   swrTimer?: NodeJS.Timeout;
   /** The period (HHMMSS) in which the server last answered a caller of our CQ. */
   answeredUtc?: string;
+  /** A wait given up for `to`, heard first in the same period; `back`: when the station called was gone back to. */
+  passed?: { wait: NonNullable<Instance['wait']>; utc: string; to: string; then: string; back?: number };
   /** Replies the server has sent by itself to one station since the operator last clicked. */
   autoReplies?: { dx: string; n: number };
   /** The CQ the site last sent as free text (shown for reference; any CQ this instance sends gets its first caller answered). */
@@ -937,6 +939,17 @@ export class Hub {
    * With Hold Tx Freq ticked any Reply turns it on, and one to a 73 that ends our contact leaves WSJT-X ready to key on
    * some later message (3.0.2's processMessage returns before it clears the click), so that one is never sent.
    */
+  /** Halts, jobs, clicks, stops by the server or by hand, the dial and the mode: the same text while none of them changed. */
+  private untouched(inst: Instance): string {
+    return JSON.stringify([this.halts, this.calls, inst.stops ?? 0, inst.stoppedAt ?? null, inst.haltSent ?? null, inst.status?.dialHz, inst.status?.mode]);
+  }
+
+  /** Nothing is being transmitted, was stopped or was picked since the wait was given up. */
+  private mayGoBack(inst: Instance, o: NonNullable<Instance['passed']>): boolean {
+    const st = inst.status;
+    return !!st && !st.transmitting && o.then === this.untouched(inst) && [bare(o.wait.dx), o.to].includes(bare(st.dxCall));
+  }
+
   async answer(inst: Instance, d: DecodeOut): Promise<void> {
     const st = inst.status, call = d.call ? bare(d.call) : '', cqLike = /^(CQ|CQDX|QRZ) /.test(d.message.trim().toUpperCase());
     const ready = !!st?.txEnabled && bare(st.dxCall) === call;
@@ -944,7 +957,9 @@ export class Hub {
     if (!call) return;
     // a Reply or Configure now would replace the rest of a contact with someone else (2026-12-15)
     const mid = exchangeWith(inst, clock().getTime());
-    if (mid && mid !== call) { this.note(inst, `Not sent to ${call}: it would have cut off your contact with ${mid}.`, 'warn'); return; }
+    // nothing has gone out to the one answered a moment ago instead of the station we called
+    const o = inst.passed, since = clock().getTime() - (o?.back ?? -Infinity), back = o && bare(o.wait.dx) === call && since >= 0 && since < 2000 ? o.to : null;
+    if (mid && mid !== call && mid !== back) { this.note(inst, `Not sent to ${call}: it would have cut off your contact with ${mid}.`, 'warn'); return; }
     if (theirs73) {
       if (st && bare(st.dxCall) !== call) await this.send(inst, encode.configure(inst.id, { fastMode: st.fastMode, dxCall: d.call!, generate: true }));
       return;
@@ -959,10 +974,11 @@ export class Hub {
     if (cq) await this.send(inst, encode.reply(inst.id, cq, 0));
     // WSJT-X takes a report, R-report or RR73 as part of our contact only from the station in its DX Call box; from any
     // other it starts over with a plain report (processMessage in its source; N6YYZ got one for an R-report, 2026-12-10).
+    // Gone back to a station: WSJT-X may hold the other one already, though its Status has not said so.
     // The call goes in the box without "Generate Std Msgs": in 3.0 that button also queues a click on Tx1 for after the
     // current event, which can land after our Reply has picked the R-report, so a station tail-ending with a report got
     // our grid (2026-12-12). processMessage writes the messages for the new call itself.
-    else if (st && d.toMe && bare(st.dxCall) !== call && !opensWithGrid(d.message)) await this.send(inst, encode.configure(inst.id, { fastMode: st.fastMode, dxCall: d.call! }));
+    else if (st && d.toMe && (bare(st.dxCall) !== call || back) && !opensWithGrid(d.message)) await this.send(inst, encode.configure(inst.id, { fastMode: st.fastMode, dxCall: d.call! }));
     await this.send(inst, encode.reply(inst.id, d, 0));
     if (/\s(RR)?73$/.test(d.message.trim())) await this.send(inst, encode.reply(inst.id, { ...d, message: `${d.message.trim()} ` }, 0));
     const halts = this.halts;
@@ -1450,6 +1466,13 @@ export class Hub {
     if (fresh && !d.lowConfidence && !p.toMe && inst.status) this.busyDx(inst, d.message, me, nowMs);
     if (!fresh || d.lowConfidence || !p.toMe || !p.call || !inst.status || bare(p.call) === bare(me)) return;
     const st = inst.status;
+    // The station we called answers in the same period as somebody decoded a moment earlier who is being answered: it
+    // goes first, unless a transmission has begun, anything was stopped, or he picked another station, band or mode since; a 73, theirs or ours, has ended that contact
+    const o = inst.passed;
+    if (o && o.back === undefined && o.wait.dx === p.call && o.utc === utc && !/(^|\s)73$/i.test(d.message.trim()) && !/(^|\s)73$/i.test(o.wait.last.trim()) && this.mayGoBack(inst, o) && !this.heldReason()) {
+      o.back = nowMs;
+      inst.wait = o.wait;
+    }
     // After our last allowed call: their answer turns Enable Tx back on through a Reply (a double-click on it), so
     // WSJT-X sends the next message of the exchange. Nothing is sent when both sides have already signed (73).
     const w = inst.wait;
@@ -1468,6 +1491,9 @@ export class Hub {
       const who = p.call, halts = this.halts, mine = inst.decodes.at(-1)!, calls = this.calls;
       const go = () => {
         if (this.halts !== halts || this.calls !== calls || this.heldReason()) return; // a click since then goes first
+        // gone back to a moment ago: this may have waited for the power since
+        const b = inst.passed, since = clock().getTime() - (b?.back ?? -Infinity);
+        if (b && since >= 0 && since < 2000 && bare(b.wait.dx) === bare(who) && !this.mayGoBack(inst, b)) return;
         this.answer(inst, mine).catch(() => {});
         this.note(inst, `${who} answered (${d.message.trim()}): replying.`);
       };
@@ -1568,6 +1594,8 @@ export class Hub {
     const auto = inst.autoReplies?.dx === call ? inst.autoReplies.n : 0;
     if (auto >= MAX_AUTO_REPLIES) return false;
     inst.autoReplies = { dx: call, n: auto + 1 };
+    const w = inst.wait;
+    inst.passed = w && !w.replied && w.dx !== call && now <= w.until ? { wait: w, utc, to: call, then: this.untouched(inst) } : undefined;
     inst.wait = undefined; inst.answeredUtc = utc;
     this.answer(inst, inst.decodes.at(-1)!).catch(() => {});
     const was = free || cur.startsWith('CQ ') ? 'CQ' : dx !== call ? dx : '';

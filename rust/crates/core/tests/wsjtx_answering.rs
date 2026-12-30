@@ -3,7 +3,7 @@
 mod common;
 
 use common::*;
-use w1giv_core::wsjtx::act::Act;
+use w1giv_core::wsjtx::act::{Act, Outgoing};
 use w1giv_core::wsjtx::answer::{
     Disturb, Marks, MoveStep, MoveWait, OTHER, SlotWait, WaitStep, answer, may_press_enable,
 };
@@ -563,4 +563,137 @@ fn a_contact_that_ended_with_our_rr73_is_no_longer_awaited_once_their_73_came() 
     assert!(wants73(&i, "K1ABC", "20M"));
     addressed(&mut i, "K1ABC", "N0CALL K1ABC 73", T);
     assert!(!wants73(&i, "K1ABC", "20M"));
+}
+
+/// We called K1ABC once and wait; W9XYZ is decoded first in the period that brings K1ABC's answer.
+fn heard_first(theirs: &str) -> Instance {
+    let mut i = waiting();
+    i.decodes.clear();
+    let mut d = heard(&format!("N0CALL W9XYZ {theirs}"), T);
+    d.call = Some("W9XYZ".into());
+    i.decodes.push(d);
+    if theirs.starts_with('-') {
+        i.tried.insert("W9XYZ|20M".into(), T - 60_000.0);
+    }
+    i
+}
+
+#[test]
+fn the_station_called_goes_first_when_another_is_decoded_before_it() {
+    let e = env(T - 1_000.0);
+    for theirs in ["EN34", "-09"] {
+        let mut i = heard_first(theirs);
+        assert!(
+            answers(&mut i, &e),
+            "{theirs}: nobody else has answered yet"
+        );
+        // WSJT-X has taken the first Reply
+        let s = i.status.as_mut().unwrap();
+        s.dx_call = "W9XYZ".into();
+        s.tx_enabled = true;
+        i.addressed.insert(
+            "W9XYZ|20M".into(),
+            w1giv_core::wsjtx::types::Caller {
+                call: "W9XYZ".into(),
+                band: "20M".into(),
+                at: T,
+                message: format!("N0CALL W9XYZ {theirs}"),
+                ..Default::default()
+            },
+        );
+        i.decodes.push(heard("N0CALL K1ABC -07", T));
+        let left = i.clone();
+        let React::Reply { d, note, decided } = react(&mut i, &e, T + 400.0) else {
+            panic!("{theirs}: K1ABC was passed over");
+        };
+        assert_eq!(d.call.as_deref(), Some("K1ABC"));
+        let m = NONE;
+        let mut a = reply_go(&mut i, &d, note, decided, m, None, T + 400.0).unwrap();
+        assert!(
+            matches!(a.next(&i, m), Some(Outgoing::Configure(c)) if c.dx_call.as_deref() == Some("K1ABC")),
+            "{theirs}: into the DX Call box first"
+        );
+        assert!(
+            matches!(a.next(&i, m), Some(Outgoing::Reply(d)) if d.message.contains("K1ABC -07"))
+        );
+        assert!(a.next(&i, m).is_none());
+        assert_eq!(i.answered.as_ref().unwrap().call, "K1ABC");
+
+        let not = |edit: fn(&mut Instance, &mut LateEnv), why: &str| {
+            let (mut i, mut e) = (left.clone(), e.clone());
+            edit(&mut i, &mut e);
+            assert!(
+                !matches!(react(&mut i, &e, T + 400.0), React::Reply { .. }),
+                "{theirs}: {why}"
+            );
+        };
+        not(
+            |i, _| i.status.as_mut().unwrap().transmitting = true,
+            "already sending",
+        );
+        not(
+            |i, _| i.stopped_at = Some(T + 200.0),
+            "Enable Tx off by hand",
+        );
+        not(|i, _| i.stops += 1, "stopped by the server");
+        not(|i, _| i.halt_sent = Some(T + 200.0), "a Halt Tx went out");
+        not(
+            |i, _| i.status.as_mut().unwrap().dx_call = "K3ZZZ".into(),
+            "another picked in WSJT-X",
+        );
+        not(
+            |i, _| i.status.as_mut().unwrap().dial_hz = 7_074_000.0,
+            "another band",
+        );
+        not(
+            |i, _| i.status.as_mut().unwrap().mode = "FT4".into(),
+            "another mode",
+        );
+        not(
+            |i, _| i.decodes.last_mut().unwrap().d.message = "N0CALL K1ABC 73".into(),
+            "they signed",
+        );
+        not(
+            |i, _| i.passed.as_mut().unwrap().wait.last = "K1ABC N0CALL 73".into(),
+            "we signed",
+        );
+        // the reply waited for the power to be up, and something happened meanwhile
+        let late = |edit: fn(&mut Instance)| {
+            let mut i = left.clone();
+            let React::Reply { d, note, decided } = react(&mut i, &e, T + 400.0) else {
+                panic!("{theirs}: passed over");
+            };
+            edit(&mut i);
+            reply_go(&mut i, &d, note, decided, m, None, T + 1_100.0).is_some()
+        };
+        assert!(late(|_| ()), "{theirs}: nothing happened");
+        assert!(!late(|i| i.stopped_at = Some(T + 600.0)), "stopped by hand");
+        assert!(
+            !late(|i| i.status.as_mut().unwrap().transmitting = true),
+            "sending"
+        );
+        assert!(
+            !late(|i| i.status.as_mut().unwrap().dx_call = "K3ZZZ".into()),
+            "another picked"
+        );
+        // no Status since the first Reply: still the DX Call box first
+        let mut stale = left.clone();
+        let s = stale.status.as_mut().unwrap();
+        (s.dx_call, s.tx_enabled) = ("K1ABC".into(), false);
+        let React::Reply { d, note, decided } = react(&mut stale, &e, T + 400.0) else {
+            panic!("{theirs}: passed over with an old Status");
+        };
+        let mut a = reply_go(&mut stale, &d, note, decided, m, None, T + 400.0).unwrap();
+        assert!(
+            matches!(a.next(&stale, m), Some(Outgoing::Configure(_))),
+            "{theirs}: old Status"
+        );
+        not(|_, e| e.halts = 1, "Halt since");
+        not(|_, e| e.calls = 1, "a click since");
+        not(|_, e| e.held = Some("a scan".into()), "held");
+        not(
+            |i, _| i.decodes.last_mut().unwrap().utc = "235959".into(),
+            "another period",
+        );
+    }
 }

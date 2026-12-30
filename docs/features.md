@@ -56,6 +56,7 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
     - Rows sorted by worth: calls to you, then must, worth a try, plain, skip and busy, then by the chance of an
       answer, then by audio frequency.
     - Colours: light red for calls to you, blue for must; everything else is plain, and a tail-end carries a "Tail" tag.
+    - Signal bars, 1 to 4, beside each dB figure: a bar is added at -14, -9 and -2 dB.
 - **Dupes never listed**: a station already in the log on this band in a data mode (FT8 and FT4 count together) is
   left out of the list, the passband and the Calling you bar, whatever the filters, calls to you included, when it is
   where it was worked: its grid now (as sent, else the last one it sent) matches the logged one, or either is unknown.

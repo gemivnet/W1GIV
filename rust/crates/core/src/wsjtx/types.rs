@@ -286,6 +286,31 @@ pub struct Wait {
     pub replied: bool,
 }
 
+/// Where things stood: Halts, jobs, clicks, stops by the server or by hand, the dial and the mode.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Untouched {
+    pub halts: u64,
+    pub calls: u64,
+    pub stops: u32,
+    pub stopped_at: Option<f64>,
+    pub halt_sent: Option<f64>,
+    pub dial_hz: f64,
+    pub mode: String,
+}
+
+/// A wait given up for somebody else heard first in the same period: the station called goes first if it answers too.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Passed {
+    pub wait: Wait,
+    pub utc: String,
+    /// Who was answered instead.
+    pub to: String,
+    /// What would have changed had anything stopped transmitting or the operator picked something since.
+    pub then: Untouched,
+    /// When the station called was gone back to.
+    pub back: Option<f64>,
+}
+
 /// One of our own transmissions, for the passband.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sent {
@@ -383,6 +408,7 @@ pub struct Instance {
     pub logged: Vec<Logged>,
     pub tries: Option<Tries>,
     pub wait: Option<Wait>,
+    pub passed: Option<Passed>,
     /// When our last transmission to each station began, by "call|band".
     pub tried: IndexMap<String, f64>,
     /// "dx|other": the station we were calling went to work someone else.

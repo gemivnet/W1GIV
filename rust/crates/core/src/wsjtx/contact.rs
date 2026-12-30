@@ -11,7 +11,9 @@ use super::slot::band_of;
 use super::text::{
     bare, is_any_report, is_final, is_grid, opens_qso, opens_with_grid, split_ws, words,
 };
-use super::types::{Asked, AutoReplies, Decode, DecodeOut, Instance, Level, Status};
+use super::types::{
+    Asked, AutoReplies, Decode, DecodeOut, Instance, Level, Passed, Status, Untouched,
+};
 use crate::jsutil;
 
 /// How often the server answers one station by itself after one click: enough for a whole contact with repeats.
@@ -132,6 +134,61 @@ fn attended(inst: &Instance, env: &LateEnv, now: f64) -> bool {
             .hand_at
             .is_some_and(|at| lately(at, now, 2.0 * LATE_MS))
         || lately(env.page_at, now, LATE_MS)
+}
+
+fn untouched(inst: &Instance, st: &Status, halts: u64, calls: u64) -> Untouched {
+    Untouched {
+        halts,
+        calls,
+        stops: inst.stops,
+        stopped_at: inst.stopped_at,
+        halt_sent: inst.halt_sent,
+        dial_hz: st.dial_hz,
+        mode: st.mode.clone(),
+    }
+}
+
+/// Nothing is being transmitted, was stopped or was picked since the wait was given up.
+fn may_go_back(inst: &Instance, p: &Passed, halts: u64, calls: u64) -> bool {
+    inst.status.as_ref().is_some_and(|st| {
+        let dx = bare(&st.dx_call);
+        !st.transmitting
+            && p.then == untouched(inst, st, halts, calls)
+            && (dx == bare(&p.wait.dx) || dx == p.to)
+    })
+}
+
+/// The station we called answers in the same period as somebody who was decoded a moment earlier and is being answered:
+/// the wait for the one we called is on again, unless a transmission has begun, anything was stopped, or
+/// the operator picked another station, band or mode since.
+/// A 73, theirs or ours, has ended that contact: there is nothing to go back for.
+fn back_to_called(
+    inst: &mut Instance,
+    call: &str,
+    message: &str,
+    utc: &str,
+    env: &LateEnv,
+    now: f64,
+) {
+    let free = inst
+        .passed
+        .as_ref()
+        .is_some_and(|p| may_go_back(inst, p, env.halts, env.calls));
+    if last_of(message) == "73" {
+        return;
+    }
+    let held = env.held.as_deref().is_some_and(|h| !h.is_empty());
+    if let Some(p) = inst.passed.as_mut()
+        && p.back.is_none()
+        && p.wait.dx == call
+        && p.utc == utc
+        && last_of(&p.wait.last) != "73"
+        && free
+        && !held
+    {
+        p.back = Some(now);
+        inst.wait = Some(p.wait.clone());
+    }
 }
 
 /// After our last allowed call: their answer turns Enable Tx back on through a Reply. Nothing is sent when both sides
@@ -327,7 +384,16 @@ fn late_answer(
         dx: call.clone(),
         n: auto + 1,
     });
-    inst.wait = None;
+    let wait = inst.wait.take();
+    inst.passed = wait
+        .filter(|w| !w.replied && w.dx != call && now <= w.until)
+        .map(|wait| Passed {
+            wait,
+            utc: utc.into(),
+            to: call.clone(),
+            then: untouched(inst, &st, env.halts, env.calls),
+            back: None,
+        });
     inst.answered_utc = Some(utc.into());
     let was: &str = if free || cur.starts_with("CQ ") {
         "CQ"
@@ -472,6 +538,7 @@ pub fn react(inst: &mut Instance, env: &LateEnv, now: f64) -> React {
         calls: env.calls,
     };
     let there = attended(inst, env, now);
+    back_to_called(inst, &call, &x.d.message, &x.utc, env, now);
     match wait_reply(inst, &call, &x.d.message, there, now) {
         WaitReply::No => {}
         WaitReply::Done => return React::Nothing,
@@ -508,6 +575,16 @@ pub fn reply_go(
     now: f64,
 ) -> Option<Answer> {
     if !still_wanted(decided, marks, held) {
+        return None;
+    }
+    // gone back to a moment ago: this may have waited for the power since
+    let call = d.call.as_deref().map_or_else(String::new, bare);
+    if inst.passed.as_ref().is_some_and(|p| {
+        p.back
+            .is_some_and(|at| (0.0..2_000.0).contains(&(now - at)))
+            && bare(&p.wait.dx) == call
+            && !may_go_back(inst, p, marks.halts, marks.calls)
+    }) {
         return None;
     }
     let out = answer(inst, d, marks, now);

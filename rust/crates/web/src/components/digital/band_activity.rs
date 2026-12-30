@@ -26,6 +26,19 @@ fn signed(n: f64) -> String {
         num(n)
     }
 }
+/// 1 to 4: a quarter each of what a station on 40 m heard in a week. -14, -9 and -2 dB are where a bar is added.
+fn bars(snr: f64) -> usize {
+    1 + [-14.0, -9.0, -2.0].iter().filter(|x| snr >= **x).count()
+}
+/// Signal bars, for the eye only: the dB beside them says the same.
+fn signal_bars(snr: f64) -> impl IntoView {
+    let n = bars(snr);
+    view! {
+        <span class="dg-sig" aria-hidden="true">
+            {(1..=4).map(|i| view! { <i class=if i <= n { "on" } else { "" }></i> }).collect_view()}
+        </span>
+    }
+}
 fn perf_now() -> f64 {
     win().performance().map(|p| p.now()).unwrap_or(0.0)
 }
@@ -253,7 +266,7 @@ fn Row(
             on:keydown=move |e: web_sys::KeyboardEvent| { if action.get_untracked().is_some() && e.key() == "Enter" && !e.repeat() { e.prevent_default(); on_pick.run((seq, true)); } }
             style=move || p().map(|p| row_style(&p)).unwrap_or_default()>
             {move || advanced.get().then(|| view! { <td class="m" style="color: var(--muted)">{p().map(|p| p.d.utc.clone())}</td> })}
-            <td class="m">{move || p().map(|p| signed(p.d.snr))}</td>
+            <td class="m" style="white-space: nowrap">{move || p().map(|p| signal_bars(p.d.snr))}<span class="dg-db">{move || p().map(|p| signed(p.d.snr))}</span></td>
             {move || advanced.get().then(|| view! { <td class="m" style="color: var(--muted)">{p().map(|p| format!("{:.1}", p.d.dt))}</td><td class="m">{p().map(|p| num(p.d.df))}</td> })}
             <td class="m" title=move || p().map(|p| p.d.message.clone()) style=move || p().map(|p| format!("font-weight: {};{}", if matches!(p.tier, RowTier::Must | RowTier::You) { 600 } else { 400 }, if p.d.low_confidence { " color: var(--muted)" } else { "" })).unwrap_or_default()>
                 {move || msg.get().map(|(d, muted, f, m, g)| message_view(&d, muted, f, m, &g))}
@@ -296,6 +309,7 @@ fn Card(seq: i64, props: Memo<HashMap<i64, RowInfo>>, on_pick: OnRow) -> impl In
             style=move || p().map(|p| format!("{}{}{}{}", row_style(&p), if p.action.is_some() { "; cursor: pointer" } else { "" }, if quiet() { "; padding-block: 4px" } else { "; min-height: 58px" }, "")).unwrap_or_default()>
             <div style="min-width: 0">
                 <div class="dg-ell m" style="font-size: 13.5px">
+                    {move || p().map(|p| signal_bars(p.d.snr))}
                     <span style=move || format!("display: inline-block; width: 34px;{}", if p().is_some_and(|p| p.tier == RowTier::Skip) { "" } else { " color: var(--muted)" })>{move || p().map(|p| signed(p.d.snr))}</span>
                     <span style=move || format!("font-weight: {}", if p().is_some_and(|p| matches!(p.tier, RowTier::Must | RowTier::You) || p.action.is_some()) { 600 } else { 400 })>{move || p().map(|p| p.d.message.clone())}</span>
                 </div>
@@ -800,10 +814,10 @@ pub fn BandActivity(
                     view! {
                         <table class="ss-table">
                             <colgroup>
-                                {move || advanced.get().then(|| view! { <col style="width: 66px" /> })}<col style="width: 46px" />
+                                {move || advanced.get().then(|| view! { <col style="width: 66px" /> })}<col style="width: 66px" />
                                 {move || advanced.get().then(|| view! { <col style="width: 44px" /><col style="width: 52px" /> })}<col />
                                 {move || show_place.get().then(|| view! { <col style=format!("width: {}px", place_w.get()) /> })}
-                                {move || show_dist.get().then(|| view! { <col style="width: 104px" /> })}<col style="width: 240px" /><col style="width: 122px" />
+                                {move || show_dist.get().then(|| view! { <col style="width: 104px" /> })}<col style="width: 220px" /><col style="width: 122px" />
                             </colgroup>
                             <thead><tr>
                                 {move || advanced.get().then(|| view! { <th>"UTC"</th> })}<th>"dB"</th>
@@ -873,7 +887,7 @@ fn Callers(
                 let mins = ((now.get() - ms(&c.at)) / 60_000.0).round().max(0.0);
                 let label: AnyView = match armed.get() {
                     Some(a) if a.target == bare(&c.call) => view! { <b>{format!("Click again to drop {}", a.drop)}</b> }.into_any(),
-                    _ => view! { <b>{c.call.clone()}</b>" "<span class="m">{format!("{} dB", signed(c.snr))}</span>" "<span style="color: var(--muted)">{if mins != 0.0 { format!("{} min ago", num(mins)) } else { "now".to_string() }}</span> }.into_any(),
+                    _ => view! { <b>{c.call.clone()}</b>" "{signal_bars(c.snr)}<span class="m">{format!("{} dB", signed(c.snr))}</span>" "<span style="color: var(--muted)">{if mins != 0.0 { format!("{} min ago", num(mins)) } else { "now".to_string() }}</span> }.into_any(),
                 };
                 match d {
                     Some(d) => { let seq = d.seq; view! { <button type="button" class="ss-tag dg-caller" title=format!("{}. Click to answer.", c.message) on:click=move |_| { if perf_now() - moved.with_value(|m| m.1) < 500.0 { on_moved.run(()); } else { on_pick.run((seq, false)); } }>{label}</button> }.into_any() }
