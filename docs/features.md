@@ -55,7 +55,7 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
     - Each caller's first name, location and distance from your grid, looked up in the background and cached.
     - Rows sorted by worth: calls to you, then must, worth a try, plain, skip and busy, then by the chance of an
       answer, then by audio frequency.
-    - Colours: light red for calls to you, blue for must, green for worth a try, purple for tail-ends, grey for skip.
+    - Colours: light red for calls to you, blue for must; everything else is plain, and a tail-end carries a "Tail" tag.
 - **Dupes never listed**: a station already in the log on this band in a data mode (FT8 and FT4 count together) is
   left out of the list, the passband and the Calling you bar, whatever the filters, calls to you included, when it is
   where it was worked: its grid now (as sent, else the last one it sent) matches the logged one, or either is unknown.

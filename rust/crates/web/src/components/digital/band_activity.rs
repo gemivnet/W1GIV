@@ -95,7 +95,7 @@ fn answer_text(p: &RowInfo) -> (String, &'static str, String) {
     if p.queued {
         (
             "queued".into(),
-            "var(--info-ink)",
+            "var(--ink-2)",
             format!(
                 "{call} is called once your contact is over and they are free. Halt or another click cancels it."
             ),
@@ -103,13 +103,13 @@ fn answer_text(p: &RowInfo) -> (String, &'static str, String) {
     } else if p.action == Some(RowAction::Queue) {
         (
             "call when free".into(),
-            "var(--info-ink)",
+            "var(--ink-2)",
             format!("{call} is working someone else: a click calls them once they are free"),
         )
     } else if p.queue && p.action != Some(RowAction::Rescue) {
         (
             "queue next".into(),
-            "var(--info-ink)",
+            "var(--ink-2)",
             format!(
                 "A click calls {call} once your contact is over (and they are free). Your contact goes on."
             ),
@@ -123,13 +123,13 @@ fn answer_text(p: &RowInfo) -> (String, &'static str, String) {
     } else if p.action == Some(RowAction::Rescue) {
         (
             "pick up".into(),
-            "var(--warn-ink)",
+            "var(--ink)",
             format!("Your contact with {call} stalled: a click answers this message"),
         )
     } else if p.left > 0 {
         (
             format!("answer · {} s", p.left),
-            "var(--bad-ink)",
+            "var(--ink)",
             "Time left before your slot starts: click to answer now".into(),
         )
     } else if p.next {
@@ -144,7 +144,7 @@ fn answer_text(p: &RowInfo) -> (String, &'static str, String) {
 }
 fn row_style(p: &RowInfo) -> String {
     let dim = p.tier == RowTier::Skip;
-    let bg = row_color(p.tier, p.period, p.action == Some(RowAction::Tail));
+    let bg = row_color(p.tier, p.period);
     format!(
         "{}opacity: {};{}",
         bg.map(|b| format!("background: {b}; ")).unwrap_or_default(),
@@ -370,16 +370,8 @@ fn head_text(g: &Group) -> String {
 fn head_style(g: &Group) -> String {
     format!(
         "background: {}; color: {}; font-size: 11px; font-weight: 600; padding: 3px 10px;{}",
-        if g.live {
-            "var(--info-soft)"
-        } else {
-            "var(--sunken)"
-        },
-        if g.live {
-            "var(--info-ink)"
-        } else {
-            "var(--muted)"
-        },
+        "var(--sunken)",
+        if g.live { "var(--ink)" } else { "var(--muted)" },
         if g.p != 0 {
             " border-top: 2px solid var(--line)"
         } else {
@@ -787,7 +779,7 @@ pub fn BandActivity(
             </div>
             {move || (!narrow.get()).then(|| view! {
                 <div style="display: flex; gap: 10px; font-size: 11px; color: var(--muted); align-items: center; padding: 0 14px 8px" aria-label="Colors">
-                    {[("var(--row-you)", "To you"), ("var(--row-must)", "New: work it"), ("var(--row-worth)", "Worth a try"), (TAIL_COLOR, "Tail-end"), ("var(--row-skip)", "Skip")].into_iter().map(|(c, t)| view! { <span style="display: flex; gap: 4px; align-items: center"><span style=format!("width: 10px; height: 10px; border-radius: 3px; background: {c}; border: 1px solid var(--line)")></span>{t}</span> }).collect_view()}
+                    {[("var(--row-you)", "To you"), ("var(--row-must)", "New: work it")].into_iter().map(|(c, t)| view! { <span style="display: flex; gap: 4px; align-items: center"><span style=format!("width: 10px; height: 10px; border-radius: 3px; background: {c}; border: 1px solid var(--line)")></span>{t}</span> }).collect_view()}
                     <span style="margin-left: 4px">"Best first in each period."</span>
                 </div> })}
             <Callers inst=inst busy=busy armed=armed now=now stalled=stalled on_pick=on_row on_moved=on_moved />
@@ -800,7 +792,7 @@ pub fn BandActivity(
                     view! {
                         <For each=move || items.get() key=|i| i.key() children=move |it| match it {
                             Item::Head(g, t) => view! { <div class="m" style=head_style(&g)>{t}</div> }.into_any(),
-                            Item::Sent(g, k) => view! { <div class="m dg-ell" style="background: var(--bad-soft); color: var(--bad-ink); font-weight: 600; font-size: 13px; padding: 7px 10px">{format!("TX \u{a0}You: {}", g.mine[k].message)}</div> }.into_any(),
+                            Item::Sent(g, k) => view! { <div class="m dg-ell" style="background: var(--sunken); color: var(--ink); font-weight: 600; font-size: 13px; padding: 7px 10px">{format!("TX \u{a0}You: {}", g.mine[k].message)}</div> }.into_any(),
                             Item::Row(s) => view! { <Card seq=s props=props on_pick=on_row /> }.into_any(),
                         } />
                     }.into_any()
@@ -823,11 +815,11 @@ pub fn BandActivity(
                                 <For each=move || items.get() key=|i| i.key() children=move |it| match it {
                                     Item::Head(g, t) => { let cols = move || 4 + if advanced.get() { 3 } else { 0 } + show_place.get() as usize + show_dist.get() as usize; view! { <tr><td colspan=move || cols().to_string() class="m" style=head_style(&g)>{t}</td></tr> }.into_any() }
                                     Item::Sent(g, k) => { let adv = advanced.get_untracked(); let cols = move || 4 + if advanced.get() { 3 } else { 0 } + show_place.get() as usize + show_dist.get() as usize; let x = g.mine[k].clone(); view! {
-                                        <tr style=format!("background: var(--bad-soft); opacity: {}", if g.p == 0 { "1" } else { "0.75" })>
-                                            {adv.then(|| view! { <td class="m" style="color: var(--bad-ink)">{g.u.clone()}</td> })}
-                                            <td class="m" style="color: var(--bad-ink); font-weight: 600">"TX"</td>
+                                        <tr style=format!("background: var(--sunken); opacity: {}", if g.p == 0 { "1" } else { "0.75" })>
+                                            {adv.then(|| view! { <td class="m" style="color: var(--ink)">{g.u.clone()}</td> })}
+                                            <td class="m" style="color: var(--ink); font-weight: 600">"TX"</td>
                                             {adv.then(|| view! { <td></td><td class="m">{num(x.df)}</td> })}
-                                            <td class="m" colspan=move || (cols() - 1 - if adv { 3 } else { 0 }).to_string() style="color: var(--bad-ink); font-weight: 600">{format!("You: {}", x.message)}</td>
+                                            <td class="m" colspan=move || (cols() - 1 - if adv { 3 } else { 0 }).to_string() style="color: var(--ink); font-weight: 600">{format!("You: {}", x.message)}</td>
                                         </tr> }.into_any() }
                                     Item::Row(s) => view! { <Row seq=s props=props advanced=advanced show_place=show_place.into() show_dist=show_dist.into() on_pick=on_row /> }.into_any(),
                                 } />

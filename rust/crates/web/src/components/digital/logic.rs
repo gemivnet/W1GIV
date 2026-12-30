@@ -139,25 +139,14 @@ pub fn tier_rank(t: RowTier) -> i32 {
         RowTier::Busy => 5,
     }
 }
-pub const TAIL_COLOR: &str = "var(--row-tail)";
-pub fn row_color(t: RowTier, period: usize, tail: bool) -> Option<&'static str> {
-    if t == RowTier::You {
-        return Some("var(--row-you)");
-    }
-    if tail && t != RowTier::Skip && t != RowTier::Busy {
-        return Some(TAIL_COLOR);
-    }
+/// Two colours only (the operator, 2026-12-30): red calls you, blue is needed. Everything else is plain, in its order,
+/// with every other period a shade apart.
+pub fn row_color(t: RowTier, period: usize) -> Option<&'static str> {
     match t {
+        RowTier::You => Some("var(--row-you)"),
         RowTier::Must => Some("var(--row-must)"),
-        RowTier::Worth => Some("var(--row-worth)"),
-        RowTier::Skip => Some("var(--row-skip)"),
-        _ => {
-            if period % 2 == 1 {
-                Some("var(--row-alt)")
-            } else {
-                None
-            }
-        }
+        _ if period % 2 == 1 => Some("var(--row-alt)"),
+        _ => None,
     }
 }
 
@@ -982,7 +971,7 @@ pub struct ChipOpts<'a> {
     /// This is the station's newest row.
     pub newest: bool,
 }
-/// The chips of a row, two at most: one reason, and the chance of an answer; everything else is in the tooltip.
+/// The chips of a row: "Tail" on a tail-end, then two at most, the chance of an answer and one reason; everything else is in the tooltip.
 pub fn row_chips(d: &WDecode, o: &ChipOpts) -> (Vec<RowChip>, String) {
     let a = o.advice;
     let worked = worked_here(d) && !d.to_me;
@@ -1095,8 +1084,8 @@ pub fn row_chips(d: &WDecode, o: &ChipOpts) -> (Vec<RowChip>, String) {
         Some(RowChip {
             text: format!("→ working {w}"),
             cls: "ss-tag".into(),
-            color: Some("var(--info-ink)".into()),
-            bg: Some("var(--info-soft)".into()),
+            color: Some("var(--ink-2)".into()),
+            bg: None,
             title: Some(format!("{} is now in a QSO with {w}", d.call())),
         })
     } else if let Some(n) = d.not_for_me.as_deref().filter(|s| !s.is_empty()) {
@@ -1121,6 +1110,10 @@ pub fn row_chips(d: &WDecode, o: &ChipOpts) -> (Vec<RowChip>, String) {
             if lotw_null && t.cls != "ss-tag" {
                 t.text = format!("{} · no LoTW", t.text);
             }
+            // blue is for what is needed; a lesser reason is only said
+            if t.cls == "ss-tag ss-warn" {
+                t.cls = "ss-tag".into();
+            }
             t
         })
     };
@@ -1136,16 +1129,7 @@ pub fn row_chips(d: &WDecode, o: &ChipOpts) -> (Vec<RowChip>, String) {
     let odds: Option<RowChip> = ch.map(|c| RowChip {
         text: format!("{}%{}", num(c.pct), if heard { ", heard you" } else { "" }),
         cls: "ss-tag dg-odds".into(),
-        color: Some(
-            (if c.pct >= 50.0 {
-                "var(--good-ink)"
-            } else if c.pct >= 25.0 {
-                "var(--ink-2)"
-            } else {
-                "var(--warn-ink)"
-            })
-            .into(),
-        ),
+        color: None,
         bg: None,
         title: Some(c.why.clone()),
     });
@@ -1156,8 +1140,9 @@ pub fn row_chips(d: &WDecode, o: &ChipOpts) -> (Vec<RowChip>, String) {
     }
     title.extend(more);
     // nothing to click, or an older row of the same station: no chips (the tooltip stays)
+    let tail = (o.action == Some(RowAction::Tail)).then(|| chip("Tail", "ss-tag", None));
     let shown = if (o.action.is_some() || d.to_me) && o.newest {
-        odds.into_iter().chain(reason).collect()
+        tail.into_iter().chain(odds).chain(reason).collect()
     } else {
         vec![]
     };
