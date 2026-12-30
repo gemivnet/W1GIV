@@ -299,7 +299,8 @@ fn qrz_fields(c: &Obj) -> Hit {
 // ── the local FCC license build ─────────────────────────────────────────────────────────────────────────────────
 
 /// A license build on disk: `manifest.json` names the build; `<build>/<index>/<fnv(key) % n>.json.gz` holds one JSON object
-/// per shard. Shards are kept (24 at most, the oldest used goes first) until the manifest changes.
+/// per shard. A shard is up to 6 MB of text and many times that as values, so only the entry asked for is made into
+/// values; the entries are kept (64 at most, the oldest used goes first) until the manifest changes.
 #[derive(Default)]
 pub struct Licenses {
     dir: PathBuf,
@@ -307,7 +308,39 @@ pub struct Licenses {
     build: String,
     ids_n: u64,
     places_n: u64,
-    shards: Vec<(PathBuf, Arc<Value>)>,
+    kept: Vec<(PathBuf, String, Arc<Value>)>,
+}
+
+/// The value of `key` in the JSON object `text` (null when it has none), the rest read over but not kept. None: not JSON.
+fn pick(text: &str, key: &str) -> Option<Value> {
+    struct Pick<'a>(&'a str);
+    impl<'de> serde::de::Visitor<'de> for Pick<'_> {
+        type Value = Value;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("an object")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Value, A::Error> {
+            let mut found = Value::Null;
+            while let Some(k) = m.next_key::<std::borrow::Cow<'de, str>>()? {
+                if k == self.0 {
+                    found = m.next_value()?;
+                } else {
+                    m.next_value::<serde::de::IgnoredAny>()?;
+                }
+            }
+            Ok(found)
+        }
+    }
+    let mut de = serde_json::Deserializer::from_str(text);
+    match serde::Deserializer::deserialize_map(&mut de, Pick(key))
+        .and_then(|v| de.end().map(|()| v))
+    {
+        Ok(v) => Some(v),
+        // JSON, but no object: it holds no key
+        Err(_) => serde_json::from_str::<Value>(text)
+            .ok()
+            .map(|_| Value::Null),
+    }
 }
 
 /// What the build says, or why it cannot be read here.
@@ -353,12 +386,13 @@ impl Licenses {
             self.build = build;
             self.ids_n = ids_n;
             self.places_n = places_n;
-            self.shards.clear();
+            self.kept.clear();
         }
         true
     }
 
-    fn shard(&mut self, index: &str, key: &str) -> Option<Arc<Value>> {
+    /// What the shard of `index` that `key` belongs to holds for it, null when nothing. None: it cannot be read.
+    fn entry(&mut self, index: &str, key: &str) -> Option<Arc<Value>> {
         let n = if index == "ids" {
             self.ids_n
         } else {
@@ -369,20 +403,24 @@ impl Licenses {
             .join(&self.build)
             .join(index)
             .join(format!("{}.json.gz", fnv(key) as u64 % n));
-        if let Some(i) = self.shards.iter().position(|(f, _)| *f == file) {
-            let e = self.shards.remove(i);
-            self.shards.push(e);
-            return Some(self.shards.last()?.1.clone());
+        if let Some(i) = self
+            .kept
+            .iter()
+            .position(|(f, k, _)| *f == file && k == key)
+        {
+            let e = self.kept.remove(i);
+            self.kept.push(e);
+            return Some(self.kept.last()?.2.clone());
         }
         let raw = std::fs::read(&file).ok()?;
         let mut text = String::new();
         flate2::read::GzDecoder::new(&raw[..])
             .read_to_string(&mut text)
             .ok()?;
-        let v = Arc::new(serde_json::from_str::<Value>(&text).ok()?);
-        self.shards.push((file, v.clone()));
-        if self.shards.len() > 24 {
-            self.shards.remove(0);
+        let v = Arc::new(pick(&text, key)?);
+        self.kept.push((file, key.to_string(), v.clone()));
+        if self.kept.len() > 64 {
+            self.kept.remove(0);
         }
         Some(v)
     }
@@ -401,10 +439,10 @@ impl Licenses {
     }
 
     fn find(&mut self, call: &str) -> Option<Option<Hit>> {
-        let ids = self.shard("ids", call)?;
-        let rows = match ids.get(call) {
-            None | Some(Value::Null) => vec![],
-            Some(v) => v.as_array()?.clone(),
+        let ids = self.entry("ids", call)?;
+        let rows = match &*ids {
+            Value::Null => vec![],
+            v => v.as_array()?.clone(),
         };
         // (the place, the person in it, the record)
         let mut found: Vec<(Value, Value, Value)> = vec![];
@@ -419,10 +457,10 @@ impl Licenses {
             {
                 continue;
             }
-            let shard = self.shard("places", key)?;
-            let Some(place) = shard.get(key.as_str()).filter(|p| p.is_object()) else {
+            let place = self.entry("places", key)?;
+            if !place.is_object() {
                 continue;
-            };
+            }
             let Some(people) = place.get("people").and_then(|p| p.as_array()) else {
                 continue;
             };
@@ -441,7 +479,7 @@ impl Licenses {
                         .and_then(|v| v.as_str())
                         == Some(call)
                 {
-                    found.push((place.clone(), person.clone(), rec.clone()));
+                    found.push(((*place).clone(), person.clone(), rec.clone()));
                 }
             }
         }
@@ -1302,4 +1340,33 @@ pub async fn lookup_route(app: &Arc<AppState>, req: &Req) -> Option<Reply> {
     lookup_value(app, &call, refresh)
         .await
         .map(|v| Reply::json(200, &v))
+}
+
+#[cfg(test)]
+mod license_shards {
+    use super::pick;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn picks_what_the_whole_object_would_give() {
+        for text in [
+            r#"{"K1ABC":[1,{"a":null}],"N0CALL":{"x":"\u00e9","y":1.50}}"#,
+            r#"{"a":1,"K1ABC":2,"K1ABC":3}"#,
+            r#"{"K1\u0041BC":"escaped"}"#,
+            "{}",
+            "[1,2]",
+            "null",
+            r#"{"K1ABC":1} x"#,
+            r#"{"K1ABC":1,"cut":"#,
+            "",
+        ] {
+            for key in ["K1ABC", "N0CALL", "a"] {
+                let whole = serde_json::from_str::<Value>(text)
+                    .ok()
+                    .map(|v| v.get(key).cloned().unwrap_or(Value::Null));
+                assert_eq!(pick(text, key), whole, "{text} {key}");
+            }
+        }
+        assert_eq!(pick(r#"{"K1ABC":[1]}"#, "K1ABC"), Some(json!([1])));
+    }
 }

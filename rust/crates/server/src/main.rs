@@ -32,8 +32,23 @@ fn bound_heaps() {
     }
 }
 
+/// What the large answers of the last minute left free inside the heaps goes back to the system: glibc by itself gives
+/// back only what lies at the end of one. It holds one heap at a time, for milliseconds.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn give_back() {
+    std::thread::spawn(|| {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            // SAFETY: malloc_trim takes the allocator's own locks and touches only free memory
+            unsafe { libc::malloc_trim(0) };
+        }
+    });
+}
+
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 fn bound_heaps() {}
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn give_back() {}
 
 async fn start() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -79,6 +94,7 @@ async fn run(args: Vec<String>) -> anyhow::Result<()> {
     // before serving: a signal that arrives while starting is not lost
     let mut term = signal(SignalKind::terminate())?;
     let mut int = signal(SignalKind::interrupt())?;
+    give_back();
     let state = state::AppState::new(&o);
     let (bound, task) = tokio::select! {
         r = serve_state(state.clone(), addr) => r?,
