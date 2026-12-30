@@ -71,7 +71,7 @@ pub fn SessionCard(
                                     <div style="display: grid; grid-template-columns: 38px minmax(0,1fr); gap: 8px" title=if t.confidence == "maybe" { "A guess" } else { "" }>
                                         <span class="m ss-muted">{hm(&t.at)}</span>
                                         <span style=format!("color: {}", if t.outcome == "worked" { "var(--good-ink)" } else { "var(--ink-2)" })>
-                                            {t.tail.unwrap_or(false).then(|| view! { <span class="ss-tag" style=format!("background: {TAIL_COLOR}; color: var(--tail-ink); margin-right: 6px; font-size: 11px") title="Called as their contact with someone else ended">"Tail"</span> })}
+                                            {t.tail.unwrap_or(false).then(|| view! { <span class="ss-tag" style="margin-right: 6px; font-size: 11px" title="Called as their contact with someone else ended">"Tail"</span> })}
                                             {try_text(&t.call, &t.text)}
                                             {log.then(|| view! { " "<button class="ss-btn" style="min-height: 26px; padding: 0 8px; font-size: 12px" on:click=move |_| on_log.run(call.clone())>"Log it"</button> })}
                                         </span>
