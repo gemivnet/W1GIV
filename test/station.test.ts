@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Log } from '../src/db.ts';
 import { applySchemas } from '../src/features/index.ts';
-import { agentOf, agentsJson, autoConfig, configProblem, hello, newPairCode, pair, PairError, updateFor } from '../src/features/station.ts';
+import { helperRefused, HELPER_PATHS, agentOf, agentsJson, autoConfig, configProblem, hello, newPairCode, pair, PairError, updateFor } from '../src/features/station.ts';
 
 const mk = () => { const l = new Log(':memory:', []); applySchemas(l); return l; };
 
@@ -71,4 +71,16 @@ test('a config from the page is checked field by field', () => {
 test('update links name the release assets', () => {
   const u = updateFor('2.3.4');
   assert.equal(u.windows.sums, 'https://github.com/gemivnet/W1GIV/releases/download/v2.3.4/SHA256SUMS');
+});
+
+test('what only the station app sends needs its token once a computer is paired', () => {
+  const log = mk();
+  for (const p of HELPER_PATHS) assert.equal(helperRefused(log, p, undefined), null, 'nobody paired: open');
+  const { token } = pair(log, { code: newPairCode(log).code, name: 'Shack PC' });
+  for (const p of HELPER_PATHS) {
+    assert.match(helperRefused(log, p, undefined)!, /not paired/);
+    assert.match(helperRefused(log, p, 'Bearer ' + 'x'.repeat(43))!, /not paired/);
+    assert.equal(helperRefused(log, p, `Bearer ${token}`), null);
+  }
+  assert.equal(helperRefused(log, '/api/wsjtx/reply', undefined), null, 'the page needs none');
 });

@@ -26,6 +26,8 @@
 // SSTV sender"), so nothing else retunes or keys meanwhile. The station app keys and unkeys the radio itself and stops
 // when the server has not answered for 10 s; the server also unkeys over its own rigctld link on Stop, Halt, a station
 // app gone quiet, or a picture running 20 s past its length.
+import { statfsSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { Config } from '../../config.js';
 import type { Log } from '../../db.js';
 import { clock } from '../../extras.js';
@@ -78,13 +80,15 @@ interface Run {
   cancelled: Set<number>;
   /** How often Halt or Stop was pressed. */
   stops: number;
+  /** The receive audio taken in the last minute: when, and how many samples. */
+  taken: { at: number; samples: number }[];
 }
 
 const runs = new WeakMap<Log, Run>();
 function runOf(log: Log): Run {
   let r = runs.get(log);
   if (!r) {
-    const run: Run = { dec: null!, live: null, liveAt: null, liveFreq: null, liveId: null, agent: { at: -Infinity, listening: false, canPlay: false, device: '', error: '', audioAt: -Infinity, playing: null }, send: null, timer: null, cancelled: new Set(), stops: 0 };
+    const run: Run = { dec: null!, live: null, liveAt: null, liveFreq: null, liveId: null, agent: { at: -Infinity, listening: false, canPlay: false, device: '', error: '', audioAt: -Infinity, playing: null }, send: null, timer: null, cancelled: new Set(), stops: 0, taken: [] };
     run.dec = new Decoder({
       start: (p) => { run.live = p; run.liveAt = clock().toISOString(); run.liveFreq = rigFreq(log); run.liveId = null; },
       done: (p) => { run.liveId = saveReceived(log, run, p); },
@@ -105,7 +109,27 @@ export function listening(log: Log): boolean {
   return !!onState(log) || !!(t && (t.status === 'waiting' || t.status === 'tracking'));
 }
 
-function saveReceived(log: Log, run: Run, p: Picture): number {
+// Pictures are kept for ever and arrive on their own, so they stop while there is still room for the log.
+const MIN_FREE = 2 ** 30;
+function lowDisk(log: Log): boolean {
+  const file = log.db.location();
+  if (!file) return false;
+  try { const f = statfsSync(dirname(file)); return f.bavail * f.bsize < Number(process.env.W1GIV_SSTV_MIN_FREE_BYTES || MIN_FREE); } catch { return false; }
+}
+
+// One post holds what the app's 10 s tap held; over a minute, no more than 1.5 times real time (a backlog after a stall fits).
+const MAX_POST = 15 * RATE, WINDOW_MS = 60_000, MAX_WINDOW = 90 * RATE;
+function tooMuch(run: Run, samples: number): boolean {
+  if (samples > MAX_POST) return true;
+  const now = performance.now();
+  while (run.taken.length && now - run.taken[0]!.at >= WINDOW_MS) run.taken.shift();
+  if (run.taken.reduce((n, x) => n + x.samples, samples) > MAX_WINDOW) return true;
+  run.taken.push({ at: now, samples });
+  return false;
+}
+
+function saveReceived(log: Log, run: Run, p: Picture): number | null {
+  if (lowDisk(log)) return null;
   const m = p.mode;
   const r = log.db.prepare(`INSERT INTO sstv_images (at, dir, mode, freq, call, width, height, lines, partial, shift, png)
     VALUES (?, 'rx', ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(run.liveAt ?? clock().toISOString(), m.id, run.liveFreq, p.call, m.width, m.height, p.lines, p.partial ? 1 : 0,
@@ -325,6 +349,7 @@ export function agentAudio(log: Log, b: { rate?: unknown; pcm?: unknown }): numb
   const bytes = Buffer.from(b.pcm, 'base64');
   const pcm = new Int16Array(bytes.length >> 1);
   for (let i = 0; i < pcm.length; i++) pcm[i] = bytes.readInt16LE(i * 2);
+  if (tooMuch(run, pcm.length)) return 0;
   run.dec.push(pcm);
   return pcm.length;
 }
@@ -354,6 +379,7 @@ export function status(cfg: Config, log: Log) {
     iss: { track: t, next, freqs: ISS_HZ },
     modes: MODES.map((m) => ({ id: m.id, name: m.name, width: m.width, height: m.height, seconds: Math.round(imageSeconds(m)), send: m.send })),
     license: licenseClass() ?? null,
+    notice: lowDisk(log) ? 'Less than 1 GB is free on the disk with the log, so received pictures are not being saved.' : null,
   };
 }
 

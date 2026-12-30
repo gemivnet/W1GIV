@@ -650,6 +650,48 @@ pub fn scripted(seed: u64, slots: usize) -> Session {
             }
         }
     }
+    // Call CQ, the press handed over, something that stops it, and only then Enable Tx on
+    for k in 0..2 {
+        let t = start + p * (2 * (slots + 2 + k)) as f64;
+        st.tx_enabled = false;
+        st.transmitting = false;
+        let (e, b) = status(&st);
+        push(e, b, t);
+        push(json!({ "ev": "page" }), None, t + 10.0);
+        push(
+            json!({ "ev": "cq", "text": "CQ N0CALL DM79" }),
+            None,
+            t + 20.0,
+        );
+        let press = t + r.pick(&[900.0, 1_500.0]);
+        push(
+            json!({ "ev": "poll", "volume": 0.5, "hold": true }),
+            None,
+            press,
+        );
+        let stop = r.pick(&["halt", "stopcq", "job", "held", "none"]);
+        let at = press + r.pick(&[100.0, 1_300.0]);
+        match stop {
+            "none" => {}
+            "held" => push(json!({ "ev": "held", "v": "testing" }), None, at),
+            ev => push(json!({ "ev": ev, "auto": false }), None, at),
+        }
+        push(json!({ "ev": "tick" }), None, at + 200.0);
+        if stop == "held" {
+            push(json!({ "ev": "held", "v": null }), None, at + 210.0);
+        }
+        if r.one(4) {
+            push(
+                json!({ "ev": "cq", "text": "CQ N0CALL DM79" }),
+                None,
+                at + 220.0,
+            );
+        }
+        st.tx_enabled = true;
+        st.tx_message = "CQ N0CALL DM79".into();
+        let (e, b) = status(&st);
+        push(e, b, at + r.pick(&[300.0, 1_400.0, 3_500.0, 5_500.0]));
+    }
     // events in time order
     let mut order: Vec<usize> = (0..events.len()).collect();
     order.sort_by(|&a, &b| {

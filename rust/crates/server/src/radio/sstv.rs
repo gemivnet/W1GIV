@@ -19,7 +19,7 @@ use super::{Done, Fail, R, active_rig, bad, clock_ms, db, state_get, state_set, 
 use crate::sats::{all_passes, observer};
 use crate::state::AppState;
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -141,6 +141,8 @@ pub struct State {
     pub send: Option<Send>,
     pub cancelled: HashMap<i64, Cancelled>,
     pub last_id: i64,
+    /// The receive audio taken in the last minute: when, and how many samples.
+    taken: VecDeque<(Instant, usize)>,
     /// The picture whose lost key command was last dealt with: the app repeats its report with every poll.
     pub lost_seen: Option<i64>,
 }
@@ -252,6 +254,42 @@ fn rig_freq(app: &AppState) -> Option<f64> {
     watcher(app, id).state()["freq"].as_f64()
 }
 
+/// Pictures are kept for ever and arrive on their own, so they stop while there is still room for the log.
+const MIN_FREE: u64 = 1 << 30;
+
+fn low_disk(app: &AppState) -> bool {
+    let min = app
+        .settings
+        .var("W1GIV_SSTV_MIN_FREE_BYTES")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(MIN_FREE);
+    crate::routes::basic::free_bytes(crate::db::dir_of(&app.db.path)).is_some_and(|free| free < min)
+}
+
+/// One post holds what the app's 10 s tap held; over a minute, no more than 1.5 times real time (a backlog after a
+/// stall fits).
+const MAX_POST: usize = 15 * RATE;
+const WINDOW: Duration = Duration::from_secs(60);
+const MAX_WINDOW: usize = 90 * RATE;
+
+fn too_much(taken: &mut VecDeque<(Instant, usize)>, samples: usize) -> bool {
+    if samples > MAX_POST {
+        return true;
+    }
+    let now = Instant::now();
+    while taken
+        .front()
+        .is_some_and(|x| now.duration_since(x.0) >= WINDOW)
+    {
+        taken.pop_front();
+    }
+    if taken.iter().map(|x| x.1).sum::<usize>() + samples > MAX_WINDOW {
+        return true;
+    }
+    taken.push_back((now, samples));
+    false
+}
+
 /// Act on what the decoder said, in order. `rx` stays locked, so that two pictures are written in turn.
 fn heard(app: &AppState, rx: &mut Rx) {
     let said: Vec<Heard> = lk(&rx.heard).drain(..).collect();
@@ -279,6 +317,9 @@ fn heard(app: &AppState, rx: &mut Rx) {
 
 /// A received picture into the gallery. Pictures are kept for ever, so a busy log is waited for.
 fn save_received(app: &AppState, rx: &Rx, p: &Picture) -> Option<i64> {
+    if low_disk(app) {
+        return None;
+    }
     let m = p.mode;
     let at = rx
         .live_at
@@ -639,6 +680,7 @@ pub fn status(app: &Arc<AppState>) -> R<Value> {
         "iss": iss,
         "modes": list,
         "license": license(app).class().map(|c| c.value()),
+        "notice": low_disk(app).then_some("Less than 1 GB is free on the disk with the log, so received pictures are not being saved."),
     }))
 }
 
@@ -670,6 +712,9 @@ pub fn audio(app: &AppState, b: &Map<String, Value>) -> usize {
         .iter()
         .map(|c| i16::from_le_bytes(*c))
         .collect();
+    if too_much(&mut lk(&app.radio.sstv.st).taken, pcm.len()) {
+        return 0;
+    }
     with_decoder(app, |d| d.push(&pcm));
     pcm.len()
 }

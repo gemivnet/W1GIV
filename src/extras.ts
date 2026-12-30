@@ -6,6 +6,7 @@ import type { Station } from './config.js';
 import { ctyFor, resolveCall, usCqZone } from './features/dxcc.js';
 import { gridToLatLon, pathTo } from './geo.js';
 import { liveStation } from './stations.js';
+import { readText, safeFetch, SMALL } from './net.js';
 
 /** Which station profiles an award counts from, and the rule that picked them. */
 export interface AwardScope { stations: string[]; rule: string }
@@ -446,9 +447,9 @@ export async function contests(fetchImpl: typeof fetch = fetch, now = clock()): 
   if (process.env.W1GIV_CONTESTS_FILE) return parseContestRss(readFileSync(process.env.W1GIV_CONTESTS_FILE, 'utf8'), now);
   if (cache && now.getTime() - cache.at < contestsCacheMs()) return cache.items;
   try {
-    const res = await fetchImpl(feedUrl(), { headers: { 'User-Agent': 'w1giv-station-manager' }, signal: AbortSignal.timeout(20_000) });
+    const res = await safeFetch(feedUrl(), { headers: { 'User-Agent': 'w1giv-station-manager' }, signal: AbortSignal.timeout(20_000) }, fetchImpl);
     if (!res.ok) throw new Error(`contest calendar HTTP ${res.status}`);
-    const items = parseContestRss(await res.text(), now);
+    const items = parseContestRss(await readText(res, SMALL), now);
     cache = { at: now.getTime(), items };
     contestsHealth.okAt = now.toISOString(); contestsHealth.error = null;
     return items;
@@ -462,8 +463,15 @@ export async function contests(fetchImpl: typeof fetch = fetch, now = clock()): 
 
 export function parseContestRss(xml: string, now = new Date()): Contest[] {
   const out: Contest[] = [];
-  for (const m of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
-    const tag = (t: string) => decodeXml(m[1]!.match(new RegExp(`<${t}>([\\s\\S]*?)</${t}>`))?.[1]?.trim() ?? '');
+  for (let from = xml.indexOf('<item>'); from >= 0;) {
+    const to = xml.indexOf('</item>', from + 6);
+    if (to < 0) break;
+    const body = xml.slice(from + 6, to);
+    from = xml.indexOf('<item>', to + 7);
+    const tag = (t: string) => {
+      const a = body.indexOf(`<${t}>`), b = a < 0 ? -1 : body.indexOf(`</${t}>`, a + t.length + 2);
+      return decodeXml(b < 0 ? '' : body.slice(a + t.length + 2, b).trim());
+    };
     const when = tag('description');
     const title = tag('title').replace(/\s+/g, ' ');
     out.push({ title, link: tag('link'), when, ...contestTimes(when, now), major: isMajorContest(title) });
@@ -495,7 +503,18 @@ export function contestTimes(when: string, now = new Date()): { start?: string; 
   return {};
 }
 
+/** CDATA sections opened up; one that never closes is left, and ends the search (a pattern searched on for each). */
+export function openCdata(s: string): string {
+  let out = '', from = 0;
+  for (;;) {
+    const i = s.indexOf('<![CDATA[', from), j = i < 0 ? -1 : s.indexOf(']]>', i + 9);
+    if (j < 0) return out + s.slice(from);
+    out += s.slice(from, i) + s.slice(i + 9, j);
+    from = j + 3;
+  }
+}
+
 function decodeXml(s: string): string {
-  return s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+  return openCdata(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
     .replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, '&');
 }

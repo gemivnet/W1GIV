@@ -47,7 +47,10 @@ fn unent(s: &str) -> String {
     .into_owned()
 }
 
-fn parse_xml(xml: &str) -> El {
+/// Deeper than any part of the CFR goes; the walks over the tree (and dropping it) recurse.
+const MAX_DEPTH: usize = 64;
+
+fn parse_xml(xml: &str) -> Result<El, &'static str> {
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
         re(
             r#"(?s)<!--.*?-->|<\?.*?\?>|<(/?)([A-Za-z][A-Za-z0-9_:.-]*)((?:\s+[A-Za-z0-9_:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(/?)>|([^<]+)"#,
@@ -102,13 +105,18 @@ fn parse_xml(xml: &str) -> El {
             attrs,
             kids: vec![],
         });
+        if stack.len() > MAX_DEPTH + 1 {
+            // closed up first: what is dropped here must not be deep either
+            close(&mut stack, 1);
+            return Err("the eCFR XML of Part 97 is nested too deep");
+        }
         if m.get(4).is_some_and(|c| !c.as_str().is_empty()) {
             let to = stack.len() - 1;
             close(&mut stack, to);
         }
     }
     close(&mut stack, 1);
-    stack.pop().expect("the root stays")
+    Ok(stack.pop().expect("the root stays"))
 }
 
 impl El {
@@ -389,7 +397,7 @@ pub fn parse(xml: &str) -> Result<Part97, &'static str> {
     static APPENDIX: LazyLock<Regex> = LazyLock::new(|| re(r"^.*?—\s*"));
     static NUMBER: LazyLock<Regex> = LazyLock::new(|| re(r"^§+\s*[0-9.–-]+\s*"));
     static SUBPART: LazyLock<Regex> = LazyLock::new(|| re(r"^Subpart\s+\S+\s*—\s*"));
-    let root = parse_xml(xml);
+    let root = parse_xml(xml)?;
     let part = root
         .els()
         .find(|e| e.tag == "DIV5")
@@ -438,4 +446,25 @@ pub fn parse(xml: &str) -> Result<Part97, &'static str> {
         return Err("no sections found in the eCFR XML of Part 97");
     }
     Ok(Part97 { subparts, sections })
+}
+
+#[cfg(test)]
+mod depth_tests {
+    /// Deeply nested XML overflowed the stack, which ends the whole process.
+    #[test]
+    fn deep_nesting_is_refused() {
+        let deep = |n: usize| {
+            format!(
+                "<DIV5 N=\"97\"><DIV9 N=\"A\" TYPE=\"APPENDIX\"><HEAD>A</HEAD>{}x{}</DIV9></DIV5>",
+                "<DIV>".repeat(n),
+                "</DIV>".repeat(n)
+            )
+        };
+        assert!(super::parse(&deep(60)).is_ok());
+        assert_eq!(
+            super::parse(&deep(200_000)).err(),
+            Some("the eCFR XML of Part 97 is nested too deep")
+        );
+        assert!(super::parse(&deep(63)).is_err());
+    }
 }

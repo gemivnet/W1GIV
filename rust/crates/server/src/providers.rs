@@ -21,10 +21,16 @@ const CALLOOK_URL: &str = "https://callook.info";
 /// No `Referer` on a redirect (`fetch` on a server sends none): it would carry the query, and so the password.
 static CLIENT: LazyLock<reqwest::Client> =
     LazyLock::new(|| crate::http::client().build().expect("an HTTP client"));
+/// QRZ's: the password and the session key are in the query.
+static QRZ_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    crate::http::secret_client()
+        .build()
+        .expect("an HTTP client")
+});
 
 /// `GET`, with the time limit and the words of the TypeScript server's `fetch` for what goes wrong.
-async fn get(url: &str, who: &str) -> Result<String, String> {
-    let res = CLIENT
+async fn get(client: &reqwest::Client, url: &str, who: &str) -> Result<String, String> {
+    let res = client
         .get(url)
         .header("User-Agent", UA)
         .header("Accept", "*/*")
@@ -35,7 +41,9 @@ async fn get(url: &str, who: &str) -> Result<String, String> {
     if !res.status().is_success() {
         return Err(format!("{who} HTTP {}", res.status().as_u16()));
     }
-    let body = res.bytes().await.map_err(|e| net_error(&e))?;
+    let body = crate::http::read(res, crate::http::SMALL)
+        .await
+        .map_err(|e| e.words(net_error))?;
     let text = String::from_utf8_lossy(&body);
     Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string())
 }
@@ -48,7 +56,7 @@ pub async fn callook(app: &AppState, encoded: &str) -> Result<Value, Option<Stri
         .var("W1GIV_CALLOOK_URL")
         .filter(|v| !v.is_empty())
         .unwrap_or(CALLOOK_URL);
-    let text = get(&format!("{base}/{encoded}/json"), "callook")
+    let text = get(&CLIENT, &format!("{base}/{encoded}/json"), "callook")
         .await
         .map_err(Some)?;
     serde_json::from_str(&text).map_err(|_| None)
@@ -123,7 +131,7 @@ impl Qrz {
             }
             format!("{base}?{}", q.finish())
         };
-        Ok(parse_qrz(&get(&url, "QRZ").await?))
+        Ok(parse_qrz(&get(&QRZ_CLIENT, &url, "QRZ").await?))
     }
 
     async fn login(&self, app: &AppState) -> Result<String, String> {
@@ -168,7 +176,7 @@ impl Qrz {
         };
         for again in [true, false] {
             let s: String = url::form_urlencoded::byte_serialize(key.as_bytes()).collect();
-            let text = get(&format!("{base}?s={s};html={call}"), "QRZ").await?;
+            let text = get(&QRZ_CLIENT, &format!("{base}?s={s};html={call}"), "QRZ").await?;
             if !text.contains("<QRZDatabase") {
                 return Ok(text);
             }

@@ -1,7 +1,9 @@
 // Bundles the web app into web/dist (served by `w1giv serve` at /). `--watch` rebuilds on change.
 import { build, context } from 'esbuild';
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { checkEsbuild } from '../scripts/check-esbuild.mjs';
 
+checkEsbuild();
 const watch = process.argv.includes('--watch');
 const options = {
   entryPoints: ['web/src/main.tsx'],

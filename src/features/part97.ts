@@ -7,6 +7,7 @@ import { Reply } from './types.js';
 import type { Log } from '../db.js';
 import { clock } from '../extras.js';
 import { PART97_NOTES } from './part97-notes.js';
+import { BIG, readJson, readText, safeFetch } from '../net.js';
 
 const TITLES = 'https://www.ecfr.gov/api/versioner/v1/titles.json';
 const fullUrl = (date: string) => `https://www.ecfr.gov/api/versioner/v1/full/${date}/title-47.xml?part=97`;
@@ -26,7 +27,13 @@ const unent = (s: string) => s.replace(/&(#x[0-9a-fA-F]+|#\d+|\w+);/g, (m, e: st
   return ENT[e] ?? m;
 });
 
+const MAX_DEPTH = 64;
+
 export function parseXml(xml: string): El {
+  // one without its end would be searched for to the end of the text at every other one
+  for (const [open, end] of [['<!--', '-->'], ['<?', '?>']] as const) {
+    if (xml.lastIndexOf(open) > xml.lastIndexOf(end)) throw new Error('the eCFR XML of Part 97 has a comment without an end');
+  }
   const root: El = { tag: '#root', attrs: {}, kids: [] };
   const stack = [root];
   const re = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<(\/?)([A-Za-z][\w:.-]*)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/g;
@@ -44,6 +51,8 @@ export function parseXml(xml: string): El {
     const el: El = { tag: m[2], attrs, kids: [] };
     top.kids.push(el);
     if (!m[4]) stack.push(el);
+    // deeper than any part of the CFR goes; the walks over the tree recurse
+    if (stack.length > MAX_DEPTH + 1) throw new Error('the eCFR XML of Part 97 is nested too deep');
   }
   return root;
 }
@@ -239,15 +248,15 @@ export async function refreshPart97(log: Log, fetchImpl: FetchLike = fetch, now:
   setMeta(log, 'attempted_at', now.toISOString());
   try {
     const get = async (url: string) => {
-      const res = await fetchImpl(url, { headers: { 'User-Agent': UA, 'Accept-Encoding': 'gzip' }, signal: AbortSignal.timeout(90_000) });
+      const res = await safeFetch(url, { headers: { 'User-Agent': UA, 'Accept-Encoding': 'gzip' }, signal: AbortSignal.timeout(90_000) }, fetchImpl as typeof fetch);
       if (!res.ok) throw new Error(`eCFR answered HTTP ${res.status}`);
       return res;
     };
-    const titles = (await (await get(TITLES)).json()) as { titles?: { number: number; up_to_date_as_of?: string; latest_amended_on?: string }[] };
+    const titles = (await readJson(await get(TITLES), BIG)) as { titles?: { number: number; up_to_date_as_of?: string; latest_amended_on?: string }[] };
     const t47 = titles.titles?.find((t) => t.number === 47);
     const asOf = t47?.up_to_date_as_of || t47?.latest_amended_on;
     if (!asOf || !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) throw new Error('eCFR gave no date for title 47');
-    const doc = parsePart97(await (await get(fullUrl(asOf))).text());
+    const doc = parsePart97(await readText(await get(fullUrl(asOf)), BIG));
     // the real part has about 60 sections: far fewer means a damaged answer, which must not replace a good copy
     if (doc.sections.length < minSections) throw new Error(`only ${doc.sections.length} sections found in the eCFR XML of Part 97`);
     const sections = storePart97(log, doc, asOf, now);

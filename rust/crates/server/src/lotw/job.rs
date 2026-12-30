@@ -51,7 +51,9 @@ fn ts_call(app: &AppState, path: &str, timeout: Option<Duration>) -> Result<Valu
         .var("W1GIV_INTERNAL_TOKEN")
         .filter(|t| !t.is_empty())
         .ok_or("W1GIV_INTERNAL_TOKEN is not set")?;
-    let mut b = crate::http::blocking();
+    // no limit of time: the services' syncs take as long as they take
+    let time = timeout.unwrap_or(Duration::MAX);
+    let mut b = crate::http::secret_blocking();
     b = match timeout {
         Some(t) => b.timeout(t),
         None => b.timeout(None),
@@ -67,7 +69,9 @@ fn ts_call(app: &AppState, path: &str, timeout: Option<Duration>) -> Result<Valu
     if !r.status().is_success() {
         return Err(format!("HTTP {}", r.status().as_u16()));
     }
-    r.json::<Value>().map_err(|e| e.to_string())
+    let body = crate::http::read_blocking(r, crate::http::FEED, time)
+        .map_err(|e| e.words(ToString::to_string))?;
+    serde_json::from_slice(&body).map_err(|e| e.to_string())
 }
 
 /// `kickUploads` (everything) or `kickClublog` (only) in the TypeScript server, which still owns those timers.
@@ -184,7 +188,7 @@ fn heartbeat(cfg: &Cfg, ok: bool, msg: &str) {
         }
     }
     u.query_pairs_mut().clear().extend_pairs(pairs);
-    if let Ok(c) = crate::http::blocking()
+    if let Ok(c) = crate::http::secret_blocking()
         .timeout(Duration::from_secs(15))
         .build()
     {

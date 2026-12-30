@@ -287,6 +287,17 @@ const LOCATION_WORDS: [string, string][] = [['flat-top', 'feedpoint'], ['center 
   ['junction', 'junction'], ['arrestor', 'arrestor'], ['arrester', 'arrestor'], ['ground block', 'ground block'], ['shack', 'shack']];
 export const inferLocation = (label: string): string | null => LOCATION_WORDS.find(([w]) => label.toLowerCase().includes(w))?.[1] ?? null;
 
+// A full measurement is a few thousand points; the analysis of far more would hold the server for a long time.
+const MAX_IMPORT = 10_000;
+const TOO_MANY = `at most ${MAX_IMPORT} points in one import`;
+/** The points of a capture or a saved scan, by the longest list of each sweep. */
+function pointsIn(sweeps: unknown[]): number {
+  return sweeps.reduce<number>((n, w) => {
+    const x = (w ?? {}) as Record<string, unknown>;
+    return n + Math.max(1, ...['f', 'freq_hz', 're', 'im', 'rl', 'rlLo', 'rlHi'].map((k) => (Array.isArray(x[k]) ? (x[k] as unknown[]).length : 0)));
+  }, 0);
+}
+
 /** POST /api/vna/import: a saved scan (JSON), a Mac field capture (raw, calibrated here), or a .s1p file. */
 export function importScan(log: Log, body: unknown, q: URLSearchParams): { id: number; duplicate?: boolean } {
   const antenna = Number(q.get('antenna') ?? (body as Record<string, unknown>)?.antennaId);
@@ -299,10 +310,12 @@ export function importScan(log: Log, body: unknown, q: URLSearchParams): { id: n
   if (typeof body === 'string') {
     const s = readTouchstone(body);
     if (s.f.length < 2) throw new Bad('no S11 data found: expected a Touchstone .s1p file');
+    if (s.f.length > MAX_IMPORT) throw new Bad(TOO_MANY);
     const name = (q.get('name') ?? 'imported').replace(/\.(s1p|s2p)$/i, '').slice(0, 40) || 'imported';
     return { id: saveScan(log, { antennaId: antenna, taken: when(takenQ), location: where || 'shack', source: 'file', note: note || name, sweeps: [{ name, ...s }] }) };
   }
   const b = (body ?? {}) as Record<string, unknown>;
+  if (Array.isArray(b.sweeps) && pointsIn(b.sweeps) > MAX_IMPORT) throw new Bad(TOO_MANY);
   // the Mac capture kit: {kind: 'scan', label, time, raw, sweeps: [{name, start_hz, stop_hz, points, freq_hz, re, im}]}
   if (b.kind === 'scan' && Array.isArray(b.sweeps)) {
     const label = String(b.label ?? '');

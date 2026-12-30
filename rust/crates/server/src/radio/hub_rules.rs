@@ -77,10 +77,13 @@ impl Inner {
     pub fn admit(&mut self, cx: &Ctx, m: &Parsed, from: SocketAddr) -> Option<usize> {
         let now = cx.now;
         let id = m.id().to_string();
-        if id.is_empty() || !link::readable_id(&id) {
+        // nothing can be sent to port 0
+        if id.is_empty() || !link::readable_id(&id) || from.port() == 0 {
             return None;
         }
+        self.settle_clock(cx);
         self.evict(now);
+        self.remember(&id, from, now);
         let address = from.ip().to_string();
         if self.pins.get(&id).is_some_and(|p| p.0 != address) {
             return None;
@@ -105,22 +108,40 @@ impl Inner {
                     listed: true,
                     swr: None,
                 });
+                self.crowd_note(&address, now);
                 self.timer(500.0, born, Job::Replay);
                 self.slots.len() - 1
             }
         };
         self.pins.insert(id, (address, now));
         self.last_heard = Some(w1giv_core::log::iso_from_ms(now as i64));
-        let i = &mut self.slots[k].inst;
-        i.port = from.port();
-        i.last_seen = now;
+        self.slots[k].inst.port = from.port();
+        self.slots[k].inst.last_seen = now;
         Some(k)
     }
 
+    /// A second computer started to send as WSJT-X: the operator is told on every one, since one of them is not his.
+    fn crowd_note(&mut self, address: &str, now: f64) {
+        if !self.crowded(now) {
+            return;
+        }
+        let text = format!(
+            "Another computer ({address}) now also sends as WSJT-X. While two do, W1GIV does not press Enable Tx, tune by itself, call CQ again or report to PSK Reporter. If both are yours, name both addresses in W1GIV_WSJTX_ALLOW; if not, name only yours."
+        );
+        for k in self.listed() {
+            self.note(
+                k,
+                now,
+                text.clone(),
+                Some(w1giv_core::wsjtx::types::Level::Warn),
+            );
+        }
+    }
+
     pub fn evict(&mut self, now: f64) {
-        for s in &mut self.slots {
-            if s.listed && link::forgotten(&s.inst, now) {
-                s.listed = false;
+        for k in self.listed() {
+            if link::forgotten(&self.slots[k].inst, now) {
+                self.slots[k].listed = false;
             }
         }
         self.pins.retain(|_, p| now - p.1 <= link::PIN_MS);
@@ -182,13 +203,14 @@ impl Inner {
         }
         status::status_edges(i, &next, now);
         let mut acts = cq::hand_stop(i, &next, now);
+        acts.extend(cq::late_press(i, &next, now));
         if status::runs_send(i, &next) {
             acts.extend(cq::run_sends(i, &next, now));
         }
         status::record_tx_start(i, &next, now);
         let band = status::band_change(i, &next, job, now);
         self.acts(cx, k, acts);
-        if let Some((band, mode)) = band {
+        if let Some((band, mode)) = band.filter(|_| !self.crowded(now)) {
             let (me, seen) = (cx.app.radio.tune.ticket(), cx.app.radio.gate.seen());
             fx.push(Effect::BandChanged {
                 band,

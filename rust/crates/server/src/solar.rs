@@ -180,7 +180,9 @@ async fn get(app: &AppState) -> Result<String, String> {
     if !res.status().is_success() {
         return Err(format!("HTTP {}", res.status().as_u16()));
     }
-    let bytes = res.bytes().await.map_err(|e| transport_error(&e))?;
+    let bytes = crate::http::read(res, crate::http::SMALL)
+        .await
+        .map_err(|e| e.words(transport_error))?;
     let text = String::from_utf8_lossy(&bytes);
     // `res.text()` drops a byte order mark
     Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string())

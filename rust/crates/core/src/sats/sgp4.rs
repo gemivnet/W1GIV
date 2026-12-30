@@ -963,12 +963,33 @@ impl SatRec {
         self.sgp4(0.0);
     }
 
+    /// The epoch and the elements read from the two lines are all numbers.
+    pub(super) fn finite(&self) -> bool {
+        [
+            self.jdsatepoch,
+            self.bstar,
+            self.inclo,
+            self.nodeo,
+            self.ecco,
+            self.argpo,
+            self.mo,
+            self.no,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
+    }
+
     /// Position and velocity `tsince` minutes after the epoch; None with `error` set when the model cannot say.
     pub fn sgp4(&mut self, tsince: f64) -> Option<State> {
         let xke = xke();
         let vkmpersec = (EARTH_RADIUS * xke) / 60.0;
         self.t = tsince;
         self.error = 0;
+        // the deep space integrator walks to `tsince` in half days: past a century (only from nonsense) it would not end
+        if self.deep_space && tsince.abs() > 5.3e7 {
+            self.error = 1;
+            return None;
+        }
         let xmdf = self.mo + self.mdot * self.t;
         let argpdf = self.argpo + self.argpdot * self.t;
         let nodedf = self.nodeo + self.nodedot * self.t;

@@ -9,6 +9,7 @@
 import { LockLost } from '../locks.js';
 import { scryptSync } from 'node:crypto';
 import { USER_AGENT } from '../qrzlog/client.js';
+import { LOG, readText, secretFetch } from '../net.js';
 
 const api = () => process.env.WRL_API_URL || 'https://api.worldradioleague.com';
 
@@ -33,7 +34,7 @@ export class Wrl {
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(60_000),
     });
-    const text = await res.text();
+    const text = await readText(res, LOG);
     let j: { data?: T; meta?: Reply<T>['meta']; error?: { code?: string; message?: string; field?: string; existingContactId?: string } | null } | undefined;
     try { j = text ? JSON.parse(text) : undefined; } catch { j = undefined; }
     if (!res.ok) {
@@ -54,6 +55,6 @@ export class Wrl {
   }
 
   private async send(url: string, init: RequestInit): Promise<Response> {
-    try { return await this.fetchImpl(url, init); } catch (e) { if (e instanceof LockLost) throw e; throw new WrlError(`World Radio League did not answer: ${this.redact((e as Error).message)}`, 0); }
+    try { return await secretFetch(url, init, this.fetchImpl); } catch (e) { if (e instanceof LockLost) throw e; throw new WrlError(`World Radio League did not answer: ${this.redact((e as Error).message)}`, 0); }
   }
 }

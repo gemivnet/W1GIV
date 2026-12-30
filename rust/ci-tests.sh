@@ -12,14 +12,14 @@ groups=(services lotw feeds hub sstv owns rest alone)
 services=(services_sync digital_fuzz digital_hub front_second hub_boost hub_round2 lookup_providers radio_round3
   rigs_contract spots_feed writes_routes) # services_sync 244, hub_round2 69, rigs_contract 52
 lotw=(lotw_sync writes_diff hub_page hub_radio hub_round2b json_numbers radio_refusals radio_round2 sats_sgp4
-  wsjtx_sim) # writes_diff 202, lotw_sync 137, hub_radio 47
+  wsjtx_sim upload_limits) # writes_diff 202, lotw_sync 137, hub_radio 47
 feeds=(radio_rigs contract_vna digital_kept hub_join lookup_reads psk_feed station_gaps switch_back
   wsjtx_fuzz qsl_desk qsl_desk_speed) # radio_rigs 364, psk_feed 38, qsl_desk 10
 hub=(hub_replay contract_writes digital_contract front_door hub_safety radio_gaps radio_retune radio_unkey sstv_diff
   sstv_gaps sstv_hold stored_text) # hub_replay 132, sstv_diff 86, sstv_gaps 71, radio_gaps 67
 sstv=(sstv_safety digital_rules env_text hub_acts hub_faults hub_nothreads hub_settings locks_services perf_contract
   radio_safety solar_feed spots_fuzz tz_forms) # solar_feed 160, sstv_safety 131, hub_faults 58
-owns=(owns_table contests_feed digital_busy hub_halt locks_round3 qsl_contest radio_log radio_nothread radio_threads
+owns=(owns_table contests_feed digital_busy hub_forged hub_halt locks_round3 qsl_contest radio_log radio_nothread radio_threads
   sats_feed sstv_live stored_json_guard supervise) # owns_table 192, locks_round3 72, sats_feed 68
 rest=(contract digital_speed hub_held hub_job hub_live owns_internal pages_contract radio_review sats_contract
   setup_contract sstv_late station_routes) # radio_review 72, hub_live 69, sstv_late 55

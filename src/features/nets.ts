@@ -14,6 +14,7 @@ import {
   addDays, dayDiff, expand, firstTime, isDate, linkOf, localDate, localTime, netTime, parseDirectory, parseHamfests, parseRule, parseTime,
   ruleWeekday, validZone, weekday, type DirFreq, type DirNet, type Hamfest, type Rule,
 } from './nets/parse.js';
+import { FEED, readText, safeFetch } from '../net.js';
 
 const DAY_MS = 86400000;
 const UA = 'w1giv-station-manager';
@@ -78,10 +79,10 @@ export function due(s: Pick<SourceState, 'attemptedAt' | 'okAt' | 'error'>, now:
 
 async function readSource(where: string, fetchImpl: typeof fetch): Promise<string> {
   if (!/^https?:\/\//i.test(where)) return readFileSync(where, 'utf8');
-  const res = await fetchImpl(where, { headers: { 'User-Agent': UA, Accept: 'text/csv' }, signal: AbortSignal.timeout(30_000) });
+  const res = await safeFetch(where, { headers: { 'User-Agent': UA, Accept: 'text/csv' }, signal: AbortSignal.timeout(30_000) }, fetchImpl);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   if ((res.headers.get('content-type') ?? '').includes('text/html')) throw new Error('got a web page, not CSV (is the sheet still published?)');
-  return res.text();
+  return readText(res, FEED);
 }
 
 export function storeDirectory(log: Log, text: string, now = new Date()): number {

@@ -8,6 +8,7 @@
 // A bad login returns an HTML page instead of ADIF, which is treated as an error, never as "no QSOs".
 
 import { parseAdif, type AdifFile, type AdifRecord } from '../adif.js';
+import { LOG, readBytes, secretFetch } from '../net.js';
 
 export interface ReportQuery {
   kind: 'qsos' | 'qsls';
@@ -39,12 +40,12 @@ export async function fetchReport(
   });
   if (q.kind === 'qsls') params.set('qso_qslsince', q.since ?? '1900-01-01');
   else params.set('qso_qsorxsince', q.since ?? '1900-01-01');
-  const res = await fetchImpl(`${creds.baseUrl}/lotwuser/lotwreport.adi?${params}`, {
+  const res = await secretFetch(`${creds.baseUrl}/lotwuser/lotwreport.adi?${params}`, {
     headers: { 'User-Agent': 'w1giv-station-manager' },
     signal: AbortSignal.timeout(10 * 60 * 1000),
-  });
+  }, fetchImpl);
   if (!res.ok) throw new Error(`LoTW report HTTP ${res.status}`);
-  return parseReport(Buffer.from(await res.arrayBuffer()));
+  return parseReport(await readBytes(res, LOG));
 }
 
 export function parseReport(body: string | Buffer): ReportResult {

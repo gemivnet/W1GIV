@@ -38,7 +38,7 @@ impl World {
                 let inst = &self.slots[k].inst;
                 let why =
                     w.go.disturb
-                        .check(inst, marks.replied_at, marks.stop_at)
+                        .check(inst, marks)
                         .map(str::to_string)
                         .or_else(|| self.held.clone());
                 match w.wait.step(inst, self.now, self.now, why.as_deref()) {
@@ -60,11 +60,11 @@ impl World {
                 self.slots[k].inst.shift = Some("None".into());
             }
             Job::CqAuto { d, call, decided } => self.cq_auto_go(k, &d, &call, decided),
-            Job::Resend { then, auto, all } => {
+            Job::Resend { then, auto } => {
                 if !guards::halt_again_due(&then, &self.marks()) {
                     return;
                 }
-                for k in all {
+                for k in self.listed() {
                     if guards::still_on(&self.slots[k].inst, auto) {
                         self.acts(k, vec![halt(auto)]);
                     }
@@ -193,7 +193,7 @@ impl World {
         let (marks, now) = (self.marks(), self.now);
         let (helper, hold) = (self.helper_on(), self.audio.hold);
         let i = &mut self.slots[k].inst;
-        let disturbed = g.disturb.check(i, marks.replied_at, marks.stop_at);
+        let disturbed = g.disturb.check(i, marks);
         if !answer::go_check(i, &g.d, disturbed, marks.replied_at, now) {
             return;
         }
@@ -206,7 +206,7 @@ impl World {
     fn moved_answer(&mut self, k: usize, g: Going) {
         let (marks, now) = (self.marks(), self.now);
         let i = &mut self.slots[k].inst;
-        if let Some(why) = g.disturb.check(i, marks.replied_at, marks.stop_at) {
+        if let Some(why) = g.disturb.check(i, marks) {
             answer::dropped(i, &answer::who(&g.d), why, now);
             return;
         }
@@ -217,7 +217,7 @@ impl World {
     pub(super) fn send_answer(&mut self, k: usize, d: &DecodeOut) {
         let (marks, now) = (self.marks(), self.now);
         let i = &mut self.slots[k].inst;
-        let disturb = Disturb::new(i, marks.replied_at, marks.stop_at);
+        let disturb = Disturb::new(i, marks);
         let ps = i.status.as_ref().map_or(15.0, Status::period_s);
         let mode = i
             .status
@@ -289,8 +289,10 @@ impl World {
 
     pub(super) fn halt_all(&mut self, auto: bool) {
         let now = self.now;
+        self.settle_times();
         self.halted_at = now;
         self.halts += 1;
+        self.forget_future(now);
         self.restart.resume_cq = None;
         self.enable_at = None;
         self.enable_for = None;
@@ -303,7 +305,6 @@ impl World {
             let job = Job::Resend {
                 then: self.marks(),
                 auto,
-                all: all.clone(),
             };
             self.timer(ms, 0, job);
         }
@@ -314,8 +315,10 @@ impl World {
 
     pub(super) fn job_took_radio(&mut self) {
         let now = self.now;
+        self.settle_clock();
         self.job_at = now;
         self.halts += 1;
+        self.forget_future(now);
         self.restart.resume_cq = None;
         self.enable_at = None;
         self.enable_for = None;
@@ -331,6 +334,42 @@ impl World {
         let i = &mut self.slots[k].inst;
         let acts = contact::cq_auto_go(i, d, call, decided, marks, held.as_deref(), now);
         self.acts(k, acts);
+    }
+
+    pub(super) fn settle_clock(&mut self) {
+        if self.settle_times() {
+            self.halt_all(false);
+        }
+    }
+
+    fn settle_times(&mut self) -> bool {
+        let now = self.now;
+        if now >= self.clock_at - guards::CLOCK_BACK_MS {
+            self.clock_at = self.clock_at.max(now);
+            return false;
+        }
+        self.clock_at = now;
+        self.job_at = self.job_at.min(now);
+        self.page_at = self.page_at.min(now); // all is halted: only a click goes on, and that is somebody there
+        if self.hold_asked_at > now {
+            self.hold_asked_at = f64::NEG_INFINITY;
+        }
+        for at in self.pins.values_mut() {
+            *at = at.min(now);
+        }
+        for s in &mut self.slots {
+            guards::clock_back(&mut s.inst, now);
+        }
+        true
+    }
+
+    fn forget_future(&mut self, now: f64) {
+        if self.replied_at > now {
+            self.replied_at = f64::NEG_INFINITY;
+        }
+        for s in &mut self.slots {
+            guards::forget_future(&mut s.inst, now);
+        }
     }
 
     pub(super) fn on_status(&mut self, k: usize, next: Status) {
@@ -364,6 +403,7 @@ impl World {
         }
         status::status_edges(i, &next, now);
         let mut acts = cq::hand_stop(i, &next, now);
+        acts.extend(cq::late_press(i, &next, now));
         if status::runs_send(i, &next) {
             acts.extend(cq::run_sends(i, &next, now));
         }
@@ -542,6 +582,7 @@ impl World {
         let env = LateEnv {
             stop_at: self.marks().stop_at,
             replied_at: self.replied_at,
+            page_at: self.page_at,
             halts: self.halts,
             calls: self.calls,
             held: self.held.clone(),

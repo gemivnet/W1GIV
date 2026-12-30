@@ -110,6 +110,11 @@ fn scenarios() -> Vec<Sc> {
     let mut s = base("full-twice");
     s.requests = vec![("POST", "/api/sync"), ("POST", "/api/sync")];
     v.push(s);
+    // a mark far ahead is not kept: the second sync asks from the old one again, in both
+    let mut s = base("future-mark");
+    s.script["qsos"] = json!([ok(report(None, "2999-01-01 00:00:00", &[]))]);
+    s.requests = vec![("POST", "/api/sync"), ("POST", "/api/sync")];
+    v.push(s);
     let mut s = base("no-upload");
     s.requests = vec![("POST", "/api/sync?upload=false")];
     v.push(s);
@@ -705,7 +710,11 @@ async fn the_nightly_run_the_retry_and_the_inbox_run_alike() {
             .join(sc.name)
             .join(if rust { "rust" } else { "ts" });
         std::fs::create_dir_all(dir.join("inbox")).unwrap();
-        std::fs::write(dir.join("inbox/cert.tq6"), b"invented certificate bytes").unwrap();
+        std::fs::write(
+            dir.join("inbox/cert.tq6"),
+            b"<tqsldata><tqslcerts><usercert>invented</usercert></tqslcerts></tqsldata>",
+        )
+        .unwrap();
         let mut ex = extra.clone();
         ex.push((
             "W1GIV_INBOX",

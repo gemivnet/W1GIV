@@ -192,7 +192,7 @@ async fn a_halt_that_cannot_be_sent_is_repeated_and_the_others_get_theirs() {
 async fn queued_then_over(stop: bool) -> usize {
     let o = ours(&[], "").await;
     o.connect(&idle()).await;
-    assert_eq!(o.call("GET", "/api/wsjtx/watching", None).await.0, 200);
+    assert_eq!(o.call("POST", "/api/wsjtx/watching", None).await.0, 200);
     // Enable Tx on for the contact's last word, which WSJT-X turns off by itself afterwards
     let mut last = on(|s| {
         s.tx_enabled = true;
@@ -438,7 +438,14 @@ async fn junk_from_the_network_is_dropped_and_takes_no_memory() {
     let listed = v["instances"].as_array().unwrap().len();
     assert!(listed <= 4, "{listed} instances kept from one address");
     assert!(v.to_string().len() < 200_000);
-    assert_eq!(halt(&o).await.0, 200);
+    // more names than a Halt can go to: it says so, and the real one still gets it
+    let before = o.count(HALT);
+    let (s, t) = halt(&o).await;
+    assert!(
+        s == 422 && t.contains("could not be sent the Halt"),
+        "{s} {t}"
+    );
+    o.sent(HALT, before + 1).await;
 }
 
 // ── a busy log loses nothing ────────────────────────────────────────────────────────────────────────────────────────

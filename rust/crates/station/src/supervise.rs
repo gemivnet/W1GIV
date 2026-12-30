@@ -1,8 +1,10 @@
 //! `w1giv-station supervise`: keeps the station app running on Windows, where nothing else would start it again before
 //! the next logon, and puts the version before back when a new one does not stay up. (Linux has Docker for this.)
 use crate::log::log;
-use crate::platform::notice_unkey;
-use std::path::Path;
+use crate::platform::notice_unkey_at;
+use crate::watch::unkey_targets;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub struct Rules {
@@ -10,6 +12,8 @@ pub struct Rules {
     pub waits: Vec<Duration>,
     /// An app that ran this long stayed up: a new version has passed its trial, and earlier crashes are forgotten.
     pub steady: Duration,
+    /// How long a put back is tried: something may hold a file for a moment.
+    pub put_back_for: Duration,
 }
 
 impl Default for Rules {
@@ -17,6 +21,7 @@ impl Default for Rules {
         Rules {
             waits: [30, 30, 120, 600, 600].map(Duration::from_secs).to_vec(),
             steady: Duration::from_secs(120),
+            put_back_for: Duration::from_secs(10),
         }
     }
 }
@@ -27,40 +32,85 @@ pub const ON_TRIAL: &str = "on-trial";
 pub const FAILED: &str = "failed-version";
 const REPLACED: &str = "another app was installed here: this supervisor ends";
 
-/// Every file of `previous` (beside the app) back over the installed ones.
-fn put_back(app: &Path, home: &Path) -> bool {
-    let Some(dir) = app.parent() else {
-        return false;
-    };
-    let Ok(files) = std::fs::read_dir(dir.join("previous")) else {
-        return false;
-    };
-    let mut any = false;
-    for f in files.flatten() {
-        match std::fs::copy(f.path(), dir.join(f.file_name())) {
-            Ok(_) => any = true,
-            Err(e) => {
-                log(
-                    "supervise",
-                    &format!("could not put {:?} back: {e}", f.file_name()),
-                );
-                return false;
+fn beside(dir: &Path, f: &std::ffi::OsStr, end: &str) -> PathBuf {
+    let mut name = f.to_os_string();
+    name.push(end);
+    dir.join(name)
+}
+
+/// Every file of `previous` (beside the app) in place of the installed ones: all of them or none. Each is copied beside
+/// the old one first and then swapped in by renaming, the program first; a swap that fails is undone.
+fn swap_in(dir: &Path, files: &[OsString]) -> std::io::Result<()> {
+    for f in files {
+        std::fs::copy(dir.join("previous").join(f), beside(dir, f, ".back"))?;
+    }
+    let mut done: Vec<(&OsString, bool)> = vec![];
+    let swapped = files.iter().try_for_each(|f| {
+        let had = dir.join(f).exists();
+        if had {
+            let _ = std::fs::remove_file(beside(dir, f, ".failed"));
+            std::fs::rename(dir.join(f), beside(dir, f, ".failed"))?;
+        }
+        done.push((f, had));
+        std::fs::rename(beside(dir, f, ".back"), dir.join(f))
+    });
+    match swapped {
+        Err(e) => {
+            for (f, had) in done.iter().rev() {
+                if *had {
+                    let _ = std::fs::rename(beside(dir, f, ".failed"), dir.join(f));
+                }
             }
+            Err(e)
+        }
+        Ok(()) => {
+            for f in files {
+                // (one that still runs stays until next time)
+                let _ = std::fs::remove_file(beside(dir, f, ".failed"));
+            }
+            Ok(())
         }
     }
-    if any {
-        let version = std::fs::read_to_string(home.join(ON_TRIAL)).unwrap_or_default();
-        let _ = std::fs::write(home.join(FAILED), version.trim());
-        let _ = std::fs::remove_file(home.join(ON_TRIAL));
+}
+
+/// The version before back over the one on trial. The version is noted as failed either way.
+async fn put_back(app: &Path, home: &Path, limit: Duration) -> bool {
+    let (Some(dir), Some(name)) = (app.parent(), app.file_name()) else {
+        return false;
+    };
+    let Ok(found) = std::fs::read_dir(dir.join("previous")) else {
+        return false;
+    };
+    let mut files: Vec<OsString> = found.flatten().map(|f| f.file_name()).collect();
+    if files.is_empty() {
+        return false;
+    }
+    files.sort_by_key(|f| f != name);
+    let version = std::fs::read_to_string(home.join(ON_TRIAL)).unwrap_or_default();
+    let version = version.trim();
+    if let Err(e) = std::fs::write(home.join(FAILED), version) {
         log(
             "supervise",
-            &format!(
-                "version {} did not stay up: the one before is back",
-                version.trim()
-            ),
+            &format!("could not note the version that failed: {e}"),
         );
     }
-    any
+    let began = Instant::now();
+    while let Err(e) = swap_in(dir, &files) {
+        if began.elapsed() >= limit {
+            log(
+                "supervise",
+                &format!("could not put the version before back: {e}"),
+            );
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let _ = std::fs::remove_file(home.join(ON_TRIAL));
+    log(
+        "supervise",
+        &format!("version {version} did not stay up: the one before is back"),
+    );
+    true
 }
 
 /// The installed file, as far as telling whether it was replaced goes.
@@ -119,10 +169,10 @@ pub async fn supervise(
         if status.is_some_and(|s| s.success()) || *stop.borrow() {
             return 0;
         }
-        // it may have died with the radio keyed: the note it left says where to send the unkey
-        let note = std::fs::read_to_string(home.join("keyed")).ok();
-        if let Some(port) = note.and_then(|p| p.trim().parse::<u16>().ok()) {
-            let _ = tokio::task::spawn_blocking(move || notice_unkey(port)).await;
+        // a guarded rigctld is reached through the app only, so since it died nothing can unkey: the key comes off now,
+        // noted or not, at the hidden address and at the port the note names (one of the two may be stale)
+        for a in unkey_targets(home) {
+            let _ = tokio::task::spawn_blocking(move || notice_unkey_at(&a.host, a.port)).await;
         }
         let ran = began.elapsed();
         let mut put_back_now = false;
@@ -137,7 +187,7 @@ pub async fn supervise(
             crashes = 0;
         } else if home.join(ON_TRIAL).exists() {
             on_trial_crashes += 1;
-            if on_trial_crashes >= 2 && put_back(app, home) {
+            if on_trial_crashes >= 2 && put_back(app, home, rules.put_back_for).await {
                 crashes = 0;
                 put_back_now = true;
             }

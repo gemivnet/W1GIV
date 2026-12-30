@@ -12,6 +12,7 @@
 import type { Log } from '../db.js';
 import { Reply, type Feature } from './types.js';
 import { CTY_FALLBACK } from './dxcc-fallback.js';
+import { FEED, readText, safeFetch } from '../net.js';
 
 export interface CtyEntity {
   prefix: string; name: string; dxcc: number; cont: string; cqz: number; ituz: number; lat: number; lon: number; tz: number;
@@ -223,14 +224,14 @@ export async function refreshCty(log: Log, opts: { fetch?: typeof fetch; now?: D
   if (!opts.force && r && now.getTime() - Date.parse(r.checked_at) < WEEK) return 'fresh';
   const headers: Record<string, string> = { 'User-Agent': UA };
   if (r?.last_modified && r.url === url) headers['If-Modified-Since'] = r.last_modified;
-  const res = await (opts.fetch ?? fetch)(url, { headers, signal: AbortSignal.timeout(60_000) });
+  const res = await safeFetch(url, { headers, signal: AbortSignal.timeout(60_000) }, opts.fetch);
   const at = now.toISOString();
   if (res.status === 304 && r) {
     log.db.prepare('UPDATE dxcc_cty SET checked_at = ? WHERE id = 1').run(at);
     return 'not-modified';
   }
   if (!res.ok) throw new Error(`cty.csv HTTP ${res.status}`);
-  const text = await res.text();
+  const text = await readText(res, FEED);
   const cty = new Cty(text);
   if (cty.size < 300 || cty.resolve('W1AW')?.dxcc !== 291) throw new Error(`cty.csv from ${url} does not look like a country file`);
   log.db.prepare(

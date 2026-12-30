@@ -21,6 +21,7 @@ fn env(replied_at: f64) -> LateEnv {
     LateEnv {
         stop_at: f64::NEG_INFINITY,
         replied_at,
+        page_at: f64::NEG_INFINITY,
         halts: 0,
         calls: 0,
         held: None,
@@ -244,12 +245,18 @@ fn a_halt_between_the_packets_of_an_answer_stops_the_rest() {
 
 #[test]
 fn a_waiting_answer_is_dropped_when_the_dial_or_mode_moved() {
+    let at = |replied_at, stop_at, halts| Marks {
+        replied_at,
+        stop_at,
+        halts,
+        ..NONE
+    };
     let i = inst(T);
-    let d = Disturb::new(&i, T, T);
+    let d = Disturb::new(&i, at(T, T, 0));
     let with = |f: fn(&mut Status)| {
         let mut x = i.clone();
         f(x.status.as_mut().unwrap());
-        d.check(&x, T, T)
+        d.check(&x, at(T, T, 0))
     };
     assert_eq!(with(|_| {}), None);
     assert_eq!(with(|s| s.dial_hz += 100.0), None);
@@ -257,8 +264,13 @@ fn a_waiting_answer_is_dropped_when_the_dial_or_mode_moved() {
     assert!(with(|s| s.dial_hz -= 101.0).is_some());
     assert_eq!(with(|s| s.dial_hz = 0.0), None, "the radio not answering");
     assert!(with(|s| s.mode = "FT4".into()).is_some());
-    assert_eq!(d.check(&i, T, T + 1.0), Some(OTHER), "a Halt");
-    assert_eq!(d.check(&i, T + 1.0, T), Some(OTHER), "a click");
+    assert_eq!(d.check(&i, at(T, T + 1.0, 0)), Some(OTHER), "a Halt");
+    assert_eq!(d.check(&i, at(T + 1.0, T, 0)), Some(OTHER), "a click");
+    assert_eq!(
+        d.check(&i, at(T, T, 1)),
+        Some(OTHER),
+        "a Halt hidden by the clock"
+    );
     let marks = Marks {
         replied_at: T,
         stop_at: T,

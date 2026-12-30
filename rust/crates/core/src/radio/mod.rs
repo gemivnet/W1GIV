@@ -41,6 +41,23 @@ pub fn parse_address(a: &str) -> Option<(String, u32)> {
     (port > 0 && port < 65536).then(|| (host.to_string(), port as u32))
 }
 
+/// Whether an address a rig's NAME resolved to may be connected to (`rigIpAllowed`): private networks only, so a name
+/// that somebody else answers for cannot point the server at itself or out to the internet. The docker networks and
+/// 100.64.0.0/10 (Tailscale) stay allowed here: `host.docker.internal` and tailnet names are real setups.
+pub fn ip_allowed(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip.to_canonical() {
+        IpAddr::V4(a) => {
+            let o = a.octets();
+            a.is_private() || (o[0] == 100 && (64..=127).contains(&o[1]))
+        }
+        IpAddr::V6(a) => {
+            let first = a.segments()[0];
+            first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80
+        }
+    }
+}
+
 /// Why a rigctld address may not be saved (`rigAddressError`), or None: shack LAN addresses only.
 pub fn address_error(a: &str) -> Option<String> {
     let s = jsutil::trim(a);
@@ -93,6 +110,12 @@ pub fn address_error(a: &str) -> Option<String> {
     }
     let parts: Vec<&str> = host.split('.').collect();
     if parts.len() == 4 && parts.iter().all(|p| digits(p) && p.len() <= 3) {
+        // the resolver reads a leading zero as octal: 010.0.0.1 is 8.0.0.1, not 10.0.0.1
+        if parts.iter().any(|p| p.len() > 1 && p.starts_with('0')) {
+            return Some(format!(
+                "{host} is not an IP address: write it without leading zeros"
+            ));
+        }
         let n: Vec<u32> = parts.iter().map(|p| p.parse().unwrap_or(999)).collect();
         let (x, y) = (n[0], n[1]);
         if n.iter().any(|o| *o > 255) {
@@ -459,6 +482,38 @@ mod tests {
         assert_eq!(parse_address("[::1]:5"), Some(("::1".into(), 5)));
         assert_eq!(civ_address("CI-V 0x88, 19200 baud"), Some(0x88));
         assert_eq!(civ_address(" a4 "), Some(0xa4));
+    }
+
+    #[test]
+    fn a_rig_address_is_a_private_one() {
+        for a in [
+            "010.010.010.010:4532",
+            "010.0.0.1:80",
+            "10.0.0.08:1",
+            "192.168.1.05:4532",
+        ] {
+            assert!(address_error(a).is_some(), "{a}");
+        }
+        for a in ["10.0.0.5:4532", "192.168.1.20:4532", "pi.lan:4532"] {
+            assert_eq!(address_error(a), None, "{a}");
+        }
+        for (ip, ok) in [
+            ("10.0.0.3", true),
+            ("192.168.1.2", true),
+            ("172.17.0.1", true),
+            ("100.64.0.9", true),
+            ("fd00::7", true),
+            ("fe80::1", true),
+            ("127.0.0.1", false),
+            ("0.0.0.0", false),
+            ("169.254.169.254", false),
+            ("8.8.8.8", false),
+            ("::1", false),
+            ("::ffff:127.0.0.1", false),
+            ("2001:db8::1", false),
+        ] {
+            assert_eq!(ip_allowed(ip.parse().unwrap()), ok, "{ip}");
+        }
     }
 
     #[test]

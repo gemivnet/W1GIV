@@ -66,7 +66,7 @@ RUN yarn install --immutable
 COPY tsconfig.json ./
 COPY src/ ./src/
 COPY web/ ./web/
-COPY scripts/notices.mjs ./scripts/
+COPY scripts/notices.mjs scripts/check-esbuild.mjs ./scripts/
 COPY notices/ ./notices/
 # THIRD_PARTY_NOTICES.txt: the server's dependencies, what the web bundle pulled in, the stylesheet, Node, TrustedQSL,
 # the map data, the maths ported into the Rust programs and the Rust crates, served at /licenses

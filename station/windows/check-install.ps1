@@ -30,5 +30,6 @@ if ($p.ExitCode) { throw "uninstall exit $($p.ExitCode)" }
 Start-Sleep 3   # the uninstaller finishes removing itself after it exits
 if (Test-Path $exe) { throw 'w1giv-station.exe still there after uninstall' }
 if (Test-Path $startup) { throw 'Startup shortcut still there after uninstall' }
-if (Get-Process w1giv-watch, w1giv-station -ErrorAction SilentlyContinue) { throw 'the station app or its supervisor still runs after uninstall' }
+if (Get-Process w1giv-watch, w1giv-station, w1giv-watcher* -ErrorAction SilentlyContinue) { throw 'the station app, its supervisor or its unkey watch still runs after uninstall' }
+if (Test-Path (Join-Path $env:LOCALAPPDATA 'W1GIV Station Watch')) { throw 'the second folder of the unkey watch is left after uninstall' }
 'install, self-test and uninstall ok'

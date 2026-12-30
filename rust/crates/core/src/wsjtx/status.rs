@@ -20,9 +20,18 @@ pub fn status_edges(inst: &mut Instance, next: &Status, now: f64) {
     if !next.transmitting {
         inst.outside = None; // the next transmission stopped as outside the rules is said again
     }
+    let same_port = inst.status_port.replace(inst.port) == Some(inst.port);
     let Some(st) = &inst.status else { return };
     if st.tx_enabled && !next.tx_enabled {
         inst.site_cq = None;
+    }
+    // this soon after the server asked for it, it is the server's doing
+    if same_port
+        && !st.tx_enabled
+        && next.tx_enabled
+        && inst.keyed_at.is_none_or(|t| now - t > 15_000.0)
+    {
+        inst.hand_at = Some(now);
     }
     if st.transmitting && !next.transmitting {
         inst.last_tx = Some(LastTx {
@@ -81,6 +90,9 @@ pub fn record_tx_start(inst: &mut Instance, next: &Status, now: f64) {
         }
         if let Some(a) = &mut inst.tx_acc {
             a.msg = message.clone();
+        }
+        if inst.tried.len() > 300 {
+            inst.tried.clear();
         }
         let key = to_key(&message, next.dial_hz);
         inst.tried.insert(key, now);

@@ -309,7 +309,7 @@ async fn a_certificate_request_and_upload_make_and_keep_passphrases() {
         (status, mask(&text.replace(&d.path(), "DIR")), stored(d))
     };
     for (name, bytes, pass) in [
-        ("n0call.tq6", b"invented".to_vec(), ""),
+        ("n0call.tq6", b"<usercert>invented</usercert>".to_vec(), ""),
         // bytes of its own: the same file again is tried at once here and made to wait there (alone_faults.rs)
         ("n0call.p12", b"invented p12".to_vec(), "invented-p12-pass"), // gitleaks:allow (invented)
         ("big.tq6", vec![b'x'; 256 * 1024 + 1], ""),

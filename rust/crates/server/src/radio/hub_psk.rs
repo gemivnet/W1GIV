@@ -61,13 +61,24 @@ impl Hub {
         }
     }
 
-    /// The first instance that says who and where it is.
+    /// The first instance that says who and where it is. Nothing goes out in the name of somebody the log has no live
+    /// station for, nor while two computers send as WSJT-X.
     fn receiver(&self) -> Option<Receiver> {
+        let base = |c: &str| w1giv_core::spots::split_call(&c.to_uppercase()).0;
+        let mine = self.app.stations().and_then(|s| {
+            w1giv_core::stations::live_station(&s, &self.app.today()).map(|x| base(&x.callsign))
+        });
         let i = lk(&self.inner);
+        if i.crowded(self.now()) {
+            return None;
+        }
         let antenna = i.env.rig.antenna.clone().filter(|a| !a.is_empty());
         i.listed().into_iter().find_map(|k| {
             let s = i.slots[k].inst.status.as_ref()?;
-            (!s.de_call.is_empty() && !s.de_grid.is_empty()).then(|| Receiver {
+            (!s.de_call.is_empty()
+                && !s.de_grid.is_empty()
+                && mine.as_ref().is_none_or(|m| *m == base(&s.de_call)))
+            .then(|| Receiver {
                 call: s.de_call.clone(),
                 grid: s.de_grid.clone(),
                 software: format!("W1GIV {} (WSJT-X decodes)", self.app.version),

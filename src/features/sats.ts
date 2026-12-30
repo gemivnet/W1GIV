@@ -14,6 +14,7 @@ import { gridToLatLon } from '../geo.js';
 import { rustOwns } from '../owns.js';
 import { liveStation } from '../stations.js';
 import { type Feature, Reply } from './types.js';
+import { BIG, FEED, readJson, readText, safeFetch } from '../net.js';
 
 const TLE_URL = () => process.env.SATS_TLE_URL || 'https://celestrak.org/NORAD/elements/gp.php?GROUP=amateur&FORMAT=tle';
 const TX_URL = () => process.env.SATS_TX_URL || 'https://db.satnogs.org/api/transmitters/?format=json';
@@ -25,15 +26,33 @@ const C = 299_792.458;
 
 export interface Tle { norad: number; name: string; line1: string; line2: string }
 
-/** Three-line TLE text (name, line 1, line 2) to records. Lines that do not form a valid set are skipped. */
-export function parseTle(text: string): Tle[] {
+/** How far from now the epoch of usable elements lies, at the most. */
+const EPOCH_REACH_MS = 400 * 86_400_000;
+/** The last column is the digits of the others, a minus counting one, modulo 10. */
+const summed = (l: string) => l.length === 69 && /^[\x20-\x7e]+$/.test(l)
+  && [...l.slice(0, 68)].reduce((a, c) => a + (c === '-' ? 1 : c >= '0' && c <= '9' ? Number(c) : 0), 0) % 10 === Number(l[68] === ' ' ? NaN : l[68]);
+
+/** Whether two element lines are what they claim: 69 columns each, their checksums, fields that are numbers, and an
+ *  epoch near `now`. Anything else is kept away from the propagator, which never returns from an absurd epoch. */
+export function elementsOk(line1: string, line2: string, now: number): boolean {
+  if (!summed(line1) || !summed(line2)) return false;
+  const l1 = (a: number, b: number) => line1.slice(a, b), l2 = (a: number, b: number) => line2.slice(a, b);
+  const fields = [l1(18, 20), l1(20, 32), `${l1(53, 54)}.${l1(54, 59)}E${l1(59, 61)}`, l2(8, 16), l2(17, 25), `.${l2(26, 33).replace(/\s/g, '0')}`, l2(34, 42), l2(43, 51), l2(52, 63)];
+  if (!fields.every((x) => Number.isFinite(Number(x)))) return false;
+  const yy = Number(l1(18, 20)), day = Number(l1(20, 32));
+  return Math.abs(Date.UTC(yy < 57 ? 2000 + yy : 1900 + yy, 0, 1) + (day - 1) * 86_400_000 - now) <= EPOCH_REACH_MS;
+}
+
+/** Three-line TLE text (name, line 1, line 2) to records. Lines that do not form a valid set are skipped, and so are
+ *  elements that elementsOk refuses. */
+export function parseTle(text: string, now = clock().getTime()): Tle[] {
   const lines = text.split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l.trim());
   const out: Tle[] = [];
   for (let i = 0; i + 2 < lines.length; ) {
     const [name, l1, l2] = [lines[i]!, lines[i + 1]!, lines[i + 2]!];
     if (l1.startsWith('1 ') && l2.startsWith('2 ') && !/^[12] /.test(name)) {
       const norad = Number(l1.slice(2, 7));
-      if (Number.isInteger(norad) && norad > 0) out.push({ norad, name: name.trim(), line1: l1, line2: l2 });
+      if (Number.isInteger(norad) && norad > 0 && elementsOk(l1, l2, now)) out.push({ norad, name: name.trim(), line1: l1, line2: l2 });
       i += 3;
     } else i += 1;
   }
@@ -272,8 +291,12 @@ export function storeTransmitters(log: Log, list: Transmitter[], at = new Date()
   });
 }
 
-export const loadTle = (log: Log): Tle[] =>
-  log.db.prepare('SELECT norad, name, line1, line2 FROM sats_tle ORDER BY name').all() as unknown as Tle[];
+/** The stored elements that still pass elementsOk: a bad or long stale row is left out, not the page. */
+export const loadTle = (log: Log): Tle[] => {
+  const now = clock().getTime();
+  return (log.db.prepare('SELECT norad, name, line1, line2 FROM sats_tle ORDER BY name').all() as unknown as Tle[])
+    .filter((t) => elementsOk(t.line1, t.line2, now));
+};
 
 export function loadTransmitters(log: Log): Map<number, Transmitter[]> {
   const m = new Map<number, Transmitter[]>();
@@ -292,7 +315,7 @@ export async function refresh(log: Log, fetchImpl: typeof fetch = fetch, now = D
     if (!due(`${name}_fetched`, every) || !due(`${name}_tried`, satsRetryMs())) return undefined;
     setMeta(log, `${name}_tried`, new Date(now).toISOString());
     try {
-      const res = await fetchImpl(url, { headers: UA, signal: AbortSignal.timeout(60_000) });
+      const res = await safeFetch(url, { headers: UA, signal: AbortSignal.timeout(60_000) }, fetchImpl);
       if (!res.ok) throw new Error(`${new URL(url).host} HTTP ${res.status}`);
       const list = await parse(res);
       if (!list.length) throw new Error(`${new URL(url).host} returned nothing usable`);
@@ -305,8 +328,8 @@ export async function refresh(log: Log, fetchImpl: typeof fetch = fetch, now = D
       return undefined;
     }
   };
-  out.tle = await job('tle', satsTleEveryMs(), TLE_URL(), async (r) => parseTle(await r.text()), (l) => storeTle(log, l, new Date(now)));
-  if (TX_URL() !== 'off') out.tx = await job('tx', satsTxEveryMs(), TX_URL(), async (r) => parseTransmitters(await r.json()), (l) => storeTransmitters(log, l, new Date(now)));
+  out.tle = await job('tle', satsTleEveryMs(), TLE_URL(), async (r) => parseTle(await readText(r, FEED)), (l) => storeTle(log, l, new Date(now)));
+  if (TX_URL() !== 'off') out.tx = await job('tx', satsTxEveryMs(), TX_URL(), async (r) => parseTransmitters(await readJson(r, BIG)), (l) => storeTransmitters(log, l, new Date(now)));
   return out;
 }
 

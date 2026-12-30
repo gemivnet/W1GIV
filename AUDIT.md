@@ -1,3 +1,62 @@
+# Security audit, 2026-12-29
+
+The question was whether ham software can be attacked through what it decodes, through open rigctld and UDP ports and
+through old libraries, after public reports about Hamlib and others. Seven independent auditors (Opus), one area each:
+text off the air, the station computer, feeds and downloads, sound and picture decoding with uploads, the HTTP side,
+builds and releases, and the network around one station. Every finding was reproduced or read in the code before it was
+fixed. Then fresh checkers attacked the fixes for whatever can key, unkey or halt the radio.
+
+**The short answer:** no signal off the air alone was found that crashes W1GIV, runs code or keys the radio. The openings
+were on the network beside the radio: anything that could send UDP to the server could pass for WSJT-X, and anything that
+could reach port 4532, a web page open on the radio computer included, could key the radio.
+
+## Where the earlier work was wrong
+
+| Said or shipped before | What was true | Now |
+|---|---|---|
+| "An instance id stays with its address, so a packet from elsewhere cannot redirect a Halt" | A UDP sender can make up its address: one packet with WSJT-X's id drew Halt away until the real one spoke again | Halt goes to every sender heard in the last 10 minutes |
+| The first version of that fix | A packet from port 0 stopped every Halt in the TypeScript server; 40 ports, or a goodbye and a new instance, still drew it away. Found by the check before it was released | One list of senders; a newcomer never pushes out one heard for long |
+| The second version | It lost the real WSJT-X when that started during a flood, a Halt the server decides on stopped a second honest computer, "CQ stopped" left the CQ on the air, and a contact begun in WSJT-X itself was cut off. Found by the second check, before release | The address with the most entries gives way, a server Halt stays with one computer, the CQ is stopped, contacts under way are finished |
+| "Halt always wins" after the third version | With the computer's clock set back between a click and a Halt, the click counted as newer and a later caller could still be answered. An older fault, found by the fourth check while the third version was running | A clock set back is a Halt: every WSJT-X is stopped, plans are dropped, no kept time lies ahead of now, and Halts are compared by count. Two earlier tries were refused by the fifth and sixth checks: one left two ways through, one left a CQ on the air with nobody watching over it |
+| "Halt always wins" once more | A press of Enable Tx the station app was still working on could land after the Halt's own repeats, and nothing stopped the CQ then. An older fault, found by the eighth check | Any stop notes a press under way; Enable Tx that comes on within 5 s of it is turned off again, with a note on the page |
+| rigctld "does not check who is asking", so a firewall is enough | A browser on the radio computer posts to 127.0.0.1, and `T 1` in the body keyed the radio | The station app stands in front of rigctld and closes such connections |
+| The first version of that guard | An app that hung could not be told to unkey, and its watcher kept a bad update from being rolled back. Found by the check before it was released | The watcher needs a sign of life every second, and runs from a file of its own |
+| Station computers pair with a token | Four routes only the station app uses took anybody's word | They need the token once a computer is paired |
+
+## What was fixed, by area
+
+| Area | Main findings |
+|---|---|
+| WSJT-X link | Forged packets: Halt drawn away, Enable Tx and the tuner pressed for a stranger, a made-up band change believed, the log filled with contacts and decodes that are kept for ever, reports to PSK Reporter in the operator's name; an answer hours later replied to with nobody there; a time of day past midnight stored days ahead |
+| Station computer | rigctld reachable from web pages; Hamlib 4.7.1's `send_raw` overflow (CVE-2026-54634, fixed in 4.7.2) reachable through it; CI-V ports the same |
+| Satellites | The uplink came from a public list anybody can propose changes to and was set unchecked: now only the segments of 97.209(b), fixed for the pass, never without split |
+| Feeds | Redirects could lead into the house or carry a key to another host; answers of any size were read whole; unclosed XML took quadratic time; a date ahead in a LoTW answer stopped later downloads |
+| Uploads, sound | A certificate file that unpacks to gigabytes, or that replaces TQSL's configuration; noise, analyzer and SSTV uploads without a limit; pictures filling the disk |
+| HTTP | A radio's address is judged by what it means, not by how it is written |
+| Delivery | Dependabot's job held the key that may push to main; the Linux station updated without checking a signature; releases did not wait for the Rust tests; the example container ran with more rights than it needs; package install scripts and unverified platform binaries |
+
+## Left as it is, on purpose
+
+- **No login.** Whoever reaches W1GIV, or rigctld's port, on the network can use the radio. The guard keeps out browsers and
+  odd commands, not a program written for it. A private network, `W1GIV_WSJTX_ALLOW` with one address, and a firewall
+  rule for port 4532 are what keep others out.
+- **A forged contact** from an allowed address still reaches the log, up to 60 a minute. The address list decides.
+- **LoTW's answers** may add any number of contacts: a first download is that large, and it comes over TLS from LoTW.
+- **A redirect to a public name** that resolves to an address in the house is not caught (one that names the address is).
+- **More than 256 senders** that forge as many addresses can keep Halt from a WSJT-X started during the flood. The page then says
+  that Halt may not have reached it.
+- **A press that lands more than 5 seconds after a stop** counts as a hand on WSJT-X and is left on.
+- **Enable Tx pressed by hand in WSJT-X** right after two Halts can be turned off once; the page says so, and the next press
+  stays. In the same few seconds a station queued while it was busy can be dropped: click it again.
+- **A free station queued within about a second after a Halt** can be cut off by that Halt's own repeats: click it again.
+- **A virus scanner that ends the watch's copy every time it starts** leaves the station with a watch only part of the time;
+  `station.log` shows it. Staying on the program itself was tried and refused by its check: the program file is then in use, and
+  an older supervisor could not put the previous version back after a bad update.
+- **The copy being made for longer than the app takes to open the port** (over 10 seconds) can fail in the first folder; the second folder
+  or the program itself is used then.
+- **A second computer appearing** in the seconds between WSJT-X picking a caller and our report starting stops that contact.
+- **Base images** are not pinned to a digest; they are built fresh for each release and scanned each week.
+
 # Adversarial audit, 2026-12-10
 
 Eight independent auditors (Opus), one area each: on-air safety, the Digital page as its operator, the calling advice

@@ -1,8 +1,9 @@
 //! Sleep and logoff. A hidden window of its own thread hears the system's notices, and the same thread holds off sleep
 //! (the execution state belongs to the thread that set it).
-use crate::platform::notice_unkey;
-use std::sync::OnceLock;
+use crate::LockExt;
+use crate::platform::notice_unkey_at;
 use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Mutex, OnceLock};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
@@ -15,9 +16,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::w;
 
 static PORT: AtomicU16 = AtomicU16::new(4532);
+static HOST: Mutex<String> = Mutex::new(String::new());
 static WINDOW: OnceLock<Option<isize>> = OnceLock::new();
 
-pub fn set(on: bool, port: u16) {
+fn unkey() {
+    let host = HOST.locked().clone();
+    notice_unkey_at(&host, PORT.load(Ordering::SeqCst));
+}
+
+pub fn set(on: bool, host: &str, port: u16) {
+    *HOST.locked() = host.to_string();
     let Some(window) = *WINDOW.get_or_init(start) else {
         return;
     };
@@ -99,11 +107,11 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, w: WPARAM, l: LP
         }
         WM_QUERYENDSESSION => LRESULT(1),
         WM_ENDSESSION if w.0 != 0 => {
-            notice_unkey(PORT.load(Ordering::SeqCst));
+            unkey();
             LRESULT(0)
         }
         WM_POWERBROADCAST if w.0 == PBT_APMSUSPEND as usize => {
-            notice_unkey(PORT.load(Ordering::SeqCst));
+            unkey();
             LRESULT(1)
         }
         // SAFETY: the arguments this procedure was given.

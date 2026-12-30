@@ -34,7 +34,10 @@ export class WindowsPlatform implements Platform {
     return { serial: asList(d.serial), playback: asList<string>(d.playback), capture: asList<string>(d.capture) };
   }
   radioPresent(port: string, capture?: string) { return this.lane('watch').call<boolean>('radio.present', { port, capture: capture ?? '' }, 30_000); }
-  async processes(image: string): Promise<Proc[]> { return asList<Proc>(await this.lane('procs').call('processes', { name: image }, 30_000)); }
+  async processes(image: string): Promise<Proc[]> {
+    // (a command line Windows does not let this user read comes as null: '' is "cannot be read")
+    return asList<Proc>(await this.lane('procs').call('processes', { name: image }, 30_000)).map((p) => ({ pid: p.pid, cmd: typeof p.cmd === 'string' ? p.cmd : '' }));
+  }
   kill(pid: number): void { try { process.kill(pid); } catch { /* already gone */ } }
 
   async findWsjtx(hint?: string) {
@@ -90,7 +93,7 @@ export class WindowsPlatform implements Platform {
   }
   async serialClose(port: string) { await this.lane('civ').call('serial.close', { port }, 10_000).catch(() => {}); }
 
-  async power(on: boolean, rigPort: number) { await this.lane('power').call('power', { on, port: rigPort }, 10_000).catch(() => {}); }
+  async power(on: boolean, rigPort: number, rigHost: string) { await this.lane('power').call('power', { on, port: rigPort, host: rigHost }, 10_000).catch(() => {}); }
 
   close(): void { for (const h of this.lanes.values()) h.close(); this.lanes.clear(); }
 }

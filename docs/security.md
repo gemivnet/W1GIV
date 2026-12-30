@@ -18,6 +18,9 @@ What it does have:
 - A strict Content Security Policy: scripts, styles, fonts and requests come only from the server itself. The one
   thing loaded from elsewhere is an image: the QRZ photo of a looked-up call, fetched without a referrer.
 - Station computers pair with a one-time code and then use a token of their own (stored hashed on the server).
+- What it downloads is not trusted: each answer has a size limit, a redirect is never followed to an address on your
+  own machine or network unless it stays where the request was sent, and a request that carries a password or a key
+  is never redirected to another host.
 - Passwords and keys entered in Settings are encrypted at rest (AES-256-GCM) with `data/secret.key`. The server only
   ever shows their last four characters.
 
@@ -33,13 +36,13 @@ What it does have:
 Anyone with a copy of the data folder has your LoTW signing key and your saved passwords. Back it up like you would a
 password manager's file.
 
-The TQSL key passphrase is passed to tqsllib on the command line, so other programs inside the same container or host
-can see it in the process list while a signing runs.
+The TQSL key passphrase reaches the signing helper (`tqsl-crq`, which uses tqsllib) in its environment, never on the
+command line, so it does not show in the process list. A program running as the same user, or as root, can still read
+a running process's environment.
 
 ## Reporting a vulnerability
 
-Please report it privately through GitHub: the repository's Security tab, "Report a vulnerability". Do not open a
-public issue for it. You will get an answer within a week. Fixes ship as a normal release, with the report credited
-if you want that.
+Open an issue, or a pull request with the fix, like for any other bug: https://github.com/gemivnet/W1GIV/issues. Leave
+out your own passwords, keys and log. Fixes ship as a normal release, with the report credited if you want that.
 
 Supported: the latest release. There are no backports.

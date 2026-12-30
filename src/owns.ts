@@ -28,6 +28,7 @@
 //
 // The Rust server reads the same variable and refuses to start when it does not match this server's (it asks
 // GET /api/internal/owns); this server does the same when the Rust server answers at W1GIV_RUST_URL at its start.
+import { readJson, secretFetch, SMALL } from './net.js';
 
 export const UNITS = ['lookup', 'psk', 'radio', 'sats', 'services', 'solar', 'spots', 'sync'] as const;
 export type Unit = (typeof UNITS)[number];
@@ -53,10 +54,10 @@ export function rustInternal(env: NodeJS.ProcessEnv = process.env): { url: strin
 /** What the Rust server says it runs: the list, the status it refused with, or null when it does not answer. */
 async function theirList(r: { url: string; token: string }, fetchImpl: typeof fetch): Promise<string[] | number | null> {
   try {
-    const res = await fetchImpl(`${r.url}/api/internal/owns`, { headers: { 'x-w1giv-internal': r.token }, signal: AbortSignal.timeout(3000) });
+    const res = await secretFetch(`${r.url}/api/internal/owns`, { headers: { 'x-w1giv-internal': r.token }, signal: AbortSignal.timeout(3000) }, fetchImpl);
     if (res.status >= 400 && res.status < 500) return res.status;
     if (!res.ok) return null;
-    const owns = ((await res.json()) as { owns?: unknown }).owns;
+    const owns = ((await readJson(res, SMALL)) as { owns?: unknown }).owns;
     return Array.isArray(owns) && owns.every((u) => typeof u === 'string') ? owns : null;
   } catch { return null; } // not up yet, or cut off
 }

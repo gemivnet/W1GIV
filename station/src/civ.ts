@@ -16,6 +16,7 @@
 // writes back to it (its MAX232's receiver output and driver input share the bus wire: CT-17 manual, schematic), so the
 // controller hears its own frame first, which is skipped. FB = ok, FA = refused, FC = a collision (sent again).
 import { createServer, type Server } from 'node:net';
+import { LineGate, looksWeb } from './guard.js';
 
 export const CONTROLLER = 0xe0;
 
@@ -267,15 +268,13 @@ export async function handleLine(radio: CivRadio, raw: string): Promise<string |
 /** A rigctld-style TCP server for one radio. Lines are answered one at a time, in order. */
 export function serveRadio(radio: CivRadio, host: string, port: number): Promise<Server> {
   const srv = createServer((sock) => {
-    let buf = '';
+    // the same as the rigctld port's guard: what a web browser sends closes the connection
+    const gate = new LineGate((l) => (looksWeb(l) ? 'web' : null));
     let queue = Promise.resolve();
-    sock.setEncoding('latin1');
-    sock.on('data', (d: string) => {
-      buf += d;
-      if (buf.length > 4096) { sock.destroy(); return; }
-      let nl: number;
-      while ((nl = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+    sock.on('data', (d: Buffer) => {
+      const { pass, refused } = gate.feed(d);
+      if (refused) { sock.destroy(); return; }
+      for (const line of pass.split('\n').slice(0, -1)) {
         queue = queue.then(async () => {
           if (sock.destroyed) return;
           const reply = await handleLine(radio, line).catch(() => 'RPRT -5\n');

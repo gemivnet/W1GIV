@@ -9,6 +9,7 @@ import { parseStations, type Config } from '../src/config.ts';
 import { applySchemas } from '../src/features/index.ts';
 import { rigHooks } from '../src/features/rigs/index.ts';
 import { bandOf, canSendGrid, cqTiming, encode, Hub, hubFor, intoSlot, logOrHold, opensQso, parse, parseMessage, pendingList, periodS, Reader, retryPending, signalHz, T, txSpan, unheard, wsjtx, type WDecode, type WStatus } from '../src/features/wsjtx.ts';
+import { flush } from '../src/features/digital/messages.ts';
 
 const stations = parseStations(readFileSync(new URL('./fixtures/stations.yaml', import.meta.url), 'utf8'));
 const live = stations.find((s) => !s.archive)!;
@@ -223,6 +224,7 @@ test('wsjtx one call: their answer, even from a pass that ends after the boundar
   at('00:12.740'); st({ transmitting: false });
   st({ txEnabled: false }); // WSJT-X shows Enable Tx off
   at('00:29.400'); st({ txEnabled: false, decoding: true });
+  hub.pageAt = Date.parse(process.env.W1GIV_FAKE_NOW!);
   at('00:30.250'); dec(`${me} K1ABC -24`, { snr: -24 }); // the last pass runs past 15 s
   assert.deepEqual(sent, ['halt(auto-only)', 'REPLY'], 'the Reply turns Enable Tx back on with the next message');
   assert.match(hub.json().instances[0]!.notice!.text, /K1ABC answered/);
@@ -254,7 +256,7 @@ test('wsjtx one call: after our RR73 their 73 needs nothing; a repeated report g
   assert.match(a.hub.json().instances[0]!.notice!.text, /QSO is complete/);
   const b = rig({ dxCall: 'K1ABC', txEnabled: true, txMessage: `K1ABC ${me} RR73` });
   at('00:00.100'); b.st({ transmitting: true }); at('00:12.740'); b.st({ transmitting: false });
-  at('00:29.800'); b.dec(`${me} K1ABC R-09`);
+  at('00:29.800'); b.hub.pageAt = Date.parse(process.env.W1GIV_FAKE_NOW!); b.dec(`${me} K1ABC R-09`);
   assert.deepEqual(b.sent, ['halt(auto-only)', 'REPLY']);
 });
 
@@ -419,7 +421,7 @@ test('wsjtx: with "Call 1st" on, WSJT-X answers by itself and the server sends n
 test('wsjtx: our own CQ repeats are never stopped by the one-call rule, even with a DX call left over', (t) => {
   clean(t);
   const { sent, st } = rig({ dxCall: 'K1ABC', txEnabled: true, txMessage: `CQ ${me} EM58` });
-  for (const p of ['00', '30']) for (const m of ['00', '01', '02']) {
+  for (const m of ['00', '01', '02']) for (const p of ['00', '30']) {
     at(`${m}:${p}.100`); st({ transmitting: true }); at(`${m}:${p === '00' ? '12' : '42'}.740`); st({ transmitting: false });
   }
   assert.deepEqual(sent, [], 'six CQs, nothing halted');
@@ -909,6 +911,7 @@ test('one click is answered by itself at most four times, however often they rep
   const i = inst() as unknown as { wait: object };
   for (let n = 0; n < 9; n++) {
     at(`0${n}:00.000`); st({ txEnabled: false, dxCall: 'K9ABC', txMessage: `K9ABC ${me} R-14` });
+    hub.pageAt = Date.parse(process.env.W1GIV_FAKE_NOW!);
     i.wait = { dx: 'K9ABC', since: 0, until: Date.parse(process.env.W1GIV_FAKE_NOW!) + 60_000, last: `K9ABC ${me} R-14`, replied: false };
     dec(`${me} K9ABC -15`);
   }
@@ -1485,4 +1488,83 @@ test('wsjtx: Restart radio is refused while WSJT-X transmits or has Enable Tx on
   assert.equal((await call()).status, 422, 'Enable Tx on');
   hub.instances.set('WSJT-X', { id: 'WSJT-X', lastSeen: new Date().toISOString(), status: { transmitting: false, txEnabled: false } } as never);
   assert.equal((await call()).ok, true, 'quiet: restarted');
+});
+
+/** A second program on another computer that says it is WSJT-X. */
+const forged = (hub: Hub, port = 6000) => (id: string, o: Partial<WStatus> = {}) => hub.handle(encode.status(id, { ...status, decoding: false, ...o }), { address: '192.168.1.77', port });
+
+test('two computers that both say they are WSJT-X: Enable Tx is not pressed, a band change tells nobody, the operator is told', (t) => {
+  clean(t);
+  const { hub, st, inst } = rig();
+  at('00:00.000'); st();
+  const bands: string[] = [];
+  hub.bandListeners.push((_i, band) => { bands.push(band); });
+  const press = () => { hub.markSiteCq(inst(), 'CQ TEST'); hub.requestEnableTx(); return hub.audioReport(50).enableTx; };
+  assert.equal(press(), true, 'one WSJT-X: pressed');
+  const fake = forged(hub);
+  at('02:00.000'); st(); fake('evil', { dialHz: 14_074_000 });
+  assert.equal(hub.crowded(), true);
+  assert.match(hub.json().instances[0]!.notices.at(-1)!.text, /192\.168\.1\.77/);
+  assert.equal(press(), undefined, 'two: not pressed');
+  at('03:30.000'); st(); fake('evil', { dialHz: 7_074_000 });
+  assert.deepEqual(bands, []);
+  at('05:00.000'); st();
+  assert.equal(hub.crowded(), false, 'the other one went quiet');
+  assert.equal(press(), true);
+  // both named one by one: the operator says both are his
+  at('06:00.000'); st(); fake('evil', { dialHz: 7_074_000 });
+  assert.equal(hub.crowded(), true);
+  process.env.W1GIV_WSJTX_ALLOW = '127.0.0.1, 192.168.1.77/32';
+  try { assert.equal(hub.crowded(), false); } finally { delete process.env.W1GIV_WSJTX_ALLOW; }
+});
+
+test('their answer after our last call is not replied to when nobody has clicked and no page is open', (t) => {
+  clean(t);
+  const { sent, st, dec, hub } = rig({ dxCall: 'K1ABC', txEnabled: true, txMessage: `K1ABC ${me} EM58` });
+  at('00:00.100'); st({ transmitting: true }); at('00:12.740'); st({ transmitting: false }); st({ txEnabled: false });
+  at('00:30.250'); dec(`${me} K1ABC -24`);
+  assert.deepEqual(sent, ['halt(auto-only)']);
+  assert.match(hub.json().instances[0]!.notice!.text, /nobody is at a W1GIV page/);
+});
+
+test('Halt also goes to the port before a forged packet, and to a WSJT-X somebody else said goodbye for', async (t) => {
+  clean(t);
+  const log = new Log(':memory:', stations); applySchemas(log);
+  const hub = new Hub(log, cfg), to: string[] = [];
+  Object.assign(hub, { sock: { send: (b: Buffer, port: number, address: string, f: (e?: Error) => void) => { if (b.readUInt32BE(8) === T.HaltTx) to.push(`${address}:${port}`); f(); } } });
+  const pc = { address: '127.0.0.1', port: 50000 }, other = { address: '127.0.0.1', port: 6666 };
+  at('00:00.000');
+  hub.handle(encode.status('WSJT-X', { ...status, decoding: false }), pc);
+  hub.handle(encode.heartbeat('WSJT-X'), other);
+  await hub.haltAll(false);
+  assert.deepEqual([...new Set(to)].sort(), ['127.0.0.1:50000', '127.0.0.1:6666']);
+  to.length = 0;
+  hub.handle(encode.status('WSJT-X', { ...status, decoding: false }), pc);
+  hub.handle(Buffer.concat([Buffer.from('adbccbda0000000200000006', 'hex'), Buffer.from([0, 0, 0, 6]), Buffer.from('WSJT-X')]), other); // Close
+  assert.equal(hub.instances.size, 0);
+  await hub.haltAll(false);
+  assert.ok(to.includes('127.0.0.1:6666'), 'the last port');
+  assert.ok(to.includes('127.0.0.1:50000'), 'and the one before it');
+});
+
+test('a flood of contacts or decodes does not fill the log, and junk decodes are not taken', (t) => {
+  clean(t);
+  const { hub, st, dec, log, from } = rig();
+  at('00:00.000'); st();
+  const rec = (i: number) => `<CALL:6>K1A${String(i).padStart(3, '0')}<MODE:3>FT8<BAND:3>20m<QSO_DATE:8>20261208<TIME_ON:6>120000<EOR>`;
+  const n = (q: string) => (log.db.prepare(q).get() as { n: number }).n;
+  const all = () => n('SELECT COUNT(*) AS n FROM qsos') + n('SELECT COUNT(*) AS n FROM wsjtx_pending');
+  hub.handle(encode.adif('WSJT-X', Array.from({ length: 100 }, (_, i) => rec(i)).join('')), from);
+  assert.equal(all(), 10, 'ten of one packet at most');
+  for (let i = 100; i < 300; i++) hub.handle(encode.adif('WSJT-X', rec(i)), from);
+  assert.equal(all(), 60, 'sixty in a minute');
+  assert.ok(hub.json().instances[0]!.notices.some((x) => /Too many contacts/.test(x.text)), 'and it says so');
+  hub.handle(encode.adif('WSJT-X', '<BAND:3>20m<EOR>'), from);
+  at('01:10.000'); hub.handle(encode.adif('WSJT-X', rec(999)), from);
+  assert.equal(all(), 61, 'the next minute takes them again');
+  dec('X'.repeat(101)); dec('CQ K1ABC FN42', { mode: 'M'.repeat(17) });
+  assert.equal(hub.json().instances[0]!.decodes.length, 0);
+  for (let i = 0; i < 1600; i++) dec(`CQ K1ABC FN42 ${i}`);
+  flush(log);
+  assert.equal(n('SELECT COUNT(*) AS n FROM digital_messages'), 1500);
 });

@@ -12,6 +12,9 @@ const KEEP_MS: f64 = 15.0 * 60_000.0;
 const BLOCK_MS: f64 = 50.0;
 const LIVE_MS: f64 = 10_000.0;
 const STOPPED_MS: f64 = 30_000.0;
+/// A block dated further ahead than this would never age out; 15 minutes of blocks is 18,000.
+const AHEAD_MS: f64 = 5_000.0;
+const MAX_BLOCKS: usize = 20_000;
 
 #[derive(Clone, Copy)]
 struct Block {
@@ -88,8 +91,13 @@ impl Audio {
             if !v.iter().all(|x| x.is_finite()) {
                 continue;
             }
+            // judged on the server's clock, so a station computer set wrong loses nothing
+            let t = v[0] + off;
+            if t > now + AHEAD_MS || t < now - KEEP_MS {
+                continue;
+            }
             s.blocks.push(Block {
-                t: v[0] + off,
+                t,
                 med: v[1],
                 peak: v[3],
                 tx,
@@ -101,6 +109,8 @@ impl Audio {
             s.blocks.sort_by(|a, b| a.t.total_cmp(&b.t));
             let cut = now - KEEP_MS;
             s.blocks.retain(|b| b.t >= cut);
+            let over = s.blocks.len().saturating_sub(MAX_BLOCKS);
+            s.blocks.drain(..over);
         }
         n
     }

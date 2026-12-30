@@ -44,6 +44,15 @@ async fn run_main(argv: Vec<String>) -> Result<i32> {
         println!("{VERSION}");
         return Ok(0);
     }
+    // (started by `run`, with a pipe from it: see start_unkey_watch)
+    if cmd == "unkey-watch" {
+        let home = rest.first().map(Into::into).unwrap_or(home);
+        let pid = rest.get(1).and_then(|p| p.parse().ok()).unwrap_or(0);
+        let image = rest.get(2).map_or("", String::as_str);
+        w1giv_station::log::log_to(&home);
+        w1giv_station::watch::unkey_watch(&home, pid, image);
+        return Ok(0);
+    }
     if cmd == "supervise" {
         // (the installer asks an older app whether it can do this: an older one answers "unknown command")
         if rest.iter().any(|a| a == "--probe") {
@@ -224,6 +233,16 @@ async fn run_main(argv: Vec<String>) -> Result<i32> {
         VERSION,
         &home,
     );
+    if let Ok(exe) = std::env::current_exe() {
+        // the unkey watch's copy is made now, so that it is ready when the guard opens. A new version on trial waits
+        // for it (10 s at most): an older supervisor puts the version before back by writing over the program, so
+        // nothing that outlives a crash may run from the program by then
+        let made = w1giv_station::watch::prepare(a.beat.clone(), exe.clone(), home.clone());
+        if home.join(w1giv_station::supervise::ON_TRIAL).exists() {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(10), made).await;
+        }
+        a.watched_by(exe);
+    }
     let stop = Arc::new(AtomicBool::new(false));
     macro_rules! job {
         ($name:expr, $method:ident) => {
@@ -244,8 +263,9 @@ async fn run_main(argv: Vec<String>) -> Result<i32> {
     job!("unkey", unkey_step);
     let sig = wait_for_signal().await;
     if !stop.swap(true, Ordering::SeqCst) {
-        // in the Linux image they are stopped with the app; elsewhere WSJT-X and rigctld keep running: stopping the app
-        // (an update) must not drop the station off the air
+        // in the Linux image they are stopped with the app. Elsewhere both processes are left alone, but WSJT-X reaches
+        // the radio through the app's guard: it loses that link (the unkey watch puts the radio on receive) until the app
+        // is back and starts it again
         let everything_dies = p.name() == "linux";
         log(
             "station",
@@ -254,7 +274,7 @@ async fn run_main(argv: Vec<String>) -> Result<i32> {
                 if everything_dies {
                     "WSJT-X is halted and the radio unkeyed first"
                 } else {
-                    "WSJT-X and rigctld keep running"
+                    "rigctld keeps running; WSJT-X loses its radio link until the app is back"
                 }
             ),
         );

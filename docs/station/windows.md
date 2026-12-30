@@ -44,13 +44,24 @@ On the server's **Station Computer** page, pick the radio (hamlib model, serial 
 sound devices. With one candidate of each, it picks them itself. See [Radios](radios.md).
 
 On the **Rigs** page, give the radio this computer's address with port 4532 (for example `shack-pc.lan:4532` or
-`192.168.1.30:4532`), so the server reaches the radio through the app's rigctld. When Windows asks whether rigctld may
-accept connections, allow it on private networks only. See [Radios](radios.md).
+`192.168.1.30:4532`), so the server reaches the radio through the station app, which passes rig commands on to its
+rigctld. When Windows asks whether W1GIV Station may accept connections, allow it on private networks only. An install
+from before this change allowed rigctld, not the app: if the Rigs page no longer reaches the radio after an update,
+allow `w1giv-station.exe` once (Windows Security, Firewall, Allow an app), private networks only. See
+[Radios](radios.md).
 
 Turn the radio on: the app starts rigctld, writes WSJT-X's settings ([what it sets](wsjtx.md)) and starts WSJT-X.
 Turn it off: it stops WSJT-X, then rigctld.
 
 ## Crashes, sleep and logoff
+
+A second small process, `w1giv-watcher-...` (a copy of the program in the station's folder), watches the app. Until
+that copy is made it runs from the program itself, and it stays there when no copy can be made. If the app ends or
+stops responding for 5 seconds, it puts the radio back to receive, and it ends an app that hangs so that it is started
+again. While an update's installer starts, with the radio on receive, it allows 60 seconds once. When the
+folder does not take the copy, it goes to `%LOCALAPPDATA%\W1GIV Station Watch`. What the watch does is written to
+`station.log`. When the app stops for any reason, rigctld keeps running but WSJT-X loses its radio link until the
+app is back and starts it again.
 
 A crashed app is started again (after 30 s, twice, then 2 min and twice 10 min; then not until the next logon). An
 update that does not stay running for two minutes is put back to the version before, and that version is not installed
@@ -67,8 +78,8 @@ the server's address and the code on its pairing page. Left empty, that page kee
 When the server runs a newer release, the app updates itself, but only while the station is idle: WSJT-X is not
 transmitting, Enable Tx is off, and nothing has gone out for 30 minutes. It downloads the installer from the GitHub
 release (never from your server), checks it against `SHA256SUMS`, checks that file's signature against the key built
-into the app, and runs it silently. WSJT-X and rigctld keep running through it. To stop automatic updates, turn
-them off on the Station Computer page.
+into the app, and runs it silently. rigctld keeps running through it; WSJT-X is closed and started again afterwards,
+because its radio link goes through the app. To stop automatic updates, turn them off on the Station Computer page.
 
 ## Uninstall
 

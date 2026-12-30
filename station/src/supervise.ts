@@ -2,16 +2,17 @@
 // next logon, and puts the version before back when a new one does not stay up. (Linux has Docker for this.)
 // (The Rust app's twin: rust/crates/station/src/supervise.rs.)
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { createConnection } from 'node:net';
-import { dirname, join } from 'node:path';
+import { copyFileSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { log } from './log.js';
+import { unkey, unkeyTargets } from './watch.js';
 
 export interface Rules {
   /** The wait before each new start after a crash; past the last one it gives up. */
   waits: number[];
   /** An app that ran this long stayed up: a new version has passed its trial, and earlier crashes are forgotten. */
   steady: number;
+  putBackFor?: number;
 }
 export const RULES: Rules = { waits: [30, 30, 120, 600, 600].map((s) => s * 1000), steady: 120_000 };
 /** Written by the installer on an update: the version on trial. */
@@ -20,16 +21,44 @@ export const ON_TRIAL = 'on-trial';
 export const FAILED = 'failed-version';
 const REPLACED = 'another app was installed here: this supervisor ends';
 
-/** Every file of `previous` (beside the app) back over the installed ones. */
-function putBack(app: string, home: string): boolean {
-  const dir = dirname(app);
+/** How long a put back is tried: something may hold a file for a moment. */
+const PUT_BACK_FOR = 10_000;
+
+/** Every file of `previous` (beside the app) in place of the installed ones: all of them or none. Each is copied beside
+ *  the old one first and then swapped in by renaming, the program first; a swap that fails is undone. */
+function swapIn(dir: string, files: string[]): void {
+  for (const f of files) copyFileSync(join(dir, 'previous', f), join(dir, `${f}.back`));
+  const done: { f: string; had: boolean }[] = [];
+  try {
+    for (const f of files) {
+      const had = existsSync(join(dir, f));
+      if (had) { rmSync(join(dir, `${f}.failed`), { force: true }); renameSync(join(dir, f), join(dir, `${f}.failed`)); }
+      done.push({ f, had });
+      renameSync(join(dir, `${f}.back`), join(dir, f));
+    }
+  } catch (e) {
+    for (const { f, had } of done.reverse()) if (had) renameSync(join(dir, `${f}.failed`), join(dir, f));
+    throw e;
+  }
+  for (const f of files) try { rmSync(join(dir, `${f}.failed`), { force: true }); } catch { /* still running: next time */ }
+}
+
+/** The version before back over the one on trial. The version is noted as failed either way. */
+async function putBack(app: string, home: string, forMs: number): Promise<boolean> {
+  const dir = dirname(app), name = basename(app);
   let files: string[];
-  try { files = readdirSync(join(dir, 'previous')); } catch { return false; }
+  try { files = readdirSync(join(dir, 'previous')).sort((a, b) => Number(b === name) - Number(a === name)); } catch { return false; }
   if (!files.length) return false;
-  try { for (const f of files) copyFileSync(join(dir, 'previous', f), join(dir, f)); } catch (e) { log('supervise', `could not put the version before back: ${(e as Error).message}`); return false; }
   let version = '';
   try { version = readFileSync(join(home, ON_TRIAL), 'utf8').trim(); } catch { /* gone */ }
   try { writeFileSync(join(home, FAILED), version); } catch (e) { log('supervise', `could not note the version that failed: ${(e as Error).message}`); }
+  const end = Date.now() + forMs;
+  for (;;) {
+    try { swapIn(dir, files); break; } catch (e) {
+      if (Date.now() >= end) { log('supervise', `could not put the version before back: ${(e as Error).message}`); return false; }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
   rmSync(join(home, ON_TRIAL), { force: true });
   log('supervise', `version ${version} did not stay up: the one before is back`);
   return true;
@@ -38,16 +67,6 @@ function putBack(app: string, home: string): boolean {
 /** The installed file, as far as telling whether it was replaced goes. */
 function stamp(app: string): string {
   try { const s = statSync(app); return `${s.size} ${s.mtimeMs}`; } catch { return ''; }
-}
-
-/** 'T 0' to the rigctld on `port`, its answer waited for a moment. */
-function unkey(port: number): Promise<void> {
-  return new Promise((r) => {
-    const c = createConnection({ host: '127.0.0.1', port });
-    const end = () => { clearTimeout(t); c.destroy(); r(); };
-    const t = setTimeout(end, 1000);
-    c.once('connect', () => c.write('T 0\n')).once('data', end).once('error', end);
-  });
 }
 
 /** Run `cmd args` (the app at `app`) until it ends on purpose (exit 0), `stop` says so, or it has crashed too often. */
@@ -72,14 +91,13 @@ export async function supervise(cmd: string, args: string[], app: string, home: 
       return 0;
     }
     if (how === 0 || stop.aborted) return 0;
-    // it may have died with the radio keyed: the note it left says where to send the unkey
-    let port = 0;
-    try { port = Number(readFileSync(join(home, 'keyed'), 'utf8')); } catch { /* not keyed */ }
-    if (port > 0 && port < 65536) await unkey(port);
+    // a guarded rigctld is reached through the app only, so since it died nothing can unkey: the key comes off now,
+    // noted or not, at the hidden address and at the port the note names (one of the two may be stale)
+    for (const t of unkeyTargets(home)) await unkey(t.port, t.host);
     const ran = Date.now() - began;
     log('supervise', `the station app ended (${how}) after ${Math.round(ran / 1000)} s`);
     if (ran >= rules.steady) crashes = 0;
-    else if (existsSync(join(home, ON_TRIAL)) && ++onTrialCrashes >= 2 && putBack(app, home)) { crashes = 0; putBackNow = true; }
+    else if (existsSync(join(home, ON_TRIAL)) && ++onTrialCrashes >= 2 && await putBack(app, home, rules.putBackFor ?? PUT_BACK_FOR)) { crashes = 0; putBackNow = true; }
     // Another installer put another app here (an older one does not end this process first), and starts it itself: two
     // apps on one radio otherwise. An update of ours ends this process, or leaves the trial note.
     const replaced = () => !putBackNow && stamp(app) !== started && !existsSync(join(home, ON_TRIAL));

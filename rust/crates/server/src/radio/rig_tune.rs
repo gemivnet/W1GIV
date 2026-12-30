@@ -408,12 +408,23 @@ const STILL: &str = "the radio may still be transmitting: switch it off";
 pub fn press_tuner(
     c: &dyn Link,
     class: Option<&str>,
+    band: Option<&str>,
     ctl: &Ctl<'_>,
     limit: Duration,
     stuck: &std::cell::Cell<bool>,
     late: &std::cell::Cell<bool>,
 ) -> R<Pressed> {
     let live = read_live(c)?;
+    // WSJT-X (or whoever sent as it) said this band: the radio's own dial decides
+    if let Some(b) = band
+        && !band_of_hz(live.freq).is_some_and(|x| x.eq_ignore_ascii_case(b))
+    {
+        return bad(format!(
+            "the radio is on {} MHz, not on {}",
+            mhz(live.freq, 4),
+            b.to_lowercase()
+        ));
+    }
     tuner_allowed(&live, class)?;
     let mut out = Pressed {
         swr: None,

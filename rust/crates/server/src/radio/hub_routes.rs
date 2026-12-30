@@ -71,7 +71,7 @@ pub fn route(method: &Method, path: &str) -> Option<Route> {
     }
     Some(match path {
         "/api/wsjtx" if get => Route::Json,
-        "/api/wsjtx/watching" if get => Route::Watching,
+        "/api/wsjtx/watching" if post => Route::Watching,
         "/api/who" if get => Route::Who,
         "/api/digital/advice" if get => Route::Advice,
         "/api/digital/review" if get => Route::Review,
@@ -269,7 +269,19 @@ fn halted(hub: &Hub, auto_only: bool) -> R {
     if let Err(e) = &h.sent {
         return failed(e.clone());
     }
-    if h.none && !hub.halt_ends(&h, auto_only).or_else(refused)? {
+    let nothing = h.none && !hub.halt_ends(&h, auto_only).or_else(refused)?;
+    // as in the TypeScript server: what the server itself had on the air is answered for first
+    if h.flooded && (nothing || !h.none) {
+        return refused(
+            "some programs that say they are WSJT-X could not be sent the Halt (there are too many), and yours may be one of them. If the radio is transmitting, stop it at the radio",
+        );
+    }
+    if nothing {
+        if h.elsewhere {
+            return refused(
+                "no WSJT-X is linked now. The Halt was sent to where one was last heard, but nothing says that it arrived. If the radio is transmitting, stop it at the radio",
+            );
+        }
         return refused(
             "no WSJT-X is linked now, so the Halt reached none; nothing the server had planned will be sent. If the radio is transmitting, stop it at the radio",
         );

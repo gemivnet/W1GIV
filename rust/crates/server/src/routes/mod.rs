@@ -2,7 +2,7 @@
 //! TypeScript server would, see each) goes to the TypeScript server through the proxy.
 
 pub(crate) mod awards;
-mod basic;
+pub(crate) mod basic;
 pub mod contest;
 pub(crate) mod contests;
 pub mod desk;

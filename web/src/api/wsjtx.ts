@@ -115,7 +115,7 @@ export const wsjtxApi = {
   unqueue: (id: string) => send('/api/wsjtx/unqueue', { id }),
   halt: (id: string, autoOnly = false) => send('/api/wsjtx/halt', { id, autoOnly }),
   /** A page of the site is open. */
-  watching: () => fetch('/api/wsjtx/watching'),
+  watching: () => fetch('/api/wsjtx/watching', { method: 'POST' }),
   stopCq: async (id: string): Promise<{ /** The contact under way, which goes on. */ contact: string | null }> => {
     const res = await fetch('/api/wsjtx/stop-cq', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
     const j = await res.json().catch(() => undefined) as { error?: string; contact?: string | null } | undefined;

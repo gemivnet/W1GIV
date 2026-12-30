@@ -1,6 +1,7 @@
 //! The HTTP application: every request goes to a route of this server, or on to the TypeScript server.
 
 use crate::guard::guard;
+use crate::radio::station;
 use crate::respond::{Asked, Reply, finish};
 use crate::routes::{self, Req, plain_path};
 use crate::state::AppState;
@@ -97,10 +98,10 @@ async fn answer(app: Arc<AppState>, peer: SocketAddr, req: Request<Body>) -> Res
         .map(|p| p.as_str())
         .unwrap_or("")
         .to_string();
-    let refuse = |status, error: &str| {
-        let asked = Asked::from_parts(req.method(), req.headers());
-        finish(&asked, Reply::json(status, &json!({ "error": error })))
-    };
+    // read here, not in the closure: the request itself cannot be held across a wait
+    let asked = Asked::from_parts(req.method(), req.headers());
+    let refuse =
+        |status, error: &str| finish(&asked, Reply::json(status, &json!({ "error": error })));
     // a path only: no `*`, no authority (CONNECT), no whole address
     if req.method() == Method::CONNECT
         || req.uri().scheme().is_some()
@@ -134,6 +135,20 @@ async fn answer(app: Arc<AppState>, peer: SocketAddr, req: Request<Body>) -> Res
     // once for every other request, on the headers as they came: what is answered here and what is passed on
     if let Some((status, error)) = guard(req.method(), &url, req.headers(), &app.settings) {
         return refuse(status, &error);
+    }
+    // what only the station app sends needs its token once a computer is paired
+    if req.method() == Method::POST && station::HELPER_PATHS.contains(&path.as_str()) {
+        let auth = req.headers().get("authorization");
+        let auth = auth.and_then(|v| v.to_str().ok()).map(str::to_string);
+        let asking = app.clone();
+        let refused = tokio::task::spawn_blocking(move || {
+            station::helper_refused(&asking, auth.as_deref()).ok()
+        });
+        match refused.await.ok().flatten() {
+            Some(false) => {}
+            Some(true) => return refuse(401, station::NOT_PAIRED),
+            None => return refuse(503, station::BUSY),
+        }
     }
     // run by the supervisor, the image is healthy when both servers answer: this one is asked, so it passes on
     if path == "/healthz" && app.settings.var("W1GIV_HEALTH_NEEDS_TS") == Some("1") {

@@ -4,6 +4,8 @@
 //   radio watch   radio connected (its serial port and sound card, two polls in a row): rigctld, WSJT-X, drive and
 //                 noise start; radio gone: drive and noise stop first, then WSJT-X is closed (so it saves its settings,
 //                 forced after 20 s), then rigctld. Nothing restarts while the radio is off.
+//                 It listens on a hidden loopback address; the station's port is this app's guard in front of it (guard.ts).
+//                 The app's own calls go to rigctld itself, so unkeying never depends on the guard.
 //   rigctld       every 30 s: 'ok' clears the trouble, 'radio' (connected, the radio does not answer) waits and
 //                 restarts nothing, 'dead' twice in a row restarts rigctld with a backoff of 30 s doubling to 10 min.
 //                 When the radio answers again WSJT-X is restarted once (at most every 2 min) to clear its rig errors.
@@ -26,7 +28,7 @@
 //                 97.213(b) asks for no more than 3 minutes. Nothing is started again when the server comes back.
 import { createHash } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, createWriteStream, unlinkSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, createReadStream, createWriteStream, unlinkSync, rmSync } from 'node:fs';
 import { hostname, networkInterfaces, tmpdir, arch } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -40,6 +42,9 @@ import type { Devices, Platform } from './platform/types.js';
 import { RELEASE_PUBLIC_KEY, releaseSigned } from './release-key.js';
 import { FAILED } from './supervise.js';
 import { CivBus, CivRadio, serveRadio } from './civ.js';
+import { addrInCmd, Guard, HIDDEN, pickAddr, readHidden, type RigAddr } from './guard.js';
+import { ANSWER, chunks, PROGRAM, readText } from './limits.js';
+import { unkey } from './watch.js';
 import { createConnection, type Server } from 'node:net';
 
 export const REPO = 'gemivnet/W1GIV';
@@ -65,6 +70,7 @@ const PTT_UNREADABLE = 'The radio does not say whether it is transmitting: check
 /** How every refusal text begins. */
 const REFUSES = 'The radio refuses';
 const SAVED_RADIO = 'radio.json';
+const OPEN_RIGCTLD = 'A rigctld of an older version still runs without the guard: it is replaced when the station is idle.';
 const UNKEY_REFUSED_KEYED = 'The radio refuses to be switched to receive and says it is still transmitting: switch the radio off, then on again.';
 const UNKEY_REFUSED_UNREACHED = 'The radio refuses to be switched to receive: rigctld does not reach it. Check the cable and that the radio is on and not transmitting, then press Restart radio on the Station Computer page.';
 const UNKEY_REFUSED = 'The radio refuses to be switched to receive: check that it is not transmitting (switch it off if it is), then press Start WSJT-X on the Station Computer page.';
@@ -97,6 +103,19 @@ export class Agent {
   radioPresent = false;
   // rigctld
   private rigChild: ChildProcess | null = null;
+  /** The guarded rigctld's address; null when the one on the station's port is itself rigctld (none of ours guarded). */
+  hidden: RigAddr | null = null;
+  /** The rigctld that runs is one an older version started: open to the network and to any web page here. */
+  private openRigctld = false;
+  readonly guard = new Guard(() => this.hidden);
+  private guardProblem: string | null = null;
+  /** Where the next rigctld listens (tests choose it). */
+  pickRigAddr: () => RigAddr = pickAddr;
+  /** Starts the small process that unkeys when this one ends (main.ts sets it). */
+  startUnkeyWatch: () => void = () => {};
+  /** Around a step that may hold the event loop up, so that the watch waits it out (set with the watch). */
+  longStep: <T>(run: () => T) => T = (run) => run();
+  private unkeyWatched = false;
   private rigWanted = false;
   rigBad = 0;
   rigBackoff = 30_000;
@@ -144,6 +163,7 @@ export class Agent {
     // the radio settings the app before this one was told, so that a restart with the server away can still unkey
     try { this.config = JSON.parse(readFileSync(join(home, SAVED_RADIO), 'utf8')) as StationConfig; } catch { /* none kept */ }
     try { this.keyedPort = Number(readFileSync(join(home, KEYED), 'utf8')) || null; } catch { /* nothing was left keyed */ }
+    this.hidden = readHidden(home);
     this.mayBeKeyed = this.keyedPort !== null;
   }
 
@@ -157,6 +177,93 @@ export class Agent {
   private manage = () => this.config.wsjtx?.manage !== false;
   // (before the server said anything: where the app before this one left the radio keyed)
   private rigPort = () => (this.config.radio ? this.config.radio.rigctldPort ?? 4532 : this.keyedPort ?? 4532);
+  /** Where this app itself reaches rigctld: never through its own guard. */
+  private rigAt = (): RigAddr => (this.manage() && this.hidden ? this.hidden : { host: '127.0.0.1', port: this.rigPort() });
+  private rig(lines: string[], done: (text: string) => boolean, timeoutMs: number): Promise<string> {
+    const at = this.rigAt();
+    return rigQuery(at.port, lines, done, timeoutMs, at.host);
+  }
+
+  private setHidden(a: RigAddr | null): void {
+    // (on the station's own port there is nothing in front of it to hide behind)
+    if (a && a.port === this.rigPort()) a = null;
+    if (a?.host === this.hidden?.host && a?.port === this.hidden?.port) return;
+    this.hidden = a;
+    try {
+      if (a) writeFileSync(join(this.home, HIDDEN), JSON.stringify(a));
+      else rmSync(join(this.home, HIDDEN), { force: true });
+    } catch (e) { logChange('rigctld.hidden', `could not keep where rigctld listens: ${(e as Error).message}`); }
+  }
+
+  /** The guard on the station's port while a hidden rigctld is this app's to serve. */
+  async guardUp(): Promise<void> {
+    if (!this.manage() || !this.hidden) { this.guard.close(); this.guardProblem = null; return; }
+    const port = this.rigPort();
+    try {
+      await this.guard.listen(port);
+      this.guardProblem = null;
+      forget('guard');
+      if (!this.unkeyWatched) { this.unkeyWatched = true; this.startUnkeyWatch(); }
+    } catch (e) {
+      this.guardProblem = `The station app could not listen on port ${port}, so WSJT-X and the server cannot reach the radio. Close the program that holds the port.`;
+      logChange('guard', `could not listen on port ${port}: ${(e as Error).message}`);
+    }
+  }
+
+  /** An older version's rigctld gives way to a guarded one, but only while nothing is on the air. */
+  private async replaceOpenRigctld(a: HelloAnswer): Promise<void> {
+    if (!this.openRigctld || !this.stationOn || !this.manage() || !this.rigctldExe || !this.hasRig()) return;
+    if (!a.idle.idle || this.mayBeKeyed || this.pictureActive() || this.quitting) return;
+    // WSJT-X is started again in this same step, on this answer's word that the station is idle: not while a restart
+    // would be put off
+    if (this.now() - this.lastWsjtxRestart < 120_000) return;
+    // (only a plain "on receive" will do)
+    const ptt = await this.rig(['t'], (x) => x.includes('\n'), 3000).catch(() => '');
+    if (ptt.trim().split('\n')[0]!.trim() !== '0') return;
+    const running = !!this.wsjtxExe && (await this.p.processes(this.p.wsjtxImage).catch(() => [])).length > 0;
+    log('rigctld', 'the rigctld of an older version is replaced by a guarded one');
+    const old = await this.rigctldPids();
+    await this.stopRigctld();
+    // the old one still holds the port until it is gone, and would be taken for the new one: 5 s for that
+    await this.gone(old, 5000);
+    this.openRigctld = false;
+    await this.startRigctld();
+    if (running) await this.restartWsjtx('its radio link was replaced');
+  }
+
+  /** Waits until none of these rigctld processes is listed any more, `forMs` of clock time at most. */
+  private async gone(pids: number[], forMs: number): Promise<void> {
+    let late = false, timer: NodeJS.Timeout | undefined;
+    const look = async () => {
+      while (!late) {
+        const all = await Promise.all(this.p.rigctldImages.map((i) => this.p.processes(i))).catch(() => null);
+        if (all && !all.flat().some((x) => pids.includes(x.pid))) return;
+        await this.pause(250);
+      }
+    };
+    await Promise.race([look(), new Promise<void>((r) => { timer = setTimeout(r, forMs); })]);
+    late = true;
+    clearTimeout(timer);
+  }
+
+  /** WSJT-X and rigctld are run by hand now: a guarded rigctld of this app's could not be reached any more, and holds
+   *  the radio's port. It goes, after the key, and its address is forgotten. */
+  private async dropHidden(): Promise<void> {
+    this.guard.close();
+    this.guardProblem = null;
+    const hidden = this.hidden;
+    if (!hidden) return;
+    const all = (await Promise.all(this.p.rigctldImages.map((i) => this.p.processes(i).catch(() => [])))).flat();
+    const mine = all.filter((x) => x.cmd.includes('--port=') && addrInCmd(x.cmd));
+    if (mine.length || this.rigChild) {
+      this.rigWanted = false;
+      await unkey(hidden.port, hidden.host);
+      const c = this.rigChild; this.rigChild = null;
+      c?.kill();
+      for (const x of mine) this.p.kill(x.pid);
+    }
+    this.setHidden(null);
+  }
 
   /** What an app started while the server is away needs to reach the radio. No token and no password is in it. */
   private saveConfig(c: StationConfig): void {
@@ -212,6 +319,8 @@ export class Agent {
     if (this.pttUnknown) this.problems.add(PTT_UNREADABLE);
     if (this.unkeyRefused >= 3) this.problems.add(this.refusal());
     if (this.wsjtxDeferred) this.problems.add(WSJTX_WAITS);
+    if (this.guardProblem) this.problems.add(this.guardProblem);
+    if (this.openRigctld) this.problems.add(OPEN_RIGCTLD);
     if (this.updateProblem) this.problems.add(this.updateProblem);
     const r = this.config.radio;
     if (this.manage() && (!r?.model || !r.port)) this.problems.add('Choose the radio (model and serial port) on the Station Computer page.');
@@ -261,6 +370,8 @@ export class Agent {
       // a WSJT-X path from the site is looked for now, not at the next full report 10 minutes on
       if (wsjtxMoved) await this.discover();
       if (restartRig) await this.startRigctld();
+      if (!this.manage()) await this.dropHidden();
+      await this.replaceOpenRigctld(a);
       await this.settingsStep(a);
       await this.updateStep(a);
     } catch (e) {
@@ -288,7 +399,8 @@ export class Agent {
 
   async watchStep(): Promise<number> {
     // sleep is held off while the station is on, and let go again after
-    await this.p.power?.(this.stationOn && this.manage(), this.rigPort());
+    const at = this.rigAt();
+    await this.p.power?.(this.stationOn && this.manage(), at.port, at.host);
     if (!this.hello) return 5000; // nothing until the server has said what the radio is
     if (!this.manage()) {
       // WSJT-X and rigctld are run by hand: the helpers run whenever their sound device is there
@@ -402,13 +514,14 @@ export class Agent {
   }
 
   // ── rigctld ─────────────────────────────────────────────────────────────────────────────────────────────────
-  rigArgs(): string[] {
+  rigArgs(at: RigAddr = this.pickRigAddr()): string[] {
     const r = this.config.radio!;
     const a = ['-m', String(r.model), '-r', r.port, '-s', String(r.baud ?? 19200)];
     if (r.civ) a.push('-c', r.civ.startsWith('0x') ? r.civ : `0x${r.civ}`);
     if (r.extra) a.push('-C', r.extra);
-    // the server reaches it over the LAN; the computer's firewall decides from where (docs/station.md)
-    a.push('-T', '0.0.0.0', '-t', String(this.rigPort()));
+    // hidden, with the guard on the station's port. The first port is never used (the last one counts): it is how an
+    // app of an older version, put back over this one, still knows this rigctld as the one on its port and replaces it
+    a.push(`--port=${this.rigPort()}`, '-T', at.host, '-t', String(at.port));
     return a;
   }
 
@@ -416,22 +529,33 @@ export class Agent {
     return (await this.rigctldScan()).pids;
   }
 
-  private async rigctldScan(): Promise<{ pids: number[]; failed: boolean }> {
+  /** `pids`: ours, which may be killed. `unreadable`: ones whose command line cannot be read, which count as running and
+   *  are never killed. */
+  private async rigctldScan(): Promise<{ pids: number[]; unreadable: number; failed: boolean }> {
     const port = String(this.rigPort());
     let failed = false;
     const all = (await Promise.all(this.p.rigctldImages.map((i) => this.p.processes(i).catch(() => { failed = true; return []; })))).flat();
-    const pids = all.filter((x) => new RegExp(`(-t|--port)[ =]?${port}(\\s|$)`).test(x.cmd) || !/-t\s/.test(x.cmd)).map((x) => x.pid);
-    return { pids, failed };
+    const unreadable = all.filter((x) => !x.cmd?.trim()).length;
+    const ours = all.filter((x) => x.cmd?.trim() && (new RegExp(`(-t|--port)[ =]?${port}(\\s|$)`).test(x.cmd) || !/-t\s/.test(x.cmd)));
+    // where it listens is read back from its own command line
+    const guarded = ours.map((x) => addrInCmd(x.cmd)).find((a) => a);
+    if (guarded) { this.setHidden(guarded); this.openRigctld = false; }
+    else if (ours.length) {
+      // (every version before this one started it with -T 0.0.0.0)
+      this.openRigctld = ours.some((x) => /-T\s*0\.0\.0\.0(\s|$)/.test(x.cmd));
+      this.setHidden(null);
+    }
+    return { pids: ours.map((x) => x.pid), unreadable, failed };
   }
 
   /** Whether a rigctld runs, and whether that is known. A look at the programs that failed is "do not know": then one
    *  that takes connections on its port runs. */
   private async rigctldLook(): Promise<{ running: boolean; sure: boolean }> {
-    const { pids, failed } = await this.rigctldScan();
-    if (pids.length) return { running: true, sure: true };
+    const { pids, unreadable, failed } = await this.rigctldScan();
+    if (pids.length || unreadable) return { running: true, sure: true };
     if (!failed) return { running: false, sure: true };
     const listens = await new Promise<boolean>((r) => {
-      const c = createConnection({ host: '127.0.0.1', port: this.rigPort() });
+      const c = createConnection(this.rigAt());
       const end = (ok: boolean) => { clearTimeout(t); c.destroy(); r(ok); };
       const t = setTimeout(() => end(false), 3000);
       c.once('connect', () => end(true)).once('error', () => end(false));
@@ -442,15 +566,28 @@ export class Agent {
   async startRigctld(): Promise<void> {
     this.rigWanted = true;
     if (!this.rigctldExe || !this.config.radio?.model) { this.set('rigctld', 'waiting', !this.rigctldExe ? 'rigctld not found' : 'no radio chosen'); return; }
-    if ((await this.rigctldLook()).running) { this.set('rigctld', 'ok', 'already running'); this.unkeySoon(); return; }
-    this.spawnRigctld();
+    if ((await this.rigctldLook()).running) {
+      this.set('rigctld', 'ok', 'already running');
+      // a hidden one found with no guard up: an app before this one ended, and since then nothing could unkey through
+      // the station's port. The key comes off, and a WSJT-X that lost its radio link is started again
+      if (this.hidden && !this.guard.listening && this.hasRig()) {
+        this.mayBeKeyed = true;
+        if (this.wsjtxExe && (await this.p.processes(this.p.wsjtxImage).catch(() => [])).length) this.needWsjtx = true;
+      }
+      this.unkeySoon();
+    } else this.spawnRigctld();
+    await this.guardUp();
   }
 
   private spawnRigctld(): void {
-    const exe = this.rigctldExe!, args = this.rigArgs();
+    const at = this.pickRigAddr();
+    this.setHidden(at);
+    this.openRigctld = false;
+    const exe = this.rigctldExe!, args = this.rigArgs(at);
     const c = spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: true, cwd: dirname(exe) });
     this.rigChild = c;
-    this.set('rigctld', 'ok', `started: ${args.join(' ')}`);
+    // (where it listens is not for the log or the site)
+    this.set('rigctld', 'ok', `started: ${args.slice(0, args.indexOf('-T')).join(' ')}`);
     this.unkeySoon(); // (also the start again after it exits)
     c.on('exit', (code) => {
       if (this.rigChild !== c) return;
@@ -458,9 +595,9 @@ export class Agent {
       log('rigctld', `exited with code ${code}`);
       // whatever keyed through it cannot unkey now
       this.mayBeKeyed = true;
-      void this.haltBeforeRigStop();
+      void this.haltBeforeRigStop().catch((e: Error) => log('rigctld', `Halt Tx: ${e.message}`));
       // like the old .cmd loop: started again after 2 s while it is wanted
-      if (this.rigWanted) setTimeout(() => { if (this.rigWanted && !this.rigChild) void this.rigctldLook().then((l) => { if (!l.running && this.rigWanted) this.spawnRigctld(); }); }, 2000);
+      if (this.rigWanted) setTimeout(() => { if (this.rigWanted && !this.rigChild) void this.rigctldLook().then(async (l) => { if (!l.running && this.rigWanted) { this.spawnRigctld(); await this.guardUp(); } }).catch((e: Error) => log('rigctld', `not started again: ${e.message}`)); }, 2000);
     });
     c.on('error', (e) => { log('rigctld', `could not start ${exe}: ${e.message}`); if (this.rigChild === c) this.rigChild = null; });
   }
@@ -496,14 +633,16 @@ export class Agent {
     } finally { this.rigStopping--; }
   }
 
-  async restartWsjtx(why: string, force = false): Promise<void> {
-    if (!this.wsjtxExe || !this.manage()) return;
-    if (!force && this.now() - this.lastWsjtxRestart < 120_000) return;
+  /** False when it is put off (at most one restart in two minutes unless forced): still owed then. */
+  async restartWsjtx(why: string, force = false): Promise<boolean> {
+    if (!this.wsjtxExe || !this.manage()) return true;
+    if (!force && this.now() - this.lastWsjtxRestart < 120_000) return false;
     this.lastWsjtxRestart = this.now();
     log('wsjtx', `restarting WSJT-X: ${why}`);
     await this.haltAndCloseWsjtx();
     await this.pause(2000);
     await this.startWsjtx();
+    return true;
   }
 
   /** rigctld answers 't' with nothing, not even an error. */
@@ -511,7 +650,7 @@ export class Agent {
     // 8 s, as the health look gives the frequency: a rigctld that is only slow is not cut off in a transmission (two
     // looks in a row must hear nothing; a test that shortens the waits shortens this one too)
     const limit = Math.min(8000, Math.max(500, (8000 * this.rigSettleMs) / 600));
-    return rigQuery(this.rigPort(), ['t'], (x) => x.includes('\n'), limit).then((t) => !t.trim(), () => true);
+    return this.rig(['t'], (x) => x.includes('\n'), limit).then((t) => !t.trim(), () => true);
   }
 
   async rigStep(): Promise<number> {
@@ -520,7 +659,9 @@ export class Agent {
     this.nextRig = this.now() + 30_000;
     const { running, sure } = await this.rigctldLook();
     // (not seen is not gone: nothing is unkeyed on a guess)
-    let state: 'ok' | 'radio' | 'dead' | 'gone' = running ? await rigHealth(this.rigPort()) : sure ? 'gone' : 'dead';
+    // (the guard is put back if it could not listen before, or stopped)
+    await this.guardUp();
+    let state: 'ok' | 'radio' | 'dead' | 'gone' = running ? await rigHealth(this.rigAt().port, this.rigAt().host) : sure ? 'gone' : 'dead';
     // while the radio may be keyed, by this app or by a running WSJT-X (whose own unkey may get lost here), a rigctld
     // that says nothing at all is a hung one, not a radio that is off (that one gets an error for an answer): it is
     // replaced, or nothing could ever unkey
@@ -532,11 +673,12 @@ export class Agent {
       if (this.radioDown) { log('rigctld', 'radio answering again'); await this.unkeyStep(); }
       // (read after the unkey: it may have started a fresh WSJT-X, which needs no restart)
       // a restart waits until a picture is over
-      const held = (this.radioDown || this.needWsjtx) && this.pictureActive();
-      if ((this.radioDown || this.needWsjtx) && !held) await this.restartWsjtx('rig back');
+      const owed = this.radioDown || this.needWsjtx;
+      let held = owed && this.pictureActive();
+      if (owed && !held) held = !(await this.restartWsjtx('rig back'));
       if (this.on('clock') && (this.radioDown || this.now() >= this.nextClock)) {
         this.nextClock = this.now() + 3600_000;
-        const m = await syncRadioClock(this.rigPort()).catch(() => null);
+        const m = await syncRadioClock(this.rigAt().port, new Date(), this.rigAt().host).catch(() => null);
         if (m) log('rigctld', m);
       }
       this.radioDown = false; this.needWsjtx = held;
@@ -564,7 +706,7 @@ export class Agent {
     log('rigctld', 'restart asked from the site: rigctld, power on, WSJT-X');
     await this.stopRigctld(); await this.startRigctld();
     await this.pause(5000);
-    try { log('rigctld', `power on: ${(await powerOn(this.rigPort())).trim()}`); } catch { log('rigctld', 'power on: no answer'); }
+    try { log('rigctld', `power on: ${(await powerOn(this.rigAt().port, this.rigAt().host)).trim()}`); } catch { log('rigctld', 'power on: no answer'); }
     await this.pause(3000);
     await this.restartWsjtx('restart asked from the site', true);
     this.rigBad = 0; this.radioDown = false; this.needWsjtx = false; this.rigBackoff = 30_000;
@@ -619,7 +761,7 @@ export class Agent {
     // before this app's first start (an app or a container that was stopped while transmitting)
     if ((this.wsjtxSeen || !this.startedOnce) && this.hasRig() && !(await this.p.processes(this.p.wsjtxImage).catch(() => [{ pid: 0, cmd: '' }])).length) {
       // (a computer with no rigctld has nothing to ask)
-      if (this.rigctldExe || (await this.rigctldPids()).length) { this.mayBeKeyed = true; this.startedOnce = true; }
+      if (this.rigctldExe || (await this.rigctldLook()).running) { this.mayBeKeyed = true; this.startedOnce = true; }
     }
     // never beside a radio that may still be keyed: the repeated 'T 0' would cut what it sends (see mayBeKeyed)
     await this.unkeyWithin(3000);
@@ -751,7 +893,7 @@ export class Agent {
         // whatever unkeyed the first. The reading is asked for up to three times. ('T 0' is repeated.)
         if (!on || i === 0) {
           try {
-            const said = await rigQuery(this.rigPort(), [`T ${on ? 1 : 0}`], (t) => /RPRT -?\d+/.test(t), 3000);
+            const said = await this.rig([`T ${on ? 1 : 0}`], (t) => /RPRT -?\d+/.test(t), 3000);
             // (-5 is Hamlib's time out, -6 its input or output error: the radio may have had the command)
             unheard ||= on && /RPRT -[56]\b/.test(said);
           } catch (e) {
@@ -763,12 +905,12 @@ export class Agent {
         }
         // rigctld answers from its memory of our own command for half a second: only after that is it the radio's word
         if (!on) await this.settle();
-        const t = await rigQuery(this.rigPort(), ['t'], (x) => x.includes('\n'), 3000);
+        const t = await this.rig(['t'], (x) => x.includes('\n'), 3000);
         if (t.trim().split('\n')[0]!.trim() === (on ? '1' : '0')) { if (!on) this.offKey(); return true; }
       } catch { /* tried again */ }
     }
     if (unheard) {
-      await rigQuery(this.rigPort(), ['T 0'], (t) => t.includes('RPRT'), 3000).catch(() => '');
+      await this.rig(['T 0'], (t) => t.includes('RPRT'), 3000).catch(() => '');
       await this.watchLateKey();
     }
     return false;
@@ -779,10 +921,10 @@ export class Agent {
     const end = Date.now() + this.lateWatchMs;
     // (a stop ends it: sstvAbort unkeys once more when this is over)
     while (Date.now() < end && !this.sstvStopping) {
-      const said = await rigQuery(this.rigPort(), ['t'], (x) => x.includes('\n'), 3000).catch(() => '');
+      const said = await this.rig(['t'], (x) => x.includes('\n'), 3000).catch(() => '');
       if (said.trim().split('\n')[0]!.trim() === '1') {
         log('sstv', 'the radio keyed late: switching it back to receive');
-        await rigQuery(this.rigPort(), ['T 0'], (t) => t.includes('RPRT'), 3000).catch(() => '');
+        await this.rig(['T 0'], (t) => t.includes('RPRT'), 3000).catch(() => '');
       }
       await sleep(Math.max(1, this.lateWatchMs / 10));
     }
@@ -843,12 +985,12 @@ export class Agent {
   /** One 'T 0' and a read back. False when there is no rigctld to ask. */
   private async unkeyOnce(): Promise<boolean> {
     try {
-      const r = await rigQuery(this.rigPort(), ['T 0'], (t) => /RPRT -?\d+/.test(t), 3000);
+      const r = await this.rig(['T 0'], (t) => /RPRT -?\d+/.test(t), 3000);
       const refused = Number(/RPRT (-?\d+)/.exec(r)?.[1] ?? -1);
       // past rigctld's memory of the command (see ptt)
       await this.settle();
       // the radio is asked also when it refused: one that reads receive is on receive
-      const said = (await rigQuery(this.rigPort(), ['t'], (x) => x.includes('\n'), 3000)).trim().split('\n')[0]!.trim();
+      const said = (await this.rig(['t'], (x) => x.includes('\n'), 3000)).trim().split('\n')[0]!.trim();
       if (this.keying) return true;
       this.saidKeyed = said === '1';
       // (-4 and -11: Hamlib 4.7.1 rig.h RIG_ENIMPL and RIG_ENAVAIL, a radio or setup with no PTT over CAT)
@@ -1012,6 +1154,14 @@ export class Agent {
     } else if (this.mayBeKeyed) await this.ptt(false);
   }
 
+  /** Lets go of the port and starts nothing more (a test ends its app with this). */
+  dispose(): void {
+    this.quitting = true;
+    this.stationOn = false;
+    this.rigWanted = false;
+    this.guard.close();
+  }
+
   /** The app stops. A picture ends. Where WSJT-X and rigctld go with it (the Linux image, a logoff), WSJT-X is halted
    *  and the radio read back on receive first: nothing may transmit after this. */
   async shutdown(everythingDies: boolean): Promise<void> {
@@ -1172,8 +1322,8 @@ export class Agent {
   async updateWindows(version: string, fetchImpl: typeof fetch = fetch): Promise<string> {
     const base = `https://github.com/${REPO}/releases/download/v${version}`;
     const file = `W1GIV-Station-Setup-${version}.exe`;
-    const sums = await (await fetchImpl(`${base}/SHA256SUMS`, { signal: AbortSignal.timeout(60_000) })).text();
-    const sig = await (await fetchImpl(`${base}/SHA256SUMS.sig`, { signal: AbortSignal.timeout(60_000) })).text();
+    const sums = await readText(await fetchImpl(`${base}/SHA256SUMS`, { signal: AbortSignal.timeout(60_000) }), ANSWER);
+    const sig = await readText(await fetchImpl(`${base}/SHA256SUMS.sig`, { signal: AbortSignal.timeout(60_000) }), ANSWER);
     if (!releaseSigned(sums, sig, this.releaseKey)) throw new Error(`SHA256SUMS of ${version} is not signed by the W1GIV release key: not installed`);
     const line = sums.split(/\r?\n/).find((l) => l.trim().endsWith(` ${file}`) || l.trim().endsWith(`*${file}`));
     const want = line?.trim().split(/\s+/)[0]?.toLowerCase();
@@ -1181,11 +1331,23 @@ export class Agent {
     const target = join(tmpdir(), file);
     const res = await fetchImpl(`${base}/${file}`, { signal: AbortSignal.timeout(10 * 60_000) });
     if (!res.ok || !res.body) throw new Error(`download of ${file}: HTTP ${res.status}`);
-    await pipeline(Readable.fromWeb(res.body as never), createWriteStream(target));
-    const got = createHash('sha256').update(readFileSync(target)).digest('hex');
+    // counted as it is written; one that does not end, or not well, leaves no file
+    await pipeline(Readable.from(chunks(res, PROGRAM)), createWriteStream(target)).catch((e: Error) => { rmSync(target, { force: true }); throw e; });
+    // (in pieces: reading it whole would hold the event loop up)
+    const hash = createHash('sha256');
+    for await (const part of createReadStream(target)) hash.update(part as Buffer);
+    const got = hash.digest('hex');
     if (got !== want) throw new Error(`${file} does not match its checksum: not installed`);
-    // the installer stops this app, replaces it and starts it again; WSJT-X and rigctld keep running
-    spawn(target, ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/UPDATE'], { detached: true, stdio: 'ignore' }).unref();
+    // the installer stops this app, replaces it and starts it again; rigctld keeps running, and WSJT-X is started again
+    // (its radio link went through the app)
+    const run = () => {
+      const c = spawn(target, ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/UPDATE'], { detached: true, stdio: 'ignore' });
+      c.on('error', (e) => log('update', `the installer did not start: ${e.message}`));
+      c.unref();
+    };
+    // starting it can block for seconds (a virus scanner looks first). Never while the radio may transmit
+    if (this.mayBeKeyed) run();
+    else this.longStep(run);
     return target;
   }
 

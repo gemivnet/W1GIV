@@ -394,7 +394,9 @@ pub async fn halt(id: &str, auto_only: bool) -> ApiResult<Value> {
 }
 /// Tells the server someone is at this page (calling CQ again stops without it).
 pub async fn watching() -> ApiResult<()> {
-    get_text("/api/wsjtx/watching").await.map(|_| ())
+    post_empty::<serde_json::Value>("/api/wsjtx/watching")
+        .await
+        .map(|_| ())
 }
 /// Stop calling CQ again. Returns the contact under way, which goes on.
 pub async fn stop_cq(id: &str) -> ApiResult<Option<String>> {

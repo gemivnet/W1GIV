@@ -146,6 +146,7 @@ fn a_cq_run_ends_without_a_page_and_its_next_cq_is_checked_again_after_the_move(
     w1giv_core::wsjtx::cq::start_run(&mut i, "CQ N0CALL DM79", T - 40_000.0);
     sent_last(&mut i, "K1ABC N0CALL 73", T - 15_000.0);
     let env = CqEnv {
+        crowded: None,
         held: None,
         page_at: T,
         helper_on: true,

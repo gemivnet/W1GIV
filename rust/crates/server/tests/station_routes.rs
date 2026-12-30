@@ -195,6 +195,52 @@ async fn pairing_hello_and_the_station_page() {
     assert_eq!(p.rs.text(q), p.ts.text(q));
 }
 
+/// What only the station app sends: open while no computer is paired, then only with the token.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_helper_routes_need_the_token_once_a_computer_is_paired() {
+    if skip() {
+        return;
+    }
+    let p = Both::start(&[]).await;
+    let asks = [
+        ("/api/wsjtx/audio", json!({ "volume": 7 })),
+        ("/api/noise/audio", json!({})),
+        ("/api/vna/agent/result", json!({ "id": 1 })),
+    ];
+    for (path, body) in &asks {
+        let r = call(&p.rs, None, "POST", path, Some(body.clone())).await;
+        assert_ne!(r.0, 401, "{path}: {}", r.1);
+    }
+    let (ta, ra) = (App::pair(&p.ts).await, App::pair(&p.rs).await);
+    for (path, body) in &asks {
+        assert_eq!(
+            call(&p.ts, None, "POST", path, Some(body.clone())).await.0,
+            401
+        );
+        assert_eq!(
+            call(&p.rs, None, "POST", path, Some(body.clone())).await.0,
+            401
+        );
+        let wrong = "x".repeat(43);
+        assert_eq!(
+            call(&p.rs, Some(&wrong), "POST", path, Some(body.clone()))
+                .await
+                .0,
+            401
+        );
+        let r = call(&p.rs, Some(&ra.token), "POST", path, Some(body.clone())).await;
+        assert_ne!(r.0, 401, "{path}: {}", r.1);
+        let t = call(&p.ts, Some(&ta.token), "POST", path, Some(body.clone())).await;
+        assert_ne!(t.0, 401, "{path}: {}", t.1);
+    }
+    assert_eq!(
+        call(&p.rs, None, "POST", "/api/vna/agent", Some(json!({})))
+            .await
+            .0,
+        401
+    );
+}
+
 /// The tokens are stored alike: an app paired with either server is paired with the other on the same log.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_paired_app_stays_paired_either_way() {

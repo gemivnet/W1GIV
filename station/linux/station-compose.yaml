@@ -4,12 +4,16 @@ name: w1giv-station
 services:
   station:
     # W1GIV_IMAGE_SUFFIX=-rust (install-station.sh --app rust) takes the image with the Rust station app; the updater
-    # changes the version only, so a station stays with the app it has
-    image: ghcr.io/gemivnet/w1giv-station:${W1GIV_VERSION:?set W1GIV_VERSION in .env}${W1GIV_IMAGE_SUFFIX:-}
+    # changes the version and digest only, so a station stays with the app it has. W1GIV_IMAGE_DIGEST (@sha256:...) is
+    # written by both from the release's signed station-images.txt: with it the tag cannot be pointed elsewhere
+    image: ghcr.io/gemivnet/w1giv-station:${W1GIV_VERSION:?set W1GIV_VERSION in .env}${W1GIV_IMAGE_SUFFIX:-}${W1GIV_IMAGE_DIGEST:-}
     restart: unless-stopped
     # a stop halts WSJT-X and reads the radio back on receive before the container goes: longer than Docker's 10 s
     stop_grace_period: 45s
     env_file: .env
+    # nothing in it needs a capability or a setuid program (the devices are opened by group)
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     # the radio's USB comes and goes with its power: the whole /dev is shared, and only sound (116) and USB serial
     # (188 ttyUSB, 166 ttyACM) devices may be opened
     volumes:
@@ -20,10 +24,11 @@ services:
       - "c 116:* rmw"
       - "c 188:* rmw"
       - "c 166:* rmw"
-    # WSJT-X sends its UDP to the server. rigctld is published so the server reaches the radio (Tune, meters, the
+    # WSJT-X sends its UDP to the server. The rigctld port is published so the server reaches the radio (Tune, meters, the
     # drive level, the SWR guard): add this computer's address with :4532 on the server's Rigs page. No login guards
-    # it, so keep this computer on your own network. W1GIV_VNC=1 also needs "5900:5900" here.
+    # it, so keep this computer on your own network. Docker's published ports bypass ufw: W1GIV_RIGCTLD_BIND in .env
+    # limits it to one of this computer's addresses. W1GIV_VNC=1 also needs "5900:5900" here.
     ports:
-      - "4532:4532"
+      - "${W1GIV_RIGCTLD_BIND:-0.0.0.0}:4532:4532"
 volumes:
   w1giv-station-home:

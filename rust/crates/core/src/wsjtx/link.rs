@@ -58,6 +58,14 @@ pub fn allowed(address: &str, spec: &str) -> bool {
     rules.iter().any(|r| !r.starts_with('!') && matches(r))
 }
 
+/// Named by itself in `spec`, not only inside a range: the operator says that computer is his.
+pub fn named(address: &str, spec: &str) -> bool {
+    let ip = address.strip_prefix("::ffff:").unwrap_or(address);
+    spec.split(',')
+        .map(jsutil::trim)
+        .any(|r| r.strip_suffix("/32").unwrap_or(r) == ip)
+}
+
 /// A Status that a WSJT-X set up for a station could have sent: anything else on the port starts no instance.
 pub fn real_status(s: &Status) -> bool {
     let call = &s.de_call;
@@ -108,6 +116,26 @@ pub fn make_room(list: &[(&str, &str, f64)], address: &str, now: f64) -> (Vec<St
     let ok = fits(true, MAX_PER_ADDRESS) && fits(false, MAX_INSTANCES);
     (gone, ok)
 }
+
+/// Two computers say they are WSJT-X now. Only one of them can have the station app and the radio, and the server cannot
+/// tell which (a UDP sender proves nothing): nothing is pressed, tuned or reported by itself until one is left, or
+/// until the operator has named each of them in `spec` (`W1GIV_WSJTX_ALLOW`).
+pub fn crowded<'a>(list: impl Iterator<Item = &'a Instance>, spec: &str, now: f64) -> bool {
+    let from: std::collections::HashSet<&str> = list
+        .filter(|i| now - i.last_seen < STALE_MS)
+        .map(|i| i.address.as_str())
+        .collect();
+    from.len() > 1 && !from.iter().all(|a| named(a, spec))
+}
+
+/// Longest decode text kept (WSJT-X's own are 37 characters, other programs' somewhat longer) and longest mode.
+pub const MAX_TEXT: usize = 100;
+pub const MAX_MODE: usize = 16;
+/// Fresh decodes written to the log in any 15 seconds: a full band is a few hundred.
+pub const MAX_KEPT: u32 = 1500;
+/// QSOs taken from one LoggedADIF packet (WSJT-X sends one), and in a minute.
+pub const MAX_LOGGED: usize = 10;
+pub const MAX_LOGGED_MINUTE: u32 = 60;
 
 /// Not heard from for 10 minutes.
 pub fn forgotten(inst: &Instance, now: f64) -> bool {

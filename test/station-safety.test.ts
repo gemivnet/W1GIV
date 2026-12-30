@@ -101,6 +101,8 @@ async function world() {
   x.rigSettleMs = 1;
   x.pause = async () => {};
   x.wsjtxExe = '/usr/bin/wsjtx';
+  // the stand-in rigctld is the fake one on the station's port (where a real app hides it: station-guard.test.ts)
+  a.pickRigAddr = () => ({ host: '127.0.0.1', port });
   let listed = true;
   p.wsjtxIni = () => join(home, 'WSJT-X.ini');
   const look = { broken: false };
@@ -151,6 +153,7 @@ async function world() {
       (a as unknown as { p: unknown }).p = Object.assign(Object.create(p) as typeof p, { startWsjtx: () => {}, closeWsjtx: async () => 'closed', kill: () => {}, pressHaltTx: async () => 'pressed' });
       a = new Agent(p, new Client('http://192.0.2.1:8080/', 'tok', srv.f), '1.2.0', home, now);
       x = a as unknown as Internals;
+      a.pickRigAddr = () => ({ host: '127.0.0.1', port });
       await a.helloStep().catch(() => {});
       x.rigSettleMs = 1;
       x.pause = async () => {};

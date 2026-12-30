@@ -315,6 +315,8 @@ export function rigAddressError(a: string): string | null {
   }
   const ip = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ip) {
+    // the resolver reads a leading zero as octal: 010.0.0.1 is 8.0.0.1, not 10.0.0.1
+    if ([ip[1], ip[2], ip[3], ip[4]].some((o) => /^0\d/.test(o!))) return `${host} is not an IP address: write it without leading zeros`;
     const [x, y] = [Number(ip[1]), Number(ip[2])];
     if ([ip[1], ip[2], ip[3], ip[4]].some((o) => Number(o) > 255)) return `${host} is not an IP address`;
     if (x === 127) return `${host} is loopback (this server itself): ${lan}`;

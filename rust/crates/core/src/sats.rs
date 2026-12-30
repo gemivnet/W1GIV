@@ -32,8 +32,34 @@ pub struct Tle {
     pub line2: String,
 }
 
-/// Three-line TLE text (name, line 1, line 2) to records. Lines that do not form a valid set are skipped.
-pub fn parse_tle(text: &str) -> Vec<Tle> {
+/// How far from now the epoch of usable elements lies, at the most.
+const EPOCH_REACH_MS: f64 = 400.0 * DAY;
+
+/// Whether two element lines are what they claim: 69 columns each, their checksums, fields that are numbers, and an
+/// epoch near `now_ms`. Anything else is kept away from the propagator.
+pub fn elements_ok(line1: &str, line2: &str, now_ms: i64) -> bool {
+    // the last column is the digits of the others, a minus counting one, modulo 10
+    let summed = |l: &str| {
+        l.len() == 69
+            && l.is_ascii()
+            && l.bytes().take(68).fold(0u32, |a, c| match c {
+                b'0'..=b'9' => a + u32::from(c - b'0'),
+                b'-' => a + 1,
+                _ => a,
+            }) % 10
+                == u32::from(l.as_bytes()[68].wrapping_sub(b'0'))
+    };
+    if !summed(line1) || !summed(line2) {
+        return false;
+    }
+    let rec = twoline2satrec(line1, line2);
+    let epoch = (rec.jdsatepoch - 2_440_587.5) * DAY;
+    rec.finite() && (epoch - now_ms as f64).abs() <= EPOCH_REACH_MS
+}
+
+/// Three-line TLE text (name, line 1, line 2) to records. Lines that do not form a valid set are skipped, and so are
+/// elements that [`elements_ok`] refuses.
+pub fn parse_tle(text: &str, now_ms: i64) -> Vec<Tle> {
     let lines: Vec<&str> = text
         .split('\n')
         .map(jsutil::trim_end)
@@ -48,7 +74,8 @@ pub fn parse_tle(text: &str) -> Vec<Tle> {
             && !(name.starts_with("1 ") || name.starts_with("2 "))
         {
             let norad = jsutil::number(&jsutil::slice16(l1, 2, 7));
-            if norad == norad.trunc() && norad > 0.0 && norad < 9e15 {
+            if norad == norad.trunc() && norad > 0.0 && norad < 9e15 && elements_ok(l1, l2, now_ms)
+            {
                 out.push(Tle {
                     norad: norad as i64,
                     name: jsutil::trim(name).to_string(),

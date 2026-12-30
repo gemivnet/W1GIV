@@ -341,8 +341,8 @@ impl Platform for WindowsPlatform {
         Ok(())
     }
 
-    async fn power(&self, on: bool, rig_port: u16) {
-        power::set(on, rig_port);
+    async fn power(&self, on: bool, rig_host: &str, rig_port: u16) {
+        power::set(on, rig_host, rig_port);
     }
 
     fn close(&self) {

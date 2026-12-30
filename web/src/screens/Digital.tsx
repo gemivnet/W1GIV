@@ -130,7 +130,7 @@ export default function Digital() {
       localStorage.setItem(CQ_ACK_KEY, '1');
     }
     let how: string | undefined, df: number | undefined;
-    void act(wsjtxApi.freeText(inst.id, cq, true).then((r) => { how = r.enableTx; df = r.txDf; }), () => how === 'click' ? `${cq} is set, but Enable Tx is off in WSJT-X and the PC helper is not running: click Enable Tx there.`
+    void act(wsjtxApi.freeText(inst.id, cq, true).then((r) => { how = r.enableTx; df = r.txDf; }), () => how === 'click' ? `${cq} is set, but Enable Tx is off in WSJT-X and W1GIV cannot press it now: click Enable Tx there.`
       : `Calling ${cq}${df ? ` on a clear spot (${df.toLocaleString('en-US')} Hz)` : ''}${how === 'helper' ? ' (Enable Tx turned on in WSJT-X)' : ''}. The first station to answer gets a report, and after the contact it calls CQ again. Stop CQ ends it.`);
   };
   const stopCq = () => {

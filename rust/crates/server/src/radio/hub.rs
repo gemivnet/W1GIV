@@ -46,6 +46,10 @@ pub struct Halted {
     pub sent: Result<(), String>,
     /// No WSJT-X is linked.
     pub none: bool,
+    /// It was sent to one that is not linked any more.
+    pub elsewhere: bool,
+    /// More senders pose as WSJT-X than it can go to.
+    pub flooded: bool,
     /// A picture was going out.
     picture: bool,
     /// How CW and tunes ended.
@@ -190,8 +194,8 @@ impl Hub {
     pub(super) fn with<R>(&self, f: impl FnOnce(&mut Inner, &Ctx, &mut Vec<Effect>) -> R) -> R {
         let mut fx = vec![];
         let r = {
-            let cx = Ctx::new(&self.app);
             let mut i = lk(&self.inner);
+            let cx = Ctx::new(&self.app); // under the lock, so times come in order
             let r = f(&mut i, &cx, &mut fx);
             fx.append(&mut i.fx);
             r
@@ -236,14 +240,15 @@ impl Hub {
         // seen before anything stops: whether a picture is going out
         let picture = super::sstv_send::picture_on_air(&self.app);
         let (done, ends) = std::sync::mpsc::channel();
-        let (sent, none) = self.with(|i, cx, _| {
+        let (sent, none, elsewhere, flooded) = self.with(|i, cx, _| {
             let sent = i.halt_all(cx, auto_only);
             for f in &mut i.fx {
                 if let Effect::RadioHalt { done: d, .. } = f {
                     *d = Some(done.clone());
                 }
             }
-            (sent, i.listed().is_empty())
+            let elsewhere = !i.elsewhere(cx.now).is_empty();
+            (sent, i.listed().is_empty(), elsewhere, i.flooded(cx.now))
         });
         // after Halt Tx has gone: a listener that hangs holds up neither it nor the carriers
         let hooks = lk(&self.halt_hooks).clone();
@@ -254,6 +259,8 @@ impl Hub {
         Halted {
             sent,
             none,
+            elsewhere,
+            flooded,
             picture,
             ends,
         }
@@ -412,6 +419,7 @@ impl Hub {
             match sock.recv_from(&mut buf) {
                 Ok((n, from)) => {
                     if n > link::MAX_PACKET
+                        || from.port() == 0
                         || !link::allowed(&from.ip().to_string(), &lk(&self.allow))
                     {
                         continue;
@@ -516,6 +524,13 @@ impl Hub {
     /// One packet from WSJT-X.
     fn packet(&self, buf: &[u8], from: SocketAddr) {
         let Some(m) = parse(buf) else { return };
+        // no program sends such a decode: it is kept for ever, so it is not taken at all
+        if let Parsed::Decode { decode: d, .. } = &m
+            && (d.message.chars().count() > link::MAX_TEXT
+                || d.mode.chars().count() > link::MAX_MODE)
+        {
+            return;
+        }
         if self.adif_from_stranger(&m, from) {
             return;
         }
@@ -581,7 +596,9 @@ impl Hub {
             let k = i.by_born(born)?;
             i.on_decode(cx, k, decode, &facts, fx)
         });
-        if let Some(h) = heard {
+        if let Some(h) = heard
+            && self.with(|i, cx, _| Inner::one_more(&mut i.kept, 15_000.0, link::MAX_KEPT, cx.now))
+        {
             self.keep(h);
         }
     }
@@ -615,6 +632,7 @@ impl Hub {
             cls,
             gain,
             home_dxcc,
+            allow: lk(&self.allow).clone(),
             ..Env::default()
         };
         let mut active_read = false;
@@ -820,6 +838,21 @@ impl Hub {
     pub fn test_page_away(&self, ms: f64) {
         let now = self.now();
         lk(&self.inner).page_at = now - ms;
+    }
+    #[doc(hidden)]
+    pub fn test_page_at(&self) -> f64 {
+        lk(&self.inner).page_at
+    }
+
+    /// The last click and job lie `ms` ahead of now, as after a clock set back. `seen`: the hub saw that later time too.
+    #[doc(hidden)]
+    pub fn test_times_ahead(&self, ms: f64, seen: bool) {
+        let now = self.now();
+        let mut i = lk(&self.inner);
+        (i.job_at, i.replied_at, i.replied_ok) = (now + ms, now + ms, now + ms);
+        if seen {
+            i.clock_at = now + ms;
+        }
     }
 
     /// Answers waiting for their slot.

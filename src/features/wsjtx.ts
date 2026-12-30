@@ -30,7 +30,7 @@ import { audioStep, type AudioState } from './txaudio.js';
 import { audioStoppedS } from './noiseaudio.js';
 import { median, wattsText } from './rigs/power.js';
 import { keepWide } from './rxwidth.js';
-import { entityOf, neededFor, potaActive, workedFromHere } from './spots.js';
+import { entityOf, neededFor, potaActive, splitCall, workedFromHere } from './spots.js';
 import { resolveCall } from './dxcc.js';
 import { lookupCached, lookupCall, type LookupResult } from './lookup.js';
 import { awards } from '../extras.js';
@@ -264,7 +264,8 @@ export function canSendGrid(call: string): boolean {
 export interface Caller { call: string; band: string; at: number; utc: string; snr: number; message: string }
 export interface Notice { at: string; text: string; level?: 'warn' | 'bad' }
 export interface Instance {
-  id: string; address: string; port: number; version: string; lastSeen: string; status: WStatus | null;
+  id: string; address: string; port: number;
+  version: string; lastSeen: string; status: WStatus | null;
   decodes: DecodeOut[]; logged: { at: string; call: string; band: string; mode: string; id: number | null; error?: string; pending?: number }[];
   /**
    * Transmissions of the current message to the current call (see watchTries). `stopped`: the server turned Enable
@@ -315,6 +316,14 @@ export interface Instance {
   lastTx?: { start: number; end: number; message: string };
   /** When the server last turned Enable Tx off by itself (ms): its going off then was nobody's decision. */
   haltSent?: number;
+  /** When the server last sent something that turns Enable Tx on, or had it pressed (ms). */
+  keyedAt?: number;
+  /** When a stop came with a press of Enable Tx still on its way to WSJT-X (ms): it is stopped when it lands. */
+  latePress?: number;
+  /** When Enable Tx last went on without the server having done it (ms): somebody at WSJT-X, as good as a click here. */
+  handAt?: number;
+  /** The port the last Status came from: two programs with one id take turns, and that is no hand on Enable Tx. */
+  statusPort?: number;
   /** When WSJT-X last got hold of the radio: its start, or the radio coming back (ms). */
   dialSince?: number;
   /** The band WSJT-X was on when a job moved the dial (a scan): going back to it is no band change. */
@@ -511,8 +520,31 @@ export function allowed(address: string, spec = process.env.W1GIV_WSJTX_ALLOW ||
   return rules.some((r) => !r.startsWith('!') && match(r));
 }
 const STALE_MS = 60_000;
+/** What the page is told when a Halt cannot be promised to have reached the real one. */
+const FLOODED = 'some programs that say they are WSJT-X could not be sent the Halt (there are too many), and yours may be one of them. If the radio is transmitting, stop it at the radio';
+const CROWDED = 'another computer also sends as WSJT-X';
 /** An instance is forgotten this long after its last packet, and the hold its address has on the id after this long. */
 const FORGET_MS = 600_000, PIN_MS = 3600_000;
+/** How many senders a Halt still goes to. */
+const MAX_HEARD = 256;
+interface Sender { id: string; address: string; port: number; /** for how long it was heard (ms), whatever the clock did */ held: number; last: number }
+/** Enable Tx going on this soon after the server asked for it is the server's doing. */
+const PRESSED_MS = 15_000;
+/** Named by itself in W1GIV_WSJTX_ALLOW, not only inside a range: the operator says that computer is his. */
+function named(address: string, spec = process.env.W1GIV_WSJTX_ALLOW || ''): boolean {
+  return spec.split(',').map((x) => x.trim().replace(/\/32$/, '')).includes(address.replace(/^::ffff:/, ''));
+}
+/** Longest decode text kept (WSJT-X's own are 37 characters, other programs' somewhat longer) and longest mode. */
+const MAX_TEXT = 100, MAX_MODE = 16;
+/** Fresh decodes written to the log in any 15 seconds: a full band is a few hundred. */
+const MAX_KEPT = 1500;
+/** QSOs taken from one LoggedADIF packet (WSJT-X sends one), and in a minute. */
+const MAX_LOGGED = 10, MAX_LOGGED_MINUTE = 60;
+/** One more in this window, or no: a flood must not fill the log, which is never pruned. */
+const oneMore = (w: { at: number; n: number }, ms: number, max: number, now: number): boolean => {
+  if (now - w.at >= ms || now < w.at) { w.at = now; w.n = 0; }
+  return ++w.n <= max;
+};
 /** A Status that a WSJT-X set up for a station could have sent: anything else on the port starts no instance. */
 const realStatus = (s: WStatus): boolean => /^[A-Z0-9/]{3,13}$/i.test(s.deCall) && /\d/.test(s.deCall) && /^[A-Z0-9 +-]{2,12}$/i.test(s.mode) && s.dialHz >= 0 && s.dialHz < 1e12;
 const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
@@ -557,6 +589,7 @@ export class Hub {
   private resumeBand = '';
 
   /** The PC helper is there: it does what UDP cannot (the Tx frequency, Hold Tx Freq, Enable Tx). */
+  liveCall(): string | undefined { return liveStation(this.cfg.stations)?.callsign; }
   helperOn(): boolean { return !!this.audio.at && clock().getTime() - Date.parse(this.audio.at) < 15_000; }
   private holdAskedAt = -Infinity;
 
@@ -583,7 +616,7 @@ export class Hub {
       if (live) {
         const text = this.resumeCq; this.resumeCq = null;
         // only into the situation it was calling in: the operator may have moved on meanwhile
-        if (this.heldReason() || live.status!.txEnabled || live.status!.transmitting || bandOf(live.status!.dialHz) !== this.resumeBand) return r;
+        if (this.heldReason() || this.crowded(now) || live.status!.txEnabled || live.status!.transmitting || bandOf(live.status!.dialHz) !== this.resumeBand) return r;
         if (this.nobodyThere(now)) { this.note(live, 'WSJT-X restarted. The CQ was not resumed: nobody is at a W1GIV page.', 'warn'); return r; }
         live.asked = { cq: true, call: null, at: now };
         this.send(live, encode.freeText(live.id, text, true)).catch(() => {});
@@ -631,7 +664,8 @@ export class Hub {
     // Call CQ from the site with Enable Tx off: WSJT-X's UDP messages cannot turn it on, so the PC helper ticks the
     // box (once, within 10 s of the click, and only while the CQ is still WSJT-X's free text and Tx is still off)
     const want = this.enableTxAt !== undefined && now - this.enableTxAt < 10_000;
-    const enableTx = want && !!live?.status && !live.status.txEnabled && (!!live.siteCq || (this.enableFor?.inst === live && this.enableFor.call === bare(live.status.dxCall))) && !this.heldReason() ? true as const : undefined;
+    const enableTx = want && !!live?.status && !live.status.txEnabled && (!!live.siteCq || (this.enableFor?.inst === live && this.enableFor.call === bare(live.status.dxCall))) && !this.heldReason() && !this.crowded(now) ? true as const : undefined;
+    if (enableTx && live) { live.keyedAt = now; live.latePress = undefined; }
     if (enableTx || (want && live?.status?.txEnabled)) { this.enableTxAt = undefined; this.enableFor = undefined; }
     const pollMs = tx || live?.status?.txEnabled || want ? 1000 : 5000;
     const out = (v: number | null) => enableTx ? { volume: v, pollMs, enableTx } : { volume: v, pollMs };
@@ -690,10 +724,10 @@ export class Hub {
    * why, in words. A dial of 0 is the radio not answering for a moment.
    */
   private disturbed(inst: Instance): () => string | null {
-    const clicked = this.repliedAt, halted = this.stopAt(), stops = inst.stops, dial = inst.status?.dialHz ?? 0, mode = inst.status?.mode;
+    const clicked = this.repliedAt, halted = this.stopAt(), halts = this.halts, stops = inst.stops, dial = inst.status?.dialHz ?? 0, mode = inst.status?.mode;
     return () => {
       const st = inst.status;
-      if (this.repliedAt !== clicked || this.stopAt() !== halted) return 'other';
+      if (this.repliedAt !== clicked || this.stopAt() !== halted || this.halts !== halts) return 'other';
       if (inst.stops !== stops) return 'transmitting was stopped';
       if (st && ((st.dialHz && dial && Math.abs(st.dialHz - dial) > 100) || st.mode !== mode)) return 'the radio was tuned somewhere else';
       return null;
@@ -729,25 +763,82 @@ export class Hub {
    * Halt means halt: every WSJT-X stops, and nothing the server had planned (a reply, a resumed CQ, pressing Enable
    * Tx, an auto-tune) happens afterwards. UDP gets lost, so it is sent again until WSJT-X says transmit is off.
    */
+  /** Enable Tx was pressed or a call sent a moment ago and does not show yet: it is stopped when it lands. */
+  private pressUnderWay(i: Instance, now: number): void { if (!i.status?.txEnabled && now - (i.keyedAt ?? -Infinity) < LATE_PRESS_MS) i.latePress = now; }
   async haltAll(autoOnly: boolean): Promise<void> {
-    this.haltedAt = clock().getTime(); this.halts++;
+    const t = clock().getTime();
+    this.settleTimes(t); this.haltedAt = t; this.halts++; this.forgetFuture(t);
     this.resumeCq = null; this.enableTxAt = undefined; this.enableFor = undefined; this.moveTx = null;
     this.boost?.halted();
     for (const f of this.haltListeners) try { f(autoOnly); } catch { /* a listener never stops the halt */ }
     const all = [...this.instances.values()];
-    for (const i of all) { i.wait = undefined; i.siteCq = undefined; i.run = undefined; i.queued = undefined; i.haltSent = this.haltedAt; i.autoReplies = { dx: '', n: 0 }; }
+    for (const i of all) { this.pressUnderWay(i, t); i.wait = undefined; i.siteCq = undefined; i.run = undefined; i.queued = undefined; i.haltSent = this.haltedAt; i.autoReplies = { dx: '', n: 0 }; }
     const on = (i: Instance) => !!i.status && (i.status.txEnabled || (!autoOnly && i.status.transmitting));
     const mine = this.halts, calls = this.calls;
     for (const ms of [400, 1200]) {
       const t = setTimeout(() => {
         if (this.halts !== mine || this.calls !== calls) return; // a newer halt, or the operator has called somebody since
-        for (const i of all) if (on(i)) this.send(i, encode.haltTx(i.id, autoOnly)).catch(() => {});
+        // those listed now: one that came back after a forged goodbye is another instance
+        const still = [...this.instances.values()].filter(on);
+        for (const i of still) this.send(i, encode.haltTx(i.id, autoOnly)).catch(() => {});
+        this.haltElsewhere(autoOnly, still);
       }, ms);
       t.unref?.();
     }
     // the repeats are set before this: one WSJT-X that cannot be reached must not cost the others theirs
-    const failed = (await Promise.allSettled(all.map((i) => this.send(i, encode.haltTx(i.id, autoOnly))))).find((r) => r.status === 'rejected');
+    const sent = all.map((i) => this.send(i, encode.haltTx(i.id, autoOnly)));
+    this.haltElsewhere(autoOnly, all);
+    const failed = (await Promise.allSettled(sent)).find((r) => r.status === 'rejected');
     if (failed) throw (failed as PromiseRejectedResult).reason;
+  }
+  /** The latest time a packet, a click, a Halt or a job has seen. */
+  private clockAt = -Infinity;
+  /**
+   * The clock was set back: times from before it no longer say what came first, nor how long nobody has been at a page.
+   * So every WSJT-X is halted (a picture under way ends by itself), and nothing goes out until somebody clicks again.
+   */
+  private settleClock(): void { if (this.settleTimes(clock().getTime())) void this.haltAll(false).catch(() => { /* its repeats are set */ }); }
+  /** No time kept lies ahead of now. Whether the clock was set back. */
+  private settleTimes(now: number): boolean {
+    const back = now < this.clockAt - CLOCK_BACK_MS;
+    this.clockAt = back ? now : Math.max(this.clockAt, now);
+    if (!back) return false;
+    const iso = new Date(now).toISOString(), ahead = (at: string) => Date.parse(at) > now;
+    const past = (at: number | undefined) => (at === undefined ? undefined : Math.min(at, now)), known = (at: number | undefined) => (at !== undefined && at > now ? undefined : at);
+    this.jobAt = Math.min(this.jobAt, now); this.overflowAt = Math.min(this.overflowAt, now);
+    this.pageAt = Math.min(this.pageAt, now); // all is halted: only a click goes on, and that is somebody there
+    if (this.holdAskedAt > now) this.holdAskedAt = -Infinity;
+    if (this.audio.at && ahead(this.audio.at)) this.audio.at = iso;
+    if (this.kept.at > now) this.kept = { at: -Infinity, n: 0 };
+    if (this.taken.at > now) this.taken = { at: -Infinity, n: 0 };
+    for (const h of this.heard) h.last = Math.min(h.last, now);
+    for (const p of this.pins.values()) p.at = Math.min(p.at, now);
+    for (const i of this.instances.values()) {
+      this.note(i, 'The clock of the server was set back, so transmitting was stopped. Click to go on.', 'warn');
+      if (ahead(i.lastSeen)) i.lastSeen = iso;
+      i.stoppedAt = past(i.stoppedAt); i.noColdAt = past(i.noColdAt);
+      i.lastDecodeAt = past(i.lastDecodeAt); i.dialSince = past(i.dialSince); i.watchSince = past(i.watchSince);
+      for (const x of [...(i.sent ?? []), ...i.logged]) if (ahead(x.at)) x.at = iso;
+      for (const x of [i.answered, i.asked]) if (x) x.at = Math.min(x.at, now);
+      if (i.txAcc) i.txAcc.start = Math.min(i.txAcc.start, now);
+      if (i.tries) i.tries.txEnd = past(i.tries.txEnd);
+      if (i.lastTx && i.lastTx.end > now) i.lastTx = undefined;
+      for (const [k, c] of i.addressed) if (c.at > now) i.addressed.delete(k);
+      for (const [k, at] of i.seen) if (at > now) i.seen.delete(k);
+      // asked again, not taken for fresh
+      if ((i.keyedAt ?? -Infinity) > now && !i.status?.txEnabled) i.latePress = now;
+      i.keyedAt = known(i.keyedAt); i.latePress = known(i.latePress); i.lastPriv = known(i.lastPriv); i.last60 = known(i.last60); i.shiftAt = known(i.shiftAt);
+      if (i.power60 && i.power60.at > now) i.power60 = undefined;
+    }
+    return true;
+  }
+  /** A click or a call later than now came before a stop pressed now (a clock set back by less than that), so it does not count. */
+  private forgetFuture(now: number): void {
+    if (this.repliedAt > now) this.repliedAt = -Infinity;
+    for (const i of this.instances.values()) {
+      if (i.handAt !== undefined && i.handAt > now) i.handAt = undefined;
+      for (const [k, at] of i.tried ?? []) if (at > now) i.tried!.delete(k);
+    }
   }
   private orphaned = new WeakSet<Instance>();
   /** WSJT-X went silent in the middle of a transmission (it crashed): the radio is told to receive, once. */
@@ -787,7 +878,7 @@ export class Hub {
   /** Counts, not times (a clock can be set back): clicks that call someone now (not one that only queues), and Halts and jobs. */
   calls = 0;
   private halts = 0;
-  clicked(inst: Instance, callsNow = true): void { this.repliedAt = clock().getTime(); if (callsNow) this.calls++; inst.autoReplies = { dx: '', n: 0 }; }
+  clicked(inst: Instance, callsNow = true): void { this.settleClock(); this.repliedAt = clock().getTime(); if (callsNow) { this.calls++; inst.latePress = undefined; } inst.autoReplies = { dx: '', n: 0 }; }
 
   /** The active rig's repeater shift ('+', '-', 'None' or null). Tests replace it. */
   readShift = async (): Promise<{ rid: number | null; shift: string | null }> => {
@@ -902,7 +993,7 @@ export class Hub {
       this.note(inst, opts.queue || cut ? `${call} is next: called when ${cut ? `your contact with ${cut}` : 'this contact'} is over${busy ? ` and ${call} is free (working ${busy} now)` : ''}.` : `${call} is working ${busy}: called when they are free.`);
       return { next: false, queued: { with: busy } };
     }
-    this.calls++;
+    this.calls++; inst.latePress = undefined;
     return this.sendAnswer(inst, d);
   }
   private queue(inst: Instance, d: DecodeOut, call: string, band: string): void {
@@ -991,7 +1082,7 @@ export class Hub {
   private hold: { reason: string; until: number } | null = null;
   holdTx(reason: string, ms: number): void {
     this.hold = { reason, until: clock().getTime() + ms };
-    for (const i of this.instances.values()) { this.dropPlans(i); i.stoppedAt = clock().getTime(); }
+    for (const i of this.instances.values()) { this.pressUnderWay(i, clock().getTime()); this.dropPlans(i); i.stoppedAt = clock().getTime(); }
     for (const i of this.instances.values()) if (i.status?.txEnabled || i.status?.transmitting) this.send(i, encode.haltTx(i.id, false)).catch(() => {});
   }
   releaseTx(): void { this.hold = null; }
@@ -1003,8 +1094,8 @@ export class Hub {
    */
   jobTookRadio(): void {
     const t = clock().getTime();
-    this.jobAt = t; this.halts++; this.resumeCq = null; this.enableTxAt = undefined; this.enableFor = undefined; this.moveTx = null;
-    for (const i of this.instances.values()) { this.dropPlans(i); i.stoppedAt = t; i.wait = undefined; i.siteCq = undefined; i.run = undefined; i.queued = undefined; i.autoReplies = { dx: '', n: 0 }; }
+    this.settleClock(); this.jobAt = t; this.halts++; this.forgetFuture(t); this.resumeCq = null; this.enableTxAt = undefined; this.enableFor = undefined; this.moveTx = null;
+    for (const i of this.instances.values()) { this.pressUnderWay(i, t); this.dropPlans(i); i.stoppedAt = t; i.wait = undefined; i.siteCq = undefined; i.run = undefined; i.queued = undefined; i.autoReplies = { dx: '', n: 0 }; }
   }
   /** Why transmitting is held now, or null. */
   heldReason(forWsjtx = true): string | null {
@@ -1031,7 +1122,8 @@ export class Hub {
    * something else came first.
    */
   async callCq(inst: Instance, text: string, still = () => true): Promise<{ enableTx?: 'helper' | 'click'; txDf?: number } | null> {
-    const helper = this.helperOn(), spot = helper ? cqSpot(inst, clock().getTime()) : null;
+    // with a second computer sending as WSJT-X nothing is pressed: the page then says to click Enable Tx there
+    const helper = this.helperOn() && !this.crowded(), spot = helper ? cqSpot(inst, clock().getTime()) : null;
     if (spot !== null && !await this.moveTxTo(inst, spot) || !still()) return null;
     const txDf = spot !== null && inst.status?.txDf === spot ? { txDf: spot } : {};
     inst.asked = { cq: true, call: null, at: clock().getTime() };
@@ -1104,9 +1196,16 @@ export class Hub {
     const run = inst.run;
     if (!run || run.busy) return;
     const now = clock().getTime(), held = this.heldReason();
-    if (held) return this.endRun(inst, held);
+    // a CQ already on the air is stopped too; a contact under way is left to end
+    const quit = () => {
+      if (run.asked !== 'cq') return;
+      if (inst.status?.txEnabled || inst.status?.transmitting) this.stop(inst).catch(() => {});
+      else this.pressUnderWay(inst, now);
+    };
+    if (held) { quit(); return this.endRun(inst, held); }
+    if (this.crowded(now)) { quit(); return this.endRun(inst, CROWDED); }
     if (this.nobodyThere(now)) {
-      if (run.asked === 'cq' && (inst.status?.txEnabled || inst.status?.transmitting)) this.stop(inst).catch(() => {});
+      quit();
       return this.endRun(inst, 'nobody is at a W1GIV page (none open, or none used for 10 minutes)');
     }
     // logged a moment ago, or worked from where they are now: not answered by itself (the operator, 2026-12-17: "Ignore them")
@@ -1123,7 +1222,7 @@ export class Hub {
     if (step.do === 'wait') return;
     if (step.do === 'end') {
       // the CQ itself must not go on somewhere else, with nothing on the page to stop it
-      if (run.asked === 'cq' && (inst.status?.txEnabled || inst.status?.transmitting)) this.stop(inst).catch(() => {});
+      quit();
       return this.endRun(inst, step.why);
     }
     if (!this.helperOn()) return this.endRun(inst, 'the PC helper is not running');
@@ -1166,11 +1265,16 @@ export class Hub {
   }
 
   handle(buf: Buffer, from: { address: string; port: number }): void {
-    if (buf.length > MAX_PACKET || !allowed(from.address)) return;
+    // nothing can be sent to port 0
+    if (buf.length > MAX_PACKET || !from.port || !allowed(from.address)) return;
     const m = parse(buf);
     if (!m || !m.id || m.id.length > 64) return;
+    // no program sends such a decode: it is kept for ever, so it is not taken at all
+    if (m.type === 'decode' && ([...m.decode.message].length > MAX_TEXT || [...m.decode.mode].length > MAX_MODE)) return;
     const now = clock().toISOString();
+    this.settleClock();
     this.evict(Date.parse(now));
+    this.remember(m.id, from, Date.parse(now));
     // An instance id stays with the address it was first heard from: a packet from elsewhere with the same id cannot
     // redirect Halt Tx or replies, nor feed it decodes
     const pin = this.pins.get(m.id);
@@ -1184,21 +1288,32 @@ export class Hub {
       if (m.type === 'close' || (!pin && (m.type !== 'status' || !realStatus(m.status))) || !this.room(from.address, Date.parse(now))) return;
       inst = made;
       this.instances.set(m.id, inst);
+      this.crowdNote(from.address, Date.parse(now));
       // A new instance (or this server just restarted): ask WSJT-X to send its band activity again, so the page is
       // not empty until the next period. Those come back with isNew false and count for nothing but the list.
       const i = inst; setTimeout(() => { this.send(i, encode.replay(i.id)).catch(() => {}); }, 500);
     }
     this.pins.set(m.id, { address: from.address, at: Date.parse(now) });
     this.lastHeardAt = now;
-    inst.port = from.port; inst.lastSeen = now;
+    inst.port = from.port;
+    inst.lastSeen = now;
     switch (m.type) {
       case 'heartbeat': inst.version = m.version; break;
       case 'status': {
         if (m.status.decoding || !inst.lastDecodeAt) inst.lastDecodeAt = Date.now();
         // the site's CQ ends when Enable Tx goes off
         if (inst.status?.txEnabled && !m.status.txEnabled) inst.siteCq = undefined;
+        const samePort = inst.statusPort === inst.port;
+        inst.statusPort = inst.port;
+        if (samePort && inst.status && !inst.status.txEnabled && m.status.txEnabled && Date.parse(now) - (inst.keyedAt ?? -Infinity) > PRESSED_MS) inst.handAt = Date.parse(now);
         if (inst.status?.transmitting && !m.status.transmitting) inst.lastTx = { start: Date.parse(inst.sent?.at(-1)?.at ?? now), end: Date.parse(now), message: inst.status.txMessage.trim() };
         this.handStop(inst, m.status);
+        // the press handed over before a stop
+        if (m.status.txEnabled && inst.latePress !== undefined) {
+          const late = Date.parse(now) - inst.latePress < LATE_PRESS_MS;
+          inst.latePress = undefined;
+          if (late) { this.stop(inst).catch(() => {}); this.note(inst, 'Enable Tx came on after it was stopped, so it was turned off again.', 'warn'); }
+        }
         if (m.status.transmitting && m.status.txMessage.trim() && (!inst.status?.transmitting || inst.status.txMessage !== m.status.txMessage)) this.runSends(inst, m.status);
         if (m.status.transmitting && !inst.status?.transmitting && m.status.txMessage.trim()) {
           const pm = periodMs(m.status), t = clock().getTime() % 86400_000;
@@ -1215,6 +1330,7 @@ export class Hub {
           const was = inst.status.txMessage.trim(), is = m.status.txMessage.trim(), s = inst.sent?.at(-1);
           if (s) s.message = is;
           if (inst.txAcc) inst.txAcc.msg = is;
+          if ((inst.tried?.size ?? 0) > 300) inst.tried!.clear();
           (inst.tried ??= new Map()).set(`${bare(is.split(/\s+/)[0]!)}|${bandOf(m.status.dialHz)}`, Date.parse(now));
           this.note(inst, `WSJT-X changed the message going out from "${was}" to "${is}".`, 'warn');
         }
@@ -1233,7 +1349,7 @@ export class Hub {
           // the band before the job, until the dial is back on it (or for 10 minutes after the job)
           if (job) { if (inst.jobBand === undefined) inst.jobBand = was; else if (band === inst.jobBand) inst.jobBand = undefined; }
           else if (inst.jobBand !== undefined) { back = band === inst.jobBand && freed < 600_000; inst.jobBand = undefined; }
-          if (was && band && !job && !back && Date.parse(now) - (inst.dialSince ?? Infinity) > 60_000) for (const f of this.bandListeners) try { f(inst, band, mode); } catch { /* a listener never breaks the link */ }
+          if (was && band && !job && !back && !this.crowded(Date.parse(now)) && Date.parse(now) - (inst.dialSince ?? Infinity) > 60_000) for (const f of this.bandListeners) try { f(inst, band, mode); } catch { /* a listener never breaks the link */ }
         }
         if ((m.status.txEnabled || m.status.transmitting) && this.heldReason()) this.send(inst, encode.haltTx(inst.id, false)).catch(() => {});
         if (!m.status.transmitting) inst.outside = undefined;
@@ -1313,12 +1429,14 @@ export class Hub {
     if (fresh && !d.lowConfidence) inst.watchSince ??= nowMs;
     // the period start: today's date with WSJT-X's time of day (yesterday's when that is ahead of the clock)
     const day = Math.floor(Date.now() / 86400_000) * 86400_000;
-    const at = day + d.timeMs > Date.now() + 60_000 ? day - 86400_000 + d.timeMs : day + d.timeMs;
+    // a time of day past the end of the day is junk: it counts as heard now
+    const at = d.timeMs >= 86400_000 ? Date.now() : day + d.timeMs > Date.now() + 60_000 ? day - 86400_000 + d.timeMs : day + d.timeMs;
+    const keep = fresh && !d.lowConfidence && !!band && oneMore(this.kept, 15_000, MAX_KEPT, nowMs);
     const md = d.mode === '~' ? 'FT8' : d.mode === '+' ? 'FT4' : d.mode === '`' ? 'FST4' : inst.status?.mode ?? d.mode;
-    if (fresh && !d.lowConfidence && band) try { recordMessage(this.log, { at, band, dial: inst.status!.dialHz, df: d.df, mode: md, snr: d.snr, message: d.message, call: p.call }); } catch { /* keeping it never breaks decoding */ }
+    if (keep) try { recordMessage(this.log, { at, band, dial: inst.status!.dialHz, df: d.df, mode: md, snr: d.snr, message: d.message, call: p.call }); } catch { /* keeping it never breaks decoding */ }
     if (fresh && !d.lowConfidence && p.call && band) {
-      try { recordRx(this.log, { at, band, freq: (inst.status?.dialHz ?? 0) + d.df, mode: md, call: p.call, grid: p.grid ?? null, snr: d.snr, dt: d.dt }); } catch { /* collecting never breaks decoding */ }
-      if (inst.status?.dialHz) try { reportDecode(this.log, { call: p.call, grid: p.grid ?? null, hz: inst.status.dialHz + d.df, snr: d.snr, mode: md, at, band }); } catch { /* nor does reporting */ }
+      if (keep) try { recordRx(this.log, { at, band, freq: (inst.status?.dialHz ?? 0) + d.df, mode: md, call: p.call, grid: p.grid ?? null, snr: d.snr, dt: d.dt }); } catch { /* collecting never breaks decoding */ }
+      if (keep && inst.status?.dialHz) try { reportDecode(this.log, { call: p.call, grid: p.grid ?? null, hz: inst.status.dialHz + d.df, snr: d.snr, mode: md, at, band }); } catch { /* nor does reporting */ }
       inst.seen.set(`${p.call}|${band}`, nowMs);
       if (p.toMe && FINAL.test(d.message.trim().toUpperCase().split(/\s+/).at(-1)!)) this.got73(inst, p.call, band, nowMs);
       if (p.toMe) inst.addressed.set(`${p.call}|${band}`, { call: p.call, band, at: nowMs, utc, snr: d.snr, message: d.message.trim() });
@@ -1339,6 +1457,11 @@ export class Hub {
       w.replied = true;
       const theirs = d.message.trim().toUpperCase().split(/\s+/).at(-1) ?? '';
       if (FINAL.test(w.last.split(/\s+/).at(-1) ?? '') && FINAL.test(theirs)) { this.note(inst, `${p.call} sent ${theirs}: the QSO is complete.`); return; }
+      // only while somebody clicked, here or in WSJT-X, or had the page open lately, or a CQ run (which needs that itself)
+      // is on (97.109). A contact under way is finished for a few minutes after the last sign of somebody at a page
+      // (one later than now means the clock was set back, and counts as none)
+      const there = !!inst.run || lately(this.repliedAt, nowMs, 2 * LATE_MS) || lately(inst.handAt ?? -Infinity, nowMs, 2 * LATE_MS) || lately(this.pageAt, nowMs, LATE_MS);
+      if (!there) { this.note(inst, `${p.call} answered (${d.message.trim()}), but nobody is at a W1GIV page: not replied. Click to go on.`, 'warn'); return; }
       const auto = inst.autoReplies?.dx === p.call ? inst.autoReplies.n : 0;
       if (auto >= MAX_AUTO_REPLIES) { this.note(inst, `${p.call} keeps sending "${d.message.trim()}" and is not getting your answer: stopped. Click to try again.`, 'warn'); if (inst.run) inst.run.gaveUp = bare(p.call); return; }
       inst.autoReplies = { dx: p.call, n: auto + 1 };
@@ -1422,12 +1545,12 @@ export class Hub {
    */
   private lateAnswer(inst: Instance, message: string, from: string, band: string, now: number, utc: string): boolean {
     const st = inst.status!, call = bare(from), last = message.trim().toUpperCase().split(/\s+/).at(-1)!;
-    const at = inst.tried?.get(`${call}|${band}`), stopped = Math.max(this.stopAt(), inst.stoppedAt ?? -Infinity), tried = at !== undefined && now - at <= LATE_MS && stopped < at && ((inst.noColdAt ?? -Infinity) < at || call === bare(st.dxCall));
+    const at = inst.tried?.get(`${call}|${band}`), stopped = Math.max(this.stopAt(), inst.stoppedAt ?? -Infinity), tried = at !== undefined && lately(at, now, LATE_MS) && stopped < at && ((inst.noColdAt ?? -Infinity) < at || call === bare(st.dxCall));
     // a cold call from a station worked from where it is now, or from a random without a known grid, is left alone
     // (the operator, 2026-12-17)
-    const cold = opensQso(message) && !inst.decodes.at(-1)?.dupe && !inst.decodes.at(-1)?.noGrid && !st.txEnabled && !st.transmitting && ((!!inst.run && (inst.lastTx?.end ?? -Infinity) >= inst.run.askedAt) || (now - this.repliedAt <= LATE_MS && Math.max(stopped, inst.noColdAt ?? -Infinity) < this.repliedAt));
+    const cold = opensQso(message) && !inst.decodes.at(-1)?.dupe && !inst.decodes.at(-1)?.noGrid && !st.txEnabled && !st.transmitting && ((!!inst.run && (inst.lastTx?.end ?? -Infinity) >= inst.run.askedAt) || (lately(this.repliedAt, now, LATE_MS) && Math.max(stopped, inst.noColdAt ?? -Infinity) < this.repliedAt));
     if (!(tried && (/^R?[+-]\d{2}$/.test(last) || last === 'RR73' || last === 'RRR' || opensWithGrid(message))) && !cold) return false;
-    if ((!inst.run && now - this.repliedAt > 2 * LATE_MS) || this.heldReason() || inst.answeredUtc === utc) return false;
+    if ((!inst.run && !lately(this.repliedAt, now, 2 * LATE_MS)) || this.heldReason() || inst.answeredUtc === utc) return false;
     if (inst.queued && bare(inst.queued.call) !== call) return false; // the station he queued goes first
     if (inst.run?.dropped?.includes(call)) return false; // left for a newer caller: not gone back to
     if (inst.logged.some((l) => bare(l.call) === call && l.band.toUpperCase() === band && now - Date.parse(l.at) < CALLED_MS)) return false;
@@ -1747,6 +1870,63 @@ export class Hub {
     return this.awardSets;
   }
 
+  private kept = { at: -Infinity, n: 0 };
+  private taken = { at: -Infinity, n: 0 };
+  /**
+   * Every sender heard in the last 10 minutes, whatever became of its instance: a Halt goes to all of them, so neither
+   * a forged goodbye nor packets from other ports can draw it away from the real WSJT-X.
+   */
+  private heard: Sender[] = [];
+  /** When a sender last had to make way: more pose as WSJT-X than a Halt can go to. */
+  private overflowAt = -Infinity;
+  private remember(id: string, from: { address: string; port: number }, now: number): void {
+    const known = this.heard.find((h) => h.id === id && h.port === from.port && h.address === from.address);
+    if (known && now - known.last <= FORGET_MS) { known.held += Math.max(0, now - known.last); known.last = now; return; }
+    this.heard = this.heard.filter((h) => h !== known && now - h.last <= FORGET_MS);
+    // full: the address with the most entries gives one up, the one heard over the shortest time, the newest of those. So
+    // neither one heard for long nor one that starts in the middle of another address's flood is lost
+    if (this.heard.length >= MAX_HEARD) {
+      const n = new Map<string, number>();
+      for (const h of this.heard) n.set(h.address, (n.get(h.address) ?? 0) + 1);
+      const less = (b: Sender, a: Sender) => n.get(b.address)! - n.get(a.address)! || a.held - b.held;
+      const least = this.heard.reduce((a, b) => (less(b, a) >= 0 ? b : a));
+      this.heard.splice(this.heard.indexOf(least), 1);
+      this.overflowAt = now;
+    }
+    this.heard.push({ id, address: from.address, port: from.port, held: 0, last: now });
+  }
+  /** The senders heard lately that are not where a listed instance is now, the one heard for longest first. */
+  private elsewhere(now = clock().getTime()) {
+    return this.heard.filter((h) => { const i = this.instances.get(h.id); return now - h.last <= FORGET_MS && !(i && i.port === h.port && i.address === h.address); }).sort((a, b) => b.held - a.held);
+  }
+  /** Halt Tx to them, but for those `send` has just seen to. Nothing is known of whether it arrives. */
+  private haltElsewhere(autoOnly: boolean, seenTo: Instance[]): void {
+    for (const h of this.elsewhere()) if (!seenTo.some((i) => i.id === h.id && i.address === h.address)) this.sendAlso(encode.haltTx(h.id, autoOnly), h);
+  }
+  private sendAlso(buf: Buffer, h: { address: string; port: number }): void {
+    try { this.sock?.send(buf, h.port, h.address, () => {}); } catch { /* one address never costs the others theirs */ }
+  }
+  /** Whether a Halt went to a WSJT-X that is not listed any more. */
+  heardLately(): boolean { return this.elsewhere().length > 0; }
+  /** Whether more senders than a Halt can go to were heard lately. */
+  flooded(): boolean { return clock().getTime() - this.overflowAt <= FORGET_MS; }
+
+  /**
+   * Two computers say they are WSJT-X now. Only one of them can have the station app and the radio, and the server
+   * cannot tell which (a UDP sender proves nothing): nothing is pressed, tuned or reported by itself until one is left,
+   * or until the operator has named each of them in W1GIV_WSJTX_ALLOW.
+   */
+  crowded(now = clock().getTime()): boolean {
+    const from = new Set([...this.instances.values()].filter((i) => now - Date.parse(i.lastSeen) < STALE_MS).map((i) => i.address));
+    return from.size > 1 && ![...from].every((a) => named(a));
+  }
+
+  private crowdNote(address: string, now: number): void {
+    if (!this.crowded(now)) return;
+    const text = `Another computer (${address}) now also sends as WSJT-X. While two do, W1GIV does not press Enable Tx, tune by itself, call CQ again or report to PSK Reporter. If both are yours, name both addresses in W1GIV_WSJTX_ALLOW; if not, name only yours.`;
+    for (const i of this.instances.values()) this.note(i, text, 'warn');
+  }
+
   /** Forget instances not heard from for 10 minutes. */
   private evict(now: number): void {
     for (const [id, i] of this.instances) if (now - Date.parse(i.lastSeen) > FORGET_MS) this.instances.delete(id);
@@ -1771,7 +1951,15 @@ export class Hub {
   logAdif(inst: Instance, adif: string, byHand = false): { id: number | null; error?: string }[] {
     const at = clock().toISOString();
     const out: { id: number | null; error?: string }[] = [];
-    for (const rec of parseAdif(adif).records) {
+    // a packet holds one contact; each one more is a write of its own on the thread that hears WSJT-X
+    for (const rec of parseAdif(adif).records.slice(0, MAX_LOGGED)) {
+      if (!byHand) {
+        if (!rec.CALL?.trim()) continue;
+        if (!oneMore(this.taken, 60_000, MAX_LOGGED_MINUTE, Date.parse(at))) {
+          this.note(inst, 'Too many contacts arrived from WSJT-X in one minute: the rest were not taken. Import its log file if they are yours.', 'bad');
+          break;
+        }
+      }
       const call = rec.CALL ?? '?';
       // A 73 sent again (they missed the first) makes WSJT-X log the same contact a second time
       const again = byHand ? undefined : inst.logged.find((l) => l.id && l.call.toUpperCase() === call.toUpperCase() && l.band.toUpperCase() === (rec.BAND ?? '').toUpperCase() && l.mode.toUpperCase() === (rec.MODE ?? '').toUpperCase() && Date.parse(at) - Date.parse(l.at) < CALLED_MS);
@@ -1890,6 +2078,12 @@ export class Hub {
     return new Promise((res, rej) => {
       if (!this.sock) return rej(new Error('the WSJT-X link is not listening'));
       this.sock.send(buf, inst.port, inst.address, (e) => (e ? rej(e) : res()));
+      const type = buf.readUInt32BE(8);
+      // (a free text only put in the box turns nothing on)
+      if (type === T.Reply || (type === T.FreeText && buf.at(-1) === 1)) { inst.keyedAt = clock().getTime(); inst.latePress = undefined; }
+      // a Halt also goes to the other ports this id was heard on. Not to other addresses: a Halt the server decides on by
+      // itself must not stop a second computer of the operator's. The operator's own Halt goes to everybody (haltAll)
+      if (type === T.HaltTx) for (const h of this.elsewhere()) if (h.id === inst.id && h.address === inst.address) this.sendAlso(buf, h);
     });
   }
 
@@ -2078,7 +2272,10 @@ export const hubs = new WeakMap<Log, Hub>();
 // PSK Reporter's receiver record: the call and grid WSJT-X is set to, and the active rig's antenna
 setReceiverSource((log) => {
   const h = hubs.get(log);
-  const st = h ? [...h.instances.values()].find((i) => i.status?.deCall && i.status.deGrid)?.status : null;
+  if (!h || h.crowded()) return null;
+  // nothing goes out in the name of somebody the log has no live station for
+  const own = h.liveCall(), base = (c: string) => splitCall(c.toUpperCase()).base;
+  const st = [...h.instances.values()].find((i) => i.status?.deCall && i.status.deGrid && (!own || base(own) === base(i.status.deCall)))?.status;
   if (!st) return null;
   let antenna: string | undefined;
   try { antenna = (() => { const id = activeRigId(log); return id === undefined ? undefined : getRig(log, id)?.preset?.antenna; })() || undefined; } catch { antenna = undefined; }
@@ -2116,6 +2313,12 @@ rigHooks.quiet = async (log, rigId) => {
 const MAX_AUTO_REPLIES = 4;
 /** How long after our last transmission to a station its answer is still switched to. */
 const LATE_MS = 5 * 60_000;
+/** A clock this much behind the last time seen was set back. */
+const CLOCK_BACK_MS = 2_000;
+/** How long a press of Enable Tx the station app was handed may take to show in WSJT-X. */
+const LATE_PRESS_MS = 5_000;
+/** At most `ms` ago; one later than now means the clock was set back, and counts as long ago. */
+const lately = (at: number, now: number, ms: number): boolean => now - at <= ms && now - at >= -5_000;
 
 class Bad extends Error {}
 const obj = async (c: Ctx) => { const b = await c.body(); return (b && typeof b === 'object' ? b : {}) as Record<string, unknown>; };
@@ -2138,7 +2341,7 @@ export const wsjtx: Feature = {
     } },
     {
       // a page of the site is visible and was used in the last 10 minutes: somebody is there
-      method: 'GET', path: '/api/wsjtx/watching', handle: ({ log, cfg }) => { hubFor(log, cfg).pageAt = clock().getTime(); return { ok: true }; },
+      method: 'POST', path: '/api/wsjtx/watching', handle: ({ log, cfg }) => { hubFor(log, cfg).pageAt = clock().getTime(); return { ok: true }; },
     },
     {
       // Answer a decode, as a double-click on it in WSJT-X would
@@ -2313,6 +2516,8 @@ export const wsjtx: Feature = {
           }
           if (own?.ended || picture) return { ok: true };
         }
+        if (hub.flooded()) throw new Bad(FLOODED);
+        if (!hub.instances.size && hub.heardLately()) throw new Bad('no WSJT-X is linked now. The Halt was sent to where one was last heard, but nothing says that it arrived. If the radio is transmitting, stop it at the radio');
         if (!hub.instances.size) throw new Bad('no WSJT-X is linked now, so the Halt reached none; nothing the server had planned will be sent. If the radio is transmitting, stop it at the radio');
         return { ok: true };
       }),

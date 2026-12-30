@@ -119,6 +119,7 @@ function SwitchCard({ s, busy, run }: { s: SstvState; busy: string; run: Run }) 
         {s.rig && <span className="ss-tag">Radio: {mhz(s.rig.freq)} MHz {s.rig.mode ?? ''}</span>}
       </div>
       {st.error && <p role="alert" style={{ margin: 0, fontSize: 13, color: 'var(--bad-ink)' }}>Station app: {st.error}</p>}
+      {s.notice && <p role="alert" style={{ margin: 0, fontSize: 13, color: 'var(--bad-ink)' }}>{s.notice}</p>}
       {s.on ? (
         <>
           <p style={{ margin: 0, fontSize: 13 }}>Listening on {mhz(s.on.freq)} MHz USB. WSJT-X is held: it will not transmit until you go back.

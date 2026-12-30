@@ -92,7 +92,8 @@ impl Inner {
         self.audio.volume = Some(volume);
         self.audio.at = Some(now);
         let k = self.live(now);
-        let held = self.held_reason(cx, true).is_some() || self.gate(cx).is_some();
+        let held =
+            self.held_reason(cx, true).is_some() || self.gate(cx).is_some() || self.crowded(now);
         let (press, done) = drive::enable_tx(
             self.enable_at,
             k.map(|k| &self.slots[k].inst),
@@ -100,6 +101,10 @@ impl Inner {
             held,
             now,
         );
+        if press && let Some(k) = k {
+            self.slots[k].inst.keyed_at = Some(now);
+            self.slots[k].inst.late_press = None;
+        }
         let poll_ms = drive::poll_ms(self.enable_at, k.map(|k| &self.slots[k].inst), now);
         if done {
             self.enable_at = None;
@@ -151,7 +156,8 @@ impl Inner {
             r.tick_hold = true;
             r.poll_ms = 100;
         }
-        let held = self.held_reason(cx, true).is_some() || self.gate(cx).is_some();
+        let held =
+            self.held_reason(cx, true).is_some() || self.gate(cx).is_some() || self.crowded(now);
         let listed = self.listed();
         let insts: Vec<&Instance> = listed.iter().map(|&k| &self.slots[k].inst).collect();
         match drive::restart_step(&mut self.restart, &insts, held, self.page_at, now) {
@@ -199,6 +205,7 @@ impl Inner {
         self.hold = Some((reason.to_string(), cx.now + ms));
         for k in self.listed() {
             let i = &mut self.slots[k].inst;
+            w1giv_core::wsjtx::cq::press_under_way(i, cx.now);
             w1giv_core::wsjtx::act::drop_plans(i);
             self.enable_at = None;
             self.enable_for = None;

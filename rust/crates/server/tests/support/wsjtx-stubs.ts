@@ -49,3 +49,4 @@ export const lookupCached = () => null;
 export const lookupCall = async () => ({ sources: [] });
 // power
 export const bandMaxPower = () => 100;
+export const splitCall = (c: string) => ({ base: bare(c).split('/').sort((a, b) => b.length - a.length)[0]!, prefix: '' });

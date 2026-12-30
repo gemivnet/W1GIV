@@ -2,7 +2,7 @@
 //! CQ, Halt and a job taking the radio, and the timers. The order is that of the TypeScript `Hub`; whether anything may
 //! go out is the core's and [`Inner::send`]'s.
 
-use super::hub_state::{Ctx, Inner};
+use super::hub_state::{CROWDED, Ctx, Inner};
 use serde_json::{Value, json};
 use std::sync::mpsc::Sender;
 use w1giv_core::jsutil::Num;
@@ -83,7 +83,6 @@ pub enum Job {
     Resend {
         then: Marks,
         auto: bool,
-        all: Vec<u64>,
     },
     Swr(u64),
     /// The boost's timer: the last moment before our next slot.
@@ -138,8 +137,8 @@ impl Inner {
     pub fn fire(&mut self, cx: &Ctx, born: u64, job: Job, fx: &mut Vec<Effect>) {
         let Some(k) = self.by_born(born) else {
             // a timer of no instance (the repeats of a Halt)
-            if let Job::Resend { then, auto, all } = job {
-                self.resend(cx, &then, auto, &all);
+            if let Job::Resend { then, auto } = job {
+                self.resend(cx, &then, auto);
             }
             return;
         };
@@ -161,11 +160,7 @@ impl Inner {
                 let marks = self.marks();
                 let held = self.held_reason(cx, true);
                 let inst = &self.slots[k].inst;
-                let why =
-                    w.go.disturb
-                        .check(inst, marks.replied_at, marks.stop_at)
-                        .map(str::to_string)
-                        .or(held);
+                let why = w.go.disturb.check(inst, marks).map(str::to_string).or(held);
                 match w.wait.step(inst, cx.now, cx.now, why.as_deref()) {
                     WaitStep::Wait => {
                         self.timer(100.0, born, Job::Wait(w));
@@ -196,7 +191,7 @@ impl Inner {
                 self.acts(cx, k, acts);
             }
             Job::ReplyGo { d, note, decided } => self.reply_go(cx, k, &d, note, decided),
-            Job::Resend { then, auto, all } => self.resend(cx, &then, auto, &all),
+            Job::Resend { then, auto } => self.resend(cx, &then, auto),
             Job::Swr(n) => {
                 let Some(w) = self.slots[k].swr.as_mut().filter(|w| w.n == n) else {
                     return;
@@ -217,18 +212,21 @@ impl Inner {
         }
     }
 
-    fn resend(&mut self, cx: &Ctx, then: &Marks, auto: bool, all: &[u64]) {
+    fn resend(&mut self, cx: &Ctx, then: &Marks, auto: bool) {
         // a newer Halt or job, or the operator has called somebody since
         if !guards::halt_again_due(then, &self.marks()) {
             return;
         }
-        for &born in all {
-            if let Some(k) = self.by_born(born)
-                && guards::still_on(&self.slots[k].inst, auto)
-            {
-                let _ = self.send(cx, k, &Outgoing::HaltTx { auto_only: auto });
-            }
+        // those listed now: one that came back after a forged goodbye is another instance
+        let still: Vec<usize> = self
+            .listed()
+            .into_iter()
+            .filter(|&k| guards::still_on(&self.slots[k].inst, auto))
+            .collect();
+        for &k in &still {
+            let _ = self.send(cx, k, &Outgoing::HaltTx { auto_only: auto });
         }
+        self.halt_elsewhere(auto, &still, cx.now);
     }
 
     pub fn acts(&mut self, cx: &Ctx, k: usize, acts: Vec<Act>) {
@@ -417,7 +415,7 @@ impl Inner {
         let marks = self.marks();
         let (helper, hold) = (self.helper_on(cx.now), self.audio.hold);
         let i = &mut self.slots[k].inst;
-        let disturbed = g.disturb.check(i, marks.replied_at, marks.stop_at);
+        let disturbed = g.disturb.check(i, marks);
         if !answer::go_check(i, &g.d, disturbed, marks.replied_at, cx.now) {
             if let Some(d) = g.done.take() {
                 let _ = d.send(Ok(()));
@@ -435,7 +433,7 @@ impl Inner {
     fn moved_answer(&mut self, cx: &Ctx, k: usize, mut g: Going) {
         let marks = self.marks();
         let i = &mut self.slots[k].inst;
-        let why = g.disturb.check(i, marks.replied_at, marks.stop_at);
+        let why = g.disturb.check(i, marks);
         let mut sent = Ok(());
         if let Some(why) = why {
             answer::dropped(i, &answer::who(&g.d), why, cx.now);
@@ -460,7 +458,7 @@ impl Inner {
     ) {
         let marks = self.marks();
         let i = &mut self.slots[k].inst;
-        let disturb = Disturb::new(i, marks.replied_at, marks.stop_at);
+        let disturb = Disturb::new(i, marks);
         let ps = i.status.as_ref().map_or(15.0, Status::period_s);
         let mode = i
             .status
@@ -509,10 +507,12 @@ impl Inner {
         queue: bool,
         done: Sender<Result<(), String>>,
     ) -> Click {
+        self.settle_clock(cx);
         self.replied_at = cx.now;
         let c = answer::answer_click(&mut self.slots[k].inst, d, queue, cx.now);
         if c == Click::Send {
             self.calls += 1;
+            self.slots[k].inst.late_press = None;
             self.send_answer(cx, k, d, Some(done));
         }
         c
@@ -520,6 +520,8 @@ impl Inner {
 
     /// The operator's click on a CQ: it goes first.
     pub fn clicked(&mut self, cx: &Ctx, k: usize) {
+        self.settle_clock(cx);
+        self.slots[k].inst.late_press = None;
         self.replied_at = cx.now;
         self.calls += 1;
         answer::clicked(&mut self.slots[k].inst);
@@ -534,7 +536,8 @@ impl Inner {
         run: Option<RunId>,
         done: Option<Sender<Called>>,
     ) {
-        let helper = self.helper_on(cx.now);
+        // with a second computer sending as WSJT-X nothing is pressed: the page then says to click Enable Tx there
+        let helper = self.helper_on(cx.now) && !self.crowded(cx.now);
         match cq::cq_move(&self.slots[k].inst, helper, cx.now) {
             Some(spot) => self.start_move(
                 cx,
@@ -608,8 +611,10 @@ impl Inner {
     /// Every WSJT-X stops, and nothing the server had planned happens afterwards. Waits for nothing. `Err`: a Halt Tx
     /// could not be sent (the others went, and the repeats are armed).
     pub fn halt_all(&mut self, cx: &Ctx, auto: bool) -> Result<(), String> {
+        self.settle_times(cx.now);
         self.halted_at = cx.now;
         self.halts += 1;
+        self.forget_future(cx.now);
         self.restart.resume_cq = None;
         self.enable_at = None;
         self.enable_for = None;
@@ -628,28 +633,77 @@ impl Inner {
             guards::halted(&mut self.slots[k].inst, cx.now);
         }
         // the repeats are armed before anything is sent
-        let borns: Vec<u64> = all.iter().map(|&k| self.slots[k].inst.born).collect();
         let then = self.marks();
         for ms in [400.0, 1200.0] {
-            let job = Job::Resend {
-                then,
-                auto,
-                all: borns.clone(),
-            };
-            self.timer(ms, 0, job);
+            self.timer(ms, 0, Job::Resend { then, auto });
         }
         let mut failed = Ok(());
-        for k in all {
+        for &k in &all {
             let sent = self.send(cx, k, &Outgoing::HaltTx { auto_only: auto });
             failed = failed.and(sent);
         }
+        self.halt_elsewhere(auto, &all, cx.now);
         failed
+    }
+
+    /// The clock was set back: every WSJT-X is halted (a picture under way ends by itself), and
+    /// nothing goes out until somebody clicks again
+    /// (`guards::clock_back`).
+    pub fn settle_clock(&mut self, cx: &Ctx) {
+        if self.settle_times(cx.now) {
+            let _ = self.halt_all(cx, false); // its repeats are armed
+        }
+    }
+
+    /// No time kept lies ahead of now. Whether the clock was set back.
+    fn settle_times(&mut self, now: f64) -> bool {
+        if now >= self.clock_at - guards::CLOCK_BACK_MS {
+            self.clock_at = self.clock_at.max(now);
+            return false;
+        }
+        self.clock_at = now;
+        self.job_at = self.job_at.min(now);
+        self.overflow_at = self.overflow_at.min(now);
+        self.page_at = self.page_at.min(now); // all is halted: only a click goes on, and that is somebody there
+        if self.hold_asked_at > now {
+            self.hold_asked_at = f64::NEG_INFINITY;
+        }
+        self.audio.at = self.audio.at.map(|at| at.min(now));
+        for w in [&mut self.kept, &mut self.taken] {
+            if w.0 > now {
+                *w = (f64::NEG_INFINITY, 0);
+            }
+        }
+        for h in &mut self.heard {
+            h.last = h.last.min(now);
+        }
+        for p in self.pins.values_mut() {
+            p.1 = p.1.min(now);
+        }
+        for s in &mut self.slots {
+            guards::clock_back(&mut s.inst, now);
+        }
+        true
+    }
+
+    /// No click later than now counts (`guards::forget_future`).
+    pub fn forget_future(&mut self, now: f64) {
+        for at in [&mut self.replied_at, &mut self.replied_ok] {
+            if *at > now {
+                *at = f64::NEG_INFINITY;
+            }
+        }
+        for s in &mut self.slots {
+            guards::forget_future(&mut s.inst, now);
+        }
     }
 
     /// A job (a scan, a memory write) takes the radio: like a Halt for everything the server does by itself.
     pub fn job_took_radio(&mut self, cx: &Ctx) {
+        self.settle_clock(cx);
         self.job_at = cx.now;
         self.halts += 1;
+        self.forget_future(cx.now);
         self.restart.resume_cq = None;
         self.enable_at = None;
         self.enable_for = None;
@@ -680,6 +734,7 @@ impl Inner {
         for k in self.listed() {
             let env = CqEnv {
                 held: self.held_reason(cx, true),
+                crowded: self.crowded(cx.now).then(|| CROWDED.to_string()),
                 page_at: self.page_at,
                 helper_on: self.helper_on(cx.now),
             };
@@ -699,6 +754,7 @@ impl Inner {
         LateEnv {
             stop_at: self.marks().stop_at,
             replied_at: self.replied_at,
+            page_at: self.page_at,
             halts: self.halts,
             calls: self.calls,
             held: self.held_reason(cx, true),

@@ -6,6 +6,7 @@ import { Reply } from './types.js';
 import type { Log } from '../db.js';
 import { solarEveryMs, solarRetryMs } from '../gap.js';
 import { rustOwns } from '../owns.js';
+import { readText, safeFetch, SMALL } from '../net.js';
 
 /** N0NBH's feed; W1GIV_SOLAR_URL points tests at a stand-in. */
 const feedUrl = () => process.env.W1GIV_SOLAR_URL?.trim() || 'https://www.hamqsl.com/solarxml.php';
@@ -123,9 +124,9 @@ function load(log: Log): void {
 
 async function refresh(log: Log): Promise<void> {
   try {
-    const res = await fetch(feedUrl(), { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(30_000) });
+    const res = await safeFetch(feedUrl(), { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(30_000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const xml = await res.text();
+    const xml = await readText(res, SMALL);
     const data = parseSolarXml(xml);
     const fetchedAt = new Date().toISOString();
     log.db.prepare(`INSERT INTO solar_cache (id, fetched_at, xml) VALUES (1, ?, ?)

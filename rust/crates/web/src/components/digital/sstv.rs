@@ -250,6 +250,7 @@ fn SwitchCard(s: Memo<SstvState>, runner: Runner) -> impl IntoView {
                 {move || s.get().rig.map(|r| view! { <span class="ss-tag">{format!("Radio: {} MHz {}", mhz(r.freq), r.mode.clone().unwrap_or_default())}</span> })}
             </div>
             {move || s.get().station.error.map(|e| view! { <p role="alert" style="margin: 0; font-size: 13px; color: var(--bad-ink)">{format!("Station app: {e}")}</p> })}
+            {move || s.get().notice.map(|n| view! { <p role="alert" style="margin: 0; font-size: 13px; color: var(--bad-ink)">{n}</p> })}
             {move || match s.get().on {
                 Some(on) => view! {
                     <p style="margin: 0; font-size: 13px">{format!("Listening on {} MHz USB. WSJT-X is held: it will not transmit until you go back.{}", mhz(on.freq), on.back.as_ref().map(|b| format!(" Back to FT8 returns the radio to {} MHz {}.", mhz(b.freq), b.mode)).unwrap_or_default())}</p>

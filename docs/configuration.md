@@ -46,7 +46,8 @@ folder; the Station Profiles page writes it. `stations.example.yaml` in the repo
 | `W1GIV_LICENSE_CLASS` | your US license class: `technician`, `general`, `advanced`, `extra`, or `other` (not a US license: nothing is checked). Keeps WSJT-X inside your data segments and Tune inside your privileges |
 | `W1GIV_HOSTS` | the names the site is reached by, comma separated (for example `w1giv.example.net`). Requests naming another host are refused (DNS rebinding). Empty: any |
 | `W1GIV_WSJTX_PORT` | the UDP port WSJT-X reports to (default `2237`). The compose file publishes the same number, and the station app is told it. `off` turns the listener off: then also delete the WSJT-X line under `ports:` in `compose.yaml`, or Compose refuses the file |
-| `W1GIV_WSJTX_ALLOW` | who may send WSJT-X traffic: addresses or IPv4 ranges, `!` excludes (default loopback and the private ranges) |
+| `W1GIV_WSJTX_ALLOW` | who may send WSJT-X traffic: addresses or IPv4 ranges, `!` excludes (default loopback and the private ranges). A sender proves nothing about itself, so name only the station computer. With two of them, name each by its own address: only then are both trusted at the same time |
+| `W1GIV_BIND` | `compose.yaml` only: the one address of the computer to listen on (default all its IPv4 addresses) |
 | `W1GIV_WSJTX_ADVERTISE` | the address the station app tells WSJT-X to send to (default: the address the station app reaches the server by) |
 | `W1GIV_60M_GAIN_DBD` | your 60 m antenna's gain in dBd, for the ERP limit (default 0) |
 | `W1GIV_PSK`, `W1GIV_PSK_MQTT` | `off` stops polling PSK Reporter for who heard you, or only its live feed |

@@ -73,12 +73,12 @@ pub enum RigHealth {
 }
 
 pub async fn rig_health(port: u16) -> RigHealth {
+    rig_health_at("127.0.0.1", port).await
+}
+
+pub async fn rig_health_at(host: &str, port: u16) -> RigHealth {
     // 3 s to connect, then 8 s for the radio to answer
-    let Ok(Ok(mut s)) = timeout(
-        Duration::from_secs(3),
-        TcpStream::connect(("127.0.0.1", port)),
-    )
-    .await
+    let Ok(Ok(mut s)) = timeout(Duration::from_secs(3), TcpStream::connect((host, port))).await
     else {
         return RigHealth::Dead;
     };
@@ -110,8 +110,13 @@ pub async fn rig_health(port: u16) -> RigHealth {
 }
 
 /// The radio's clock against this computer's, set when more than 2 minutes off (the IC-7100 loses it with a flat backup battery).
-pub async fn sync_radio_clock(port: u16, now: DateTime<Local>) -> Result<Option<String>> {
-    let text = rig_query(port, &["+\\get_clock"], |t| t.contains("RPRT"), 8000).await?;
+pub async fn sync_radio_clock(
+    host: &str,
+    port: u16,
+    now: DateTime<Local>,
+) -> Result<Option<String>> {
+    let ask = ["+\\get_clock"];
+    let text = rig_query_host(host, port, &ask, |t| t.contains("RPRT"), 8000).await?;
     let re = regex::Regex::new(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})").unwrap();
     let Some(m) = re.captures(&text).map(|c| c[1].to_string()) else {
         return Ok(None);
@@ -129,7 +134,8 @@ pub async fn sync_radio_clock(port: u16, now: DateTime<Local>) -> Result<Option<
     let off = now.offset().local_minus_utc() / 60;
     let (sign, hh) = (if off < 0 { '-' } else { '+' }, off.abs() / 60);
     let local = format!("{}{}{:02}", now.format("%Y-%m-%dT%H:%M:%S"), sign, hh);
-    rig_query(
+    rig_query_host(
+        host,
         port,
         &[&format!("+\\set_clock {local}")],
         |t| t.contains("RPRT"),
@@ -140,8 +146,9 @@ pub async fn sync_radio_clock(port: u16, now: DateTime<Local>) -> Result<Option<
 }
 
 /// A CAT power-on: harmless when the radio is on, wakes an Icom that is off but still on USB.
-pub async fn power_on(port: u16) -> Result<String> {
-    rig_query(port, &["\\set_powerstat 1"], |t| t.contains('\n'), 10_000).await
+pub async fn power_on(host: &str, port: u16) -> Result<String> {
+    let ask = ["\\set_powerstat 1"];
+    rig_query_host(host, port, &ask, |t| t.contains('\n'), 10_000).await
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]

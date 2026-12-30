@@ -159,8 +159,10 @@ export async function runTune(c: CommandLink, o: { freqs: number[] | null; mode:
  * Refused outside the amateur bands, on 60 m (the tune carrier sits on the dial, not on a channel centre) and while
  * the radio is already transmitting.
  */
-export async function pressTuner(c: CommandLink, onWait: (ms: number) => Promise<void> = sleep, licenseClass?: string, onStuck?: () => void, halted: () => boolean = () => false): Promise<{ swr: number | null; fwd: number | null; keyed: boolean; warnings: string[] }> {
+export async function pressTuner(c: CommandLink, onWait: (ms: number) => Promise<void> = sleep, licenseClass?: string, onStuck?: () => void, halted: () => boolean = () => false, band?: string): Promise<{ swr: number | null; fwd: number | null; keyed: boolean; warnings: string[] }> {
   const live = await readLive(c);
+  // WSJT-X (or whoever sent as it) said this band: the radio's own dial decides
+  if (band && bandOf(live.freq) !== band.toUpperCase()) throw new TuneError(`the radio is on ${(live.freq / 1e6).toFixed(4)} MHz, not on ${band.toLowerCase()}`);
   if (!bandFromFreq(String(live.freq / 1e6))) throw new TuneError(`${(live.freq / 1e6).toFixed(4)} MHz is outside the amateur bands`);
   if (!classAllows(licenseClass, live.freq)) throw new TuneError(`${(live.freq / 1e6).toFixed(4)} MHz is outside a ${licenseClass} license's part of the band (47 CFR 97.301)`);
   if (is60m(live.freq)) throw new TuneError(`the tuner's carrier would sit on the dial, not a channel centre (${RULE_60}): tune on 60m with the carrier above instead`);
@@ -381,7 +383,7 @@ async function tune(cfg: Config, log: Log, b: Record<string, unknown>): Promise<
   } finally { j.close(); if (!stuck) { end(log, id); release(); } } // a stuck carrier keeps the rig until it is off
 }
 
-async function tuner(cfg: Config, log: Log) {
+async function tuner(cfg: Config, log: Log, band?: string) {
   mustAccept(log);
   const asked = stops, halted = () => stops !== asked;
   const id = activeRigId(log);
@@ -402,7 +404,7 @@ async function tuner(cfg: Config, log: Log) {
     return { at: new Date().toISOString(), ...(await pressTuner(c, sleep, classOf(cfg), () => {
       stuck = true;
       void keepUnkeying(log, id, () => { end(log, id); release(); }, teller(log));
-    }, halted)) };
+    }, halted, band)) };
   } finally { j.close(); if (!stuck) { end(log, id); release(); } } // a stuck carrier keeps the rig until it is off
 }
 
@@ -438,7 +440,8 @@ export const tuneFeature: Feature = {
         if (!st || bandOf(st.dialHz) !== band || st.transmitting) return;
         // sent to a voice frequency (a spot, a memory): a carrier there lands on somebody's contact
         if (onPhone(st.dialHz)) { hub.noteAnswer(inst, `Not auto-tuned: ${(st.dialHz / 1e6).toFixed(3)} MHz is a voice frequency. Press Tune when it is clear.`); return; }
-        tuner(cfg, log).then((r) => {
+        if (hub.crowded()) return;
+        tuner(cfg, log, band).then((r) => {
           const bad = r.warnings.find((w) => /may still be transmitting/.test(w)) ?? r.warnings.find((w) => /tuner was switched off/.test(w));
           if (bad) hub.noteAnswer(inst, `Auto-tune on ${band.toLowerCase()}: ${bad}.`, 'bad');
           else if (!r.keyed) hub.noteAnswer(inst, `Auto-tune on ${band.toLowerCase()}: the radio did not transmit. Press Tune.`, 'warn');

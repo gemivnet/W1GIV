@@ -50,6 +50,6 @@ export interface Platform {
   serialClose(port: string): Promise<void>;
   /** Hold off sleep while `on`. When the computer goes to sleep or the user logs off all the same, the radio behind the
    *  rigctld on `rigPort` is switched to receive. (Linux: install-station.sh's sleep hook does the second part.) */
-  power?(on: boolean, rigPort: number): Promise<void>;
+  power?(on: boolean, rigPort: number, rigHost: string): Promise<void>;
   close(): void;
 }

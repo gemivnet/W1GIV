@@ -405,6 +405,9 @@ pub fn page(app: &AppState, days: Option<&str>, band: Option<&str>) -> R<Value> 
     }))
 }
 
+/// An honest sweep is 1,367 steps: no upload needs more than this, and every point is a write.
+const MAX_IMPORT: usize = 10_000;
+
 /// A full sweep made away from the server (the Mac script). The same sweep sent twice is kept once.
 pub fn import(app: &AppState, b: &Value) -> R<Value> {
     let empty = Map::new();
@@ -429,6 +432,9 @@ pub fn import(app: &AppState, b: &Value) -> R<Value> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    if pts.len() > MAX_IMPORT {
+        return bad(format!("points: at most {MAX_IMPORT}"));
+    }
     let good: Vec<(f64, f64)> = pts
         .iter()
         .filter_map(|p| {
@@ -460,6 +466,8 @@ pub fn import(app: &AppState, b: &Value) -> R<Value> {
     };
     let _writing = crate::routes::write::WRITE_LOCK.blocking_lock();
     let c = db(app)?;
+    // all or nothing, and one write to disk instead of one a point; dropped uncommitted, it rolls back
+    let c = rusqlite::Transaction::new_unchecked(&c, rusqlite::TransactionBehavior::Immediate)?;
     let old: Option<i64> = c
         .query_row(
             "SELECT id FROM noise_scans WHERE started = ? AND kind = 'full' AND rig IS NULL",
@@ -497,6 +505,7 @@ pub fn import(app: &AppState, b: &Value) -> R<Value> {
             params![id, hz, db],
         )?;
     }
+    c.commit()?;
     Ok(json!({ "id": id, "points": good.len(), "again": false }))
 }
 

@@ -71,6 +71,20 @@ export function uplinkTone(description: string | undefined): number | null {
 type Link = () => Promise<ScanLink>;
 const trackers = new WeakMap<Log, Tracker>();
 
+/**
+ * Where an Earth station may transmit, in MHz: the segments of 47 CFR 97.209(b) from 17 m to 6 cm that satellites use (the
+ * rule also lists 7.0 to 7.1 and 14.0 to 14.25 MHz), and the amateur band around each.
+ */
+const UPLINKS = [[18.068, 18.168, 18.068, 18.168], [21, 21.45, 21, 21.45], [24.89, 24.99, 24.89, 24.99], [28, 29.7, 28, 29.7], [144, 146, 144, 148],
+  [435, 438, 420, 450], [1260, 1270, 1240, 1300], [2400, 2450, 2390, 2450], [5650, 5670, 5650, 5925]] as const;
+/** The most a satellite's speed shifts a frequency (8 km/s), and half the width of an FM signal: both must fit in the band. */
+const MOST_SHIFT = 2.7e-5, HALF_WIDTH_HZ = 8_000;
+/**
+ * Whether the transmit VFO may be put there (the nominal frequency, as the satellite hears it). The list of
+ * frequencies is a download anybody can propose changes to, and the operator only presses PTT.
+ */
+export const uplinkOk = (hz: number): boolean => UPLINKS.some(([lo, hi, from, to]) => { const m = hz * MOST_SHIFT + HALF_WIDTH_HZ; return hz >= lo * 1e6 && hz <= hi * 1e6 && hz - m >= from * 1e6 && hz + m <= to * 1e6; });
+
 export class Tracker {
   state: TrackState;
   private stopFlag = false;
@@ -97,8 +111,17 @@ export class Tracker {
     const t = loadTle(this.log).find((x) => x.norad === this.state.norad);
     if (!t) return null;
     const txs = loadTransmitters(this.log).get(t.norad) ?? [];
-    this.cached = { version: sats.dataVersion, rec: satellite.twoline2satrec(t.line1, t.line2), info: satInfo(t, txs), txs };
+    const rec = satellite.twoline2satrec(t.line1, t.line2);
+    // the frequencies stay those of the pass as it was armed: a download in the middle of it must not move the transmitter
+    this.cached = this.cached ? { ...this.cached, version: sats.dataVersion, rec } : { version: sats.dataVersion, rec, info: satInfo(t, txs), txs };
     return this.cached;
+  }
+
+  /** Move within the passband. Refused when it would take the uplink off the satellite segments: split stays right. */
+  setOffset(hz: number): void {
+    const was = this.state.offsetHz, up = this.compute(clock())?.up;
+    this.state.offsetHz = hz;
+    if (up && !this.compute(clock())?.up) { this.state.offsetHz = was; throw new Bad(`an offset of ${hz} Hz would move the uplink off the satellite band`); }
   }
 
   /** Frequencies for a moment; null when the elements or the observer are gone. */
@@ -110,7 +133,7 @@ export class Tracker {
     if (!l) return null;
     const { txs, info } = sat;
     const ls = this.state.listen;
-    if (ls) return { az: l.az, el: l.el, down: { nominalHz: ls.hz, hz: Math.round(doppler(ls.hz, l.rangeRate, 'down')), mode: ls.mode, set: null } as Side, up: null, toneHz: null };
+    if (ls) return { az: l.az, el: l.el, down: { nominalHz: ls.hz, hz: Math.round(doppler(ls.hz, l.rangeRate, 'down')), mode: ls.mode, set: null } as Side, up: null, refusedHz: null, toneHz: null };
     const p = this.state.link ? info.also?.find((x) => x.description === this.state.link) ?? info.primary : info.primary;
     // A linear transponder: the offset moves within the passband (inverting moves the uplink the other way)
     const off = this.state.offsetHz;
@@ -124,12 +147,16 @@ export class Tracker {
       nominalHz: Math.round(s.hz + shift), hz: Math.round(doppler(s.hz + shift, l.rangeRate, dir)),
       mode: dir === 'up' && invUp ? rigMode(rawUpMode, 'LSB') : rigMode(s.mode, linear ? 'USB' : 'FM'), set: null,
     } : null;
-    return { az: l.az, el: l.el, down: side(dn, 'down', off), up: side(upl, 'up', p?.invert ? -off : off), toneHz: upl ? uplinkTone(p?.description) : null };
+    const up = side(upl, 'up', p?.invert ? -off : off);
+    return { az: l.az, el: l.el, down: side(dn, 'down', off), up: up && uplinkOk(up.nominalHz) ? up : null, refusedHz: up && !uplinkOk(up.nominalHz) ? up.nominalHz : null, toneHz: upl ? uplinkTone(p?.description) : null };
   }
 
   private async run(): Promise<void> {
     const s = this.state;
-    let lastDown = 0, lastUp = 0, modeDone = false, pttFails = 0, toneOn: string | null = null;
+    let lastDown = 0, lastUp = 0, modeDone = false, upDone = false, splitOn = false, pttFails = 0, toneOn: string | null = null;
+    // the note from before a refused step of the uplink, back when that is over
+    let before: string | undefined;
+    const stepTaken = () => { if (s.note?.startsWith('The rig refused the last step')) { s.note = before; before = undefined; } };
     let c: ScanLink | null = null;
     let snap: VfoSnapshot | null = null;
     let end: 'done' | 'stopped' | 'error' = 'stopped', error: string | undefined;
@@ -176,6 +203,8 @@ export class Tracker {
           }
         }
         s.status = 'tracking';
+        const warn = f.refusedHz === null ? null : `The uplink ${(f.refusedHz / 1e6).toFixed(3)} MHz is outside the segments for satellites (97.209), so it is not set. Do not transmit: the radio would send on the wrong frequency.`;
+        if (warn) s.note = warn; else if (s.note?.startsWith('The uplink ')) s.note = undefined;
         pttBad = false;
         let tx = !(await receiving());
         if (!tx && s.down && Math.abs(s.down.hz - lastDown) >= minStep(s.down.mode ?? 'FM')) {
@@ -185,10 +214,11 @@ export class Tracker {
             lastDown = s.down.hz; s.down.set = s.down.hz;
           } else tx = true;
         }
+        if (s.up && lastUp && Math.abs(s.up.hz - lastUp) < minStep(s.up.mode ?? 'FM')) stepTaken(); // the last one accepted is right again
         if (!tx && s.up && s.split !== false && Math.abs(s.up.hz - lastUp) >= minStep(s.up.mode ?? 'FM')) {
           try {
-            if (!modeDone) {
-              await cmd('S 1 VFOB'); if (s.up.mode) await cmd(`X ${s.up.mode} 0`).catch((e) => { if (e instanceof Stopped) throw e; });
+            if (!upDone) {
+              await cmd('S 1 VFOB'); splitOn = true; if (s.up.mode) await cmd(`X ${s.up.mode} 0`).catch((e) => { if (e instanceof Stopped) throw e; });
               // FM repeaters such as SO-50 and the ISS open only on a CTCSS tone: set it on the transmit VFO
               if (f.toneHz && toneOn === null) {
                 toneOn = '';
@@ -203,14 +233,28 @@ export class Tracker {
                   s.note = `The rig did not take the ${f.toneHz.toFixed(1)} Hz uplink tone; set it by hand.`;
                 } finally { await c!.command('V VFOA').catch(() => undefined); }
               }
+              upDone = true;
             }
             if (await receiving()) {
               await cmd(`I ${s.up.hz}`);
               s.split = true; lastUp = s.up.hz; s.up.set = s.up.hz;
+              stepTaken();
             } else tx = true;
           } catch (e) {
             if (!(e instanceof RigctldError) || e.code === undefined) throw e;
-            s.split = false; s.note = 'The rig refused split, so only the downlink is tracked; set the uplink by hand.';
+            if (lastUp) {
+              // it took the uplink before: split stays on the last one, and the next step tries again
+              if (!s.note?.startsWith('The rig refused the last step')) before = s.note;
+              s.note = `The rig refused the last step of the uplink, so it is still on ${(lastUp / 1e6).toFixed(4)} MHz. It is tried again.`;
+            } else if (splitOn) {
+              // in split with the old frequency on the transmit VFO: out of it again
+              s.split = false;
+              const off = await c!.command('S 0 VFOA').then(() => true, () => false);
+              s.note = off ? 'The rig refused the uplink frequency, so split is off again and only the downlink is tracked; set the uplink by hand.'
+                : 'The rig refused the uplink frequency and stayed in split. Do not transmit: it would send on the old frequency of VFO B.';
+            } else {
+              s.split = false; s.note = 'The rig refused split, so only the downlink is tracked; set the uplink by hand.';
+            }
           }
         }
         s.tx = tx;
@@ -227,6 +271,7 @@ export class Tracker {
     } catch (e) {
       if (!(e instanceof Stopped)) { end = 'error'; error = (e as Error).message; }
     } finally {
+      stepTaken();
       // never retune a radio that transmits, or that cannot say
       if (c && snap) s.restore = await waitReceiving(c, receiveWait()) ? await putBack(c, snap, lastDown, toneOn) : { ok: false, warnings: ['the radio was transmitting (or PTT could not be read), so it was not put back: check the radio'] };
       s.tx = false;
@@ -320,7 +365,7 @@ export const dopplerTrack: Feature = {
         const tr = trackers.get(c.log);
         if (!tr) throw new Bad('nothing is armed');
         const b = await obj(c);
-        if (b.offsetHz !== undefined) tr.state.offsetHz = Math.max(-100_000, Math.min(100_000, Math.round(Number(b.offsetHz) || 0)));
+        if (b.offsetHz !== undefined) tr.setOffset(Math.max(-100_000, Math.min(100_000, Math.round(Number(b.offsetHz) || 0))));
         return tr.state;
       }),
     },

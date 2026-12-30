@@ -12,6 +12,7 @@ async fn run(app: &Path, home: &Path, steady_ms: u64) -> i32 {
     let rules = Rules {
         waits: vec![Duration::from_millis(20); 3],
         steady: Duration::from_millis(steady_ms),
+        put_back_for: Duration::from_millis(1500),
     };
     let (_keep, stop) = tokio::sync::watch::channel(false);
     supervise(app, &["run".to_string()], home, &rules, stop).await
