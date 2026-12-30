@@ -18,7 +18,7 @@ path = "src/main.rs"
 yaml_serde = "0.10.7"
 chrono-tz = "0.10"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "blocking", "multipart", "gzip", "json"] }
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 anyhow = "1.0.105"
 axum = "0.8.9"
 base64 = "0.23"
