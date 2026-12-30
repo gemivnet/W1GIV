@@ -21,7 +21,7 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls", 
 aes-gcm = "0.10"
 anyhow = "1.0.105"
 axum = "0.8.9"
-base64 = "0.22"
+base64 = "0.23"
 brotli = "8"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 bytes = "1"
