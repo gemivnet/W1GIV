@@ -23,7 +23,7 @@ jobs:
   # install scripts run there), versions the changesets and takes the screenshots, with no secret at all, and hands
   # over a patch. "version" installs nothing: it applies that patch to a fresh checkout, refuses it unless it touches
   # only the version, changelog, changesets and screenshots, and pushes main and the tag together (atomic: both or
-  # neither, so a merge landing meanwhile cannot leave a tag without a release).
+  # neither). The tag is on the commit that was tested; what merged meanwhile is joined (scripts/release-push.sh).
   prepare:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -115,6 +115,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.base }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -144,19 +145,19 @@ jobs:
           if [ -n "$V" ]; then
             git commit -q -m "chore(release): v$V [skip ci]"
             git tag -a "v$V" -m "W1GIV $V"
-            refs="HEAD:refs/heads/main refs/tags/v$V"
           else
             git commit -q -m "chore: changesets used [skip ci]"
-            refs="HEAD:refs/heads/main"
           fi
+          sha=$(git rev-parse HEAD)
+          cp scripts/release-push.sh "$RUNNER_TEMP/push.sh"
           # the key exists only for this push, with GitHub's published host keys
           umask 077
           printf '%s\n' "$KEY" > "$RUNNER_TEMP/key"
           curl -fsS https://api.github.com/meta | jq -r '.ssh_keys[] | "github.com " + .' > "$RUNNER_TEMP/known_hosts"
           GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts" \
-            git -c core.hooksPath=/dev/null push --atomic "git@github.com:$REPO.git" $refs
+            sh "$RUNNER_TEMP/push.sh" "git@github.com:$REPO.git" ${V:+"v$V"}
           rm -f "$RUNNER_TEMP/key"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
   # Each architecture is built on a runner of that architecture (no emulation), side by side, and pushed by digest with
   # its SBOM and provenance, without a tag. "image-tags" names the two together once both are there.
