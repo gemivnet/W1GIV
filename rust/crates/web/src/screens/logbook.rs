@@ -85,6 +85,46 @@ fn sel_filter(
     {list.iter().map(|(v, t)| { let v = *v; view! { <option value=v selected=move || value.get() == v>{*t}</option> } }).collect_view()}</select> }
 }
 
+/// A button that opens a small panel under it; a click elsewhere or Esc closes it.
+#[component]
+fn Menu(
+    label: &'static str,
+    #[prop(into)] text: Signal<String>,
+    open: RwSignal<bool>,
+    #[prop(optional)] flt: bool,
+    children: ChildrenFn,
+) -> impl IntoView {
+    let node = NodeRef::<leptos::html::Div>::new();
+    let button = NodeRef::<leptos::html::Button>::new();
+    listen(&win(), "pointerdown", move |e: web_sys::Event| {
+        let inside = || {
+            node.get_untracked().zip(e.target()).is_some_and(|(n, t)| {
+                t.dyn_into::<web_sys::Node>()
+                    .is_ok_and(|t| n.contains(Some(&t)))
+            })
+        };
+        if open.get_untracked() && !inside() {
+            open.set(false);
+        }
+    });
+    let key = move |e: web_sys::KeyboardEvent| {
+        if e.key() == "Escape" && open.get_untracked() {
+            e.stop_propagation();
+            open.set(false);
+            if let Some(b) = button.get_untracked() {
+                let _ = b.focus();
+            }
+        }
+    };
+    view! {
+        <div node_ref=node class="lb-menu" on:keydown=key>
+            <button node_ref=button type="button" class=if flt { "ss-btn flt" } else { "ss-btn" } aria-expanded=move || open.get().to_string() on:click=move |_| open.update(|o| *o = !*o)>
+                {move || text.get()}<Icon name="chevron" size=14 color="currentColor".to_string() width=2.0 /></button>
+            {move || open.get().then(|| view! { <div class="lb-pop" role="group" aria-label=label>{children()}</div> })}
+        </div>
+    }
+}
+
 #[component]
 pub fn Logbook() -> impl IntoView {
     let a = app();
@@ -533,6 +573,34 @@ pub fn Logbook() -> impl IntoView {
     };
     let btn_dark =
         "background: var(--ink-2); border-color: var(--ink-2); color: var(--page); height: 28px";
+    let (sync_open, more_open) = (RwSignal::new(false), RwSignal::new(false));
+    let sync_text = Signal::derive(move || {
+        let b = busy.get();
+        if b == "pull" {
+            "Pulling…".to_string()
+        } else if b == "upload" {
+            "Uploading…".into()
+        } else if ["qrz", "clublog", "hamqth", "wrl"].contains(&b.as_str()) {
+            "Syncing…".into()
+        } else if waiting() > 0 {
+            format!("Sync ({} for LoTW)", n(waiting()))
+        } else {
+            "Sync".into()
+        }
+    });
+    // how many of the filters inside are on, so a short list is never a riddle
+    let more_text = Signal::derive(move || {
+        let on = [qrz_f.get(), cl_f.get(), hq_f.get(), wrl_f.get()]
+            .iter()
+            .filter(|x| !x.is_empty())
+            .count()
+            + usize::from(archive_f.get() == "0");
+        if on > 0 {
+            format!("More filters ({on} on)")
+        } else {
+            "More filters".into()
+        }
+    });
     let view_opts = pairs(&[
         ("all", "All"),
         ("month", "This month"),
@@ -551,14 +619,14 @@ pub fn Logbook() -> impl IntoView {
             <input node_ref=file type="file" accept=".adi,.adif,.txt" hidden on:change=move |e| { if let Some(f) = e.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()).and_then(|i| i.files()).and_then(|l| l.get(0)) { import_file(f); } } />
             <button class="ss-btn" disabled=move || !busy.get().is_empty() on:click=move |_| { if let Some(i) = file.get() { i.click(); } }>{move || if busy.get() == "import" { "Importing…" } else { "Import ADIF" }}</button>
             <a class="ss-btn" href=export_all download>"Export ADIF"</a>
-            <div style=move || format!("display: flex; gap: 12px; flex-wrap: wrap;{}", if narrow.get() { "" } else { " margin-left: auto" })>
-                <button class="ss-btn" disabled=move || !busy.get().is_empty() on:click=move |_| pull()>{move || if busy.get() == "pull" { "Pulling…" } else { "Pull from LoTW" }}</button>
-                <button class="ss-btn" disabled=move || { !busy.get().is_empty() || waiting() == 0 } title=move || { if waiting() > 0 { "Sign and send what is waiting to LoTW" } else { "Nothing is waiting for LoTW" } } on:click=move |_| upload()>{move || if busy.get() == "upload" { "Uploading…".to_string() } else if waiting() > 0 { format!("Upload {} now", n(waiting())) } else { "Upload now".to_string() }}</button>
-                {move || qrz_on().then(|| view! { <button class="ss-btn" disabled=move || !busy.get().is_empty() || qrz_state.state.get().data.flatten().map_or(false, |d| d.running) on:click=move |_| sync_qrz()>{move || if busy.get() == "qrz" { "Syncing…" } else { "Sync QRZ" }}</button> })}
-                {move || linked(cl_state).then(|| view! { <button class="ss-btn" disabled=move || !busy.get().is_empty() || running(cl_state) title="Send what Club Log is missing, including QSOs it refused before" on:click=move |_| sync_svc("clublog", "Club Log", "Club Log sync running. A long queue takes a minute or two.", cl_state)>{move || if busy.get() == "clublog" { "Syncing…" } else { "Sync Club Log" }}</button> })}
-                {move || linked(hq_state).then(|| view! { <button class="ss-btn" disabled=move || !busy.get().is_empty() || running(hq_state) title="Send what HamQTH is missing, including QSOs it refused before. HamQTH emails you when more than 200 go at once" on:click=move |_| sync_svc("hamqth", "HamQTH", "HamQTH sync running. A long queue takes a few minutes.", hq_state)>{move || if busy.get() == "hamqth" { "Syncing…" } else { "Sync HamQTH" }}</button> })}
-                {move || linked(wrl_state).then(|| view! { <button class="ss-btn" disabled=move || !busy.get().is_empty() || running(wrl_state) title="Send what World Radio League is missing, including QSOs it refused before" on:click=move |_| sync_svc("wrl", "World Radio League", "World Radio League sync running. A whole log takes a few minutes.", wrl_state)>{move || if busy.get() == "wrl" { "Syncing…" } else { "Sync WRL" }}</button> })}
-            </div>
+            <Menu label="Sync the log" text=sync_text open=sync_open>
+                <button class="ss-btn" disabled=move || !busy.get().is_empty() on:click=move |_| { sync_open.set(false); pull(); }>{move || if busy.get() == "pull" { "Pulling…" } else { "Pull from LoTW" }}</button>
+                <button class="ss-btn" disabled=move || { !busy.get().is_empty() || waiting() == 0 } title=move || { if waiting() > 0 { "Sign and send what is waiting to LoTW" } else { "Nothing is waiting for LoTW" } } on:click=move |_| { sync_open.set(false); upload(); }>{move || if busy.get() == "upload" { "Uploading…".to_string() } else if waiting() > 0 { format!("Upload {} now", n(waiting())) } else { "Upload now".to_string() }}</button>
+                {move || qrz_on().then(|| view! { <button class="ss-btn" disabled=move || !busy.get().is_empty() || qrz_state.state.get().data.flatten().map_or(false, |d| d.running) on:click=move |_| { sync_open.set(false); sync_qrz(); }>{move || if busy.get() == "qrz" { "Syncing…" } else { "Sync QRZ" }}</button> })}
+                {move || linked(cl_state).then(|| view! { <button class="ss-btn" disabled=move || !busy.get().is_empty() || running(cl_state) title="Send what Club Log is missing, including QSOs it refused before" on:click=move |_| { sync_open.set(false); sync_svc("clublog", "Club Log", "Club Log sync running. A long queue takes a minute or two.", cl_state); }>{move || if busy.get() == "clublog" { "Syncing…" } else { "Sync Club Log" }}</button> })}
+                {move || linked(hq_state).then(|| view! { <button class="ss-btn" disabled=move || !busy.get().is_empty() || running(hq_state) title="Send what HamQTH is missing, including QSOs it refused before. HamQTH emails you when more than 200 go at once" on:click=move |_| { sync_open.set(false); sync_svc("hamqth", "HamQTH", "HamQTH sync running. A long queue takes a few minutes.", hq_state); }>{move || if busy.get() == "hamqth" { "Syncing…" } else { "Sync HamQTH" }}</button> })}
+                {move || linked(wrl_state).then(|| view! { <button class="ss-btn" disabled=move || !busy.get().is_empty() || running(wrl_state) title="Send what World Radio League is missing, including QSOs it refused before" on:click=move |_| { sync_open.set(false); sync_svc("wrl", "World Radio League", "World Radio League sync running. A whole log takes a few minutes.", wrl_state); }>{move || if busy.get() == "wrl" { "Syncing…" } else { "Sync WRL" }}</button> })}
+            </Menu>
         </PageHeader>
 
         <StatusCard stamp=card_stamp />
@@ -582,7 +650,7 @@ pub fn Logbook() -> impl IntoView {
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
             <Seg label="Saved views" value=view_q options=view_opts on_change=filter(set_view) />
             <div style="width: 1px; height: 20px; background: var(--line); margin: 0 4px"></div>
-            <select class="ss-input flt" aria-label="Station" prop:value=move || station.get() on:change=move |e| filter(set_station).run(value_of(&e))>
+            <select class="ss-input flt lb-station" aria-label="Station" prop:value=move || station.get() on:change=move |e| filter(set_station).run(value_of(&e))>
                 <option value="">"Station: All"</option>
                 {move || a.stations.get().into_iter().map(|s| { let id = s.id.clone(); view! { <option value=s.id.clone() selected=move || station.get() == id>{s.name.clone()}</option> } }).collect_view()}
                 {move || { let s = station.get(); (!s.is_empty() && !a.stations.get().iter().any(|x| x.id == s)).then(|| { let t = if s == "unassigned" { "No station".to_string() } else { s.clone() }; view! { <option value=s.clone() selected=true>{t}</option> } }) }}
@@ -598,14 +666,15 @@ pub fn Logbook() -> impl IntoView {
             <select class="ss-input flt" aria-label="Confirmed" prop:value=move || confirmed.get() on:change=move |e| filter(set_confirmed).run(value_of(&e)) disabled=move || view_q.get() == "unconfirmed">
                 <option value="">"Confirmed: Any"</option><option value="yes">"Confirmed"</option><option value="no">"Not confirmed"</option>
             </select>
+            <Menu label="More filters" text=more_text open=more_open flt=true>
             {move || qrz_on().then(|| sel_filter("f-qrz", "QRZ logbook", qrz_f, filter(set_qrz), QRZ_F))}
             {move || cl_on().then(|| sel_filter("f-cl", "Club Log", cl_f, filter(set_cl), CL_F))}
             {move || hq_on().then(|| sel_filter("f-hq", "HamQTH", hq_f, filter(set_hq), HQ_F))}
             {move || wrl_on().then(|| sel_filter("f-wrl", "World Radio League", wrl_f, filter(set_wrl), WRL_F))}
-            <div style="flex: 1"></div>
             <label class="ss-check" style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2)">
                 <input type="checkbox" prop:checked=move || archive_f.get() != "0" on:change=move |e| filter(set_archive).run(if checked_of(&e) { "1".into() } else { "0".into() }) />"Show archive stations"
             </label>
+            </Menu>
         </div>
 
         {move || (!sel.get().is_empty()).then(|| view! {
