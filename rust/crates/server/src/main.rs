@@ -2,8 +2,40 @@ use std::net::SocketAddr;
 use tokio::signal::unix::{SignalKind, signal};
 use w1giv_server::{Options, serve_state, state};
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    bound_heaps();
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(start())
+}
+
+/// glibc gives nearly every thread a heap of its own (up to 8 per core) and seldom gives one back. Requests run on a
+/// pool of threads, so each heap in turn kept the room of the largest answer ever made on it: about 25 heaps of up to
+/// 64 MB on a busy morning, over the container's 2 GB (2026-12-30). A few shared heaps, and large blocks given back at
+/// once. A MALLOC_* variable in the environment still wins.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn bound_heaps() {
+    for (name, what, value) in [
+        ("MALLOC_ARENA_MAX", libc::M_ARENA_MAX, 4),
+        ("MALLOC_MMAP_THRESHOLD_", libc::M_MMAP_THRESHOLD, 256 * 1024),
+        (
+            "MALLOC_TRIM_THRESHOLD_",
+            libc::M_TRIM_THRESHOLD,
+            1024 * 1024,
+        ),
+    ] {
+        if std::env::var_os(name).is_none() {
+            // SAFETY: called before any other thread exists; mallopt only sets the allocator's own limits
+            unsafe { libc::mallopt(what, value) };
+        }
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn bound_heaps() {}
+
+async fn start() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // no word is the front door; any other word is the command line's, which says so of one it does not know. With
     // no TypeScript server named there is no front door to be, and no word asks for help; so does `serve --help`.
