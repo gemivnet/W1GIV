@@ -802,7 +802,11 @@ fn no_transaction_begins_deferred() {
             3,
             "two reads rolled back, and the planning half under query_only",
         ),
-        ("src/routes/perf.rs", 2, "reports: SELECTs only"),
+        (
+            "src/routes/perf.rs",
+            3,
+            "reports, and their threads: SELECTs only",
+        ),
         ("src/routes/vna.rs", 1, "analysis under query_only"),
         (
             "src/routes/rigs.rs",
