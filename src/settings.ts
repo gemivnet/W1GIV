@@ -47,7 +47,7 @@ export const tzOk = (v: string): boolean => {
 };
 const zone = (v: string) => (tzOk(v) ? null : `the time zone ${JSON.stringify(v)} is not one W1GIV can use: set an IANA zone name such as America/Denver`);
 const flag = (v: string) => (v === '0' || v === '1' ? null : '1 (on) or 0 (off)');
-const hostPort = (v: string) => (v === 'off' || /^[\w.-]+:\d{1,5}$/.test(v) ? null : 'host:port, or off');
+const hostPorts = (v: string) => (v === 'off' || v.split(',').every((x) => /^[\w.-]+:\d{1,5}$/.test(x.trim())) ? null : 'host:port, comma-separated for several, or off');
 const hosts = (v: string) => (v.split(',').every((h) => /^[\w.-]+$/.test(h.trim())) ? null : 'host names separated by commas');
 const nets = (v: string) => (v.split(',').every((x) => /^!?[\d.]+(\/\d{1,2})?$/.test(x.trim())) ? null : 'addresses or ranges such as 192.0.2.0/24, separated by commas; ! in front refuses one');
 const books = (v: string) => (v.split(',').every((x) => /^[\w-]+=\S+$/.test(x.trim())) ? null : 'station=KEY pairs separated by commas');
@@ -80,7 +80,7 @@ export const SETTINGS: SettingDef[] = [
   { key: 'W1GIV_WSJTX_ALLOW', group: 'server', label: 'Who may send WSJT-X traffic', help: 'Addresses allowed to talk to the WSJT-X link. Default: private networks.', check: nets }, // gitleaks:allow (a variable name)
   { key: 'W1GIV_WSJTX_ADVERTISE', group: 'server', label: 'Address WSJT-X sends to', help: 'This server\'s address as the station computer sees it, shown in the setup steps.', check: hosts }, // gitleaks:allow (a variable name)
   { key: 'KUMA_PUSH_URL', group: 'server', label: 'Monitor push address', help: 'Called with status=up or down after each nightly sync (Uptime Kuma and the like).', check: url },
-  { key: 'W1GIV_DXCLUSTER', group: 'feeds', label: 'DX cluster', help: 'host:port of a DX cluster for live spots (default dxc.ve7cc.net:23), or off.', restart: true, check: hostPort },
+  { key: 'W1GIV_DXCLUSTER', group: 'feeds', label: 'DX cluster', help: 'host:port of a DX cluster for live spots (default dxc.ve7cc.net:23), or off. Several, comma-separated: the next is tried when one fails or stays silent after login.', restart: true, check: hostPorts },
   { key: 'W1GIV_RBN', group: 'feeds', label: 'Reverse Beacon Network', help: '1 adds skimmer spots heard near you and who hears you.', restart: true, check: flag },
   { key: 'W1GIV_POTA', group: 'feeds', label: 'POTA spots', help: '0 stops polling Parks on the Air activator spots.', restart: true, check: flag },
   { key: 'HAMALERT_USERNAME', group: 'feeds', label: 'HamAlert username', help: 'The account name you log in to hamalert.org with. Your triggers there decide which alerts come: they show on Spots, with a sound and a notice.', check: lineText },

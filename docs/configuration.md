@@ -29,7 +29,7 @@ folder; the Station Profiles page writes it. `stations.example.yaml` in the repo
 | `SATS_TLE_URL` | satellite elements, TLE format (default: CelesTrak's amateur group), fetched at most every 12 h |
 | `SATS_ACTIVE` | comma-separated NORAD catalog numbers treated as active (default: a curated list of working voice and FM birds: ISS, SO-50, RS-44, FO-29, AO-7, PO-101, AO-91, AO-123) |
 | `SATS_TX_URL` | satellite transmitters JSON (default: the SatNOGS DB), fetched daily; `off` skips it |
-| `W1GIV_DXCLUSTER` | DX cluster for live spots, `host:port` (default `dxc.ve7cc.net:23`), logged in with the first live station's callsign; `off` disables it |
+| `W1GIV_DXCLUSTER` | DX cluster for live spots, `host:port`, or several comma-separated (the next is tried when one drops or stays silent for 90 s after login; default `dxc.ve7cc.net:23`), logged in with the first live station's callsign; `off` disables it |
 | `W1GIV_RBN` | `1` adds the Reverse Beacon Network (`telnet.reversebeacon.net:7000`): skimmer spots heard within 2000 km, and who hears the station |
 | `W1GIV_POTA` | `0` stops polling POTA activator spots (`api.pota.app`, every 90 s) |
 | `W1GIV_LICENSES_DIR` | callsign lookup: a local FCC amateur license build (`manifest.json` + sharded `.json.gz`), read from disk, mount read-only |

@@ -3,7 +3,7 @@
 // log at read time: a new DXCC entity, a new band for that entity, or a new grid on 6 m and up. A call never
 // worked is reported separately (newCall), since on HF nearly every spot is one. Beacons and WSPR are never needed.
 //
-// Env: W1GIV_DXCLUSTER=host:port (default dxc.ve7cc.net:23, "off" to disable), W1GIV_RBN=1 (telnet.reversebeacon.net:7000),
+// Env: W1GIV_DXCLUSTER=host:port[,host:port...] (nodes tried in turn; default dxc.ve7cc.net:23, "off" to disable), W1GIV_RBN=1 (telnet.reversebeacon.net:7000),
 // W1GIV_POTA=0 to stop POTA polling. The cluster and RBN logins use the first live station's callsign.
 // W1GIV_RBN_ADDR (host:port) and W1GIV_POTA_URL point the other two elsewhere (tests).
 // With the Rust server's unit `spots` (W1GIV_RUST_OWNS) none of the three is opened here: see followRust.
@@ -690,20 +690,25 @@ export function telnetChunk(partial: string, chunk: string): { prompt: boolean; 
 }
 
 /** A telnet line feed that logs in with a callsign and reconnects with backoff. */
-function telnetFeed(name: SpotSource, host: string, port: number, call: string, onLine: (line: string) => void): () => void {
+function telnetFeed(name: SpotSource, targets: Array<[string, number]>, call: string, onLine: (line: string) => void): () => void {
   const st = status[name];
-  st.enabled = true; st.target = `${host}:${port}`;
+  let node = 0; // index into targets: the next connection goes to the next node when one fails or stays silent
+  st.enabled = true;
   let sock: Socket | undefined, retry: NodeJS.Timeout | undefined, idle: NodeJS.Timeout | undefined;
   let delay = 5_000, stopped = false;
 
   const connect = () => {
     if (stopped) return;
-    let partial = '', loggedIn = false, openedAt = 0, noPrompt: NodeJS.Timeout | undefined;
+    let partial = '', loggedIn = false, openedAt = 0, gotData = false, noPrompt: NodeJS.Timeout | undefined, silent: NodeJS.Timeout | undefined;
+    const [host, port] = targets[node % targets.length];
+    st.target = `${host}:${port}`;
     const s = sock = new Socket();
     s.setEncoding('latin1');
     const login = () => {
       if (loggedIn || s.destroyed) return;
-      loggedIn = true; s.write(`${call}\r\n`);
+      loggedIn = true; gotData = false; s.write(`${call}\r\n`);
+      // A node that takes the login and then says nothing (not even the welcome) is dead to us: with other nodes listed, move on.
+      if (targets.length > 1) silent = setTimeout(() => { if (!gotData) s.destroy(new Error('silent after login')); }, 90_000);
       if (name === 'cluster') clusterIo.write = (line) => { if (s.destroyed) return false; s.write(`${line}\r\n`); return true; };
     };
     const bump = () => { clearTimeout(idle); idle = setTimeout(() => s.destroy(new Error('no data for 10 minutes')), 10 * 60_000); };
@@ -713,7 +718,7 @@ function telnetFeed(name: SpotSource, host: string, port: number, call: string, 
       bump();
     });
     s.on('data', (chunk: string) => {
-      bump();
+      bump(); gotData = true;
       // a node that never stops sending gets its turn between the rest of the server's work, not instead of it
       if (chunk.length > 8192) { s.pause(); setTimeout(() => s.resume(), 25); }
       const c = telnetChunk(partial, chunk);
@@ -726,11 +731,13 @@ function telnetFeed(name: SpotSource, host: string, port: number, call: string, 
     });
     s.on('error', (e) => { st.lastError = e.message; });
     s.on('close', () => {
-      st.connected = false; clearTimeout(idle); clearTimeout(noPrompt);
+      st.connected = false; clearTimeout(idle); clearTimeout(noPrompt); clearTimeout(silent);
       if (name === 'cluster') { clusterIo.write = null; for (const f of clusterIo.listeners) f(null); }
       if (stopped) return;
       // A connection that lasted a while was fine: start the backoff over. Otherwise double it, up to 10 minutes.
-      delay = openedAt && Date.now() - openedAt > 5 * 60_000 ? 5_000 : Math.min(delay * 2, 10 * 60_000);
+      node++; // every reconnect tries the next node; with one node that is the same one
+      const lasted = openedAt && Date.now() - openedAt > 5 * 60_000;
+      delay = lasted || targets.length > 1 ? 5_000 : Math.min(delay * 2, 10 * 60_000); // a different node next: no need to back off
       retry = setTimeout(connect, delay);
     });
   };
@@ -814,13 +821,13 @@ function startFeeds(cfg: Config, log: Log): () => void {
 
   const cl = process.env.W1GIV_DXCLUSTER ?? 'dxc.ve7cc.net:23';
   if (call && cl && cl !== 'off' && cl !== '0') {
-    const [h, p] = hostPort(cl, 23);
-    stops.push(telnetFeed('cluster', h, p, call, (line) => { const s = parseDxLine(line, 'cluster'); if (s) { status.cluster.okAt = new Date().toISOString(); addSpot(s); } }));
+    const nodes = cl.split(',').map((x) => x.trim()).filter(Boolean).map((x) => hostPort(x, 23));
+    stops.push(telnetFeed('cluster', nodes, call, (line) => { const s = parseDxLine(line, 'cluster'); if (s) { status.cluster.okAt = new Date().toISOString(); addSpot(s); } }));
   }
 
   if (call && process.env.W1GIV_RBN === '1') {
     const [rh, rp] = hostPort(process.env.W1GIV_RBN_ADDR || 'telnet.reversebeacon.net:7000', 7000);
-    stops.push(telnetFeed('rbn', rh, rp, call, (line) => {
+    stops.push(telnetFeed('rbn', [[rh, rp]], call, (line) => {
       const s = parseDxLine(line, 'rbn');
       if (!s) return;
       status.rbn.okAt = new Date().toISOString();
