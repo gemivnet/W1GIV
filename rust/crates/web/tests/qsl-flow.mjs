@@ -1,9 +1,10 @@
 // The paper card manager in a browser, the whole way through, at phone and desktop width: suggest, queue, copy sheet,
-// mailed, their card arrives with scans, a mark, its undo. It starts its own two servers on a seeded invented station
+// mailed, their card arrives with scans, a mark, its undo. A card is looked for in its stage after every step. It starts its own two servers on a seeded invented station
 // (loopback only, every outside feed off) and takes a screenshot of each screen, light and dark.
 //
 //   (cd rust/crates/web && trunk build --dist <dist>) && (cd rust && cargo build -p w1giv-server)
 //   W1GIV_SERVER_BIN=<target>/debug/w1giv-server node rust/crates/web/tests/qsl-flow.mjs --dist <dist> [--out <dir>]
+//   One size or theme only, to run several beside each other (each its own --ts-port): --only "390 dark"
 import { spawn } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -95,6 +96,7 @@ const check = (ok, what) => { if (!ok) { problems.push(what); console.log('FAIL'
 const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
 for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
   for (const theme of ['light', 'dark']) {
+    if (opt('--only', `${width} ${theme}`) !== `${width} ${theme}`) continue;
     const work = await servers();
     // the buttons stand beside the card from 1150 px, under it below that
     const beside = width >= 1150;
@@ -117,7 +119,14 @@ for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
       await page.goto(base + path);
       await page.getByText(wait).first().waitFor({ timeout: 90000 }).catch(async (e) => { await page.screenshot({ path: join(OUT, 'failed.png') }); console.log(errors.join('\n')); throw e; });
     };
-    const tab = async (name) => page.getByRole('navigation', { name: 'QSL sections' }).getByRole('link', { name, exact: true }).click();
+    const stages = page.getByRole('navigation', { name: 'Stages of a card' });
+    const tab = async (name) => (/^(QSOs|To write|To mail|Waiting|Received)$/.test(name) ? stages : page.getByRole('navigation', { name: 'More about cards' })).getByRole('link', { name: new RegExp(`^${name}`) }).click();
+    // the numbers beside the stages, each the length of its list
+    const counts = async (want) => {
+      const read = () => stages.locator('a').evaluateAll((l) => l.slice(1).map((a) => Number(a.querySelector('.qsl-n')?.textContent)).join(' '));
+      for (let i = 0; i < 50 && (await read()) !== want; i++) await page.waitForTimeout(100);
+      check((await read()) === want, `${at}: the stages count ${await read()}, not ${want}`);
+    };
 
     page.setDefaultTimeout(15000);
     process.removeAllListeners('uncaughtException');
@@ -125,7 +134,7 @@ for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
 
     // suggest and queue
     await go('/qsl', 'Others who reply direct');
-    await page.getByText('states on paper').waitFor();
+    await counts('0 0 0 0');
     await shot('send', false);
     const row = page.locator('.qsl-row').filter({ has: page.locator('.qsl-call') }).first();
     const rowCall = await row.locator('.qsl-call').innerText();
@@ -135,12 +144,51 @@ for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
     const calls = [await first.nth(0).locator('.qsl-call').innerText(), await first.nth(1).locator('.qsl-call').innerText()];
     await page.getByRole('checkbox', { name: `Select ${calls[0]}` }).check();
     await page.getByRole('checkbox', { name: `Select ${calls[1]}` }).check();
-    await page.getByRole('button', { name: 'Add 2 to queue' }).click();
-    await page.getByText('2 cards to write.').waitFor();
+    await page.getByRole('button', { name: 'Add 2 to write list' }).click();
+    await page.getByText('2 cards added under To write.').waitFor();
     await page.getByRole('checkbox', { name: `Select ${calls[0]}` }).waitFor({ state: 'detached', timeout: 5000 }).catch(() => check(false, `${at}: a queued station is still suggested`));
 
+    // under To write and nowhere else, and the counts say so
+    await counts('2 0 0 0');
+    await tab('To write');
+    const rows_ = page.locator('.qsl-row');
+    check((await rows_.count()) === 2, `${at}: To write shows ${await rows_.count()} cards`);
+    await shot('to-write');
+    await tab('To mail');
+    await page.getByText('No written card waits for the mail', { exact: false }).waitFor();
+    check(!(await rows_.count()), `${at}: a card to write shows under To mail`);
+    // everything else under More: taken off and put back, the first place, the manager with words typed in one go
+    await tab('To write');
+    const later = page.locator('.qsl-row').nth(1);
+    const second = await later.locator('.qsl-call').innerText();
+    await later.getByRole('button', { name: `More for ${second}` }).click();
+    await shot('more', false);
+    await later.getByLabel('Send it').selectOption('manager');
+    await later.getByRole('textbox', { name: 'QSL manager' }).fill('n0call');
+    await later.getByLabel('Note').fill('A note');
+    await later.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByText('via N0CALL').waitFor();
+    check(await page.getByText('A note').isVisible(), `${at}: the note typed with the manager is lost`);
+    const mine = page.locator('.qsl-row').filter({ has: page.locator('.qsl-call', { hasText: second }) });
+    await mine.getByRole('button', { name: `More for ${second}` }).click();
+    await mine.getByLabel('Send it').selectOption('direct');
+    await mine.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.getByText('via N0CALL').waitFor({ state: 'detached' });
+    await mine.getByRole('button', { name: `More for ${second}` }).click();
+    await mine.getByRole('button', { name: 'Take off the list' }).click();
+    await counts('1 0 0 0');
+    check((await page.evaluate(() => document.activeElement.className)).includes('qsl-call'), `${at}: the focus is lost with the row that left`);
+    await page.getByRole('button', { name: 'Undo' }).last().click();
+    await counts('2 0 0 0');
+    check(await page.getByText('A note').isVisible(), `${at}: a card put back lost its note`);
+    // the search finds a card in its stage
+    await page.getByLabel('Find a card').fill(second.toLowerCase());
+    await page.getByRole('region', { name: 'Found' }).locator('.qsl-row').getByText('To write', { exact: true }).waitFor();
+    await shot('found', false);
+    await page.getByLabel('Find a card').fill('');
+
     // the copy sheet
-    await tab('Write');
+    await page.getByRole('link', { name: 'Write all 2' }).click();
     await page.getByText('1 of 2').waitFor();
     const sheet = page.locator('.qsl-sheet .qsl-card');
     // untouched: DIRECT, LoTW only while a contact on the card is not confirmed there, BURO not
@@ -187,16 +235,40 @@ for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
     check((await sheet.getByRole('checkbox', { name: 'DIRECT' }).getAttribute('aria-checked')) === 'true' && (await buro.getAttribute('aria-checked')) === 'false', `${at}: the QSL VIA boxes`);
     await buro.click();
     await sheet.getByRole('checkbox', { name: 'BURO', checked: true }).waitFor().catch(() => check(false, `${at}: BURO was not kept`));
+    check((await page.evaluate(() => document.activeElement.id)) === 'via-buro', `${at}: the focus left the box that was ticked`);
+    await page.evaluate(() => { window.print = () => { window.printed = true; }; });
+    await page.getByRole('button', { name: 'Print all' }).click();
+    await page.waitForFunction(() => window.printed && document.querySelectorAll('.qsl-print article').length === 2);
     await page.emulateMedia({ media: 'print' });
     await page.screenshot({ path: join(OUT, `print-${width}-${theme}.png`), fullPage: true });
     await page.emulateMedia({ media: null });
+    await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+    await page.locator('.qsl-print').waitFor({ state: 'detached' });
     await page.getByRole('button', { name: 'Skip' }).click();
     await page.getByText('2 of 2').waitFor();
     await page.getByRole('button', { name: 'Back' }).click();
     await page.getByText('1 of 2').waitFor();
-    await page.locator('body').click({ position: { x: 2, y: height - 2 } });
+    // arrows turn the page and mark nothing; Enter is the button, and two presses at once are one card
+    await page.keyboard.press('ArrowRight');
+    await page.getByText('2 of 2').waitFor();
+    await page.keyboard.press('ArrowLeft');
+    await page.getByText('1 of 2').waitFor();
+    const isWritten = () => page.evaluate(async () => (await (await fetch('/api/qsl/desk/overview')).json()).written);
+    check((await isWritten()) === 0, `${at}: an arrow marked a card written`);
+    await page.waitForFunction(() => document.activeElement.id === 'qsl-written');
+    await page.keyboard.press('Enter');
     await page.keyboard.press('Enter');
     await page.getByText('2 of 2').waitFor();
+    await page.waitForTimeout(300);
+    check((await isWritten()) === 1, `${at}: Enter twice marked ${await isWritten()} cards`);
+    // back to the written one: it says so, and can be taken back
+    await page.keyboard.press('ArrowLeft');
+    await page.getByRole('button', { name: 'Not written' }).click();
+    await page.getByRole('button', { name: 'Written, next' }).click();
+    await page.getByText('2 of 2').waitFor();
+    // a reload opens the same card
+    const kept = page.url();
+    check(/[?&]at=\d+/.test(kept), `${at}: the address does not name the card: ${kept}`);
     // a change to this card reads the cards again: it stays this card, the written one still counted
     const who = await sheet.locator('.qsl-box-to_radio .qsl-value').innerText();
     const rows = sheet.locator('.qsl-contacts tbody tr');
@@ -204,7 +276,13 @@ for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
     check(await rows.first().evaluate((e) => e.classList.contains('done')), `${at}: a row is not ticked off`);
     await page.getByText('Change contacts or remark').click();
     await page.getByLabel('Or your own words').fill('Fine signal');
-    await page.getByLabel('Or your own words').press('Tab');
+    const shownDate = await sheet.locator('.qsl-col-utc').first().innerText();
+    check((await page.locator('.qsl-adjust label.ss-check').first().innerText()).includes(`${shownDate.slice(0, 2)}:${shownDate.slice(2)}`), `${at}: the choices under the card are another card's`);
+    // Enter in the box saves the words; a second one must not reach the button
+    await page.getByLabel('Or your own words').press('Enter');
+    await page.waitForTimeout(250);
+    await page.keyboard.press('Enter');
+    check((await isWritten()) === 1, `${at}: Enter in the remark marked the card written`);
     await sheet.getByText('Fine signal').waitFor({ timeout: 5000 }).catch(() => check(false, `${at}: the remark is not on the card`));
     check((await sheet.locator('.qsl-box-to_radio .qsl-value').innerText()) === who && (await page.getByText('2 of 2').isVisible()), `${at}: the sheet moved to another card after an edit`);
     check(await rows.first().evaluate((e) => e.classList.contains('done')), `${at}: the tick was lost over a remark`);
@@ -220,6 +298,9 @@ for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
     await page.getByLabel('Or your own words').press('Tab');
     await sheet.getByText('Fine signal again').waitFor({ timeout: 5000 }).catch(() => {});
     await unfold();
+    // a finger drawn across the remark box turns no page
+    await page.evaluate(() => { const b = document.querySelector('.qsl-adjust input[maxlength]'); const o = (x) => ({ bubbles: true, pointerType: 'touch', clientX: x, clientY: 300 }); b.dispatchEvent(new PointerEvent('pointerdown', o(300))); b.dispatchEvent(new PointerEvent('pointerup', o(20))); });
+    check((await page.getByText('2 of 2').isVisible()) && (await isWritten()) === 1, `${at}: a swipe in the remark box turned the page`);
     const boxes = adjust.locator('fieldset input[type=checkbox]');
     const before = await boxes.evaluateAll((b) => b.filter((x) => x.checked).length);
     const free = boxes.and(page.locator(':not(:checked)'));
@@ -231,19 +312,47 @@ for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
       check(!(await sheet.locator('.qsl-contacts tbody tr.done').count()), `${at}: a tick followed its row to another contact`);
     } else check(false, `${at}: no other contact to put on the card`);
     await page.getByRole('button', { name: 'Written, next' }).click();
-    await page.getByText('All 2 cards written').waitFor();
+    await page.getByText('All 2 cards are written').waitFor();
 
-    // mailed
-    await tab('Tracking');
-    await page.getByRole('button', { name: 'Select all to send' }).click();
-    await page.getByRole('button', { name: 'Mark mailed' }).click();
-    await page.getByText('2 cards marked mailed, $1.30 postage.').waitFor();
-    await page.getByRole('button', { name: 'Waiting', exact: true }).click();
-    await page.getByText('Mailed').first().waitFor();
-    await shot('tracking');
+    // mailed: all are ticked, a failure keeps the choice, and an undo brings them back
+    await page.locator('.qsl-end').getByRole('link', { name: 'To mail' }).click();
+    await counts('0 2 0 0');
+    const mail = page.getByRole('group', { name: 'Mail the ticked cards' });
+    await page.getByRole('checkbox', { name: `Mail ${second}` }).uncheck();
+    await mail.getByLabel('Stamp').selectOption('intl');
+    await page.route('**/api/qsl/desk/mail', (r) => r.abort());
+    await mail.getByRole('button', { name: 'Mark 1 mailed' }).click();
+    await page.getByText('Could not reach', { exact: false }).waitFor();
+    check((await mail.getByRole('button', { name: 'Mark 1 mailed' }).isVisible()) && (await mail.getByLabel('Stamp').inputValue()) === 'intl', `${at}: a mailing that failed lost the choice`);
+    await page.unroute('**/api/qsl/desk/mail');
+    while (errors.length && /ERR_FAILED/.test(errors.at(-1))) errors.pop();
+    await mail.getByLabel('Stamp').selectOption('auto');
+    await page.getByRole('checkbox', { name: `Mail ${second}` }).check();
+    await shot('to-mail');
+    await mail.getByRole('button', { name: 'Mark 2 mailed' }).click();
+    await page.getByText('2 cards marked mailed, $1.30 postage.', { exact: false }).waitFor();
+    await counts('0 0 2 0');
+    await page.getByRole('button', { name: 'Undo' }).last().click();
+    await counts('0 2 0 0');
+    await mail.getByRole('button', { name: 'Mark 2 mailed' }).click();
+    await counts('0 0 2 0');
+    await tab('Waiting');
+    await page.locator('.qsl-row').first().getByRole('button', { name: 'Their card came' }).waitFor();
+    await shot('waiting');
+
+    // a card in the post: the contacts on the card he mailed are offered first
+    await page.getByRole('button', { name: 'A card arrived' }).click();
+    const came = page.getByRole('dialog', { name: 'A card arrived' });
+    await came.getByLabel('Callsign on the card').fill(calls[1]);
+    await came.getByRole('button', { name: 'Find' }).click();
+    await came.locator('.qsl-row').first().getByText('On the card you mailed').waitFor();
+    await shot('arrived', false);
+    await came.getByRole('button', { name: 'This one' }).first().click();
+    await came.waitFor({ state: 'detached' });
+    await counts('0 0 1 1');
 
     // their card arrives, with scans of both sides
-    await tab('Cards');
+    await tab('Pictures');
     const picture = async (text, hue) => Buffer.from((await page.evaluate(([t, h]) => {
       const c = document.createElement('canvas'); c.width = 900; c.height = 580;
       const x = c.getContext('2d'); x.fillStyle = `hsl(${h} 60% 82%)`; x.fillRect(0, 0, 900, 580);
@@ -270,22 +379,33 @@ for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
     await page.waitForFunction(() => { const c = document.querySelector('canvas.qsl-big'); return c && c.height > c.width; });
     await shot('picture', false);
     await dialog.getByRole('button', { name: 'Close' }).click();
-    await tab('Tracking');
-    await page.getByRole('button', { name: 'Arrived', exact: true }).click();
-    await page.locator('.qsl-row').getByText('Answered').waitFor();
+    await counts('0 0 0 2');
+    await tab('Received');
+    check((await page.locator('.qsl-row').count()) === 2, `${at}: Received does not show both`);
+    await shot('received');
 
     // check these: a mark, and its undo
-    await tab('Check these');
+    await tab('Stations to check');
     const ask = page.getByRole('region', { name: 'Check these' }).locator('.qsl-row').first();
     await ask.waitFor();
     const doubted = await ask.locator('.qsl-call').innerText();
     await shot('check');
-    await ask.getByRole('button', { name: 'Does not direct QSL' }).click();
+    await ask.getByRole('button', { name: /^Does not direct QSL/ }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Does not direct QSL' }).click();
     const marks = page.getByRole('region', { name: 'Your marks' });
     await marks.getByRole('button', { name: doubted, exact: true }).waitFor();
     await shot('marks');
-    await page.getByRole('button', { name: 'Undo' }).last().click();
+    // words typed while the list is read again stay, and nothing breaks
+    const why = marks.getByLabel('Reason');
+    const lost = [];
+    page.on('pageerror', (e) => lost.push(e.message));
+    await why.fill('Said so on the air');
+    await page.evaluate(() => fetch('/api/qsl/desk/settings', { method: 'PUT', headers: { 'content-type': 'application/json', 'x-w1giv': '1' }, body: '{"stockUs":9}' }));
+    await why.press('Tab');
+    await marks.getByLabel('Reason').pressSequentially(' twice');
+    await page.waitForTimeout(500);
+    check(!lost.length && (await marks.isVisible()), `${at}: typing over a reload broke the page: ${lost[0]}`);
+    await marks.getByRole('button', { name: /^Clear my mark/ }).click();
     await marks.getByText('No marks yet.').waitFor();
 
     // one station, the awards, the settings
@@ -295,6 +415,7 @@ for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
     await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
     await tab('Paper awards');
     await page.getByText('of 50', { exact: false }).first().waitFor();
+    await page.getByRole('heading', { name: 'Totals and replies' }).waitFor();
     await shot('awards');
     await tab('Settings');
     await page.getByRole('heading', { name: 'My card' }).waitFor();
@@ -302,10 +423,10 @@ for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByText('Saved.').last().waitFor();
     await shot('settings');
-    await tab('To send');
+    await tab('QSOs');
     for (let k = 0; k < 2; k++) {
       const top = await first.nth(0).locator('.qsl-call').innerText();
-      await first.nth(0).getByRole('button', { name: 'Add to queue' }).click();
+      await first.nth(0).getByRole('button', { name: 'Add to write list' }).click();
       await page.getByRole('checkbox', { name: `Select ${top}` }).waitFor({ state: 'detached' });
     }
     await page.getByText(/more US postcard stamp/).waitFor();
@@ -314,8 +435,10 @@ for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
 
     // the mark on a contact's own page
     await go('/qso/577', 'Do they send cards');
-    await page.getByRole('button', { name: 'Does direct QSL' }).waitFor();
-    await page.getByRole('region', { name: 'Does this station send cards' }).scrollIntoViewIfNeeded();
+    await page.getByRole('button', { name: /^Does direct QSL/ }).waitFor();
+    // the page is drawn again as each of its answers comes in
+    const asks = page.getByRole('region', { name: 'Does this station send cards' });
+    for (let i = 0; i < 5; i++) if (await asks.scrollIntoViewIfNeeded().then(() => true, () => false)) break;
     await shot('qso', false);
     await page.getByRole('button', { name: 'Write card' }).click();
     await page.locator('.qsl-sheet .qsl-card').waitFor().catch(() => check(false, `${at}: Write card on the QSO page opened no sheet`));
@@ -324,7 +447,8 @@ for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
     await page.goto(base + '/logbook');
     await page.locator('a[aria-haspopup="dialog"]').first().waitFor();
     await page.locator('a[aria-haspopup="dialog"]').first().click();
-    await page.getByRole('button', { name: 'Does direct QSL' }).scrollIntoViewIfNeeded();
+    const direct = page.getByRole('button', { name: /^Does direct QSL/ });
+    for (let i = 0; i < 5; i++) if (await direct.scrollIntoViewIfNeeded().then(() => true, () => false)) break;
     await shot('callpanel', false);
     await page.getByRole('button', { name: 'Write card' }).click();
     await page.locator('.qsl-sheet .qsl-card').waitFor().catch(() => check(false, `${at}: Write card in the callsign panel opened no sheet`));

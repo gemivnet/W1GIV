@@ -81,12 +81,13 @@ pub fn MarkButtons(
     let press = move |m: &'static str, call: String, reason: String| {
         spawn_local(set_mark(call, m, reason, done));
     };
+    let (n1, n2, n3) = (call.clone(), call.clone(), call.clone());
     let (c1, c2, c3) = (call.clone(), call.clone(), call);
     let (r1, r2) = (reason.clone(), reason);
     view! { <div class="qsl-actions">
-        {(mark != "no").then(|| view! { <button type="button" class="ss-btn" on:click=move |_| press("no", c1.clone(), r1.clone())>"Does not direct QSL"</button> })}
-        {(mark != "yes").then(|| view! { <button type="button" class="ss-btn" on:click=move |_| press("yes", c2.clone(), r2.clone())>"Does direct QSL"</button> })}
-        {(!mark.is_empty()).then(|| view! { <button type="button" class="ss-btn" on:click=move |_| press("", c3.clone(), String::new())>"Clear my mark"</button> })}
+        {(mark != "no").then(|| view! { <button type="button" class="ss-btn" aria-label=format!("Does not direct QSL, {n1}") on:click=move |_| press("no", c1.clone(), r1.clone())>"Does not direct QSL"</button> })}
+        {(mark != "yes").then(|| view! { <button type="button" class="ss-btn" aria-label=format!("Does direct QSL, {n2}") on:click=move |_| press("yes", c2.clone(), r2.clone())>"Does direct QSL"</button> })}
+        {(!mark.is_empty()).then(|| view! { <button type="button" class="ss-btn" aria-label=format!("Clear my mark, {n3}") on:click=move |_| press("", c3.clone(), String::new())>"Clear my mark"</button> })}
     </div> }
 }
 
@@ -129,7 +130,7 @@ pub fn write_card(call: String, qso_id: Option<i64>) {
                     say(note.to_string(), Tone::Bad);
                 }
                 if let Some(id) = v["cardId"].as_i64() {
-                    crate::router::go(&format!("/qsl?tab=write&ids={id}"));
+                    crate::router::go(&format!("/qsl?tab=sheet&ids={id}"));
                 }
             }
             Err(e) => say(e.message, Tone::Bad),

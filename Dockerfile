@@ -32,6 +32,7 @@ RUN set -eux; \
     rustup target add "$t"; \
     v=$(echo "$t" | tr - _); V=$(echo "$v" | tr a-z A-Z); \
     printf 'export T=%s CC_%s=%s-gcc CARGO_TARGET_%s_LINKER=%s-gcc\n' "$t" "$v" "$gnu" "$V" "$gnu" > /cross.env
+COPY rust/.cargo ./rust/.cargo
 COPY rust/Cargo.toml rust/Cargo.lock ./rust/
 COPY rust/crates/core/Cargo.toml ./rust/crates/core/
 COPY rust/crates/server/Cargo.toml ./rust/crates/server/

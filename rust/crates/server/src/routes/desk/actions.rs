@@ -1,7 +1,7 @@
 //! The changes: marks, "ask me later", the queue, written, mailed, their card arrived. Each runs in one transaction,
 //! on a [`World`] read before it took the log (see `write_planned`): nothing here reads the whole log.
 
-use super::data::{Card, World, iso, load};
+use super::data::{Card, World, iso, shared};
 use super::lists::{card_json, picks};
 use super::settings;
 use crate::log::{next_id_sql, use_id};
@@ -70,6 +70,9 @@ pub fn his_day(cx: &Cx, at: &str) -> String {
 
 /// A day or a time as the log writes it; None for "now".
 pub fn when(cx: &Cx, v: Option<&Value>) -> R<String> {
+    if v.is_some_and(|v| !v.is_string() && !v.is_null()) {
+        return bad("that is not a date");
+    }
     let s = v.and_then(Value::as_str).unwrap_or("").trim();
     if s.is_empty() {
         return Ok(his_day(cx, &iso(cx.clock)));
@@ -277,7 +280,7 @@ fn put_in_queue(
     let card = match w.cards.iter().find(|c| c.qso_id == main) {
         Some(c) => {
             cx.c().execute(
-                "UPDATE qsl_cards SET route = ?, via = ?, reason = ?, queued_at = ? WHERE id = ?",
+                "UPDATE qsl_cards SET route = ?, via = ?, reason = ?, queued_at = ?, note = '' WHERE id = ?",
                 params![route, manager, reason, now, c.id],
             )?;
             c.id
@@ -287,7 +290,7 @@ fn put_in_queue(
     set_extras(cx, card, extras)?;
     note_row(cx, card)?;
     cx.c().execute(
-        "UPDATE qsl_card_notes SET written_at = NULL, verdict = ?, no_reply = 0, qsl_via = NULL WHERE card_id = ?",
+        "UPDATE qsl_card_notes SET written_at = NULL, verdict = ?, no_reply = 0, qsl_via = NULL, remark = NULL WHERE card_id = ?",
         params![station.verdict, card],
     )?;
     Ok(card)
@@ -305,10 +308,7 @@ pub fn write(cx: &Cx, w: &World, b: &Body) -> R<Reply> {
     };
     // the contact the button was pressed on, when it can go on a card
     let wanted = qso.filter(|id| w.q(*id).is_some_and(|q| !q.busted));
-    if let Some(c) = w
-        .cards_of(&base)
-        .find(|c| matches!(c.state(), "write" | "owed" | "written"))
-    {
+    if let Some(c) = w.cards_of(&base).find(|c| c.open()) {
         // why the contact asked for is not on the card that opens
         let mut note = None;
         if let Some(q) = wanted.and_then(|id| w.q(id))
@@ -380,10 +380,7 @@ pub fn queue(cx: &Cx, w: &World, b: &Body) -> R<Reply> {
         if !seen.insert(base.clone()) {
             continue;
         }
-        if let Some(c) = w
-            .cards_of(&base)
-            .find(|c| matches!(c.state(), "write" | "written" | "owed"))
-        {
+        if let Some(c) = w.cards_of(&base).find(|c| c.open()) {
             skipped.push(json!({ "call": base, "why": "already in the queue", "cardId": c.id }));
             continue;
         }
@@ -412,10 +409,19 @@ fn card(w: &World, id: i64) -> R<&Card> {
 
 fn view(id: i64) -> Done {
     Done::Read(Box::new(move |cx| {
-        let w = load(cx)?;
+        let w = shared(cx)?;
         let cty = cx.app.cty(cx.c());
         Ok(ok(card_json(&w, card(&w, id)?, &cty)))
     }))
+}
+
+/// A yes or no: anything else is refused, never taken as no.
+fn flag(b: &Body, key: &str) -> R<Option<bool>> {
+    match b.get(key) {
+        None => Ok(None),
+        Some(Value::Bool(on)) => Ok(Some(*on)),
+        Some(_) => bad(format!("{key} is true or false")),
+    }
 }
 
 pub fn edit(cx: &Cx, w: &World, id: i64, b: &Body) -> R<Done> {
@@ -456,6 +462,9 @@ pub fn edit(cx: &Cx, w: &World, id: i64, b: &Body) -> R<Done> {
         set_extras(cx, id, &extras)?;
     }
     if let Some(v) = b.get("remark") {
+        if !v.is_string() && !v.is_null() {
+            return bad("remark is a text");
+        }
         let remark = v.as_str().map(|s| {
             s.chars()
                 .filter(|c| *c != '\0')
@@ -485,50 +494,147 @@ pub fn edit(cx: &Cx, w: &World, id: i64, b: &Body) -> R<Done> {
             params![chosen, id],
         )?;
     }
-    if let Some(v) = b.get("written") {
-        let at = (v.as_bool() == Some(true)).then(|| iso(cx.clock));
+    if let Some(on) = flag(b, "written")? {
+        if c.sent_at.is_some() {
+            return bad("this card is already in the mail");
+        }
+        // a second press keeps the first day; back to the cards to write needs a place in that queue
+        let at = on.then(|| {
+            c.written_at
+                .clone()
+                .unwrap_or_else(|| his_day(cx, &iso(cx.clock)))
+        });
         cx.c().execute(
             "UPDATE qsl_card_notes SET written_at = ? WHERE card_id = ?",
             params![at, id],
         )?;
+        cx.c().execute(
+            "UPDATE qsl_cards SET queued_at = COALESCE(queued_at, ?) WHERE id = ?",
+            params![iso(cx.clock), id],
+        )?;
     }
-    if let Some(v) = b.get("noReply") {
-        let on = v.as_bool() == Some(true);
+    if let Some(on) = flag(b, "noReply")? {
+        if on && (c.rcvd_at.is_none() || c.sent_at.is_some()) {
+            return bad("that is for a card of theirs we have not answered");
+        }
+        // the place in the queue stays: taking this back puts the card where it was
         cx.c().execute(
             "UPDATE qsl_card_notes SET no_reply = ? WHERE card_id = ?",
             params![i64::from(on), id],
         )?;
-        if on && c.sent_at.is_none() {
-            cx.c()
-                .execute("UPDATE qsl_cards SET queued_at = NULL WHERE id = ?", [id])?;
-        } else if !on && c.sent_at.is_none() {
+        if !on && c.sent_at.is_none() {
             cx.c().execute(
                 "UPDATE qsl_cards SET queued_at = COALESCE(queued_at, ?) WHERE id = ?",
                 params![iso(cx.clock), id],
             )?;
         }
     }
+    if flag(b, "first")? == Some(true) {
+        if c.state() != "write" {
+            return bad("only a card still to be written has a place in that list");
+        }
+        let top = w
+            .cards
+            .iter()
+            .filter(|x| x.state() == "write" && x.id != id)
+            .filter_map(|x| x.queued_at.as_deref().and_then(iso_ms))
+            .min();
+        if let Some(t) = top {
+            cx.c().execute(
+                "UPDATE qsl_cards SET queued_at = ? WHERE id = ?",
+                params![iso(t - 1), id],
+            )?;
+        }
+    }
     Ok(view(id))
 }
 
-/// Take a card out of the queue (or forget one altogether).
+/// Put a card back that was just taken out: `card` is what [`remove`] answered with.
+pub fn put_back(cx: &Cx, w: &World, b: &Body) -> R<Done> {
+    let Some(v) = b.get("card").and_then(Value::as_object) else {
+        return bad("which card?");
+    };
+    let want = ids(v.get("contacts"))?;
+    let Some(base) = want.first().and_then(|id| w.q(*id)).map(|q| q.base.clone()) else {
+        return bad("no such contact");
+    };
+    let max = settings::load(cx).layout.contact_rows as usize;
+    let want = chosen(w, &base, &want, None, max.max(want.len().min(PER_CARD)))?;
+    let time = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .and_then(iso_ms)
+            .filter(|t| *t > 0 && *t <= cx.clock)
+            .map(iso)
+    };
+    let route = match text(v, "route", 10).as_str() {
+        "bureau" => "bureau",
+        "manager" => "manager",
+        _ => "direct",
+    };
+    let (via, reason) = (text(v, "via", 20), text(v, "reason", 80));
+    let queued = time("queuedAt").unwrap_or_else(|| iso(cx.clock));
+    // an empty row left on that contact makes room
+    if let Some(old) = w.cards.iter().find(|c| c.qso_id == want[0]) {
+        drop_card(cx, old.id)?;
+    }
+    let id = new_card(cx, want[0], route, &via, &reason, Some(&queued))?;
+    set_extras(cx, id, &want[1..])?;
+    note_row(cx, id)?;
+    let remark = v
+        .get("remark")
+        .filter(|r| r.is_string())
+        .map(|_| text(v, "remark", 120));
+    let ticks = v
+        .get("qslVia")
+        .filter(|r| r.is_string())
+        .map(|_| text(v, "qslVia", 40));
+    cx.c().execute(
+        "UPDATE qsl_card_notes SET written_at = ?, remark = ?, qsl_via = ?, verdict = ?, via_cleared = ? WHERE card_id = ?",
+        params![
+            time("writtenAt"),
+            remark,
+            ticks,
+            text(v, "verdict", 30),
+            v.get("viaCleared").and_then(Value::as_bool) == Some(true),
+            id
+        ],
+    )?;
+    cx.c().execute(
+        "UPDATE qsl_cards SET note = ? WHERE id = ?",
+        params![text(v, "note", 500), id],
+    )?;
+    Ok(view(id))
+}
+
+fn drop_card(cx: &Cx, id: i64) -> R<()> {
+    cx.c().execute(
+        "UPDATE qsl_scans SET card_id = NULL WHERE card_id = ?",
+        [id],
+    )?;
+    for t in ["qsl_card_qsos", "qsl_card_notes", "qsl_receipts"] {
+        cx.c()
+            .execute(&format!("DELETE FROM {t} WHERE card_id = ?"), [id])?;
+    }
+    cx.c().execute("DELETE FROM qsl_cards WHERE id = ?", [id])?;
+    Ok(())
+}
+
+/// Take a card out of the queue. One in the mail stays: its date and postage are the record of the year.
 pub fn remove(cx: &Cx, w: &World, id: i64) -> R<Reply> {
     let c = card(w, id)?;
     if c.rcvd_at.is_some() {
         return bad("their card is on this one: use \"no reply\" instead");
     }
-    cx.c().execute(
-        "UPDATE qsl_scans SET card_id = NULL WHERE card_id = ?",
-        [id],
-    )?;
-    cx.c()
-        .execute("DELETE FROM qsl_card_qsos WHERE card_id = ?", [id])?;
-    cx.c()
-        .execute("DELETE FROM qsl_card_notes WHERE card_id = ?", [id])?;
-    cx.c()
-        .execute("DELETE FROM qsl_receipts WHERE card_id = ?", [id])?;
-    cx.c().execute("DELETE FROM qsl_cards WHERE id = ?", [id])?;
-    Ok(ok(json!({ "deleted": id })))
+    if c.sent_at.is_some() {
+        return bad("this card is already in the mail: use \"Not mailed\" first");
+    }
+    drop_card(cx, id)?;
+    Ok(ok(json!({ "deleted": id, "card": {
+        "contacts": c.qsos().collect::<Vec<_>>(), "route": c.route, "via": c.via, "viaCleared": c.via_cleared,
+        "reason": c.reason, "note": c.note, "queuedAt": c.queued_at, "writtenAt": c.written_at,
+        "remark": c.remark, "qslVia": c.qsl_via, "verdict": c.verdict,
+    } })))
 }
 
 /// Change the count of a stamp; true when the count moved (not counted, or none left: no).
@@ -565,6 +671,18 @@ pub fn mail(cx: &Cx, w: &World, b: &Body) -> R<Reply> {
         if c.sent_at.is_some() {
             skipped += 1;
             continue;
+        }
+        // (a day of leeway: the contact's date is UTC, the mailing day his own)
+        let made = c
+            .qsos()
+            .filter_map(|x| w.q(x))
+            .filter_map(|q| iso_ms(&q.row.ts))
+            .max();
+        if made
+            .zip(iso_ms(&at))
+            .is_some_and(|(m, a)| a < m - 86_400_000)
+        {
+            return bad("that day is before the contact on the card");
         }
         let base = w.q(c.qso_id).map(|q| q.base.clone()).unwrap_or_default();
         let station = w.brief(&base, &cty);
@@ -797,10 +915,6 @@ pub fn arrived(
             "UPDATE qsl_card_notes SET no_reply = 1 WHERE card_id = ?",
             [id],
         )?;
-        cx.c().execute(
-            "UPDATE qsl_cards SET queued_at = NULL WHERE id = ? AND sent_at IS NULL",
-            [id],
-        )?;
     }
     let cleared = settle_mark(cx, &base, id, qso_id, &when)?;
     Ok((id, cleared))
@@ -834,6 +948,12 @@ pub fn unreceive(cx: &Cx, w: &mut World, id: i64) -> R<()> {
             &format!("their card was marked received on {}", day(at)),
         )?;
     }
+    // "no reply needed" was said of that card of theirs
+    cx.c().execute(
+        "UPDATE qsl_card_notes SET no_reply = 0 WHERE card_id = ?",
+        [id],
+    )?;
+    w.cards[i].no_reply = false;
     // a card he has written or mailed since stays as it is
     if c.sent_at.is_none() && c.written_at.is_none() {
         if kept.as_ref().is_some_and(|k| k.0) {
@@ -866,11 +986,11 @@ pub fn unreceive(cx: &Cx, w: &mut World, id: i64) -> R<()> {
 }
 
 pub fn received(cx: &Cx, w: &mut World, b: &Body) -> R<Done> {
-    let at = match b.get("at").and_then(Value::as_str) {
-        Some(s) if !s.is_empty() => Some(when(cx, b.get("at"))?),
+    let at = match b.get("at") {
+        Some(v) if !v.is_null() && v.as_str() != Some("") => Some(when(cx, Some(v))?),
         _ => None,
     };
-    let no_reply = b.get("noReply").and_then(Value::as_bool) == Some(true);
+    let no_reply = flag(b, "noReply")? == Some(true);
     let qso = match (
         b.get("cardId").and_then(Value::as_i64),
         b.get("qsoId").and_then(Value::as_i64),
@@ -881,10 +1001,16 @@ pub fn received(cx: &Cx, w: &mut World, b: &Body) -> R<Done> {
     };
     let (id, cleared) = arrived(cx, w, qso, at.as_deref(), no_reply, None)?;
     Ok(Done::Read(Box::new(move |cx| {
-        let w = load(cx)?;
+        let w = shared(cx)?;
         let cty = cx.app.cty(cx.c());
+        // the card of ours it answers, when it came for another contact than the one we wrote
+        let of = w
+            .cards
+            .iter()
+            .find(|c| c.answer.as_ref().is_some_and(|a| a.0 == id))
+            .map_or(id, |c| c.id);
         Ok(ok(
-            json!({ "card": card_json(&w, card(&w, id)?, &cty), "markCleared": cleared }),
+            json!({ "card": card_json(&w, card(&w, of)?, &cty), "markCleared": cleared }),
         ))
     })))
 }
@@ -894,10 +1020,11 @@ pub fn not_received(cx: &Cx, w: &mut World, b: &Body) -> R<Done> {
     let Some(id) = b.get("cardId").and_then(Value::as_i64) else {
         return bad("which card?");
     };
-    card(w, id)?;
-    unreceive(cx, w, id)?;
+    // ours was answered by a card for another contact: that is the one taken back
+    let of = card(w, id)?.answer.as_ref().map_or(id, |a| a.0);
+    unreceive(cx, w, of)?;
     Ok(Done::Read(Box::new(move |cx| {
-        let w = load(cx)?;
+        let w = shared(cx)?;
         let cty = cx.app.cty(cx.c());
         // the card may have existed only for that receipt
         match w.cards.iter().find(|c| c.id == id) {

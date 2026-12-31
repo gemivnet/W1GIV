@@ -359,7 +359,7 @@ fn Viewer(f: File, open: RwSignal<Option<File>>) -> impl IntoView {
     view! {
         <dialog node_ref=dlg class="ss-dialog qsl-dialog" aria-label="Picture" on:keydown=|e| e.stop_propagation() on:close=move |_| close.run(())>
             <div class="qsl-head"><h2 class="m">{if f.call.is_empty() { "No station yet".to_string() } else { f.call.clone() }}</h2>
-                <button type="button" class="ss-btn" on:click=move |_| close.run(())>"Close"</button></div>
+                <button type="button" class="ss-btn" on:click=move |_| if let Some(d) = dlg.get_untracked() { d.close() }>"Close"</button></div>
             <p class="qsl-sub">{kind_name(&f)}{(!f.name.is_empty()).then(|| format!(" · {}", f.name))}</p>
             {f.crop_damaged.then(|| view! { <div class="ss-banner ss-warn" role="alert"><p>"The saved crop of this picture cannot be read, so the whole picture is shown. It is kept until you save a crop."</p></div> })}
             {f.original.clone().map(|u| view! { <p><a class="ss-btn" href=u download="">"Download the HEIC original"</a></p> })}
@@ -396,7 +396,7 @@ fn Viewer(f: File, open: RwSignal<Option<File>>) -> impl IntoView {
                         <div class="qsl-choices">{s.all_contacts.iter().take(20).map(|c| { let cid = c.id; let on = contact == Some(cid); let save = save.clone(); view! {
                             <button type="button" class="ss-btn" aria-pressed=on.to_string() class:ss-btn-primary=on on:click=move |_| save(json!({ "qsoId": cid, "rcvdAt": rcvd.get_untracked() }), false)>{contact_line(c)}</button> } }).collect_view()}</div>
                     </fieldset> }) }}
-                <label class="qsl-field"><span class="ss-label">"Note"</span><input class="ss-input" maxlength="300" prop:value=move || note.get() on:input=move |e| note.set(value_of(&e)) on:change={ let id = f.id.clone(); move |_| { let id = id.clone(); spawn_local(async move { if let Err(e) = qsl_desk::put_(&format!("file/{id}"), &json!({ "note": note.get_untracked() })).await { say(e.message, Tone::Bad); } else { pg.changed(); } }); } } /></label>
+                <label class="qsl-field"><span class="ss-label">"Note"</span><input class="ss-input" maxlength="300" prop:value=move || note.get() on:input=move |e| note.set(value_of(&e)) on:change={ let id = f.id.clone(); move |e| { let (id, words) = (id.clone(), value_of(&e)); spawn_local(async move { if let Err(e) = qsl_desk::put_(&format!("file/{id}"), &json!({ "note": words })).await { say(e.message, Tone::Bad); } else { pg.changed(); } }); } } /></label>
                 <div class="qsl-actions">
                     {(!pdf).then(|| view! { <a class="ss-btn" href=gone.url.clone() target="_blank" rel="noreferrer">"Open the original"</a> })}
                     <button type="button" class="ss-btn ss-btn-delete" on:click=move |_| spawn_local(remove(gone.clone(), pg, close))>"Delete"</button>

@@ -15,7 +15,11 @@ pub enum Verdict {
     Manager,
     Probably,
     Unknown,
+    /// Only electronic services named, and QRZ says no paper: a card is a long shot.
+    Electronic,
     Envelope,
+    /// Cards are asked for online (OQRS).
+    Online,
     Bureau,
     SuspectedNo,
     ConfirmedNo,
@@ -29,6 +33,8 @@ impl Verdict {
             Verdict::Manager => "manager",
             Verdict::Probably => "probably",
             Verdict::Unknown => "unknown",
+            Verdict::Electronic => "electronic",
+            Verdict::Online => "online",
             Verdict::Envelope => "envelope",
             Verdict::Bureau => "bureau",
             Verdict::SuspectedNo => "suspected_no",
@@ -42,6 +48,8 @@ impl Verdict {
             Verdict::Manager => "Via a manager",
             Verdict::Probably => "Probably replies",
             Verdict::Unknown => "Unknown",
+            Verdict::Electronic => "Electronic only, unlikely",
+            Verdict::Online => "Asks online (OQRS)",
             Verdict::Envelope => "Needs an envelope",
             Verdict::Bureau => "Bureau only",
             Verdict::SuspectedNo => "May not reply",
@@ -57,6 +65,7 @@ impl Verdict {
                 | Verdict::Manager
                 | Verdict::Probably
                 | Verdict::Unknown
+                | Verdict::Electronic
         )
     }
     /// "Replies direct": something says so (not merely that nothing says otherwise).
@@ -73,6 +82,8 @@ impl Verdict {
             Verdict::Manager => 70,
             Verdict::Probably => 55,
             Verdict::Unknown => 30,
+            Verdict::Electronic => 22,
+            Verdict::Online => 18,
             Verdict::Envelope => 20,
             Verdict::Bureau => 15,
             Verdict::SuspectedNo => 5,
@@ -147,6 +158,7 @@ fn said_word(s: Said) -> &'static str {
         Said::Envelope => "envelope",
         Said::Manager => "manager",
         Said::Bureau => "bureau",
+        Said::Online => "online",
         Said::No => "no",
         Said::Nothing => "",
     }
@@ -159,6 +171,7 @@ fn of_said(s: Said) -> Option<Verdict> {
         Said::Envelope => Verdict::Envelope,
         Said::Manager => Verdict::Manager,
         Said::Bureau => Verdict::Bureau,
+        Said::Online => Verdict::Online,
         Said::No => Verdict::SuspectedNo,
         Said::Nothing => return None,
     })
@@ -176,6 +189,7 @@ pub fn judge(f: &Facts) -> Judgement {
     let mut verdict: Option<Verdict> = None;
     let mut mark_cleared = false;
     let mut manager = None;
+    let mut electronic = false;
 
     let paper = f.paper_from_them.as_deref();
     if let Some(m) = &f.mark {
@@ -224,6 +238,7 @@ pub fn judge(f: &Facts) -> Judgement {
         let s = read_qslmgr(words, &f.call);
         let said = s.said();
         manager = s.manager.clone();
+        electronic = s.electronic && said == Said::Nothing && !s.contradicts();
         if verdict.is_none() {
             // a line that says both is left open: nothing looser than it may close it
             verdict = if s.contradicts() {
@@ -293,6 +308,8 @@ pub fn judge(f: &Facts) -> Judgement {
     if let Some(m) = f.mqsl {
         if m {
             verdict.get_or_insert(Verdict::Probably);
+        } else if electronic {
+            verdict.get_or_insert(Verdict::Electronic);
         }
         ev.push(Evidence {
             source: "QRZ flag",
@@ -323,7 +340,7 @@ pub fn judge(f: &Facts) -> Judgement {
                 says: "no",
             });
             verdict = match verdict {
-                None | Some(Verdict::Unknown) => Some(Verdict::SuspectedNo),
+                None | Some(Verdict::Unknown | Verdict::Electronic) => Some(Verdict::SuspectedNo),
                 Some(Verdict::Replies | Verdict::Manager) if paper.is_none() => {
                     Some(Verdict::Probably)
                 }
@@ -369,7 +386,12 @@ pub fn learned(rate: Rate) -> i64 {
 /// Higher sorts first. `country` and `verdict_rate` are what was learned.
 pub fn score(j: &Judgement, has_address: bool, country: Rate, verdict_rate: Rate) -> i64 {
     let learned = (learned(country) + learned(verdict_rate)).clamp(-9, 9);
-    j.verdict.base() + learned + i64::from(has_address)
+    // "does not return cards" is weak evidence (many never set it), but it does sort after nothing said at all
+    let flag = j.verdict == Verdict::Unknown
+        && j.evidence
+            .iter()
+            .any(|e| e.source == "QRZ flag" && e.says.is_empty());
+    j.verdict.base() + learned + i64::from(has_address) - 4 * i64::from(flag)
 }
 
 #[cfg(test)]

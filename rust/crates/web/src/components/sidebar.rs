@@ -212,11 +212,11 @@ pub fn Sidebar(
     let hidden = RwSignal::new(HashSet::<&'static str>::new());
     let check = move || {
         spawn_local(async move {
-            let (rg, mm) = (rigs::list().await, rigs::memories().await);
+            let (rg, mm) = (rigs::list().await, rigs::any_memories().await);
             match (rg, mm) {
                 (Ok(rg), Ok(mm)) => {
                     let mut h = HashSet::new();
-                    if mm.is_empty() {
+                    if !mm {
                         h.insert("memories");
                     }
                     if !rg

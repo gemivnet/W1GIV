@@ -86,6 +86,40 @@ pub struct Address {
     pub country: String,
 }
 
+/// "RANDY E HALE" and "Dr. Randy Hale": one name written twice, whatever titles, initials and nicknames stand in one.
+fn same_person(a: &str, b: &str) -> bool {
+    let words = |s: &str| -> Vec<String> {
+        // a nickname in quotes or brackets is no part of the name
+        let mut quoted = false;
+        let bare: String = s
+            .chars()
+            .filter_map(|c| match c {
+                '"' | '\u{201c}' | '\u{201d}' | '(' | ')' => {
+                    quoted = !quoted;
+                    Some(' ')
+                }
+                _ if quoted => None,
+                c if c.is_alphanumeric() => Some(c),
+                '\'' | '\u{2019}' => None,
+                _ => Some(' '),
+            })
+            .collect();
+        bare.split_whitespace()
+            .map(str::to_uppercase)
+            .filter(|w| {
+                w.chars().count() > 1
+                    && !matches!(
+                        w.as_str(),
+                        "DR" | "MR" | "MRS" | "MS" | "REV" | "JR" | "SR" | "II" | "III" | "IV"
+                    )
+            })
+            .collect()
+    };
+    let (a, b) = (words(a), words(b));
+    let within = |x: &[String], y: &[String]| !x.is_empty() && x.iter().all(|w| y.contains(w));
+    within(&a, &b) || within(&b, &a)
+}
+
 /// The lines to write, in block capitals: "ATTN <call>" first, then the name, street, city and (overseas) country, at
 /// most `max` (at least 3). `call` is whoever the card goes to. Street, city and ZIP are never dropped: when there are too
 /// many lines the attention line shares the name's line, and after that lines are joined. Empty when there is no street.
@@ -105,7 +139,7 @@ pub fn address_lines(a: &Address, call: &str, overseas: bool, max: usize) -> Vec
     let mut name = clean(&a.name);
     // the record's own attention line stays with the name
     let own = clean(&a.attn);
-    if !own.is_empty() && !own.contains(&clean(call)) {
+    if !own.is_empty() && !own.contains(&clean(call)) && !same_person(&name, &own) {
         name = [name, own]
             .into_iter()
             .filter(|s| !s.is_empty())

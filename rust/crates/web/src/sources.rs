@@ -229,7 +229,7 @@ pub static SOURCES: &[Screen] = &[
             },
             Panel {
                 panel: "Paper card",
-                source: Source::Real("/api/qsl/qso/:id"),
+                source: Source::Real("/api/qsl/desk/station, /api/qsl/desk/received"),
             },
             Panel {
                 panel: "Do they send cards, and the mark",
@@ -247,7 +247,7 @@ pub static SOURCES: &[Screen] = &[
                 source: Source::Real("/api/qsos?confirmed=true&sort=qsl, /api/status"),
             },
             Panel {
-                panel: "To send, copy sheet, tracking, checks and marks, pictures, paper awards, settings",
+                panel: "QSOs, To write, copy sheet, To mail, Waiting, Received, checks and marks, pictures, paper awards, settings",
                 source: Source::Real("/api/qsl/desk (this server only)"),
             },
             Panel {

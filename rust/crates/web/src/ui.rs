@@ -125,7 +125,12 @@ where
     Effect::new(move |_| {
         tick.get();
         let fut = f();
-        state.update(|s| s.loading = true);
+        // with data on screen nobody is told: what shows it would be built again from the same data, for nothing
+        if state.with_untracked(|s| s.data.is_some()) {
+            state.update_untracked(|s| s.loading = true);
+        } else {
+            state.update(|s| s.loading = true);
+        }
         let g = seq.get() + 1;
         seq.set(g);
         let seq = seq.clone();
@@ -162,7 +167,10 @@ pub fn render<T: Clone + Send + Sync + 'static>(
     move || {
         let s = l.state.get();
         match (s.data, s.error) {
-            (Some(d), _) => f(d),
+            (Some(d), _) => view! {
+                {s.stale.map(|_| view! { <div class="ss-banner ss-warn" role="status"><p>"Not refreshed just now, so this may be out of date."</p><button type="button" class="ss-btn ss-btn-sm" on:click=move |_| l.reload()>"Try again"</button></div> })}
+                {f(d)}
+            }.into_any(),
             (None, Some(e)) => view! { <Failed error=e retry=l.reloader() /> }.into_any(),
             _ => view! { <Loading /> }.into_any(),
         }
@@ -189,7 +197,7 @@ impl Tone {
         }
     }
 }
-type UndoFn = Rc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<String, String>>>>>;
+pub type UndoFn = Rc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<String, String>>>>>;
 #[derive(Clone)]
 struct NoteItem {
     id: u32,

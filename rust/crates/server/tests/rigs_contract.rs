@@ -2206,3 +2206,36 @@ async fn reads_are_one_moment() {
     eprintln!("reads while the banks were laid out: {torn} torn of {n}");
     assert_eq!(torn, 0);
 }
+
+/// The side list asks only whether the library holds anything: `some=1` says that in a few bytes, and the TypeScript
+/// server, which answers with everything, says the same thing to it.
+#[tokio::test(flavor = "multi_thread")]
+async fn whether_there_is_any_memory() {
+    if skip() {
+        return;
+    }
+    let mut p = pair(&[]).await;
+    let ask_some = get("/api/rigs/memories?some=1");
+    let count = async |p: &Pair, port: u16| -> usize {
+        let (status, _, body) = ask(&p.client, port, &ask_some).await;
+        assert_eq!(status, 200);
+        serde_json::from_slice::<Vec<Value>>(&body).unwrap().len()
+    };
+    for c in [&p.a, &p.b] {
+        c.execute_batch("DELETE FROM rigs_memories").unwrap();
+    }
+    assert_eq!(
+        (count(&p, p.a_port).await, count(&p, p.r_port).await),
+        (0, 0)
+    );
+    for (n, name) in ["ONE", "TWO"].into_iter().enumerate() {
+        let s = send(
+            "POST",
+            "/api/rigs/memories",
+            &json!({ "name": name, "freq": 146.52 + n as f64, "mode": "FM", "group": "Simplex" }),
+        );
+        assert!(p.step(n, &s).await < 300);
+    }
+    assert_eq!(count(&p, p.a_port).await, 2);
+    assert_eq!(count(&p, p.r_port).await, 1);
+}

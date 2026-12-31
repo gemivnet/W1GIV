@@ -17,7 +17,6 @@ use regex::Regex;
 use rusqlite::{Connection, Row, TransactionBehavior, params, types::ValueRef};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 use std::sync::LazyLock;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -232,8 +231,8 @@ impl Source for Log<'_> {
         let (c, at) = (self.c, &mut self.at);
         let (fs, ts) = seconds(s);
         // transmit, PSK Reporter: same receiver within 5 minutes, ours as if 100 W reached the feed line
-        let mut refs: BySlot<(Rc<str>, f64, Option<String>)> = BySlot::default();
-        let mut names: HashSet<Rc<str>> = HashSet::new();
+        let mut refs: BySlot<(Arc<str>, f64, Option<String>)> = BySlot::default();
+        let mut names: HashSet<Arc<str>> = HashSet::new();
         each(
             c,
             "SELECT rx_call, ref_call, snr, at, mode FROM psk_ref_tx WHERE band = ? AND at >= ? AND at < ?",
@@ -243,7 +242,7 @@ impl Source for Log<'_> {
                 let name = match names.get(name) {
                     Some(n) => n.clone(),
                     None => {
-                        let n: Rc<str> = name.into();
+                        let n: Arc<str> = name.into();
                         names.insert(n.clone());
                         n
                     }
@@ -321,7 +320,7 @@ impl Source for Log<'_> {
             },
         )?;
         // receive: the same sender decoded by us and by a neighbor receiver within 30 seconds, same mode
-        let mut rrefs: BySlot<(Rc<str>, f64, Option<String>)> = BySlot::default();
+        let mut rrefs: BySlot<(Arc<str>, f64, Option<String>)> = BySlot::default();
         let mut any = false;
         each(
             c,
@@ -332,7 +331,7 @@ impl Source for Log<'_> {
                 let name = match names.get(name) {
                     Some(n) => n.clone(),
                     None => {
-                        let n: Rc<str> = name.into();
+                        let n: Arc<str> = name.into();
                         names.insert(n.clone());
                         n
                     }
@@ -343,8 +342,8 @@ impl Source for Log<'_> {
                 Ok(())
             },
         )?;
-        let mut grid_of: HashMap<Rc<str>, String> = HashMap::new();
-        let mut both: Vec<(Rc<str>, f64, f64, Rc<str>)> = vec![];
+        let mut grid_of: HashMap<Arc<str>, String> = HashMap::new();
+        let mut both: Vec<(Arc<str>, f64, f64, Arc<str>)> = vec![];
         if any {
             each(
                 c,
@@ -359,10 +358,10 @@ impl Source for Log<'_> {
                     if !at.in_station(station, ms) {
                         return Ok(());
                     }
-                    let call: Rc<str> = match names.get(call) {
+                    let call: Arc<str> = match names.get(call) {
                         Some(n) => n.clone(),
                         None => {
-                            let n: Rc<str> = call.into();
+                            let n: Arc<str> = call.into();
                             names.insert(n.clone());
                             n
                         }
@@ -576,6 +575,104 @@ impl Source for Log<'_> {
     }
 }
 
+/// A span and a band.
+type Piece = (u64, u64, Option<String>, String);
+
+/// The log read by several threads: the bands and days of one question do not depend on each other.
+struct Ahead<'a> {
+    log: Log<'a>,
+    app: &'a AppState,
+    stations: &'a [Station],
+    tz: Option<&'a str>,
+    data: HashMap<Piece, BandData>,
+    raw: HashMap<Piece, Context>,
+}
+
+/// At most this many threads for one question: the radio's work goes on beside it.
+const THREADS: usize = 4;
+
+fn piece(s: &Span, band: &str) -> Piece {
+    (
+        s.from.to_bits(),
+        s.to.to_bits(),
+        s.station.clone(),
+        band.to_uppercase(),
+    )
+}
+
+impl Source for Ahead<'_> {
+    type Error = Unread;
+
+    fn ahead(&mut self, need: Vec<(Span, String, bool)>) -> Result<(), Unread> {
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .min(THREADS)
+            .min(need.len());
+        if threads < 2 {
+            return Ok(());
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let one = || -> Result<Vec<(Piece, BandData, Option<Context>)>, Unread> {
+            let c = self.app.db.ready().ok_or(Unread)?;
+            let tx = c.unchecked_transaction()?;
+            let mut log = Log {
+                c: &tx,
+                call: self.log.call.clone(),
+                at: Where::new(self.stations, self.tz),
+            };
+            let mut out = vec![];
+            loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((s, band, raw)) = need.get(i) else {
+                    return Ok(out);
+                };
+                let data = log.band_data(s, band)?;
+                let raw = if *raw {
+                    Some(log.context(s, band)?)
+                } else {
+                    None
+                };
+                out.push((piece(s, band), data, raw));
+            }
+        };
+        let parts = std::thread::scope(|t| {
+            let all: Vec<_> = (0..threads).map(|_| t.spawn(one)).collect();
+            all.into_iter()
+                .map(|h| h.join().unwrap_or(Err(Unread)))
+                .collect::<Result<Vec<_>, _>>()
+        })?;
+        for (k, data, raw) in parts.into_iter().flatten() {
+            if let Some(raw) = raw {
+                self.raw.insert(k.clone(), raw);
+            }
+            self.data.insert(k, data);
+        }
+        Ok(())
+    }
+
+    fn band_data(&mut self, s: &Span, band: &str) -> Result<BandData, Unread> {
+        match self.data.remove(&piece(s, band)) {
+            Some(d) => Ok(d),
+            None => self.log.band_data(s, band),
+        }
+    }
+
+    fn context(&mut self, s: &Span, band: &str) -> Result<Context, Unread> {
+        match self.raw.remove(&piece(s, band)) {
+            Some(c) => Ok(c),
+            None => self.log.context(s, band),
+        }
+    }
+
+    fn solar(&mut self, from: f64, to: f64) -> Result<Solar, Unread> {
+        self.log.solar(from, to)
+    }
+
+    fn bands_in(&mut self, from: f64, to: f64) -> Result<Vec<String>, Unread> {
+        self.log.bands_in(from, to)
+    }
+}
+
 // ── The questions ────────────────────────────────────────────────────────────────────────────────────────────
 
 /// `Object.fromEntries(url.searchParams)`: the last value of a name.
@@ -615,10 +712,17 @@ fn work(a: &AppState, job: Job, q: &[(String, String)]) -> Result<Vec<u8>, Optio
         .or(stations.first())
         .map(|s| s.callsign.clone())
         .unwrap_or_default();
-    let mut log = Log {
-        c: &tx,
-        call,
-        at: Where::new(&stations, tz.as_deref()),
+    let mut log = Ahead {
+        log: Log {
+            c: &tx,
+            call,
+            at: Where::new(&stations, tz.as_deref()),
+        },
+        app: a,
+        stations: &stations,
+        tz: tz.as_deref(),
+        data: HashMap::new(),
+        raw: HashMap::new(),
     };
     let refused = |e: Refused| match e {
         Refused::Bad(m) => Some(Reply::json(400, &json!({ "error": m }))),

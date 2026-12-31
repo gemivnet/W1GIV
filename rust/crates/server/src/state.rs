@@ -144,6 +144,7 @@ pub struct AppState {
     pub(crate) qrz: Mutex<Option<Arc<crate::providers::Qrz>>>,
     /// Performance questions answered in the last minute, and long `/api/psk` spans of the last 10 s.
     pub(crate) perf_kept: crate::routes::perf::Kept,
+    pub(crate) plans_kept: crate::routes::services::Kept,
     pub(crate) psk_kept: crate::routes::perf::Kept,
     /// What the PSK Reporter polling is doing (`W1GIV_RUST_OWNS` unit `psk`).
     pub(crate) psk: Mutex<crate::psk::Mem>,
@@ -254,6 +255,7 @@ impl AppState {
             qrz: Mutex::new(None),
             qsl: Default::default(),
             perf_kept: Default::default(),
+            plans_kept: Default::default(),
             psk_kept: Default::default(),
             psk: Mutex::new(crate::psk::Mem::default()),
             spots: Mutex::new(crate::spots::Mem::default()),

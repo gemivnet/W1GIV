@@ -69,8 +69,8 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--sunken); }
 .fk { flex-direction: column; align-items: flex-start; gap: 1px; height: 46px; min-width: 84px; padding: 0 10px; }
 .ss-kv { font-size: 13px; grid-template-columns: 120px minmax(0, 1fr); gap: 9px 14px; }
 main:focus, .callpanel:focus { outline: none; }
-.skip { position: absolute; left: 8px; top: -60px; z-index: 100; background: var(--ink); color: var(--ground); padding: 10px 14px; border-radius: var(--radius-sm); font-size: 14px; font-weight: 600; text-decoration: none; }
-.skip:focus { top: 8px; color: var(--ground); }
+.skip { position: absolute; left: 8px; top: -60px; z-index: 100; background: var(--ink); color: var(--page); padding: 10px 14px; border-radius: var(--radius-sm); font-size: 14px; font-weight: 600; text-decoration: none; }
+.skip:focus { top: 8px; color: var(--page); }
 /* a button that reads as a link, inside a sentence */
 .linkbtn { border: 0; background: none; padding: 0; font: inherit; color: var(--accent-ink); cursor: pointer; text-decoration: underline; }
 
@@ -148,12 +148,21 @@ kbd { font: inherit; font-size: 12px; color: var(--muted); background: var(--sun
 
 /* The paper card manager (Leptos, /next/qsl). */
 .qsl-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; }
-.qsl-head h2 { margin: 0; margin-right: auto; }
+.qsl-head h1, .qsl-head h2 { margin: 0; margin-right: auto; }
 .qsl-tabs { flex: none; flex-wrap: wrap; }
-.qsl-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 8px; }
-.qsl-stat { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px; background: var(--surface); border: 0; border-radius: var(--r-card); box-shadow: var(--shadow-card); color: var(--ink); cursor: pointer; text-align: left; font: inherit; }
-.qsl-stat b { font-size: 20px; }
-.qsl-stat span { font-size: 12px; color: var(--muted); }
+.qsl-find { width: 230px; }
+/* the stages, in the order a card goes through them */
+.qsl-stages a { white-space: nowrap; }
+.qsl-stages a .ss-tag { margin-left: 2px; }
+.qsl-n { color: var(--muted); font-weight: 600; }
+.qsl-stages a[aria-current="page"] .qsl-n { color: inherit; }
+.qsl-beside { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; margin-top: -8px; }
+.qsl-beside a { color: var(--muted); text-decoration: none; }
+.qsl-beside a:hover { text-decoration: underline; }
+.qsl-beside a[aria-current="page"] { color: var(--ink); font-weight: 600; }
+.qsl-panel h2:focus { outline: none; }
+.qsl-warn { color: var(--warn-ink); }
+.qsl-extra { flex: 1 1 100%; display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--sunken); border-radius: var(--r-card); }
 .ss-panel.qsl-panel { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; overflow: visible; }
 details.qsl-panel > summary { font-weight: 600; cursor: pointer; }
 .qsl-filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
@@ -202,6 +211,8 @@ textarea.ss-input.qsl-text { height: auto; padding: 8px; }
 .qsl-card > .qsl-box-via { flex: 1 1 25%; }
 .qsl-card > .qsl-box-rig, .qsl-card > .qsl-box-antenna { flex: 3 1 30%; }
 .qsl-card > .qsl-box-power { flex: 1 1 18%; }
+.qsl-card > .qsl-box-pse_tnx { flex: 1 1 26%; }
+.qsl-card > .qsl-box-qsl_via { flex: 3 1 50%; }
 .qsl-box { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; text-align: left; padding: 6px 10px; background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--radius-md); font: inherit; overflow-wrap: anywhere; }
 button.qsl-box { cursor: pointer; }
 .qsl-box-head { font-size: 12px; color: var(--muted); }
@@ -222,19 +233,21 @@ body:has(.qsl-sheet) .ss-notes { top: 64px; bottom: auto; }
 .qsl-contacts th { font-size: 12px; font-weight: 600; color: var(--muted); }
 .qsl-contacts td { font-family: var(--font-mono); font-size: clamp(14px, 4.1vw, 22px); font-weight: 700; height: 2.1em; }
 .qsl-contacts tbody tr { cursor: pointer; }
+.qsl-rowbtn { white-space: nowrap; background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+.page .qsl-contacts button.qsl-rowbtn.qsl-rowbtn { min-height: 0; min-width: 0; }
 .qsl-contacts td.qsl-col-date, .qsl-contacts td.qsl-col-utc { white-space: nowrap; }
 .qsl-card .done, .qsl-contacts tr.done td { background: var(--good-soft); border-color: var(--good-ink); }
 .qsl-card .missing, .qsl-contacts td.missing { border-color: var(--warn-ink); color: var(--warn-ink); }
 .qsl-to p { margin: 0; }
 .qsl-problems { margin: 0; padding-left: 18px; font-size: 13px; color: var(--warn-ink); }
-.qsl-turn { position: sticky; bottom: var(--bottom-bar, 0px); display: grid; grid-template-columns: auto auto auto minmax(0, 1fr); gap: 8px; padding: 10px 0; background: var(--ground); }
-.ss-btn.qsl-written { height: 52px; font-size: 17px; }
+.qsl-turn { position: sticky; bottom: var(--bottom-bar, 0px); display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 0; background: var(--page); }
+.ss-btn.qsl-written { height: 52px; font-size: 17px; flex: 1 1 100%; }
 /* room beside the card: the buttons stand there and cover nothing */
 @media (min-width: 1150px) {
   .qsl-sheet { display: grid; grid-template-columns: minmax(0, 760px) 220px; column-gap: 24px; max-width: 1004px; align-items: start; }
   .qsl-sheet > * { grid-column: 1; }
-  .qsl-sheet > .qsl-turn { grid-column: 2; grid-row: 1 / span 6; top: 16px; bottom: auto; grid-template-columns: 1fr; padding: 0; }
-  .qsl-sheet > .qsl-turn .qsl-written { order: -1; }
+  .qsl-sheet > .qsl-turn { grid-column: 2; grid-row: 1 / span 6; top: 16px; bottom: auto; flex-direction: column; align-items: stretch; padding: 0; }
+  .qsl-sheet > .qsl-turn .qsl-written { flex: none; }
   .qsl-sheet > .ss-empty { grid-column: 1 / -1; }
 }
 .qsl-adjust > summary { cursor: pointer; font-size: 13px; padding: 6px 0; }
@@ -257,14 +270,14 @@ body:has(.qsl-sheet) .ss-notes { top: 64px; bottom: auto; }
 .qsl-layout { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .qsl-layout li { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; padding: 10px 0; border-top: 1px solid var(--line); }
 @media (max-width: 700px) {
-  .qsl-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-  .qsl-stat { padding: 8px; }
   .qsl-field, .qsl-grow { flex: 1 1 130px; }
   .qsl-box-to_radio .qsl-value { font-size: 30px; }
   .qsl-contacts td { font-size: clamp(12px, 3.7vw, 16px); padding-inline: 2px; }
   .qsl-contacts th { padding-inline: 1px; }
-  .qsl-turn { grid-template-columns: repeat(3, 1fr); }
-  .qsl-turn .qsl-written { grid-column: 1 / -1; grid-row: 1; }
+  .qsl-turn > .ss-btn { flex: 1 1 auto; padding-inline: 8px; }
+  .qsl-turn > .ss-btn.qsl-written { flex: 1 1 100%; }
+  .qsl-card > .qsl-box-pse_tnx, .qsl-card > .qsl-box-qsl_via { flex: 1 1 100%; }
+  .qsl-find { flex: 1 1 100%; width: auto; }
 }
 @media print {
   body:has(.qsl-print) .side, body:has(.qsl-print) .topbar, body:has(.qsl-print) .qsl-head, body:has(.qsl-print) .qsl-tabs, body:has(.qsl-print) .qsl-sheet, body:has(.qsl-print) .ss-notes, body:has(.qsl-print) .callpanel { display: none !important; }

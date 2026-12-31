@@ -53,7 +53,7 @@ fn Ask_(r: Row) -> impl IntoView {
     let why: Vec<&str> = r.reasons.iter().map(|x| reason(x)).collect();
     let why = why.join(". ");
     let note = why.clone();
-    view! { <li class="qsl-row">
+    view! { <li class="qsl-row" data-row=r.call.clone()>
         <div class="qsl-main">
             <div class="qsl-line">
                 <button type="button" class="linkbtn m qsl-call" on:click=move |_| pg.station.set(Some(c0.clone()))>{r.call.clone()}</button>
@@ -66,9 +66,9 @@ fn Ask_(r: Row) -> impl IntoView {
             <Why list=r.evidence.clone() />
         </div>
         <div class="qsl-actions">
-            <button type="button" class="ss-btn" on:click=move |_| spawn_local(set_mark(c1.clone(), "no", note.clone(), done))>"Does not direct QSL"</button>
-            <button type="button" class="ss-btn" on:click=move |_| spawn_local(set_mark(c2.clone(), "yes", String::new(), done))>"They do reply"</button>
-            <button type="button" class="ss-btn" on:click=move |_| spawn_local(later(c3.clone(), pg))>"Ask me later"</button>
+            <button type="button" class="ss-btn" aria-label=format!("Does not direct QSL, {}", r.call) on:click=move |_| { pg.hold(); spawn_local(set_mark(c1.clone(), "no", note.clone(), done)); }>"Does not direct QSL"</button>
+            <button type="button" class="ss-btn" aria-label=format!("They do reply, {}", r.call) on:click=move |_| { pg.hold(); spawn_local(set_mark(c2.clone(), "yes", String::new(), done)); }>"They do reply"</button>
+            <button type="button" class="ss-btn" aria-label=format!("Ask me later, {}", r.call) on:click=move |_| { pg.hold(); spawn_local(later(c3.clone(), pg)); }>"Ask me later"</button>
         </div>
     </li> }
 }
@@ -77,11 +77,9 @@ fn Ask_(r: Row) -> impl IntoView {
 fn MarkItem(m: MarkRow) -> impl IntoView {
     let pg = page();
     let done = pg.tick;
-    let reason = RwSignal::new(m.reason.clone());
     let (c0, c1, c2) = (m.call.clone(), m.call.clone(), m.call.clone());
     let (mark, kept, date) = (m.mark.clone(), m.reason.clone(), m.date.clone());
-    let save = move || {
-        let r = reason.get_untracked();
+    let save = move |r: String| {
         if r == kept {
             return;
         }
@@ -96,7 +94,7 @@ fn MarkItem(m: MarkRow) -> impl IntoView {
             }
         });
     };
-    view! { <li class="qsl-row">
+    view! { <li class="qsl-row" data-row=format!("mark-{}", m.call)>
         <div class="qsl-main">
             <div class="qsl-line">
                 <button type="button" class="linkbtn m qsl-call" on:click=move |_| pg.station.set(Some(c0.clone()))>{m.call.clone()}</button>
@@ -106,7 +104,7 @@ fn MarkItem(m: MarkRow) -> impl IntoView {
                 <span class="ss-muted m">{m.date.clone()}</span>
             </div>
             <label class="qsl-field"><span class="ss-label">"Reason"</span>
-                <input class="ss-input" maxlength="200" prop:value=move || reason.get() on:input=move |e| reason.set(value_of(&e)) on:change=move |_| save() /></label>
+                <input class="ss-input" maxlength="200" prop:value=m.reason.clone() on:change=move |e| save(value_of(&e)) /></label>
         </div>
         <MarkButtons call=c2 mark=m.mark.clone() done=done reason=m.reason.clone() />
     </li> }
@@ -125,23 +123,56 @@ pub fn CheckTab() -> impl IntoView {
     });
     let q = RwSignal::new(String::new());
     let shown = RwSignal::new(30usize);
+    // a row is made again only when it changed, so words being typed in another one stay
+    let ask_list = Memo::new(move |_| asks.state.get().data);
+    let mark_list = Memo::new(move |_| marks.state.get().data);
+    let some = move |l: usize| (l > 0).then_some(l);
+    let ask_rows = move || -> Vec<Row> {
+        let all = ask_list.get().unwrap_or_default();
+        all.into_iter().take(shown.get()).collect()
+    };
+    let mark_rows = move || -> Vec<MarkRow> {
+        let w = q.get();
+        let all = mark_list.get().unwrap_or_default();
+        all.into_iter()
+            .filter(|m| {
+                w.is_empty()
+                    || [&m.call, &m.name, &m.reason]
+                        .iter()
+                        .any(|x| x.to_uppercase().contains(&w))
+            })
+            .collect()
+    };
+    let n_asks = Memo::new(move |_| ask_list.with(|d| d.as_ref().map(Vec::len)));
+    let n_marks = Memo::new(move |_| mark_list.with(|d| d.as_ref().map(Vec::len)));
+    let lost_asks = Memo::new(move |_| asks.state.with(|s| s.error.clone()));
+    let lost_marks = Memo::new(move |_| marks.state.with(|s| s.error.clone()));
+    Effect::new(move |_| {
+        ask_list.with(|_| ());
+        pg.refocus();
+    });
     view! {
         <section class="ss-panel qsl-panel" aria-label="Check these">
-            <div class="qsl-head"><h2>"Check these"</h2></div>
-            {render(asks, move |d| {
-                let n = d.len();
-                if n == 0 { return view! { <div class="ss-empty">"Nothing to check. Stations that may not send cards, cards with no answer and changed addresses show here."</div> }.into_any(); }
-                view! { <ul class="qsl-list">{move || d.iter().take(shown.get()).cloned().map(|r| view! { <Ask_ r=r /> }).collect_view()}</ul>
-                    {move || (shown.get() < n).then(|| view! { <button type="button" class="ss-btn qsl-more" on:click=move |_| shown.update(|s| *s += 60)>"Show more"</button> })} }.into_any()
-            })}
+            <div class="qsl-head"><h2 tabindex="-1">"Stations to check"</h2><span class="ss-muted">{move || n_asks.get()}</span></div>
+            {move || match (n_asks.get(), lost_asks.get()) {
+                (Some(0), _) => view! { <div class="ss-empty">"Nothing to check. Stations that may not send cards, cards with no answer and changed addresses show here."</div> }.into_any(),
+                (Some(_), _) => ().into_any(),
+                (None, Some(e)) => view! { <Failed error=e retry=asks.reloader() /> }.into_any(),
+                _ => view! { <Loading /> }.into_any(),
+            }}
+            {move || n_asks.get().and_then(some).is_some().then(|| view! { <ul class="qsl-list"><For each=ask_rows key=|r| format!("{r:?}") children=|r| view! { <Ask_ r=r /> } /></ul> })}
+            {move || n_asks.get().filter(|n| *n > shown.get()).map(|_| view! { <button type="button" class="ss-btn qsl-more" on:click=move |_| shown.update(|s| *s += 60)>"Show more"</button> })}
         </section>
         <section class="ss-panel qsl-panel" aria-label="Your marks">
             <div class="qsl-head"><h2>"Your marks"</h2>
-                <input class="ss-input" type="search" aria-label="Search your marks" placeholder="Call, name or reason" on:input=move |e| q.set(value_of(&e).to_uppercase()) /></div>
-            {render(marks, move |d| {
-                if d.is_empty() { return view! { <div class="ss-empty">"No marks yet. Only you set them."</div> }.into_any(); }
-                view! { <ul class="qsl-list">{move || { let w = q.get(); d.iter().filter(|m| w.is_empty() || [&m.call, &m.name, &m.reason].iter().any(|x| x.to_uppercase().contains(&w))).cloned().map(|m| view! { <MarkItem m=m /> }).collect_view() }}</ul> }.into_any()
-            })}
+                <input class="ss-input" type="search" aria-label="Search your marks" placeholder="Call, name or reason" on:input=move |e| { q.try_set(value_of(&e).to_uppercase()); } /></div>
+            {move || match (n_marks.get(), lost_marks.get()) {
+                (Some(0), _) => view! { <div class="ss-empty">"No marks yet. Only you set them."</div> }.into_any(),
+                (Some(_), _) => ().into_any(),
+                (None, Some(e)) => view! { <Failed error=e retry=marks.reloader() /> }.into_any(),
+                _ => view! { <Loading /> }.into_any(),
+            }}
+            {move || n_marks.get().and_then(some).is_some().then(|| view! { <ul class="qsl-list"><For each=mark_rows key=|m| format!("{m:?}") children=|m| view! { <MarkItem m=m /> } /></ul> })}
         </section>
     }
 }

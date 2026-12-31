@@ -45,6 +45,7 @@ pub struct Row {
     pub want: String,
     pub alternates: Vec<String>,
     pub reasons: Vec<String>,
+    pub away: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -109,6 +110,7 @@ pub struct Overview {
     pub postage_us: i64,
     pub postage_intl: i64,
     pub check: i64,
+    pub overdue: i64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -122,6 +124,8 @@ pub struct Card {
     pub entity: String,
     pub route: String,
     pub via: String,
+    /// Who the card is addressed to: the station, or its manager.
+    pub mail_to: String,
     pub reason: String,
     pub note: String,
     pub queued_at: Option<String>,
@@ -133,6 +137,11 @@ pub struct Card {
     pub contacts: Vec<Contact>,
     pub waiting_days: Option<i64>,
     pub overdue: bool,
+    /// Their card came and ours is still to go.
+    pub owed: bool,
+    pub no_reply: bool,
+    pub busted: bool,
+    pub away: Option<String>,
     pub verdict_label: String,
 }
 
@@ -205,6 +214,8 @@ pub struct Sheet {
 pub struct Sheets {
     pub layout_damaged: bool,
     pub sheets: Vec<Sheet>,
+    /// All there are: one sheet holds 200.
+    pub total: usize,
     pub my_call: String,
 }
 

@@ -40,7 +40,7 @@ jobs:
             if [ -z "$BASE" ] || git diff --name-only "$BASE...HEAD" | grep -qE "$2"; then v=true; else v=false; fi
             echo "$1=$v" | tee -a "$GITHUB_OUTPUT"
           }
-          has image '^(Dockerfile|\.dockerignore|package\.json|yarn\.lock|rust/Cargo\.(toml|lock)|native/|notices/|scripts/(notices|rust-notices|image-smoke|w1giv-start)|\.github/workflows/)'
+          has image '^(Dockerfile|\.dockerignore|package\.json|yarn\.lock|rust/Cargo\.(toml|lock)|rust/\.cargo/|native/|notices/|scripts/(notices|rust-notices|image-smoke|w1giv-start)|\.github/workflows/)'
           has station '^(station/|rust/crates/station/|\.github/workflows/)'
           has rust '^(rust/|\.github/workflows/)'
           has radio '^(rust/crates/station/|rust/crates/server/src/radio/)'

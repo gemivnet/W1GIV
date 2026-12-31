@@ -1,5 +1,6 @@
-//! QSL cards: who to send to, the copy sheet, tracking, what to check, pictures of cards, paper awards and settings (the
-//! card manager, `/api/qsl/desk`), and the LoTW confirmations (web/src/screens/Qsl.tsx). Tab in `?tab=`.
+//! QSL cards. A card goes one way through its stages, and is in one of them only: QSOs (who to send to), To write, To mail,
+//! Waiting, Received. Beside them pictures, paper awards, stations to check, settings (the card manager,
+//! `/api/qsl/desk`) and the LoTW confirmations. The page is in `?tab=`; the copy sheet (`sheet`) has the screen to itself.
 use crate::{
     api::{
         self,
@@ -14,10 +15,10 @@ use crate::{
             check::CheckTab,
             send::SendTab,
             settings::SettingsTab,
-            shared::{Page, dollars},
+            shared::{Page, stage_of, stamps_short},
+            stages::{ArrivedDialog, Found, ReceivedTab, ToMail, ToWrite, WaitingTab},
             station::StationDialog,
-            track::TrackTab,
-            write::WriteTab,
+            write::SheetTab,
         },
     },
     router::{A, go, query_state},
@@ -56,102 +57,126 @@ fn title(s: &str) -> String {
 fn band(b: &str) -> String {
     b.to_lowercase()
 }
-const TABS: [(&str, &str); 8] = [
-    ("send", "To send"),
-    ("write", "Write"),
-    ("track", "Tracking"),
-    ("check", "Check these"),
-    ("cards", "Cards"),
+const STAGES: [(&str, &str); 5] = [
+    ("send", "QSOs"),
+    ("write", "To write"),
+    ("mail", "To mail"),
+    ("waiting", "Waiting"),
+    ("received", "Received"),
+];
+const BESIDE: [(&str, &str); 5] = [
+    ("cards", "Pictures"),
     ("awards", "Paper awards"),
+    ("check", "Stations to check"),
     ("settings", "Settings"),
     ("lotw", "LoTW"),
 ];
 
-/// The counts at the top, and a warning when the queue needs more stamps than are left.
-#[component]
-fn Counts(page: Page) -> impl IntoView {
-    let load = use_load(move || {
-        page.tick.track();
-        qsl_desk::get_::<Overview>("overview")
-    });
-    move || {
-        let s = load.state.get();
-        if let Some(e) = s.error {
-            return view! { <Failed error=e retry=load.reloader() /> }.into_any();
-        }
-        let Some(o) = s.data else {
-            return view! { <Loading /> }.into_any();
-        };
-        let short = |have: Option<i64>, need: i64, what: &str, price: i64| {
-            have.filter(|h| *h < need).map(|h| {
-                format!(
-                    "{} more {what} {} needed ({h} left, {need} to mail, {}).",
-                    need - h,
-                    if need - h == 1 { "stamp" } else { "stamps" },
-                    dollars((need - h) * price)
-                )
-            })
-        };
-        let warn: Vec<String> = [
-            short(o.stock_us, o.need_us, "US postcard", o.postage_us),
-            short(o.stock_intl, o.need_intl, "international", o.postage_intl),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        let stat = |label: &'static str, v: String, to: &'static str| view! { <button type="button" class="qsl-stat" on:click=move |_| go(to)><b class="m">{v}</b><span>{label}</span></button> };
-        view! {
-            <div class="qsl-stats">
-                {stat("states on paper", format!("{}/50", o.states), "/qsl?tab=awards")}
-                {stat("countries on paper", o.countries.to_string(), "/qsl?tab=awards")}
-                {stat("to write", (o.to_write + o.owed).to_string(), "/qsl?tab=write")}
-                {stat("to mail", o.written.to_string(), "/qsl?tab=track")}
-                {stat("waiting", o.mailed.to_string(), "/qsl?tab=track")}
-                {stat("answered", o.answered.to_string(), "/qsl?tab=track")}
-                {stat("to check", o.check.to_string(), "/qsl?tab=check")}
-            </div>
-            {(!warn.is_empty()).then(|| view! { <div class="ss-banner ss-warn" role="status"><p>{warn.join(" ")}</p></div> })}
-        }
-        .into_any()
+fn address(tab: &str) -> String {
+    if tab == "send" {
+        "/qsl".into()
+    } else {
+        format!("/qsl?tab={tab}")
     }
 }
 
 #[component]
 pub fn Qsl() -> impl IntoView {
-    let (tab, set_tab) = query_state("tab", "send");
+    let (tab, _) = query_state("tab", "send");
+    let (ids, _) = query_state("ids", "");
     // the address of the earlier page
     let (old, _) = query_state("view", "");
-    let tab = Signal::derive(move || {
-        if old.get() == "lotw" {
-            "lotw".to_string()
-        } else {
-            tab.get()
+    // kept while it is the same page: the copy sheet writes its card into the address at every turn
+    let tab = Memo::new(move |_| {
+        let t = tab.get();
+        match t.as_str() {
+            _ if old.get() == "lotw" => "lotw".to_string(),
+            "write" if !ids.get().is_empty() => "sheet".into(),
+            "track" => "mail".into(),
+            t if t == "sheet" || STAGES.iter().chain(&BESIDE).any(|x| x.0 == t) => t.into(),
+            _ => "send".into(),
         }
     });
-    let page = Page {
-        tick: RwSignal::new(0),
-        station: RwSignal::new(None),
-    };
+    let page = Page::new();
     provide_context(page);
+    let overview = use_load(move || {
+        page.tick.track();
+        qsl_desk::get_::<Overview>("overview")
+    });
+    // a stage's number is the length of its list
+    let count = move |stage: &'static str| {
+        Memo::new(move |_| {
+            page.cards.state.with(|s| {
+                s.data
+                    .as_ref()
+                    .map(|d| d.iter().filter(|c| stage_of(&c.state).0 == stage).count())
+            })
+        })
+    };
+    let late = Memo::new(move |_| {
+        page.cards.state.with(|s| {
+            s.data
+                .as_ref()
+                .map_or(0, |d| d.iter().filter(|c| c.overdue).count())
+        })
+    });
+    let beside = move |id: &'static str| {
+        overview.state.with(|s| {
+            let o = s.data.as_ref()?;
+            match id {
+                "awards" => Some(format!(
+                    "{} of 50 states, {} {}",
+                    o.states,
+                    o.countries,
+                    plural(o.countries, "country", "countries")
+                )),
+                "check" if o.check > 0 => Some(o.check.to_string()),
+                _ => None,
+            }
+        })
+    };
+    let short = Memo::new(move |_| {
+        overview
+            .state
+            .with(|s| s.data.as_ref().and_then(stamps_short))
+    });
+    let find = RwSignal::new(String::new());
+    Effect::new(move |_| {
+        tab.with(|_| ());
+        find.set(String::new());
+    });
+    let finding = Memo::new(move |_| !find.get().trim().is_empty());
+    let sheet = Memo::new(move |_| tab.get() == "sheet");
     view! {
-        <header class="qsl-head">
-            <h1>"QSL Cards"</h1>
-        </header>
-        <nav class="ss-tabs qsl-tabs" aria-label="QSL sections">
-            {TABS.into_iter().map(|(id, label)| view! { <A to=if id == "send" { "/qsl".to_string() } else { format!("/qsl?tab={id}") } current=Signal::derive(move || tab.get() == id)>{label}</A> }).collect_view()}
-        </nav>
-        {move || (!["write", "lotw"].contains(&tab.get().as_str())).then(|| view! { <Counts page=page /> })}
-        {move || match tab.get().as_str() {
-            "write" => view! { <WriteTab /> }.into_any(),
-            "track" => view! { <TrackTab /> }.into_any(),
+        {move || (!sheet.get()).then(|| view! {
+            <header class="qsl-head">
+                <h1>"QSL Cards"</h1>
+                <input class="ss-input qsl-find" type="search" aria-label="Find a card" placeholder="Find a card: call or name" prop:value=move || find.get() on:input=move |e| { find.try_set(value_of(&e)); } />
+                <button type="button" class="ss-btn" on:click=move |_| page.arrived.set(Some(String::new()))>"A card arrived"</button>
+            </header>
+            <nav class="ss-tabs qsl-tabs qsl-stages" aria-label="Stages of a card">
+                {STAGES.into_iter().map(|(id, label)| { let n = count(id); view! { <A to=address(id) current=Signal::derive(move || tab.get() == id) on_click=Callback::new(move |()| find.set(String::new()))>{label}{(id != "send").then(|| move || n.get().map(|n| view! { " "<span class="m qsl-n">{n}</span> }))}{(id == "waiting").then(|| move || (late.get() > 0).then(|| view! { " "<span class="ss-tag ss-warn">{late.get()}" late"</span> }))}</A> } }).collect_view()}
+            </nav>
+            <nav class="qsl-beside" aria-label="More about cards">
+                {BESIDE.into_iter().map(|(id, label)| view! { <A to=address(id) current=Signal::derive(move || tab.get() == id) on_click=Callback::new(move |()| find.set(String::new()))>{label}{move || beside(id).map(|b| view! { " "<span class="m">{b}</span> })}</A> }).collect_view()}
+            </nav>
+            {move || short.get().filter(|_| ["send", "write", "mail"].contains(&tab.get().as_str())).map(|w| view! { <div class="ss-banner ss-warn" role="status"><p>{w}</p></div> })}
+        })}
+        {move || if finding.get() { view! { <Found text=find /> }.into_any() } else { match tab.get().as_str() {
+            "sheet" => view! { <SheetTab /> }.into_any(),
+            "write" => view! { <ToWrite /> }.into_any(),
+            "mail" => view! { <ToMail /> }.into_any(),
+            "waiting" => view! { <WaitingTab /> }.into_any(),
+            "received" => view! { <ReceivedTab /> }.into_any(),
             "check" => view! { <CheckTab /> }.into_any(),
             "cards" => view! { <CardsTab /> }.into_any(),
             "awards" => view! { <AwardsTab /> }.into_any(),
             "settings" => view! { <SettingsTab /> }.into_any(),
             "lotw" => view! { <Lotw /> }.into_any(),
             _ => view! { <SendTab /> }.into_any(),
-        }}
+        } }}
         {move || page.station.get().map(|call| view! { <StationDialog call=call /> })}
+        {move || page.arrived.get().map(|call| view! { <ArrivedDialog call=call /> })}
     }
 }
 

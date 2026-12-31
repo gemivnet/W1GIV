@@ -682,7 +682,10 @@ async fn queue_copy_sheet_mail_and_their_card() {
     assert_eq!(stats["medianDays"], 1);
     // a card that came first is ours to write; with no reply owed it is not
     let r = d.ok("POST", "received", json!({ "qsoId": 7 })).await;
-    assert_eq!(r["card"]["state"], "owed");
+    assert_eq!(
+        (&r["card"]["state"], &r["card"]["owed"]),
+        (&json!("write"), &json!(true))
+    );
     let id = r["card"]["id"].as_i64().unwrap();
     d.ok("PUT", &format!("card/{id}"), json!({ "noReply": true }))
         .await;
@@ -712,6 +715,9 @@ async fn a_card_unanswered_past_the_limit_only_asks() {
         .map(|x| x["cardId"].as_i64().unwrap())
         .collect();
     // 190 days: past the US limit, not the overseas one
+    d.sql()
+        .execute("UPDATE qsos SET ts = '2024-11-01T00:00:00Z' WHERE id IN (SELECT qso_id FROM qsl_cards) OR id IN (SELECT qso_id FROM qsl_card_qsos)", [])
+        .unwrap();
     d.ok("POST", "mail", json!({ "ids": ids, "at": "2024-12-06" }))
         .await;
     let check = d.get("check").await;
@@ -808,7 +814,10 @@ async fn scans_are_matched_paired_and_kept() {
             .count(),
         1
     );
-    assert_eq!(cards[0]["state"], "owed");
+    assert_eq!(
+        (&cards[0]["state"], &cards[0]["owed"]),
+        (&json!("write"), &json!(true))
+    );
     // the same picture again is the same file
     let (_, same) = d.upload("name=other.jpg", jpeg(1)).await;
     assert_eq!(same["duplicate"], true);
@@ -1498,11 +1507,14 @@ async fn fake_qrz(
             }
             if let Some((_, call)) = q.split_once("html=") {
                 s.lock().unwrap().push(format!("bio {call}"));
+                if let Some(said) = error.and_then(|e| e.strip_prefix("PAGES:")) {
+                    return wrap(&format!("<Session><Key>invented-key</Key>{said}</Session>"));
+                }
                 return "<html><head><style>p{}</style></head><body><p>I enjoy gardening.</p><p>QSL: paper cards welcome, direct or bureau.</p></body></html>".into();
             }
             let call = q.split_once("callsign=").map(|x| x.1.to_string()).unwrap_or_default();
             s.lock().unwrap().push(format!("call {call}"));
-            if let Some(e) = error {
+            if let Some(e) = error.filter(|e| !e.starts_with("PAGES:")) {
                 return wrap(&format!("<Session><Error>{e}</Error></Session>"));
             }
             wrap(&format!("<Callsign><call>{call}</call><fname>New</fname><name>Person</name><addr1>5 Invented Way</addr1><addr2>Toledo</addr2><state>OH</state><zip>43601</zip><country>United States</country><bio>900</bio><biodate>2025-01-02 03:04:05</biodate></Callsign><Session><Key>invented-key</Key></Session>"))
@@ -1659,6 +1671,38 @@ async fn stops_for_the_day_on_a_limit_and_reads_no_page_it_does_not_own() {
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert!(seen.lock().unwrap().is_empty());
     assert_eq!(d.get("settings").await["fetching"]["available"], false);
+}
+
+/// QRZ can answer a page request with neither a page nor an error: the stop says so instead of ending in "QRZ: ".
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_always_says_why() {
+    if skip() {
+        return;
+    }
+    for (said, want) in [
+        ("PAGES:", "gave no reason"),
+        (
+            "PAGES:<Message>Pages rest today</Message>",
+            "Pages rest today",
+        ),
+    ] {
+        let (url, _seen) = fake_qrz(Some(said)).await;
+        let d = fetching(&url, "lookup", &|c| {
+            for (id, call) in [(40, "K8NEW"), (41, "K8NEX"), (42, "K8NEY")] {
+                unknown_station(c, id, call);
+                // looked up already: only its page is left to read
+                let raw = json!({ "qslmgr": "", "bio": "900", "biodate": "2025-01-02 03:04:05" });
+                known(c, call, address("New Person", "Toledo", "OH"), raw);
+            }
+        })
+        .await;
+        until("the reading stopped", async || {
+            d.get("settings").await["fetching"]["stopped"].is_string()
+        })
+        .await;
+        let f = d.get("settings").await["fetching"].clone();
+        assert!(f["stopped"].as_str().unwrap().contains(want), "{f}");
+    }
 }
 
 /// (rcvd_at, queued_at) of the card whose main contact this is; None: no card.
@@ -2790,4 +2834,243 @@ async fn a_change_by_another_program_shows_at_once() {
     // a contact taken away
     c.execute("DELETE FROM qsos WHERE id = 9002", []).unwrap();
     assert_eq!(station(&d.get("station?call=K9ZZZ").await).1, Some(1));
+}
+
+/// Every card in exactly one stage, whatever order things happen in, and each count the length of its list.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_is_in_one_stage_and_the_counts_are_its_lists() {
+    if skip() {
+        return;
+    }
+    let d = desk().await;
+    let agree = async |what: &str| {
+        let (o, cards) = (d.get("overview").await, d.get("cards").await);
+        let n = |s: &str| {
+            cards
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|c| c["state"] == s)
+                .count() as u64
+        };
+        for (k, s) in [
+            ("toWrite", "write"),
+            ("written", "written"),
+            ("mailed", "mailed"),
+            ("answered", "answered"),
+            ("received", "received"),
+        ] {
+            assert_eq!(o[k].as_u64(), Some(n(s)), "{what}: {k} in {o}");
+        }
+        let sheet = d.get("sheet").await;
+        assert_eq!(
+            sheet["total"].as_u64(),
+            Some(n("write")),
+            "{what}: the copy sheet"
+        );
+        assert_eq!(
+            sheet["sheets"].as_array().unwrap().len() as u64,
+            n("write"),
+            "{what}: the copy sheet"
+        );
+    };
+    let state = async |id: i64| {
+        let cards = d.get("cards").await;
+        cards
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .map(|c| {
+                (
+                    c["state"].as_str().unwrap().to_string(),
+                    c["owed"] == true,
+                    c["queuedAt"].as_str().unwrap_or("").to_string(),
+                )
+            })
+    };
+    let s = |a: &str, owed: bool| Some((a.to_string(), owed));
+    let short = |v: Option<(String, bool, String)>| v.map(|v| (v.0, v.1));
+    let q = d
+        .ok(
+            "POST",
+            "queue",
+            json!({ "calls": ["K8AAA", "K8BBB", "W5BUR", "DL1AAA"] }),
+        )
+        .await;
+    let ids: Vec<i64> = q["queued"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["cardId"].as_i64().unwrap())
+        .collect();
+    let (a, b, bureau, abroad) = (ids[0], ids[1], ids[2], ids[3]);
+    d.sql()
+        .execute(
+            "UPDATE qsl_cards SET route = 'bureau' WHERE id = ?",
+            [bureau],
+        )
+        .unwrap();
+    agree("queued").await;
+    // the bureau's card is on the sheet and takes no stamp
+    let o = d.get("overview").await;
+    assert_eq!(
+        (o["needUs"].as_u64(), o["needIntl"].as_u64()),
+        (Some(2), Some(1))
+    );
+
+    // written, then theirs comes first: still to be mailed, never back to be written
+    let card = |id: i64| format!("card/{id}");
+    d.ok("PUT", &card(a), json!({ "written": true })).await;
+    assert_eq!(short(state(a).await), s("written", false));
+    d.ok("POST", "received", json!({ "cardId": a })).await;
+    assert_eq!(short(state(a).await), s("written", true));
+    agree("theirs came for a written card").await;
+    // theirs first, then ours written: on to the mail
+    d.ok("POST", "received", json!({ "cardId": b })).await;
+    assert_eq!(short(state(b).await), s("write", true));
+    let place = state(b).await.unwrap().2;
+    d.ok("PUT", &card(b), json!({ "noReply": true })).await;
+    assert_eq!(short(state(b).await), s("received", false));
+    agree("no reply").await;
+    // taking the receipt back puts the card where it was, in its old place
+    d.ok("POST", "not-received", json!({ "cardId": b })).await;
+    assert_eq!(state(b).await, Some(("write".into(), false, place)));
+    d.refused("PUT", &card(b), json!({ "noReply": true })).await;
+    d.ok("PUT", &card(b), json!({ "first": true })).await;
+    // another type is refused, never taken for "no"
+    for b_ in [
+        json!({ "written": "true" }),
+        json!({ "written": null }),
+        json!({ "noReply": 1 }),
+        json!({ "first": "yes" }),
+        json!({ "remark": 5 }),
+    ] {
+        d.refused("PUT", &card(b), b_).await;
+    }
+    d.refused("POST", "received", json!({ "cardId": b, "at": 5 }))
+        .await;
+    d.refused("POST", "mail", json!({ "ids": [b], "at": 20250614 }))
+        .await;
+    assert_eq!(d.get("sheet").await["sheets"][0]["cardId"], b);
+    d.refused("PUT", &card(a), json!({ "first": true })).await;
+
+    d.ok("POST", "mail", json!({ "ids": [a, abroad] })).await;
+    assert_eq!(short(state(a).await), s("answered", false));
+    assert_eq!(short(state(abroad).await), s("mailed", false));
+    agree("mailed").await;
+    d.refused("PUT", &card(abroad), json!({ "written": false }))
+        .await;
+    d.refused("DELETE", &card(abroad), json!({})).await;
+    d.refused("POST", "mail", json!({ "ids": [b], "at": "2014-01-01" }))
+        .await;
+
+    // taken off, and put back exactly
+    d.ok(
+        "PUT",
+        &card(b),
+        json!({ "remark": "Hello", "written": true }),
+    )
+    .await;
+    let before = d.get("cards").await;
+    let gone = d.ok("DELETE", &card(b), json!({})).await;
+    assert_eq!(state(b).await, None);
+    agree("taken off").await;
+    d.ok("POST", "put-back", json!({ "card": gone["card"] }))
+        .await;
+    let after = d.get("cards").await;
+    let bare = |v: &Value| {
+        let mut v = v.clone();
+        for c in v.as_array_mut().unwrap() {
+            c["id"] = Value::Null;
+        }
+        v
+    };
+    assert_eq!(bare(&before), bare(&after));
+    // twice is refused
+    d.refused("POST", "put-back", json!({ "card": gone["card"] }))
+        .await;
+    d.refused("POST", "put-back", json!({})).await;
+}
+
+/// Theirs names another contact than the card we wrote: ours stops waiting, the contact named keeps the credit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_for_another_contact_still_answers_ours() {
+    if skip() {
+        return;
+    }
+    let d = desk().await;
+    let q = d
+        .ok(
+            "POST",
+            "queue",
+            json!({ "items": [{ "call": "K8AAA", "qsoIds": [1] }] }),
+        )
+        .await;
+    let ours = q["queued"][0]["cardId"].as_i64().unwrap();
+    d.ok("POST", "mail", json!({ "ids": [ours], "at": "2025-06-10" }))
+        .await;
+    let r = d
+        .ok(
+            "POST",
+            "received",
+            json!({ "qsoId": 3, "at": "2025-06-14" }),
+        )
+        .await;
+    assert_eq!(
+        (&r["card"]["id"], &r["card"]["state"]),
+        (&json!(ours), &json!("answered"))
+    );
+    let cards = d.get("cards").await;
+    assert_eq!(cards.as_array().unwrap().len(), 1, "{cards}");
+    assert_eq!(
+        (rcvd(&d, 1).as_str(), &rcvd(&d, 3)[..10]),
+        ("", "2025-06-14")
+    );
+    let stats = d.get("stats").await;
+    assert_eq!(stats["overall"]["answered"], 1);
+    assert_eq!(stats["years"][0]["received"], 1);
+    d.ok("POST", "not-received", json!({ "cardId": ours }))
+        .await;
+    let cards = d.get("cards").await;
+    assert_eq!(cards[0]["state"], "mailed", "{cards}");
+    assert_eq!(cards.as_array().unwrap().len(), 1);
+}
+
+/// They sent a grid far from home: the home state is not where the contact was made.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contact_away_from_home_counts_for_no_state() {
+    if skip() {
+        return;
+    }
+    let d = desk_seeded(&[], &|c| {
+        c.execute(
+            "UPDATE qsos SET fields = json_set(json_remove(fields, '$.STATE'), '$.GRIDSQUARE', 'DM79') WHERE id IN (1, 2, 3, 4, 5)",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE lookup_cache SET data = json_set(data, '$.fields.grid', 'EM89') WHERE call IN ('K8AAA', 'K8BBB')",
+            [],
+        )
+        .unwrap();
+    })
+    .await;
+    let v = d.get("send").await;
+    assert!(!v["newState"].to_string().contains("K8AAA"), "{v}");
+    let row = v["others"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["call"] == "K8AAA")
+        .unwrap()
+        .clone();
+    assert!(row["away"].as_str().unwrap().contains("Ohio"), "{row}");
+    let q = d.ok("POST", "queue", json!({ "calls": ["K8AAA"] })).await;
+    let id = q["queued"][0]["cardId"].as_i64().unwrap();
+    let sheet = d.get(&format!("sheet?ids={id}")).await["sheets"][0]["problems"].to_string();
+    assert!(sheet.contains("does not count for Ohio"), "{sheet}");
+    d.ok("POST", "mail", json!({ "ids": [id] })).await;
+    d.ok("POST", "received", json!({ "cardId": id })).await;
+    assert_eq!(states_on_paper(&d).await, 0);
 }

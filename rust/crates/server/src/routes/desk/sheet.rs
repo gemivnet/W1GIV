@@ -90,10 +90,8 @@ fn first_with(w: &World, on: &[&Q]) -> Option<String> {
     };
     for q in on {
         if let Some(s) = &q.state
-            && q.elsewhere.is_none()
             && oldest(&|x| {
-                x.state.as_ref() == Some(s)
-                    || (x.dxcc == Some(291) && (x.state.is_none() || x.elsewhere.is_some()))
+                x.state.as_ref() == Some(s) || (x.dxcc == Some(291) && x.state.is_none())
             }) == Some(q.row.id)
         {
             return Some(format!("My first contact with {}", state_name(s)));
@@ -107,6 +105,15 @@ fn first_with(w: &World, on: &[&Q]) -> Option<String> {
         }
     }
     None
+}
+
+/// What to say of a contact made away from their home, whose state is therefore not known.
+pub fn away(q: &Q) -> Option<String> {
+    let (logged, home, state) = q.elsewhere.as_ref()?;
+    let state = state_name(state);
+    Some(format!(
+        "Their home is in {state} ({home}), but they sent grid {logged}: they were elsewhere, so this contact does not count for {state}."
+    ))
 }
 
 fn one(cx: &Cx, w: &World, s: &settings::Settings, c: &Card) -> Value {
@@ -174,7 +181,19 @@ fn one(cx: &Cx, w: &World, s: &settings::Settings, c: &Card) -> Value {
         .evidence
         .iter()
         .filter(|e| matches!(e.source, "QRZ QSL info" | "QRZ bio"))
-        .any(|e| refuses_lotw(&e.words));
+        .any(|e| refuses_lotw(&e.words))
+        // or QRZ's own flag, when nothing they wrote speaks of LoTW
+        || station.look.is_some_and(|l| {
+            l.raw
+                .as_ref()
+                .and_then(|r| r.get("lotw"))
+                .and_then(Value::as_str)
+                == Some("0")
+        }) && !station
+            .judgement
+            .evidence
+            .iter()
+            .any(|e| e.words.to_uppercase().contains("LOTW"));
     let qsl_via = QslVia::decide(
         on.iter().any(|q| q.row.lotw_qsl != 1),
         refuses,
@@ -221,7 +240,7 @@ fn one(cx: &Cx, w: &World, s: &settings::Settings, c: &Card) -> Value {
     }
     if c.via.is_empty() && to != base {
         problems.push(format!(
-            "Addressed to {to}, the QSL manager their words name. To send it to them directly, enter {base} as the QSL manager in Tracking."
+            "Addressed to {to}, the QSL manager their words name. To send it to them directly, choose Straight to them under More on the To write page."
         ));
     }
     if left_off > 0 {
@@ -240,16 +259,21 @@ fn one(cx: &Cx, w: &World, s: &settings::Settings, c: &Card) -> Value {
         ));
     }
     for q in &on {
-        if let (Some(s), Some((logged, home))) = (&q.state, &q.elsewhere) {
-            problems.push(format!(
-                "{} is the state of their home address, but the grid logged is {logged} and their home is in {home}. They may have been elsewhere: this card may not count for {}.",
-                state_name(s),
-                state_name(s)
-            ));
+        if let Some(t) = away(q) {
+            problems.push(t);
         }
     }
     if data.contacts.iter().any(|c| c.rst_sent.is_empty()) {
         problems.push("No report sent is logged for a contact".into());
+    }
+    // the station's gear of today is filled in where the log says none: a year on it may be another
+    if on.iter().any(|q| {
+        !["MY_RIG", "MY_ANTENNA"]
+            .iter()
+            .all(|k| q.fields.contains_key(*k))
+            && iso_ms(&q.row.ts).is_some_and(|t| w.now - t > 365 * 86_400_000)
+    }) {
+        problems.push("The radio and antenna are your station's settings, not from the log of that day: check them for a contact this old.".into());
     }
     if lines.is_empty() {
         problems.push(if dest.looked {
@@ -300,6 +324,9 @@ fn one(cx: &Cx, w: &World, s: &settings::Settings, c: &Card) -> Value {
         Verdict::ConfirmedNo => {
             problems.push("You marked this station as not sending cards".into())
         }
+        Verdict::Online => {
+            problems.push("This station asks for card requests online (OQRS)".into())
+        }
         Verdict::Envelope => problems.push("This station asks for an envelope or money".into()),
         Verdict::SuspectedNo => {
             problems.push("This station may not reply. See the evidence.".into())
@@ -309,7 +336,7 @@ fn one(cx: &Cx, w: &World, s: &settings::Settings, c: &Card) -> Value {
     json!({
         "cardId": c.id, "call": base, "to": to, "rows": s.layout.contact_rows, "name": address.as_ref().map(|(a, _)| a.name.clone()),
         "boxes": serde_json::to_value(boxes(&s.layout, &data)).unwrap_or(Value::Null),
-        "address": lines, "stamp": if overseas { "intl" } else { "us" },
+        "address": lines, "stamp": if c.route == "bureau" { "" } else if overseas { "intl" } else { "us" },
         "problems": problems, "remarks": remarks, "remark": remark,
         "contacts": all.iter().map(|q| contact_json(q)).collect::<Vec<_>>(),
         "others": w.contacts(&base, false).iter().filter(|q| !c.qsos().any(|id| id == q.row.id)).map(|q| contact_json(q)).collect::<Vec<_>>(),
@@ -327,14 +354,12 @@ pub fn sheet(cx: &Cx, ids: &str) -> R<Reply> {
         .filter_map(|x| x.trim().parse().ok())
         .take(200)
         .collect();
+    // a sheet holds 200; the page says how many there are in all and asks again
+    let mut total = asked.len();
     let cards: Vec<&Card> = if asked.is_empty() {
-        let mut v: Vec<&Card> = w
-            .cards
-            .iter()
-            // a card for the bureau is not a postcard
-            .filter(|c| matches!(c.state(), "write" | "owed") && c.route != "bureau")
-            .collect();
+        let mut v: Vec<&Card> = w.cards.iter().filter(|c| c.state() == "write").collect();
         v.sort_by(|a, b| a.queued_at.cmp(&b.queued_at).then(a.id.cmp(&b.id)));
+        total = v.len();
         v.truncate(200);
         v
     } else {
@@ -345,6 +370,6 @@ pub fn sheet(cx: &Cx, ids: &str) -> R<Reply> {
     };
     let sheets: Vec<Value> = cards.into_iter().map(|c| one(cx, &w, &s, c)).collect();
     Ok(ok(
-        json!({ "layout": s.layout, "layoutDamaged": s.layout_damaged, "sheets": sheets, "myCall": w.my_call }),
+        json!({ "layout": s.layout, "layoutDamaged": s.layout_damaged, "sheets": sheets, "total": total, "myCall": w.my_call }),
     ))
 }

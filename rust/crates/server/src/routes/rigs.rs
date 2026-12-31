@@ -1960,6 +1960,14 @@ fn answer_read(
             .ok_or(E::Missing)?;
             Ok(Reply::text(200, raw, "text/plain"))
         }
+        // is there anything at all? (the side list asks; an older server answers with everything, which says it too)
+        Route::Memories if query_get(q, "some").as_deref() == Some("1") => {
+            let some: bool =
+                c.query_row("SELECT EXISTS (SELECT 1 FROM rigs_memories)", [], |r| {
+                    r.get(0)
+                })?;
+            ok(Value::Array(if some { vec![json!({})] } else { vec![] }))
+        }
         Route::Memories => ok(Value::Array(
             list_memories(app, c, stations)?
                 .iter()

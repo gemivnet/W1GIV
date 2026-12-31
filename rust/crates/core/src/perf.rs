@@ -13,7 +13,7 @@ use chrono::{DateTime, Months, NaiveDate, TimeDelta, Timelike, Utc};
 use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 // ── Variants ─────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -457,22 +457,22 @@ impl<'a> Where<'a> {
 #[derive(Debug, Clone)]
 pub struct Cell {
     pub v: f64,
-    pub nbr: Rc<str>,
-    pub far: Rc<str>,
+    pub nbr: Arc<str>,
+    pub far: Arc<str>,
     pub hour: i64,
-    pub band: Rc<str>,
+    pub band: Arc<str>,
     pub geo: Option<geo::Path>,
 }
 
 /// A neighbor, a far station and the 10 minutes.
-type Slot = (Rc<str>, Rc<str>, i64);
+type Slot = (Arc<str>, Arc<str>, i64);
 
 /// `cellsOf`, fed one raw difference at a time: the median within each neighbor, far station and 10 minutes.
 #[derive(Default)]
 pub struct Cells {
     by: IndexMap<Slot, (Vec<f64>, Cell)>,
-    band: Rc<str>,
-    names: HashSet<Rc<str>>,
+    band: Arc<str>,
+    names: HashSet<Arc<str>>,
 }
 
 impl Cells {
@@ -483,11 +483,11 @@ impl Cells {
         }
     }
 
-    fn name(&mut self, s: &str) -> Rc<str> {
+    fn name(&mut self, s: &str) -> Arc<str> {
         if let Some(n) = self.names.get(s) {
             return n.clone();
         }
-        let n: Rc<str> = s.into();
+        let n: Arc<str> = s.into();
         self.names.insert(n.clone());
         n
     }
@@ -1019,6 +1019,11 @@ pub fn solar(rows: &[[Option<f64>; 3]]) -> Solar {
 /// What the server reads for the answers.
 pub trait Source {
     type Error;
+    /// What will be asked for, all of it known before the first answer: a source may work it out on several threads.
+    /// With `false` only the comparisons are needed, not the raw figures.
+    fn ahead(&mut self, _: Vec<(Span, String, bool)>) -> Result<(), Self::Error> {
+        Ok(())
+    }
     fn band_data(&mut self, s: &Span, band: &str) -> Result<BandData, Self::Error>;
     fn context(&mut self, s: &Span, band: &str) -> Result<Context, Self::Error>;
     fn solar(&mut self, from: f64, to: f64) -> Result<Solar, Self::Error>;
@@ -1182,6 +1187,13 @@ pub fn compare<S: Source>(
         by_freq(&mut l);
         l
     };
+    let mut need = vec![];
+    for band in &list {
+        if let (Some(sa), Some(sb)) = (span_of(vs, &a, band, now), span_of(vs, &b, band, now)) {
+            need.extend([(sa, band.clone(), true), (sb, band.clone(), true)]);
+        }
+    }
+    src.ahead(need)?;
     let mut bands = vec![];
     for band in list {
         let (Some(sa), Some(sb)) = (span_of(vs, &a, &band, now), span_of(vs, &b, &band, now))
@@ -1301,7 +1313,24 @@ pub fn scorecard<S: Source>(
     asked: &[String],
 ) -> Result<Score, S::Error> {
     let mut per: Vec<(ScoreBand, BandData, bool)> = vec![];
-    for band in bands_of(src, &p, asked, now)? {
+    let list = bands_of(src, &p, asked, now)?;
+    let current = p.variant.and_then(|id| vs.iter().find(|v| v.id == id));
+    let mut need = vec![];
+    for band in &list {
+        let Some(s) = span_of(vs, &p, band, now) else {
+            continue;
+        };
+        need.push((s, band.clone(), true));
+        // the variant before is asked for further down
+        if let Some(pv) = current.and_then(|cur| variant_before(vs, cur, band))
+            && let Some((from, to)) = variant_span(vs, pv, band, now)
+        {
+            let station = (!pv.station.is_empty()).then(|| pv.station.clone());
+            need.push((Span { from, to, station }, band.clone(), false));
+        }
+    }
+    src.ahead(need)?;
+    for band in list {
         let Some(s) = span_of(vs, &p, &band, now) else {
             continue;
         };
@@ -1363,7 +1392,7 @@ pub fn scorecard<S: Source>(
     let (rx_near, rx_far, rx_sectors, rx_unplaced) = placed(&rx_cells);
     // the variant before, per band, paired per neighbor
     let mut previous = None;
-    if let Some(cur) = p.variant.and_then(|id| vs.iter().find(|v| v.id == id)) {
+    if let Some(cur) = current {
         let (mut bp, mut bw, mut br) = (vec![], vec![], vec![]);
         let (mut ap, mut aw, mut ar) = (vec![], vec![], vec![]);
         let mut used: Vec<&Variant> = vec![];
@@ -1491,6 +1520,7 @@ pub fn daily<S: Source>(
     let Some(today) = station_day(now, tz) else {
         return Ok(None);
     };
+    let mut all = vec![];
     for i in (0..days).rev() {
         let Some(day) = shift_day(&today, -i) else {
             return Ok(None);
@@ -1500,11 +1530,21 @@ pub fn daily<S: Source>(
         else {
             return Ok(None);
         };
-        let s = Span {
-            from: from as f64,
-            to: to as f64,
-            station: None,
-        };
+        all.push((
+            day,
+            Span {
+                from: from as f64,
+                to: to as f64,
+                station: None,
+            },
+        ));
+    }
+    src.ahead(
+        all.iter()
+            .map(|(_, s)| (s.clone(), band.to_string(), true))
+            .collect(),
+    )?;
+    for (day, s) in all {
         let c = src.context(&s, band)?;
         if c.tx.transmissions == 0
             && c.rx.reports == 0

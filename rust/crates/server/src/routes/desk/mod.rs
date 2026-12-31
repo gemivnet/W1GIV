@@ -210,7 +210,13 @@ pub async fn route_write(app: &Arc<AppState>, req: &Req, ct: Option<String>, bod
             ("PUT", "mark" | "snooze" | "settings")
                 | (
                     "POST",
-                    "queue" | "write" | "mail" | "unmail" | "received" | "not-received"
+                    "queue"
+                        | "write"
+                        | "mail"
+                        | "unmail"
+                        | "received"
+                        | "not-received"
+                        | "put-back"
                 )
         ) || matches!((m.as_str(), &card), ("PUT" | "DELETE", Some((_, t))) if t.is_empty())
             || matches!((m.as_str(), &file), ("PUT" | "DELETE", Some((_, t))) if t.is_empty())
@@ -364,6 +370,7 @@ async fn change(
                 ("POST", "mail", _, _, Some(w)) => reply(actions::mail(cx, w, &b)),
                 ("POST", "unmail", _, _, Some(w)) => reply(actions::unmail(cx, w, &b)),
                 ("POST", "received", _, _, Some(w)) => actions::received(cx, w, &b),
+                ("POST", "put-back", _, _, Some(w)) => actions::put_back(cx, w, &b),
                 ("POST", "not-received", _, _, Some(w)) => actions::not_received(cx, w, &b),
                 ("POST", "files", _, _, Some(w)) => match &ready {
                     Some(r) => files::upload(cx, w, &upload, r),
