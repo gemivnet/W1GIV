@@ -4,7 +4,7 @@
 //! received; an electronic card is only kept with the contact and never counts as paper or as a confirmation.
 
 use super::actions::{Body, arrived, call_of, his_day, unreceive, when};
-use super::data::{World, iso, load};
+use super::data::{World, iso, load, shared};
 use crate::db::{self};
 use crate::respond::Reply;
 use crate::routes::feature::{Cx, Done, R, bad, ok};
@@ -246,7 +246,7 @@ pub struct Filter {
 }
 
 pub fn list(cx: &Cx, f: &Filter) -> R<Reply> {
-    let w = load(cx)?;
+    let w = shared(cx)?;
     let files = all(cx)?;
     let mut out: Vec<Value> = files
         .iter()

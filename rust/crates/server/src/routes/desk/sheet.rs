@@ -1,7 +1,7 @@
 //! The copy sheet: one card at a time, its boxes in the order of the card, the address in block capitals, what is
 //! missing or odd, and remarks to choose from.
 
-use super::data::{Card, Q, World, load};
+use super::data::{Card, Q, World, shared};
 use super::lists::{contact_json, state_name};
 use super::settings;
 use crate::db::{self};
@@ -320,7 +320,7 @@ fn one(cx: &Cx, w: &World, s: &settings::Settings, c: &Card) -> Value {
 
 /// The cards asked for, in that order; without any, every card still to be written, oldest first.
 pub fn sheet(cx: &Cx, ids: &str) -> R<Reply> {
-    let w = load(cx)?;
+    let w = shared(cx)?;
     let s = settings::load(cx);
     let asked: Vec<i64> = ids
         .split(',')

@@ -6,7 +6,8 @@ use crate::routes::feature::{Cx, R};
 use crate::routes::lookup::{fcc_fields, home_call};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
-use std::sync::{LazyLock, Mutex};
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use w1giv_core::adif::iso_ms;
 use w1giv_core::awards::US_STATES;
 use w1giv_core::geo::{grid_to_lat_lon, path_to};
@@ -17,6 +18,7 @@ use w1giv_core::qsl_who::{Facts, Judgement, LIMIT_DAYS, Mark, Unanswered, judge}
 
 pub type Obj = Map<String, Value>;
 
+#[derive(Clone)]
 pub struct Q {
     pub row: QsoRow,
     pub fields: Obj,
@@ -104,6 +106,8 @@ pub struct Look {
     pub fcc: Option<Obj>,
 }
 
+pub type Looks = Arc<HashMap<String, Look>>;
+
 fn text(o: &Option<Obj>, k: &str) -> String {
     match o.as_ref().and_then(|o| o.get(k)) {
         Some(Value::String(s)) => s.trim().to_string(),
@@ -186,6 +190,7 @@ impl Look {
     }
 }
 
+#[derive(Clone)]
 pub struct World {
     pub now: i64,
     /// `YYYY-MM-DD`.
@@ -201,7 +206,7 @@ pub struct World {
     /// (call, kind) to the time it ends.
     pub snoozes: HashMap<(String, String), String>,
     pub bios: HashMap<String, (String, Vec<String>)>,
-    pub looks: HashMap<String, Look>,
+    pub looks: Looks,
     /// Pictures that have their HEIC original beside them.
     pub originals: HashSet<i64>,
     /// (sent, received, cents) of cards whose contacts were all deleted.
@@ -220,29 +225,9 @@ pub struct Brief {
     pub overseas: bool,
 }
 
-/// A digest of everything a change may be based on (the log's contacts, the card tables, what is cached of stations).
-pub fn stamp(c: &rusqlite::Connection) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    for sql in [
-        "SELECT id, station, call, band, mode, submode, ts, lotw_qsl, qrz_confirmed_at, fields FROM qsos",
-        "SELECT * FROM qsl_cards",
-        "SELECT * FROM qsl_scans_brief",
-        "SELECT * FROM qsl_card_qsos",
-        "SELECT * FROM qsl_card_notes",
-        "SELECT * FROM qsl_marks",
-        "SELECT * FROM qsl_files",
-        "SELECT * FROM qsl_receipts",
-        "SELECT * FROM qsl_snooze",
-        "SELECT call, fetched_at FROM qsl_bio",
-        "SELECT call, source, at, found FROM lookup_cache",
-    ] {
-        let sql = if sql.ends_with("qsl_scans_brief") {
-            "SELECT id, card_id FROM qsl_scans"
-        } else {
-            sql
-        };
-        // a table that is not there counts as empty
+/// Hash all that `sqls` give into `h`. A table that is not there counts as empty.
+fn digest(c: &rusqlite::Connection, h: &mut impl Hasher, sqls: &[&str]) {
+    for sql in sqls {
         let Ok(mut st) = c.prepare_cached(sql) else {
             continue;
         };
@@ -250,20 +235,114 @@ pub fn stamp(c: &rusqlite::Connection) -> u64 {
         let Ok(mut rows) = st.query([]) else {
             continue;
         };
-        sql.hash(&mut h);
+        sql.hash(h);
         while let Ok(Some(r)) = rows.next() {
             for i in 0..columns {
                 use rusqlite::types::ValueRef as V;
                 match r.get_ref(i) {
-                    Ok(V::Integer(n)) => n.hash(&mut h),
-                    Ok(V::Real(f)) => f.to_bits().hash(&mut h),
-                    Ok(V::Text(t) | V::Blob(t)) => t.hash(&mut h),
-                    _ => 0u8.hash(&mut h),
+                    Ok(V::Integer(n)) => n.hash(h),
+                    Ok(V::Real(f)) => f.to_bits().hash(h),
+                    Ok(V::Text(t) | V::Blob(t)) => t.hash(h),
+                    _ => 0u8.hash(h),
                 }
             }
         }
     }
+}
+
+const CARD_TABLES: [&str; 8] = [
+    "SELECT * FROM qsl_cards",
+    "SELECT * FROM qsl_card_qsos",
+    "SELECT * FROM qsl_card_notes",
+    "SELECT * FROM qsl_marks",
+    "SELECT * FROM qsl_receipts",
+    "SELECT * FROM qsl_snooze",
+    "SELECT * FROM qsl_kept",
+    "SELECT call, fetched_at, sentences FROM qsl_bio",
+];
+/// An answer is written with its time; its length says of one changed in place without reading it.
+const LOOKUPS: &str = "SELECT call, source, at, found, octet_length(data) FROM lookup_cache";
+
+/// A digest of everything a change may be based on (the log's contacts, the card tables, what is cached of stations).
+pub fn stamp(c: &rusqlite::Connection) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    digest(
+        c,
+        &mut h,
+        &[
+            "SELECT id, station, call, band, mode, submode, ts, lotw_qsl, qrz_confirmed_at, fields FROM qsos",
+            "SELECT id, card_id FROM qsl_scans",
+            "SELECT * FROM qsl_files",
+            LOOKUPS,
+        ],
+    );
+    digest(c, &mut h, &CARD_TABLES);
     h.finish()
+}
+
+/// What was read last, kept while nothing it was read from has changed: reading it all takes a hundred times as long
+/// as seeing that it is still so, and one page asks for it two or three times at once.
+#[derive(Default)]
+pub struct Kept {
+    world: Mutex<Option<(u64, Arc<World>)>>,
+    looks: Mutex<Option<(u64, Looks)>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A digest of everything [`load`] reads, the time apart.
+fn source(cx: &Cx) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    digest(
+        cx.c(),
+        &mut h,
+        &[
+            "SELECT * FROM qsos",
+            LOOKUPS,
+            "SELECT fetched_at FROM dxcc_cty",
+        ],
+    );
+    digest(cx.c(), &mut h, &CARD_TABLES);
+    format!("{:?}", cx.stations).hash(&mut h);
+    cx.today().hash(&mut h);
+    fcc_build(&fcc_dir(cx)).hash(&mut h);
+    let mut kept: Vec<i64> = originals(cx).into_iter().collect();
+    kept.sort_unstable();
+    kept.hash(&mut h);
+    h.finish()
+}
+
+/// How far the clock may move before what was kept takes the new time.
+const SAME_TIME_MS: i64 = 60_000;
+
+/// [`load`] for committed data, kept until something changes. Requests that come together wait for one reading.
+pub fn shared(cx: &Cx) -> R<Arc<World>> {
+    let mut kept = lock(&cx.app.qsl.kept.world);
+    let from = source(cx);
+    if let Some((k, w)) = kept.as_mut()
+        && *k == from
+    {
+        if (0..SAME_TIME_MS).contains(&(cx.clock - w.now)) {
+            return Ok(w.clone());
+        }
+        // the clock moved on: snoozes that ended go, the rest stays as it is
+        if cx.clock > w.now
+            && let Some(w) = Arc::get_mut(w)
+        {
+            w.now = cx.clock;
+            w.today = iso(cx.clock).chars().take(10).collect();
+            let now = iso(cx.clock);
+            w.snoozes.retain(|_, until| *until > now);
+            return Ok(kept.as_ref().map(|(_, w)| w.clone()).expect("just seen"));
+        }
+    }
+    // the old one is not needed while the new one is made
+    *kept = None;
+    let w = Arc::new(load(cx)?);
+    *kept = Some((from, w.clone()));
+    Ok(w)
 }
 
 pub fn iso(ms: i64) -> String {
@@ -280,18 +359,32 @@ pub type Paper = (
     HashMap<i64, (String, String, String)>,
 );
 
-fn fcc_dir(cx: &Cx) -> String {
-    jsutil::trim(cx.app.settings.var("W1GIV_LICENSES_DIR").unwrap_or("")).to_string()
+/// Which license build this server reads, if any.
+pub fn build(app: &crate::state::AppState) -> Option<String> {
+    fcc_build(&licences(app))
 }
 
-fn fcc(dir: &str, call: &str) -> Option<Obj> {
+fn fcc_dir(cx: &Cx) -> String {
+    licences(cx.app)
+}
+
+fn licences(app: &crate::state::AppState) -> String {
+    jsutil::trim(app.settings.var("W1GIV_LICENSES_DIR").unwrap_or("")).to_string()
+}
+
+/// Which license build is installed; none without one.
+fn fcc_build(dir: &str) -> Option<String> {
     if dir.is_empty() {
         return None;
     }
-    let stamp = std::fs::metadata(std::path::Path::new(dir).join("manifest.json"))
+    std::fs::metadata(std::path::Path::new(dir).join("manifest.json"))
         .and_then(|m| m.modified())
         .map(|t| format!("{dir} {t:?}"))
-        .ok()?;
+        .ok()
+}
+
+fn fcc(dir: &str, call: &str) -> Option<Obj> {
+    let stamp = fcc_build(dir)?;
     let mut g = FCC.lock().unwrap_or_else(|e| e.into_inner());
     if g.0 != stamp {
         *g = (stamp, HashMap::new());
@@ -372,6 +465,81 @@ fn award_stations<'a>(
     (near, same)
 }
 
+/// What the cache and the license build say of every station; `us`: the calls the license build is read for. Kept like
+/// [`shared`], on its own: a change to the cards or a new contact leaves the lookups as they were.
+fn looks(cx: &Cx, us: &[&str]) -> R<Looks> {
+    let dir = fcc_dir(cx);
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    digest(cx.c(), &mut h, &[LOOKUPS]);
+    us.hash(&mut h);
+    fcc_build(&dir).hash(&mut h);
+    let from = h.finish();
+    let mut kept = lock(&cx.app.qsl.kept.looks);
+    if let Some((k, l)) = kept.as_ref()
+        && *k == from
+    {
+        return Ok(l.clone());
+    }
+    *kept = None;
+    let mut looks: HashMap<String, Look> = HashMap::new();
+    if db::has_table(cx.c(), "lookup_cache") {
+        for (call, source, at, found, data) in rows(
+            cx,
+            "SELECT call, source, at, found, data FROM lookup_cache WHERE source IN ('qrz', 'callook')",
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                ))
+            },
+        )? {
+            // an answer that cannot be read is a station not looked up, never one without an address
+            let data = match (found, data) {
+                (0, _) => None,
+                (_, data) => match jsutil::from_js::<Value>(data.as_deref().unwrap_or("")) {
+                    Ok(Value::Object(m)) => Some(m),
+                    _ => continue,
+                },
+            };
+            let l = looks.entry(call).or_default();
+            l.looked = true;
+            let Some(data) = data else { continue };
+            let part = |k: &str| data.get(k).and_then(Value::as_object).cloned();
+            if source == "qrz" {
+                l.qrz = part("fields");
+                l.raw = part("raw");
+                l.qrz_at = at.chars().take(10).collect();
+            } else {
+                l.callook = part("fields");
+            }
+        }
+    }
+    for base in us {
+        if let Some(f) = fcc(&dir, base) {
+            let l = looks.entry(base.to_string()).or_default();
+            l.looked = true;
+            l.fcc = Some(f);
+        }
+    }
+    let looks = Arc::new(looks);
+    *kept = Some((from, looks.clone()));
+    Ok(looks)
+}
+
+/// Pictures that have their HEIC original beside them.
+fn originals(cx: &Cx) -> HashSet<i64> {
+    std::fs::read_dir(cx.app.data_dir.join("qsl-files"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.strip_suffix(".heic")?.parse().ok())
+        .collect()
+}
+
+/// Read everything anew, also what the transaction under way has written. A read of committed data takes [`shared`].
 pub fn load(cx: &Cx) -> R<World> {
     let cty = cx.app.cty(cx.c());
     let now = cx.clock;
@@ -555,62 +723,23 @@ pub fn load(cx: &Cx) -> R<World> {
     .filter_map(|(call, at, s)| Some((call, (at, jsutil::from_js::<Vec<String>>(&s).ok()?))))
     .collect();
 
-    let mut looks: HashMap<String, Look> = HashMap::new();
-    if db::has_table(cx.c(), "lookup_cache") {
-        for (call, source, at, found, data) in rows(
-            cx,
-            "SELECT call, source, at, found, data FROM lookup_cache WHERE source IN ('qrz', 'callook')",
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, i64>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                ))
-            },
-        )? {
-            // an answer that cannot be read is a station not looked up, never one without an address
-            let data = match (found, data) {
-                (0, _) => None,
-                (_, data) => match jsutil::from_js::<Value>(data.as_deref().unwrap_or("")) {
-                    Ok(Value::Object(m)) => Some(m),
-                    _ => continue,
-                },
-            };
-            let l = looks.entry(call).or_default();
-            l.looked = true;
-            let Some(data) = data else { continue };
-            let part = |k: &str| data.get(k).and_then(Value::as_object).cloned();
-            if source == "qrz" {
-                l.qrz = part("fields");
-                l.raw = part("raw");
-                l.qrz_at = at.chars().take(10).collect();
-            } else {
-                l.callook = part("fields");
-            }
-        }
-    }
     let receipts = rows(cx, "SELECT card_id, qso_id FROM qsl_receipts", |r| {
         Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
     })?
     .into_iter()
     .collect();
-    // the license build is read for the calls that matter
-    let dir = fcc_dir(cx);
-    if !dir.is_empty() {
-        for base in by_base.keys() {
-            let us = by_base[base]
-                .first()
+    // the license build is read for the calls that matter: US ones
+    let mut us: Vec<&str> = by_base
+        .iter()
+        .filter(|(_, at)| {
+            at.first()
                 .and_then(|i| qsos[*i].dxcc)
-                .is_some_and(|d| us_post(d as f64));
-            if us && let Some(f) = fcc(&dir, base) {
-                let l = looks.entry(base.clone()).or_default();
-                l.looked = true;
-                l.fcc = Some(f);
-            }
-        }
-    }
+                .is_some_and(|d| us_post(d as f64))
+        })
+        .map(|(base, _)| base.as_str())
+        .collect();
+    us.sort_unstable();
+    let looks = looks(cx, &us)?;
 
     // a contact logged without a state takes the one the lookup gives for the same call at home
     for q in &mut qsos {
@@ -641,12 +770,7 @@ pub fn load(cx: &Cx) -> R<World> {
         snoozes,
         bios,
         looks,
-        originals: std::fs::read_dir(cx.app.data_dir.join("qsl-files"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|e| e.file_name().to_str()?.strip_suffix(".heic")?.parse().ok())
-            .collect(),
+        originals: originals(cx),
         receipts,
         kept: rows(
             cx,

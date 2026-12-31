@@ -97,7 +97,7 @@ fn answer(
     let cty = cx.app.cty(cx.c());
     Ok(match rest {
         "overview" => {
-            let w = data::load(cx)?;
+            let w = data::shared(cx)?;
             let s = settings::load(cx);
             let mut v = lists::overview(&w, &cty, &s);
             v["check"] = lists::check(&w, &cty).as_array().map_or(0, Vec::len).into();
@@ -106,16 +106,16 @@ fn answer(
             ok(v)
         }
         "send" => {
-            let w = data::load(cx)?;
+            let w = data::shared(cx)?;
             ok(lists::send(&w, &cty, &settings::load(cx)))
         }
-        "check" => ok(lists::check(&data::load(cx)?, &cty)),
-        "marks" => ok(lists::marks(&data::load(cx)?)),
+        "check" => ok(lists::check(&*data::shared(cx)?, &cty)),
+        "marks" => ok(lists::marks(&*data::shared(cx)?)),
         "station" => station(cx, call)?,
-        "cards" => ok(lists::cards(&data::load(cx)?, &cty)),
+        "cards" => ok(lists::cards(&*data::shared(cx)?, &cty)),
         "sheet" => sheet::sheet(cx, ids)?,
-        "stats" => ok(lists::stats(&data::load(cx)?)),
-        "awards" => ok(lists::awards(&data::load(cx)?)),
+        "stats" => ok(lists::stats(&*data::shared(cx)?)),
+        "awards" => ok(lists::awards(&*data::shared(cx)?)),
         "settings" => {
             let mut v = settings::load(cx).json();
             v["fetching"] = fetch;
@@ -128,7 +128,7 @@ fn answer(
 /// Everything about one station: the verdict with its evidence, contacts, cards both ways, pictures and history.
 fn station(cx: &Cx, call: &str) -> R<Reply> {
     let base = actions::call_of(Some(&Value::String(call.into())))?;
-    let w = data::load(cx)?;
+    let w = data::shared(cx)?;
     let cty = cx.app.cty(cx.c());
     let s = w.station(&base, &cty);
     let contacts = w.contacts(&base, false);
@@ -337,7 +337,7 @@ async fn change(
             if !needs {
                 return Ok(None);
             }
-            let mut w = data::load(cx)?;
+            let mut w = data::World::clone(&*data::shared(cx)?);
             let cty = cx.app.cty(cx.c());
             let who = subjects(&w, &r2, &b2);
             w.prepare(&who, &cty);
