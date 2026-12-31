@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 const G: &str = "var(--data-green)";
 const N: &str = "var(--line-strong)";
 const Y: &str = "var(--data-orange)";
-const TILE: &str = "background: var(--sunken); border-radius: 10px; padding: 10px 12px";
+const TILE: &str = "background: var(--sunken); border-radius: var(--radius-lg); padding: 10px 12px";
 const FLD: &str = "display: flex; flex-direction: column; gap: 4px";
 const MODES: &[&str] = &[
     "USB", "LSB", "CW", "CWR", "AM", "FM", "RTTY", "PKTUSB", "PKTLSB", "PKTFM",
@@ -1030,7 +1030,7 @@ fn detail_view(
             let big = "font-size: 18px; font-weight: 600; padding-bottom: 4px";
             let g = move || st().unwrap_or_default();
             view! {
-                <div style="display: flex; flex-direction: column; gap: 12px; background: var(--sunken); border-radius: 12px; padding: 14px 16px">
+                <div style="display: flex; flex-direction: column; gap: 12px; background: var(--sunken); border-radius: var(--radius-lg); padding: 14px 16px">
                     <div style="display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap">
                         <div><div class="ss-label">"Frequency"</div><div class="m" style="font-size: 36px; font-weight: 500; letter-spacing: -0.02em">{move || fmt_freq(g().freq.unwrap_or(0.0))}</div></div>
                         {move || g().mode.filter(|m| !m.is_empty()).map(|m| view! { <div><div class="ss-label">"Mode"</div><div style=big>{m}</div></div> })}
@@ -1064,7 +1064,7 @@ fn detail_view(
                     format!("Connecting to rigctld at {}.", sel.rigctld)
                 }
             };
-            view! { <div style="background: var(--sunken); border-radius: 12px; padding: 14px 16px; font-size: 13px; color: var(--ink-2); line-height: 1.5">{text}</div> }.into_any()
+            view! { <div style="background: var(--sunken); border-radius: var(--radius-lg); padding: 14px 16px; font-size: 13px; color: var(--ink-2); line-height: 1.5">{text}</div> }.into_any()
         }
     };
     let (s1, s2, s3, s4) = (sel.clone(), sel.clone(), sel.clone(), sel.clone());
@@ -1118,8 +1118,8 @@ fn detail_view(
                         <h2>"Logging presets"</h2><div style="flex: 1"></div>
                         {move || if preset_edit.get().is_some() {
                             view! {
-                                <button class="ss-btn" style="height: 28px" on:click=move |_| preset_edit.set(None)>"Cancel"</button>
-                                <button class="ss-btn ss-btn-primary" style="height: 28px" on:click=move |_| {
+                                <button class="ss-btn ss-btn-sm" on:click=move |_| preset_edit.set(None)>"Cancel"</button>
+                                <button class="ss-btn ss-btn-sm ss-btn-primary" on:click=move |_| {
                                     let Some((a, p)) = preset_edit.get_untracked() else { return };
                                     act(Box::pin(async move {
                                         let body = json!({ "preset": { "antennaId": if a.is_empty() { Value::Null } else { num(&a) }, "power": if p.is_empty() { Value::Null } else { num(&p) } } });
@@ -1131,7 +1131,7 @@ fn detail_view(
                             }.into_any()
                         } else {
                             let (ca, cp) = (cur_ant.clone(), cur_pow.clone());
-                            view! { <button class="ss-btn" style="height: 28px" on:click=move |_| preset_edit.set(Some((ca.clone(), cp.clone())))>"Edit"</button> }.into_any()
+                            view! { <button class="ss-btn ss-btn-sm" on:click=move |_| preset_edit.set(Some((ca.clone(), cp.clone())))>"Edit"</button> }.into_any()
                         }}
                     </div>
                     <div style="display: grid; grid-template-columns: repeat(auto-fit,minmax(140px,1fr)); gap: 10px">
@@ -1139,12 +1139,12 @@ fn detail_view(
                             let ants = ants.clone();
                             view! {
                                 <label style=format!("{TILE}; {FLD}")><span class="ss-label">"Antenna"</span>
-                                    <select class="ss-input" style="height: 30px; font-size: 13px" on:change=move |e| preset_edit.update(|x| if let Some(x) = x { x.0 = value_of(&e); })>
+                                    <select class="ss-input ss-input-sm" on:change=move |e| preset_edit.update(|x| if let Some(x) = x { x.0 = value_of(&e); })>
                                         <option value="" selected=a.is_empty()>"None"</option>
                                         {ants.into_iter().map(|an| { let v = an.id.to_string(); let on = v == a; view! { <option value=v selected=on>{an.name}</option> } }).collect_view()}
                                     </select></label>
                                 <label style=format!("{TILE}; {FLD}")><span class="ss-label">"Power (W)"</span>
-                                    <input class="ss-input m" style="height: 30px; font-size: 13px" inputmode="decimal" prop:value=p on:input=move |e| preset_edit.update(|x| if let Some(x) = x { x.1 = value_of(&e); }) /></label>
+                                    <input class="ss-input ss-input-sm m" inputmode="decimal" prop:value=p on:input=move |e| preset_edit.update(|x| if let Some(x) = x { x.1 = value_of(&e); }) /></label>
                             }.into_any()
                         } else {
                             let an = match (a_id, a_name.clone()) { (Some(i), Some(n)) => view! { <A to=format!("/antenna-lab?antenna={i}") title="Its NanoVNA scans">{n}</A> }.into_any(), _ => "None".into_any() };

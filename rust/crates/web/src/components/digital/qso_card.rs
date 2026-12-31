@@ -88,7 +88,7 @@ pub fn QsoCard(
                 {move || st.get().map(|s| view! { <span class=if s.transmitting { "ss-tag ss-bad" } else if s.tx_enabled { "ss-tag ss-warn" } else { "ss-tag" }>{if s.transmitting { "Transmitting" } else if s.tx_enabled { "TX enabled" } else { "TX off" }}</span> })}
             </div>
             {move || st.get().filter(|s| advanced.get() || !s.dx_call.is_empty() || !s.tx_message.is_empty() || s.tx_watchdog).map(|s| view! {
-                <div class="m" style="background: var(--sunken); border-radius: 10px; padding: 10px 12px; font-size: 12px; line-height: 1.7; color: var(--ink-2)">
+                <div class="m" style="background: var(--sunken); border-radius: var(--radius-lg); padding: 10px 12px; font-size: 12px; line-height: 1.7; color: var(--ink-2)">
                     {if advanced.get() { Some(view! { <div>{format!("RX {} Hz · TX {} Hz{}", num(s.rx_df), num(s.tx_df), if s.report.is_empty() { String::new() } else { format!(" · report {}", s.report) })}</div> }.into_any()) }
                         else if !s.report.is_empty() && !s.dx_call.is_empty() { Some(view! { <div>{format!("Report {}", s.report)}</div> }.into_any()) } else { None }}
                     // WSJT-X reports the message sent last until the next transmission starts: it is not the next one
@@ -98,7 +98,7 @@ pub fn QsoCard(
                 </div> })}
             {move || inst.get().and_then(|i| i.notice.clone().filter(|n| now_ms() - ms(&n.at) < if n.level.as_deref() == Some("bad") { 600_000.0 } else { 120_000.0 })).map(|n| {
                 let lvl = n.level.clone().unwrap_or_default();
-                view! { <div role=if lvl == "bad" { "alert" } else { "status" } style=format!("font-size: 12px; font-weight: {}; color: {}; background: {}; border-radius: 8px; padding: 6px 10px", if lvl == "bad" { 600 } else { 400 }, match lvl.as_str() { "bad" => "var(--bad-ink)", "warn" => "var(--warn-ink)", _ => "var(--ink-2)" }, match lvl.as_str() { "bad" => "var(--bad-soft)", "warn" => "var(--warn-soft)", _ => "var(--sunken)" })>{n.text.clone()}</div> }
+                view! { <div role=if lvl == "bad" { "alert" } else { "status" } style=format!("font-size: 12px; font-weight: {}; color: {}; background: {}; border-radius: var(--radius-md); padding: 6px 10px", if lvl == "bad" { 600 } else { 400 }, match lvl.as_str() { "bad" => "var(--bad-ink)", "warn" => "var(--warn-ink)", _ => "var(--ink-2)" }, match lvl.as_str() { "bad" => "var(--bad-soft)", "warn" => "var(--warn-soft)", _ => "var(--sunken)" })>{n.text.clone()}</div> }
             })}
             {move || inst.get().filter(|i| !i.notices.is_empty()).map(|i| view! {
                 <details style="font-size: 12px; color: var(--ink-2)">
@@ -109,7 +109,7 @@ pub fn QsoCard(
                 </details> })}
             <Meter inst=inst data=data />
             <div style=row>
-                <button class="ss-btn" on:click=move |_| { let id = id(); act(async move { halt(&id, true).await }, |_| "Auto TX turned off in WSJT-X. A transmission under way finishes.".into()); } title="No more transmissions after this one">"Stop auto TX"</button>
+                <button class="ss-btn" style="box-shadow: inset 0 0 0 1px var(--line-strong)" on:click=move |_| { let id = id(); act(async move { halt(&id, true).await }, |_| "Auto TX turned off in WSJT-X. A transmission under way finishes.".into()); } title="No more transmissions after this one">"Stop auto TX"</button>
                 <button class="ss-btn" disabled=move || !inst.get().is_some_and(|i| i.online) || !st.get().is_some_and(|s| s.dial_hz != 0.0) title="Posts one spot of your signal (dial plus audio offset) to the DX cluster: at most once per band every 15 minutes"
                     on:click=move |_| {
                         let Some(s) = st.get_untracked() else { return };

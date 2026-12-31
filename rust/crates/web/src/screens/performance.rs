@@ -19,7 +19,7 @@ const BEHIND: &str = "var(--data-orange)";
 const MID: &str = "var(--line-strong)";
 const MUTED: &str = "var(--muted)";
 const INK: &str = "var(--ink)";
-const TILE: &str = "background: var(--sunken); border-radius: 10px; padding: 10px 12px";
+const TILE: &str = "background: var(--sunken); border-radius: var(--radius-lg); padding: 10px 12px";
 const SCROLL: &str = "overflow-x: auto; max-width: 100%";
 fn js(x: f64) -> String {
     format!("{x}")
@@ -702,9 +702,9 @@ fn VariantsBody(
                         {note(format!("{} to {}{}", fmt_day(&v.effective), v.until.as_ref().map(|u| fmt_day(u)).unwrap_or_else(|| "now".into()), if v.bands.is_empty() { String::new() } else { format!(" · {}", v.bands.join(", ").to_lowercase()) }))}
                         {(!v.details.is_empty()).then(|| view! { <div style="font-size: 13px">{v.details.clone()}</div> })}
                     </div>
-                    {v.antenna_id.map(|a| view! { <A class="ss-btn" style="height: 28px" to=format!("/antenna-lab?antenna={a}")>"NanoVNA scans"</A> })}
-                    <button class="ss-btn" type="button" style="height: 28px" aria-label=format!("Edit {n1}") on:click=move |_| edit(v1.clone())>"Edit"</button>
-                    <button class="ss-btn" type="button" style="height: 28px" aria-label=format!("Delete {n2}") on:click=move |_| remove(v2.clone())>"Delete"</button>
+                    {v.antenna_id.map(|a| view! { <A class="ss-btn ss-btn-sm" to=format!("/antenna-lab?antenna={a}")>"NanoVNA scans"</A> })}
+                    <button class="ss-btn ss-btn-sm" type="button" aria-label=format!("Edit {n1}") on:click=move |_| edit(v1.clone())>"Edit"</button>
+                    <button class="ss-btn ss-btn-sm" type="button" aria-label=format!("Delete {n2}") on:click=move |_| remove(v2.clone())>"Delete"</button>
                 </div> } }).collect_view().into_any() }}
         </div>
     }

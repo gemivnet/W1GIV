@@ -257,7 +257,7 @@ export default function Logbook() {
         <label style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
           <span style={{ position: 'absolute', left: 10, display: 'flex' }}><Icon name="search" size={14} color="var(--muted)" width={2} /></span>
           <input aria-label="Search log" placeholder="Call, grid, state, note" value={text} onChange={(e) => setText(e.target.value)}
-            style={{ height: 32, width: 240, border: '1px solid var(--line-strong)', borderRadius: 8, padding: '0 10px 0 30px', font: 'inherit', fontSize: 13 }} />
+            style={{ height: 32, width: 240, border: '1px solid var(--line-strong)', borderRadius: 'var(--radius-md)', padding: '0 10px 0 30px', font: 'inherit', fontSize: 13 }} />
         </label>
         <button className="ss-btn ss-btn-primary" type="button" aria-expanded={!!add} onClick={() => setAdd(add ? '' : '1')}>{add ? 'Close the form' : 'Add QSO'}</button>
         <input ref={file} type="file" accept=".adi,.adif,.txt" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
@@ -280,46 +280,46 @@ export default function Logbook() {
       </section>}
 
       {undo > 0 && (
-        <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13, display: 'flex', gap: 10, alignItems: 'center' }}>QSO deleted.
+        <div className="ss-well" role="status" style={{ padding: '8px 12px', fontSize: 13, display: 'flex', gap: 10, alignItems: 'center' }}>QSO deleted.
           <button className="ss-btn" type="button" onClick={() => void api.restoreQso(undo).then((r) => { refresh(); go(`/qso/${r.id}`); }, (e: Error) => { setNote(e.message); setUndo(''); })}>Undo</button>
         </div>
       )}
       <Imports stamp={stamp} onUndone={reload} />
-      {note && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{note}</div>}
-      {!!held.data && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>
+      {note && <div className="ss-well" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{note}</div>}
+      {!!held.data && <div className="ss-well" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>
         {held.data} QSO{held.data === 1 ? '' : 's'} from WSJT-X {held.data === 1 ? 'is' : 'are'} held for review and not in the log yet. <Link to="/digital">Review on the Digital page</Link>.</div>}
-      {view === 'upload' && lastUp && !lastUp.ok && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13, color: 'var(--warn-ink)' }}>
+      {view === 'upload' && lastUp && !lastUp.ok && <div className="ss-well" role="status" style={{ padding: '8px 12px', fontSize: 13, color: 'var(--warn-ink)' }}>
         The last LoTW upload failed ({date(lastUp.at)} {utc(lastUp.at)} UTC): {lastUp.summary}.{status?.retry ? ` The server ${lastUp.summary.includes('sent again by the nightly sync') ? 'looks' : 'tries'} again at ${utc(status.retry.at)} UTC.` : ' It tries again with the nightly sync.'}</div>}
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <Seg label="Saved views" value={view as View} options={VIEWS} onChange={filter(setViewQ)} />
         <div style={{ width: 1, height: 20, background: 'var(--line)', margin: '0 4px' }} />
-        <select className="ss-input flt" aria-label="Station" value={station} onChange={(e) => filter(setStationQ)(e.target.value)}>
+        <select className="ss-input ss-input-sm flt" aria-label="Station" value={station} onChange={(e) => filter(setStationQ)(e.target.value)}>
           <option value="">Station: All</option>
           {stations.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           {station && !stName(station) && <option value={station}>{station === 'unassigned' ? 'No station' : station}</option>}
         </select>
-        <select className="ss-input flt" aria-label="Band" value={bandF} onChange={(e) => filter(setBandQ)(e.target.value)}>
+        <select className="ss-input ss-input-sm flt" aria-label="Band" value={bandF} onChange={(e) => filter(setBandQ)(e.target.value)}>
           <option value="">Band: All</option>
           {facets.data?.bands.map((b) => <option key={b} value={b}>{band(b)}</option>)}
         </select>
-        <select className="ss-input flt" aria-label="Mode" value={modeF} onChange={(e) => filter(setModeQ)(e.target.value)}>
+        <select className="ss-input ss-input-sm flt" aria-label="Mode" value={modeF} onChange={(e) => filter(setModeQ)(e.target.value)}>
           <option value="">Mode: All</option>
           {facets.data?.modes.map((m) => <option key={m} value={m}>{m}</option>)}
         </select>
-        <select className="ss-input flt" aria-label="Confirmed" value={confirmed} onChange={(e) => filter(setConfirmedQ)(e.target.value)} disabled={view === 'unconfirmed'}>
+        <select className="ss-input ss-input-sm flt" aria-label="Confirmed" value={confirmed} onChange={(e) => filter(setConfirmedQ)(e.target.value)} disabled={view === 'unconfirmed'}>
           <option value="">Confirmed: Any</option><option value="yes">Confirmed</option><option value="no">Not confirmed</option>
         </select>
-        {qrzOn && <select className="ss-input flt" aria-label="QRZ logbook" value={qrzF} onChange={(e) => filter(setQrzQ)(e.target.value)}>
+        {qrzOn && <select className="ss-input ss-input-sm flt" aria-label="QRZ logbook" value={qrzF} onChange={(e) => filter(setQrzQ)(e.target.value)}>
           {QRZ_F.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>}
-        {clOn && <select className="ss-input flt" aria-label="Club Log" value={clF} onChange={(e) => filter(setClQ)(e.target.value)}>
+        {clOn && <select className="ss-input ss-input-sm flt" aria-label="Club Log" value={clF} onChange={(e) => filter(setClQ)(e.target.value)}>
           {CL_F.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>}
-        {hqOn && <select className="ss-input flt" aria-label="HamQTH" value={hqF} onChange={(e) => filter(setHqQ)(e.target.value)}>
+        {hqOn && <select className="ss-input ss-input-sm flt" aria-label="HamQTH" value={hqF} onChange={(e) => filter(setHqQ)(e.target.value)}>
           {HQ_F.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>}
-        {wrlOn && <select className="ss-input flt" aria-label="World Radio League" value={wrlF} onChange={(e) => filter(setWrlQ)(e.target.value)}>
+        {wrlOn && <select className="ss-input ss-input-sm flt" aria-label="World Radio League" value={wrlF} onChange={(e) => filter(setWrlQ)(e.target.value)}>
           {WRL_F.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>}
         <div style={{ flex: 1 }} />
@@ -329,12 +329,12 @@ export default function Logbook() {
       </div>
 
       {sel.size > 0 && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, background: 'var(--ink)', color: 'var(--page)', borderRadius: 10, padding: '8px 10px 8px 14px', fontSize: 13, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, background: 'var(--ink)', color: 'var(--ground)', borderRadius: 'var(--radius-lg)', padding: '8px 10px 8px 14px', fontSize: 13, flexWrap: 'wrap' }}>
           <span style={{ fontWeight: 600 }}>{n(sel.size)} selected</span>
-          {allOn && sel.size < matches && <button className="ss-btn" style={{ background: 'var(--ink-2)', borderColor: 'var(--ink-2)', color: 'var(--page)', height: 28 }} disabled={!!busy} onClick={() => void selectAll()}>Select all {n(matches)} that match</button>}
+          {allOn && sel.size < matches && <button className="ss-btn ss-btn-sm" style={{ background: 'var(--ink-2)', color: 'var(--ground)' }} disabled={!!busy} onClick={() => void selectAll()}>Select all {n(matches)} that match</button>}
           <div style={{ flex: 1 }} />
-          <button className="ss-btn" style={{ background: 'var(--ink-2)', borderColor: 'var(--ink-2)', color: 'var(--page)', height: 28 }} onClick={() => setSel(new Set())}>Clear</button>
-          <button className="ss-btn" style={{ background: 'var(--ink-2)', borderColor: 'var(--ink-2)', color: 'var(--page)', height: 28 }} onClick={exportSelected}>Export ADIF</button>
+          <button className="ss-btn ss-btn-sm" style={{ background: 'var(--ink-2)', color: 'var(--ground)' }} onClick={() => setSel(new Set())}>Clear</button>
+          <button className="ss-btn ss-btn-sm" style={{ background: 'var(--ink-2)', color: 'var(--ground)' }} onClick={exportSelected}>Export ADIF</button>
         </div>
       )}
 
@@ -401,8 +401,8 @@ export default function Logbook() {
             <span>Showing {n(page * PAGE + 1)}–{n(Math.min((page + 1) * PAGE, list.data.total))} of {n(list.data.total)}</span>
             <div style={{ flex: 1 }} />
             <span>Archive rows are history: nothing new is logged or uploaded there.</span>
-            <button className="ss-btn" style={{ height: 28 }} disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
-            <button className="ss-btn" style={{ height: 28 }} disabled={(page + 1) * PAGE >= list.data.total} onClick={() => setPage(page + 1)}>Next</button>
+            <button className="ss-btn ss-btn-sm" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
+            <button className="ss-btn ss-btn-sm" disabled={(page + 1) * PAGE >= list.data.total} onClick={() => setPage(page + 1)}>Next</button>
           </div>
         )}
       </section>

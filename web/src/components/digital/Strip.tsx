@@ -39,7 +39,7 @@ export function Strip({ qso, best, idle, note, narrow, transmitting, txOn, armed
   const left = qso && qso.triesLimit > 0 && qso.stage === 'calling' ? Math.max(0, qso.triesLimit - qso.tries) : null;
   return (
     <div className="dg-strip">
-      <section className="dg-strip-in" aria-label="Contact now" style={{ background: bg, borderColor: stalled ? 'var(--warn-ink)' : transmitting && qso ? 'var(--bad-ink)' : undefined, ...(qso || best ? {} : narrow ? { gridTemplateRows: '1fr 0' } : {}) }}>
+      <section className="dg-strip-in" aria-label="Contact now" style={{ background: bg, boxShadow: stalled ? 'inset 0 0 0 1.5px var(--warn-ink)' : transmitting && qso ? 'inset 0 0 0 1.5px var(--bad-ink)' : undefined, ...(qso || best ? {} : narrow ? { gridTemplateRows: '1fr 0' } : {}) }}>
         {qso ? (
           <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4, justifyContent: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flexWrap: narrow ? 'wrap' : 'nowrap', rowGap: 2 }}>

@@ -177,7 +177,7 @@ pub fn Settings() -> impl IntoView {
         <div style="display: flex; flex-direction: column; gap: 18px; max-width: 820px">
             <PageHeader title="Settings" sub="Logins, keys and server options. Values set in the server's environment win and are shown locked. " sub_node=view! { <A to="/setup">"Open the setup steps"</A> }.into_any() />
             {move || (!restart.get().is_empty()).then(|| { let l = list().unwrap_or_default(); view! {
-                <div class="ss-panel" role="status" style="padding: 12px 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; border-color: var(--warn-ink)">
+                <div class="ss-panel" role="status" style="padding: 12px 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; box-shadow: inset 0 0 0 1.5px var(--warn-ink)">
                     <span style="flex: 1">"A restart applies: "{restart.get().iter().map(|k| l.iter().find(|s| &s.key == k).map(|s| s.label.clone()).unwrap_or(k.clone())).collect::<Vec<_>>().join(", ")}"."</span>
                     {if load.state.get().data.map_or(false, |d| d.supervised) { view! { <button class="ss-btn ss-btn-primary" on:click=do_restart>"Restart now"</button> }.into_any() } else { view! { <span class="ss-muted">"Restart the server to apply."</span> }.into_any() }}
                 </div> } })}

@@ -112,7 +112,7 @@ pub fn Strip(
     view! {
         <div class="dg-strip">
             <section class="dg-strip-in" aria-label="Contact now" style=move || {
-                let border = if stalled() { "border-color: var(--warn-ink);" } else if transmitting.get() && qso.get().is_some() { "border-color: var(--bad-ink);" } else { "" };
+                let border = if stalled() { "box-shadow: inset 0 0 0 1.5px var(--warn-ink);" } else if transmitting.get() && qso.get().is_some() { "box-shadow: inset 0 0 0 1.5px var(--bad-ink);" } else { "" };
                 let rows = if qso.get().is_none() && best.get().is_none() && narrow.get() { " grid-template-rows: 1fr 0;" } else { "" };
                 format!("background: {};{border}{rows}", bg())
             }>

@@ -32,7 +32,6 @@ use wasm_bindgen::{Clamped, JsCast};
 fn mhz(hz: f64) -> String {
     format!("{:.3}", hz / 1e6)
 }
-const SM: &str = "height: 26px; padding: 0 9px; font-size: 12px";
 fn hhmm(iso: &str) -> String {
     iso_string(js_sys::Date::parse(iso))
         .chars()
@@ -286,7 +285,7 @@ fn LiveCard(s: Memo<SstvState>) -> impl IntoView {
                     {p.as_ref().map(|p| view! { <span class="ss-tag ss-info">{format!("{}, line {} of {}{}", p.name, p.lines, p.height, if p.shift.abs() >= 20.0 { format!(", {}{} Hz off", if p.shift > 0.0 { "+" } else { "" }, num(p.shift)) } else { String::new() })}</span> })}
                 </div>
                 {match p {
-                    Some(p) => view! { <img src=format!("/api/sstv/live.png?l={}", p.lines) alt=format!("{} picture coming in", p.name) width=p.width.to_string() height=p.height.to_string() style="width: 100%; max-width: 640px; height: auto; image-rendering: pixelated; background: #111; border-radius: 6px" /> }.into_any(),
+                    Some(p) => view! { <img src=format!("/api/sstv/live.png?l={}", p.lines) alt=format!("{} picture coming in", p.name) width=p.width.to_string() height=p.height.to_string() style="width: 100%; max-width: 640px; height: auto; image-rendering: pixelated; background: #111; border-radius: var(--radius-md)" /> }.into_any(),
                     None => view! { <p style="margin: 0; font-size: 13px; color: var(--muted)">"Waiting for a picture. Each one starts with its mode's VIS header; partial pictures are kept too."</p> }.into_any(),
                 }}
             </section> }) }}
@@ -354,7 +353,7 @@ fn Thumb(
     view! {
         <figure style="margin: 0; display: flex; flex-direction: column; gap: 4px">
             <a href=image_url(im.id) target="_blank" rel="noreferrer"><img src=image_url(im.id) alt=format!("{} {} {} UTC", im.name, if rx { "received" } else { "sent" }, hhmm(&im.at)) loading="lazy"
-                style=format!("width: 100%; aspect-ratio: {} / {}; object-fit: contain; object-position: top; background: #111; border-radius: 6px", im.width, im.height) /></a>
+                style=format!("width: 100%; aspect-ratio: {} / {}; object-fit: contain; object-position: top; background: #111; border-radius: var(--radius-md)", im.width, im.height) /></a>
             <figcaption style="font-size: 12px; display: flex; flex-direction: column; gap: 4px">
                 <span><b>{who}</b>{format!(" · {} · {} UTC{}", im.name, hhmm(&im.at), im.freq.filter(|f| *f != 0.0).map(|f| format!(" · {}", mhz(f))).unwrap_or_default())}</span>
                 <span style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center">
@@ -362,18 +361,18 @@ fn Thumb(
                     {(im.dir == "tx").then(|| im.state.clone().filter(|s| s != "done").map(|s| view! { <span class=if s == "error" { "ss-tag ss-bad" } else { "ss-tag ss-warn" }>{match s.as_str() { "stopped" => "Stopped".to_string(), "error" => "Did not go out".to_string(), o => o.to_string() }}</span> })).flatten()}
                     {match im.qso_id.filter(|q| *q != 0) {
                         Some(q) => view! { <A to=format!("/qso/{q}") class="ss-tag ss-good">"Logged"</A> }.into_any(),
-                        None if rx => view! { {move || (!logging.get()).then(|| view! { <button type="button" class="ss-btn" style=SM on:click=move |_| logging.set(true)>"Log"</button> })} }.into_any(),
+                        None if rx => view! { {move || (!logging.get()).then(|| view! { <button type="button" class="ss-btn ss-btn-sm" on:click=move |_| logging.set(true)>"Log"</button> })} }.into_any(),
                         None => ().into_any(),
                     }}
-                    {rx.then(|| view! { <button type="button" class="ss-btn" style=SM on:click=move |_| reply.run(imc.clone())>"Reply"</button> })}
+                    {rx.then(|| view! { <button type="button" class="ss-btn ss-btn-sm" on:click=move |_| reply.run(imc.clone())>"Reply"</button> })}
                 </span>
                 {move || logging.get().then(|| { let log = log.clone(); view! {
                     <span style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center">
-                        <input class="ss-input" aria-label="Their call" placeholder="Call" prop:value=move || call.get() on:input=move |e| call.set(value_of(&e)) style="width: 90px; height: 28px" />
-                        <input class="ss-input" aria-label="Report sent" title="Report sent" prop:value=move || sent.get() on:input=move |e| sent.set(value_of(&e)) style="width: 52px; height: 28px" />
-                        <input class="ss-input" aria-label="Report received" title="Report received" prop:value=move || rcvd.get() on:input=move |e| rcvd.set(value_of(&e)) style="width: 52px; height: 28px" />
-                        <button type="button" class="ss-btn ss-btn-primary" style=SM disabled=move || !valid_call(&call.get()) || call.get().trim().to_uppercase() == my_call.get() on:click=move |_| log()>"Log"</button>
-                        <button type="button" class="ss-btn" style=SM on:click=move |_| logging.set(false)>"Cancel"</button>
+                        <input class="ss-input ss-input-sm" aria-label="Their call" placeholder="Call" prop:value=move || call.get() on:input=move |e| call.set(value_of(&e)) style="width: 90px" />
+                        <input class="ss-input ss-input-sm" aria-label="Report sent" title="Report sent" prop:value=move || sent.get() on:input=move |e| sent.set(value_of(&e)) style="width: 52px" />
+                        <input class="ss-input ss-input-sm" aria-label="Report received" title="Report received" prop:value=move || rcvd.get() on:input=move |e| rcvd.set(value_of(&e)) style="width: 52px" />
+                        <button type="button" class="ss-btn ss-btn-sm ss-btn-primary" disabled=move || !valid_call(&call.get()) || call.get().trim().to_uppercase() == my_call.get() on:click=move |_| log()>"Log"</button>
+                        <button type="button" class="ss-btn ss-btn-sm" on:click=move |_| logging.set(false)>"Cancel"</button>
                     </span> } })}
             </figcaption>
         </figure>
@@ -585,23 +584,23 @@ fn CardMaker(
         <section id="sstv-card" class="ss-panel" aria-label="Send a picture" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
             <h2 style="margin: 0">"Send a picture"</h2>
             <Seg label="Card" value=kind options=pairs(&[("cq", "CQ"), ("reply", "Reply"), ("73", "73"), ("photo", "Photo")]) on_change=Callback::new(move |v| kind.set(v)) />
-            <canvas node_ref=canvas width=move || m.get().width.to_string() height=move || m.get().height.to_string() aria-label="The picture to send" style="width: 100%; height: auto; border-radius: 6px; background: #111"></canvas>
+            <canvas node_ref=canvas width=move || m.get().width.to_string() height=move || m.get().height.to_string() aria-label="The picture to send" style="width: 100%; height: auto; border-radius: var(--radius-md); background: #111"></canvas>
             {move || { let k = kind.get(); (k == "reply" || k == "73").then(|| view! {
                 <label style="display: flex; gap: 8px; align-items: center; font-size: 13px">"To "<input class="ss-input" prop:value=move || to.get() on:input=move |e| to.set(value_of(&e)) placeholder="Their call" style="width: 110px" />
                     {(k == "reply").then(|| view! { "Report "<input class="ss-input" prop:value=move || rst.get() on:input=move |e| rst.set(value_of(&e)) style="width: 60px" /> })}</label> }) }}
             {(0..3).map(|i| view! { <input class="ss-input" aria-label=format!("Line {}", i + 1) prop:value=move || lines.get()[i].clone() placeholder=format!("Line {}", i + 1) on:input=move |e| { let v = value_of(&e); lines.update(|l| l[i] = v); } /> }).collect_view()}
             <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center">
-                <button type="button" class=move || if photo.get().is_none() { "ss-btn ss-btn-primary" } else { "ss-btn" } style=SM on:click=move |_| photo.set(None)>"Plain"</button>
+                <button type="button" class=move || if photo.get().is_none() { "ss-btn ss-btn-sm ss-btn-primary" } else { "ss-btn ss-btn-sm" } on:click=move |_| photo.set(None)>"Plain"</button>
                 {move || photos.get().into_iter().map(|ph| { let id = ph.id; let name = ph.name.clone(); let name2 = ph.name.clone(); view! {
                     <span style="position: relative">
                         <img src=photo_url(id) alt=ph.name.clone() title=ph.name.clone() on:click=move |_| photo.set(Some(id)) style=move || format!("width: 48px; height: 38px; object-fit: cover; border-radius: 4px; cursor: pointer; outline: {}", if photo.get() == Some(id) { "2px solid var(--accent-ink)" } else { "none" }) />
-                        {move || (photo.get() == Some(id)).then(|| { let n = name.clone(); let n2 = name2.clone(); view! { <button type="button" class="ss-btn" aria-label=format!("Delete {n}") style="position: absolute; top: -8px; right: -8px; height: 20px; padding: 0 6px; font-size: 11px"
+                        {move || (photo.get() == Some(id)).then(|| { let n = name.clone(); let n2 = name2.clone(); view! { <button type="button" class="ss-btn ss-btn-xs" aria-label=format!("Delete {n}") style="position: absolute; top: -8px; right: -8px; padding: 0 6px"
                             on:click=move |_| { let n = n2.clone(); spawn_local(async move { if confirm(Ask { title: format!("Delete {n}?"), body: None, action: Some("Delete".into()), danger: true }).await { match delete_photo(id).await { Ok(_) => { photo.sset(None); load_photos.srun(()); } Err(e) => say(err_text(&e), Tone::Warn) } } }); }>"x"</button> } })}
                     </span> } }).collect_view()}
-                <label class="ss-btn" style=format!("{SM}; cursor: pointer")>"Add photo"<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden on:change=move |e| { let i: web_sys::HtmlInputElement = e.target().unwrap().unchecked_into(); let f = i.files().and_then(|l| l.get(0)); upload(f); i.set_value(""); } /></label>
+                <label class="ss-btn ss-btn-sm" style="cursor: pointer">"Add photo"<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden on:change=move |e| { let i: web_sys::HtmlInputElement = e.target().unwrap().unchecked_into(); let f = i.files().and_then(|l| l.get(0)); upload(f); i.set_value(""); } /></label>
             </div>
             <label style="display: flex; gap: 8px; align-items: center; font-size: 13px">"Mode"
-                <select class="ss-input flt" on:change=move |e| mode.set(value_of(&e))>
+                <select class="ss-input ss-input-sm flt" on:change=move |e| mode.set(value_of(&e))>
                     {move || s.get().modes.into_iter().filter(|x| x.send).map(|x| { let sel = x.id == m.get().id; view! { <option value=x.id.clone() selected=sel>{format!("{}, {} s, {}x{}", x.name, num(x.seconds), x.width, x.height)}</option> } }).collect_view()}
                 </select>
             </label>

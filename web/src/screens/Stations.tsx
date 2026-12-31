@@ -79,7 +79,7 @@ function ProfileCard({ s, sum, live, certs, qrz, onEdit }: { s: Station; sum?: S
     ? `Pulled from LoTW. Kept as history: no rig, antenna or power fields, nothing new can be logged to it, and nothing goes to LoTW again.${qrz?.linked ? ' Its QRZ logbook still gets the whole history.' : ''}`
     : `${live ? 'New QSOs are logged here.' : planned ? 'Takes over as the live profile on its first day.' : s.kind !== 'fixed' && !s.from && !s.to ? 'Not live: give it the days you will be out, and it takes over on those days.' : 'Not the current profile: its dates do not cover today.'}${s.rig || s.antenna ? ` ${[s.rig, s.antenna].filter(Boolean).join(' on ')}.` : ''}`;
   return (
-    <section className="ss-panel" aria-label={s.name} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12, borderColor: live ? 'var(--accent-ink)' : undefined }}>
+    <section className="ss-panel" aria-label={s.name} style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12, boxShadow: live ? 'inset 0 0 0 1.5px var(--accent-ink)' : undefined }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <h2 style={{ fontSize: 17, fontWeight: 700 }}>{s.name}</h2>
@@ -107,7 +107,7 @@ function MobilePosition({ s }: { s: Station }) {
     try { const p = await profilesApi.position(s.id, { grid: g, state, county, source: src }); setGrid(p.grid); setNote(`Now ${p.grid}${src === 'gps' ? ' from GPS' : ''}. New QSOs carry it.`); refresh(); } catch (e) { setNote((e as Error).message); }
   }
   return (
-    <form onSubmit={(e) => { e.preventDefault(); void save('typed'); }} style={{ display: 'flex', flexDirection: 'column', gap: 8, background: 'var(--sunken)', borderRadius: 10, padding: 10 }}>
+    <form onSubmit={(e) => { e.preventDefault(); void save('typed'); }} style={{ display: 'flex', flexDirection: 'column', gap: 8, background: 'var(--sunken)', borderRadius: 'var(--radius-lg)', padding: 10 }}>
       <span className="ss-label">Where you are now{s.here?.at ? ` · set ${s.here.at.slice(11, 16)} UTC ${s.here.at.slice(0, 10)}` : ''}</span>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
         <input className="ss-input m" aria-label="Grid now" value={grid} onChange={(e) => setGrid(e.target.value)} style={{ width: 90 }} />
@@ -115,8 +115,8 @@ function MobilePosition({ s }: { s: Station }) {
         <input className="ss-input" aria-label="County now" placeholder="County" value={county} onChange={(e) => setCounty(e.target.value)} style={{ flex: 1, minWidth: 90 }} />
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        <button className="ss-btn" type="submit" style={{ height: 30 }}>Set</button>
-        <button className="ss-btn" type="button" style={{ height: 30 }} onClick={() => gpsGrid().then((g) => { setGrid(g); return save('gps', g); }, (e: Error) => setNote(e.message))}>Use my location</button>
+        <button className="ss-btn ss-btn-sm" type="submit">Set</button>
+        <button className="ss-btn ss-btn-sm" type="button" onClick={() => gpsGrid().then((g) => { setGrid(g); return save('gps', g); }, (e: Error) => setNote(e.message))}>Use my location</button>
       </div>
       {note && <span role="status" style={{ fontSize: 12, color: 'var(--ink-2)' }}>{note}</span>}
     </form>
@@ -238,7 +238,7 @@ export default function Stations() {
 
       {warn.data?.warnings.map((w) => <div key={w.ids.join('|')} role="alert" className="ss-tag ss-warn" style={{ height: 'auto', padding: '8px 12px', fontSize: 13, whiteSpace: 'normal', lineHeight: 1.45 }}>{w.text}</div>)}
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 14, background: 'var(--sunken)', borderRadius: 12, padding: '12px 16px', fontSize: 13, color: 'var(--ink-2)', flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 14, background: 'var(--sunken)', borderRadius: 'var(--radius-lg)', padding: '12px 16px', fontSize: 13, color: 'var(--ink-2)', flexWrap: 'wrap' }}>
         <span className="ss-label">A profile sets</span>
         {narrow ? <span>{SETS.map((x, i) => (i && /^[A-Z][a-z]+(?=\s|$)/.test(x) ? x[0]!.toLowerCase() + x.slice(1) : x)).join(', ')}.</span>
           : SETS.map((x, i) => <Fragment key={x}>{i > 0 && <span style={{ color: 'var(--line-strong)' }}>·</span>}<span>{x}</span></Fragment>)}

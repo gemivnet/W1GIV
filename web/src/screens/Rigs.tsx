@@ -7,7 +7,7 @@ import { Link, useQueryState } from '../router';
 import { parseMhz, parseWatts, rigsApi, rigControllable, useAllRigStates, fmtFreq, fmtS, type Rig, type RigInput, type RigState, type Antenna } from '../api/rigs';
 
 const G = 'var(--data-green)', N = 'var(--line-strong)', Y = 'var(--data-orange)';
-const tile = { background: 'var(--sunken)', borderRadius: 10, padding: '10px 12px' } as const;
+const tile = { background: 'var(--sunken)', borderRadius: 'var(--radius-lg)', padding: '10px 12px' } as const;
 const fld = { display: 'flex', flexDirection: 'column', gap: 4 } as const;
 const MODES = ['USB', 'LSB', 'CW', 'CWR', 'AM', 'FM', 'RTTY', 'PKTUSB', 'PKTLSB', 'PKTFM'];
 
@@ -303,7 +303,7 @@ export default function Rigs() {
   const desc = sel ? [KIND[sel.kind], sel.maker && sel.model ? `${sel.maker} ${sel.model}` : sel.model, sel.maxPower ? `${sel.maxPower} W` : ''].filter(Boolean).join(' · ') : '';
 
   const liveBox = !sel ? null : sel.control === 'rigctld' && st?.status === 'online' && st.freq ? (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, background: 'var(--sunken)', borderRadius: 12, padding: '14px 16px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, background: 'var(--sunken)', borderRadius: 'var(--radius-lg)', padding: '14px 16px' }}>
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap' }}>
         <div><div className="ss-label">Frequency</div><div className="m" style={{ fontSize: 36, fontWeight: 500, letterSpacing: '-0.02em' }}>{fmtFreq(st.freq)}</div></div>
         {st.mode && <div><div className="ss-label">Mode</div><div style={{ fontSize: 18, fontWeight: 600, paddingBottom: 4 }}>{st.mode}</div></div>}
@@ -314,7 +314,7 @@ export default function Rigs() {
       <Tune key={sel.id} rig={sel} state={st} />
     </div>
   ) : (
-    <div style={{ background: 'var(--sunken)', borderRadius: 12, padding: '14px 16px', fontSize: 13, color: 'var(--ink-2)', lineHeight: 1.5 }}>
+    <div style={{ background: 'var(--sunken)', borderRadius: 'var(--radius-lg)', padding: '14px 16px', fontSize: 13, color: 'var(--ink-2)', lineHeight: 1.5 }}>
       {sel.kind === 'accessory' ? 'Logged as part of the chain.'
         : sel.control !== 'rigctld' ? 'Logged by name. Frequency and mode come from the QSO.'
         : !sel.rigctld ? 'This rig is set up for rigctld but has no address yet. Edit it and enter the address and port of the computer it is plugged into, for example shack-pc.lan:4532.'
@@ -410,23 +410,23 @@ export default function Rigs() {
                   <h2>Logging presets</h2><div style={{ flex: 1 }} />
                   {presetEdit ? (
                     <>
-                      <button className="ss-btn" style={{ height: 28 }} onClick={() => setPresetEdit(null)}>Cancel</button>
-                      <button className="ss-btn ss-btn-primary" style={{ height: 28 }} onClick={() => act(async () => {
+                      <button className="ss-btn ss-btn-sm" onClick={() => setPresetEdit(null)}>Cancel</button>
+                      <button className="ss-btn ss-btn-sm ss-btn-primary" onClick={() => act(async () => {
                         await rigsApi.update(sel.id, { preset: { antennaId: presetEdit.antennaId ? Number(presetEdit.antennaId) : null, power: presetEdit.power ? Number(presetEdit.power) : null } });
                         setPresetEdit(null);
                       }, 'Presets saved.')}>Save</button>
                     </>
-                  ) : <button className="ss-btn" style={{ height: 28 }} onClick={() => setPresetEdit({ antennaId: sel.preset.antennaId?.toString() ?? '', power: sel.preset.power?.toString() ?? '' })}>Edit</button>}
+                  ) : <button className="ss-btn ss-btn-sm" onClick={() => setPresetEdit({ antennaId: sel.preset.antennaId?.toString() ?? '', power: sel.preset.power?.toString() ?? '' })}>Edit</button>}
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 10 }}>
                   {presetEdit ? (
                     <>
                       <label style={{ ...tile, ...fld }}><span className="ss-label">Antenna</span>
-                        <select className="ss-input" style={{ height: 30, fontSize: 13 }} value={presetEdit.antennaId} onChange={(e) => setPresetEdit({ ...presetEdit, antennaId: e.target.value })}>
+                        <select className="ss-input ss-input-sm" value={presetEdit.antennaId} onChange={(e) => setPresetEdit({ ...presetEdit, antennaId: e.target.value })}>
                           <option value="">None</option>{antennas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                         </select></label>
                       <label style={{ ...tile, ...fld }}><span className="ss-label">Power (W)</span>
-                        <input className="ss-input m" style={{ height: 30, fontSize: 13 }} inputMode="decimal" value={presetEdit.power} onChange={(e) => setPresetEdit({ ...presetEdit, power: e.target.value })} /></label>
+                        <input className="ss-input ss-input-sm m" inputMode="decimal" value={presetEdit.power} onChange={(e) => setPresetEdit({ ...presetEdit, power: e.target.value })} /></label>
                     </>
                   ) : (
                     <>

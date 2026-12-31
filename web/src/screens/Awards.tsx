@@ -123,7 +123,7 @@ export default function Awards() {
         .aw-t th:first-child, .aw-t td:first-child { text-align: left; }
         .aw-states { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 6px; }
         @media (max-width: 560px) { .aw-states { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
-        .aw-cell { height: 34px; min-width: 0; padding: 0; border-radius: 7px; font-size: 12px; font-weight: 600; box-sizing: border-box; cursor: pointer; }
+        .aw-cell { height: 34px; min-width: 0; padding: 0; border-radius: var(--radius-md); font-size: 12px; font-weight: 600; box-sizing: border-box; cursor: pointer; }
         .aw-cell[aria-pressed=true] { outline: 2px solid var(--ink); outline-offset: 1px; }
         .aw-link { border: 0; background: none; padding: 0; font: inherit; font-weight: 500; color: var(--accent-ink); cursor: pointer; text-align: left; }
         .aw-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
@@ -194,7 +194,7 @@ export default function Awards() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px 8px', flexWrap: 'wrap' }}>
                   <h2>DXCC entities</h2>
                   <Seg label="DXCC status" value={DX_SHOW.some((x) => x.value === dxShow) ? dxShow : 'worked'} options={DX_SHOW} onChange={setDxShow} />
-                  <input className="ss-input" aria-label="Find an entity" placeholder="Find" value={find} onChange={(e) => setFind(e.target.value)} style={{ width: 120, height: 30 }} />
+                  <input className="ss-input ss-input-sm" aria-label="Find an entity" placeholder="Find" value={find} onChange={(e) => setFind(e.target.value)} style={{ width: 120 }} />
                   <div style={{ flex: 1 }} />
                   <span style={{ fontSize: 12, color: 'var(--muted)' }}>{n(missing ? missList.length : entities.length)} {(missing ? missList.length : entities.length) === 1 ? 'entity' : 'entities'}</span>
                 </div>

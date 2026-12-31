@@ -166,7 +166,7 @@ pub fn Imports(#[prop(into)] stamp: Signal<u32>, on_undone: Callback<()>) -> imp
         let soft = !shown.is_empty() || m.is_some();
         let n_rows = rows.len();
         view! {
-            <section aria-label="Imports" class=soft.then_some("soft") style=format!("padding: {}; font-size: 13px; display: flex; flex-direction: column; gap: 8px", if soft { "8px 12px" } else { "0" })>
+            <section aria-label="Imports" class=soft.then_some("ss-well") style=format!("padding: {}; font-size: 13px; display: flex; flex-direction: column; gap: 8px", if soft { "8px 12px" } else { "0" })>
                 {m.map(|(ok, t)| view! { <div role="status" style=(!ok).then_some("color: var(--warn-ink)")>{t}</div> })}
                 {shown.into_iter().enumerate().map(|(i, r)| { let r2 = r.clone(); let un = undo.clone(); let unassigned = r.by_station.get("unassigned").copied().unwrap_or(0);
                     view! { <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
@@ -176,7 +176,7 @@ pub fn Imports(#[prop(into)] stamp: Signal<u32>, on_undone: Callback<()>) -> imp
                             {if let Some(u) = &r.undone_at { format!(" Undone {}.", date(u)) } else if r.undo.remove == 0 { format!(" Nothing to undo.{}", if r.undo.kept.is_empty() { String::new() } else { format!(" {}", kept_words(&r.undo.kept)) }) } else { String::new() }}</span>
                         {(r.undone_at.is_none() && r.undo.remove > 0).then(|| view! { <button type="button" class="ss-btn" disabled=move || busy.get() != 0 on:click=move |_| un(r2.clone())>{move || if busy.get() == r.id { "Undoing…" } else { "Undo this import" }}</button> })}
                     </div> } }).collect_view()}
-                {(n_rows > 1 || !recent).then(|| view! { <button type="button" class="ss-btn" style="align-self: flex-start; height: 28px; font-size: 12px" aria-expanded=move || all.get().to_string() on:click=move |_| all.update(|a| *a = !*a)>{move || if all.get() { "Hide earlier imports".to_string() } else if recent { format!("Earlier imports ({})", n(n_rows as i64 - 1)) } else { "Past imports".to_string() }}</button> })}
+                {(n_rows > 1 || !recent).then(|| view! { <button type="button" class="ss-btn ss-btn-sm" style="align-self: flex-start" aria-expanded=move || all.get().to_string() on:click=move |_| all.update(|a| *a = !*a)>{move || if all.get() { "Hide earlier imports".to_string() } else if recent { format!("Earlier imports ({})", n(n_rows as i64 - 1)) } else { "Past imports".to_string() }}</button> })}
             </section> }.into_any()
     }
 }

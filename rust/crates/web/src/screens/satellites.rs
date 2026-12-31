@@ -241,7 +241,7 @@ fn TrackPanel(t: TrackState, reload: Callback<()>) -> impl IntoView {
             {t.up.is_some().then(|| view! {
                 <div style="display: flex; flex-direction: column; gap: 4px">
                     <span class="ss-label">"Passband offset "{if off >= 0.0 { "+" } else { "" }}{nstr(off)}" Hz"</span>
-                    <span style="display: flex; gap: 4px">{[-1000.0, -100.0, 100.0, 1000.0].into_iter().map(|d| view! { <button class="ss-btn ss-btn-xs" type="button" style="height: 26px" on:click=move |_| nudge(d)>{if d > 0.0 { "+" } else { "" }}{nstr(d)}</button> }).collect_view()}</span>
+                    <span style="display: flex; gap: 4px">{[-1000.0, -100.0, 100.0, 1000.0].into_iter().map(|d| view! { <button class="ss-btn ss-btn-xs" type="button" on:click=move |_| nudge(d)>{if d > 0.0 { "+" } else { "" }}{nstr(d)}</button> }).collect_view()}</span>
                 </div> })}
             <div style="flex: 1"></div>
             {(t.tx == Some(true) && is_tracking).then(|| view! { <span class="ss-tag ss-warn">"Holding while you transmit"</span> })}
@@ -558,7 +558,7 @@ pub fn Satellites() -> impl IntoView {
                         let id = p.id.clone();
                         let upcoming = js_sys::Date::parse(&p.aos) > now.get();
                         let big = if p.max_el >= 45.0 { "var(--good-ink)" } else if p.max_el >= 25.0 { "var(--ink)" } else { "var(--muted)" };
-                        view! { <div style=format!("display: flex; align-items: center; border-radius: 8px; flex: none; background: {}", if on { "var(--accent-soft)" } else { "transparent" })>
+                        view! { <div style=format!("display: flex; align-items: center; border-radius: var(--radius-md); flex: none; background: {}", if on { "var(--accent-soft)" } else { "transparent" })>
                             <button type="button" aria-pressed=on.to_string() on:click=move |_| sel_id.set(Some(id.clone()))
                                 style="flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 9px 4px 9px 10px; border: 0; font: inherit; text-align: left; cursor: pointer; color: var(--ink); background: transparent">
                                 <div style="width: 46px"><div class="m" style="font-size: 13px; font-weight: 600">{hhmm(&p.aos)}</div><div style="font-size: 11px; color: var(--muted)">"UTC"</div></div>

@@ -84,7 +84,7 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
 
   const run = (x: Item | undefined) => { if (!x) return; dlg.current?.close(); x.run(); };
   return (
-    <dialog ref={dlg} className="ss-dialog palette" aria-label="Search" onClose={() => { settle(); onClose(); }} onClick={(e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }}
+    <dialog ref={dlg} className="ss-palette" aria-label="Search" onClose={() => { settle(); onClose(); }} onClick={(e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }}
       onKeyDown={(e) => {
         e.stopPropagation();
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setAt((cur + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % Math.max(1, items.length)); } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); run(items[cur]); }
@@ -95,13 +95,13 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
           <input autoFocus value={text} onChange={(e) => { setText(e.target.value); setAt(0); }} placeholder="Page, callsign or name" aria-label="Page, callsign or name"
             role="combobox" aria-expanded="true" aria-controls={`${id}l`} aria-activedescendant={items.length ? `${id}${cur}` : undefined} aria-autocomplete="list"
             autoCapitalize="characters" autoCorrect="off" spellCheck={false}
-            style={{ flex: 1, minWidth: 0, height: 52, border: 0, outline: 'none', font: 'inherit', fontSize: 16, background: 'none', color: 'var(--ink)' }} />
+            className="ss-palette-input" style={{ flex: 1, minWidth: 0, padding: 0, border: 0 }} />
           <button type="button" className="ss-btn" onClick={() => dlg.current?.close()}>Close</button>
         </div>
-        <div ref={list} role="listbox" id={`${id}l`} aria-label="Results" style={{ overflowY: 'auto', padding: 6 }}>
+        <div ref={list} role="listbox" id={`${id}l`} aria-label="Results" className="ss-palette-list">
           {items.length === 0 && <div className="ss-empty">{found.for === t ? 'No page, call or name matches.' : 'Searching…'}</div>}
           {items.map((x, i) => (
-            <div key={x.key} id={`${id}${i}`} role="option" aria-selected={i === cur} className="pal-item" onMouseMove={() => { if (i !== cur) setAt(i); }} onClick={() => run(x)}>
+            <div key={x.key} id={`${id}${i}`} role="option" aria-selected={i === cur} className="ss-menu-item" onMouseMove={() => { if (i !== cur) setAt(i); }} onClick={() => run(x)}>
               <Icon name={x.icon} color="var(--muted)" />
               <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }} className={x.key.startsWith('c') ? 'm' : undefined}>{x.label}</span>
               {x.sub && <span className="ss-muted" style={{ fontSize: 12, marginLeft: 'auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{x.sub}</span>}

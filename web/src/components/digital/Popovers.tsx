@@ -14,8 +14,8 @@ function Pop({ label, text, title, children, open, setOpen }: { label: string; t
   }, [open, setOpen]);
   return (
     <div ref={ref} style={{ position: 'relative' }}>
-      <button type="button" className="ss-btn" aria-expanded={open} aria-label={label} title={title} onClick={() => setOpen(!open)} style={{ padding: '0 10px', fontSize: 12, height: 30 }}>{text}</button>
-      {open && <div className="dg-pop" role="dialog" aria-label={label}>{children}</div>}
+      <button type="button" className="ss-btn ss-btn-sm" aria-expanded={open} aria-label={label} title={title} onClick={() => setOpen(!open)} style={{ padding: '0 10px' }}>{text}</button>
+      {open && <div className="ss-pop-box dg-pop" role="dialog" aria-label={label}>{children}</div>}
     </div>
   );
 }
@@ -32,7 +32,7 @@ export function SoundsButton({ said, settings, set, audio, open, setOpen }: { sa
       {ALERT_KINDS.map((k) => (
         <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <label className="ss-check" style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1 }}><input type="checkbox" checked={settings.on[k]} onChange={(e) => set({ ...settings, on: { ...settings.on, [k]: e.target.checked } })} /><span>{ALERT_LABEL[k]}<span className="ss-muted" style={{ display: 'block', fontSize: 12 }}>{ALERT_SOUND[k]}</span></span></label>
-          <button type="button" className="ss-btn" style={{ height: 26, fontSize: 12, padding: '0 8px' }} aria-label={`Hear the sound for: ${ALERT_LABEL[k]}`} onClick={() => { unlockAudio(); if (!playTone(k, settings.volume)) setTimeout(() => playTone(k, settings.volume), 250); }}>Hear it</button>
+          <button type="button" className="ss-btn ss-btn-sm" style={{ padding: '0 8px' }} aria-label={`Hear the sound for: ${ALERT_LABEL[k]}`} onClick={() => { unlockAudio(); if (!playTone(k, settings.volume)) setTimeout(() => playTone(k, settings.volume), 250); }}>Hear it</button>
         </div>
       ))}
       <label style={{ display: 'flex', alignItems: 'center', gap: 10 }}>Volume<input type="range" min={0} max={100} step={5} aria-label="Volume" value={Math.round(settings.volume * 100)} onChange={(e) => set({ ...settings, volume: Number(e.target.value) / 100 })} style={{ flex: 1 }} /><span className="m ss-muted" style={{ fontSize: 12, width: 36, textAlign: 'right' }}>{Math.round(settings.volume * 100)}%</span></label>

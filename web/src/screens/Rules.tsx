@@ -52,7 +52,7 @@ function Text({ text, resolve }: { text: string; resolve: (ref: string) => strin
 
 function Table({ b, resolve }: { b: Extract<Block, { k: 'table' }>; resolve: (ref: string) => string | null }) {
   return (
-    <div style={{ overflowX: 'auto', border: '1px solid var(--line)', borderRadius: 10, margin: '6px 0 10px' }}>
+    <div style={{ overflowX: 'auto', border: '1px solid var(--line)', borderRadius: 'var(--radius-lg)', margin: '6px 0 10px' }}>
       <table className="ss-table" style={{ fontSize: 13 }}>
         {b.head.length > 0 && <thead>{b.head.map((r, i) => <tr key={i}>{r.map((c, j) => <th key={j} style={{ whiteSpace: 'normal' }}><Text text={c} resolve={resolve} /></th>)}</tr>)}</thead>}
         <tbody>{b.rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j} className={j ? 'm' : undefined} style={{ whiteSpace: 'normal' }}><Text text={c} resolve={resolve} /></td>)}</tr>)}</tbody>
@@ -102,7 +102,7 @@ export default function Rules() {
                 <div className="ss-label">{hits.hits.length} {hits.hits.length === 1 ? 'section' : 'sections'}</div>
                 {hits.hits.map((h) => (
                   <Link key={h.num} to={`/rules?s=${encodeURIComponent(h.num)}&q=${encodeURIComponent(term)}`} aria-current={h.num === num ? 'true' : undefined}
-                    style={{ textDecoration: 'none', color: 'var(--ink)', display: 'block', padding: '6px 8px', borderRadius: 8, background: h.num === num ? 'var(--accent-soft)' : 'transparent' }}>
+                    style={{ textDecoration: 'none', color: 'var(--ink)', display: 'block', padding: '6px 8px', borderRadius: 'var(--radius-md)', background: h.num === num ? 'var(--accent-soft)' : 'transparent' }}>
                     <div style={{ fontSize: 13, fontWeight: 600 }}><span className="m">{title(h.num)}</span> {h.heading}</div>
                     {h.snippet && <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>{h.snippet}</div>}
                   </Link>
@@ -117,7 +117,7 @@ export default function Rules() {
               <div className="ss-label" style={{ marginBottom: 4 }}>{p.id === 'Appendix' ? 'Appendix' : `Subpart ${p.id}`}: {p.title}</div>
               {p.sections.map((x) => (
                 <Link key={x.num} to={`/rules?s=${encodeURIComponent(x.num)}`} aria-current={x.num === num ? 'true' : undefined}
-                  style={{ display: 'flex', gap: 8, padding: '4px 8px', borderRadius: 7, textDecoration: 'none', fontSize: 13, color: x.reserved ? 'var(--muted)' : 'var(--ink)', fontWeight: x.num === num ? 600 : 400, background: x.num === num ? 'var(--accent-soft)' : 'transparent' }}>
+                  style={{ display: 'flex', gap: 8, padding: '4px 8px', borderRadius: 'var(--radius-md)', textDecoration: 'none', fontSize: 13, color: x.reserved ? 'var(--muted)' : 'var(--ink)', fontWeight: x.num === num ? 600 : 400, background: x.num === num ? 'var(--accent-soft)' : 'transparent' }}>
                   <span className="m" style={{ flex: 'none', minWidth: x.num.startsWith('Appendix') ? 0 : 52 }}>{x.num.startsWith('Appendix') ? 'App. 1' : x.num}</span>
                   <span>{x.heading.replace(/\.$/, '')}</span>
                 </Link>
@@ -146,14 +146,14 @@ export default function Rules() {
               <a className="ss-btn" href={sec.ecfrUrl} target="_blank" rel="noreferrer">View on ecfr.gov</a>
             </div>
             {sec.note.trim() && (
-              <aside role="note" aria-label="Station note" style={{ background: 'var(--info-soft)', border: '1px solid var(--info-ink)', borderRadius: 10, padding: '10px 14px', fontSize: 14, color: 'var(--ink)' }}>
+              <aside role="note" aria-label="Station note" style={{ background: 'var(--info-soft)', borderRadius: 'var(--radius-lg)', padding: '10px 14px', fontSize: 14, color: 'var(--ink)' }}>
                 <div className="ss-label" style={{ color: 'var(--info-ink)', marginBottom: 3 }}>For this station</div>
                 {sec.note}
               </aside>
             )}
             <div style={{ fontSize: 14, lineHeight: 1.55, color: 'var(--ink)' }}>
               {sec.blocks.map((b, i) => b.k === 'table' ? <Table key={i} b={b} resolve={resolve} />
-                : b.k === 'note' ? <div key={i} className="soft" style={{ padding: '8px 12px', margin: '6px 0', fontSize: 13, color: 'var(--ink-2)' }}><Text text={b.text} resolve={resolve} /></div>
+                : b.k === 'note' ? <div key={i} className="ss-well" style={{ padding: '8px 12px', margin: '6px 0', fontSize: 13, color: 'var(--ink-2)' }}><Text text={b.text} resolve={resolve} /></div>
                 : <p key={i} style={{ margin: '0 0 8px', paddingLeft: b.level * 22 }}><Text text={b.text} resolve={resolve} /></p>)}
             </div>
             {sec.citation && <div className="m" style={{ fontSize: 12, color: 'var(--muted)', borderTop: '1px solid var(--line)', paddingTop: 10 }}>{sec.citation}</div>}

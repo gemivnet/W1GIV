@@ -36,7 +36,7 @@ function Advice({ c, onChange }: { c: Card; onChange: () => void }) {
           {a.alternatives.length > 0 && <span style={{ fontSize: 12, color: 'var(--muted)' }}>an alternative to a card</span>}
         </div>
       )}
-      {a.manager && !c.via && <div style={{ fontSize: 12 }}>QSL via <CallLink call={a.manager} /> on QRZ. <button type="button" className="ss-btn" style={{ height: 24, fontSize: 12, padding: '0 8px' }} onClick={() => void qslApi.update(c.id, { route: 'manager', via: a.manager! }).then(onChange)}>Use the manager</button></div>}
+      {a.manager && !c.via && <div style={{ fontSize: 12 }}>QSL via <CallLink call={a.manager} /> on QRZ. <button type="button" className="ss-btn ss-btn-xs" style={{ padding: '0 8px' }} onClick={() => void qslApi.update(c.id, { route: 'manager', via: a.manager! }).then(onChange)}>Use the manager</button></div>}
       {c.route !== 'bureau' && (
         <div>
           <div className="ss-label" style={{ marginBottom: 4 }}>Mail to{a.address && a.address.to !== c.qso.call ? ` ${a.address.to}` : ''}</div>
@@ -66,9 +66,9 @@ function CardDetail({ c, onChange }: { c: Card; onChange: () => void }) {
         <span style={{ fontSize: 12, color: 'var(--muted)' }}>{title(c.entity ?? '')}</span>
       </div>
       {c.scans.length > 0 ? (
-        <a href={qslApi.scanUrl(c.scans[0]!)} target="_blank" rel="noreferrer"><img src={qslApi.scanUrl(c.scans[0]!)} alt={`QSL card from ${c.qso.call}`} style={{ width: '100%', borderRadius: 10, border: '1px solid var(--line)' }} /></a>
+        <a href={qslApi.scanUrl(c.scans[0]!)} target="_blank" rel="noreferrer"><img src={qslApi.scanUrl(c.scans[0]!)} alt={`QSL card from ${c.qso.call}`} style={{ width: '100%', borderRadius: 'var(--radius-lg)', border: '1px solid var(--line)' }} /></a>
       ) : (
-        <div style={{ borderRadius: 10, background: 'var(--sunken)', border: '1px dashed var(--line-strong)', padding: 12, fontSize: 12, color: 'var(--muted)', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 3 }}>
+        <div style={{ borderRadius: 'var(--radius-lg)', background: 'var(--sunken)', border: '1px dashed var(--line-strong)', padding: 12, fontSize: 12, color: 'var(--muted)', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 3 }}>
           <span style={{ fontWeight: 600, color: 'var(--ink-2)' }}>Back of the card</span>
           <span className="m">{c.qso.call} · {c.qso.ts.slice(0, 10)} {c.qso.ts.slice(11, 16)} UTC · {c.qso.freq ? Number(c.qso.freq).toFixed(3) : band(c.qso.band)} {c.qso.mode}{c.qso.rstSent ? ` · ${c.qso.rstSent}` : ''}</span>
         </div>
@@ -138,17 +138,17 @@ function ScanInbox({ onChange }: { onChange: () => void }) {
             {s.call ? <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}><CallLink call={s.call} style={{ color: 'var(--ink)' }} />
               <button type="button" title="Change the call" onClick={() => void qslApi.setScanCall(s.id, '').then(scans.reload)} style={{ fontSize: 12, border: 0, background: 'none', padding: 0, cursor: 'pointer', color: 'var(--accent-ink)' }}>Change</button></span> : (
               <form onSubmit={(e) => { e.preventDefault(); void setCall(s.id); }} style={{ display: 'flex', gap: 6 }}>
-                <input className="ss-input m" placeholder="Call on the card" aria-label="Call on the card" value={calls[s.id] ?? ''} onChange={(e) => setCalls({ ...calls, [s.id]: e.target.value.toUpperCase() })} style={{ flex: 1, height: 30 }} />
-                <button className="ss-btn" type="submit" style={{ height: 30 }}>Find</button>
+                <input className="ss-input ss-input-sm m" placeholder="Call on the card" aria-label="Call on the card" value={calls[s.id] ?? ''} onChange={(e) => setCalls({ ...calls, [s.id]: e.target.value.toUpperCase() })} style={{ flex: 1 }} />
+                <button className="ss-btn ss-btn-sm" type="submit">Find</button>
               </form>
             )}
             {s.call && (s.candidates.length === 0 ? <span style={{ fontSize: 12, color: 'var(--muted)' }}>No QSO with {s.call} in the log.</span> : s.candidates.map((q) => (
-              <button key={q.qsoId} className="ss-btn" type="button" style={{ height: 28, fontSize: 12, justifyContent: 'flex-start' }} onClick={() => void qslApi.match(s.id, q.qsoId).then(() => { scans.reload(); onChange(); })}>
+              <button key={q.qsoId} className="ss-btn ss-btn-sm" type="button" style={{ justifyContent: 'flex-start' }} onClick={() => void qslApi.match(s.id, q.qsoId).then(() => { scans.reload(); onChange(); })}>
                 Match {q.ts.slice(0, 10)} · {band(q.band)} {q.mode}
               </button>
             )))}
           </div>
-          <button className="ss-btn" type="button" aria-label="Delete scan" style={{ height: 28, fontSize: 12 }} onClick={() => void qslApi.dropScan(s.id).then(scans.reload)}>Delete</button>
+          <button className="ss-btn ss-btn-sm" type="button" aria-label="Delete scan" onClick={() => void qslApi.dropScan(s.id).then(scans.reload)}>Delete</button>
         </div>
       ))}
     </section>
@@ -243,7 +243,7 @@ function Paper() {
                         {x.via && narrow && x.advice.paper !== false && <span className="m" style={{ fontSize: 11, color: 'var(--ink-2)' }}>via {x.via}</span>}
                         <Alternatives a={x.advice} />
                       </div></td>
-                      <td><button className="ss-btn" type="button" style={{ height: 26, fontSize: 12, padding: narrow ? '0 8px' : undefined }} onClick={() => void (async () => {
+                      <td><button className="ss-btn ss-btn-sm" type="button" style={{ padding: narrow ? '0 8px' : undefined }} onClick={() => void (async () => {
                         const why = [x.advice.paper === false ? `${x.call} says on QRZ that they do not return paper cards.` : '', (x as { fromCall?: boolean }).fromCall ? 'The entity comes from the callsign only.' : ''].filter(Boolean).join(' ');
                         if (why && !(await confirmAsk({ title: 'Queue a card anyway?', body: why, action: 'Queue a card' }))) return;
                         void qslApi.queue({ qsoId: x.qsoId, reason: x.reason, route: x.route, via: x.via }).then(reload);
@@ -358,8 +358,8 @@ function Lotw() {
           <div style={{ display: 'flex', alignItems: 'center', padding: '10px 14px', fontSize: 12, color: 'var(--muted)', gap: 10, flexWrap: 'wrap' }}>
             <span>Showing {n(page * PAGE + 1)}–{n(Math.min((page + 1) * PAGE, list.data.total))} of {n(list.data.total)}</span>
             <div style={{ flex: 1 }} />
-            <button className="ss-btn" style={{ height: 28 }} disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
-            <button className="ss-btn" style={{ height: 28 }} disabled={(page + 1) * PAGE >= list.data.total} onClick={() => setPage(page + 1)}>Next</button>
+            <button className="ss-btn ss-btn-sm" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
+            <button className="ss-btn ss-btn-sm" disabled={(page + 1) * PAGE >= list.data.total} onClick={() => setPage(page + 1)}>Next</button>
           </div>
         )}
       </section>

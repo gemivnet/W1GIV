@@ -320,7 +320,7 @@ pub fn Spots() -> impl IntoView {
                                     <td><span class=cls title=ytitle.clone()>{w_label.clone()}</span>{(!also2.is_empty()).then(|| view! { <div style="font-size: 11px; color: var(--muted)">{also2.clone()}</div> })}</td> })}
                                 <td>{view! { <crate::components::spots::TuneWorkButtons tw=tw call=s.call.clone() khz=s.freq mode=s.mode.clone() /> }}</td></tr> }
                         }).collect_view();
-                        let more = (len > shown.get()).then(|| view! { <div style="display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted)">"Showing "{shown.get()}" of "{len}<button class="ss-btn" type="button" style="height: 28px" on:click=move |_| shown.update(|s| *s += PAGE)>"Show more"</button></div> });
+                        let more = (len > shown.get()).then(|| view! { <div style="display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted)">"Showing "{shown.get()}" of "{len}<button class="ss-btn ss-btn-sm" type="button" on:click=move |_| shown.update(|s| *s += PAGE)>"Show more"</button></div> });
                         view! { <div style="overflow-x: auto">
                             <style>".sp-t tr { background: var(--surface); } .sp-t tr.hot { background: var(--accent-soft); } .sp-t th, .sp-t td { padding: 7px 8px; white-space: normal; }
                               .sp-t th:first-child, .sp-t td:first-child { padding-left: 14px; }

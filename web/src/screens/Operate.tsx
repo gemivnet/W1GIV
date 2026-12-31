@@ -411,17 +411,17 @@ export default function Operate() {
             </div>}
             <form hidden={when === 'past'} onSubmit={(e) => void submit(e)} style={{ ...(when === 'past' ? { display: 'none' } : { display: 'grid' }), flex: '1 1 380px', minWidth: 0, gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 12, alignItems: 'start' }}>
               {target && !tuned && !offAir && (
-                <div style={{ gridColumn: 'span 4', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', background: 'var(--warn-soft)', border: '2px solid var(--warn-ink)', borderRadius: 10, padding: '12px 14px', fontSize: 15 }}>
+                <div style={{ gridColumn: 'span 4', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', background: 'var(--warn-soft)', border: '2px solid var(--warn-ink)', borderRadius: 'var(--radius-lg)', padding: '12px 14px', fontSize: 15 }}>
                   <button type="button" className="ss-btn ss-btn-primary" style={{ height: 38, fontSize: 15 }} disabled={!online} onClick={() => tuneTo(target)}>Tune to {target.label}</button>
                   <span>{online ? <>The radio is on <b>{freqLabel} {md}</b>.{apart ? ' Nothing is logged until you tune or dismiss this.' : ''}</> : 'Waiting for the radio.'}</span><div style={{ flex: 1 }} />
-                  <button type="button" className="ss-btn" style={{ height: 26 }} onClick={() => setTarget(undefined)}>Dismiss</button>
+                  <button type="button" className="ss-btn ss-btn-sm" onClick={() => setTarget(undefined)}>Dismiss</button>
                 </div>
               )}
               {aside && (
                 <div style={{ gridColumn: 'span 4', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
                   <span style={muted}>What you had typed for {aside.f.call} was set aside.</span>
-                  <button type="button" className="ss-btn" style={{ height: 26 }} onClick={() => { setF(aside.f); setSent(aside.sent); setRcvd(aside.rcvd); typed.current = true; auto.current = {}; setAside(undefined); }}>Put it back</button>
-                  <button type="button" className="ss-btn" style={{ height: 26 }} onClick={() => setAside(undefined)}>Drop it</button>
+                  <button type="button" className="ss-btn ss-btn-sm" onClick={() => { setF(aside.f); setSent(aside.sent); setRcvd(aside.rcvd); typed.current = true; auto.current = {}; setAside(undefined); }}>Put it back</button>
+                  <button type="button" className="ss-btn ss-btn-sm" onClick={() => setAside(undefined)}>Drop it</button>
                 </div>
               )}
               <label style={{ gridColumn: 'span 2', display: 'flex', flexDirection: 'column', gap: 5 }}><span className="ss-label">Callsign</span>
@@ -442,17 +442,17 @@ export default function Operate() {
                       <input className="ss-input m" aria-label="Frequency in MHz" placeholder="MHz" inputMode="decimal" value={mhzText ?? (logMhz === null ? '' : String(logMhz))}
                         onChange={(e) => { setMhzText(e.target.value); const v = parseMhz(e.target.value); if (otherRig) { setHand((h) => ({ ...h, mhz: v })); return; } if (v !== null) setMhz(v); setKnown(v !== null ? 'hand' : false); }} onBlur={() => setMhzText(undefined)}
                         style={{ height: 28, width: 96, fontSize: 13, ...(logMhz !== null ? {} : { borderColor: 'var(--warn-ink)' }) }} />
-                      <select className="ss-input" aria-label="Mode to log" value={logMd} onChange={(e) => { const m = e.target.value as ModeKey; if (otherRig) setHand((h) => ({ ...h, md: m })); else pickMode(m); }} style={{ height: 28, width: 'auto', fontSize: 12, padding: '0 28px 0 6px' }}>
+                      <select className="ss-input ss-input-sm" aria-label="Mode to log" value={logMd} onChange={(e) => { const m = e.target.value as ModeKey; if (otherRig) setHand((h) => ({ ...h, md: m })); else pickMode(m); }} style={{ width: 'auto', padding: '0 28px 0 6px' }}>
                         {MODES.map((m) => <option key={m}>{m}</option>)}
                       </select>
                     </span>}
                 <span className="ss-tag">{logMhz === null ? 'No frequency yet' : logBand ? band(logBand.adif) : 'Out of band'}</span>
                 {logMd === 'DATA'
-                  ? <select className="ss-input" aria-label="Data mode" value={dataMode} onChange={(e) => { setDataMode(e.target.value); localStorage.setItem('operate.dataMode', e.target.value); }} style={{ height: 26, width: 'auto', fontSize: 12, padding: '0 28px 0 6px' }}>
+                  ? <select className="ss-input ss-input-sm" aria-label="Data mode" value={dataMode} onChange={(e) => { setDataMode(e.target.value); localStorage.setItem('operate.dataMode', e.target.value); }} style={{ width: 'auto', padding: '0 28px 0 6px' }}>
                       {DATA_MODES.map((m) => <option key={m}>{m}</option>)}
                     </select>
                   : online && !otherRig && <span className="ss-tag">{md}</span>}
-                <button type="button" className="ss-btn ss-btn-sm" style={{ height: 26 }} aria-expanded={mineOpen} onClick={() => setMineOpen(!mineOpen)}>{[mine.rig || rigName, mine.power && `${mine.power} W`, mine.antenna].filter(Boolean).join(' · ')}<Icon name="chevron" size={10} color="var(--muted)" width={2.4} /></button>
+                <button type="button" className="ss-btn ss-btn-sm" aria-expanded={mineOpen} onClick={() => setMineOpen(!mineOpen)}>{[mine.rig || rigName, mine.power && `${mine.power} W`, mine.antenna].filter(Boolean).join(' · ')}<Icon name="chevron" size={10} color="var(--muted)" width={2.4} /></button>
                 <span className="ss-tag" title="Where this QSO is logged">{logTo}</span>
                 <div style={{ flex: 1 }} />
                 <button className="ss-btn" type="button" onClick={() => { clear(); setNote(undefined); setTarget(undefined); }}>Clear</button>
@@ -466,7 +466,7 @@ export default function Operate() {
                 <div role="status" className={note.ok ? 'ss-tag ss-good' : 'ss-tag ss-bad'} style={{ gridColumn: 'span 4', height: 'auto', minHeight: 28, padding: '5px 10px', whiteSpace: 'normal', justifySelf: 'start' }}>{note.text}{note.id !== undefined && <Link to={`/qso/${note.id}`}>Open it</Link>}</div>
               )}
             </form>
-            <div aria-live="polite" style={{ flex: '0 1 250px', minWidth: 0, background: 'var(--sunken)', borderRadius: 12, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 9 }}>
+            <div aria-live="polite" style={{ flex: '0 1 250px', minWidth: 0, background: 'var(--sunken)', borderRadius: 'var(--radius-lg)', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 9 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <span className="ss-label">Lookup</span>
                 {lookCall.length >= 3 && worked.data && (worked.data.total > 0
@@ -481,7 +481,7 @@ export default function Operate() {
                     {L?.photo && (
                       <a href={L.photo} target="_blank" rel="noreferrer" title="QRZ photo, full size" style={{ flex: 'none' }}>
                         <img src={L.photo} alt={`${lookCall} on QRZ`} referrerPolicy="no-referrer" loading="lazy"
-                          style={{ width: 48, height: 48, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--line)', display: 'block', background: 'var(--line)' }} />
+                          style={{ width: 48, height: 48, objectFit: 'cover', borderRadius: 'var(--radius-md)', border: '1px solid var(--line)', display: 'block', background: 'var(--line)' }} />
                       </a>
                     )}
                     <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -594,7 +594,7 @@ export default function Operate() {
               <>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 8 }}>
                   {([['SFI', solar.data.sfi], ['A', solar.data.a], ['K', solar.data.k]] as const).map(([k, v]) => (
-                    <div key={k} style={{ background: 'var(--sunken)', borderRadius: 10, padding: '8px 10px' }}><div className="ss-label">{k}</div><div className="m" style={{ fontSize: 20, fontWeight: 600 }}>{v ?? '?'}</div></div>
+                    <div key={k} style={{ background: 'var(--sunken)', borderRadius: 'var(--radius-lg)', padding: '8px 10px' }}><div className="ss-label">{k}</div><div className="m" style={{ fontSize: 20, fontWeight: 600 }}>{v ?? '?'}</div></div>
                   ))}
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: '6px 10px', fontSize: 12, alignItems: 'center' }}>

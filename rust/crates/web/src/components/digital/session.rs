@@ -73,7 +73,7 @@ pub fn SessionCard(
                                         <span style=format!("color: {}", if t.outcome == "worked" { "var(--good-ink)" } else { "var(--ink-2)" })>
                                             {t.tail.unwrap_or(false).then(|| view! { <span class="ss-tag" style="margin-right: 6px; font-size: 11px" title="Called as their contact with someone else ended">"Tail"</span> })}
                                             {try_text(&t.call, &t.text)}
-                                            {log.then(|| view! { " "<button class="ss-btn" style="min-height: 26px; padding: 0 8px; font-size: 12px" on:click=move |_| on_log.run(call.clone())>"Log it"</button> })}
+                                            {log.then(|| view! { " "<button class="ss-btn ss-btn-sm" style="padding: 0 8px" on:click=move |_| on_log.run(call.clone())>"Log it"</button> })}
                                         </span>
                                     </div> }
                             }).collect_view()}

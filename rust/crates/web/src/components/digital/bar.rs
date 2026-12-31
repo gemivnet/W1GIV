@@ -66,7 +66,7 @@ pub fn PeriodClock(
     view! {
         <div title=move || format!("{} period: {} s. This one is {}.", mode.get(), num(len() / 1000.0), if even() { "even (1st)" } else { "odd (2nd)" }) style="display: flex; align-items: center; gap: 8px; flex: 1 1 130px; min-width: 120px; max-width: 260px">
             <span class="m" style=move || format!("font-size: 13px; font-weight: 600; color: {}; width: 30px; text-align: right", color())>{move || format!("{}s", num(left()))}</span>
-            <div style="flex: 1; height: 8px; background: var(--sunken); border-radius: 4px; overflow: hidden; min-width: 30px">
+            <div style="flex: 1; height: 8px; background: var(--line); border-radius: var(--radius-sm); overflow: hidden; min-width: 30px">
                 <div style=move || format!("width: 100%; height: 100%; background: {}; transform-origin: left; transform: scaleX({})", color(), into() / len())></div>
             </div>
             <span class="m" style="font-size: 11px; color: var(--muted); width: 24px">{move || if transmitting.get() { "TX" } else if even() { "1st" } else { "2nd" }}</span>
@@ -358,7 +358,7 @@ pub fn ActionBar(
     };
     let cq_btn = move || -> AnyView {
         if running.get() && cq_armed.get().is_none() {
-            return view! { <button class="ss-btn" on:click=move |_| on_stop_cq.run(()) style="border-color: var(--warn-ink); color: var(--warn-ink); font-weight: 600" title="Calling CQ again after each contact. This stops it; a contact under way is finished.">"Stop CQ"</button> }.into_any();
+            return view! { <button class="ss-btn" on:click=move |_| on_stop_cq.run(()) style="box-shadow: inset 0 0 0 1.5px var(--warn-ink); color: var(--warn-ink); font-weight: 600" title="Calling CQ again after each contact. This stops it; a contact under way is finished.">"Stop CQ"</button> }.into_any();
         }
         let armed = cq_armed.get();
         let title = if rig_offline() {
@@ -375,7 +375,7 @@ pub fn ActionBar(
         };
         view! {
             <button class="ss-btn ss-btn-primary" disabled=move || !online.get() || cq.get().is_empty() || rig_offline() on:click=move |_| on_cq.run(())
-                style=if armed.is_some() { "background: var(--warn-ink); border-color: var(--warn-ink); color: var(--surface)" } else { "" } title=title>{match &armed { Some(a) => format!("Drop {a}?"), None => "Call CQ".to_string() }}</button>
+                style=if armed.is_some() { "background: var(--warn-ink); color: var(--surface)" } else { "" } title=title>{match &armed { Some(a) => format!("Drop {a}?"), None => "Call CQ".to_string() }}</button>
         }.into_any()
     };
     let halt = move || view! { <button class="ss-btn ss-btn-delete dg-halt" on:click=move |_| on_halt.run(()) title="Stop transmitting now (Esc)" style="padding: 0 16px">"Halt TX"</button> };

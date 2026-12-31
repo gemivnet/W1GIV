@@ -23,7 +23,7 @@ export function QsoCard({ inst, data, advanced, act }: { inst: WInstance; data: 
         {st && <span className={st.transmitting ? 'ss-tag ss-bad' : st.txEnabled ? 'ss-tag ss-warn' : 'ss-tag'}>{st.transmitting ? 'Transmitting' : st.txEnabled ? 'TX enabled' : 'TX off'}</span>}
       </div>
       {st && (advanced || st.dxCall || st.txMessage || st.txWatchdog) && (
-        <div className="m" style={{ background: 'var(--sunken)', borderRadius: 10, padding: '10px 12px', fontSize: 12, lineHeight: 1.7, color: 'var(--ink-2)' }}>
+        <div className="m" style={{ background: 'var(--sunken)', borderRadius: 'var(--radius-lg)', padding: '10px 12px', fontSize: 12, lineHeight: 1.7, color: 'var(--ink-2)' }}>
           {advanced ? <div>RX {st.rxDf} Hz · TX {st.txDf} Hz{st.report ? ` · report ${st.report}` : ''}</div>  : st.report && st.dxCall ? <div>Report {st.report}</div> : null}
           {/* WSJT-X reports the message sent last until the next transmission starts: it is not the next one */}
           {st.txMessage && (st.transmitting ? <div style={{ color: 'var(--bad-ink)' }}>Now: {st.txMessage}</div> : <div style={{ color: 'var(--muted)' }}>Last sent: {st.txMessage}</div>)}
@@ -31,7 +31,7 @@ export function QsoCard({ inst, data, advanced, act }: { inst: WInstance; data: 
           {advanced && st.config && <div style={{ color: 'var(--muted)' }}>Configuration {st.config}{st.deCall ? <> · <CallLink call={st.deCall} style={{ fontWeight: 400 }} /> {st.deGrid}</> : ''}</div>}
         </div>
       )}
-      {note && <div role={note.level === 'bad' ? 'alert' : 'status'} style={{ fontSize: 12, fontWeight: note.level === 'bad' ? 600 : 400, color: note.level === 'bad' ? 'var(--bad-ink)' : note.level === 'warn' ? 'var(--warn-ink)' : 'var(--ink-2)', background: note.level === 'bad' ? 'var(--bad-soft)' : note.level === 'warn' ? 'var(--warn-soft)' : 'var(--sunken)', borderRadius: 8, padding: '6px 10px' }}>{note.text}</div>}
+      {note && <div role={note.level === 'bad' ? 'alert' : 'status'} style={{ fontSize: 12, fontWeight: note.level === 'bad' ? 600 : 400, color: note.level === 'bad' ? 'var(--bad-ink)' : note.level === 'warn' ? 'var(--warn-ink)' : 'var(--ink-2)', background: note.level === 'bad' ? 'var(--bad-soft)' : note.level === 'warn' ? 'var(--warn-soft)' : 'var(--sunken)', borderRadius: 'var(--radius-md)', padding: '6px 10px' }}>{note.text}</div>}
       {inst.notices && inst.notices.length > 0 && (
         <details style={{ fontSize: 12, color: 'var(--ink-2)' }}>
           <summary style={{ cursor: 'pointer', color: 'var(--muted)' }}>What the server did ({inst.notices.length})</summary>
@@ -42,7 +42,7 @@ export function QsoCard({ inst, data, advanced, act }: { inst: WInstance; data: 
       )}
       <Meter inst={inst} data={data} />
       <div style={row}>
-        <button className="ss-btn" onClick={() => void act(wsjtxApi.halt(inst.id, true), 'Auto TX turned off in WSJT-X. A transmission under way finishes.')} title="No more transmissions after this one">Stop auto TX</button>
+        <button className="ss-btn" style={{ boxShadow: 'inset 0 0 0 1px var(--line-strong)' }} onClick={() => void act(wsjtxApi.halt(inst.id, true), 'Auto TX turned off in WSJT-X. A transmission under way finishes.')} title="No more transmissions after this one">Stop auto TX</button>
         <button className="ss-btn" disabled={!inst.online || !st?.dialHz} title="Posts one spot of your signal (dial plus audio offset) to the DX cluster: at most once per band every 15 minutes"
           onClick={() => { let msg = ''; void act(spotMe(st!.dialHz + st!.txDf, st!.mode).then((r) => {
             msg = r.result === 'echo' ? `Spotted: ${r.sent.slice(3)}. The cluster shows it.`

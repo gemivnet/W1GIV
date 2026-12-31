@@ -71,7 +71,7 @@ function RadioLink({ r, planned, onImported }: { r: Rig; planned: number; onImpo
       {why && <div style={{ fontSize: 12, color: 'var(--muted)' }}>{why} Export for CHIRP works without it.</div>}
       {err && <div role="alert" style={{ fontSize: 12, color: 'var(--warn-ink)' }}>{err}</div>}
       {job && (
-        <div role="status" className="soft" style={{ padding: '8px 10px', fontSize: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div role="status" className="ss-well" style={{ padding: '8px 10px', fontSize: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
           {running ? (
             <>
               <span>{job.kind === 'write' ? 'Writing' : 'Reading'} channel {job.done + 1} of {job.total}</span>
@@ -92,7 +92,7 @@ function RadioLink({ r, planned, onImported }: { r: Rig; planned: number; onImpo
             <>
               {job.read.slice(0, 8).map((c) => <span key={c.channel} className="m">{String(c.channel).padStart(3, '0')} {fmtMhz(c.freq, 4)} {c.mode}{c.offset ? ` ${fmtOffset(c.offset)}` : ''}{c.tone ? ` ${c.toneMode} ${c.tone.toFixed(1)}` : ''}</span>)}
               {job.read.length > 8 && <span style={{ color: 'var(--muted)' }}>and {job.read.length - 8} more</span>}
-              <button className="ss-btn" style={{ alignSelf: 'flex-start', height: 26, fontSize: 12 }} onClick={() => radioApi.importRead(r.id).then((x) => onImported(`Added ${x.added} channels from ${radioLabel(r)} to the library and its plan${x.skipped ? `; ${x.skipped} were already planned` : ''}.`), (e: Error) => setErr(e.message))}>Add to the library</button>
+              <button className="ss-btn ss-btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => radioApi.importRead(r.id).then((x) => onImported(`Added ${x.added} channels from ${radioLabel(r)} to the library and its plan${x.skipped ? `; ${x.skipped} were already planned` : ''}.`), (e: Error) => setErr(e.message))}>Add to the library</button>
             </>
           )}
         </div>
@@ -121,12 +121,12 @@ function VBankEditor({ r, banks, onChanged }: { r: Rig; banks: VBank[]; onChange
     if (yes && await run(() => rigsApi.layoutVBanks(r.id, true, plan.spare), `${radioLabel(r)} laid out with ${plan.spare} free channels in each virtual bank.`)) setPlan(null);
   }
   return (
-    <div className="soft" style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
+    <div className="ss-well" style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
       <span style={{ color: 'var(--muted)' }}>A virtual bank is a run of channels W1GIV keeps together. The same name on another radio keeps the same order there.</span>
       {banks.map((b) => (
         <form key={b.id} style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}
           onSubmit={(ev) => { ev.preventDefault(); const v = val(b); void run(() => rigsApi.updateVBank(b.id, v), `${v.name} saved.`).then((ok) => { if (ok) { const n = { ...rows }; delete n[b.id]; setRows(n); } }); }}>
-          <input className="ss-input" aria-label="Virtual bank name" value={val(b).name} onChange={(e) => edit(b, 'name', e.target.value)} style={{ height: 26, fontSize: 12, flex: '1 1 120px' }} />
+          <input className="ss-input ss-input-sm" aria-label="Virtual bank name" value={val(b).name} onChange={(e) => edit(b, 'name', e.target.value)} style={{ flex: '1 1 120px' }} />
           <input className="ss-input m" aria-label={`${b.name} first channel`} value={val(b).first} onChange={(e) => edit(b, 'first', e.target.value)} style={cell(52)} />
           <input className="ss-input m" aria-label={`${b.name} last channel`} value={val(b).last} onChange={(e) => edit(b, 'last', e.target.value)} style={cell(52)} />
           {rows[b.id] && <button className="ss-btn" type="submit" style={small}>Save</button>}
@@ -135,7 +135,7 @@ function VBankEditor({ r, banks, onChanged }: { r: Rig; banks: VBank[]; onChange
       ))}
       <form style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}
         onSubmit={(ev) => { ev.preventDefault(); void run(() => rigsApi.createVBank(r.id, nu), `${nu.name.trim()} added.`).then((ok) => { if (ok) setNu({ name: '', first: '', last: '' }); }); }}>
-        <input className="ss-input" aria-label="New virtual bank name" placeholder="New virtual bank" value={nu.name} onChange={(e) => setNu({ ...nu, name: e.target.value })} style={{ height: 26, fontSize: 12, flex: '1 1 120px' }} />
+        <input className="ss-input ss-input-sm" aria-label="New virtual bank name" placeholder="New virtual bank" value={nu.name} onChange={(e) => setNu({ ...nu, name: e.target.value })} style={{ flex: '1 1 120px' }} />
         <input className="ss-input m" aria-label="New virtual bank first channel" placeholder="First" value={nu.first} onChange={(e) => setNu({ ...nu, first: e.target.value })} style={cell(52)} />
         <input className="ss-input m" aria-label="New virtual bank last channel" placeholder="Last" value={nu.last} onChange={(e) => setNu({ ...nu, last: e.target.value })} style={cell(52)} />
         <button className="ss-btn" type="submit" style={small} disabled={!nu.name.trim() || !nu.first.trim() || !nu.last.trim()}>Add</button>
@@ -190,14 +190,14 @@ function AddToVBank({ e, names, onDone }: { e: Memory; names: string[]; onDone: 
   return (
     <div style={{ flex: '1 1 100%', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, paddingBottom: 3 }}>
       <label style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><span className="ss-label">Add to virtual bank</span>
-        <select className="ss-input" value={name} onChange={(ev) => setName(ev.target.value)} style={{ height: 26, fontSize: 12, width: 'auto' }}>{names.map((n) => <option key={n}>{n}</option>)}</select></label>
+        <select className="ss-input ss-input-sm" value={name} onChange={(ev) => setName(ev.target.value)} style={{ width: 'auto' }}>{names.map((n) => <option key={n}>{n}</option>)}</select></label>
       {choices === null ? <span style={{ color: 'var(--muted)' }}>Checking the radios</span> : choices.map((c) => (
         <label className="ss-check" key={c.rig} style={{ display: 'flex', gap: 6, alignItems: 'center', minHeight: 26, color: usable(c) ? 'var(--ink)' : 'var(--muted)' }}>
           <input type="checkbox" disabled={!usable(c)} checked={ticked.has(c.rig)} onChange={(ev) => { const t = new Set(ticked); if (ev.target.checked) t.add(c.rig); else t.delete(c.rig); setTicked(t); }} />
           <span style={{ fontWeight: 500 }}>{c.rigName}</span><span>{status(c)}</span>
         </label>
       ))}
-      {choices !== null && choices.some(usable) && <button className="ss-btn" style={{ alignSelf: 'flex-start', height: 26, fontSize: 12, padding: '0 10px' }} disabled={!ticked.size || busy} onClick={() => void add()}>Add to {ticked.size || ''} radio{ticked.size === 1 ? '' : 's'}</button>}
+      {choices !== null && choices.some(usable) && <button className="ss-btn ss-btn-sm" style={{ alignSelf: 'flex-start', padding: '0 10px' }} disabled={!ticked.size || busy} onClick={() => void add()}>Add to {ticked.size || ''} radio{ticked.size === 1 ? '' : 's'}</button>}
     </div>
   );
 }
@@ -346,7 +346,7 @@ export default function Memories() {
           <span className="ss-label" style={{ padding: '0 10px 6px' }}>Categories</span>
           {groupLinks.map(([g, c]) => (
             <a key={g} href={`#${g.toLowerCase()}`} aria-current={g === group ? 'true' : undefined} onClick={(e) => { e.preventDefault(); setGroup(g); }}
-              style={{ display: 'flex', alignItems: 'center', height: narrow ? 44 : 32, padding: '0 10px', margin: 0, borderRadius: 7, textDecoration: 'none', color: 'var(--ink)', fontSize: 13, fontWeight: g === group ? 600 : 500, background: g === group ? 'var(--accent-soft)' : 'transparent' }}>
+              style={{ display: 'flex', alignItems: 'center', height: narrow ? 44 : 32, padding: '0 10px', margin: 0, borderRadius: 'var(--radius-md)', textDecoration: 'none', color: 'var(--ink)', fontSize: 13, fontWeight: g === group ? 600 : 500, background: g === group ? 'var(--accent-soft)' : 'transparent' }}>
               <span style={{ flex: 1 }}>{g}</span><span className="m" style={{ fontSize: 12, color: 'var(--muted)' }}>{c}</span>
             </a>
           ))}
@@ -355,9 +355,9 @@ export default function Memories() {
         <section className="ss-panel" aria-label="Library entries" style={{ flex: '1 1 480px', minWidth: 0, overflow: 'hidden' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 14px 6px', flexWrap: 'wrap' }}>
             <h2>{group === 'All' ? 'All entries' : group}</h2><div style={{ flex: 1 }} />
-            <input className="ss-input" type="search" aria-label="Search the library" placeholder="Search name, MHz, place, notes" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: '0 1 220px', height: 30 }} />
-            <select className="ss-input" aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value)} style={{ height: 30, flex: '0 0 auto', width: 'auto' }}>{SORTS.map(([v, l]) => <option key={v} value={v}>Sort: {l}</option>)}</select>
-            <select className="ss-input" aria-label="Verified" value={vf} onChange={(e) => setVf(e.target.value)} style={{ height: 30, flex: '0 0 auto', width: 'auto' }}>{VFILTER.map(([v, l]) => <option key={v} value={v}>{v === 'all' ? 'Verified: all' : l}</option>)}</select>
+            <input className="ss-input ss-input-sm" type="search" aria-label="Search the library" placeholder="Search name, MHz, place, notes" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: '0 1 220px' }} />
+            <select className="ss-input ss-input-sm" aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value)} style={{ flex: '0 0 auto', width: 'auto' }}>{SORTS.map(([v, l]) => <option key={v} value={v}>Sort: {l}</option>)}</select>
+            <select className="ss-input ss-input-sm" aria-label="Verified" value={vf} onChange={(e) => setVf(e.target.value)} style={{ flex: '0 0 auto', width: 'auto' }}>{VFILTER.map(([v, l]) => <option key={v} value={v}>{v === 'all' ? 'Verified: all' : l}</option>)}</select>
             {r && <span style={{ fontSize: 12, color: 'var(--muted)' }}>{narrow ? `Tap a row, then use Add to ${radioLabel(r)}` : `Drag rows onto a radio, or select a row and use Add to ${radioLabel(r)}`}</span>}
           </div>
           {form && (
@@ -403,18 +403,18 @@ export default function Memories() {
             </form>
           )}
           {sel && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', margin: '4px 14px 8px', background: 'var(--accent-soft)', border: '1px solid var(--accent-soft)', borderRadius: 10, padding: '5px 6px 5px 12px', fontSize: 13 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', margin: '4px 14px 8px', background: 'var(--accent-soft)', border: '1px solid var(--accent-soft)', borderRadius: 'var(--radius-lg)', padding: '5px 6px 5px 12px', fontSize: 13 }}>
               <span style={{ fontWeight: 600, flex: narrow ? '1 1 100%' : 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', paddingTop: narrow ? 3 : 0 }}>{sel.name}</span>
-              {r && <button className="ss-btn" style={{ height: 26, fontSize: 12, padding: '0 10px' }} onClick={() => assign(sel.id)}>Add to {radioLabel(r)}</button>}
-              <button className="ss-btn" style={{ height: 26, fontSize: 12, padding: '0 10px' }} onClick={() => setForm({ id: sel.id, d: toDraft(sel) })}>Edit</button>
-              <button className="ss-btn ss-btn-danger" style={{ height: 26, fontSize: 12, padding: '0 10px' }} onClick={() => remove(sel)}>Remove</button>
-              <button className="ss-btn" style={{ height: 26, fontSize: 12, padding: '0 10px' }} onClick={() => setSel(null)}>Clear</button>
+              {r && <button className="ss-btn ss-btn-sm" style={{ padding: '0 10px' }} onClick={() => assign(sel.id)}>Add to {radioLabel(r)}</button>}
+              <button className="ss-btn ss-btn-sm" style={{ padding: '0 10px' }} onClick={() => setForm({ id: sel.id, d: toDraft(sel) })}>Edit</button>
+              <button className="ss-btn ss-btn-sm ss-btn-danger" style={{ padding: '0 10px' }} onClick={() => remove(sel)}>Remove</button>
+              <button className="ss-btn ss-btn-sm" style={{ padding: '0 10px' }} onClick={() => setSel(null)}>Clear</button>
               <div style={{ flex: '1 1 100%', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: 12 }}>
                 <span className="ss-label">Verified</span>
                 <span>{sel.verified ? `${verifiedText(sel)}${sel.verified.rig !== null ? ` on ${rigName(sel.verified.rig)}` : ''}, ${day(sel.verified.at)}` : 'Not checked'}</span>
-                <button className="ss-btn" style={{ height: 24, fontSize: 12, padding: '0 8px' }} onClick={() => void mark(sel, 'rx')}>Heard{r ? ` on ${radioLabel(r)}` : ''}</button>
-                <button className="ss-btn" style={{ height: 24, fontSize: 12, padding: '0 8px' }} onClick={() => void mark(sel, 'txrx')}>Worked{r ? ` on ${radioLabel(r)}` : ''}</button>
-                {sel.verified && <button className="ss-btn" style={{ height: 24, fontSize: 12, padding: '0 8px' }} onClick={() => void mark(sel, '')}>Clear mark</button>}
+                <button className="ss-btn ss-btn-xs" style={{ padding: '0 8px' }} onClick={() => void mark(sel, 'rx')}>Heard{r ? ` on ${radioLabel(r)}` : ''}</button>
+                <button className="ss-btn ss-btn-xs" style={{ padding: '0 8px' }} onClick={() => void mark(sel, 'txrx')}>Worked{r ? ` on ${radioLabel(r)}` : ''}</button>
+                {sel.verified && <button className="ss-btn ss-btn-xs" style={{ padding: '0 8px' }} onClick={() => void mark(sel, '')}>Clear mark</button>}
                 {sel.heard && !sel.verified && <span className="ss-tag ss-info">Scanner heard activity {day(sel.heard.at)} on {rigName(sel.heard.rig)}</span>}
               </div>
               {bankNames.length > 0 && <AddToVBank e={sel} names={bankNames} onDone={reloadAll} />}
@@ -456,7 +456,7 @@ export default function Memories() {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <h2>{r.name}</h2><div style={{ flex: 1 }} />
                 <span className="ss-tag ss-info">{slots.length} used</span>
-                <button className="ss-btn" style={{ height: 26, fontSize: 12, padding: '0 10px' }} aria-expanded={vbEdit} onClick={() => setVbEdit(!vbEdit)}>Virtual banks{myBanks.length ? ` (${myBanks.length})` : ''}</button>
+                <button className="ss-btn ss-btn-sm" style={{ padding: '0 10px' }} aria-expanded={vbEdit} onClick={() => setVbEdit(!vbEdit)}>Virtual banks{myBanks.length ? ` (${myBanks.length})` : ''}</button>
               </div>
               {vbEdit && <VBankEditor r={r} banks={myBanks} onChanged={reloadAll} />}
               <div style={{ fontSize: 12, color: 'var(--muted)' }}>{r.channels ? `${r.channels} channels` : 'Channels'}{r.profile.banks ? ` in ${r.profile.bankWord ? `${r.profile.bankWord}s` : 'banks'} ${r.profile.banks.split(',')[0]} to ${r.profile.banks.split(',').pop()}, ${r.profile.bankSize} each` : ''} · {slots.length} used{r.profile.nameLen ? ` · names up to ${r.profile.nameLen} characters` : r.profile.nameLen === 0 ? ' · no names' : ''}</div>
@@ -469,8 +469,8 @@ export default function Memories() {
                     {s.m.verified && <span role="img" aria-label={verifiedText(s.m)} title={verifiedText(s.m)} style={{ width: 7, height: 7, borderRadius: 4, background: 'var(--good-ink)', flex: '0 0 7px' }} />}
                     {rename?.id === s.m.id ? (
                       <form style={{ flex: 1, display: 'flex', gap: 4 }} onSubmit={(ev) => { ev.preventDefault(); void channelSet(s.m, s.c, { name: rename.v.trim() }).then(() => setRename(null)); }}>
-                        <input className="ss-input" autoFocus aria-label="Channel name" value={rename.v} maxLength={r.profile.nameLen || undefined} onChange={(ev) => setRename({ id: s.m.id, v: ev.target.value })} style={{ height: 26, flex: 1 }} />
-                        <button className="ss-btn" type="submit" style={{ height: 26, fontSize: 12 }}>Save</button>
+                        <input className="ss-input ss-input-sm" autoFocus aria-label="Channel name" value={rename.v} maxLength={r.profile.nameLen || undefined} onChange={(ev) => setRename({ id: s.m.id, v: ev.target.value })} style={{ flex: 1 }} />
+                        <button className="ss-btn ss-btn-sm" type="submit">Save</button>
                       </form>
                     ) : (
                       <button className="m" title={`${s.m.name}: rename the channel name`} onClick={() => setRename({ id: s.m.id, v: s.c.shown })}
@@ -483,7 +483,7 @@ export default function Memories() {
                     {settingKeys.length > 0 && (
                       <span style={{ flex: '1 1 100%', display: 'flex', gap: 6, flexWrap: 'wrap', paddingLeft: 40 }}>
                         {settingKeys.map((k) => (
-                          <select key={k} className="ss-input" aria-label={`${k} on channel ${s.c.label}`} value={s.c.settings[k] ?? ''} style={{ height: 24, fontSize: 11, padding: '0 28px 0 4px', width: 'auto' }}
+                          <select key={k} className="ss-input ss-input-sm" aria-label={`${k} on channel ${s.c.label}`} value={s.c.settings[k] ?? ''} style={{ padding: '0 28px 0 4px', width: 'auto' }}
                             onChange={(ev) => { const v = { ...s.c.settings, [k]: ev.target.value }; if (!ev.target.value) delete v[k]; void channelSet(s.m, s.c, { settings: v }); }}>
                             <option value="">{k}: default</option>
                             {r.profile.settings[k]!.map((o) => <option key={o} value={o}>{k}: {o}</option>)}
@@ -491,7 +491,7 @@ export default function Memories() {
                         ))}
                       </span>
                     )}
-                    <button className="ss-btn" aria-label={`Take ${s.m.name} out of ${radioLabel(r)}`} style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => void act(() => rigsApi.unassign(s.m.id, r.id)).then((ok) => { if (ok) say(`${s.m.name} taken out of ${radioLabel(r)}.`, { undo: async () => { await rigsApi.assign(s.m.id, r.id, s.ch, { name: s.c.name, settings: s.c.settings }); mems.reload(); return `${s.m.name} is back on channel ${s.c.label}.`; } }); })}>Remove</button>
+                    <button className="ss-btn ss-btn-xs" aria-label={`Take ${s.m.name} out of ${radioLabel(r)}`} style={{ padding: '0 8px' }} onClick={() => void act(() => rigsApi.unassign(s.m.id, r.id)).then((ok) => { if (ok) say(`${s.m.name} taken out of ${radioLabel(r)}.`, { undo: async () => { await rigsApi.assign(s.m.id, r.id, s.ch, { name: s.c.name, settings: s.c.settings }); mems.reload(); return `${s.m.name} is back on channel ${s.c.label}.`; } }); })}>Remove</button>
                   </div>
                   );
                   if (!myBanks.length) return slots.map((s) => slotRow(s));

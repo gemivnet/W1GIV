@@ -16,7 +16,7 @@ function Step({ n, title, done, optional, children, open }: { n: number; title: 
   return (
     <details className="ss-panel" open={open} style={{ padding: '14px 18px' }}>
       <summary style={{ cursor: 'pointer', display: 'flex', gap: 10, alignItems: 'center', listStyle: 'none' }}>
-        <span aria-hidden="true" style={{ width: 24, height: 24, borderRadius: 12, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, background: done ? 'var(--good-ink)' : 'var(--sunken)', color: done ? 'var(--surface)' : 'var(--ink)' }}>{done ? '✓' : n}</span>
+        <span aria-hidden="true" style={{ width: 24, height: 24, borderRadius: 'var(--radius-sm)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, background: done ? 'var(--good-ink)' : 'var(--sunken)', color: done ? 'var(--surface)' : 'var(--ink)' }}>{done ? '✓' : n}</span>
         <span style={{ fontWeight: 600, fontSize: 15, flex: 1 }}>{title}</span>
         <span className={done ? 'ss-tag ss-good' : optional ? 'ss-tag' : 'ss-tag ss-warn'}>{done ? 'Done' : optional ? 'Optional' : 'To do'}</span>
       </summary>

@@ -66,14 +66,14 @@ export default function AntennaLab() {
           {list.length === 0 && <div style={{ fontSize: 13, color: 'var(--muted)', padding: '4px 0 8px' }}>No antennas yet.</div>}
           {list.map((a) => (
             <a key={a.id} href={`#ant-${a.id}`} aria-current={a.id === sel?.id ? 'true' : undefined} onClick={(e) => { e.preventDefault(); setSel(a.id); setAntForm(null); }}
-              style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '9px 10px', margin: 0, borderRadius: 8, textDecoration: 'none', color: 'var(--ink)', background: a.id === sel?.id ? 'var(--accent-soft)' : 'transparent' }}>
+              style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '9px 10px', margin: 0, borderRadius: 'var(--radius-md)', textDecoration: 'none', color: 'var(--ink)', background: a.id === sel?.id ? 'var(--accent-soft)' : 'transparent' }}>
               <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}><span style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>{a.name}</span><span className={STATE_CLS[a.status]}>{STATE_LABEL[a.status]}</span></span>
               <span style={{ fontSize: 12, color: 'var(--muted)' }}>{sub(a)}</span>
             </a>
           ))}
           <div style={{ display: 'flex', gap: 6, paddingTop: 8 }}>
-            <button className="ss-btn" style={{ flex: 1, justifyContent: 'center', height: 28 }} onClick={() => setAntForm({ id: null, d: blankAnt })}>Add antenna</button>
-            {sel && <button className="ss-btn" style={{ height: 28 }} onClick={() => setAntForm({ id: sel.id, d: { name: sel.name, type: sel.type, bands: sel.bands.join(', '), status: sel.status, notes: sel.notes } })}>Edit</button>}
+            <button className="ss-btn ss-btn-sm" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setAntForm({ id: null, d: blankAnt })}>Add antenna</button>
+            {sel && <button className="ss-btn ss-btn-sm" onClick={() => setAntForm({ id: sel.id, d: { name: sel.name, type: sel.type, bands: sel.bands.join(', '), status: sel.status, notes: sel.notes } })}>Edit</button>}
           </div>
         </section>
 

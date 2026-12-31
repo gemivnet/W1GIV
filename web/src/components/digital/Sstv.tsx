@@ -10,7 +10,6 @@ import { cardLines, imageUrl, photoUrl, replyMode, sstvApi, type SstvImage, type
 
 type Kind = 'cq' | 'reply' | '73' | 'photo';
 const mhz = (hz: number) => (hz / 1e6).toFixed(3);
-const SM = { height: 26, padding: '0 9px', fontSize: 12 } as const;
 const hhmm = (iso: string) => new Date(iso).toISOString().slice(11, 16);
 const errText = (e: unknown) => (e instanceof TypeError ? 'Could not reach the server, so nothing was sent.' : (e as Error).message);
 
@@ -157,7 +156,7 @@ function LiveCard({ s }: { s: SstvState }) {
         {p && <span className="ss-tag ss-info">{p.name}, line {p.lines} of {p.height}{Math.abs(p.shift) >= 20 ? `, ${p.shift > 0 ? '+' : ''}${p.shift} Hz off` : ''}</span>}
       </div>
       {p ? <img src={`/api/sstv/live.png?l=${p.lines}`} alt={`${p.name} picture coming in`} width={p.width} height={p.height}
-        style={{ width: '100%', maxWidth: 640, height: 'auto', imageRendering: 'pixelated', background: '#111', borderRadius: 6 }} />
+        style={{ width: '100%', maxWidth: 640, height: 'auto', imageRendering: 'pixelated', background: '#111', borderRadius: 'var(--radius-md)' }} />
         : <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>Waiting for a picture. Each one starts with its mode's VIS header; partial pictures are kept too.</p>}
     </section>
   );
@@ -181,21 +180,21 @@ function Thumb({ im, my, onReply, onLogged }: { im: SstvImage; my: { call: strin
   return (
     <figure style={{ margin: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
       <a href={imageUrl(im.id)} target="_blank" rel="noreferrer"><img src={imageUrl(im.id)} alt={`${im.name} ${im.dir === 'rx' ? 'received' : 'sent'} ${hhmm(im.at)} UTC`} loading="lazy"
-        style={{ width: '100%', aspectRatio: `${im.width} / ${im.height}`, objectFit: 'contain', objectPosition: 'top', background: '#111', borderRadius: 6 }} /></a>
+        style={{ width: '100%', aspectRatio: `${im.width} / ${im.height}`, objectFit: 'contain', objectPosition: 'top', background: '#111', borderRadius: 'var(--radius-md)' }} /></a>
       <figcaption style={{ fontSize: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
         <span><b>{who}</b> · {im.name} · {hhmm(im.at)} UTC{im.freq ? ` · ${mhz(im.freq)}` : ''}</span>
         <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           {im.partial && <span className="ss-tag ss-warn">Partial, {im.lines} lines</span>}
           {im.dir === 'tx' && im.state && im.state !== 'done' && <span className={im.state === 'error' ? 'ss-tag ss-bad' : 'ss-tag ss-warn'}>{im.state === 'stopped' ? 'Stopped' : im.state === 'error' ? 'Did not go out' : im.state}</span>}
-          {im.qsoId ? <a className="ss-tag ss-good" href={`/qso/${im.qsoId}`}>Logged</a> : im.dir === 'rx' && !logging && <button type="button" className="ss-btn" style={SM} onClick={() => setLogging(true)}>Log</button>}
-          {im.dir === 'rx' && <button type="button" className="ss-btn" style={SM} onClick={onReply}>Reply</button>}
+          {im.qsoId ? <a className="ss-tag ss-good" href={`/qso/${im.qsoId}`}>Logged</a> : im.dir === 'rx' && !logging && <button type="button" className="ss-btn ss-btn-sm" onClick={() => setLogging(true)}>Log</button>}
+          {im.dir === 'rx' && <button type="button" className="ss-btn ss-btn-sm" onClick={onReply}>Reply</button>}
         </span>
         {logging && <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-          <input className="ss-input" aria-label="Their call" placeholder="Call" value={call} onChange={(e) => setCall(e.target.value)} style={{ width: 90, height: 28 }} />
-          <input className="ss-input" aria-label="Report sent" title="Report sent" value={sent} onChange={(e) => setSent(e.target.value)} style={{ width: 52, height: 28 }} />
-          <input className="ss-input" aria-label="Report received" title="Report received" value={rcvd} onChange={(e) => setRcvd(e.target.value)} style={{ width: 52, height: 28 }} />
-          <button type="button" className="ss-btn ss-btn-primary" style={SM} disabled={!/^[A-Z0-9/]{3,}$/i.test(call.trim()) || call.trim().toUpperCase() === my.call} onClick={() => void log()}>Log</button>
-          <button type="button" className="ss-btn" style={SM} onClick={() => setLogging(false)}>Cancel</button>
+          <input className="ss-input ss-input-sm" aria-label="Their call" placeholder="Call" value={call} onChange={(e) => setCall(e.target.value)} style={{ width: 90 }} />
+          <input className="ss-input ss-input-sm" aria-label="Report sent" title="Report sent" value={sent} onChange={(e) => setSent(e.target.value)} style={{ width: 52 }} />
+          <input className="ss-input ss-input-sm" aria-label="Report received" title="Report received" value={rcvd} onChange={(e) => setRcvd(e.target.value)} style={{ width: 52 }} />
+          <button type="button" className="ss-btn ss-btn-sm ss-btn-primary" disabled={!/^[A-Z0-9/]{3,}$/i.test(call.trim()) || call.trim().toUpperCase() === my.call} onClick={() => void log()}>Log</button>
+          <button type="button" className="ss-btn ss-btn-sm" onClick={() => setLogging(false)}>Cancel</button>
         </span>}
       </figcaption>
     </figure>
@@ -247,21 +246,21 @@ function CardMaker(p: {
     <section id="sstv-card" className="ss-panel" aria-label="Send a picture" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
       <h2 style={{ margin: 0 }}>Send a picture</h2>
       <Seg label="Card" value={kind} options={[{ value: 'cq', label: 'CQ' }, { value: 'reply', label: 'Reply' }, { value: '73', label: '73' }, { value: 'photo', label: 'Photo' }]} onChange={p.setKind} />
-      <canvas ref={canvas} width={m.width} height={m.height} aria-label="The picture to send" style={{ width: '100%', height: 'auto', borderRadius: 6, background: '#111' }} />
+      <canvas ref={canvas} width={m.width} height={m.height} aria-label="The picture to send" style={{ width: '100%', height: 'auto', borderRadius: 'var(--radius-md)', background: '#111' }} />
       {(kind === 'reply' || kind === '73') && <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>To <input className="ss-input" value={p.to} onChange={(e) => p.setTo(e.target.value)} placeholder="Their call" style={{ width: 110 }} />
         {kind === 'reply' && <>Report <input className="ss-input" value={p.rst} onChange={(e) => p.setRst(e.target.value)} style={{ width: 60 }} /></>}</label>}
       {lines.map((l, i) => <input key={i} className="ss-input" aria-label={`Line ${i + 1}`} value={l} placeholder={`Line ${i + 1}`} onChange={(e) => { const n = [...lines] as [string, string, string]; n[i] = e.target.value; p.setLines(n); }} />)}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-        <button type="button" className={photo === null ? 'ss-btn ss-btn-primary' : 'ss-btn'} style={SM} onClick={() => p.setPhoto(null)}>Plain</button>
+        <button type="button" className={photo === null ? 'ss-btn ss-btn-sm ss-btn-primary' : 'ss-btn ss-btn-sm'} onClick={() => p.setPhoto(null)}>Plain</button>
         {photos.map((ph) => <span key={ph.id} style={{ position: 'relative' }}>
           <img src={photoUrl(ph.id)} alt={ph.name} title={ph.name} onClick={() => p.setPhoto(ph.id)} style={{ width: 48, height: 38, objectFit: 'cover', borderRadius: 4, cursor: 'pointer', outline: photo === ph.id ? '2px solid var(--accent-ink)' : 'none' }} />
-          {photo === ph.id && <button type="button" className="ss-btn" aria-label={`Delete ${ph.name}`} style={{ position: 'absolute', top: -8, right: -8, height: 20, padding: '0 6px', fontSize: 11 }}
+          {photo === ph.id && <button type="button" className="ss-btn ss-btn-xs" aria-label={`Delete ${ph.name}`} style={{ position: 'absolute', top: -8, right: -8, padding: '0 6px' }}
             onClick={() => void confirmAsk({ title: `Delete ${ph.name}?`, action: 'Delete', danger: true }).then((y) => { if (y) sstvApi.deletePhoto(ph.id).then(() => { p.setPhoto(null); loadPhotos(); }, (e) => toasts.push(errText(e), 'warn')); })}>x</button>}
         </span>)}
-        <label className="ss-btn" style={{ ...SM, cursor: 'pointer' }}>Add photo<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ''; }} /></label>
+        <label className="ss-btn ss-btn-sm" style={{ cursor: 'pointer' }}>Add photo<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ''; }} /></label>
       </div>
       <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>Mode
-        <select className="ss-input flt" value={m.id} onChange={(e) => p.setMode(e.target.value)}>
+        <select className="ss-input ss-input-sm flt" value={m.id} onChange={(e) => p.setMode(e.target.value)}>
           {s.modes.filter((x) => x.send).map((x) => <option key={x.id} value={x.id}>{x.name}, {x.seconds} s, {x.width}x{x.height}</option>)}
         </select>
       </label>

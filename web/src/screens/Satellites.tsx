@@ -132,7 +132,7 @@ function TrackPanel({ t, reload }: { t: TrackState; reload: () => void }) {
       {t.up && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <span className="ss-label">Passband offset {t.offsetHz >= 0 ? '+' : ''}{t.offsetHz} Hz</span>
-          <span style={{ display: 'flex', gap: 4 }}>{[-1000, -100, 100, 1000].map((d) => <button key={d} className="ss-btn" type="button" style={{ height: 26, padding: '0 8px', fontSize: 12 }} onClick={() => nudge(d)}>{d > 0 ? '+' : ''}{d}</button>)}</span>
+          <span style={{ display: 'flex', gap: 4 }}>{[-1000, -100, 100, 1000].map((d) => <button key={d} className="ss-btn ss-btn-sm" type="button" style={{ padding: '0 8px' }} onClick={() => nudge(d)}>{d > 0 ? '+' : ''}{d}</button>)}</span>
         </div>
       )}
       <div style={{ flex: 1 }} />
@@ -214,7 +214,7 @@ export default function Satellites() {
       {track && track.status !== 'stopped' && <TrackPanel t={track} reload={loadTrack} />}
 
       {rem.data && r?.grid && (
-        <div className="soft" style={{ padding: '8px 12px', fontSize: 13, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div className="ss-well" style={{ padding: '8px 12px', fontSize: 13, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           {setRems.length === 0 ? <span>No pass reminders set. The bell beside a pass reminds you 5 minutes before it rises.</span> : <>
             <span style={{ fontWeight: 600 }}>Reminders</span>
             {setRems.map((x) => <span key={x.id} className="ss-tag ss-info" style={{ paddingRight: 3 }}>{x.sat} {hhmm(x.aos)} UTC <button type="button" aria-label={`Remove the reminder for ${x.sat}`} onClick={() => void remindersApi.removeSat(x.id).then(rem.reload)} style={{ border: 0, background: 'none', cursor: 'pointer', color: 'inherit', font: 'inherit', padding: '0 5px' }}>×</button></span>)}
@@ -230,7 +230,7 @@ export default function Satellites() {
           {r && passes.length === 0 && <div className="ss-empty">{empty}</div>}
           <div className="sat-list" style={{ display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 'min(760px, calc(100vh - 170px))', overflowY: 'auto' }}>
           {passes.map((p) => (
-            <div key={p.id} style={{ display: 'flex', alignItems: 'center', borderRadius: 8, flex: 'none', background: p.id === sel?.id ? 'var(--accent-soft)' : 'transparent' }}>
+            <div key={p.id} style={{ display: 'flex', alignItems: 'center', borderRadius: 'var(--radius-md)', flex: 'none', background: p.id === sel?.id ? 'var(--accent-soft)' : 'transparent' }}>
             <button type="button" aria-pressed={p.id === sel?.id} onClick={() => setSel(p.id)}
               style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 12, padding: '9px 4px 9px 10px', border: 0, font: 'inherit', textAlign: 'left', cursor: 'pointer', color: 'var(--ink)', background: 'transparent' }}>
               <div style={{ width: 46 }}><div className="m" style={{ fontSize: 13, fontWeight: 600 }}>{hhmm(p.aos)}</div><div style={{ fontSize: 11, color: 'var(--muted)' }}>UTC</div></div>

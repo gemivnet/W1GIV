@@ -52,7 +52,7 @@ export function Imports({ stamp, onUndone }: { stamp: number; onUndone: () => vo
     finally { setBusy(0); }
   }
   return (
-    <section aria-label="Imports" className={shown.length || msg ? 'soft' : undefined} style={{ padding: shown.length || msg ? '8px 12px' : 0, fontSize: 13, display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <section aria-label="Imports" className={shown.length || msg ? 'ss-well' : undefined} style={{ padding: shown.length || msg ? '8px 12px' : 0, fontSize: 13, display: 'flex', flexDirection: 'column', gap: 8 }}>
       {msg && <div role="status" style={{ color: msg.ok ? undefined : 'var(--warn-ink)' }}>{msg.text}</div>}
       {shown.map((r, i) => (
         <div key={r.id} style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -64,7 +64,7 @@ export function Imports({ stamp, onUndone }: { stamp: number; onUndone: () => vo
           {!r.undoneAt && r.undo.remove > 0 && <button type="button" className="ss-btn" disabled={!!busy} onClick={() => void undo(r)}>{busy === r.id ? 'Undoing…' : 'Undo this import'}</button>}
         </div>
       ))}
-      {(rows.length > 1 || !recent) && <button type="button" className="ss-btn" style={{ alignSelf: 'flex-start', height: 28, fontSize: 12 }} aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Hide earlier imports' : recent ? `Earlier imports (${n(rows.length - 1)})` : 'Past imports'}</button>}
+      {(rows.length > 1 || !recent) && <button type="button" className="ss-btn ss-btn-sm" style={{ alignSelf: 'flex-start' }} aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Hide earlier imports' : recent ? `Earlier imports (${n(rows.length - 1)})` : 'Past imports'}</button>}
     </section>
   );
 }

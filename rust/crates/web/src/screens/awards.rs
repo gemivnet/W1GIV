@@ -242,7 +242,7 @@ pub fn Awards() -> impl IntoView {
             .aw-t th:first-child, .aw-t td:first-child { text-align: left; }
             .aw-states { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 6px; }
             @media (max-width: 560px) { .aw-states { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
-            .aw-cell { height: 34px; min-width: 0; padding: 0; border-radius: 7px; font-size: 12px; font-weight: 600; box-sizing: border-box; cursor: pointer; }
+            .aw-cell { height: 34px; min-width: 0; padding: 0; border-radius: var(--radius-md); font-size: 12px; font-weight: 600; box-sizing: border-box; cursor: pointer; }
             .aw-cell[aria-pressed=true] { outline: 2px solid var(--ink); outline-offset: 1px; }
             .aw-link { border: 0; background: none; padding: 0; font: inherit; font-weight: 500; color: var(--accent-ink); cursor: pointer; text-align: left; }
             .aw-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
@@ -365,7 +365,7 @@ pub fn Awards() -> impl IntoView {
                             <div style="display: flex; align-items: center; gap: 8px; padding: 14px 16px 8px; flex-wrap: wrap">
                                 <h2>"DXCC entities"</h2>
                                 <Seg label="DXCC status" value=Signal::derive(move || { let s = dx_show.get(); if ["worked", "waiting", "confirmed", "missing"].contains(&s.as_str()) { s } else { "worked".into() } }) options=pairs(&[("worked", "Worked"), ("waiting", "Not confirmed"), ("confirmed", "Confirmed"), ("missing", "Missing")]) on_change=set_dx_show />
-                                <input class="ss-input" aria-label="Find an entity" placeholder="Find" prop:value=move || find.get() on:input=move |e| find.set(value_of(&e)) style="width: 120px; height: 30px" />
+                                <input class="ss-input ss-input-sm" aria-label="Find an entity" placeholder="Find" prop:value=move || find.get() on:input=move |e| find.set(value_of(&e)) style="width: 120px" />
                                 <div style="flex: 1"></div>
                                 <span style="font-size: 12px; color: var(--muted)">{n(dxn as i64)}" "{if dxn == 1 { "entity" } else { "entities" }}</span>
                             </div>

@@ -118,10 +118,10 @@ export function Sidebar({ status, open, onNavigate, onSearch }: { status?: Statu
     <nav aria-label="Main" className={open ? 'ss-side side open' : 'ss-side side'}>
       <style>{`
         .side-status { position: sticky; bottom: -12px; padding: 6px 0 12px; margin-bottom: -12px; background: var(--surface); }
-        @media (min-width: 821px) and (max-height: 1000px) { .ss-side.side { gap: 6px; padding-top: 10px; } .side .ss-nav a { height: 25px; } .side .ss-btn.side-search { height: 30px; } .side .side-more { padding-top: 1px; } }
+        @media (min-width: 821px) and (max-height: 1000px) { .ss-side.side { gap: 4px; padding-block: 8px; } .side .ss-nav a { height: 24px; } .side .ss-btn.side-search { min-height: 28px; } .side .side-more { padding-top: 1px; } }
       `}</style>
       <div className="ss-brand side-brand" style={{ gap: 10 }}>
-        <div style={{ width: 32, height: 32, borderRadius: 'var(--radius-sm)', background: 'var(--ink)', color: 'var(--page)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12, letterSpacing: '-0.02em' }}>W1</div>
+        <div style={{ width: 32, height: 32, borderRadius: 'var(--radius-sm)', background: 'var(--ink)', color: 'var(--ground)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12, letterSpacing: '-0.02em' }}>W1</div>
         <div><div style={{ fontWeight: 700, fontSize: 15, letterSpacing: '-0.01em' }}>W1GIV</div><div style={{ fontSize: 12, fontWeight: 400, color: 'var(--muted)' }}>Station console</div></div>
       </div>
       <div className="side-clock" style={{ padding: '2px 10px 4px', display: 'flex', flexDirection: 'column', gap: 6 }}><UtcClock size={30} /><TxMeter /></div>
@@ -152,7 +152,7 @@ export function Sidebar({ status, open, onNavigate, onSearch }: { status?: Statu
       ))}
       <div style={{ flex: 1 }} />
       <VersionLines v={versions} />
-      {down && <div className="side-status" role="status"><div style={{ background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 'var(--radius-lg)', padding: '8px 10px', fontSize: 12, fontWeight: 600, display: 'flex', gap: 7, alignItems: 'baseline' }}><span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: '50%', flex: 'none', background: 'var(--bad-ink)' }} />Server not answering</div></div>}
+      {down && <div className="side-status" role="status"><div style={{ background: 'var(--surface)', boxShadow: 'var(--shadow-card)', borderRadius: 'var(--radius-lg)', padding: '8px 10px', fontSize: 12, fontWeight: 600, display: 'flex', gap: 7, alignItems: 'baseline' }}><span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: '50%', flex: 'none', background: 'var(--bad-ink)' }} />Server not answering</div></div>}
     </nav>
   );
 }

@@ -97,7 +97,7 @@ pub fn Held(#[prop(into)] list: Signal<Vec<WPending>>, reload: Callback<()>) -> 
         (n > 10).then(|| view! { <div style="font-size: 12px; color: var(--muted)">{format!("and {} more", n - 10)}</div> })
     };
     view! {
-        <section class="ss-panel" role="alert" aria-label="Held QSOs" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; border-color: var(--warn-ink)">
+        <section class="ss-panel" role="alert" aria-label="Held QSOs" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: inset 0 0 0 1.5px var(--warn-ink)">
             <h2>{move || { let n = list.get().len(); format!("{n} QSO{} from WSJT-X not logged", if n == 1 { "" } else { "s" }) }}</h2>
             {move || {
                 let l = list.get();
@@ -244,7 +244,7 @@ pub fn Setup(
                 Some(e) => view! { <div style="font-size: 13px; color: var(--warn-ink)">{format!("The server could not listen for WSJT-X on UDP port {port}: {e}")}</div> }.into_any(),
                 None => view! {
                     <div style="font-size: 13px; color: var(--ink-2); line-height: 1.6">"Nothing has been heard from WSJT-X yet. In WSJT-X (or JTDX) on the computer next to the radio, open File, Settings, Reporting, and set:"</div>
-                    <div class="m" style="background: var(--sunken); border-radius: 10px; padding: 10px 12px; font-size: 13px; line-height: 1.8">
+                    <div class="m" style="background: var(--sunken); border-radius: var(--radius-lg); padding: 10px 12px; font-size: 13px; line-height: 1.8">
                         <div>{format!("UDP Server: {}", host.clone().unwrap_or("this server's address on the home network".into()))}</div>
                         <div>{format!("UDP Server port number: {port}")}</div>
                         <div>"Accept UDP requests: on"</div>

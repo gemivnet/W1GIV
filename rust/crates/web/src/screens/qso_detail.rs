@@ -1023,7 +1023,7 @@ fn Detail(q: Qso, list: String, on_changed: Callback<()>) -> impl IntoView {
             </section>
             <section class="ss-panel" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
                 <h2>"Confirmations"</h2>
-                <div style="display: grid; grid-template-columns: 44px 1fr; gap: 6px 10px; font-size: 13px; background: var(--sunken); border-radius: 10px; padding: 10px 12px">
+                <div style="display: grid; grid-template-columns: 44px 1fr; gap: 6px 10px; font-size: 13px; background: var(--sunken); border-radius: var(--radius-lg); padding: 10px 12px">
                     <b style="font-weight: 600">"LoTW"</b><span>{outlook_l}</span>
                     {(!outlook_q.is_empty()).then(|| view! { <b style="font-weight: 600">"QRZ"</b><span>{outlook_q.clone()}</span> })}
                 </div>
@@ -1245,7 +1245,7 @@ fn PaperCard(qso_id: i64) -> impl IntoView {
                         <span style="color: var(--muted)">"Sent"</span><span>{match &c.sent_at { Some(a) => format!("{}{}", a.chars().take(10).collect::<String>(), c.postage_cents.filter(|p| *p > 0).map(|p| format!(" · {}", qsl::dollars(p))).unwrap_or_default()), None => if queued { "Queued to send".into() } else { "Not sending".into() } }}</span>
                         <span style="color: var(--muted)">"Received"</span><span>{match &c.rcvd_at { Some(a) => a.chars().take(10).collect::<String>(), None => match (crate::util::mailed_later(c.sent_at.as_deref()), c.waiting_days) { (Some(day), _) => format!("Mailed on {day}"), (None, Some(d)) => format!("Waiting {d} days"), _ => "No".into() } }}</span>
                     </div>
-                    {c.scans.first().map(|s| view! { <a href=qsl::scan_url(*s) target="_blank" rel="noreferrer"><img src=qsl::scan_url(*s) alt=format!("QSL card from {}", c.qso.call) style="width: 100%; border-radius: 8px; border: 1px solid var(--line)" /></a> })}
+                    {c.scans.first().map(|s| view! { <a href=qsl::scan_url(*s) target="_blank" rel="noreferrer"><img src=qsl::scan_url(*s) alt=format!("QSL card from {}", c.qso.call) style="width: 100%; border-radius: var(--radius-md); border: 1px solid var(--line)" /></a> })}
                     <div style="display: flex; gap: 8px; flex-wrap: wrap">
                         {(!sent && queued).then(|| view! { <button class="ss-btn" type="button" on:click=move |_| spawn_local(async move { act(qsl::update(id, &serde_json::json!({ "sent": {} })).await); })>"Mark mailed"</button> })}
                         {(!rcvd).then(|| view! { <button class="ss-btn" type="button" on:click=move |_| spawn_local(async move { act(qsl::update(id, &serde_json::json!({ "rcvd": {} })).await); })>"Their card arrived"</button> })}
