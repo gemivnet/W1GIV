@@ -702,6 +702,8 @@ impl Agent {
             port_of(&s)
         };
         match self.guard.listen(port).await {
+            // a sound card restart that began while it opened closes it again
+            Ok(()) if self.st().recovering => self.guard.close(),
             Ok(()) => {
                 self.st().guard_problem = None;
                 crate::log::forget("guard");
@@ -1375,7 +1377,8 @@ impl Agent {
     /// "Start WSJT-X" from the site: started if it is not running; one that runs but sends the server nothing is
     /// halted, closed, the radio unkeyed through rigctld, and started fresh.
     pub async fn start_wsjtx_from_site(&self) -> Result<()> {
-        if self.wsjtx_exe().is_none() || !self.manage() {
+        // (not while the sound card is restarted: that ends with WSJT-X started)
+        if self.wsjtx_exe().is_none() || !self.manage() || self.st().recovering {
             return Ok(());
         }
         self.st().last_wsjtx_restart = self.now();
@@ -1821,6 +1824,9 @@ impl Agent {
         if self.wsjtx_exe().is_none() || !self.manage() {
             return Ok(true);
         }
+        if self.st().recovering {
+            return Ok(false);
+        }
         if !force && self.restart_put_off() {
             return Ok(false);
         }
@@ -1961,6 +1967,13 @@ impl Agent {
 
     /// "Restart radio" from the site: rigctld fresh, a CAT power-on, WSJT-X fresh, past the watchdog's limits.
     pub async fn restart_radio_link(&self) -> Result<()> {
+        if self.st().recovering {
+            log(
+                "rigctld",
+                "restart asked from the site: not while the sound card is restarted",
+            );
+            return Ok(());
+        }
         log(
             "rigctld",
             "restart asked from the site: rigctld, power on, WSJT-X",
@@ -2288,6 +2301,8 @@ impl Agent {
             self.set("audio", "error", Some(&format!("no receive audio from {device}, and it stopped 3 times in the last hour: turn the radio off and on")));
             return;
         }
+        // put back however the restart ends, a panic included (the loops outlive one)
+        let rec = Recovery(self);
         self.guard.close();
         log(
             "audio",
@@ -2302,11 +2317,7 @@ impl Agent {
         );
         let wsjtx = self.wsjtx_exe().is_some();
         let (state, why) = self.card_restart(device, secs, wsjtx).await;
-        {
-            let mut s = self.st();
-            s.recovering = false;
-            s.next_card_try = self.now() + 10 * 60_000;
-        }
+        drop(rec);
         self.guard_up().await;
         if wsjtx {
             let _ = self.start_wsjtx().await;
@@ -2347,16 +2358,24 @@ impl Agent {
             .as_ref()
             .map(|r| r.port.clone())
             .unwrap_or_default();
+        let mut back = false;
         for _ in 0..15 {
-            if self
+            back = self
                 .p
                 .radio_present(&port, Some(device))
                 .await
-                .unwrap_or(false)
-            {
+                .unwrap_or(false);
+            if back {
                 break;
             }
             self.sleep(2000).await;
+        }
+        if !back {
+            return (
+                "error",
+                "the sound card did not come back after its restart: turn the radio off and on"
+                    .into(),
+            );
         }
         let mut s = self.st();
         s.audio_at = 0;
@@ -2389,7 +2408,14 @@ impl Agent {
                 let _ = self.p.noise_stop().await;
                 self.st().noise_started = false;
             }
-            self.st().audio_at = 0;
+            let waited = {
+                let mut s = self.st();
+                s.audio_at = 0;
+                s.card_wait.take().is_some()
+            };
+            if waited {
+                self.set("audio", "off", None);
+            }
             self.set("noise", "off", None);
             return Ok(5000);
         };
@@ -3919,4 +3945,16 @@ fn hhmm(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms)
         .map(|t| t.format("%H:%M").to_string())
         .unwrap_or_default()
+}
+
+/// Ends a sound card restart when dropped: `recovering` off, the next try in 10 min.
+struct Recovery<'a>(&'a Agent);
+
+impl Drop for Recovery<'_> {
+    fn drop(&mut self) {
+        let next = self.0.now() + 10 * 60_000;
+        let mut s = self.0.st();
+        s.recovering = false;
+        s.next_card_try = next;
+    }
 }

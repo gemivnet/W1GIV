@@ -220,6 +220,8 @@ export class Agent {
     const port = this.rigPort();
     try {
       await this.guard.listen(port);
+      // a sound card restart that began while it opened closes it again
+      if (this.recovering) { this.guard.close(); return; }
       this.guardProblem = null;
       forget('guard');
       if (!this.unkeyWatched) { this.unkeyWatched = true; this.startUnkeyWatch(); }
@@ -466,7 +468,8 @@ export class Agent {
   /** "Start WSJT-X" from the site: started if it is not running; one that runs but sends the server nothing is
    *  halted, closed, the radio unkeyed through rigctld, and started fresh. */
   async startWsjtxFromSite(): Promise<void> {
-    if (!this.wsjtxExe || !this.manage()) return;
+    // (not while the sound card is restarted: that ends with WSJT-X started)
+    if (!this.wsjtxExe || !this.manage() || this.recovering) return;
     this.lastWsjtxRestart = this.now();
     // the way out of a radio that only ever refuses 'T 0' (a person has looked at it and pressed Start): not while it
     // says it transmits, nor when the refusal was rigctld not reaching it
@@ -656,6 +659,7 @@ export class Agent {
   /** False when it is put off (at most one restart in two minutes unless forced): still owed then. */
   async restartWsjtx(why: string, force = false): Promise<boolean> {
     if (!this.wsjtxExe || !this.manage()) return true;
+    if (this.recovering) return false;
     if (!force && this.now() - this.lastWsjtxRestart < 120_000) return false;
     this.lastWsjtxRestart = this.now();
     log('wsjtx', `restarting WSJT-X: ${why}`);
@@ -723,6 +727,7 @@ export class Agent {
 
   /** "Restart radio" from the site: rigctld fresh, a CAT power-on, WSJT-X fresh, past the watchdog's limits. */
   async restartRadioLink(): Promise<void> {
+    if (this.recovering) { log('rigctld', 'restart asked from the site: not while the sound card is restarted'); return; }
     log('rigctld', 'restart asked from the site: rigctld, power on, WSJT-X');
     await this.stopRigctld(); await this.startRigctld();
     await this.pause(5000);
@@ -828,7 +833,7 @@ export class Agent {
     const device = this.config.audio?.capture;
     // the capture also feeds SSTV pictures: it runs while either wants it, the meter is posted only for the Noise page
     if (this.recovering) return 1000;
-    if (!this.stationOn || !(this.on('noise') || this.sstvListen) || !device) { if (this.noiseStarted) { await this.p.noiseStop(); this.noiseStarted = false; } this.audioAt = 0; this.set('noise', 'off'); return 5000; }
+    if (!this.stationOn || !(this.on('noise') || this.sstvListen) || !device) { if (this.noiseStarted) { await this.p.noiseStop(); this.noiseStarted = false; } this.audioAt = 0; if (this.cardWait !== null) { this.cardWait = null; this.set('audio', 'off'); } this.set('noise', 'off'); return 5000; }
     let d = await this.p.noiseDrain().catch(() => null);
     if (this.noiseStarted && d) {
       if (d.blocks.length && this.cardWait !== null) {
@@ -896,10 +901,12 @@ export class Agent {
       }
       // WSJT-X opens the card again only once Windows lists it again
       const r = this.config.radio;
-      for (let i = 0; i < 15; i++) {
-        if (await this.p.radioPresent(r?.port ?? '', device).catch(() => false)) break;
-        await this.pause(2000);
+      let back = false;
+      for (let i = 0; i < 15 && !back; i++) {
+        back = await this.p.radioPresent(r?.port ?? '', device).catch(() => false);
+        if (!back) await this.pause(2000);
       }
+      if (!back) { this.set('audio', 'error', 'the sound card did not come back after its restart: turn the radio off and on'); return; }
       this.audioAt = 0;
       this.cardWait = secs;
       this.set('audio', 'restarted', `sound card restarted at ${new Date(this.now()).toISOString().slice(11, 16)} UTC after ${secs} s without receive audio: waiting for audio`);

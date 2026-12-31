@@ -43,10 +43,13 @@ if (-not (Test-Path -LiteralPath $pnputil)) { Write-Error "pnputil.exe is not in
 
 $action = New-ScheduledTaskAction -Execute $pnputil -Argument "/restart-device `"$InstanceId`""
 $principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Highest
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -MultipleInstances IgnoreNew
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskPath $path -TaskName $name -Action $action -Principal $principal -Settings $settings -Description "W1GIV Station: restart the radio's USB sound card ($InstanceId) when it stops sending receive audio. Started only by the station app." -Force | Out-Null
-# full control for SYSTEM and elevated administrators, read and run for the user (whose unelevated token has the
-# Administrators group for deny only, so the app cannot change the task)
+# owned by Administrators; full control for SYSTEM and elevated administrators, read and run for the user (whose
+# unelevated token has the Administrators group for deny only, so the app cannot change the task). 0x10: Task
+# Scheduler adds no entry of its own for the task's user.
 $svc = New-Object -ComObject Schedule.Service; $svc.Connect()
-$svc.GetFolder($path.TrimEnd('\')).GetTask($name).SetSecurityDescriptor("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;$sid)", 0)
+$reg = $svc.GetFolder($path.TrimEnd('\')).GetTask($name)
+$reg.SetSecurityDescriptor("O:BAG:SYD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;$sid)", 0x10)
+"Security: $($reg.GetSecurityDescriptor(0xF))"
 "Registered $path$name for ${User}: restarts $InstanceId"
