@@ -80,6 +80,8 @@ fn Shell() -> impl IntoView {
     let open = RwSignal::new(false);
     let search = RwSignal::new(false);
     api::reminders::use_reminder_scheduler();
+    components::rxaudio::provide_rx_audio();
+    components::hamalert::provide_hamalerts();
     use_palette_keys(Callback::new(move |_| {
         open.set(false);
         search.set(true);
@@ -129,7 +131,7 @@ fn Shell() -> impl IntoView {
                 <button class="ss-btn" aria-label=move || if open.get() { "Close menu" } else { "Open menu" } aria-expanded=move || open.get().to_string() on:click=move |_| open.update(|o| *o = !*o) style="padding: 0 8px"><Icon name="menu" /></button>
                 <span class="ss-brand">"W1GIV"</span>
                 <span style="font-size: 15px; font-weight: 600; min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{move || current.get()}</span>
-                <div style="margin-left: auto; display: flex; gap: 8px; align-items: center; flex-shrink: 0"><TxMeter compact=true /><UtcClock size=18 label=false /><button class="ss-btn" aria-label="Search" on:click=move |_| open_search.run(()) style="padding: 0 8px"><Icon name="search" /></button></div>
+                <div style="margin-left: auto; display: flex; gap: 8px; align-items: center; flex-shrink: 0"><components::rxaudio::RxDot /><TxMeter compact=true /><UtcClock size=18 label=false /><button class="ss-btn" aria-label="Search" on:click=move |_| open_search.run(()) style="padding: 0 8px"><Icon name="search" /></button></div>
             </div>
             <Sidebar open=open on_navigate=close_menu on_search=open_search />
             <CallPanel />

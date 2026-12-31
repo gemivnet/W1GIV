@@ -60,6 +60,54 @@ fn event(c: &Connection, kind: &str, ok: bool, summary: &str) -> rusqlite::Resul
     )
 }
 
+/// The station app's `audio` job: state and detail.
+fn audio_job(jobs: Option<&Value>) -> Option<(String, String)> {
+    let j = jobs?.get("audio")?;
+    let t = |k: &str| {
+        j.get(k)
+            .and_then(Value::as_str)
+            .map(|v| jsutil::slice16(v, 0, 300))
+    };
+    Some((t("state")?, t("detail").unwrap_or_default()))
+}
+
+fn state_of(a: &(String, String)) -> &str {
+    &a.0
+}
+
+/// End, band, forward power and SWR of the last transmission.
+type LastTx = (i64, Option<String>, Option<f64>, Option<f64>);
+
+/// "Receive audio: restarting: no receive audio for 46 s. Last transmission ended 01:25:58 UTC, 40M, 33.3 W, SWR 1.0."
+fn audio_event(c: &Connection, state: &str, detail: &str) -> rusqlite::Result<String> {
+    let last: Option<LastTx> = c
+        .query_row(
+            "SELECT end, band, fwd, swr FROM perf_tx ORDER BY end DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()
+        .unwrap_or(None);
+    let tx = match last {
+        Some((end, band, fwd, swr)) => format!(
+            " Last transmission ended {}, {}{}{}.",
+            jsutil::slice16(&w1giv_core::log::iso_from_ms(end), 0, 19).replace('T', " ") + " UTC",
+            band.unwrap_or_else(|| "band unknown".into()),
+            fwd.map(|f| format!(", {f:.1} W")).unwrap_or_default(),
+            swr.map(|s| format!(", SWR {s:.1}")).unwrap_or_default()
+        ),
+        None => " No transmission logged yet.".into(),
+    };
+    Ok(format!(
+        "Receive audio: {state}{}.{tx}",
+        if detail.is_empty() {
+            String::new()
+        } else {
+            format!(": {detail}")
+        }
+    ))
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -361,10 +409,23 @@ pub fn hello(app: &AppState, agent: &Agent, b: Map<String, Value>) -> R<Answer> 
             Some(Err(e)) => return Ok(Err(e)),
             _ => Map::new(),
         };
+        let audio_was = audio_job(report.get("jobs"));
         for (k, v) in &b {
             report.insert(k.clone(), v.clone());
         }
         report.insert("at".into(), json!(now()));
+        // the radio's sound card stopped sending audio (agent.ts `audio`): kept with what was on the air just before,
+        // so that the cause can be found
+        if let Some((state, detail)) = audio_job(report.get("jobs"))
+            .filter(|a| state_of(a) != "off" && Some(a) != audio_was.as_ref())
+        {
+            event(
+                c,
+                "station",
+                state == "ok",
+                &audio_event(c, &state, &detail)?,
+            )?;
+        }
         let report = stringify(&Value::Object(report));
         if jsutil::len16(&report) > 500_000 {
             return Ok(Err(Fail::Other("the station report is too large".into())));

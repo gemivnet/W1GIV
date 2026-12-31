@@ -23,7 +23,7 @@ owns=(owns_table contests_feed digital_busy hub_forged hub_halt locks_round3 qsl
   sats_feed sstv_live stored_json_guard supervise) # owns_table 192, locks_round3 72, sats_feed 68
 rest=(contract digital_speed hub_held hub_job hub_live owns_internal pages_contract radio_review sats_contract
   setup_contract sstv_late station_routes) # radio_review 72, hub_live 69, sstv_late 55
-alone=(alone alone_answers alone_background alone_cli alone_faults alone_pages) # alone_cli 213, alone_answers 55
+alone=(alone alone_answers alone_background alone_cli alone_faults alone_pages hamalert_feed) # alone_cli 213, alone_answers 55
 
 check() {
   local bad=0 g t f listed=" " matrix want

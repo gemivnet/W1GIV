@@ -101,7 +101,7 @@ const fn d(
 
 /// `SETTINGS` of `src/settings.ts`, as the page is told of them (the checks stay with the writes, over there).
 #[rustfmt::skip]
-pub(crate) const DEFS: [Def; 25] = [
+pub(crate) const DEFS: [Def; 27] = [
     d("W1GIV_LICENSE_CLASS", "operator", "Control operator license class", "With a US class set, Enable Tx is turned off before WSJT-X sends data outside that class's privileges (47 CFR 97.301, 97.305). Not a US license, or not set: nothing is checked, and your own license and country's rules apply.", false, false),
     d("W1GIV_HOME_LATLON", "operator", "Home position", "Latitude, longitude of the station, used only for the distance and bearing of each Memories entry. Empty: the centre of the home station's grid square.", false, false),
     d("LOTW_USERNAME", "lotw", "LoTW username", "Your Logbook of The World website login, usually your callsign.", false, false),
@@ -125,6 +125,8 @@ pub(crate) const DEFS: [Def; 25] = [
     d("W1GIV_DXCLUSTER", "feeds", "DX cluster", "host:port of a DX cluster for live spots (default dxc.ve7cc.net:23), or off.", false, true),
     d("W1GIV_RBN", "feeds", "Reverse Beacon Network", "1 adds skimmer spots heard near you and who hears you.", false, true),
     d("W1GIV_POTA", "feeds", "POTA spots", "0 stops polling Parks on the Air activator spots.", false, true),
+    d("HAMALERT_USERNAME", "feeds", "HamAlert username", "The account name you log in to hamalert.org with. Your triggers there decide which alerts come: they show on Spots, with a sound and a notice.", false, false),
+    d("HAMALERT_PASSWORD", "feeds", "HamAlert password", "The hamalert.org password, sent only to HamAlert's own telnet server (hamalert.org port 7300), which takes it unencrypted: use one you use nowhere else. Under 128 characters.", true, false),
     d("W1GIV_NET_DIRECTORY_CSV", "feeds", "Net directory sheet", "A published sheet of nets (CSV address) in the CAND format.", false, true),
     d("W1GIV_HAMFEST_CSV", "feeds", "Hamfest sheet", "A published sheet of hamfests (CSV address).", false, true), // gitleaks:allow (a variable name)
 ];

@@ -2018,3 +2018,158 @@ async fn agent_the_installer_is_started_as_a_step_the_watch_waits_out_unless_the
     cat.wait().unwrap();
     assert_eq!(std::fs::read_to_string(said).unwrap(), "L.");
 }
+
+// ── audio: the sound card that stops sending ─────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn audio_dead_restarts_the_sound_card_after_45_s_then_waits_and_stops_at_3_an_hour() {
+    let rig = fake_rigctld().await;
+    let c = agent_with(with_hello(rig_hello(rig.port), |_, _| {
+        Reply::Json(json!({ "pollMs": 1000 }))
+    }))
+    .await;
+    *c.p.card.lock().unwrap() = Some(String::new());
+    c.p.present.store(true, Ordering::SeqCst);
+    c.a.hello_step().await.unwrap();
+    c.a.st().station_on = true;
+    c.a.noise_step().await.unwrap(); // starts listening
+    c.a.noise_step().await.unwrap(); // the clock starts
+    let n = |c: &Ctx| {
+        c.p.calls()
+            .iter()
+            .filter(|x| *x == "restartSoundCard")
+            .count()
+    };
+    c.tick(30_000);
+    c.a.noise_step().await.unwrap();
+    assert_eq!(n(&c), 0, "not before 45 s");
+    c.tick(16_000);
+    c.a.noise_step().await.unwrap();
+    assert_eq!(n(&c), 1);
+    let calls = c.p.calls();
+    let at = |w: &str| calls.iter().position(|x| x == w).unwrap();
+    assert!(
+        at("noiseStop") < at("restartSoundCard"),
+        "the capture let go of it first"
+    );
+    assert!(
+        rig.log.lock().unwrap().iter().any(|l| l == "T 0"),
+        "the radio was told to receive first"
+    );
+    assert_eq!(
+        c.a.st().jobs["audio"].state,
+        "restarted",
+        "ok only once audio comes again"
+    );
+    assert!(!c.a.st().recovering);
+    c.p.audio.store(true, Ordering::SeqCst);
+    c.a.noise_step().await.unwrap(); // listens again
+    c.a.noise_step().await.unwrap();
+    let j = c.a.st().jobs["audio"].clone();
+    assert_eq!(j.state, "ok");
+    assert!(j.detail.unwrap().contains("receive audio back"));
+    c.p.audio.store(false, Ordering::SeqCst);
+    for _ in 0..3 {
+        c.tick(60_000);
+        c.a.noise_step().await.unwrap();
+    }
+    assert_eq!(n(&c), 1, "not again within 10 min");
+    for want in [2, 3, 3] {
+        c.tick(11 * 60_000);
+        c.a.noise_step().await.unwrap();
+        c.a.noise_step().await.unwrap();
+        c.tick(46_000);
+        c.a.noise_step().await.unwrap();
+        assert_eq!(n(&c), want);
+    }
+    let j = c.a.st().jobs["audio"].clone();
+    assert_eq!(j.state, "error");
+    assert!(j.detail.unwrap().contains("turn the radio off and on"));
+}
+
+#[tokio::test]
+async fn audio_dead_never_restarts_with_the_radio_keyed_or_while_keying() {
+    let rig = fake_rigctld().await;
+    rig.stuck.store(true, Ordering::SeqCst);
+    let c = agent_with(with_hello(rig_hello(rig.port), |_, _| {
+        Reply::Json(json!({ "pollMs": 1000 }))
+    }))
+    .await;
+    *c.p.card.lock().unwrap() = Some(String::new());
+    c.p.present.store(true, Ordering::SeqCst);
+    c.a.hello_step().await.unwrap();
+    c.a.st().station_on = true;
+    c.a.noise_step().await.unwrap();
+    c.a.noise_step().await.unwrap();
+    c.a.st().keying = true;
+    c.tick(50_000);
+    c.a.noise_step().await.unwrap();
+    c.a.st().keying = false;
+    assert!(!c.p.calls().iter().any(|x| x == "restartSoundCard"));
+    rig.ptt.store(1, Ordering::SeqCst);
+    c.a.noise_step().await.unwrap();
+    assert!(
+        !c.p.calls().iter().any(|x| x == "restartSoundCard"),
+        "keyed: left alone"
+    );
+    let j = c.a.st().jobs["audio"].clone();
+    assert_eq!(j.state, "error");
+    assert!(
+        j.detail
+            .unwrap()
+            .contains("did not confirm it is on receive")
+    );
+}
+
+#[tokio::test]
+async fn audio_dead_keys_nothing_while_the_card_restarts_and_leaves_wsjtx_alone_where_it_cannot() {
+    let rig = fake_rigctld().await;
+    let c = agent_with(with_hello(rig_hello(rig.port), |_, _| {
+        Reply::Json(json!({ "pollMs": 1000 }))
+    }))
+    .await;
+    c.p.present.store(true, Ordering::SeqCst);
+    c.a.hello_step().await.unwrap();
+    c.a.st().station_on = true;
+    // a computer that cannot restart a sound card (Linux): nothing is closed or unkeyed for it
+    c.a.noise_step().await.unwrap();
+    c.a.noise_step().await.unwrap();
+    let before = c.p.calls().len();
+    c.tick(50_000);
+    c.a.noise_step().await.unwrap();
+    assert!(
+        !c.p.calls()[before..]
+            .iter()
+            .any(|x| x == "noiseStop" || x.starts_with("close")),
+        "{:?}",
+        &c.p.calls()[before..]
+    );
+    assert!(!c.a.st().jobs.contains_key("audio"));
+    // while a restart runs, nothing this app does keys the radio (an SSTV picture that comes in then fails)
+    c.a.st().recovering = true;
+    assert!(!c.a.ptt(true).await);
+    assert!(!rig.log.lock().unwrap().iter().any(|l| l == "T 1"));
+    c.a.st().recovering = false;
+}
+
+#[test]
+fn audio_the_restart_tasks_answer_is_read_not_taken_for_granted() {
+    use w1giv_station::platform::card_result as r;
+    assert_eq!(r("result 0\r\n"), "");
+    assert!(r("missing").contains("not set up"));
+    assert!(r("timeout").contains("90 s"));
+    assert!(r("notstarted 1").contains("did not start (schtasks ended with 1)"));
+    assert!(r("result 3010").contains("3010"));
+    assert!(
+        r("result -2147024891")
+            .contains("pnputil ended with -2147024891: if the radio is on another USB port")
+    );
+    assert!(r("").contains("could not be checked: no answer"));
+    assert!(
+        r("Get-ScheduledTask : Access is denied\n  at line 3")
+            .contains("could not be checked: Get-ScheduledTask : Access is denied at line 3")
+    );
+    assert!(r("result 1; Remove-Item").contains("could not be checked"));
+    assert!(r("result ").contains("could not be checked"));
+    assert!(r("result -").contains("could not be checked"));
+}

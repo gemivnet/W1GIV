@@ -1,10 +1,11 @@
 // Windows: the PowerShell host (station/windows/host.ps1) does the Windows-only work, one host per lane so a slow
 // device query never holds up an Enable Tx press: ui (volume, presses), watch (devices, processes, closing WSJT-X),
 // procs (the process list: a hung device query never hides WSJT-X), noise (receive audio), play (an SSTV picture out), vna (the NanoVNA's serial port), civ (the CI-V bus's serial port).
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { asList, LineHost } from './host.js';
+import { CARD_SCRIPT, cardResult } from './soundcard.js';
 import type { Devices, NoiseDrain, Platform, Proc } from './types.js';
 
 export function hostScript(): string {
@@ -72,6 +73,14 @@ export class WindowsPlatform implements Platform {
     return { blocks, device: r.device ?? '', error: r.error ?? '', idleMs: Number(r.idle) };
   }
   async noiseStop() { await this.lane('noise').call('noise.stop').catch(() => {}); }
+  /** The task allow-sound-card-restart.ps1 registers runs as administrator; this app may only start it (soundcard.ts). */
+  async restartSoundCard(): Promise<string> {
+    const enc = Buffer.from(CARD_SCRIPT, 'utf16le').toString('base64');
+    const ps = `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+    const out = await new Promise<string>((res) => execFile(ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc],
+      { windowsHide: true, timeout: 120_000 }, (e, o, err) => res(e && !`${o}`.trim() ? `${err || e.message}` : `${o}`)));
+    return cardResult(out);
+  }
   async pcmDrain() { const r = await this.lane('noise').call<{ pcm: string }>('noise.pcm'); return Buffer.from(r.pcm ?? '', 'base64'); }
   // playback has a lane of its own: a long noise read never delays a stop
   playCheck(device: string, path: string) { return this.lane('play').call<string>('play.check', { device, path }, 30_000); }

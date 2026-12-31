@@ -970,6 +970,8 @@ pub struct ChipOpts<'a> {
     pub grid: Option<String>,
     /// This is the station's newest row.
     pub newest: bool,
+    /// One of your HamAlert triggers fired for this station: what it said.
+    pub hamalert: Option<String>,
 }
 /// The chips of a row: "Tail" on a tail-end, then two at most, the chance of an answer and one reason; everything else is in the tooltip.
 pub fn row_chips(d: &WDecode, o: &ChipOpts) -> (Vec<RowChip>, String) {
@@ -1141,11 +1143,20 @@ pub fn row_chips(d: &WDecode, o: &ChipOpts) -> (Vec<RowChip>, String) {
     title.extend(more);
     // nothing to click, or an older row of the same station: no chips (the tooltip stays)
     let tail = (o.action == Some(RowAction::Tail)).then(|| chip("Tail", "ss-tag", None));
-    let shown = if (o.action.is_some() || d.to_me) && o.newest {
+    // your own HamAlert trigger: flagged on the station's newest row, whatever else is said
+    let ham = o.hamalert.as_ref().map(|t| {
+        let words = format!("Your HamAlert alert: {t}");
+        title.insert(0, words.clone());
+        chip("HamAlert", "ss-tag ss-info", Some(&words))
+    });
+    let mut shown: Vec<RowChip> = if (o.action.is_some() || d.to_me) && o.newest {
         tail.into_iter().chain(odds).chain(reason).collect()
     } else {
         vec![]
     };
+    if let Some(h) = ham.filter(|_| o.newest) {
+        shown.insert(0, h);
+    }
     (shown, title.join("\n"))
 }
 

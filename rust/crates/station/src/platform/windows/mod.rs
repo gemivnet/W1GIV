@@ -159,6 +159,48 @@ impl Platform for WindowsPlatform {
             crate::log::log("wsjtx", &format!("could not start {exe}: {e}"));
         }
     }
+    fn can_restart_sound_card(&self) -> bool {
+        true
+    }
+    async fn restart_sound_card(&self) -> Option<String> {
+        // the task allow-sound-card-restart.ps1 registers runs as administrator; this app may only start it
+        let enc = {
+            use base64::Engine as _;
+            let wide: Vec<u8> = super::CARD_SCRIPT
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect();
+            base64::engine::general_purpose::STANDARD.encode(wide)
+        };
+        let ps = format!(
+            "{}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            env("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())
+        );
+        let r = tokio::time::timeout(
+            std::time::Duration::from_secs(120),
+            tokio::task::spawn_blocking(move || {
+                use std::os::windows::process::CommandExt;
+                std::process::Command::new(ps)
+                    .args([
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-EncodedCommand",
+                        &enc,
+                    ])
+                    .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+                    .output()
+            }),
+        )
+        .await;
+        Some(match r {
+            Ok(Ok(Ok(o))) => super::card_result(&String::from_utf8_lossy(&o.stdout)),
+            Ok(Ok(Err(e))) => format!("the task could not be checked: {e}"),
+            Ok(Err(e)) => format!("the task could not be checked: {e}"),
+            Err(_) => "the restart had not finished after 120 s".into(),
+        })
+    }
     async fn close_wsjtx(&self, wait_ms: u64) -> Result<String> {
         self.watch
             .call("wsjtx.close", wait_ms + 15_000, move |t| {

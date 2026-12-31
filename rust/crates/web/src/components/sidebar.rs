@@ -270,7 +270,7 @@ pub fn Sidebar(
                 <div style="width: 32px; height: 32px; border-radius: var(--radius-sm); background: var(--ink); color: var(--page); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 12px; letter-spacing: -0.02em">"W1"</div>
                 <div><div style="font-weight: 700; font-size: 15px; letter-spacing: -0.01em">"W1GIV"</div><div style="font-size: 12px; font-weight: 400; color: var(--muted)">"Station console"</div></div>
             </div>
-            <div class="side-clock" style="padding: 2px 10px 4px; display: flex; flex-direction: column; gap: 6px"><UtcClock size=30 /><TxMeter /></div>
+            <div class="side-clock" style="padding: 2px 10px 4px; display: flex; flex-direction: column; gap: 6px"><UtcClock size=30 /><crate::components::rxaudio::RxDot labeled=true /><TxMeter /></div>
             <button type="button" class="ss-btn side-search" on:click=move |_| on_search.run(()) aria-keyshortcuts="Control+K /"><Icon name="search" color="var(--muted)" /><span style="flex: 1; text-align: left">"Search"</span><kbd>"Ctrl K"</kbd></button>
             {NAV.iter().map(|(label, items)| view! {
                 <div style="display: flex; flex-direction: column; gap: 1px">

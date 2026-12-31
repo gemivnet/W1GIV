@@ -12,7 +12,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use std::collections::{BTreeMap, BTreeSet};
 
-const GROUPS: [(&str, &str, &[&str]); 8] = [
+const GROUPS: [(&str, &str, &[&str]); 9] = [
     (
         "Control operator",
         "You are responsible for every transmission. The class lets the site keep WSJT-X inside your privileges.",
@@ -59,6 +59,11 @@ const GROUPS: [(&str, &str, &[&str]); 8] = [
             "W1GIV_WSJTX_ADVERTISE",
             "KUMA_PUSH_URL",
         ],
+    ),
+    (
+        "HamAlert",
+        "Your own alerts from hamalert.org (a free account): the triggers you set there decide which stations come. Each shows on Spots and is flagged on Digital, with a sound and a desktop notice. Left empty, nothing connects.",
+        &["HAMALERT_USERNAME", "HAMALERT_PASSWORD"],
     ),
     (
         "Feeds",

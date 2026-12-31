@@ -8,6 +8,16 @@ use std::path::Path;
 /// (file, text on the line of the parse, why defaulting is right there)
 const ALLOWED: &[(&str, &str, &str)] = &[
     (
+        "routes/lookup.rs",
+        "Err(_) => serde_json::from_str::<Value>(text)",
+        "an entry of a license shard file of the local FCC build, not the log: JSON that is no object holds no key",
+    ),
+    (
+        "core/src/hamalert.rs",
+        "let v: Value = serde_json::from_str(line).ok()?;",
+        "a line from the HamAlert feed, read as it arrives and never stored as JSON: one that is not an alert is dropped",
+    ),
+    (
         "digital/pending.rs",
         "serde_json::from_str(adif).ok()",
         "a damaged held contact: listed without its details, never logged and never deleted by a retry",
@@ -51,11 +61,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "routes/lookup.rs",
         ".and_then(|t| serde_json::from_str::<Value>(&t).ok())",
         "the license build's manifest: a build id and two counts the build script writes",
-    ),
-    (
-        "routes/lookup.rs",
-        "Arc::new(serde_json::from_str::<Value>(&text).ok()?)",
-        "a license build file; None hands the lookup back",
     ),
     (
         "routes/lookup.rs",

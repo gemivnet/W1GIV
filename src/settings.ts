@@ -83,6 +83,8 @@ export const SETTINGS: SettingDef[] = [
   { key: 'W1GIV_DXCLUSTER', group: 'feeds', label: 'DX cluster', help: 'host:port of a DX cluster for live spots (default dxc.ve7cc.net:23), or off.', restart: true, check: hostPort },
   { key: 'W1GIV_RBN', group: 'feeds', label: 'Reverse Beacon Network', help: '1 adds skimmer spots heard near you and who hears you.', restart: true, check: flag },
   { key: 'W1GIV_POTA', group: 'feeds', label: 'POTA spots', help: '0 stops polling Parks on the Air activator spots.', restart: true, check: flag },
+  { key: 'HAMALERT_USERNAME', group: 'feeds', label: 'HamAlert username', help: 'The account name you log in to hamalert.org with. Your triggers there decide which alerts come: they show on Spots, with a sound and a notice.', check: lineText },
+  { key: 'HAMALERT_PASSWORD', group: 'feeds', label: 'HamAlert password', help: 'The hamalert.org password, sent only to HamAlert\'s own telnet server (hamalert.org port 7300), which takes it unencrypted: use one you use nowhere else. Under 128 characters.', secret: true, check: lineText },
   { key: 'W1GIV_NET_DIRECTORY_CSV', group: 'feeds', label: 'Net directory sheet', help: 'A published sheet of nets (CSV address) in the CAND format.', restart: true, check: urlOrFile },
   { key: 'W1GIV_HAMFEST_CSV', group: 'feeds', label: 'Hamfest sheet', help: 'A published sheet of hamfests (CSV address).', restart: true, check: urlOrFile }, // gitleaks:allow (a variable name)
 ];
