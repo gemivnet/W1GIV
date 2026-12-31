@@ -56,7 +56,7 @@ pub async fn read(app: &Arc<AppState>, req: &Req) -> Option<Reply> {
             "/api/spots/status" => {
                 let m = mem(&a);
                 let s = &m.status;
-                let last = [&s.cluster, &s.rbn, &s.pota]
+                let last = [&s.cluster, &s.rbn, &s.pota, &s.hamalert]
                     .iter()
                     .filter_map(|x| x.last_spot.clone())
                     .filter(|x| !x.is_empty())

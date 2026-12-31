@@ -30,6 +30,7 @@ pub mod contests;
 pub mod digital;
 pub mod dxcc;
 pub mod geo;
+pub mod hamalert;
 pub mod jsutil;
 pub mod log;
 pub mod maps;

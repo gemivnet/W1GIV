@@ -435,7 +435,7 @@ jobs:
         shell: pwsh
         run: |
           Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
-          $r = @('host.ps1', 'idle-check.ps1', 'build-rust.ps1', 'check-install-rust.ps1') | ForEach-Object { Invoke-ScriptAnalyzer -Path "station/windows/$_" -Severity Error }
+          $r = @('host.ps1', 'idle-check.ps1', 'build-rust.ps1', 'check-install-rust.ps1', 'allow-sound-card-restart.ps1') | ForEach-Object { Invoke-ScriptAnalyzer -Path "station/windows/$_" -Severity Error }
           $r | Format-Table -AutoSize
           if ($r) { exit 1 }
       - name: the host's CI-V serial calls fail cleanly on a port that is not there

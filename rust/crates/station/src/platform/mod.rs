@@ -111,6 +111,12 @@ pub trait Platform: Send + Sync {
     async fn noise_start(&self, device: &str) -> Result<String>;
     async fn noise_drain(&self) -> Result<NoiseDrain>;
     async fn noise_stop(&self) -> Result<()>;
+    /// Restart the radio's USB sound card (it can stop sending audio while still listed as working): Some("") once
+    /// asked, Some(why) when it cannot be, None where there is no such thing (only Windows has it, through a task an
+    /// administrator set up once: station/windows/allow-sound-card-restart.ps1).
+    async fn restart_sound_card(&self) -> Option<String> {
+        None
+    }
     /// The receive audio noise_start opened, at 12 kHz (each 4 samples averaged), s16le, since the last call.
     async fn pcm_drain(&self) -> Result<Vec<u8>>;
     /// Play a WAV file (an SSTV picture) on the playback device: "" when it started, else why not. Keying is the app's.

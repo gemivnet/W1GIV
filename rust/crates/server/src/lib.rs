@@ -10,6 +10,7 @@ pub mod db;
 pub mod digital;
 pub mod entry;
 pub mod guard;
+pub mod hamalert;
 pub mod heard;
 pub mod http;
 pub mod importer;

@@ -35,6 +35,8 @@ pub const SETTING_KEYS: &[&str] = &[
     "W1GIV_DXCLUSTER",
     "W1GIV_RBN",
     "W1GIV_POTA",
+    "HAMALERT_USERNAME",
+    "HAMALERT_PASSWORD",
     "W1GIV_NET_DIRECTORY_CSV",
     "W1GIV_HAMFEST_CSV",
 ];

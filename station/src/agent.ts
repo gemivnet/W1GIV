@@ -14,6 +14,12 @@
 //                 WSJT-X that quits by itself is not started again (it may have been closed on purpose): the job
 //                 says so within 30 s and the site offers Start WSJT-X.
 //   noise         the receive audio, every block, to the Noise page. Receive only.
+//   audio         the radio's USB sound card can stop sending audio while Windows still lists it as working (seen
+//                 2026-12-17 and twice on 2026-12-30, each time on 40 m within 90 s of a transmission; reopening it and
+//                 a fresh WSJT-X do not help). No audio block for 45 s with the radio connected: WSJT-X halted, the
+//                 radio confirmed on receive, WSJT-X closed, the sound card restarted (a task an administrator set
+//                 up once), WSJT-X started again. Never while keyed or sending a picture; at most every 10 min and 3
+//                 times an hour, then the operator is asked to turn the radio off and on.
 //   sstv          the receive audio at 12 kHz to the server while it decodes SSTV; and an SSTV picture the operator
 //                 sent from the site: the app keys the radio over rigctld, plays the WAV into the radio's sound card at
 //                 WSJT-X's own output level, and unkeys at the end, on a stop from the server, or after 10 s without
@@ -61,6 +67,8 @@ export interface HelloAnswer {
   station?: { callsign?: string; grid?: string } | null; udp?: { host?: string | null; port?: number | null } | null;
 }
 type JobState = { state: string; detail?: string };
+/** No receive audio block for this long, with the sound card open: it stopped sending. */
+export const AUDIO_DEAD_MS = 45_000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const UPDATE_TRIED = 'update-tried.json';
@@ -135,6 +143,12 @@ export class Agent {
   // noise
   private noiseStarted = false;
   private nextNoiseStart = 0;
+  // audio: when the last block came (0: not listening), the sound card restarts of the last hour
+  private audioAt = 0;
+  private cardRestarts: number[] = [];
+  private nextCardTry = 0;
+  /** The sound card is being restarted: its going away is not the radio going away. */
+  recovering = false;
   // sstv
   sstvListen = false;
   sstv: { id: number; state: 'playing' | 'done' | 'stopped' | 'error'; error?: string; startedAt: number; seconds: number; path: string } | null = null;
@@ -402,6 +416,7 @@ export class Agent {
     const at = this.rigAt();
     await this.p.power?.(this.stationOn && this.manage(), at.port, at.host);
     if (!this.hello) return 5000; // nothing until the server has said what the radio is
+    if (this.recovering) return 2000;
     if (!this.manage()) {
       // WSJT-X and rigctld are run by hand: the helpers run whenever their sound device is there
       if (!this.stationOn) { this.stationOn = true; this.set('radio-watch', 'off', 'WSJT-X and rigctld are not started by the station app'); }
@@ -807,8 +822,13 @@ export class Agent {
   async noiseStep(): Promise<number> {
     const device = this.config.audio?.capture;
     // the capture also feeds SSTV pictures: it runs while either wants it, the meter is posted only for the Noise page
-    if (!this.stationOn || !(this.on('noise') || this.sstvListen) || !device) { if (this.noiseStarted) { await this.p.noiseStop(); this.noiseStarted = false; } this.set('noise', 'off'); return 5000; }
+    if (this.recovering) return 1000;
+    if (!this.stationOn || !(this.on('noise') || this.sstvListen) || !device) { if (this.noiseStarted) { await this.p.noiseStop(); this.noiseStarted = false; } this.audioAt = 0; this.set('noise', 'off'); return 5000; }
     let d = await this.p.noiseDrain().catch(() => null);
+    if (this.noiseStarted && d) {
+      if (d.blocks.length || !this.audioAt) this.audioAt = this.now();
+      else if (this.now() - this.audioAt > AUDIO_DEAD_MS) await this.soundCardDead(device);
+    }
     if ((!this.noiseStarted || (d && d.idleMs > 10_000)) && this.now() >= this.nextNoiseStart) {
       const e = await this.p.noiseStart(device).catch((x: Error) => x.message);
       this.noiseStarted = e === ''; this.nextNoiseStart = this.now() + 30_000;
@@ -823,6 +843,55 @@ export class Agent {
       this.set('noise', this.noiseStarted ? 'ok' : 'waiting', this.noiseStarted ? undefined : d?.error || 'the device is not there');
       return r.pollMs && r.pollMs > 0 ? r.pollMs : 1000;
     } catch (e) { this.set('noise', 'error', (e as Error).message); return 5000; }
+  }
+
+  /** No receive audio from a sound card that is there: see `audio` at the top. */
+  async soundCardDead(device: string): Promise<void> {
+    if (this.recovering || !this.manage() || !this.p.restartSoundCard || this.now() < this.nextCardTry) return;
+    // a transmission or a picture under way ends first
+    if (this.keying || this.pictureActive()) return;
+    const secs = Math.round((this.now() - this.audioAt) / 1000);
+    this.cardRestarts = this.cardRestarts.filter((t) => this.now() - t < 3_600_000);
+    if (this.cardRestarts.length >= 3) {
+      this.nextCardTry = this.now() + 60_000;
+      this.set('audio', 'error', `no receive audio from ${device} for ${secs} s, and it stopped 3 times in the last hour: turn the radio off and on`);
+      return;
+    }
+    this.recovering = true;
+    this.cardRestarts.push(this.now());
+    try {
+      log('audio', `no receive audio from ${device} for ${secs} s with the radio connected: restarting its sound card`);
+      this.set('audio', 'restarting', `no receive audio for ${secs} s`);
+      if (this.wsjtxExe) await this.haltAndCloseWsjtx();
+      await this.p.noiseStop(); this.noiseStarted = false;
+      // the sound card is only touched with the radio known to be on receive
+      if (this.hasRig()) { this.mayBeKeyed = true; await this.unkeyWithin(5000); }
+      if (this.hasRig() && this.mayBeKeyed) {
+        this.set('audio', 'error', 'the radio did not confirm it is on receive: the sound card was not restarted. Turn the radio off and on');
+        if (this.wsjtxExe) await this.startWsjtx();
+        return;
+      }
+      const why = await this.p.restartSoundCard();
+      if (why) {
+        this.set('audio', 'error', `the sound card could not be restarted: ${why}. Turn the radio off and on`);
+        if (this.wsjtxExe) await this.startWsjtx();
+        return;
+      }
+      await this.pause(5000);
+      const r = this.config.radio;
+      let back = false;
+      for (let i = 0; i < 15 && !back; i++) {
+        back = await this.p.radioPresent(r?.port ?? '', device).catch(() => false);
+        if (!back) await this.pause(2000);
+      }
+      if (this.wsjtxExe) await this.startWsjtx();
+      this.audioAt = 0;
+      this.set('audio', back ? 'ok' : 'error', back ? `sound card restarted at ${new Date(this.now()).toISOString().slice(11, 16)} UTC after ${secs} s without receive audio`
+        : 'the sound card did not come back after its restart: turn the radio off and on');
+    } finally {
+      this.recovering = false;
+      this.nextCardTry = this.now() + 10 * 60_000;
+    }
   }
 
   // ── SSTV ─────────────────────────────────────────────────────────────────────────────────────────────────────

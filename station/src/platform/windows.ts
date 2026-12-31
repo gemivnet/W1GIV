@@ -1,11 +1,14 @@
 // Windows: the PowerShell host (station/windows/host.ps1) does the Windows-only work, one host per lane so a slow
 // device query never holds up an Enable Tx press: ui (volume, presses), watch (devices, processes, closing WSJT-X),
 // procs (the process list: a hung device query never hides WSJT-X), noise (receive audio), play (an SSTV picture out), vna (the NanoVNA's serial port), civ (the CI-V bus's serial port).
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { asList, LineHost } from './host.js';
 import type { Devices, NoiseDrain, Platform, Proc } from './types.js';
+
+/** Registered by station/windows/allow-sound-card-restart.ps1. */
+export const SOUND_CARD_TASK = '\\W1GIV\\Restart radio sound card';
 
 export function hostScript(): string {
   const beside = join(dirname(process.execPath), 'host.ps1');
@@ -72,6 +75,14 @@ export class WindowsPlatform implements Platform {
     return { blocks, device: r.device ?? '', error: r.error ?? '', idleMs: Number(r.idle) };
   }
   async noiseStop() { await this.lane('noise').call('noise.stop').catch(() => {}); }
+  /** The task allow-sound-card-restart.ps1 registers runs as administrator; this app may only start it. */
+  async restartSoundCard(): Promise<string> {
+    const run = (args: string[]) => new Promise<{ ok: boolean; out: string }>((res) =>
+      execFile('schtasks.exe', args, { windowsHide: true, timeout: 20_000 }, (e, out, err) => res({ ok: !e, out: `${out}${err}`.trim() })));
+    if (!(await run(['/query', '/tn', SOUND_CARD_TASK])).ok) return 'not set up: run allow-sound-card-restart.ps1 once as administrator';
+    const r = await run(['/run', '/tn', SOUND_CARD_TASK]);
+    return r.ok ? '' : `the task did not start: ${r.out.slice(0, 200)}`;
+  }
   async pcmDrain() { const r = await this.lane('noise').call<{ pcm: string }>('noise.pcm'); return Buffer.from(r.pcm ?? '', 'base64'); }
   // playback has a lane of its own: a long noise read never delays a stop
   playCheck(device: string, path: string) { return this.lane('play').call<string>('play.check', { device, path }, 30_000); }

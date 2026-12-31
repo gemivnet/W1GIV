@@ -33,6 +33,9 @@ export interface Platform {
   noiseStart(device: string): Promise<string>;
   noiseDrain(): Promise<NoiseDrain>;
   noiseStop(): Promise<void>;
+  /** Restart the radio's USB sound card (it can stop sending audio while still listed as working): '' once asked,
+   *  else why not. Windows only, through a task an administrator set up once (station/windows/allow-sound-card-restart.ps1). */
+  restartSoundCard?(): Promise<string>;
   /** The receive audio noiseStart opened, at 12 kHz (each 4 samples averaged), s16le, since the last call. */
   pcmDrain(): Promise<Buffer>;
   /** Play a WAV file (an SSTV picture) on the playback device: '' when it started, else why not. Keying is the app's. */

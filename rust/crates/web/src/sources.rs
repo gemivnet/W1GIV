@@ -105,6 +105,12 @@ pub static SOURCES: &[Screen] = &[
                 source: Source::Real("/api/rigs/active/stream, POST /api/rigs/active/set"),
             },
             Panel {
+                panel: "RX audio meter, HamAlert flag",
+                source: Source::Real(
+                    "/api/noise/audio (the radio's receive audio, from the station app), /api/spots?source=hamalert",
+                ),
+            },
+            Panel {
                 panel: "Heard by",
                 source: Source::Real("/api/psk (PSK Reporter)"),
             },
@@ -414,7 +420,7 @@ pub static SOURCES: &[Screen] = &[
             Panel {
                 panel: "Live spots, filters, sources, band activity",
                 source: Source::Real(
-                    "/api/spots, /api/spots/bands, /api/spots/status (DX cluster, POTA, RBN)",
+                    "/api/spots, /api/spots/bands, /api/spots/status (DX cluster, POTA, RBN, HamAlert)",
                 ),
             },
             Panel {

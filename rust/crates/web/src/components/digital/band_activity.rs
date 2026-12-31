@@ -414,7 +414,11 @@ pub fn BandActivity(
     let box_ref = NodeRef::<leptos::html::Div>::new();
     let width = use_width(box_ref);
     let st = move || inst.get().and_then(|i| i.status);
+    let hamalerts = use_context::<crate::components::hamalert::HamAlerts>();
     let computed = Memo::new(move |_| {
+        let ham = hamalerts
+            .map(|h| crate::components::hamalert::by_call(&h.0.get()))
+            .unwrap_or_default();
         let Some(inst) = inst.get() else {
             return Computed::default();
         };
@@ -561,6 +565,22 @@ pub fn BandActivity(
                         grid: new_grid(a, &f),
                         newest: d.call.as_deref().is_none_or(|c| c.is_empty())
                             || ctx.latest.get(&bare(d.call())) == Some(&d.seq),
+                        hamalert: d
+                            .call
+                            .as_deref()
+                            .filter(|c| !c.is_empty())
+                            .and_then(|c| {
+                                crate::components::hamalert::call_keys(&bare(c))
+                                    .into_iter()
+                                    .find_map(|k| ham.get(&k))
+                            })
+                            .map(|s| {
+                                format!(
+                                    "{} {}",
+                                    s.band.to_lowercase(),
+                                    crate::components::hamalert::alert_text(s)
+                                )
+                            }),
                     },
                 );
                 rows.insert(

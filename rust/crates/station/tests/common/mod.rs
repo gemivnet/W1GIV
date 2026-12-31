@@ -298,6 +298,8 @@ pub struct FakePlatform {
     pub halt_fails: AtomicI32,
     /// Halt Tx fails outright.
     pub halt_error: AtomicBool,
+    /// What restart_sound_card answers (None: this computer has no such thing).
+    pub card: Mutex<Option<String>>,
     /// Halt Tx never answers.
     pub halt_hangs: AtomicBool,
     /// The sound player never answers a start or a question.
@@ -349,6 +351,7 @@ impl FakePlatform {
             power: Mutex::new(vec![]),
             present_error: AtomicBool::new(false),
             halt_error: AtomicBool::new(false),
+            card: Mutex::new(None),
             close_stops: AtomicBool::new(false),
             rigctld_procs: Mutex::new(vec![]),
         }
@@ -499,6 +502,13 @@ impl Platform for FakePlatform {
     async fn noise_stop(&self) -> Result<()> {
         self.rec("noiseStop");
         Ok(())
+    }
+    async fn restart_sound_card(&self) -> Option<String> {
+        let a = self.card.lock().unwrap().clone();
+        if a.is_some() {
+            self.rec("restartSoundCard");
+        }
+        a
     }
     async fn pcm_drain(&self) -> Result<Vec<u8>> {
         Ok(std::mem::take(&mut *self.pcm.lock().unwrap()))

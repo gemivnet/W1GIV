@@ -229,7 +229,12 @@ fn feeds(app: &AppState, c: &rusqlite::Connection, now: i64) -> Option<Vec<Feed>
         ("cluster", "DX cluster", &sp.cluster, true),
         ("rbn", "Reverse Beacon Network", &sp.rbn, true),
         ("pota", "POTA spots", &sp.pota, false),
+        ("hamalert", "HamAlert", &sp.hamalert, true),
     ] {
+        // (shown only once a login is set: the TypeScript server has no such feed)
+        if id == "hamalert" && !s.enabled {
+            continue;
+        }
         let error = if !connected {
             s.last_error.clone()
         } else if s.connected {

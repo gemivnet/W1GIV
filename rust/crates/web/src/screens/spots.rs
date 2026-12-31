@@ -27,7 +27,12 @@ const AWARDS: [(&str, &str); 5] = [
     ("WAZ", "Zones (WAZ)"),
     ("VUCC", "Grids (VUCC)"),
 ];
-const SOURCES: [(&str, &str); 3] = [("cluster", "DX cluster"), ("rbn", "RBN"), ("pota", "POTA")];
+const SOURCES: [(&str, &str); 4] = [
+    ("cluster", "DX cluster"),
+    ("rbn", "RBN"),
+    ("pota", "POTA"),
+    ("hamalert", "HamAlert"),
+];
 const BAND_ORDER: [&str; 15] = [
     "160M", "80M", "60M", "40M", "30M", "20M", "17M", "15M", "12M", "10M", "6M", "2M", "1.25M",
     "70CM", "23CM",
@@ -155,7 +160,8 @@ pub fn Spots() -> impl IntoView {
                     && st
                         .as_ref()
                         .and_then(|m| m.get(*k))
-                        .map_or(true, |x| x.enabled)
+                        // HamAlert is listed only once its login is set
+                        .map_or(*k != "hamalert", |x| x.enabled)
             })
             .map(String::from)
             .collect::<Vec<_>>()
@@ -244,8 +250,8 @@ pub fn Spots() -> impl IntoView {
             <span style="display: inline-flex; gap: 12px; flex-wrap: wrap; flex-basis: 100%">{SOURCES.iter().map(|(key, label)| {
                 let key = *key;
                 let s = move || status.state.get().data.and_then(|d| d.sources.get(key).cloned());
-                let off = move || s().map_or(false, |x| !x.enabled);
-                let tip = move || match s() { None => String::new(), Some(x) if !x.enabled => if key == "rbn" { "RBN is off on the server (W1GIV_RBN=1 turns it on)".into() } else { "Off on the server".into() },
+                let off = move || s().map_or(key == "hamalert", |x| !x.enabled);
+                let tip = move || match s() { None if key == "hamalert" => "Set your HamAlert login in Settings: your own alerts from hamalert.org then show here".into(), None => String::new(), Some(x) if !x.enabled => if key == "rbn" { "RBN is off on the server (W1GIV_RBN=1 turns it on)".into() } else { "Off on the server".into() },
                     Some(x) if x.connected => format!("Connected{}, last spot {}", x.target.as_ref().map(|t| format!(" to {t}")).unwrap_or_default(), ago(x.last_spot.as_deref())), Some(x) => format!("Not connected{}", x.last_error.map(|e| format!(": {e}")).unwrap_or_default()) };
                 view! { <label class="ss-check" title=tip style=move || format!("display: flex; align-items: center; gap: 6px; font-size: 13px;{}", if off() { " color: var(--muted)" } else { "" })>
                     <input type="checkbox" prop:checked=move || !off_list().iter().any(|o| o == key) && !off() disabled=off on:change=move |e| { let mut l = off_list(); if checked_of(&e) { l.retain(|k| k != key); } else { l.push(key.to_string()); } set_off.run(l.join(",")); } />{*label}
@@ -291,7 +297,7 @@ pub fn Spots() -> impl IntoView {
                             let rest: Vec<&spots::SpotNeed> = aw.iter().filter(|x| spots::need_label(x) != w_label && !(s.needed.as_deref() == Some("band") && x.award == "DXCC")).collect();
                             let also2 = rest.first().map(|r| format!("also {}{}", { let l = spots::need_label(r); if l.starts_with("New") { format!("new{}", &l[3..]) } else { l } }, if rest.len() > 1 { format!(" and {} more", rest.len() - 1) } else { String::new() })).unwrap_or_default();
                             let spotter = s.spotter.trim_end_matches("-#").to_string();
-                            let more = if s.source == "rbn" && s.count > 1 { format!(" · {} reports", s.count) } else { String::new() };
+                            let more = if s.source == "rbn" && s.count > 1 { format!(" · {} reports", s.count) } else if s.source == "hamalert" { " · your HamAlert alert".to_string() } else { String::new() };
                             let also: Vec<String> = s.sources.iter().filter(|x| **x != s.source).map(|x| SOURCES.iter().find(|y| y.0 == x).map(|y| y.1.to_string()).unwrap_or(x.clone())).collect();
                             let tip = [s.park_name.as_ref().map(|pn| format!("{} {}{}", s.park.clone().unwrap_or_default(), pn, s.location.as_ref().map(|l| format!(" ({l})")).unwrap_or_default())), s.park.as_ref().and_then(|_| s.entity.clone()), Some(s.comment.clone()), y.title.clone()].into_iter().flatten().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n");
                             let hh = hhmm(&s.time);

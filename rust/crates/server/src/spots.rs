@@ -74,14 +74,22 @@ pub struct Sources {
     pub cluster: Status,
     pub rbn: Status,
     pub pota: Status,
+    /// Only shown once a HamAlert login is set (the TypeScript server has no such feed).
+    #[serde(skip_serializing_if = "off")]
+    pub hamalert: Status,
+}
+
+fn off(s: &Status) -> bool {
+    !s.enabled
 }
 
 impl Sources {
-    fn of(&mut self, s: Source) -> &mut Status {
+    pub(crate) fn of(&mut self, s: Source) -> &mut Status {
         match s {
             Source::Cluster => &mut self.cluster,
             Source::Rbn => &mut self.rbn,
             Source::Pota => &mut self.pota,
+            Source::Hamalert => &mut self.hamalert,
         }
     }
 }
@@ -128,14 +136,14 @@ pub fn mem(app: &AppState) -> MutexGuard<'_, Mem> {
     app.spots.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
 }
 
-fn now_iso() -> String {
+pub(crate) fn now_iso() -> String {
     iso_from_ms(now_ms())
 }
 
@@ -299,13 +307,13 @@ pub fn listen(app: &Arc<AppState>) -> Listening {
 // ── the feeds ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /// The country file, looked at again every 30 s: a line does not cost a read of the log.
-struct Resolver {
-    cty: Option<(Instant, Arc<Cty>)>,
+pub(crate) struct Resolver {
+    pub(crate) cty: Option<(Instant, Arc<Cty>)>,
 }
 
 impl Resolver {
     /// Read it again when it is old: off the async threads, the country file being long.
-    async fn refresh(&mut self, app: &Arc<AppState>) {
+    pub(crate) async fn refresh(&mut self, app: &Arc<AppState>) {
         if self
             .cty
             .as_ref()
@@ -320,13 +328,13 @@ impl Resolver {
         }
     }
 
-    fn current(&self) -> Option<Arc<Cty>> {
+    pub(crate) fn current(&self) -> Option<Arc<Cty>> {
         self.cty.as_ref().map(|c| c.1.clone())
     }
 }
 
 /// `entityOf` with the resolver (its "none" is an answer), else the prefix table.
-fn entity_of(cty: Option<&Cty>, call: &str) -> Option<Entity> {
+pub(crate) fn entity_of(cty: Option<&Cty>, call: &str) -> Option<Entity> {
     match cty {
         Some(c) => c.resolve(call).map(|r| Entity {
             entity: r.entity,
@@ -336,7 +344,7 @@ fn entity_of(cty: Option<&Cty>, call: &str) -> Option<Entity> {
     }
 }
 
-fn add(app: &AppState, s: Spot) {
+pub(crate) fn add(app: &AppState, s: Spot) {
     let mut m = mem(app);
     let source = s.source;
     m.buffer.add(s);
@@ -610,14 +618,14 @@ impl Feed {
 }
 
 /// Returns when the unit is held back: its connections are to go.
-async fn held(app: &AppState) {
+pub(crate) async fn held(app: &AppState) {
     while !crate::owns::held(app, "spots") {
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
 }
 
 /// Node's words for a connection that failed.
-fn socket_error(e: &std::io::Error, host: &str, port: u16) -> String {
+pub(crate) fn socket_error(e: &std::io::Error, host: &str, port: u16) -> String {
     match e.kind() {
         std::io::ErrorKind::ConnectionRefused => format!("connect ECONNREFUSED {host}:{port}"),
         std::io::ErrorKind::ConnectionReset => "read ECONNRESET".into(),
@@ -794,6 +802,7 @@ pub fn start(app: &Arc<AppState>) {
         }
         tokio::spawn(pota(app.clone(), url));
     }
+    tokio::spawn(crate::hamalert::run(app.clone()));
     let every = Duration::from_millis(env_ms(app, "W1GIV_SPOTS_PRUNE_MS", 60_000).max(1));
     let app = app.clone();
     tokio::spawn(async move {

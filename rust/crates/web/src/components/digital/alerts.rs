@@ -23,13 +23,16 @@ pub enum AlertKind {
     Small,
     Logged,
     Problem,
+    /// One of the operator's own HamAlert triggers fired (on any page).
+    HamAlert,
 }
-pub const ALERT_KINDS: [AlertKind; 5] = [
+pub const ALERT_KINDS: [AlertKind; 6] = [
     AlertKind::Caller,
     AlertKind::Big,
     AlertKind::Small,
     AlertKind::Logged,
     AlertKind::Problem,
+    AlertKind::HamAlert,
 ];
 impl AlertKind {
     pub fn key(self) -> &'static str {
@@ -39,6 +42,7 @@ impl AlertKind {
             AlertKind::Small => "small",
             AlertKind::Logged => "logged",
             AlertKind::Problem => "problem",
+            AlertKind::HamAlert => "hamalert",
         }
     }
     pub fn label(self) -> &'static str {
@@ -48,6 +52,7 @@ impl AlertKind {
             AlertKind::Small => "New grid, or unconfirmed",
             AlertKind::Logged => "QSO logged",
             AlertKind::Problem => "TX stopped on a problem",
+            AlertKind::HamAlert => "Your HamAlert alert",
         }
     }
     /// What each one sounds like, in words.
@@ -58,6 +63,7 @@ impl AlertKind {
             AlertKind::Small => "One bell",
             AlertKind::Logged => "Two quick rising notes",
             AlertKind::Problem => "Low buzzer, three times",
+            AlertKind::HamAlert => "Three quick high pings",
         }
     }
     fn idx(self) -> usize {
@@ -66,28 +72,28 @@ impl AlertKind {
     fn gap(self) -> f64 {
         match self {
             AlertKind::Caller | AlertKind::Problem => 5_000.0,
-            AlertKind::Logged => 1_000.0,
+            AlertKind::Logged | AlertKind::HamAlert => 1_000.0,
             _ => 0.0,
         }
     }
     fn again(self) -> f64 {
         match self {
             AlertKind::Caller => 300_000.0,
-            AlertKind::Big | AlertKind::Small => 1_800_000.0,
+            AlertKind::Big | AlertKind::Small | AlertKind::HamAlert => 1_800_000.0,
             AlertKind::Logged | AlertKind::Problem => 60_000.0,
         }
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AlertSettings {
-    pub on: [bool; 5],
+    pub on: [bool; 6],
     /// 0 to 1
     pub volume: f64,
 }
 const KEY: &str = "digital.alerts";
 pub fn load_alerts() -> AlertSettings {
     let mut d = AlertSettings {
-        on: [true; 5],
+        on: [true; 6],
         volume: 0.5,
     };
     if let Some(s) = local_get(KEY).and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
@@ -342,6 +348,16 @@ fn tone_of(kind: AlertKind) -> Tone {
             level: 0.5,
             bell: false,
             notes: vec![(784.0, 0.0, 0.09, 1.0), (1175.0, 0.1, 0.28, 1.0)],
+        },
+        AlertKind::HamAlert => Tone {
+            wave: Sine,
+            level: 0.7,
+            bell: true,
+            notes: vec![
+                (1568.0, 0.0, 0.18, 1.0),
+                (1568.0, 0.16, 0.18, 1.0),
+                (2093.0, 0.32, 0.5, 1.0),
+            ],
         },
         AlertKind::Problem => Tone {
             wave: Square,

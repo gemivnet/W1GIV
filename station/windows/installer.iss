@@ -72,6 +72,7 @@ Source: "..\..\LICENSE"; DestDir: "{app}\licenses"; DestName: "LICENSE.txt"
 Source: "..\..\LICENSE-EXCEPTION.txt"; DestDir: "{app}\licenses"
 Source: "{#Notices}"; DestDir: "{app}\licenses"; DestName: "THIRD_PARTY_NOTICES.txt"
 Source: "before-you-install.txt"; DestDir: "{app}"
+Source: "allow-sound-card-restart.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\W1GIV Station"; Filename: "{app}\w1giv-station.exe"; Parameters: "open"; Comment: "This station's page on your W1GIV server"

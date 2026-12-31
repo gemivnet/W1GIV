@@ -616,7 +616,7 @@ pub fn is_qrt(comment: &str) -> bool {
 }
 
 /// `bandFromFreq(String(khz / 1000))`.
-fn band_of_khz(khz: f64) -> Option<&'static str> {
+pub(crate) fn band_of_khz(khz: f64) -> Option<&'static str> {
     crate::qso::band_from_freq(Some(&jsutil::number_to_string(khz / 1000.0)))
 }
 
@@ -666,6 +666,8 @@ pub enum Source {
     Cluster,
     Rbn,
     Pota,
+    /// An alert from the operator's own HamAlert triggers (`crate::hamalert`).
+    Hamalert,
 }
 
 impl Source {
@@ -674,13 +676,14 @@ impl Source {
             Source::Cluster => "cluster",
             Source::Rbn => "rbn",
             Source::Pota => "pota",
+            Source::Hamalert => "hamalert",
         }
     }
     /// `MAX_AGE`, in milliseconds.
     pub fn max_age(self) -> i64 {
         match self {
             Source::Rbn => 15 * 60_000,
-            Source::Cluster | Source::Pota => 60 * 60_000,
+            Source::Cluster | Source::Pota | Source::Hamalert => 60 * 60_000,
         }
     }
 }
@@ -764,7 +767,7 @@ impl Spot {
         o.set("time", Some(json!(self.time)));
         o.set("comment", Some(json!(self.comment)));
         o.set("entity", self.entity.as_ref().map(|e| json!(e)));
-        if self.source == Source::Pota {
+        if matches!(self.source, Source::Pota | Source::Hamalert) {
             o.set("park", self.park.as_ref().map(|v| json!(v)));
             o.set("parkName", self.park_name.as_ref().map(|v| json!(v)));
             o.set("location", self.location.as_ref().map(|v| json!(v)));
@@ -817,7 +820,7 @@ const S: &str = r"[\t\n\x0B\x0C\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029
 const MAX_LINE: usize = 1000;
 /// No call is longer, prefix and suffix included (UTF-16 units). Working out a call's country takes time that grows with
 /// its square.
-const MAX_CALL: usize = 20;
+pub(crate) const MAX_CALL: usize = 20;
 /// A string of POTA's is cut to this (UTF-16 units).
 const MAX_TEXT: usize = 500;
 static DX_HEAD: LazyLock<Regex> = LazyLock::new(|| {
@@ -849,7 +852,7 @@ static SNR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(-?[0-9]+) dB").expe
 static WPM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([0-9]+) WPM").expect("wpm"));
 
 /// `lineTime`: HHMM UTC on the day that puts it closest to now.
-fn line_time(hhmm: &str, now_ms: i64) -> String {
+pub(crate) fn line_time(hhmm: &str, now_ms: i64) -> String {
     let n = |r: std::ops::Range<usize>| hhmm[r].parse::<i64>().unwrap_or(0);
     let day = now_ms.div_euclid(86_400_000) * 86_400_000;
     let mut t = day + n(0..2) * 3_600_000 + n(2..4) * 60_000;
@@ -1068,7 +1071,7 @@ impl Buffer {
                     s.count = count;
                     s.snr = Some(best);
                 }
-                Source::Cluster => s.count = count,
+                Source::Cluster | Source::Hamalert => s.count = count,
                 Source::Pota => {}
             }
             if old.time > s.time {

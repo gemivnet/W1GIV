@@ -875,6 +875,7 @@ pub fn Digital() -> impl IntoView {
                         view! { <span class=if i.online { "ss-tag ss-good" } else { "ss-tag ss-warn" }><Dot color={if i.online { "var(--good-ink)" } else { "var(--warn-ink)" }} size=6 />{format!("{}{}{}", i.id, if i.version.is_empty() { String::new() } else { format!(" {}", i.version) }, if i.online { "" } else { " · not heard for a minute" })}</span> }.into_any()
                     }
                 } else if data.get().is_some() { view! { <span class="ss-tag">"WSJT-X not linked"</span> }.into_any() } else { ().into_any() }}
+                {move || (!narrow.get()).then(|| view! { <crate::components::rxaudio::RxMeter /> })}
                 {move || { let s = alerts.said.get(); s.first().cloned().filter(|x| !narrow.get() && now.get() - x.at < 120_000.0).map(|x| view! {
                     <span class=if x.kind == AlertKind::Problem { "ss-tag ss-bad" } else { "ss-tag ss-info" } title=format!("The last sound: {}", x.kind.sound().to_lowercase()) style="min-width: 0; max-width: 420px; overflow: hidden; text-overflow: ellipsis">{x.text.clone()}</span> }) }}
                 <SoundsButton said=alerts.said alerts=alerts audio=audio open=Signal::derive(move || pop.get() == 1) set_open=Callback::new(move |v: bool| pop.set(if v { 1 } else { 0 })) />

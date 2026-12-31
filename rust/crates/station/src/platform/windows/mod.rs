@@ -159,6 +159,37 @@ impl Platform for WindowsPlatform {
             crate::log::log("wsjtx", &format!("could not start {exe}: {e}"));
         }
     }
+    async fn restart_sound_card(&self) -> Option<String> {
+        // the task allow-sound-card-restart.ps1 registers runs as administrator; this app may only start it
+        const TASK: &str = "\\W1GIV\\Restart radio sound card";
+        let run = |args: &'static [&'static str]| {
+            use std::os::windows::process::CommandExt;
+            std::process::Command::new("schtasks.exe")
+                .args(args)
+                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+                .output()
+        };
+        let r = tokio::task::spawn_blocking(move || {
+            if !run(&["/query", "/tn", TASK]).is_ok_and(|o| o.status.success()) {
+                return "not set up: run allow-sound-card-restart.ps1 once as administrator"
+                    .to_string();
+            }
+            match run(&["/run", "/tn", TASK]) {
+                Ok(o) if o.status.success() => String::new(),
+                Ok(o) => format!(
+                    "the task did not start: {}",
+                    String::from_utf8_lossy(&o.stderr)
+                        .chars()
+                        .take(200)
+                        .collect::<String>()
+                        .trim()
+                ),
+                Err(e) => format!("the task did not start: {e}"),
+            }
+        })
+        .await;
+        Some(r.unwrap_or_else(|e| e.to_string()))
+    }
     async fn close_wsjtx(&self, wait_ms: u64) -> Result<String> {
         self.watch
             .call("wsjtx.close", wait_ms + 15_000, move |t| {
