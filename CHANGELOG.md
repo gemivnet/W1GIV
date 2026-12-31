@@ -1,5 +1,24 @@
 # w1giv
 
+## 1.19.0
+
+### Minor Changes
+
+- d4d9726: HamAlert alerts as a fourth spot source, with a sound, a desktop notice and a flag on Digital. A receive audio meter on
+  Digital and a dot in the top bar. The Windows station app restarts the radio's USB sound card by itself when it stops
+  sending audio (after a one-time setup as administrator), and the server keeps each dropout with the last transmission.
+- 779694e: Band activity shows signal bars, 1 to 4, beside each station's dB.
+
+### Patch Changes
+
+- 79b7bfc: The Rust server no longer keeps the memory of every large answer it has made: on a busy station it could grow past the container's 2 GB and be restarted in the middle of operating. The Logbook fits a laptop screen again: the sync buttons are one Sync menu, and the filters for the log services and archive stations are under More filters.
+- 779694e: When the station you called answers in the same period as somebody else who calls you, the one you called is answered, even when the other is decoded first.
+- Bump thiserror from 2.0.23 to 2.0.24 in /rust in the minor-and-patch group (#85)
+- Bump base64 from 0.22.1 to 0.23.1 in /rust (#86)
+- ca2689b: The HamAlert username check reads characters, so the server's own source check (replies read with a size limit) passes again.
+- 8e7cd87: A callsign looked up in the local FCC license data no longer loads its whole file into memory: the first card check after a start takes about 5 seconds instead of 25 with a log of a few thousand contacts, and the Rust server gives freed memory back to the system every minute.
+- 19963f8: Band activity on the Digital page uses two colors: red for a station calling you, blue for one you need (a new DXCC, zone or state). Everything else is plain, best first in each period, and a tail-end carries a small "Tail" tag.
+
 ## 1.18.2
 
 ### Patch Changes
