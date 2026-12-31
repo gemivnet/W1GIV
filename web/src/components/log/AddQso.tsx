@@ -91,7 +91,7 @@ export function AddQso({ call = '', draft, onCall, onSaved, suggest, autoFocus =
       </div>
       {offer && <div style={{ fontSize: 12, color: 'var(--muted)', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         Today {v.call} is {[suggest.name, suggest.qth].filter(Boolean).join(', ') || suggest.grid}.
-        <button type="button" className="ss-btn" style={{ height: 26 }} onClick={() => set({ name: v.name || suggest.name || '', grid: v.grid || suggest.grid || '', qth: v.qth || suggest.qth || '', state: v.state || suggest.state || '' })}>Fill in</button>
+        <button type="button" className="ss-btn ss-btn-sm" onClick={() => set({ name: v.name || suggest.name || '', grid: v.grid || suggest.grid || '', qth: v.qth || suggest.qth || '', state: v.state || suggest.state || '' })}>Fill in</button>
       </div>}
       <div aria-live="polite" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {st && when && !st.archive && <div style={{ fontSize: 13 }}><span style={{ color: 'var(--muted)' }}>Logged to</span> <b>{st.name}</b> · <span className="m">{st.callsign} {st.grid}</span>. {check!.fate}</div>}
@@ -103,7 +103,7 @@ export function AddQso({ call = '', draft, onCall, onSaved, suggest, autoFocus =
           {!check?.problems.length && <button type="button" className="ss-btn" disabled={busy} onClick={() => void save(true)}>It is a different contact, log it too</button>}
         </Duplicates>
         {err && <div role="alert" style={{ fontSize: 13, color: 'var(--bad-ink)' }}>{err}</div>}
-        {done && <div role="status" className="ss-good" style={{ borderRadius: 10, padding: '8px 12px', fontSize: 13 }}>{done.text} <Link to={`/qso/${done.q.id}`}>Open it</Link></div>}
+        {done && <div role="status" className="ss-good" style={{ borderRadius: 'var(--radius-lg)', padding: '8px 12px', fontSize: 13 }}>{done.text} <Link to={`/qso/${done.q.id}`}>Open it</Link></div>}
       </div>
       <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
         <button type="button" className="ss-btn" onClick={() => { setV({ ...BLANK, date: v.date }); setPlace({ profile: '', myGrid: '', myState: '' }); setTried(false); setErr(''); setDone(undefined); onCall?.(''); }}>Clear</button>

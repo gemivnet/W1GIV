@@ -26,7 +26,7 @@ fn Step(
 ) -> impl IntoView {
     view! { <details class="ss-panel" open=open style="padding: 14px 18px">
         <summary style="cursor: pointer; display: flex; gap: 10px; align-items: center; list-style: none">
-            <span aria-hidden="true" style=format!("width: 24px; height: 24px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; background: {}; color: {}", if done { "var(--good-ink)" } else { "var(--sunken)" }, if done { "var(--surface)" } else { "var(--ink)" })>{if done { "✓".to_string() } else { n.to_string() }}</span>
+            <span aria-hidden="true" style=format!("width: 24px; height: 24px; border-radius: var(--radius-sm); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; background: {}; color: {}", if done { "var(--good-ink)" } else { "var(--sunken)" }, if done { "var(--surface)" } else { "var(--ink)" })>{if done { "✓".to_string() } else { n.to_string() }}</span>
             <span style="font-weight: 600; font-size: 15px; flex: 1">{title}</span>
             <span class=if done { "ss-tag ss-good" } else if optional { "ss-tag" } else { "ss-tag ss-warn" }>{if done { "Done" } else if optional { "Optional" } else { "To do" }}</span>
         </summary>

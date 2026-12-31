@@ -117,7 +117,7 @@ for (const [width, height] of [[1440, 1000], [820, 1180], [390, 844]]) {
       await page.goto(base + path);
       await page.getByText(wait).first().waitFor({ timeout: 90000 }).catch(async (e) => { await page.screenshot({ path: join(OUT, 'failed.png') }); console.log(errors.join('\n')); throw e; });
     };
-    const tab = async (name) => page.getByRole('navigation', { name: 'QSL sections' }).getByRole('button', { name, exact: true }).click();
+    const tab = async (name) => page.getByRole('navigation', { name: 'QSL sections' }).getByRole('link', { name, exact: true }).click();
 
     page.setDefaultTimeout(15000);
     process.removeAllListeners('uncaughtException');

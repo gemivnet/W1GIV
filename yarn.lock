@@ -2062,15 +2062,18 @@ __metadata:
   languageName: node
   linkType: hard
 
-"stylesheet@https://github.com/gemivnet/stylesheet/archive/refs/tags/v1.2.0.tar.gz":
-  version: 1.2.0
-  resolution: "stylesheet@https://github.com/gemivnet/stylesheet/archive/refs/tags/v1.2.0.tar.gz"
+"stylesheet@https://github.com/gemivnet/stylesheet/archive/refs/tags/v2.0.0.tar.gz":
+  version: 2.0.0
+  resolution: "stylesheet@https://github.com/gemivnet/stylesheet/archive/refs/tags/v2.0.0.tar.gz"
   peerDependencies:
     react: ">=18"
+    svelte: ">=5.29"
   peerDependenciesMeta:
     react:
       optional: true
-  checksum: 10c0/bc1a11860d955feeddf84c2258714a3b59955e7fc044d5831df36fe574e506c972d90295ffb76a88dfd13545d3b9862a92ad36ae6cb809edbeffcbe7adffa2e5
+    svelte:
+      optional: true
+  checksum: 10c0/a540501ee3f1ca0cd72a4c3bb63e44666b2b4ff0b8d90e7e1b5f5f01b71dbee441c184631664c20f04cdb5b676647d0f7317a90185dcc185f5521e1ba39a63c1
   languageName: node
   linkType: hard
 
@@ -2236,7 +2239,7 @@ __metadata:
     react: "npm:^19"
     react-dom: "npm:^19"
     satellite.js: "npm:^7.2.0"
-    stylesheet: "https://github.com/gemivnet/stylesheet/archive/refs/tags/v1.2.0.tar.gz"
+    stylesheet: "https://github.com/gemivnet/stylesheet/archive/refs/tags/v2.0.0.tar.gz"
     topojson-client: "npm:3"
     tsx: "npm:^4.23.16"
     typescript: "npm:^5.9.0"

@@ -218,8 +218,8 @@ function Detail({ q, crumb, list, onChanged }: { q: Qso; crumb: React.ReactNode;
         {!busted && <button className="ss-btn" type="button" onClick={() => void remove()}>{sent ? 'Mark busted' : 'Delete'}</button>}
         <Link className="ss-btn" to={`/logbook${list ? `?${list}` : ''}`}>Back to logbook</Link>
       </header>
-      {msg && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{msg}</div>}
-      {busted && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13, color: 'var(--warn-ink)' }}>
+      {msg && <div className="ss-well" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>{msg}</div>}
+      {busted && <div className="ss-well" role="status" style={{ padding: '8px 12px', fontSize: 13, color: 'var(--warn-ink)' }}>
         This QSO is marked busted. {sent ? 'It stays in LoTW as it was sent, but it' : 'It'} no longer counts for awards and is off QRZ.
         {f.APP_W1GIV_CORRECTED_BY && <> The corrected contact is <Link to={`/qso/${f.APP_W1GIV_CORRECTED_BY}`}>QSO {f.APP_W1GIV_CORRECTED_BY}</Link>.</>}</div>}
       {editing && <EditQso q={q} archive={st?.archive} onCancel={() => setEditing(false)} onDone={(r) => {
@@ -239,7 +239,7 @@ function Detail({ q, crumb, list, onChanged }: { q: Qso; crumb: React.ReactNode;
         </section>
         <section className="ss-panel" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
           <h2>Confirmations</h2>
-          <div style={{ display: 'grid', gridTemplateColumns: '44px 1fr', gap: '6px 10px', fontSize: 13, background: 'var(--sunken)', borderRadius: 10, padding: '10px 12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '44px 1fr', gap: '6px 10px', fontSize: 13, background: 'var(--sunken)', borderRadius: 'var(--radius-lg)', padding: '10px 12px' }}>
             <b style={{ fontWeight: 600 }}>LoTW</b><span>{lotwOutlook(q, st)}</span>
             {qrzOutlook(q) && <><b style={{ fontWeight: 600 }}>QRZ</b><span>{qrzOutlook(q)}</span></>}
           </div>
@@ -389,7 +389,7 @@ function PaperCard({ qsoId }: { qsoId: number }) {
             <span style={{ color: 'var(--muted)' }}>Sent</span><span>{c.sentAt ? `${c.sentAt.slice(0, 10)}${c.postageCents ? ` · ${dollars(c.postageCents)}` : ''}` : c.queuedAt ? 'Queued to send' : 'Not sending'}</span>
             <span style={{ color: 'var(--muted)' }}>Received</span><span>{c.rcvdAt ? c.rcvdAt.slice(0, 10) : c.sentAt && c.sentAt.slice(0, 10) > new Date().toISOString().slice(0, 10) ? `Mailed on ${c.sentAt.slice(0, 10)}` : c.waitingDays !== null ? `Waiting ${c.waitingDays} days` : 'No'}</span>
           </div>
-          {c.scans.length > 0 && <a href={qslApi.scanUrl(c.scans[0]!)} target="_blank" rel="noreferrer"><img src={qslApi.scanUrl(c.scans[0]!)} alt={`QSL card from ${c.qso.call}`} style={{ width: '100%', borderRadius: 8, border: '1px solid var(--line)' }} /></a>}
+          {c.scans.length > 0 && <a href={qslApi.scanUrl(c.scans[0]!)} target="_blank" rel="noreferrer"><img src={qslApi.scanUrl(c.scans[0]!)} alt={`QSL card from ${c.qso.call}`} style={{ width: '100%', borderRadius: 'var(--radius-md)', border: '1px solid var(--line)' }} /></a>}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {!c.sentAt && c.queuedAt && <button className="ss-btn" type="button" onClick={() => act(qslApi.update(c.id, { sent: {} }))}>Mark mailed</button>}
             {!c.rcvdAt && <button className="ss-btn" type="button" onClick={() => act(qslApi.update(c.id, { rcvd: {} }))}>Their card arrived</button>}

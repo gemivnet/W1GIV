@@ -266,8 +266,9 @@ the channel receive only on that radio.
 
 - The UI follows the owner's design canvas screen for screen (layout, sizes, colours, copy). Shared classes live in
   `web/src/styles.css`; per-screen styles stay inline in that screen.
-- Controls and panels come from Stylesheet (gemivnet/stylesheet): its `ss-` classes and tokens, crisp with the azure
-  accent, light or dark following the device. No hex colors in the UI: add a `light-dark()` variable in
+- Controls and panels come from Stylesheet 2 (gemivnet/stylesheet): its `ss-` classes and tokens, `data-accent="azure"`
+  and `data-density="compact"`, light or dark following the device. No hero. Cards and buttons have no border: what
+  must stand out gets an inset ring (`box-shadow: inset ...`), never `border-color`. No hex colors in the UI: add a `light-dark()` variable in
   `styles.css` for data colors the tokens do not cover. Canvas drawings (the SSTV picture) keep their own.
   In the Leptos pages a part that is only a class is written as that class (`ss-btn`, `ss-btn-xs`, `ss-input-sm`,
   `ss-well`, `ss-tag`); a part with markup of its own is in `rust/crates/web/src/components/ss/` (`Field`, `Progress`,

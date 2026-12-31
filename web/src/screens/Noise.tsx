@@ -287,7 +287,7 @@ function ScanCard({ v, rigOnline, onChange }: { v: NoiseView; rigOnline: boolean
         {s.done} of {s.total} steps, PKTUSB at {s.passband} Hz, {s.bypassed ? 'tuner in bypass, ' : ''}preamp and attenuator off{s.preampBefore ? ` (the preamp was on at ${s.preampBefore} dB and was put back)` : ''}{s.nb === '1' ? ', noise blanker on' : ''}.
         {s.bypassed !== true && <strong style={{ color: 'var(--ink-2)', fontWeight: 600 }}>{s.bypassed === false ? ' The tuner could not be put in bypass,' : ' The tuner was not in bypass for this scan,'} so bands other than the one it was tuned for may read wrong. </strong>}
         {s.error ? ` Stopped: ${s.error}.` : ''}{s.restore && !s.restore.ok ? ` Putting the radio back: ${s.restore.warnings.join('; ')}.` : ''}
-        {' '}{live?.id !== s.id && <button className="ss-btn" type="button" style={{ height: 24, fontSize: 12, padding: '0 8px', marginLeft: 6 }} onClick={() => void confirm({ title: 'Delete this scan?', body: `The scan of ${when(s.started)} will be forgotten.`, action: 'Delete', danger: true }).then(async (yes) => { if (yes) { await noiseApi.remove(s.id); setPick(''); onChange(); } })}>Delete</button>}
+        {' '}{live?.id !== s.id && <button className="ss-btn ss-btn-xs" type="button" style={{ padding: '0 8px', marginLeft: 6 }} onClick={() => void confirm({ title: 'Delete this scan?', body: `The scan of ${when(s.started)} will be forgotten.`, action: 'Delete', danger: true }).then(async (yes) => { if (yes) { await noiseApi.remove(s.id); setPick(''); onChange(); } })}>Delete</button>}
       </p>}
     </section>
   );

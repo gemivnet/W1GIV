@@ -20,7 +20,7 @@ export function PeriodClock({ mode, periodS, transmitting }: { mode: string; per
   return (
     <div title={`${mode} period: ${len / 1000} s. This one is ${even ? 'even (1st)' : 'odd (2nd)'}.`} style={{ display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 130px', minWidth: 120, maxWidth: 260 }}>
       <span className="m" style={{ fontSize: 13, fontWeight: 600, color, width: 30, textAlign: 'right' }}>{left}s</span>
-      <div style={{ flex: 1, height: 8, background: 'var(--sunken)', borderRadius: 4, overflow: 'hidden', minWidth: 30 }}>
+      <div style={{ flex: 1, height: 8, background: 'var(--line)', borderRadius: 'var(--radius-sm)', overflow: 'hidden', minWidth: 30 }}>
         <div style={{ width: '100%', height: '100%', background: color, transformOrigin: 'left', transform: `scaleX(${into / len})` }} />
       </div>
       <span className="m" style={{ fontSize: 11, color: 'var(--muted)', width: 24 }}>{transmitting ? 'TX' : even ? '1st' : '2nd'}</span>
@@ -106,9 +106,9 @@ export function ActionBar({ inst, rig, bands, act, narrow, tries, suggest, onHal
     </select>
   );
   const cqBtn = inst?.run && !cqArmed ? (
-    <button className="ss-btn" onClick={onStopCq} style={{ borderColor: 'var(--warn-ink)', color: 'var(--warn-ink)', fontWeight: 600 }} title="Calling CQ again after each contact. This stops it; a contact under way is finished.">Stop CQ</button>
+    <button className="ss-btn" onClick={onStopCq} style={{ boxShadow: 'inset 0 0 0 1.5px var(--warn-ink)', color: 'var(--warn-ink)', fontWeight: 600 }} title="Calling CQ again after each contact. This stops it; a contact under way is finished.">Stop CQ</button>
   ) : (
-    <button className="ss-btn ss-btn-primary" disabled={!inst?.online || !cq || rig?.status === 'offline'} onClick={onCq} style={cqArmed ? { background: 'var(--warn-ink)', borderColor: 'var(--warn-ink)', color: 'var(--surface)' } : undefined}
+    <button className="ss-btn ss-btn-primary" disabled={!inst?.online || !cq || rig?.status === 'offline'} onClick={onCq} style={cqArmed ? { background: 'var(--warn-ink)', color: 'var(--surface)' } : undefined}
       title={rig?.status === 'offline' ? 'The radio is off or not answering' : cqArmed ? `Click again to drop ${cqArmed} and call CQ` : cq ? `Sends "${cq}" from the next period, and again after each contact, until you click Stop CQ` : 'WSJT-X has not said its callsign yet'}>{cqArmed ? `Drop ${cqArmed}?` : 'Call CQ'}</button>
   );
   const halt = <button className="ss-btn ss-btn-delete dg-halt" onClick={onHalt} title="Stop transmitting now (Esc)" style={{ padding: '0 16px' }}>Halt TX</button>;

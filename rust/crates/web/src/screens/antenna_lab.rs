@@ -219,13 +219,13 @@ pub fn AntennaLab() -> impl IntoView {
                         {move || list.get().is_empty().then(|| view! { <div style="font-size: 13px; color: var(--muted); padding: 4px 0 8px">"No antennas yet."</div> })}
                         {move || list.get().into_iter().map(|a| { let id = a.id; let st = a.status.clone(); let sb = sub(&a);
                             view! { <a href=format!("#ant-{id}") aria-current=move || (sel_id.get() == Some(id)).then(|| "true") on:click=move |e: web_sys::MouseEvent| { e.prevent_default(); set_sel(Some(id)); form.set(None); }
-                                style=move || format!("display: flex; flex-direction: column; gap: 2px; padding: 9px 10px; margin: 0; border-radius: 8px; text-decoration: none; color: var(--ink); background: {}", if sel_id.get() == Some(id) { "var(--accent-soft)" } else { "transparent" })>
+                                style=move || format!("display: flex; flex-direction: column; gap: 2px; padding: 9px 10px; margin: 0; border-radius: var(--radius-md); text-decoration: none; color: var(--ink); background: {}", if sel_id.get() == Some(id) { "var(--accent-soft)" } else { "transparent" })>
                                 <span style="display: flex; align-items: center; gap: 6px"><span style="font-size: 13px; font-weight: 600; flex: 1">{a.name.clone()}</span><span class=state_cls(&st)>{state_label(&st)}</span></span>
                                 <span style="font-size: 12px; color: var(--muted)">{sb}</span>
                             </a> } }).collect_view()}
                         <div style="display: flex; gap: 6px; padding-top: 8px">
-                            <button class="ss-btn" style="flex: 1; justify-content: center; height: 28px" on:click=move |_| form.set(Some((None, blank())))>"Add antenna"</button>
-                            {move || sel.get().map(|a| view! { <button class="ss-btn" style="height: 28px" on:click=move |_| form.set(Some((Some(a.id), AntDraft { name: a.name.clone(), kind: a.kind.clone(), bands: a.bands.join(", "), status: a.status.clone(), notes: a.notes.clone() })))>"Edit"</button> })}
+                            <button class="ss-btn ss-btn-sm" style="flex: 1; justify-content: center" on:click=move |_| form.set(Some((None, blank())))>"Add antenna"</button>
+                            {move || sel.get().map(|a| view! { <button class="ss-btn ss-btn-sm" on:click=move |_| form.set(Some((Some(a.id), AntDraft { name: a.name.clone(), kind: a.kind.clone(), bands: a.bands.join(", "), status: a.status.clone(), notes: a.notes.clone() })))>"Edit"</button> })}
                         </div>
                     </section>
                     <div style="flex: 1 1 600px; min-width: 0; display: flex; flex-direction: column; gap: 16px">

@@ -17,7 +17,7 @@ const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frid
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const BANDS = ['160M', '80M', '40M', '20M', '10M', '6M', '2M', '1.25M', '70CM', '23CM'];
-const box = { background: 'var(--sunken)', borderRadius: 10, padding: '10px 12px' } as const;
+const box = { background: 'var(--sunken)', borderRadius: 'var(--radius-lg)', padding: '10px 12px' } as const;
 
 // ─── Date helpers on "YYYY-MM-DD" ────────────────────────────────────────────
 const utcOf = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
@@ -91,7 +91,7 @@ function itemsFor(day: string, events: CalEvent[], passEnd?: { date: string; tim
 function EventButton({ it, on, pick, compact }: { it: Item; on: boolean; pick: (it: Item) => void; compact?: boolean }) {
   if (it.marker) {
     return (
-      <div role="note" style={{ display: 'flex', flexDirection: 'column', gap: 1, padding: compact ? '3px 6px' : '6px 8px', borderRadius: 8, border: '1.5px dashed var(--data-violet)', fontSize: 11, color: 'var(--ink-2)', minWidth: 0 }}>
+      <div role="note" style={{ display: 'flex', flexDirection: 'column', gap: 1, padding: compact ? '3px 6px' : '6px 8px', borderRadius: 'var(--radius-md)', border: '1.5px dashed var(--data-violet)', fontSize: 11, color: 'var(--ink-2)', minWidth: 0 }}>
         <span className="m">{it.t}</span><span style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{it.n}</span>
         {!compact && <span style={{ color: 'var(--muted)', overflowWrap: 'anywhere' }}>{it.f}</span>}
       </div>
@@ -151,7 +151,7 @@ function DirReminder({ netKey, note }: { netKey: string; note: (s: string) => vo
   };
   return (
     <dl className="ss-kv"><dt>Reminder</dt><dd>
-      <select className="ss-input" aria-label="Reminder" value={cur === undefined ? '' : String(cur)} onChange={(ev) => pick(ev.target.value)} disabled={!st.data} style={{ height: 30, width: 'auto' }}>
+      <select className="ss-input ss-input-sm" aria-label="Reminder" value={cur === undefined ? '' : String(cur)} onChange={(ev) => pick(ev.target.value)} disabled={!st.data} style={{ width: 'auto' }}>
         <option value="">Off</option>{[0, 5, 10, 15, 30, 60].map((m) => <option key={m} value={m}>{m === 0 ? 'At the start' : `${m} min before`}</option>)}
       </select>
       {perm === 'denied' && <span style={{ fontSize: 12, color: 'var(--muted)', marginLeft: 8 }}>Notifications are blocked for this site in the browser.</span>}
@@ -192,7 +192,7 @@ function NetDetail({ e, cal, now, onChange, note, edit }: { e: CalEvent; cal: Ca
       {!mine && <DirReminder netKey={e.ref} note={note} />}
       {about && <div style={{ fontSize: 13, color: 'var(--ink-2)', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{about}</div>}
       <Links links={e.links} />
-      {e.checkedIn && <div className="soft" style={{ padding: '8px 12px', fontSize: 13 }}>Checked in at {localHM(e.checkedIn.at, cal.zone)}{e.checkedIn.heard ? ` · stations heard: ${e.checkedIn.heard.split(/[\s,]+/).filter(Boolean).length}` : ''}</div>}
+      {e.checkedIn && <div className="ss-well" style={{ padding: '8px 12px', fontSize: 13 }}>Checked in at {localHM(e.checkedIn.at, cal.zone)}{e.checkedIn.heard ? ` · stations heard: ${e.checkedIn.heard.split(/[\s,]+/).filter(Boolean).length}` : ''}</div>}
       {heardOpen && (
         <form onSubmit={(ev) => { ev.preventDefault(); void run(() => netsApi.checkIn(e, { heard }), 'Stations heard saved with the check-in.'); }} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <label className="ss-label" htmlFor="heard">Stations heard (calls, one per line or separated by spaces)</label>
@@ -621,7 +621,7 @@ export default function Nets() {
           {range === 'Week' ? (
             <section className="ss-panel nets-week" aria-label="Week" style={{ padding: 12 }}>
               {days.map((d) => (
-                <div key={d} style={{ display: 'flex', flexDirection: 'column', gap: 6, minHeight: 230, borderRadius: 10, padding: 8, background: d === c.today ? 'var(--accent-soft)' : 'var(--sunken)', minWidth: 0 }}>
+                <div key={d} style={{ display: 'flex', flexDirection: 'column', gap: 6, minHeight: 230, borderRadius: 'var(--radius-lg)', padding: 8, background: d === c.today ? 'var(--accent-soft)' : 'var(--sunken)', minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, padding: '0 2px 4px' }}>
                     <span className="ss-label">{DOW[(wday(d) + 6) % 7]}</span>
                     <span style={{ fontSize: 17, fontWeight: d === c.today ? 700 : 600, color: d === c.today ? 'var(--info-ink)' : 'var(--ink)' }}>{dnum(d)}</span>
@@ -636,7 +636,7 @@ export default function Nets() {
                 {DOW.map((d) => <span key={d} className="ss-label" style={{ padding: '0 4px' }}>{d}</span>)}
                 {Array.from({ length: lead }, (_, i) => <div key={`x${i}`} />)}
                 {days.map((d) => (
-                  <div key={d} style={{ display: 'flex', flexDirection: 'column', gap: 4, minHeight: 92, borderRadius: 8, padding: 6, background: d === c.today ? 'var(--accent-soft)' : 'var(--sunken)', minWidth: 0 }}>
+                  <div key={d} style={{ display: 'flex', flexDirection: 'column', gap: 4, minHeight: 92, borderRadius: 'var(--radius-md)', padding: 6, background: d === c.today ? 'var(--accent-soft)' : 'var(--sunken)', minWidth: 0 }}>
                     <span style={{ fontSize: 13, fontWeight: d === c.today ? 700 : 600, color: d === c.today ? 'var(--info-ink)' : 'var(--ink)' }}>{dnum(d)}</span>
                     {byDay.get(d)!.map((it) => <EventButton key={it.id} it={it} on={it.id === sel?.id} pick={pick} compact />)}
                   </div>

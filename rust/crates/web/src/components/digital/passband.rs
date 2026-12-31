@@ -64,7 +64,7 @@ pub fn Passband(
                             let hz = (((e.client_x() as f64 - r.left()) / r.width()) * 3000.0 / 10.0).round() * 10.0;
                             on_set_rx.run(hz.clamp(100.0, 3000.0));
                         }
-                        style=move || format!("position: relative; height: 132px; border-radius: 8px; overflow: hidden; background: var(--band-bg); border: 1px solid var(--band-line);{}", if can_set_rx.get() { " cursor: crosshair" } else { "" })>
+                        style=move || format!("position: relative; height: 132px; border-radius: var(--radius-md); overflow: hidden; background: var(--band-bg); border: 1px solid var(--band-line);{}", if can_set_rx.get() { " cursor: crosshair" } else { "" })>
                         {[33, 66, 99].map(|y| view! { <div style=format!("position: absolute; left: 0; right: 0; top: {y}px; height: 1px; background: var(--band-line); pointer-events: none")></div> })}
                         {move || spots.get().iter().enumerate().map(|(i, q)| view! {
                             <div aria-hidden="true" style=format!("position: absolute; top: 0; bottom: 0; left: {}; width: {}%; min-width: 12px; background: var(--band-quiet); border-left: 1px dashed var(--good-ink); border-right: 1px dashed var(--good-ink); pointer-events: none", pct(q.df, 98.5), 50.0 / 3000.0 * 100.0)>

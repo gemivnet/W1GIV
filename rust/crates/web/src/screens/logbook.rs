@@ -81,7 +81,7 @@ fn sel_filter(
     set: Callback<String>,
     list: &'static [(&'static str, &'static str)],
 ) -> impl IntoView {
-    view! { <select class="ss-input flt" aria-label=label id=id prop:value=move || value.get() on:change=move |e| set.run(value_of(&e))>
+    view! { <select class="ss-input ss-input-sm flt" aria-label=label id=id prop:value=move || value.get() on:change=move |e| set.run(value_of(&e))>
     {list.iter().map(|(v, t)| { let v = *v; view! { <option value=v selected=move || value.get() == v>{*t}</option> } }).collect_view()}</select> }
 }
 
@@ -117,10 +117,10 @@ fn Menu(
         }
     };
     view! {
-        <div node_ref=node class="lb-menu" on:keydown=key>
+        <div node_ref=node class="ss-pop ss-pop-end lb-menu" on:keydown=key>
             <button node_ref=button type="button" class=if flt { "ss-btn flt" } else { "ss-btn" } aria-expanded=move || open.get().to_string() on:click=move |_| open.update(|o| *o = !*o)>
                 {move || text.get()}<Icon name="chevron" size=14 color="currentColor".to_string() width=2.0 /></button>
-            {move || open.get().then(|| view! { <div class="lb-pop" role="group" aria-label=label>{children()}</div> })}
+            {move || open.get().then(|| view! { <div class="ss-pop-box lb-pop" role="group" aria-label=label>{children()}</div> })}
         </div>
     }
 }
@@ -571,8 +571,7 @@ pub fn Logbook() -> impl IntoView {
         }
         e.prevent_default();
     };
-    let btn_dark =
-        "background: var(--ink-2); border-color: var(--ink-2); color: var(--page); height: 28px";
+    let btn_dark = "background: var(--ink-2); color: var(--ground)";
     let (sync_open, more_open) = (RwSignal::new(false), RwSignal::new(false));
     let sync_text = Signal::derive(move || {
         let b = busy.get();
@@ -613,7 +612,7 @@ pub fn Logbook() -> impl IntoView {
             <label style="position: relative; display: flex; align-items: center">
                 <span style="position: absolute; left: 10px; display: flex"><Icon name="search" size=14 color="var(--muted)".to_string() width=2.0 /></span>
                 <input aria-label="Search log" placeholder="Call, grid, state, note" prop:value=move || text.get() on:input=move |e| text.set(value_of(&e))
-                    style="height: 32px; width: 240px; border: 1px solid var(--line-strong); border-radius: 8px; padding: 0 10px 0 30px; font: inherit; font-size: 13px" />
+                    style="height: 32px; width: 240px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); padding: 0 10px 0 30px; font: inherit; font-size: 13px" />
             </label>
             <button class="ss-btn ss-btn-primary" type="button" aria-expanded=move || (!add.get().is_empty()).to_string() on:click=move |_| set_add.run(if add.get_untracked().is_empty() { "1".into() } else { String::new() })>{move || if add.get().is_empty() { "Add QSO" } else { "Close the form" }}</button>
             <input node_ref=file type="file" accept=".adi,.adif,.txt" hidden on:change=move |e| { if let Some(f) = e.target().and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok()).and_then(|i| i.files()).and_then(|l| l.get(0)) { import_file(f); } } />
@@ -650,20 +649,20 @@ pub fn Logbook() -> impl IntoView {
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
             <Seg label="Saved views" value=view_q options=view_opts on_change=filter(set_view) />
             <div style="width: 1px; height: 20px; background: var(--line); margin: 0 4px"></div>
-            <select class="ss-input flt lb-station" aria-label="Station" prop:value=move || station.get() on:change=move |e| filter(set_station).run(value_of(&e))>
+            <select class="ss-input ss-input-sm flt lb-station" aria-label="Station" prop:value=move || station.get() on:change=move |e| filter(set_station).run(value_of(&e))>
                 <option value="">"Station: All"</option>
                 {move || a.stations.get().into_iter().map(|s| { let id = s.id.clone(); view! { <option value=s.id.clone() selected=move || station.get() == id>{s.name.clone()}</option> } }).collect_view()}
                 {move || { let s = station.get(); (!s.is_empty() && !a.stations.get().iter().any(|x| x.id == s)).then(|| { let t = if s == "unassigned" { "No station".to_string() } else { s.clone() }; view! { <option value=s.clone() selected=true>{t}</option> } }) }}
             </select>
-            <select class="ss-input flt" aria-label="Band" prop:value=move || band_f.get() on:change=move |e| filter(set_band).run(value_of(&e))>
+            <select class="ss-input ss-input-sm flt" aria-label="Band" prop:value=move || band_f.get() on:change=move |e| filter(set_band).run(value_of(&e))>
                 <option value="">"Band: All"</option>
                 {move || facets.state.get().data.map(|f| f.bands).unwrap_or_default().into_iter().map(|b| { let b2 = b.clone(); view! { <option value=b.clone() selected=move || band_f.get() == b2>{band_name(&b)}</option> } }).collect_view()}
             </select>
-            <select class="ss-input flt" aria-label="Mode" prop:value=move || mode_f.get() on:change=move |e| filter(set_mode).run(value_of(&e))>
+            <select class="ss-input ss-input-sm flt" aria-label="Mode" prop:value=move || mode_f.get() on:change=move |e| filter(set_mode).run(value_of(&e))>
                 <option value="">"Mode: All"</option>
                 {move || facets.state.get().data.map(|f| f.modes).unwrap_or_default().into_iter().map(|m| { let m2 = m.clone(); view! { <option value=m.clone() selected=move || mode_f.get() == m2>{m.clone()}</option> } }).collect_view()}
             </select>
-            <select class="ss-input flt" aria-label="Confirmed" prop:value=move || confirmed.get() on:change=move |e| filter(set_confirmed).run(value_of(&e)) disabled=move || view_q.get() == "unconfirmed">
+            <select class="ss-input ss-input-sm flt" aria-label="Confirmed" prop:value=move || confirmed.get() on:change=move |e| filter(set_confirmed).run(value_of(&e)) disabled=move || view_q.get() == "unconfirmed">
                 <option value="">"Confirmed: Any"</option><option value="yes">"Confirmed"</option><option value="no">"Not confirmed"</option>
             </select>
             <Menu label="More filters" text=more_text open=more_open flt=true>
@@ -678,13 +677,13 @@ pub fn Logbook() -> impl IntoView {
         </div>
 
         {move || (!sel.get().is_empty()).then(|| view! {
-            <div style="display: flex; align-items: center; gap: 12px; background: var(--ink); color: var(--page); border-radius: 10px; padding: 8px 10px 8px 14px; font-size: 13px; flex-wrap: wrap">
+            <div style="display: flex; align-items: center; gap: 12px; background: var(--ink); color: var(--ground); border-radius: var(--radius-lg); padding: 8px 10px 8px 14px; font-size: 13px; flex-wrap: wrap">
                 <span style="font-weight: 600">{n(sel.get().len() as i64)}" selected"</span>
-                {move || (all_on() && (sel.get().len() as i64) < matches()).then(|| view! { <button class="ss-btn" style=btn_dark disabled=move || !busy.get().is_empty() on:click=move |_| select_all()>"Select all "{n(matches())}" that match"</button> })}
+                {move || (all_on() && (sel.get().len() as i64) < matches()).then(|| view! { <button class="ss-btn ss-btn-sm" style=btn_dark disabled=move || !busy.get().is_empty() on:click=move |_| select_all()>"Select all "{n(matches())}" that match"</button> })}
                 <div style="flex: 1"></div>
-                <button class="ss-btn" style=btn_dark on:click=move |_| sel.set(BTreeSet::new())>"Clear"</button>
-                <button class="ss-btn" style=btn_dark on:click=move |_| export_selected()>"Export ADIF"</button>
-                {move || (sel.get().len() == 1).then(|| view! { <button class="ss-btn" style=btn_dark on:click=move |_| { if let Some(id) = sel.get_untracked().iter().next().copied() { crate::components::qsl::mark::write_card(String::new(), Some(id)); } }>"Write card"</button> })}
+                <button class="ss-btn ss-btn-sm" style=btn_dark on:click=move |_| sel.set(BTreeSet::new())>"Clear"</button>
+                <button class="ss-btn ss-btn-sm" style=btn_dark on:click=move |_| export_selected()>"Export ADIF"</button>
+                {move || (sel.get().len() == 1).then(|| view! { <button class="ss-btn ss-btn-sm" style=btn_dark on:click=move |_| { if let Some(id) = sel.get_untracked().iter().next().copied() { crate::components::qsl::mark::write_card(String::new(), Some(id)); } }>"Write card"</button> })}
             </div> })}
 
         <section class="ss-panel" aria-label="Contacts" style="overflow: hidden">
@@ -775,8 +774,8 @@ pub fn Logbook() -> impl IntoView {
                             <span>"Showing "{n(pg * PAGE + 1)}"–"{n(((pg + 1) * PAGE).min(total))}" of "{n(total)}</span>
                             <div style="flex: 1"></div>
                             <span>"Archive rows are history: nothing new is logged or uploaded there."</span>
-                            <button class="ss-btn" style="height: 28px" disabled={pg == 0} on:click=move |_| set_page(pg - 1)>"Previous"</button>
-                            <button class="ss-btn" style="height: 28px" disabled={(pg + 1) * PAGE >= total} on:click=move |_| set_page(pg + 1)>"Next"</button>
+                            <button class="ss-btn ss-btn-sm" disabled={pg == 0} on:click=move |_| set_page(pg - 1)>"Previous"</button>
+                            <button class="ss-btn ss-btn-sm" disabled={(pg + 1) * PAGE >= total} on:click=move |_| set_page(pg + 1)>"Next"</button>
                         </div> })}
                 }.into_any()
             }}

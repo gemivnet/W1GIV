@@ -145,7 +145,7 @@ fn MobilePosition(s: Station) -> impl IntoView {
     let save2 = save.clone();
     let at = s.here.as_ref().and_then(|h| h.at.clone());
     view! {
-        <form on:submit=move |e| { e.prevent_default(); save("typed", grid.get_untracked()); } style="display: flex; flex-direction: column; gap: 8px; background: var(--sunken); border-radius: 10px; padding: 10px">
+        <form on:submit=move |e| { e.prevent_default(); save("typed", grid.get_untracked()); } style="display: flex; flex-direction: column; gap: 8px; background: var(--sunken); border-radius: var(--radius-lg); padding: 10px">
             <span class="ss-label">"Where you are now"{at.map(|a| format!(" · set {} UTC {}", &a.chars().skip(11).take(5).collect::<String>(), &a.chars().take(10).collect::<String>()))}</span>
             <div style="display: flex; gap: 6px; flex-wrap: wrap">
                 <input class="ss-input m" aria-label="Grid now" prop:value=move || grid.get() on:input=move |e| grid.set(value_of(&e)) style="width: 90px" />
@@ -153,8 +153,8 @@ fn MobilePosition(s: Station) -> impl IntoView {
                 <input class="ss-input" aria-label="County now" placeholder="County" prop:value=move || county.get() on:input=move |e| county.set(value_of(&e)) style="flex: 1; min-width: 90px" />
             </div>
             <div style="display: flex; gap: 6px; flex-wrap: wrap">
-                <button class="ss-btn" type="submit" style="height: 30px">"Set"</button>
-                <button class="ss-btn" type="button" style="height: 30px" on:click=move |_| { let save2 = save2.clone(); spawn_local(async move { match profiles::gps_grid().await { Ok(g) => { grid.sset(g.clone()); save2("gps", g); } Err(e) => note.sset(e) } }); }>"Use my location"</button>
+                <button class="ss-btn ss-btn-sm" type="submit">"Set"</button>
+                <button class="ss-btn ss-btn-sm" type="button" on:click=move |_| { let save2 = save2.clone(); spawn_local(async move { match profiles::gps_grid().await { Ok(g) => { grid.sset(g.clone()); save2("gps", g); } Err(e) => note.sset(e) } }); }>"Use my location"</button>
             </div>
             {move || { let n_ = note.get(); (!n_.is_empty()).then(|| view! { <span role="status" style="font-size: 12px; color: var(--ink-2)">{n_}</span> }) }}
         </form>
@@ -385,7 +385,7 @@ fn ProfileCard(
     let archive = s.archive;
     let s2 = s.clone();
     view! {
-        <section class="ss-panel" aria-label=name style=format!("padding: 16px 18px; display: flex; flex-direction: column; gap: 12px;{}", if live { " border-color: var(--accent-ink)" } else { "" })>
+        <section class="ss-panel" aria-label=name style=format!("padding: 16px 18px; display: flex; flex-direction: column; gap: 12px;{}", if live { " box-shadow: inset 0 0 0 1.5px var(--accent-ink)" } else { "" })>
             <div style="display: flex; align-items: flex-start; gap: 8px">
                 <div style="flex: 1; min-width: 0"><h2 style="font-size: 17px; font-weight: 700">{name2.clone()}</h2><div class="m" style="font-size: 13px; color: var(--ink-2); margin-top: 2px">{callsign}</div></div>
                 <span class=st_cls>{st_label}</span>
@@ -675,7 +675,7 @@ pub fn Stations() -> impl IntoView {
             <button class="ss-btn ss-btn-primary" on:click=move |_| editing.set(Some((None, "portable".into())))>"New profile"</button>
         </PageHeader>
         {move || warn.state.get().data.map(|w| w.into_iter().map(|(ids, text)| view! { <div role="alert" class="ss-tag ss-warn" style="height: auto; padding: 8px 12px; font-size: 13px; white-space: normal; line-height: 1.45" data-ids=ids.join("|")>{text}</div> }).collect_view())}
-        <div style="display: flex; align-items: center; gap: 14px; background: var(--sunken); border-radius: 12px; padding: 12px 16px; font-size: 13px; color: var(--ink-2); flex-wrap: wrap">
+        <div style="display: flex; align-items: center; gap: 14px; background: var(--sunken); border-radius: var(--radius-lg); padding: 12px 16px; font-size: 13px; color: var(--ink-2); flex-wrap: wrap">
             <span class="ss-label">"A profile sets"</span>
             {move || if narrow.get() {
                 let parts: Vec<String> = SETS.iter().enumerate().map(|(i, x)| { let cap = x.chars().next().map_or(false, |c| c.is_ascii_uppercase()) && x.split(' ').next().map_or(false, |w| w.chars().all(|c| c.is_ascii_alphabetic()) && w.chars().skip(1).all(|c| c.is_ascii_lowercase())); if i > 0 && cap { let mut c = x.chars(); format!("{}{}", c.next().unwrap().to_lowercase(), c.as_str()) } else { x.to_string() } }).collect();

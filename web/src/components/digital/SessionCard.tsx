@@ -30,7 +30,7 @@ export function SessionCard({ advice, onLog }: { advice: DigitalAdvice; onLog: (
           {tries.map((t) => (
             <div key={t.id} style={{ display: 'grid', gridTemplateColumns: '38px minmax(0,1fr)', gap: 8 }} title={t.confidence === 'maybe' ? 'A guess' : undefined}>
               <span className="m ss-muted">{hm(t.at)}</span>
-              <span style={{ color: t.outcome === 'worked' ? 'var(--good-ink)' : 'var(--ink-2)' }}>{t.tail && <span className="ss-tag" style={{ background: TAIL_COLOR, color: 'var(--tail-ink)', marginRight: 6, fontSize: 11 }} title="Called as their contact with someone else ended">Tail</span>}{tryText(t)}{/not in the log/.test(t.text) && Date.now() - Date.parse(t.at) < 1_500_000 && <> <button className="ss-btn" style={{ minHeight: 26, padding: '0 8px', fontSize: 12 }} onClick={() => onLog(t.call)}>Log it</button></>}</span>
+              <span style={{ color: t.outcome === 'worked' ? 'var(--good-ink)' : 'var(--ink-2)' }}>{t.tail && <span className="ss-tag" style={{ background: TAIL_COLOR, color: 'var(--tail-ink)', marginRight: 6, fontSize: 11 }} title="Called as their contact with someone else ended">Tail</span>}{tryText(t)}{/not in the log/.test(t.text) && Date.now() - Date.parse(t.at) < 1_500_000 && <> <button className="ss-btn ss-btn-sm" style={{ padding: '0 8px' }} onClick={() => onLog(t.call)}>Log it</button></>}</span>
             </div>
           ))}
         </div>

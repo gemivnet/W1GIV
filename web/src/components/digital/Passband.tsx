@@ -21,7 +21,7 @@ export function Passband({ inst, quiet, onPick, onSetRx, answerable }: { inst: W
       </div>
       <div title={onSetRx ? 'Click an empty spot to move the Rx offset there' : undefined}
         onClick={(e) => { if (!onSetRx || e.target !== e.currentTarget) return; const r = e.currentTarget.getBoundingClientRect(); onSetRx(Math.max(100, Math.min(3000, Math.round(((e.clientX - r.left) / r.width) * 3000 / 10) * 10))); }}
-        style={{ position: 'relative', height: 132, borderRadius: 8, overflow: 'hidden', background: 'var(--band-bg)', border: '1px solid var(--band-line)', cursor: onSetRx ? 'crosshair' : undefined }}>
+        style={{ position: 'relative', height: 132, borderRadius: 'var(--radius-md)', overflow: 'hidden', background: 'var(--band-bg)', border: '1px solid var(--band-line)', cursor: onSetRx ? 'crosshair' : undefined }}>
         {[33, 66, 99].map((y) => <div key={y} style={{ position: 'absolute', left: 0, right: 0, top: y, height: 1, background: 'var(--band-line)', pointerEvents: 'none' }} />)}
         {spots.map((q, i) => (
           <div key={q.df} aria-hidden="true" style={{ position: 'absolute', top: 0, bottom: 0, left: pct(q.df), width: `${(50 / 3000) * 100}%`, minWidth: 12, background: 'var(--band-quiet)', borderLeft: '1px dashed var(--good-ink)', borderRight: '1px dashed var(--good-ink)', pointerEvents: 'none' }}>

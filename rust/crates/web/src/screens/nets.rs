@@ -43,7 +43,7 @@ const MONTH_NAMES: [&str; 12] = [
 const BANDS: [&str; 10] = [
     "160M", "80M", "40M", "20M", "10M", "6M", "2M", "1.25M", "70CM", "23CM",
 ];
-const BOX: &str = "background: var(--sunken); border-radius: 10px; padding: 10px 12px";
+const BOX: &str = "background: var(--sunken); border-radius: var(--radius-lg); padding: 10px 12px";
 fn kind_bg(k: &str) -> &'static str {
     match k {
         "net" => "var(--kind-net)",
@@ -488,7 +488,7 @@ fn DirReminder(#[prop(into)] net_key: String, note: Callback<String>) -> impl In
     };
     view! {
         <dl class="ss-kv"><dt>"Reminder"</dt><dd>
-            <select class="ss-input" aria-label="Reminder" on:change=move |ev| pick(value_of(&ev)) disabled=move || st.state.get().data.is_none() style="height: 30px; width: auto">
+            <select class="ss-input ss-input-sm" aria-label="Reminder" on:change=move |ev| pick(value_of(&ev)) disabled=move || st.state.get().data.is_none() style="width: auto">
                 {let cur = move || st.state.get().data.and_then(|d| d.nets.get(&k).copied()); [None, Some(0), Some(5), Some(10), Some(15), Some(30), Some(60)].into_iter().map(|m| { let cur = cur.clone(); view! { <option value=m.map(|m| m.to_string()).unwrap_or_default() selected=move || cur().map(|c| c as i64) == m>{match m { None => "Off".to_string(), Some(0) => "At the start".to_string(), Some(m) => format!("{m} min before") }}</option> } }).collect_view()}
             </select>
             {move || (perm.get() == "denied").then(|| view! { <span style="font-size: 12px; color: var(--muted); margin-left: 8px">"Notifications are blocked for this site in the browser."</span> })}
@@ -1430,7 +1430,7 @@ pub fn Nets() -> impl IntoView {
                     {if range.get() == "Week" { view! {
                         <section class="ss-panel nets-week" aria-label="Week" style="padding: 12px">
                             {by_day.get().into_iter().map(|(d, items)| { let is_today = d == c.today; let dd = d.clone();
-                                view! { <div style=format!("display: flex; flex-direction: column; gap: 6px; min-height: 230px; border-radius: 10px; padding: 8px; background: {}; min-width: 0", if is_today { "var(--accent-soft)" } else { "var(--sunken)" })>
+                                view! { <div style=format!("display: flex; flex-direction: column; gap: 6px; min-height: 230px; border-radius: var(--radius-lg); padding: 8px; background: {}; min-width: 0", if is_today { "var(--accent-soft)" } else { "var(--sunken)" })>
                                     <div style="display: flex; align-items: baseline; gap: 6px; padding: 0 2px 4px">
                                         <span class="ss-label">{DOW[(wday(&dd) + 6) % 7]}</span>
                                         <span style=format!("font-size: 17px; font-weight: {}; color: {}", if is_today { 700 } else { 600 }, if is_today { "var(--info-ink)" } else { "var(--ink)" })>{dnum(&dd)}</span>
@@ -1443,7 +1443,7 @@ pub fn Nets() -> impl IntoView {
                                 {DOW.iter().map(|d| view! { <span class="ss-label" style="padding: 0 4px">{*d}</span> }).collect_view()}
                                 {(0..lead.get()).map(|_| view! { <div></div> }).collect_view()}
                                 {by_day.get().into_iter().map(|(d, items)| { let is_today = d == c.today;
-                                    view! { <div style=format!("display: flex; flex-direction: column; gap: 4px; min-height: 92px; border-radius: 8px; padding: 6px; background: {}; min-width: 0", if is_today { "var(--accent-soft)" } else { "var(--sunken)" })>
+                                    view! { <div style=format!("display: flex; flex-direction: column; gap: 4px; min-height: 92px; border-radius: var(--radius-md); padding: 6px; background: {}; min-width: 0", if is_today { "var(--accent-soft)" } else { "var(--sunken)" })>
                                         <span style=format!("font-size: 13px; font-weight: {}; color: {}", if is_today { 700 } else { 600 }, if is_today { "var(--info-ink)" } else { "var(--ink)" })>{dnum(&d)}</span>
                                         {items.into_iter().map(|it| { let id = it.id.clone(); view! { <EventButton it=it on=Signal::derive(move || sel_key.get().as_ref() == Some(&id)) pick=pick compact=true /> } }).collect_view()}
                                     </div> } }).collect_view()}

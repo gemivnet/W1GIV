@@ -46,7 +46,7 @@ pub fn TxMeter(#[prop(optional)] compact: bool) -> impl IntoView {
                 out.map(|o| format!(" {} W", num(o))).unwrap_or_default(),
                 swr.map(|x| format!(" · SWR {x:.1}")).unwrap_or_default()
             );
-            view! { <div role="status" aria-label="Transmitting" style="background: var(--tx-box); color: var(--tx-ink); border-radius: 8px; padding: 2px 8px; font-size: 12px; font-weight: 600; font-family: var(--font-mono); white-space: nowrap">{t}</div> }.into_any()
+            view! { <div role="status" aria-label="Transmitting" style="background: var(--tx-box); color: var(--tx-ink); border-radius: var(--radius-md); padding: 2px 8px; font-size: 12px; font-weight: 600; font-family: var(--font-mono); white-space: nowrap">{t}</div> }.into_any()
         } else {
             let pwr = out
                 .map(|o| {
@@ -58,7 +58,7 @@ pub fn TxMeter(#[prop(optional)] compact: bool) -> impl IntoView {
                 })
                 .unwrap_or("–".into());
             view! {
-                <div role="status" aria-label="Transmitting" style="background: var(--tx-box); border-radius: 10px; padding: 7px 10px; display: flex; flex-direction: column; gap: 4px">
+                <div role="status" aria-label="Transmitting" style="background: var(--tx-box); border-radius: var(--radius-lg); padding: 7px 10px; display: flex; flex-direction: column; gap: 4px">
                     <div style="color: var(--tx-ink); font-size: 12px; font-weight: 700; letter-spacing: 1px">"● Transmitting"</div>
                     <Bar label="PWR" value=pwr frac=match (out, max) { (Some(o), Some(m)) => o / m, _ => 0.0 } color="var(--tx-ink)".into() />
                     <Bar label="SWR" value=swr.map(|x| format!("{x:.1}")).unwrap_or("–".into()) frac=swr.map(|x| (x - 1.0) / 2.0).unwrap_or(0.0) color=swr_color.into() />

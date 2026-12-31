@@ -41,7 +41,7 @@ pub fn StationPair() -> impl IntoView {
             </div>
             {move || code.get().filter(|_| released()).map(|c| { let v = version(); let s = site2.clone(); view! {
                 <details><summary style="cursor: pointer">"Linux station (headless): the command"</summary>
-                    <pre class="m" style="white-space: pre-wrap; font-size: 12px; background: var(--sunken); padding: 10px; border-radius: 8px; margin: 8px 0 0">{format!("curl -fsSLO {}/releases/download/v{v}/install-station.sh\nless install-station.sh   # read it first\nsudo sh install-station.sh --server {s} --code {} --version {v}", setup::REPO_URL, c.code)}</pre></details> } })}
+                    <pre class="m" style="white-space: pre-wrap; font-size: 12px; background: var(--sunken); padding: 10px; border-radius: var(--radius-md); margin: 8px 0 0">{format!("curl -fsSLO {}/releases/download/v{v}/install-station.sh\nless install-station.sh   # read it first\nsudo sh install-station.sh --server {s} --code {} --version {v}", setup::REPO_URL, c.code)}</pre></details> } })}
             {move || { let e = err.get(); (!e.is_empty()).then(|| view! { <div role="alert" style="color: var(--bad-ink); font-size: 13px">{e}</div> }) }}
         </div>
     }

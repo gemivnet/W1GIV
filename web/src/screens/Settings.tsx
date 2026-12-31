@@ -65,7 +65,7 @@ export default function Settings() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 820 }}>
       <PageHeader title="Settings" sub={<>Logins, keys and server options. Values set in the server's environment win and are shown locked. <Link to="/setup">Open the setup steps</Link></>} />
       {restart.size > 0 && (
-        <div className="ss-panel" role="status" style={{ padding: '12px 16px', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', borderColor: 'var(--warn-ink)' }}>
+        <div className="ss-panel" role="status" style={{ padding: '12px 16px', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', boxShadow: 'inset 0 0 0 1.5px var(--warn-ink)' }}>
           <span style={{ flex: 1 }}>A restart applies: {[...restart].map((k) => list?.find((s) => s.key === k)?.label ?? k).join(', ')}.</span>
           {load.data?.supervised ? <button className="ss-btn ss-btn-primary" onClick={() => void doRestart()}>Restart now</button> : <span className="ss-muted">Restart the server to apply.</span>}
         </div>

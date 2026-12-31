@@ -265,9 +265,9 @@ pub fn Sidebar(
     view! {
         <nav aria-label="Main" class=move || if open.get() { "ss-side side open" } else { "ss-side side" }>
             <style>".side-status { position: sticky; bottom: -12px; padding: 6px 0 12px; margin-bottom: -12px; background: var(--surface); }
-                @media (min-width: 821px) and (max-height: 1000px) { .ss-side.side { gap: 6px; padding-top: 10px; } .side .ss-nav a { height: 25px; } .side .ss-btn.side-search { height: 30px; } .side .side-more { padding-top: 1px; } }"</style>
+                @media (min-width: 821px) and (max-height: 1000px) { .ss-side.side { gap: 4px; padding-block: 8px; } .side .ss-nav a { height: 24px; } .side .ss-btn.side-search { min-height: 28px; } .side .side-more { padding-top: 1px; } }"</style>
             <div class="ss-brand side-brand" style="gap: 10px">
-                <div style="width: 32px; height: 32px; border-radius: var(--radius-sm); background: var(--ink); color: var(--page); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 12px; letter-spacing: -0.02em">"W1"</div>
+                <div style="width: 32px; height: 32px; border-radius: var(--radius-sm); background: var(--ink); color: var(--ground); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 12px; letter-spacing: -0.02em">"W1"</div>
                 <div><div style="font-weight: 700; font-size: 15px; letter-spacing: -0.01em">"W1GIV"</div><div style="font-size: 12px; font-weight: 400; color: var(--muted)">"Station console"</div></div>
             </div>
             <div class="side-clock" style="padding: 2px 10px 4px; display: flex; flex-direction: column; gap: 6px"><UtcClock size=30 /><crate::components::rxaudio::RxDot labeled=true /><TxMeter /></div>
@@ -293,7 +293,7 @@ pub fn Sidebar(
                         {l.reload_for.map(|v| view! { " · "<button type="button" on:click=|_| reload() style="border: 0; background: none; padding: 0; color: var(--accent-ink); font: inherit; cursor: pointer">"reload for "{v}</button> })}</span> }).collect_view()}
             </div>
             <Show when=move || a.down.get()>
-                <div class="side-status" role="status"><div style="background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 8px 10px; font-size: 12px; font-weight: 600; display: flex; gap: 7px; align-items: baseline"><Dot color="var(--bad-ink)" size=7 attr:aria-hidden="true" />"Server not answering"</div></div>
+                <div class="side-status" role="status"><div style="background: var(--surface); box-shadow: var(--shadow-card); border-radius: var(--radius-lg); padding: 8px 10px; font-size: 12px; font-weight: 600; display: flex; gap: 7px; align-items: baseline"><Dot color="var(--bad-ink)" size=7 attr:aria-hidden="true" />"Server not answering"</div></div>
             </Show>
         </nav>
     }

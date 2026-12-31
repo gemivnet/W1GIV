@@ -276,7 +276,7 @@ pub fn Rules() -> impl IntoView {
                                 view! {
                                     <div class="ss-label">{cnt}" "{if cnt == 1 { "section" } else { "sections" }}</div>
                                     {h.into_iter().map(|h| { let (n1, n2) = (h.num.clone(), h.num.clone()); let tt = t.clone(); view! {
-                                        <A to=format!("/rules?s={}&q={}", enc(&h.num), enc(&tt)) attr:aria-current=(h.num == num.get()).then_some("true") style=format!("text-decoration: none; color: var(--ink); display: block; padding: 6px 8px; border-radius: 8px; background: {}", if n1 == num.get_untracked() { "var(--accent-soft)" } else { "transparent" })>
+                                        <A to=format!("/rules?s={}&q={}", enc(&h.num), enc(&tt)) attr:aria-current=(h.num == num.get()).then_some("true") style=format!("text-decoration: none; color: var(--ink); display: block; padding: 6px 8px; border-radius: var(--radius-md); background: {}", if n1 == num.get_untracked() { "var(--accent-soft)" } else { "transparent" })>
                                             <div style="font-size: 13px; font-weight: 600"><span class="m">{title(&n2)}</span>" "{h.heading.clone()}</div>
                                             {(!h.snippet.is_empty()).then(|| view! { <div style="font-size: 12px; color: var(--muted); margin-top: 2px">{h.snippet.clone()}</div> })}
                                         </A> } }).collect_view()}
@@ -295,7 +295,7 @@ pub fn Rules() -> impl IntoView {
                                 <div>
                                     <div class="ss-label" style="margin-bottom: 4px">{if p.id == "Appendix" { "Appendix".to_string() } else { format!("Subpart {}", p.id) }}": "{p.title.to_string()}</div>
                                     {p.sections.into_iter().map(|x| { let on = x.num == cur; let app = x.num.starts_with("Appendix"); view! {
-                                        <A to=format!("/rules?s={}", enc(&x.num)) attr:aria-current=on.then_some("true") style=format!("display: flex; gap: 8px; padding: 4px 8px; border-radius: 7px; text-decoration: none; font-size: 13px; color: {}; font-weight: {}; background: {}", if x.reserved { "var(--muted)" } else { "var(--ink)" }, if on { 600 } else { 400 }, if on { "var(--accent-soft)" } else { "transparent" })>
+                                        <A to=format!("/rules?s={}", enc(&x.num)) attr:aria-current=on.then_some("true") style=format!("display: flex; gap: 8px; padding: 4px 8px; border-radius: var(--radius-md); text-decoration: none; font-size: 13px; color: {}; font-weight: {}; background: {}", if x.reserved { "var(--muted)" } else { "var(--ink)" }, if on { 600 } else { 400 }, if on { "var(--accent-soft)" } else { "transparent" })>
                                             <span class="m" style=format!("flex: none; min-width: {}px", if app { 0 } else { 52 })>{if app { "App. 1".to_string() } else { x.num.clone() }}</span>
                                             <span>{x.heading.trim_end_matches('.').to_string()}</span>
                                         </A> } }).collect_view()}
@@ -331,13 +331,13 @@ pub fn Rules() -> impl IntoView {
                             <a class="ss-btn" href=sec.ecfr_url.clone() target="_blank" rel="noreferrer">"View on ecfr.gov"</a>
                         </div>
                         {(!sec.note.trim().is_empty()).then(|| view! {
-                            <aside role="note" aria-label="Station note" style="background: var(--info-soft); border: 1px solid var(--info-ink); border-radius: 10px; padding: 10px 14px; font-size: 14px; color: var(--ink)">
+                            <aside role="note" aria-label="Station note" style="background: var(--info-soft); border-radius: var(--radius-lg); padding: 10px 14px; font-size: 14px; color: var(--ink)">
                                 <div class="ss-label" style="color: var(--info-ink); margin-bottom: 3px">"For this station"</div>{sec.note.clone()}
                             </aside> })}
                         <div style="font-size: 14px; line-height: 1.55; color: var(--ink)">
                             {sec.blocks.iter().map(|b| match b {
                                 Block::Table { head, rows } => view! {
-                                    <div style="overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; margin: 6px 0 10px"><table class="ss-table" style="font-size: 13px">
+                                    <div style="overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-lg); margin: 6px 0 10px"><table class="ss-table" style="font-size: 13px">
                                         {(!head.is_empty()).then(|| view! { <thead>{head.iter().map(|r| view! { <tr>{r.iter().map(|c| view! { <th style="white-space: normal"><Text text=c.clone() resolve=res.clone() /></th> }).collect_view()}</tr> }).collect_view()}</thead> })}
                                         <tbody>{rows.iter().map(|r| view! { <tr>{r.iter().enumerate().map(|(j, c)| view! { <td class=(j > 0).then_some("m") style="white-space: normal"><Text text=c.clone() resolve=res.clone() /></td> }).collect_view()}</tr> }).collect_view()}</tbody>
                                     </table></div> }.into_any(),

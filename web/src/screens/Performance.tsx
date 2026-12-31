@@ -12,7 +12,7 @@ import { perfApi, evidence, notEnough, sdb, standing, verdict, type Change, type
 
 const AHEAD = 'var(--data-blue)', BEHIND = 'var(--data-orange)', MID = 'var(--line-strong)', MUTED = 'var(--muted)', INK = 'var(--ink)';
 const A_COL = MUTED, B_COL = AHEAD;
-const tile = { background: 'var(--sunken)', borderRadius: 10, padding: '10px 12px' } as const;
+const tile = { background: 'var(--sunken)', borderRadius: 'var(--radius-lg)', padding: '10px 12px' } as const;
 const scroll = { overflowX: 'auto', maxWidth: '100%' } as const;
 const fmtDay = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const dayStr = (d: Date) => d.toLocaleDateString('en-CA');
@@ -411,9 +411,9 @@ function VariantsBody({ variants, reload, add, onAdded }: { variants: Variant[];
             <Note>{fmtDay(v.effective)} to {v.until ? fmtDay(v.until) : 'now'}{v.bands.length ? ` · ${v.bands.join(', ').toLowerCase()}` : ''}</Note>
             {v.details && <div style={{ fontSize: 13 }}>{v.details}</div>}
           </div>
-          {v.antennaId !== null && <Link className="ss-btn" style={{ height: 28 }} to={`/antenna-lab?antenna=${v.antennaId}`}>NanoVNA scans</Link>}
-          <button className="ss-btn" type="button" style={{ height: 28 }} aria-label={`Edit ${v.name}`} onClick={() => edit(v)}>Edit</button>
-          <button className="ss-btn" type="button" style={{ height: 28 }} aria-label={`Delete ${v.name}`} onClick={() => void remove(v)}>Delete</button>
+          {v.antennaId !== null && <Link className="ss-btn ss-btn-sm" to={`/antenna-lab?antenna=${v.antennaId}`}>NanoVNA scans</Link>}
+          <button className="ss-btn ss-btn-sm" type="button" aria-label={`Edit ${v.name}`} onClick={() => edit(v)}>Edit</button>
+          <button className="ss-btn ss-btn-sm" type="button" aria-label={`Delete ${v.name}`} onClick={() => void remove(v)}>Delete</button>
         </div>
       ))}
     </div>

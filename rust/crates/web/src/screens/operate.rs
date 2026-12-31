@@ -1181,16 +1181,16 @@ pub fn Operate() -> impl IntoView {
                     </div> })}
                     <form hidden=move || when.get() == "past" on:submit=move |e: SubmitEvent| { e.prevent_default(); submit(false); } style=move || format!("{} flex: 1 1 380px; min-width: 0; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; align-items: start", if when.get() == "past" { "display: none;" } else { "display: grid;" })>
                         {move || { let t = target.get(); (t.is_some() && !tuned.get() && !off_air.get()).then(|| { let t = t.unwrap(); let t2 = t.clone(); view! {
-                            <div style="grid-column: span 4; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: var(--warn-soft); border: 2px solid var(--warn-ink); border-radius: 10px; padding: 12px 14px; font-size: 15px">
+                            <div style="grid-column: span 4; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: var(--warn-soft); border: 2px solid var(--warn-ink); border-radius: var(--radius-lg); padding: 12px 14px; font-size: 15px">
                                 <button type="button" class="ss-btn ss-btn-primary" style="height: 38px; font-size: 15px" disabled=move || !online.get() on:click=move |_| tune_to(t2.mhz, t2.mode.clone())>"Tune to "{t.label.clone()}</button>
                                 <span>{move || if online.get() { view! { "The radio is on "<b>{freq_label()}" "{md.get()}</b>"."{if apart.get() { " Nothing is logged until you tune or dismiss this." } else { "" }} }.into_any() } else { "Waiting for the radio.".into_any() }}</span><div style="flex: 1"></div>
-                                <button type="button" class="ss-btn" style="height: 26px" on:click=move |_| wanted.set(None)>"Dismiss"</button>
+                                <button type="button" class="ss-btn ss-btn-sm" on:click=move |_| wanted.set(None)>"Dismiss"</button>
                             </div> } }) }}
                         {move || aside.get().map(|s| { let call = s.f.call.clone(); view! {
                             <div style="grid-column: span 4; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px">
                                 <span style=MUTED>"What you had typed for "{call}" was set aside."</span>
-                                <button type="button" class="ss-btn" style="height: 26px" on:click=move |_| { let s = s.clone(); f.set(s.f); sent.set(s.sent); rcvd.set(s.rcvd); typed.set(true); auto.set(BTreeMap::new()); aside.set(None); }>"Put it back"</button>
-                                <button type="button" class="ss-btn" style="height: 26px" on:click=move |_| aside.set(None)>"Drop it"</button>
+                                <button type="button" class="ss-btn ss-btn-sm" on:click=move |_| { let s = s.clone(); f.set(s.f); sent.set(s.sent); rcvd.set(s.rcvd); typed.set(true); auto.set(BTreeMap::new()); aside.set(None); }>"Put it back"</button>
+                                <button type="button" class="ss-btn ss-btn-sm" on:click=move |_| aside.set(None)>"Drop it"</button>
                             </div> } })}
                         <label style="grid-column: span 2; display: flex; flex-direction: column; gap: 5px"><span class="ss-label">"Callsign"</span>
                             <input class="ss-input m" node_ref=call_box autocomplete="off" spellcheck="false" prop:value=move || f.get().call on:input=move |e| set_field("call", value_of(&e)) style="height: 42px; font-size: 20px; font-weight: 600" /></label>
@@ -1211,17 +1211,17 @@ pub fn Operate() -> impl IntoView {
                                         on:input=move |e| { let t = value_of(&e); mhz_text.set(Some(t.clone())); let v = rigs::parse_mhz(&t); if other_rig.get_untracked() { hand.update(|h| h.mhz = v); return; } if let Some(v) = v { mhz.set(v); } known.set(if v.is_some() { Known::Hand } else { Known::No }); }
                                         on:blur=move |_| mhz_text.set(None)
                                         style=move || format!("height: 28px; width: 96px; font-size: 13px; {}", if log_mhz.get().is_some() { "" } else { "border-color: var(--warn-ink)" }) />
-                                    <select class="ss-input" aria-label="Mode to log" on:change=move |e| { let m = value_of(&e); if other_rig.get_untracked() { hand.update(|h| h.md = m); } else { pick_mode(m); } } style="height: 28px; width: auto; font-size: 12px; padding: 0 28px 0 6px">
+                                    <select class="ss-input ss-input-sm" aria-label="Mode to log" on:change=move |e| { let m = value_of(&e); if other_rig.get_untracked() { hand.update(|h| h.md = m); } else { pick_mode(m); } } style="width: auto; padding: 0 28px 0 6px">
                                         {MODES.into_iter().map(|m| view! { <option selected=move || log_md.get() == m>{m}</option> }).collect_view()}
                                     </select>
                                 </span> }.into_any() }}
                             <span class="ss-tag">{move || if log_mhz.get().is_none() { "No frequency yet".to_string() } else { log_band.get().map(|b| band_name(b.adif)).unwrap_or("Out of band".into()) }}</span>
                             {move || if log_md.get() == "DATA" {
-                                view! { <select class="ss-input" aria-label="Data mode" on:change=move |e| { let v = value_of(&e); data_mode.set(v.clone()); local_set("operate.dataMode", &v); } style="height: 26px; width: auto; font-size: 12px; padding: 0 28px 0 6px">
+                                view! { <select class="ss-input ss-input-sm" aria-label="Data mode" on:change=move |e| { let v = value_of(&e); data_mode.set(v.clone()); local_set("operate.dataMode", &v); } style="width: auto; padding: 0 28px 0 6px">
                                     {DATA_MODES.into_iter().map(|m| view! { <option selected=move || data_mode.get() == m>{m}</option> }).collect_view()}
                                 </select> }.into_any()
                             } else { (online.get() && !other_rig.get()).then(|| view! { <span class="ss-tag">{md.get()}</span> }).into_any() }}
-                            <button type="button" class="ss-btn ss-btn-sm" style="height: 26px" aria-expanded=move || mine_open.get().to_string() on:click=move |_| mine_open.update(|o| *o = !*o)>{move || { let m = mine.get(); [if m.rig.is_empty() { rig_name() } else { m.rig.clone() }, if m.power.is_empty() { String::new() } else { format!("{} W", m.power) }, m.antenna.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ") }}<Icon name="chevron" size=10 color="var(--muted)" width=2.4 /></button>
+                            <button type="button" class="ss-btn ss-btn-sm" aria-expanded=move || mine_open.get().to_string() on:click=move |_| mine_open.update(|o| *o = !*o)>{move || { let m = mine.get(); [if m.rig.is_empty() { rig_name() } else { m.rig.clone() }, if m.power.is_empty() { String::new() } else { format!("{} W", m.power) }, m.antenna.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ") }}<Icon name="chevron" size=10 color="var(--muted)" width=2.4 /></button>
                             <span class="ss-tag" title="Where this QSO is logged">{log_to}</span>
                             <div style="flex: 1"></div>
                             <button class="ss-btn" type="button" on:click=move |_| { clear(); note.set(None); wanted.set(None); }>"Clear"</button>
@@ -1235,7 +1235,7 @@ pub fn Operate() -> impl IntoView {
                             <div role="status" class=if n.ok { "ss-tag ss-good" } else { "ss-tag ss-bad" } style="grid-column: span 4; height: auto; min-height: 28px; padding: 5px 10px; white-space: normal; justify-self: start">{n.text.clone()}{n.id.map(|id| view! { <A to=format!("/qso/{id}")>"Open it"</A> })}</div>
                         })}
                     </form>
-                    <div aria-live="polite" style="flex: 0 1 250px; min-width: 0; background: var(--sunken); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 9px">
+                    <div aria-live="polite" style="flex: 0 1 250px; min-width: 0; background: var(--sunken); border-radius: var(--radius-lg); padding: 14px 16px; display: flex; flex-direction: column; gap: 9px">
                         <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
                             <span class="ss-label">"Lookup"</span>
                             {move || (long_call(&look_call.get())).then(|| worked_data.get().map(|w| if w.total > 0 { view! { <span class="ss-tag ss-good">"Worked "{w.total}"×"</span> }.into_any() } else { view! { <span class="ss-tag ss-info">"Never contacted"</span> }.into_any() })).flatten()}
@@ -1250,7 +1250,7 @@ pub fn Operate() -> impl IntoView {
                             view! {
                                 <div style="display: flex; gap: 10px; align-items: center; min-width: 0">
                                     {photo.map(|p| view! { <a href=p.clone() target="_blank" rel="noreferrer" title="QRZ photo, full size" style="flex: none">
-                                        <img src=p.clone() alt=format!("{lc2} on QRZ") referrerpolicy="no-referrer" loading="lazy" style="width: 48px; height: 48px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); display: block; background: var(--line)" /></a> })}
+                                        <img src=p.clone() alt=format!("{lc2} on QRZ") referrerpolicy="no-referrer" loading="lazy" style="width: 48px; height: 48px; object-fit: cover; border-radius: var(--radius-md); border: 1px solid var(--line); display: block; background: var(--line)" /></a> })}
                                     <div style="min-width: 0; display: flex; flex-direction: column; gap: 2px">
                                         <div style="font-size: 17px; font-weight: 600; overflow-wrap: anywhere">{move || { let n = their_name.get(); if n.is_empty() { view! { <CallLink call=look_call.get() /> }.into_any() } else { n.into_any() } }}</div>
                                         {move || (!their_name.get().is_empty()).then(|| view! { <CallLink call=look_call.get() style="font-size: 13px; color: var(--accent-ink)" /> })}
@@ -1344,7 +1344,7 @@ pub fn Operate() -> impl IntoView {
                     {move || { let st = solar_l.state.get(); match st.data { None => view! { <div style="font-size: 12px; color: var(--muted)">{if st.error.is_some() { "No solar data yet." } else { "Loading…" }}</div> }.into_any(),
                         Some(s) => view! {
                             <div style="display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px">
-                                {[("SFI", s.sfi), ("A", s.a), ("K", s.k)].into_iter().map(|(k, v)| view! { <div style="background: var(--sunken); border-radius: 10px; padding: 8px 10px"><div class="ss-label">{k}</div><div class="m" style="font-size: 20px; font-weight: 600">{v.map(js).unwrap_or("?".into())}</div></div> }).collect_view()}
+                                {[("SFI", s.sfi), ("A", s.a), ("K", s.k)].into_iter().map(|(k, v)| view! { <div style="background: var(--sunken); border-radius: var(--radius-lg); padding: 8px 10px"><div class="ss-label">{k}</div><div class="m" style="font-size: 20px; font-weight: 600">{v.map(js).unwrap_or("?".into())}</div></div> }).collect_view()}
                             </div>
                             <div style="display: grid; grid-template-columns: 1fr auto auto; gap: 6px 10px; font-size: 12px; align-items: center">
                                 <span class="ss-label"></span><span class="ss-label">"Day"</span><span class="ss-label">"Night"</span>

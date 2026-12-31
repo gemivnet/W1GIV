@@ -15,7 +15,7 @@ export function Held({ list, reload, setNote }: { list: WPending[]; reload: () =
   const when = (p: WPending) => `${p.date.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3')} ${p.time.replace(/^(\d{2})(\d{2}).*/, '$1:$2')} UTC · ${p.band.toLowerCase()} ${p.mode}${p.myGrid ? ` · from ${p.myGrid}` : ''}${p.stationCall ? ` as ${p.stationCall}` : ''}`;
   const small: React.CSSProperties = { height: 24, fontSize: 12, padding: '0 8px' };
   return (
-    <section className="ss-panel" role="alert" aria-label="Held QSOs" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10, borderColor: 'var(--warn-ink)' }}>
+    <section className="ss-panel" role="alert" aria-label="Held QSOs" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10, boxShadow: 'inset 0 0 0 1.5px var(--warn-ink)' }}>
       <h2>{list.length} QSO{list.length === 1 ? '' : 's'} from WSJT-X not logged</h2>
       {waiting.length > 0 && <>
         <div style={{ fontSize: 12, color: 'var(--ink-2)' }}>You sent RR73 and have not heard their 73. It logs by itself if their 73 comes within 10 minutes.</div>
@@ -104,7 +104,7 @@ export function Setup({ port, error, host, lastHeard, helper = false }: { port: 
           <div style={{ fontSize: 13, color: 'var(--ink-2)', lineHeight: 1.6 }}>
             Nothing has been heard from WSJT-X yet. In WSJT-X (or JTDX) on the computer next to the radio, open File, Settings, Reporting, and set:
           </div>
-          <div className="m" style={{ background: 'var(--sunken)', borderRadius: 10, padding: '10px 12px', fontSize: 13, lineHeight: 1.8 }}>
+          <div className="m" style={{ background: 'var(--sunken)', borderRadius: 'var(--radius-lg)', padding: '10px 12px', fontSize: 13, lineHeight: 1.8 }}>
             <div>UDP Server: {host ?? "this server's address on the home network"}</div>
             <div>UDP Server port number: {port}</div>
             <div>Accept UDP requests: on</div>

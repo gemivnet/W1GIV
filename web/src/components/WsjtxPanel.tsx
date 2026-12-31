@@ -93,7 +93,7 @@ export function WsjtxSettings({ inst, act }: { inst: WInstance; act: Act }) {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <span className="ss-label">Standard messages ({st.txEnabled ? 'sent from the next period' : 'set only: Enable TX is off'})</span>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {QUICK_TEXTS.map((t) => <button key={t} className="ss-btn m" style={{ height: 28, fontSize: 12, padding: '0 8px' }} disabled={off} onClick={() => void act(wsjtxApi.freeText(id, t, true), () => freeTextSaid(t, st.txEnabled))}>{t}</button>)}
+          {QUICK_TEXTS.map((t) => <button key={t} className="ss-btn ss-btn-sm m" style={{ padding: '0 8px' }} disabled={off} onClick={() => void act(wsjtxApi.freeText(id, t, true), () => freeTextSaid(t, st.txEnabled))}>{t}</button>)}
         </div>
       </div>
       <details>

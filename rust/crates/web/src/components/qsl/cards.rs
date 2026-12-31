@@ -141,7 +141,7 @@ fn Add() -> impl IntoView {
         }
     };
     view! { <section class="ss-panel qsl-panel" aria-label="Add pictures">
-        <div class="qsl-drop" class:over=move || over.get()
+        <div class="ss-drop qsl-drop" data-over=move || over.get().then_some("")
             on:dragover=move |e: web_sys::DragEvent| { e.prevent_default(); over.set(true); }
             on:dragleave=move |_| over.set(false)
             on:drop=move |e: web_sys::DragEvent| { e.prevent_default(); over.set(false); add(list_of(e.data_transfer().and_then(|d| d.files()))); }>

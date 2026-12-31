@@ -24,13 +24,13 @@ export function TxMeter({ compact = false }: { compact?: boolean }) {
   const out = s.fwd ?? s.power;
   if (compact) {
     return (
-      <div role="status" aria-label="Transmitting" style={{ background: 'var(--tx-box)', color: 'var(--tx-ink)', borderRadius: 8, padding: '2px 8px', fontSize: 12, fontWeight: 600, fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap' }}>
+      <div role="status" aria-label="Transmitting" style={{ background: 'var(--tx-box)', color: 'var(--tx-ink)', borderRadius: 'var(--radius-md)', padding: '2px 8px', fontSize: 12, fontWeight: 600, fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap' }}>
         TX{out !== undefined ? ` ${out} W` : ''}{swr !== undefined ? ` · SWR ${swr.toFixed(1)}` : ''}
       </div>
     );
   }
   return (
-    <div role="status" aria-label="Transmitting" style={{ background: 'var(--tx-box)', borderRadius: 10, padding: '7px 10px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+    <div role="status" aria-label="Transmitting" style={{ background: 'var(--tx-box)', borderRadius: 'var(--radius-lg)', padding: '7px 10px', display: 'flex', flexDirection: 'column', gap: 4 }}>
       <div style={{ color: 'var(--tx-ink)', fontSize: 12, fontWeight: 700, letterSpacing: 1 }}>● Transmitting</div>
       <Bar label="PWR" value={out !== undefined ? `${out}${max ? ` / ${max}` : ''} W` : '–'} frac={out !== undefined && max ? out / max : 0} color="var(--tx-ink)" />
       <Bar label="SWR" value={swr !== undefined ? swr.toFixed(1) : '–'} frac={swr !== undefined ? (swr - 1) / 2 : 0} color={swrColor} />

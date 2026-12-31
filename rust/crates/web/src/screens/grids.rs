@@ -444,7 +444,7 @@ fn MapSvg(
         .collect();
     view! {
         <svg node_ref=svg viewBox=move || { let v = view.get(); format!("{} {} {} {}", v.x, v.y, v.w, v.h) } role="img" aria-label=move || label.get()
-            style=move || { let v = view.get(); format!("display: block; width: 100%; aspect-ratio: {} / {}; background: var(--map-sea); border-radius: 10px; cursor: grab; touch-action: none", v.w, v.h) }
+            style=move || { let v = view.get(); format!("display: block; width: 100%; aspect-ratio: {} / {}; background: var(--map-sea); border-radius: var(--radius-lg); cursor: grab; touch-action: none", v.w, v.h) }
             on:pointerdown=move |e: web_sys::PointerEvent| { *d1.lock().unwrap() = Some(Drag { x: e.client_x() as f64, y: e.client_y() as f64, v: view.get_untracked(), moved: false, id: e.pointer_id() }); }
             on:pointermove=move |e: web_sys::PointerEvent| {
                 let mut g = d2.lock().unwrap();

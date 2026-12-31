@@ -1132,7 +1132,7 @@ fn ScanView(an: Analysis) -> impl IntoView {
                 <span style="font-size: 12px; color: var(--muted)">{an.scan.source_label.clone()}{if an.scan.note.is_empty() { String::new() } else { format!(" · {}", an.scan.note) }}</span>
                 <div style="flex: 1"></div>
                 {head_chip}
-                <a class="ss-btn" style="height: 26px; font-size: 12px" href=format!("/api/vna/scans/{sid}.s1p") download=format!("{ant}-{taken}.s1p")>".s1p"</a>
+                <a class="ss-btn ss-btn-sm" href=format!("/api/vna/scans/{sid}.s1p") download=format!("{ant}-{taken}.s1p")>".s1p"</a>
             </div>
             <div style="display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--ink-2)">{legend}</div>
             {find_v}{table}{spikes}{markers}{plain}{zoom_v}

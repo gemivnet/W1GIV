@@ -114,7 +114,7 @@ fn stamp_z(iso: &str) -> String {
 #[component]
 fn StartLog(title: String) -> impl IntoView {
     let t = title.clone();
-    view! { <button type="button" class="ss-btn" style="height: 28px; font-size: 12px; padding: 0 9px" aria-label=format!("Log {title}") on:click=move |_| {
+    view! { <button type="button" class="ss-btn ss-btn-sm" style="padding: 0 9px" aria-label=format!("Log {title}") on:click=move |_| {
         go(&format!("/contest?start={}", enc(&t)));
         after(50, || { if let Some(e) = doc().get_element_by_id("contest-log") { let o = web_sys::ScrollIntoViewOptions::new(); o.set_behavior(web_sys::ScrollBehavior::Smooth); o.set_block(web_sys::ScrollLogicalPosition::Start); e.scroll_into_view_with_scroll_into_view_options(&o); } });
     }>"Log it"</button> }
@@ -992,8 +992,7 @@ fn Logger(id: i64, on_ended: Callback<()>) -> impl IntoView {
             .unwrap_or(1)
             .max(1);
         let ended = s.ended_at.is_some();
-        let inp =
-            "height: 52px; font-size: 22px; font-weight: 600; border-radius: 10px; padding: 0 12px";
+        let inp = "height: 52px; font-size: 22px; font-weight: 600; border-radius: var(--radius-lg); padding: 0 12px";
         let rf_cols = rf.iter().map(|_| "1fr").collect::<Vec<_>>().join(" ");
         let qsos = v.qsos.clone();
         let cat_line = [
@@ -1066,14 +1065,14 @@ fn Logger(id: i64, on_ended: Callback<()>) -> impl IntoView {
                             </div>
                             {move || { let c = c_up(); let ck = chk.get();
                                 if let Some(dp) = ck.as_ref().and_then(|c| c.dupe.clone()) {
-                                    view! { <div role="status" style="display: flex; align-items: center; gap: 10px; background: var(--warn-soft); border-radius: 10px; padding: 10px 12px; font-size: 13px; color: var(--warn-ink)">
+                                    view! { <div role="status" style="display: flex; align-items: center; gap: 10px; background: var(--warn-soft); border-radius: var(--radius-lg); padding: 10px 12px; font-size: 13px; color: var(--warn-ink)">
                                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--warn-ink)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3l10 18H2z M12 10v5 M12 18h.01" /></svg>
                                         <span><span style="font-weight: 600">"Dupe."</span>" "<CallLink call=c.clone() />" worked on "{dp.band.to_lowercase()}" "{dp.mode.clone()}" at "{hhmm_z(&dp.ts)}" UTC. Press Enter to log anyway (0 points)."</span></div> }.into_any()
                                 } else if let (Some(ck), true) = (ck.as_ref(), c.len() >= 3) {
                                     let parts: Vec<String> = [ck.entity.clone().unwrap_or_default(), if ck.points != 0 { format!("{} pts", ck.points) } else { String::new() }, if ck.new_mults.is_empty() { String::new() } else { format!("new mult {}", ck.new_mults.join(", ")) }, if ck.worked.is_empty() { String::new() } else { format!("worked on {}", ck.worked.iter().map(|w| w.band.to_lowercase()).collect::<Vec<_>>().join(", ")) }].into_iter().filter(|x| !x.is_empty()).collect();
                                     view! { <div role="status" class="ss-well" style="padding: 10px 12px; font-size: 13px">{if parts.is_empty() { "Not worked yet.".to_string() } else { parts.join(" · ") }}</div> }.into_any()
                                 } else { ().into_any() } }}
-                            {move || chk.get().filter(|c| !c.problems.is_empty() && c_up().len() >= 3).map(|c| view! { <div role="alert" style="background: var(--warn-soft); border-radius: 10px; padding: 10px 12px; font-size: 13px; color: var(--warn-ink)"><b>"Check:"</b>" "{c.problems.join("; ")}"."</div> })}
+                            {move || chk.get().filter(|c| !c.problems.is_empty() && c_up().len() >= 3).map(|c| view! { <div role="alert" style="background: var(--warn-soft); border-radius: var(--radius-lg); padding: 10px 12px; font-size: 13px; color: var(--warn-ink)"><b>"Check:"</b>" "{c.problems.join("; ")}"."</div> })}
                             {move || { let m = msg.get(); (!m.is_empty()).then(|| { let col = if m.starts_with("Not logged") { "var(--warn-ink)" } else { "var(--ink-2)" }; view! { <div role="status" aria-live="polite" style=format!("font-size: 13px; color: {col}")>{m}</div> } }) }}
                             {move || editing.get().map(|e| view! { <div style="font-size: 12px; color: var(--muted)">"Fixing QSO "{e.n}". Enter saves, Esc cancels."</div> })}
                             <button type="submit" hidden>"Log"</button>
@@ -1221,8 +1220,8 @@ fn Logging(on_logging: Callback<bool>) -> impl IntoView {
             {(!past.is_empty()).then(|| view! {
                 <section class="ss-panel" aria-label="Earlier contests" style="padding: 12px 16px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
                     <span class="ss-label">"Earlier"</span>
-                    {past.iter().take(8).map(|s| { let sid = s.id; view! { <button type="button" class="ss-btn" on:click=move |_| { set_start.run(String::new()); pick.set(Some(sid)); } style="height: 28px; font-size: 12px">{s.title.clone()}" · "{s.started_at.chars().take(10).collect::<String>()}" · "{s.qsos.unwrap_or(0)}" QSOs"</button> } }).collect_view()}
-                    {cur.map(|_| view! { <button type="button" class="ss-btn" on:click=move |_| { set_start.run(String::new()); pick.set(None); fresh.set(true); } style="height: 28px; font-size: 12px">"New contest"</button> })}
+                    {past.iter().take(8).map(|s| { let sid = s.id; view! { <button type="button" class="ss-btn ss-btn-sm" on:click=move |_| { set_start.run(String::new()); pick.set(Some(sid)); }>{s.title.clone()}" · "{s.started_at.chars().take(10).collect::<String>()}" · "{s.qsos.unwrap_or(0)}" QSOs"</button> } }).collect_view()}
+                    {cur.map(|_| view! { <button type="button" class="ss-btn ss-btn-sm" on:click=move |_| { set_start.run(String::new()); pick.set(None); fresh.set(true); }>"New contest"</button> })}
                 </section> })}
         }.into_any()
     }

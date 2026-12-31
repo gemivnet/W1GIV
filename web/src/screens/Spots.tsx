@@ -86,7 +86,7 @@ export default function Spots() {
                 { k: 'A / K', v: `${solar.data.a ?? '?'} / ${solar.data.k ?? '?'}` },
                 { k: 'X-RAY', v: solar.data.xray || '?' },
               ].map((x) => (
-                <div key={x.k} className="soft" style={{ padding: '8px 10px' }}><div className="ss-label">{x.k}</div><div className="m" style={{ fontSize: 18, fontWeight: 600 }}>{x.v}</div></div>
+                <div key={x.k} className="ss-well" style={{ padding: '8px 10px' }}><div className="ss-label">{x.k}</div><div className="m" style={{ fontSize: 18, fontWeight: 600 }}>{x.v}</div></div>
               ))}
             </div>
             <div style={{ fontSize: 12, color: 'var(--muted)' }}>
@@ -154,8 +154,8 @@ export default function Spots() {
         })}</span>
       </header>
 
-      {alerts.on && alerts.perm === 'denied' && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>Alerts are on, but this browser blocks notifications for W1GIV. Allow them in the site settings.</div>}
-      {hidden && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+      {alerts.on && alerts.perm === 'denied' && <div className="ss-well" role="status" style={{ padding: '8px 12px', fontSize: 13 }}>Alerts are on, but this browser blocks notifications for W1GIV. Allow them in the site settings.</div>}
+      {hidden && <div className="ss-well" role="status" style={{ padding: '8px 12px', fontSize: 13, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <span style={{ flex: '1 1 260px' }}>{contest.data!.unknown ? NOT_CHECKED : <>You are logging {contest.data!.title} as not assisted, so spots are hidden. <Link to="/contest">Change that in the contest log</Link>.</>}</span>
         <button type="button" className="ss-btn" onClick={() => setAnyway(true)}>Show anyway</button>
       </div>}
@@ -224,7 +224,7 @@ export default function Spots() {
                 {spots.data.length > shown && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderTop: '1px solid var(--line)', fontSize: 13, color: 'var(--muted)' }}>
                     Showing {shown} of {spots.data.length}
-                    <button className="ss-btn" type="button" style={{ height: 28 }} onClick={() => setShown(shown + PAGE)}>Show more</button>
+                    <button className="ss-btn ss-btn-sm" type="button" onClick={() => setShown(shown + PAGE)}>Show more</button>
                   </div>
                 )}
               </div>

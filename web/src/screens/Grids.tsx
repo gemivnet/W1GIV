@@ -142,7 +142,7 @@ function MapSvg({ kind, shapes, view, setView, marks, home, picked, onPick, labe
   const pick = (id: string) => { if (!drag.current?.moved) onPick(id); };
   return (
     <svg ref={ref} viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} role="img" aria-label={label}
-      style={{ display: 'block', width: '100%', aspectRatio: `${view.w} / ${view.h}`, background: 'var(--map-sea)', borderRadius: 10, cursor: 'grab', touchAction: 'none' }}
+      style={{ display: 'block', width: '100%', aspectRatio: `${view.w} / ${view.h}`, background: 'var(--map-sea)', borderRadius: 'var(--radius-lg)', cursor: 'grab', touchAction: 'none' }}
       onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY, v: view, moved: false, id: e.pointerId }; }}
       onPointerMove={(e) => {
         const d = drag.current, el = ref.current;

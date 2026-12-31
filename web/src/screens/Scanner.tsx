@@ -66,7 +66,7 @@ function Setup({ lists, onStarted }: { lists: ScannerView['lists']; onStarted: (
         lists.length === 0 ? <div style={{ fontSize: 13, color: 'var(--muted)' }}>No memories yet. Add channels on the <Link to="/memories">Memories</Link> page; each group becomes a scan list.</div> : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 8 }}>
             {lists.map((l) => (
-              <label className="ss-check" key={l.group} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 12px', borderRadius: 10, border: '1px solid var(--line)', background: groups.has(l.group) ? 'var(--accent-soft)' : 'var(--surface)', cursor: l.channels ? 'pointer' : 'default', opacity: l.channels ? 1 : 0.55 }}>
+              <label className="ss-check" key={l.group} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 12px', borderRadius: 'var(--radius-lg)', border: '1px solid var(--line)', background: groups.has(l.group) ? 'var(--accent-soft)' : 'var(--surface)', cursor: l.channels ? 'pointer' : 'default', opacity: l.channels ? 1 : 0.55 }}>
                 <input type="checkbox" disabled={!l.channels} checked={groups.has(l.group)} onChange={(e) => { const n = new Set(groups); if (e.target.checked) n.add(l.group); else n.delete(l.group); setGroups(n); }} />
                 <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                   <span style={{ fontWeight: 600, fontSize: 13 }}>{l.group || 'Ungrouped'}</span>
@@ -179,14 +179,14 @@ function Hits({ hits, scanning, onClear }: { hits: ScanHit[]; scanning: boolean;
   return (
     <section className="ss-panel" aria-label="Activity" style={{ overflow: 'hidden' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 16px 6px' }}><h2>Activity</h2><div style={{ flex: 1 }} />
-        {hits.length > 0 && <button className="ss-btn" type="button" style={{ height: 28 }} onClick={() => void confirm({ title: 'Clear the activity log?', body: `${hits.length} stop${hits.length === 1 ? '' : 's'} on a signal will be forgotten. The log of contacts is not touched.`, action: 'Clear', danger: true }).then((yes) => { if (yes) onClear(); })}>Clear</button>}</div>
+        {hits.length > 0 && <button className="ss-btn ss-btn-sm" type="button" onClick={() => void confirm({ title: 'Clear the activity log?', body: `${hits.length} stop${hits.length === 1 ? '' : 's'} on a signal will be forgotten. The log of contacts is not touched.`, action: 'Clear', danger: true }).then((yes) => { if (yes) onClear(); })}>Clear</button>}</div>
       {hits.length === 0 ? <div className="ss-empty">Nothing heard yet. Each stop on a signal is logged here with how long it lasted.</div> : (
         <div style={{ overflowX: 'auto', maxHeight: 480, overflowY: 'auto' }}><table className="ss-table">
           <thead><tr>{th('at', 'Local')}{th('name', 'Channel')}{th('freq', 'MHz')}<th>Mode</th>{th('seconds', 'Length')}{th('peak', 'Peak')}<th><span className="ss-sr">Action</span></th></tr></thead>
           <tbody>{sorted.map((h) => (
             <tr key={h.id}><td className="m">{new Date(h.at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td>
               <td style={{ fontWeight: 600 }}>{h.name}</td><td className="m">{mhz(h.freq)}</td><td>{h.mode}</td><td className="m">{dur(h.seconds)}</td><td className="m">{h.peak === null ? '' : fmtS(h.peak)}</td>
-              <td style={{ textAlign: 'right' }}><button className="ss-btn" type="button" style={{ height: 26, fontSize: 12, padding: '0 9px' }} disabled={scanning} title={scanning ? 'Stop the scan first: it would move the radio away again' : 'Tunes the radio there and opens the log form. It does not transmit.'} aria-label={`Work ${h.name}`} onClick={() => void tune(h)}>Work</button></td></tr>
+              <td style={{ textAlign: 'right' }}><button className="ss-btn ss-btn-sm" type="button" style={{ padding: '0 9px' }} disabled={scanning} title={scanning ? 'Stop the scan first: it would move the radio away again' : 'Tunes the radio there and opens the log form. It does not transmit.'} aria-label={`Work ${h.name}`} onClick={() => void tune(h)}>Work</button></td></tr>
           ))}</tbody>
         </table></div>
       )}

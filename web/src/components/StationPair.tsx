@@ -34,7 +34,7 @@ export function StationPair() {
       {code && released && (
         <details>
           <summary style={{ cursor: 'pointer' }}>Linux station (headless): the command</summary>
-          <pre className="m" style={{ whiteSpace: 'pre-wrap', fontSize: 12, background: 'var(--sunken)', padding: 10, borderRadius: 8, margin: '8px 0 0' }}>{`curl -fsSLO ${REPO_URL}/releases/download/v${version}/install-station.sh
+          <pre className="m" style={{ whiteSpace: 'pre-wrap', fontSize: 12, background: 'var(--sunken)', padding: 10, borderRadius: 'var(--radius-md)', margin: '8px 0 0' }}>{`curl -fsSLO ${REPO_URL}/releases/download/v${version}/install-station.sh
 less install-station.sh   # read it first
 sudo sh install-station.sh --server ${site} --code ${code.code} --version ${version}`}</pre>
         </details>

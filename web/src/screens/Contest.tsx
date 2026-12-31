@@ -40,7 +40,7 @@ function until(start: string, now: number) {
 /** Open this contest's log, or the form for a new one filled in from its title. */
 function StartLog({ title }: { title: string }) {
   const { go } = useRouter();
-  return <button type="button" className="ss-btn" style={{ height: 28, fontSize: 12, padding: '0 9px' }} aria-label={`Log ${title}`} onClick={() => {
+  return <button type="button" className="ss-btn ss-btn-sm" style={{ padding: '0 9px' }} aria-label={`Log ${title}`} onClick={() => {
     go(`/contest?start=${encodeURIComponent(title)}`);
     setTimeout(() => document.getElementById('contest-log')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
   }}>Log it</button>;
@@ -184,8 +184,8 @@ function NewSession({ onMade, startTitle }: { onMade: (s: Session) => void; star
             {sel('mode', [['MIXED', 'Follow the QSOs'], ['CW', 'CW'], ['PH', 'Phone'], ['DG', 'Digital']])}
             {sel('assisted', [['ASSISTED', 'Assisted'], ['NON-ASSISTED', 'Not assisted']])}
           </div>
-          {d?.note && <div className={d.generic ? 'soft' : undefined} style={d.generic ? { fontSize: 13, padding: '8px 12px' } : { fontSize: 12, color: 'var(--muted)' }}>{d.generic && <b>Generic scoring. </b>}{d.note}</div>}
-          {begins && Date.parse(begins) > Date.now() && <div className="soft" style={{ fontSize: 13, padding: '8px 12px' }}>It starts {stampZ(begins)}, {until(begins, Date.now())}. You can set the log up now; a QSO before then would not count.</div>}
+          {d?.note && <div className={d.generic ? 'ss-well' : undefined} style={d.generic ? { fontSize: 13, padding: '8px 12px' } : { fontSize: 12, color: 'var(--muted)' }}>{d.generic && <b>Generic scoring. </b>}{d.note}</div>}
+          {begins && Date.parse(begins) > Date.now() && <div className="ss-well" style={{ fontSize: 13, padding: '8px 12px' }}>It starts {stampZ(begins)}, {until(begins, Date.now())}. You can set the log up now; a QSO before then would not count.</div>}
           {err && <div role="status" className="ss-tag ss-bad" style={{ height: 'auto', padding: '5px 10px', whiteSpace: 'normal', alignSelf: 'flex-start' }}>{err}</div>}
           <div><button className="ss-btn ss-btn-primary" type="submit">Start logging</button></div>
         </>
@@ -315,7 +315,7 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
     if (!(await confirmAsk({ title: `End ${s.title}?`, body: 'The log stays and can still be exported.', action: 'End contest' }))) return;
     await contestApi.update(id, { end: true }); onEnded();
   }
-  const inp: React.CSSProperties = { height: 52, fontSize: 22, fontWeight: 600, borderRadius: 10, padding: '0 12px' };
+  const inp: React.CSSProperties = { height: 52, fontSize: 22, fontWeight: 600, borderRadius: 'var(--radius-lg)', padding: '0 12px' };
   const wait = s.from ? Date.parse(s.from) - Date.now() : 0;
   const blank = d.sent.filter((f) => f.kind !== 'rst' && f.kind !== 'serial' && !f.optional && !s.sent[f.key]);
   const offBand = online && !!freq && !d.bands.includes(bandOfKhz(freq) ?? '');
@@ -341,16 +341,16 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
         {!s.endedAt && <button className="ss-btn" type="button" onClick={() => void end()}>End contest</button>}
       </div>
 
-      {wait > 0 && !s.endedAt && <div className="soft" role="status" style={{ fontSize: 13, padding: '10px 14px' }}><b>Not started.</b> {s.title} starts {stampZ(s.from!)}, {until(s.from!, Date.now())}. A QSO before then does not count.</div>}
-      {s.to && Date.parse(s.to) <= Date.now() && !s.endedAt && <div className="soft" role="status" style={{ fontSize: 13, padding: '10px 14px' }}><b>It is over.</b> {s.title} ended {stampZ(s.to)}. Export the Cabrillo file, then press End contest.</div>}
+      {wait > 0 && !s.endedAt && <div className="ss-well" role="status" style={{ fontSize: 13, padding: '10px 14px' }}><b>Not started.</b> {s.title} starts {stampZ(s.from!)}, {until(s.from!, Date.now())}. A QSO before then does not count.</div>}
+      {s.to && Date.parse(s.to) <= Date.now() && !s.endedAt && <div className="ss-well" role="status" style={{ fontSize: 13, padding: '10px 14px' }}><b>It is over.</b> {s.title} ended {stampZ(s.to)}. Export the Cabrillo file, then press End contest.</div>}
       {blank.length > 0 && !s.endedAt && <SentForm id={id} session={s} fields={blank} done={reload} />}
       {offBand && !s.endedAt && (
-        <div className="soft" role="status" style={{ fontSize: 13, padding: '10px 14px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div className="ss-well" role="status" style={{ fontSize: 13, padding: '10px 14px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           <span style={{ flex: '1 1 220px' }}><b>The radio is on {band.toLowerCase()}.</b> This contest uses {d.bands.map((b) => b.toLowerCase()).join(', ')}.</span>
           <button type="button" className="ss-btn" onClick={goBand}>Go to {d.bands[0]!.toLowerCase()}</button>
         </div>
       )}
-      {d.generic && <div className="soft" style={{ fontSize: 13, padding: '10px 14px' }}><b>Generic scoring.</b> {d.note}</div>}
+      {d.generic && <div className="ss-well" style={{ fontSize: 13, padding: '10px 14px' }}><b>Generic scoring.</b> {d.note}</div>}
 
       <div className="ct-stats" style={{ display: 'grid', gridTemplateColumns: 'repeat(5,minmax(0,1fr))', gap: 12 }}>
         <div className="ss-panel" style={{ padding: '12px 14px' }}><div className="ss-label">QSOs</div><div className="m" style={{ fontSize: 26, fontWeight: 600 }}>{n(stats.qsos)}</div></div>
@@ -386,16 +386,16 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
               ))}
             </div>
             {dupe ? (
-              <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 10, background: 'var(--warn-soft)', borderRadius: 10, padding: '10px 12px', fontSize: 13, color: 'var(--warn-ink)' }}>
+              <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 10, background: 'var(--warn-soft)', borderRadius: 'var(--radius-lg)', padding: '10px 12px', fontSize: 13, color: 'var(--warn-ink)' }}>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--warn-ink)" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 3l10 18H2z M12 10v5 M12 18h.01" /></svg>
                 <span><span style={{ fontWeight: 600 }}>Dupe.</span> <CallLink call={C} /> worked on {dupe.band.toLowerCase()} {dupe.mode} at {hhmmZ(dupe.ts)} UTC. Press Enter to log anyway (0 points).</span>
               </div>
             ) : chk && C.length >= 3 ? (
-              <div role="status" className="soft" style={{ padding: '10px 12px', fontSize: 13 }}>
+              <div role="status" className="ss-well" style={{ padding: '10px 12px', fontSize: 13 }}>
                 {[chk.entity, chk.points ? `${chk.points} pts` : '', chk.newMults.length ? `new mult ${chk.newMults.join(', ')}` : '', chk.worked.length ? `worked on ${chk.worked.map((w) => w.band.toLowerCase()).join(', ')}` : ''].filter(Boolean).join(' · ') || 'Not worked yet.'}
               </div>
             ) : null}
-            {chk && chk.problems.length > 0 && C.length >= 3 && <div role="alert" style={{ background: 'var(--warn-soft)', borderRadius: 10, padding: '10px 12px', fontSize: 13, color: 'var(--warn-ink)' }}><b>Check:</b> {chk.problems.join('; ')}.</div>}
+            {chk && chk.problems.length > 0 && C.length >= 3 && <div role="alert" style={{ background: 'var(--warn-soft)', borderRadius: 'var(--radius-lg)', padding: '10px 12px', fontSize: 13, color: 'var(--warn-ink)' }}><b>Check:</b> {chk.problems.join('; ')}.</div>}
             {msg && <div role="status" aria-live="polite" style={{ fontSize: 13, color: msg.startsWith('Not logged') ? 'var(--warn-ink)' : 'var(--ink-2)' }}>{msg}</div>}
             {editing && <div style={{ fontSize: 12, color: 'var(--muted)' }}>Fixing QSO {editing.n}. Enter saves, Esc cancels.</div>}
             <button type="submit" hidden>Log</button>
@@ -419,8 +419,8 @@ function Logger({ id, onEnded }: { id: number; onEnded: () => void }) {
                       <td className="m">{q.freq ? rigFreq(q.freq * 1000) : q.band.toLowerCase()}</td><td>{q.mode}</td><td className="m">{exch(d, q.sent, 'sent')}</td><td className="m">{exch(d, q.rcvd, 'rcvd')}</td>
                       <td>{q.out ? <span className="ss-tag ss-warn" title={`Does not count: ${q.out}`}>{q.out.startsWith('deleted') ? 'Deleted' : 'No credit'}</span> : q.problems.length ? <span className="ss-tag ss-warn" title={q.problems.join('; ')} style={{ marginRight: 3 }}>Check</span> : null}{q.dupe ? <span className="ss-tag">Dupe</span> : q.newMults.map((m) => <span key={m} className="ss-tag ss-info" style={{ marginRight: 3 }}>{m.replace(/^[^:]*:/, '')}</span>)}</td><td className="m">{q.points}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>
-                        <button className="ss-btn" type="button" title={q.out?.startsWith('deleted') ? 'Deleted in the logbook. Fix, then Enter, puts it back.' : undefined} style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => { setEditing(q); setCall(q.call); setRcvd(q.rcvd); callRef.current?.focus(); }}>Fix</button>{' '}
-                        <button className="ss-btn" type="button" style={{ height: 24, padding: '0 8px', fontSize: 12 }} onClick={() => void (async () => { if (await confirmAsk({ title: `Delete ${q.call} (QSO ${q.n})?`, action: 'Delete', danger: true })) await contestApi.remove(id, q.id).then((r) => { setMsg(r.mainLog.startsWith('kept') ? `QSO ${q.n} deleted from the contest log. The main logbook ${r.mainLog.replace('kept: ', 'keeps it: ')}.` : `QSO ${q.n} deleted.`); return reload(); }); })()}>Delete</button>
+                        <button className="ss-btn ss-btn-xs" type="button" title={q.out?.startsWith('deleted') ? 'Deleted in the logbook. Fix, then Enter, puts it back.' : undefined} style={{ padding: '0 8px' }} onClick={() => { setEditing(q); setCall(q.call); setRcvd(q.rcvd); callRef.current?.focus(); }}>Fix</button>{' '}
+                        <button className="ss-btn ss-btn-xs" type="button" style={{ padding: '0 8px' }} onClick={() => void (async () => { if (await confirmAsk({ title: `Delete ${q.call} (QSO ${q.n})?`, action: 'Delete', danger: true })) await contestApi.remove(id, q.id).then((r) => { setMsg(r.mainLog.startsWith('kept') ? `QSO ${q.n} deleted from the contest log. The main logbook ${r.mainLog.replace('kept: ', 'keeps it: ')}.` : `QSO ${q.n} deleted.`); return reload(); }); })()}>Delete</button>
                       </td>
                     </tr>
                   ))}
@@ -475,7 +475,7 @@ function SentForm({ id, session, fields, done }: { id: number; session: Session;
   const [err, setErr] = useState('');
   const full = fields.every((f) => v[f.key]?.trim());
   return (
-    <form className="soft" aria-label="What you send" style={{ fontSize: 13, padding: '10px 14px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}
+    <form className="ss-well" aria-label="What you send" style={{ fontSize: 13, padding: '10px 14px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}
       onSubmit={(e) => { e.preventDefault(); if (full) contestApi.update(id, { sent: { ...session.sent, ...v } }).then(done, (x: Error) => setErr(x.message)); }}>
       <span><b>What do you send?</b> This log has no {fields.map((f) => f.label.toLowerCase()).join(', ')} yet.</span>
       {fields.map((f) => <input key={f.key} className="ss-input m" aria-label={f.label} placeholder={f.label} value={v[f.key] ?? ''} onChange={(e) => setV({ ...v, [f.key]: e.target.value.toUpperCase() })} style={{ width: 110 }} />)}
@@ -502,15 +502,15 @@ function Logging({ onLogging }: { onLogging: (on: boolean) => void }) {
   return (
     <>
       <div id="contest-log" style={{ display: 'flex', flexDirection: 'column', gap: 16, scrollMarginTop: 70 }}>
-      {start && !id && active && <div className="soft" role="status" style={{ padding: '8px 12px', fontSize: 13, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}><span style={{ flex: '1 1 220px' }}>Your {active.title} log is still running.</span><button type="button" className="ss-btn" onClick={() => setStart('')}>Back to it</button></div>}
+      {start && !id && active && <div className="ss-well" role="status" style={{ padding: '8px 12px', fontSize: 13, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}><span style={{ flex: '1 1 220px' }}>Your {active.title} log is still running.</span><button type="button" className="ss-btn" onClick={() => setStart('')}>Back to it</button></div>}
       {id ? <Logger key={id} id={id} onEnded={() => { setPick(null); setFresh(true); setStart(''); list.reload(); }} />
         : <NewSession key={start} startTitle={start || undefined} onMade={(s) => { setFresh(false); setPick(s.id); setStart(''); list.reload(); }} />}
       </div>
       {past.length > 0 && (
         <section className="ss-panel" aria-label="Earlier contests" style={{ padding: '12px 16px', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <span className="ss-label">Earlier</span>
-          {past.slice(0, 8).map((s) => <button key={s.id} type="button" className="ss-btn" onClick={() => { setStart(''); setPick(s.id); }} style={{ height: 28, fontSize: 12 }}>{s.title} · {s.startedAt.slice(0, 10)} · {s.qsos ?? 0} QSOs</button>)}
-          {id && <button type="button" className="ss-btn" onClick={() => { setStart(''); setPick(null); setFresh(true); }} style={{ height: 28, fontSize: 12 }}>New contest</button>}
+          {past.slice(0, 8).map((s) => <button key={s.id} type="button" className="ss-btn ss-btn-sm" onClick={() => { setStart(''); setPick(s.id); }}>{s.title} · {s.startedAt.slice(0, 10)} · {s.qsos ?? 0} QSOs</button>)}
+          {id && <button type="button" className="ss-btn ss-btn-sm" onClick={() => { setStart(''); setPick(null); setFresh(true); }}>New contest</button>}
         </section>
       )}
     </>

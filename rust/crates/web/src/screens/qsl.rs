@@ -20,7 +20,7 @@ use crate::{
             write::WriteTab,
         },
     },
-    router::{go, query_state},
+    router::{A, go, query_state},
     ui::*,
     util::*,
 };
@@ -137,9 +137,8 @@ pub fn Qsl() -> impl IntoView {
         <header class="qsl-head">
             <h1>"QSL Cards"</h1>
         </header>
-        <nav class="qsl-tabs" aria-label="QSL sections">
-            {TABS.into_iter().map(|(id, label)| view! { <button type="button" class="ss-btn" aria-current=move || (tab.get() == id).then_some("page")
-                on:click=move |_| go(&if id == "send" { "/qsl".to_string() } else { format!("/qsl?tab={id}") })>{label}</button> }).collect_view()}
+        <nav class="ss-tabs qsl-tabs" aria-label="QSL sections">
+            {TABS.into_iter().map(|(id, label)| view! { <A to=if id == "send" { "/qsl".to_string() } else { format!("/qsl?tab={id}") } current=Signal::derive(move || tab.get() == id)>{label}</A> }).collect_view()}
         </nav>
         {move || (!["write", "lotw"].contains(&tab.get().as_str())).then(|| view! { <Counts page=page /> })}
         {move || match tab.get().as_str() {
@@ -212,8 +211,8 @@ fn Lotw() -> impl IntoView {
                 view! { {body}
                     {(total > 0).then(|| view! { <div style="display: flex; align-items: center; padding: 10px 14px; font-size: 12px; color: var(--muted); gap: 10px; flex-wrap: wrap">
                         <span>"Showing "{n(pg * PAGE + 1)}"–"{n(((pg + 1) * PAGE).min(total))}" of "{n(total)}</span><div style="flex: 1"></div>
-                        <button class="ss-btn" style="height: 28px" disabled={pg == 0} on:click=move |_| page.set(pg - 1)>"Previous"</button>
-                        <button class="ss-btn" style="height: 28px" disabled={(pg + 1) * PAGE >= total} on:click=move |_| page.set(pg + 1)>"Next"</button></div> })} }.into_any() }}
+                        <button class="ss-btn ss-btn-sm" disabled={pg == 0} on:click=move |_| page.set(pg - 1)>"Previous"</button>
+                        <button class="ss-btn ss-btn-sm" disabled={(pg + 1) * PAGE >= total} on:click=move |_| page.set(pg + 1)>"Next"</button></div> })} }.into_any() }}
         </section>
     }
 }
