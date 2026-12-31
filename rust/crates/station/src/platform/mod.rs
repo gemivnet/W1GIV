@@ -117,6 +117,10 @@ pub trait Platform: Send + Sync {
     async fn restart_sound_card(&self) -> Option<String> {
         None
     }
+    /// Whether restart_sound_card can do anything here: without it nothing is closed for it.
+    fn can_restart_sound_card(&self) -> bool {
+        false
+    }
     /// The receive audio noise_start opened, at 12 kHz (each 4 samples averaged), s16le, since the last call.
     async fn pcm_drain(&self) -> Result<Vec<u8>>;
     /// Play a WAV file (an SSTV picture) on the playback device: "" when it started, else why not. Keying is the app's.
@@ -243,4 +247,67 @@ pub fn notice_unkey_at(host: &str, port: u16) -> bool {
     s.write_all(b"T 0\n").is_ok()
         && s.read(&mut answer)
             .is_ok_and(|n| answer[..n].starts_with(b"RPRT 0"))
+}
+
+/// Run by the Windows app (unelevated) to restart the radio's sound card: it starts the task
+/// station/windows/allow-sound-card-restart.ps1 registered and waits for the task's own result, since `schtasks /run`
+/// returns as soon as a task has started. The same text as `CARD_SCRIPT` in station/src/platform/soundcard.ts.
+pub const CARD_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
+$p = '\W1GIV\'; $n = 'Restart radio sound card'
+try { $t = Get-ScheduledTask -TaskPath $p -TaskName $n } catch { 'missing'; exit }
+$before = (Get-ScheduledTaskInfo -InputObject $t).LastRunTime
+& "$env:SystemRoot\System32\schtasks.exe" /run /tn "$p$n" | Out-Null
+if ($LASTEXITCODE -ne 0) { "notstarted $LASTEXITCODE"; exit }
+$end = (Get-Date).AddSeconds(90)
+do {
+  Start-Sleep -Milliseconds 500
+  $t = Get-ScheduledTask -TaskPath $p -TaskName $n
+  $i = Get-ScheduledTaskInfo -InputObject $t
+  $done = ($t.State -ne 'Running') -and ($i.LastRunTime -ne $before)
+} until ($done -or ((Get-Date) -gt $end))
+if ($done) { "result $($i.LastTaskResult)" } else { 'timeout' }
+"#;
+
+/// What [`CARD_SCRIPT`] printed: "" when the sound card was restarted, else why not (soundcard.ts `cardResult`).
+pub fn card_result(out: &str) -> String {
+    let s = out.trim();
+    let num = |p: &str| {
+        s.strip_prefix(p).filter(|n| {
+            !n.is_empty()
+                && n.trim_start_matches('-')
+                    .bytes()
+                    .all(|b| b.is_ascii_digit())
+        })
+    };
+    if s == "missing" {
+        return "not set up: run allow-sound-card-restart.ps1 once as administrator".into();
+    }
+    if s == "timeout" {
+        return "the restart had not finished after 90 s".into();
+    }
+    if let Some(n) = num("notstarted ") {
+        return format!("the task did not start (schtasks ended with {n})");
+    }
+    let Some(code) = num("result ").and_then(|n| n.parse::<i64>().ok()) else {
+        let said: String = s
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(200)
+            .collect();
+        return format!(
+            "the task could not be checked: {}",
+            if said.is_empty() { "no answer" } else { &said }
+        );
+    };
+    match code {
+        0 => String::new(),
+        3010 => {
+            "Windows wants the computer restarted before the device can be (pnputil 3010)".into()
+        }
+        _ => format!(
+            "pnputil ended with {code}: if the radio is on another USB port now, run allow-sound-card-restart.ps1 again"
+        ),
+    }
 }

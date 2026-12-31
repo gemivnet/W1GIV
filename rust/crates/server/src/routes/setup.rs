@@ -126,7 +126,7 @@ pub(crate) const DEFS: [Def; 27] = [
     d("W1GIV_RBN", "feeds", "Reverse Beacon Network", "1 adds skimmer spots heard near you and who hears you.", false, true),
     d("W1GIV_POTA", "feeds", "POTA spots", "0 stops polling Parks on the Air activator spots.", false, true),
     d("HAMALERT_USERNAME", "feeds", "HamAlert username", "The account name you log in to hamalert.org with. Your triggers there decide which alerts come: they show on Spots, with a sound and a notice.", false, false),
-    d("HAMALERT_PASSWORD", "feeds", "HamAlert password", "The hamalert.org password, sent only to HamAlert's own telnet server (hamalert.org port 7300). Under 128 characters.", true, false),
+    d("HAMALERT_PASSWORD", "feeds", "HamAlert password", "The hamalert.org password, sent only to HamAlert's own telnet server (hamalert.org port 7300), which takes it unencrypted: use one you use nowhere else. Under 128 characters.", true, false),
     d("W1GIV_NET_DIRECTORY_CSV", "feeds", "Net directory sheet", "A published sheet of nets (CSV address) in the CAND format.", false, true),
     d("W1GIV_HAMFEST_CSV", "feeds", "Hamfest sheet", "A published sheet of hamfests (CSV address).", false, true), // gitleaks:allow (a variable name)
 ];

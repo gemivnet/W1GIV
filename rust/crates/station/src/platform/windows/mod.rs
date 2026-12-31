@@ -159,36 +159,47 @@ impl Platform for WindowsPlatform {
             crate::log::log("wsjtx", &format!("could not start {exe}: {e}"));
         }
     }
+    fn can_restart_sound_card(&self) -> bool {
+        true
+    }
     async fn restart_sound_card(&self) -> Option<String> {
         // the task allow-sound-card-restart.ps1 registers runs as administrator; this app may only start it
-        const TASK: &str = "\\W1GIV\\Restart radio sound card";
-        let run = |args: &'static [&'static str]| {
-            use std::os::windows::process::CommandExt;
-            std::process::Command::new("schtasks.exe")
-                .args(args)
-                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-                .output()
+        let enc = {
+            use base64::Engine as _;
+            let wide: Vec<u8> = super::CARD_SCRIPT
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect();
+            base64::engine::general_purpose::STANDARD.encode(wide)
         };
-        let r = tokio::task::spawn_blocking(move || {
-            if !run(&["/query", "/tn", TASK]).is_ok_and(|o| o.status.success()) {
-                return "not set up: run allow-sound-card-restart.ps1 once as administrator"
-                    .to_string();
-            }
-            match run(&["/run", "/tn", TASK]) {
-                Ok(o) if o.status.success() => String::new(),
-                Ok(o) => format!(
-                    "the task did not start: {}",
-                    String::from_utf8_lossy(&o.stderr)
-                        .chars()
-                        .take(200)
-                        .collect::<String>()
-                        .trim()
-                ),
-                Err(e) => format!("the task did not start: {e}"),
-            }
-        })
+        let ps = format!(
+            "{}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            env("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())
+        );
+        let r = tokio::time::timeout(
+            std::time::Duration::from_secs(120),
+            tokio::task::spawn_blocking(move || {
+                use std::os::windows::process::CommandExt;
+                std::process::Command::new(ps)
+                    .args([
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-EncodedCommand",
+                        &enc,
+                    ])
+                    .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+                    .output()
+            }),
+        )
         .await;
-        Some(r.unwrap_or_else(|e| e.to_string()))
+        Some(match r {
+            Ok(Ok(Ok(o))) => super::card_result(&String::from_utf8_lossy(&o.stdout)),
+            Ok(Ok(Err(e))) => format!("the task could not be checked: {e}"),
+            Ok(Err(e)) => format!("the task could not be checked: {e}"),
+            Err(_) => "the restart had not finished after 120 s".into(),
+        })
     }
     async fn close_wsjtx(&self, wait_ms: u64) -> Result<String> {
         self.watch

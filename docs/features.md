@@ -232,11 +232,14 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
   reporting, that notice says the radio's sound card has stopped and to turn the radio off and on instead, since a
   WSJT-X restart cannot help then.
 - **Sound card restarted by itself** (Windows station app, after a one-time `allow-sound-card-restart.ps1` run as
-  administrator): no receive audio block for 45 seconds with the radio connected halts WSJT-X, confirms the radio reads
-  receive, closes WSJT-X, restarts the radio's USB sound card (USB vendor 08BB, the Texas Instruments codec in Icom and
-  many other radios) through a scheduled task that can do nothing else, and starts WSJT-X again. Never while keyed or
-  sending a picture; at most every 10 minutes and 3 times an hour, then it asks for the radio to be turned off and on.
-  Each dropout is kept in the server's events with the end, band, power and SWR of the last transmission.
+  administrator with the radio on): no receive audio block for 45 seconds with the radio connected halts WSJT-X,
+  confirms the radio reads receive, closes WSJT-X, restarts the radio's USB sound card and starts WSJT-X again. The
+  restart is a scheduled task that runs `pnputil /restart-device` on the one USB device chosen at setup (vendor 08BB by
+  default, the Texas Instruments codec in Icom and many other radios); only an administrator can change it, and the app,
+  which runs without administrator rights, can only start it and read its result. While it runs the app keys nothing
+  and its rigctld port is closed. Reported done only once audio comes again. Never while keyed or sending a picture; at
+  most every 10 minutes and 3 times an hour, then it asks for the radio to be turned off and on. Each dropout is kept in
+  the server's events with the end, band, power and SWR of the last transmission.
 - **Receive audio meter**: the radio's receive audio level beside WSJT-X's status on Digital, from the station app, every
   2 seconds; it turns red and says how long when the sound card sends nothing. A dot in the top bar of every page does
   the same (green, or red with "No RX audio"), and shows nothing while the radio is off.
@@ -988,7 +991,7 @@ The station app runs on the computer beside the radio. It links WSJT-X, rigctld 
     - Your own HamAlert alerts (optional, a free hamalert.org account): the triggers you set there decide what comes.
       Read from HamAlert's telnet feed (hamalert.org port 7300, outbound only) as JSON, with SOTA and WWFF references;
       every field is checked and cut, and a line that is not an alert is dropped. Username and password on the
-      Settings page (the password sealed like the other secrets); a login HamAlert refuses is not tried again until it
+      Settings page (the password sealed like the other secrets; HamAlert's telnet login itself is unencrypted); a login HamAlert refuses is not tried again until it
       changes. Each new alert plays its own sound and shows a desktop notice on any page of the site (once per call and
       band in 30 minutes, one tab only), and the station is flagged "HamAlert" on Digital.
     - Spots expire (cluster, POTA and HamAlert after 60 minutes, RBN after 15), and a QRT spot clears the station's earlier ones.

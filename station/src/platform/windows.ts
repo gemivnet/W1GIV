@@ -5,10 +5,8 @@ import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { asList, LineHost } from './host.js';
+import { CARD_SCRIPT, cardResult } from './soundcard.js';
 import type { Devices, NoiseDrain, Platform, Proc } from './types.js';
-
-/** Registered by station/windows/allow-sound-card-restart.ps1. */
-export const SOUND_CARD_TASK = '\\W1GIV\\Restart radio sound card';
 
 export function hostScript(): string {
   const beside = join(dirname(process.execPath), 'host.ps1');
@@ -75,13 +73,13 @@ export class WindowsPlatform implements Platform {
     return { blocks, device: r.device ?? '', error: r.error ?? '', idleMs: Number(r.idle) };
   }
   async noiseStop() { await this.lane('noise').call('noise.stop').catch(() => {}); }
-  /** The task allow-sound-card-restart.ps1 registers runs as administrator; this app may only start it. */
+  /** The task allow-sound-card-restart.ps1 registers runs as administrator; this app may only start it (soundcard.ts). */
   async restartSoundCard(): Promise<string> {
-    const run = (args: string[]) => new Promise<{ ok: boolean; out: string }>((res) =>
-      execFile('schtasks.exe', args, { windowsHide: true, timeout: 20_000 }, (e, out, err) => res({ ok: !e, out: `${out}${err}`.trim() })));
-    if (!(await run(['/query', '/tn', SOUND_CARD_TASK])).ok) return 'not set up: run allow-sound-card-restart.ps1 once as administrator';
-    const r = await run(['/run', '/tn', SOUND_CARD_TASK]);
-    return r.ok ? '' : `the task did not start: ${r.out.slice(0, 200)}`;
+    const enc = Buffer.from(CARD_SCRIPT, 'utf16le').toString('base64');
+    const ps = `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+    const out = await new Promise<string>((res) => execFile(ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc],
+      { windowsHide: true, timeout: 120_000 }, (e, o, err) => res(e && !`${o}`.trim() ? `${err || e.message}` : `${o}`)));
+    return cardResult(out);
   }
   async pcmDrain() { const r = await this.lane('noise').call<{ pcm: string }>('noise.pcm'); return Buffer.from(r.pcm ?? '', 'base64'); }
   // playback has a lane of its own: a long noise read never delays a stop

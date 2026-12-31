@@ -10,6 +10,7 @@ import { createHash, createPublicKey, generateKeyPairSync, sign as cryptoSign } 
 import { RELEASE_PUBLIC_KEY, releaseSigned } from '../station/src/release-key.js';
 import { Agent } from '../station/src/agent.js';
 import { Client } from '../station/src/client.js';
+import { cardResult } from '../station/src/platform/soundcard.js';
 import { agentWith, fakeServer, FakePlatform, HELLO, rigHello, sstvWav } from './fakes/station.js';
 import { readPairing } from '../station/src/home.js';
 import { editIni, iniValue, VARIANTS, wantedSettings } from '../station/src/ini.js';
@@ -977,8 +978,14 @@ test('audio: no receive audio for 45 s restarts the sound card once the radio re
   assert.equal(restarts.length, 1);
   assert.ok(rig.st.log.includes('T 0') && rig.st.log.includes('t'), 'the radio was asked to be and to read receive first');
   assert.ok(p.calls.indexOf('noiseStop') < p.calls.indexOf('restartSoundCard'), 'the capture let go of it first');
-  assert.equal(a.jobs.audio?.state, 'ok');
+  assert.equal(a.jobs.audio?.state, 'restarted', 'ok only once audio comes again');
   assert.equal(a.recovering, false);
+  const drain = p.noiseDrain;
+  p.noiseDrain = async () => ({ blocks: [[0, -60, -55, -20]], device: 'radio-in', error: '', idleMs: 0 });
+  await a.noiseStep(); await a.noiseStep(); // listens again, then hears
+  assert.equal(a.jobs.audio?.state, 'ok');
+  assert.match(a.jobs.audio!.detail!, /receive audio back/);
+  p.noiseDrain = drain;
   // still dead: not again within 10 min
   for (let i = 0; i < 3; i++) { tick(60_000); await a.noiseStep(); }
   assert.equal(restarts.length, 1);
@@ -1022,4 +1029,33 @@ test('audio: blocks coming in keep the clock fresh; a keyed radio, a picture or 
   await b.a.noiseStep(); await b.a.noiseStep(); b.tick(46_000); await b.a.noiseStep();
   assert.equal(b.a.jobs.audio?.state, 'error');
   assert.match(b.a.jobs.audio!.detail!, /not set up/);
+});
+
+test('audio: nothing keys while the sound card restarts, and the guard is closed meanwhile', async () => {
+  const rig = await fakeRigctld();
+  const { a, p, tick } = deadCard(rig.port);
+  await a.helloStep();
+  a.stationOn = true;
+  await a.noiseStep(); await a.noiseStep();
+  await a.guard.listen(0);
+  assert.ok(a.guard.listening);
+  let during: { ptt: boolean; listening: boolean } | null = null;
+  p.restartSoundCard = async () => { during = { ptt: await a.ptt(true), listening: a.guard.listening }; return ''; };
+  tick(46_000);
+  await a.noiseStep();
+  assert.deepEqual(during, { ptt: false, listening: false }, 'a picture that comes in meanwhile cannot key, nothing reaches rigctld');
+  assert.ok(!rig.st.log.includes('T 1'));
+  rig.close();
+});
+
+test('audio: the restart task\'s answer is read, not taken for granted', () => {
+  assert.equal(cardResult('result 0\r\n'), '');
+  assert.match(cardResult('missing'), /not set up/);
+  assert.match(cardResult('timeout'), /90 s/);
+  assert.match(cardResult('notstarted 1'), /did not start \(schtasks ended with 1\)/);
+  assert.match(cardResult('result 3010'), /3010/);
+  assert.match(cardResult('result -2147024891'), /pnputil ended with -2147024891: if the radio is on another USB port/);
+  assert.match(cardResult(''), /could not be checked: no answer/);
+  assert.match(cardResult('Get-ScheduledTask : Access is denied\n  at line 3'), /could not be checked: Get-ScheduledTask : Access is denied at line 3/);
+  assert.match(cardResult('result 1; Remove-Item'), /could not be checked/);
 });

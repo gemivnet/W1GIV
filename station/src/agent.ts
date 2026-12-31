@@ -17,8 +17,10 @@
 //   audio         the radio's USB sound card can stop sending audio while Windows still lists it as working (seen
 //                 2026-12-17 and twice on 2026-12-30, each time on 40 m within 90 s of a transmission; reopening it and
 //                 a fresh WSJT-X do not help). No audio block for 45 s with the radio connected: WSJT-X halted, the
-//                 radio confirmed on receive, WSJT-X closed, the sound card restarted (a task an administrator set
-//                 up once), WSJT-X started again. Never while keyed or sending a picture; at most every 10 min and 3
+//                 radio confirmed on receive, WSJT-X closed, the guard closed (nothing but this app reaches rigctld
+//                 and this app keys nothing until it is over), the sound card restarted (a task an administrator set up
+//                 once, which restarts only the device chosen then) and its result waited for, WSJT-X started again;
+//                 'ok' only once audio comes again. Never while keyed or sending a picture; at most every 10 min and 3
 //                 times an hour, then the operator is asked to turn the radio off and on.
 //   sstv          the receive audio at 12 kHz to the server while it decodes SSTV; and an SSTV picture the operator
 //                 sent from the site: the app keys the radio over rigctld, plays the WAV into the radio's sound card at
@@ -147,7 +149,9 @@ export class Agent {
   private audioAt = 0;
   private cardRestarts: number[] = [];
   private nextCardTry = 0;
-  /** The sound card is being restarted: its going away is not the radio going away. */
+  /** After a restart, until audio comes again: how long it had been silent. */
+  private cardWait: number | null = null;
+  /** The sound card is being restarted: its going away is not the radio going away, and nothing keys. */
   recovering = false;
   // sstv
   sstvListen = false;
@@ -211,7 +215,8 @@ export class Agent {
 
   /** The guard on the station's port while a hidden rigctld is this app's to serve. */
   async guardUp(): Promise<void> {
-    if (!this.manage() || !this.hidden) { this.guard.close(); this.guardProblem = null; return; }
+    // (closed while the sound card is restarted: see audio)
+    if (!this.manage() || !this.hidden || this.recovering) { this.guard.close(); this.guardProblem = null; return; }
     const port = this.rigPort();
     try {
       await this.guard.listen(port);
@@ -826,8 +831,18 @@ export class Agent {
     if (!this.stationOn || !(this.on('noise') || this.sstvListen) || !device) { if (this.noiseStarted) { await this.p.noiseStop(); this.noiseStarted = false; } this.audioAt = 0; this.set('noise', 'off'); return 5000; }
     let d = await this.p.noiseDrain().catch(() => null);
     if (this.noiseStarted && d) {
+      if (d.blocks.length && this.cardWait !== null) {
+        this.set('audio', 'ok', `receive audio back at ${new Date(this.now()).toISOString().slice(11, 16)} UTC after a sound card restart (${this.cardWait} s without)`);
+        this.cardWait = null;
+      }
       if (d.blocks.length || !this.audioAt) this.audioAt = this.now();
-      else if (this.now() - this.audioAt > AUDIO_DEAD_MS) await this.soundCardDead(device);
+      else if (this.now() - this.audioAt > AUDIO_DEAD_MS) {
+        if (this.cardWait !== null) {
+          this.cardWait = null;
+          this.set('audio', 'error', 'the sound card was restarted but still sends no receive audio: turn the radio off and on');
+        }
+        await this.soundCardDead(device);
+      }
     }
     if ((!this.noiseStarted || (d && d.idleMs > 10_000)) && this.now() >= this.nextNoiseStart) {
       const e = await this.p.noiseStart(device).catch((x: Error) => x.message);
@@ -854,43 +869,45 @@ export class Agent {
     this.cardRestarts = this.cardRestarts.filter((t) => this.now() - t < 3_600_000);
     if (this.cardRestarts.length >= 3) {
       this.nextCardTry = this.now() + 60_000;
-      this.set('audio', 'error', `no receive audio from ${device} for ${secs} s, and it stopped 3 times in the last hour: turn the radio off and on`);
+      // (the same words each time: every change of the job is an event on the server)
+      this.set('audio', 'error', `no receive audio from ${device}, and it stopped 3 times in the last hour: turn the radio off and on`);
       return;
     }
+    // from here nothing this app does keys (ptt refuses), and the guard closes so nothing else reaches rigctld
     this.recovering = true;
+    this.guard.close();
     this.cardRestarts.push(this.now());
+    const wsjtx = !!this.wsjtxExe;
     try {
       log('audio', `no receive audio from ${device} for ${secs} s with the radio connected: restarting its sound card`);
       this.set('audio', 'restarting', `no receive audio for ${secs} s`);
-      if (this.wsjtxExe) await this.haltAndCloseWsjtx();
+      if (wsjtx) await this.haltAndCloseWsjtx();
       await this.p.noiseStop(); this.noiseStarted = false;
-      // the sound card is only touched with the radio known to be on receive
+      // the sound card is only touched with the radio known to be on receive, and no picture on its way
       if (this.hasRig()) { this.mayBeKeyed = true; await this.unkeyWithin(5000); }
-      if (this.hasRig() && this.mayBeKeyed) {
+      if ((this.hasRig() && this.mayBeKeyed) || this.keying || this.pictureActive()) {
         this.set('audio', 'error', 'the radio did not confirm it is on receive: the sound card was not restarted. Turn the radio off and on');
-        if (this.wsjtxExe) await this.startWsjtx();
         return;
       }
       const why = await this.p.restartSoundCard();
       if (why) {
         this.set('audio', 'error', `the sound card could not be restarted: ${why}. Turn the radio off and on`);
-        if (this.wsjtxExe) await this.startWsjtx();
         return;
       }
-      await this.pause(5000);
+      // WSJT-X opens the card again only once Windows lists it again
       const r = this.config.radio;
-      let back = false;
-      for (let i = 0; i < 15 && !back; i++) {
-        back = await this.p.radioPresent(r?.port ?? '', device).catch(() => false);
-        if (!back) await this.pause(2000);
+      for (let i = 0; i < 15; i++) {
+        if (await this.p.radioPresent(r?.port ?? '', device).catch(() => false)) break;
+        await this.pause(2000);
       }
-      if (this.wsjtxExe) await this.startWsjtx();
       this.audioAt = 0;
-      this.set('audio', back ? 'ok' : 'error', back ? `sound card restarted at ${new Date(this.now()).toISOString().slice(11, 16)} UTC after ${secs} s without receive audio`
-        : 'the sound card did not come back after its restart: turn the radio off and on');
+      this.cardWait = secs;
+      this.set('audio', 'restarted', `sound card restarted at ${new Date(this.now()).toISOString().slice(11, 16)} UTC after ${secs} s without receive audio: waiting for audio`);
     } finally {
       this.recovering = false;
       this.nextCardTry = this.now() + 10 * 60_000;
+      await this.guardUp();
+      if (wsjtx) await this.startWsjtx();
     }
   }
 
@@ -947,7 +964,7 @@ export class Agent {
   /** PTT over the station's rigctld: 'T 1' or 'T 0', then read back. True when the radio says it took it. */
   async ptt(on: boolean): Promise<boolean> {
     if (!on) return this.pttTry(false);
-    if (this.rigStopping) return false;
+    if (this.rigStopping || this.recovering) return false;
     this.mayBeKeyed = true; this.keying = true; this.pttUnreadable = 0;
     try { return await this.pttTry(true); } finally { this.keying = false; }
   }
@@ -956,7 +973,7 @@ export class Agent {
     let unheard = false;
     for (let i = 0; i < 3; i++) {
       // a stop that came in meanwhile wins: nothing more is tried towards keying after its unkey
-      if (on && (this.sstvStopping || this.rigStopping)) break;
+      if (on && (this.sstvStopping || this.rigStopping || this.recovering)) break;
       try {
         // 'T 1' is sent once only: one with no answer may still be carried out, and a second would key again after
         // whatever unkeyed the first. The reading is asked for up to three times. ('T 0' is repeated.)

@@ -302,6 +302,8 @@ pub struct State {
     next_card_try: i64,
     /// The sound card is being restarted: its going away is not the radio going away.
     pub recovering: bool,
+    /// After a sound card restart, until audio comes again: how long it had been silent.
+    card_wait: Option<i64>,
     // sstv
     pub sstv_listen: bool,
     pub sstv: Option<Sstv>,
@@ -535,6 +537,7 @@ impl Agent {
                 card_restarts: vec![],
                 next_card_try: 0,
                 recovering: false,
+                card_wait: None,
                 sstv_listen: false,
                 sstv: None,
                 sstv_stopping: false,
@@ -690,7 +693,8 @@ impl Agent {
         let port = {
             let manage = self.manage();
             let mut s = self.st();
-            if !manage || s.hidden.is_none() {
+            // (closed while the sound card is restarted: see sound_card_dead)
+            if !manage || s.hidden.is_none() || s.recovering {
                 self.guard.close();
                 s.guard_problem = None;
                 return;
@@ -2246,17 +2250,21 @@ impl Agent {
     }
 
     /// No receive audio from a sound card that is there (`station/src/agent.ts`, `audio`): WSJT-X halted, the radio
-    /// confirmed on receive, WSJT-X closed, the sound card restarted, WSJT-X started again. Never while keyed or
-    /// sending a picture; at most every 10 min and 3 times an hour.
+    /// confirmed on receive, WSJT-X closed, the guard closed, the sound card restarted and its result waited for, WSJT-X
+    /// started again; 'ok' only once audio comes again. Nothing this app does keys meanwhile. Never while keyed or
+    /// sending a picture; at most every 10 min and 3 times an hour; only where the platform can restart a card.
     pub async fn sound_card_dead(&self, device: &str) {
         let now = self.now();
+        if !self.p.can_restart_sound_card() || !self.manage() {
+            return;
+        }
         {
             let s = self.st();
             if s.recovering || now < s.next_card_try || s.keying {
                 return;
             }
         }
-        if !self.manage() || self.picture_active() {
+        if self.picture_active() {
             return;
         }
         let secs = (now - self.st().audio_at) / 1000;
@@ -2266,16 +2274,21 @@ impl Agent {
             if s.card_restarts.len() >= 3 {
                 s.next_card_try = now + 60_000;
                 true
+            } else if s.keying {
+                return;
             } else {
+                // from here nothing this app does keys (ptt refuses), and the guard closes so nothing else reaches rigctld
                 s.recovering = true;
                 s.card_restarts.push(now);
                 false
             }
         };
         if many {
-            self.set("audio", "error", Some(&format!("no receive audio from {device} for {secs} s, and it stopped 3 times in the last hour: turn the radio off and on")));
+            // (the same words each time: every change of the job is an event on the server)
+            self.set("audio", "error", Some(&format!("no receive audio from {device}, and it stopped 3 times in the last hour: turn the radio off and on")));
             return;
         }
+        self.guard.close();
         log(
             "audio",
             &format!(
@@ -2287,31 +2300,32 @@ impl Agent {
             "restarting",
             Some(&format!("no receive audio for {secs} s")),
         );
-        let end = self.card_restart(device, secs).await;
-        let mut s = self.st();
-        s.recovering = false;
-        s.next_card_try = self.now() + 10 * 60_000;
-        drop(s);
-        let (state, why) = end;
+        let wsjtx = self.wsjtx_exe().is_some();
+        let (state, why) = self.card_restart(device, secs, wsjtx).await;
+        {
+            let mut s = self.st();
+            s.recovering = false;
+            s.next_card_try = self.now() + 10 * 60_000;
+        }
+        self.guard_up().await;
+        if wsjtx {
+            let _ = self.start_wsjtx().await;
+        }
         self.set("audio", state, Some(&why));
     }
 
-    async fn card_restart(&self, device: &str, secs: i64) -> (&'static str, String) {
-        let wsjtx = self.wsjtx_exe().is_some();
+    async fn card_restart(&self, device: &str, secs: i64, wsjtx: bool) -> (&'static str, String) {
         if wsjtx {
             self.halt_and_close_wsjtx().await;
         }
         let _ = self.p.noise_stop().await;
         self.st().noise_started = false;
-        // the sound card is only touched with the radio known to be on receive
+        // the sound card is only touched with the radio known to be on receive, and no picture on its way
         if self.has_rig() {
             self.set_keyed(&mut self.st());
             self.unkey_within(Duration::from_secs(5)).await;
         }
-        if self.has_rig() && self.st().may_be_keyed {
-            if wsjtx {
-                let _ = self.start_wsjtx().await;
-            }
+        if (self.has_rig() && self.st().may_be_keyed) || self.st().keying || self.picture_active() {
             return ("error", "the radio did not confirm it is on receive: the sound card was not restarted. Turn the radio off and on".into());
         }
         let why = self
@@ -2320,15 +2334,12 @@ impl Agent {
             .await
             .unwrap_or_else(|| "not possible on this computer".into());
         if !why.is_empty() {
-            if wsjtx {
-                let _ = self.start_wsjtx().await;
-            }
             return (
                 "error",
                 format!("the sound card could not be restarted: {why}. Turn the radio off and on"),
             );
         }
-        self.sleep(5000).await;
+        // WSJT-X opens the card again only once Windows lists it again
         let port = self
             .st()
             .config
@@ -2336,34 +2347,28 @@ impl Agent {
             .as_ref()
             .map(|r| r.port.clone())
             .unwrap_or_default();
-        let mut back = false;
         for _ in 0..15 {
-            back = self
+            if self
                 .p
                 .radio_present(&port, Some(device))
                 .await
-                .unwrap_or(false);
-            if back {
+                .unwrap_or(false)
+            {
                 break;
             }
             self.sleep(2000).await;
         }
-        if wsjtx {
-            let _ = self.start_wsjtx().await;
-        }
-        self.st().audio_at = 0;
-        if back {
-            (
-                "ok",
-                format!("sound card restarted after {secs} s without receive audio"),
-            )
-        } else {
-            (
-                "error",
-                "the sound card did not come back after its restart: turn the radio off and on"
-                    .into(),
-            )
-        }
+        let mut s = self.st();
+        s.audio_at = 0;
+        s.card_wait = Some(secs);
+        drop(s);
+        (
+            "restarted",
+            format!(
+                "sound card restarted at {} UTC after {secs} s without receive audio: waiting for audio",
+                hhmm(self.now())
+            ),
+        )
     }
 
     // ── noise: the receive audio meter ───────────────────────────────────────────────────────────────────────────
@@ -2391,13 +2396,25 @@ impl Agent {
         let mut d = self.p.noise_drain().await.ok();
         if let Some(dr) = d.as_ref().filter(|_| self.st().noise_started) {
             let now = self.now();
-            let dead = {
+            let (dead, back, failed) = {
                 let mut s = self.st();
+                let back = s.card_wait.filter(|_| !dr.blocks.is_empty());
+                if back.is_some() {
+                    s.card_wait = None;
+                }
                 if !dr.blocks.is_empty() || s.audio_at == 0 {
                     s.audio_at = now;
                 }
-                now - s.audio_at > AUDIO_DEAD_MS
+                let dead = now - s.audio_at > AUDIO_DEAD_MS;
+                let failed = dead && s.card_wait.take().is_some();
+                (dead, back, failed)
             };
+            if let Some(secs) = back {
+                self.set("audio", "ok", Some(&format!("receive audio back at {} UTC after a sound card restart ({secs} s without)", hhmm(now))));
+            }
+            if failed {
+                self.set("audio", "error", Some("the sound card was restarted but still sends no receive audio: turn the radio off and on"));
+            }
             if dead {
                 self.sound_card_dead(&device).await;
                 return Ok(1000);
@@ -2517,7 +2534,8 @@ impl Agent {
         let mut unheard = false;
         let _keying = if on {
             let mut s = self.st();
-            if s.rig_stopping > 0 {
+            // (nothing keys while the sound card is restarted: see sound_card_dead)
+            if s.rig_stopping > 0 || s.recovering {
                 return (false, false);
             }
             self.set_keyed(&mut s);
@@ -2530,7 +2548,8 @@ impl Agent {
         };
         for n in 0..3 {
             // a stop that came in meanwhile wins: nothing more is tried towards keying after its unkey
-            if on && (self.st().sstv_stopping || self.st().rig_stopping > 0) {
+            if on && (self.st().sstv_stopping || self.st().rig_stopping > 0 || self.st().recovering)
+            {
                 break;
             }
             // 'T 1' is sent once only: one with no answer may still be carried out, and a second would key again after
@@ -3893,4 +3912,11 @@ where
             }
         }
     });
+}
+
+/// HH:MM UTC of a time in ms (the app's clock, which tests set).
+fn hhmm(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .map(|t| t.format("%H:%M").to_string())
+        .unwrap_or_default()
 }

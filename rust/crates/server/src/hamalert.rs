@@ -50,7 +50,8 @@ fn login(app: &AppState) -> Result<Login, &'static str> {
 }
 
 fn ms(app: &AppState, name: &str, dflt: u64) -> Duration {
-    Duration::from_millis(crate::spots::env_ms(app, name, dflt))
+    // (never 0: an interval of 0 panics, a poll of 0 spins)
+    Duration::from_millis(crate::spots::env_ms(app, name, dflt).max(1))
 }
 
 fn status(app: &AppState, f: impl FnOnce(&mut crate::spots::Status)) {
@@ -223,7 +224,9 @@ async fn connection(
         let (lines, tail) = reader.feed(&buf[..n]);
         let mut say: Option<String> = None;
         for line in &lines {
-            if step < Step::Ready && core::refused(line) {
+            // (only before set/json went out: after it, an alert in the cluster format, whose comment strangers write, could
+            // read like a refusal)
+            if step < Step::AskedJson && core::refused(line) {
                 return End::Refused;
             }
             if step == Step::AskedJson && core::accepted(line) {
