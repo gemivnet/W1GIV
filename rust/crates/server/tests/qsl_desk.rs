@@ -2733,3 +2733,61 @@ async fn dates_are_his_day_and_a_tap_loses_none() {
     assert!(h.contains("marked mailed on 2025-06-14, 65 cents"), "{h}");
     assert!(h.contains("marked received on 2025-06-14"), "{h}");
 }
+
+/// What was read is kept between requests: whatever another program changes in the log shows in the next answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_by_another_program_shows_at_once() {
+    if skip() {
+        return;
+    }
+    let d = desk().await;
+    let c = Connection::open(&d.db).unwrap();
+    c.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+    let station = |v: &Value| (v["name"].clone(), v["allContacts"].as_array().map(Vec::len));
+    qso(
+        &c,
+        9001,
+        "home",
+        "K9ZZZ",
+        "20m",
+        "2025-05-01T10:00:00.000Z",
+        json!({ "DXCC": "291" }),
+    );
+    let first = station(&d.get("station?call=K9ZZZ").await);
+    assert_eq!(first.1, Some(1));
+    assert_eq!(first, station(&d.get("station?call=K9ZZZ").await));
+    // a contact
+    qso(
+        &c,
+        9002,
+        "home",
+        "K9ZZZ",
+        "40m",
+        "2025-05-02T10:00:00.000Z",
+        json!({ "DXCC": "291" }),
+    );
+    assert_eq!(station(&d.get("station?call=K9ZZZ").await).1, Some(2));
+    // a lookup, and one that takes its place
+    for name in ["First Example", "Other Example"] {
+        c.execute("DELETE FROM lookup_cache WHERE call = 'K9ZZZ'", [])
+            .unwrap();
+        known(&c, "K9ZZZ", address(name, "Austin", "TX"), json!({}));
+        c.execute(
+            "UPDATE lookup_cache SET at = at || ? WHERE call = 'K9ZZZ'",
+            [name],
+        )
+        .unwrap();
+        assert_eq!(d.get("station?call=K9ZZZ").await["name"], json!(name));
+    }
+    // a mark
+    assert!(d.get("station?call=K9ZZZ").await["mark"].is_null());
+    c.execute(
+        "INSERT INTO qsl_marks (call, mark, reason, set_at) VALUES ('K9ZZZ', 'no', 'said so', '2025-06-01T00:00:00.000Z')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(d.get("station?call=K9ZZZ").await["mark"]["mark"], "no");
+    // a contact taken away
+    c.execute("DELETE FROM qsos WHERE id = 9002", []).unwrap();
+    assert_eq!(station(&d.get("station?call=K9ZZZ").await).1, Some(1));
+}

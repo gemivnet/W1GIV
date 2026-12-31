@@ -51,6 +51,7 @@ pub struct Worker {
     inner: Mutex<Inner>,
     /// The card manager has been opened since the start.
     opened: AtomicBool,
+    pub(super) kept: data::Kept,
 }
 
 impl Worker {
@@ -106,7 +107,42 @@ pub fn status(app: &AppState) -> Value {
     })
 }
 
+/// How often it is looked whether a new license build came.
+const BUILD_EVERY: Duration = Duration::from_secs(60);
+/// At the start the log may not be ready at the first try: this often for the first minute.
+const AT_START: Duration = Duration::from_secs(2);
+
+/// Read what the pages need before they are opened: at the start, and when a new license build came (thousands of its
+/// files, for seconds). Every other change is read when a page asks.
+async fn read_ahead(app: std::sync::Weak<AppState>) {
+    let mut had = None;
+    let started = Instant::now();
+    loop {
+        {
+            let Some(app) = app.upgrade() else { return };
+            let a = app.clone();
+            let build = tokio::task::spawn_blocking(move || in_use(&a).then(|| data::build(&a)))
+                .await
+                .ok()
+                .flatten();
+            if build.is_some()
+                && build != had
+                && store::ensure(&app).await
+                && matches!(
+                    read_value(&app, |cx| data::shared(cx).map(drop)).await,
+                    Some(Ok(()))
+                )
+            {
+                had = build;
+            }
+        }
+        let soon = had.is_none() && started.elapsed() < BUILD_EVERY;
+        tokio::time::sleep(if soon { AT_START } else { BUILD_EVERY }).await;
+    }
+}
+
 pub fn start(app: &Arc<AppState>) {
+    tokio::spawn(read_ahead(Arc::downgrade(app)));
     if setting_off(app) {
         return;
     }
@@ -339,7 +375,7 @@ pub async fn step(app: &Arc<AppState>) {
                 return Ok(Some(None));
             }
             let cty = a.cty(cx.c());
-            Ok(Some(Some(plan(&data::load(cx)?, &cty, pages))))
+            Ok(Some(Some(plan(&*data::shared(cx)?, &cty, pages))))
         } else {
             Ok(None)
         }
