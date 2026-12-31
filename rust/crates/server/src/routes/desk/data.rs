@@ -38,8 +38,9 @@ pub struct Q {
     /// Counts for DXCC: made by any profile in the live station's own entity.
     pub for_dxcc: bool,
     pub busted: bool,
-    /// The state is the lookup's, and the grid logged is far from the one the lookup has: (logged, the lookup's).
-    pub elsewhere: Option<(String, String)>,
+    /// No state is logged, and the grid logged is far from home: (logged grid, home grid, home state). `state` is none
+    /// then: the home state is not where the contact was made, and no list or award may count it.
+    pub elsewhere: Option<(String, String, String)>,
 }
 
 #[derive(Clone, Default)]
@@ -67,6 +68,10 @@ pub struct Card {
     /// Mailing took a stamp from the count, and marked it written.
     pub took_stamp: bool,
     pub mail_wrote: bool,
+    /// Theirs that answers this one came for another contact, so it is kept on a row of its own: (that row, its date).
+    pub answer: Option<(i64, String)>,
+    /// That row: it is shown as part of the card it answers.
+    pub folded: bool,
     /// Taken away by the change under way (a card that only existed for a receipt since withdrawn).
     pub gone: bool,
 }
@@ -76,21 +81,33 @@ impl Card {
         std::iter::once(self.qso_id)
             .chain(self.extras.iter().copied().filter(|x| *x != self.qso_id))
     }
-    /// write, written, mailed, answered, owed (their card came and ours is to write), received, none.
+    /// The one stage a card is in: write (to be written), written (to be mailed), mailed (waiting), answered (ours went
+    /// and theirs came), received (theirs only, none of ours owed), or none (an empty row, not a card). Every list and
+    /// count of the page goes by this alone.
     pub fn state(&self) -> &'static str {
-        match (self.sent_at.is_some(), self.rcvd_at.is_some()) {
-            (true, true) => "answered",
-            (true, false) => "mailed",
-            (false, true) if self.queued_at.is_some() && !self.no_reply => "owed",
-            (false, true) => "received",
-            (false, false) if self.queued_at.is_none() => "none",
-            (false, false) if self.written_at.is_some() => "written",
-            (false, false) => "write",
+        let got = self.rcvd_at.is_some() || self.answer.is_some();
+        match self.sent_at.is_some() {
+            true if got => "answered",
+            true => "mailed",
+            // "no reply needed" is said of a card of theirs: without one it means nothing
+            false if got && self.no_reply => "received",
+            false if self.written_at.is_some() => "written",
+            false if self.queued_at.is_some() => "write",
+            false if got => "received",
+            false => "none",
         }
+    }
+    /// The day theirs came.
+    pub fn got_at(&self) -> Option<&String> {
+        self.rcvd_at.as_ref().or(self.answer.as_ref().map(|a| &a.1))
+    }
+    /// Their card came first, and ours is still to go.
+    pub fn owed(&self) -> bool {
+        self.rcvd_at.is_some() && self.open()
     }
     /// Ours is still to go.
     pub fn open(&self) -> bool {
-        matches!(self.state(), "write" | "written" | "owed")
+        matches!(self.state(), "write" | "written")
     }
 }
 
@@ -226,7 +243,7 @@ pub struct Brief {
 }
 
 /// Hash all that `sqls` give into `h`. A table that is not there counts as empty.
-fn digest(c: &rusqlite::Connection, h: &mut impl Hasher, sqls: &[&str]) {
+pub(crate) fn digest(c: &rusqlite::Connection, h: &mut impl Hasher, sqls: &[&str]) {
     for sql in sqls {
         let Ok(mut st) = c.prepare_cached(sql) else {
             continue;
@@ -418,6 +435,8 @@ fn us_state(dxcc: Option<i64>, fields: &Obj) -> Option<String> {
     match dxcc {
         Some(6) => Some("AK".into()),
         Some(110) => Some("HI".into()),
+        // the District of Columbia counts as Maryland for Worked All States
+        Some(291) if st == "DC" => Some("MD".into()),
         Some(291) => US_STATES.contains(&st.as_str()).then_some(st),
         _ => None,
     }
@@ -604,8 +623,10 @@ pub fn load(cx: &Cx) -> R<World> {
             dxcc,
             entity,
             live,
-            for_was: near.contains(row.station.as_str()),
-            for_dxcc: same_entity.contains(row.station.as_str()),
+            // 60 m counts for neither (ARRL rules)
+            for_was: near.contains(row.station.as_str()) && !row.band.eq_ignore_ascii_case("60M"),
+            for_dxcc: same_entity.contains(row.station.as_str())
+                && !row.band.eq_ignore_ascii_case("60M"),
             elsewhere: None,
             fields,
             row,
@@ -658,6 +679,8 @@ pub fn load(cx: &Cx) -> R<World> {
                 qsl_via: r.get_ref("qsl_via").ok().and_then(db::text),
                 took_stamp: r.get::<_, Option<i64>>("took_stamp").unwrap_or(None) == Some(1),
                 mail_wrote: r.get::<_, Option<i64>>("mail_wrote").unwrap_or(None) == Some(1),
+                answer: None,
+                folded: false,
                 gone: false,
             })
         },
@@ -676,14 +699,20 @@ pub fn load(cx: &Cx) -> R<World> {
             .or_default()
             .push(i);
     }
-    // a card of its own beats being one of another's contacts
-    for (i, c) in cards.iter().enumerate() {
-        for q in &c.extras {
-            card_of.insert(*q, i);
+    // a card of its own beats being one of another's contacts, and any card beats an empty row
+    for real in [false, true] {
+        let some = || {
+            let same = move |c: &&Card| (c.state() != "none") == real;
+            cards.iter().enumerate().filter(move |(_, c)| same(c))
+        };
+        for (i, c) in some() {
+            for q in &c.extras {
+                card_of.insert(*q, i);
+            }
         }
-    }
-    for (i, c) in cards.iter().enumerate() {
-        card_of.insert(c.qso_id, i);
+        for (i, c) in some() {
+            card_of.insert(c.qso_id, i);
+        }
     }
 
     let marks = rows(
@@ -747,16 +776,21 @@ pub fn load(cx: &Cx) -> R<World> {
             q.state = looks
                 .get(&q.base)
                 .map(|l| l.field("state").trim().to_uppercase())
+                .map(|s| if s == "DC" { "MD".into() } else { s })
                 .filter(|s| US_STATES.contains(&s.as_str()));
-            q.elsewhere = q.state.as_ref().and_then(|_| {
-                far_apart(
+            q.elsewhere = q.state.as_ref().and_then(|s| {
+                let (logged, home) = far_apart(
                     &q.row.full_fields().get("GRIDSQUARE").cloned()?,
                     &looks.get(&q.base)?.field("grid"),
-                )
+                )?;
+                Some((logged, home, s.clone()))
             });
+            if q.elsewhere.is_some() {
+                q.state = None;
+            }
         }
     }
-    Ok(World {
+    let mut w = World {
         now,
         today: iso(now).chars().take(10).collect(),
         my_call,
@@ -784,7 +818,9 @@ pub fn load(cx: &Cx) -> R<World> {
             },
         )?,
         briefs: HashMap::new(),
-    })
+    };
+    w.settle();
+    Ok(w)
 }
 
 /// What is known of one station.
@@ -897,19 +933,18 @@ impl World {
         let look = self.looks.get(base);
         let dxcc = self.contacts(base, false).first().and_then(|q| q.dxcc);
         let own = look.and_then(|l| l.address());
-        let overseas_call = posts_abroad(base, own.as_ref(), cty, dxcc);
         let cards: Vec<&Card> = self.cards_of(base).collect();
         let paper = cards.iter().filter_map(|c| c.rcvd_at.clone()).max();
         let unanswered = cards
             .iter()
-            .filter(|c| c.rcvd_at.is_none())
+            .filter(|c| c.got_at().is_none())
             .filter_map(|c| {
                 let sent = c.sent_at.as_ref()?;
                 let t = iso_ms(sent)?;
                 Some(Unanswered {
                     mailed: sent.chars().take(10).collect(),
                     days: (self.now - t) / 86_400_000,
-                    overseas: overseas_call,
+                    overseas: self.far(c),
                 })
             })
             .max_by_key(|u| u.days);
@@ -1074,6 +1109,63 @@ impl World {
         (states, countries)
     }
 
+    /// A card of ours in the mail is answered by theirs from the same place that came since, whichever contact it
+    /// names. The receipt stays with the contact named (that is what the log services are told), and the two are one
+    /// card in every list.
+    fn settle(&mut self) {
+        let day = |t: &str| t.chars().take(10).collect::<String>();
+        for of in self.cards_of_base.clone().into_values() {
+            let mut ours: Vec<usize> = of
+                .iter()
+                .copied()
+                .filter(|i| self.cards[*i].state() == "mailed")
+                .collect();
+            ours.sort_by(|a, b| self.cards[*a].sent_at.cmp(&self.cards[*b].sent_at));
+            for i in ours {
+                let place = self
+                    .confirms(&self.cards[i])
+                    .first()
+                    .map(|q| (q.state.clone(), q.dxcc));
+                let sent = self.cards[i].sent_at.as_deref().map(day);
+                let theirs = of.iter().copied().find(|j| {
+                    let c = &self.cards[*j];
+                    !c.folded
+                        && c.sent_at.is_none()
+                        && c.written_at.is_none()
+                        && c.rcvd_at.as_deref().map(day) >= sent
+                        && place.is_some()
+                        && self.confirms(c).first().map(|q| (q.state.clone(), q.dxcc)) == place
+                });
+                if let Some(j) = theirs {
+                    self.cards[j].folded = true;
+                    let at = self.cards[j].rcvd_at.clone().unwrap_or_default();
+                    self.cards[i].answer = Some((self.cards[j].id, at));
+                }
+            }
+        }
+    }
+
+    /// It went abroad: by the stamp put on it, and without one (the bureau, an old record) by the contact's country.
+    pub fn far(&self, c: &Card) -> bool {
+        match c.stamp.as_str() {
+            "intl" => true,
+            "us" => false,
+            _ => self
+                .q(c.qso_id)
+                .and_then(|q| q.dxcc)
+                .is_some_and(|d| !us_post(d as f64)),
+        }
+    }
+
+    /// Days a mailed card is given to be answered: the one rule for "no answer", here and in the replies counted.
+    pub fn limit(&self, c: &Card) -> i64 {
+        if self.far(c) {
+            LIMIT_DAYS.1
+        } else {
+            LIMIT_DAYS.0
+        }
+    }
+
     /// A card of ours that may still bring a paper card back: to be written, or mailed and not yet past the waiting
     /// time; never one to a station he has marked as not sending cards.
     pub fn on_its_way(&self, c: &Card) -> bool {
@@ -1086,11 +1178,7 @@ impl World {
         match c.state() {
             "write" | "written" => true,
             "mailed" => {
-                let limit = if c.stamp == "intl" || q.dxcc.is_some_and(|d| !us_post(d as f64)) {
-                    LIMIT_DAYS.1
-                } else {
-                    LIMIT_DAYS.0
-                };
+                let limit = self.limit(c);
                 c.sent_at
                     .as_deref()
                     .and_then(iso_ms)

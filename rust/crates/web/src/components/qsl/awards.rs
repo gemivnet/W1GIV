@@ -1,6 +1,7 @@
-//! What paper cards have confirmed: states and countries. The Awards page is not changed by this.
+//! What paper cards have confirmed: states and countries, then what was mailed and how often they reply. The Awards page
+//! is not changed by this.
 use super::shared::*;
-use crate::api::qsl_desk::{self, Awards};
+use crate::api::qsl_desk::{self, Awards, Stats};
 use crate::ui::*;
 use leptos::prelude::*;
 
@@ -11,7 +12,7 @@ pub fn AwardsTab() -> impl IntoView {
         pg.tick.track();
         qsl_desk::get_::<Awards>("awards")
     });
-    render(load, move |d| {
+    view! { {render(load, move |d| {
         let got = d.states.iter().filter(|s| s.call.is_some()).count();
         let n = d.countries.len();
         view! {
@@ -31,5 +32,44 @@ pub fn AwardsTab() -> impl IntoView {
                     <tbody>{d.countries.iter().map(|c| view! { <tr><td>{c.entity.clone()}</td><td class="m">{c.call.clone()}</td><td class="m">{c.date.clone()}</td></tr> }).collect_view()}</tbody></table></div> }.into_any() }}
             </section>
         }.into_any()
-    })
+    })}
+    <Numbers /> }
+}
+
+fn rate(r: &qsl_desk::Rate) -> String {
+    if r.settled == 0 {
+        "none settled yet".into()
+    } else {
+        format!(
+            "{} of {} ({}%)",
+            r.answered,
+            r.settled,
+            (100 * r.answered + r.settled / 2) / r.settled
+        )
+    }
+}
+
+#[component]
+pub fn Numbers() -> impl IntoView {
+    let pg = page();
+    let load = use_load(move || {
+        pg.tick.track();
+        qsl_desk::get_::<Stats>("stats")
+    });
+    view! { <section class="ss-panel qsl-panel" aria-label="Totals and replies">
+        <div class="qsl-head"><h2>"Totals and replies"</h2></div>
+        {render(load, |d| {
+            let table = |title: &'static str, rows: Vec<qsl_desk::Rate>| (!rows.is_empty()).then(|| view! {
+                <div class="ss-table-wrap"><table class="ss-table"><thead><tr><th>{title}</th><th>"Answered"</th></tr></thead>
+                <tbody>{rows.into_iter().map(|r| view! { <tr><td>{r.name.clone()}</td><td class="m">{rate(&r)}</td></tr> }).collect_view()}</tbody></table></div> });
+            view! {
+                <p>"Replies: "{rate(&d.overall)}{d.median_days.map(|m| format!(". Usually {m} days."))}<span class="ss-muted">" A card counts once it is answered or past the waiting time."</span></p>
+                {if d.years.is_empty() { view! { <div class="ss-empty">"Nothing mailed or received yet."</div> }.into_any() } else { view! {
+                    <div class="ss-table-wrap"><table class="ss-table"><thead><tr><th>"Year"</th><th>"Mailed"</th><th>"Postage"</th><th>"Received"</th></tr></thead>
+                    <tbody>{d.years.into_iter().map(|y| view! { <tr><td class="m">{y.year}</td><td class="m">{y.mailed}</td><td class="m">{dollars(y.cents)}</td><td class="m">{y.received}</td></tr> }).collect_view()}</tbody></table></div> }.into_any() }}
+                {table("By country", d.by_country)}
+                {table("By verdict when mailed", d.by_verdict)}
+            }.into_any()
+        })}
+    </section> }
 }

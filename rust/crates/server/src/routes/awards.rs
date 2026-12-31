@@ -84,7 +84,7 @@ struct Ctx {
     stations: Vec<Station>,
     rows: Vec<AwardRow>,
     cty: Arc<Cty>,
-    places: HashMap<String, Place>,
+    places: Arc<HashMap<String, Place>>,
     today: String,
     conn: Connection,
 }
@@ -95,7 +95,8 @@ impl Ctx {
         let conn = a.db.ready()?;
         let rows = award_rows(&conn).ok()?;
         let cty = a.cty(&conn);
-        let places = places(&conn)?;
+        // parsing every kept lookup took most of an answer: read again only when one was added
+        let places = crate::spots::cached_places(a, &conn)?;
         Some(Ctx {
             stations,
             rows,

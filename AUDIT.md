@@ -227,3 +227,25 @@ widths, the live proxy and the production container.
 One mistake made during the fixing: the proxy admin password was printed into the session transcript while reading a
 credentials file. It was rotated in the same session (new login works, old refused) and recorded in the house's
 rotation log.
+
+# QSL Cards audit, 2026-12-31
+
+The question was why a card still to be written showed under Tracking, and what else was wrong on the page. Four
+independent auditors (Opus) on copies of a log: states and counts (16 findings), the way through the page (21), advice
+and ham facts (16, with 40 copy sheets checked line by line), code and robustness (16). Some findings overlap.
+
+| Area | Main findings | Now |
+|---|---|---|
+| Stages | A card was in several lists at once, and the counts did not match the lists | `Card::state()` gives one stage; every count is the length of its list, and a test compares them |
+| Copy sheet | A swipe, or Enter pressed twice in the remark, marked a card written that nobody had written; past 200 cards the page said all were written | Only the button marks; arrows and swipes turn pages; the rest comes as "Next cards" |
+| Robustness | Typing while the page reloaded stopped it in Chromium; a mailing that failed lost its ticks; a list that could not be refreshed looked current | Values are read from the event; ticks stay; "Not refreshed just now" with "Try again" |
+| Wrong types | `"written": "true"` or a date as a number was taken for "no" or for today | Refused with 422 |
+| Advice | "No IRCs, OQRS" was read as direct; a contact made away from home counted for the state of the address; a card for another contact was not taken as an answer | Read as online; counts for no state; answers ours |
+| Reach | Contact rows could not be ticked by keyboard, focus was lost after a change, buttons of different rows had the same name | All three fixed |
+
+Left as it is, on purpose:
+
+- A background QRZ answer empties what the pages are made from; it is rebuilt in about 0.2 s and that happens rarely.
+- Two pictures that are both fronts can be paired through the API, not from the page.
+- Without a license build there is nothing to read ahead.
+- "Stop waiting" and "Send another" as stages of their own: a card nobody answers stays under Waiting, marked overdue.

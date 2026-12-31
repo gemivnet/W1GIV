@@ -9,7 +9,7 @@ use w1giv_core::awards::US_STATES;
 use w1giv_core::dxcc::Cty;
 use w1giv_core::qsl::us_post;
 use w1giv_core::qsl_card::{PER_CARD, address_lines, pick_contacts};
-use w1giv_core::qsl_who::{LIMIT_DAYS, Rate, Verdict, score};
+use w1giv_core::qsl_who::{Rate, Verdict, score};
 
 const STATE_NAMES: [&str; 50] = [
     "Alabama",
@@ -90,14 +90,16 @@ pub fn learned(w: &World) -> Learned {
         };
         let Some(sent) = iso_ms(sent) else { continue };
         // a card of theirs that came before ours went is no answer to it
-        let answer = c.rcvd_at.as_deref().and_then(iso_ms).filter(|r| *r >= sent);
-        let overseas = match c.stamp.as_str() {
-            "intl" => true,
-            "us" => false,
-            _ => q.dxcc.is_some_and(|d| !us_post(d as f64)),
-        };
-        let limit = if overseas { LIMIT_DAYS.1 } else { LIMIT_DAYS.0 };
-        if c.rcvd_at.is_some() && answer.is_none() {
+        // (by the day: a day he picked is kept as its noon)
+        let day = |t: &str| t.chars().take(10).collect::<String>();
+        let went = c.sent_at.as_deref().map(day);
+        let answer = c
+            .got_at()
+            .map(String::as_str)
+            .filter(|r| Some(day(r)) >= went)
+            .and_then(iso_ms);
+        let limit = w.limit(c);
+        if c.got_at().is_some() && answer.is_none() {
             continue;
         }
         if answer.is_none() && (w.now - sent) / 86_400_000 < limit {
@@ -105,7 +107,7 @@ pub fn learned(w: &World) -> Learned {
         }
         let answered = u32::from(answer.is_some());
         if let Some(r) = answer {
-            out.days.push((r - sent) / 86_400_000);
+            out.days.push(((r - sent) / 86_400_000).max(0));
         }
         let add = |r: &mut Rate| {
             r.mailed += 1;
@@ -146,12 +148,16 @@ fn evidence(s: &Station) -> Value {
 fn place(w: &World, s: &Station) -> String {
     let q = w.contacts(&s.call, false).first().copied();
     let entity = q.map(|q| q.entity.clone()).unwrap_or_default();
-    let city = s.look.map(|l| l.field("city")).unwrap_or_default();
+    let mut city = s.look.map(|l| l.field("city")).unwrap_or_default();
     let abroad = q.and_then(|q| q.dxcc).is_some_and(|d| d != 291);
+    let home = s.look.map(|l| l.field("state")).unwrap_or_default();
     let state = q
         .and_then(|q| q.state.clone())
-        .or_else(|| s.look.map(|l| l.field("state")))
-        .unwrap_or_default();
+        .unwrap_or_else(|| home.clone());
+    // worked in another state than the home address: that city is not in it
+    if !abroad && !home.is_empty() && !home.eq_ignore_ascii_case(&state) {
+        city.clear();
+    }
     // a state where it is a two letter code, else the country
     let second = if state.is_empty() || (abroad && state.len() != 2) {
         entity
@@ -184,6 +190,7 @@ pub fn row(w: &World, s: &Station, picks: &[&Q], score_of: i64) -> Value {
         "entity": q.map(|q| q.entity.clone()).unwrap_or_default(),
         "dxcc": q.and_then(|q| q.dxcc),
         "state": q.and_then(|q| q.state.clone()),
+        "away": picks.first().and_then(|q| super::sheet::away(q)),
         "overseas": s.overseas,
         "stamp": if s.overseas { "intl" } else { "us" },
         "verdict": s.judgement.verdict.id(),
@@ -302,13 +309,16 @@ pub fn send(w: &World, cty: &Cty, settings: &Settings) -> Value {
             Verdict::ConfirmedNo => confirmed_no += 1,
             Verdict::SuspectedNo => suspected += 1,
             Verdict::Bureau => bureau += 1,
-            Verdict::Envelope => envelope.push(c),
+            Verdict::Envelope | Verdict::Online => envelope.push(c),
             _ => pool.push(c),
         }
     }
+    let sure = |c: &Candidate| c.contacts.iter().any(|q| q.row.lotw_qsl == 1);
     pool.sort_by(|a, b| {
         b.score
             .cmp(&a.score)
+            // the state is certain where LoTW says it
+            .then(sure(b).cmp(&sure(a)))
             .then(b.newest.cmp(&a.newest))
             .then(a.station.call.cmp(&b.station.call))
     });
@@ -390,7 +400,7 @@ pub fn send(w: &World, cty: &Cty, settings: &Settings) -> Value {
         .map(|c| {
             let chosen = picks(&c.contacts, per_card);
             let mut v = row(w, &c.station, &chosen, c.score);
-            v["want"] = "Needs an envelope".into();
+            v["want"] = c.station.judgement.verdict.label().into();
             v["state"] = json!(c.state);
             v
         })
@@ -476,23 +486,26 @@ pub fn card_json(w: &World, c: &Card, cty: &Cty) -> Value {
     let q = w.q(c.qso_id);
     let base = q.map(|q| q.base.clone()).unwrap_or_default();
     let s = w.station(&base, cty);
-    let waiting = match (c.sent_at.as_deref().and_then(iso_ms), &c.rcvd_at) {
+    let waiting = match (c.sent_at.as_deref().and_then(iso_ms), c.got_at()) {
         (Some(t), None) => Some(((w.now - t) / 86_400_000).max(0)),
         _ => None,
     };
     let dest = w.destination(c, &base, s.judgement.manager.as_deref().unwrap_or(""), cty);
-    let limit = if dest.overseas {
-        LIMIT_DAYS.1
-    } else {
-        LIMIT_DAYS.0
-    };
+    let limit = w.limit(c);
     json!({
         "id": c.id, "call": base, "name": name(&s), "place": place(w, &s), "state": c.state(),
         "entity": q.map(|q| q.entity.clone()).unwrap_or_default(),
-        "route": c.route, "via": c.via, "reason": c.reason, "note": c.note,
-        "queuedAt": c.queued_at, "writtenAt": c.written_at, "sentAt": c.sent_at, "rcvdAt": c.rcvd_at,
+        "route": c.route, "via": c.via, "mailTo": dest.to, "reason": c.reason, "note": c.note,
+        "queuedAt": c.queued_at, "writtenAt": c.written_at, "sentAt": c.sent_at, "rcvdAt": c.got_at(),
         "postageCents": c.postage_cents,
-        "stamp": if c.stamp.is_empty() { if dest.overseas { "intl" } else { "us" } } else { c.stamp.as_str() },
+        "stamp": match (c.route.as_str(), c.stamp.as_str()) {
+            ("bureau", _) => "",
+            (_, "") if dest.overseas => "intl",
+            (_, "") => "us",
+            (_, s) => s,
+        },
+        "away": c.qsos().filter_map(|id| w.q(id)).find_map(super::sheet::away),
+        "owed": c.owed(), "remark": c.remark, "busted": c.qsos().filter_map(|id| w.q(id)).all(|q| q.busted),
         "contacts": c.qsos().filter_map(|id| w.q(id)).map(contact_json).collect::<Vec<_>>(),
         "waitingDays": waiting,
         "overdue": waiting.is_some_and(|d| d >= limit),
@@ -501,18 +514,26 @@ pub fn card_json(w: &World, c: &Card, cty: &Cty) -> Value {
     })
 }
 
-/// Every card that is not an empty row, newest activity first.
+/// Every card that is not an empty row, stage by stage: to write in the order of the copy sheet, to mail as written,
+/// waiting with the longest first, received with the newest first.
 pub fn cards(w: &World, cty: &Cty) -> Value {
-    let mut all: Vec<&Card> = w.cards.iter().filter(|c| c.state() != "none").collect();
-    let last = |c: &Card| {
-        [&c.rcvd_at, &c.sent_at, &c.written_at, &c.queued_at]
-            .into_iter()
-            .flatten()
-            .max()
-            .cloned()
-            .unwrap_or_default()
+    let mut all: Vec<&Card> = w
+        .cards
+        .iter()
+        .filter(|c| c.state() != "none" && !c.folded)
+        .collect();
+    let place = |c: &Card| match c.state() {
+        "write" => (0, c.queued_at.clone()),
+        "written" => (1, c.written_at.clone()),
+        "mailed" => (2, c.sent_at.clone()),
+        _ => (3, c.got_at().cloned()),
     };
-    all.sort_by(|a, b| last(b).cmp(&last(a)).then(b.id.cmp(&a.id)));
+    all.sort_by(|a, b| {
+        let (x, y) = (place(a), place(b));
+        let by_time = x.1.cmp(&y.1).then(a.id.cmp(&b.id));
+        let by_time = if x.0 == 3 { by_time.reverse() } else { by_time };
+        x.0.cmp(&y.0).then(by_time)
+    });
     Value::Array(all.into_iter().map(|c| card_json(w, c, cty)).collect())
 }
 
@@ -562,7 +583,9 @@ pub fn stats(w: &World) -> Value {
             Verdict::Manager,
             Verdict::Probably,
             Verdict::Unknown,
+            Verdict::Electronic,
             Verdict::Envelope,
+            Verdict::Online,
             Verdict::Bureau,
             Verdict::SuspectedNo,
             Verdict::ConfirmedNo,
@@ -629,12 +652,20 @@ pub fn overview(w: &World, cty: &Cty, settings: &Settings) -> Value {
     let (states, countries) = w.paper();
     let (states_out, countries_out) = waiting(w);
     let mut n: HashMap<&str, u32> = HashMap::new();
-    let (mut need_us, mut need_intl) = (0, 0);
-    for c in &w.cards {
+    let (mut need_us, mut need_intl, mut owed, mut overdue) = (0, 0, 0, 0);
+    for c in w.cards.iter().filter(|c| !c.folded) {
         *n.entry(c.state()).or_default() += 1;
-        if c.open() {
+        owed += u32::from(c.owed());
+        if c.state() == "mailed"
+            && let Some(t) = c.sent_at.as_deref().and_then(iso_ms)
+        {
+            overdue += u32::from((w.now - t) / 86_400_000 >= w.limit(c));
+        }
+        // the stamp each card itself will take: none in the bureau's parcel, its manager's country when it has one
+        if c.open() && c.route != "bureau" {
             let base = w.q(c.qso_id).map(|q| q.base.clone()).unwrap_or_default();
-            if w.station(&base, cty).overseas {
+            let named = w.station(&base, cty).judgement.manager.unwrap_or_default();
+            if w.destination(c, &base, &named, cty).overseas {
                 need_intl += 1;
             } else {
                 need_us += 1;
@@ -647,7 +678,7 @@ pub fn overview(w: &World, cty: &Cty, settings: &Settings) -> Value {
         "states": states.len(), "countries": countries.len(),
         "statesWaiting": states_out, "countriesWaiting": countries_out,
         "toWrite": count("write"), "written": count("written"), "mailed": count("mailed"),
-        "answered": count("answered"), "owed": count("owed"), "received": count("received"),
+        "answered": count("answered"), "received": count("received"), "owed": owed, "overdue": overdue,
         "needUs": need_us, "needIntl": need_intl,
         "stockUs": settings.stock_us, "stockIntl": settings.stock_intl,
         "postageUs": settings.postage_us, "postageIntl": settings.postage_intl,

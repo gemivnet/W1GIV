@@ -142,6 +142,7 @@ fn off(r: &QsoRow, stations: &[Station]) -> bool {
     r.is_busted() || r.station == "unassigned" || !stations.iter().any(|s| s.id == r.station)
 }
 
+#[derive(Clone, Copy)]
 struct Plan {
     current: i64,
     send: i64,
@@ -166,6 +167,49 @@ fn prev_of(c: &Connection, table: &str) -> Option<Prev> {
         })
         .ok()?;
     rows.collect::<Result<_, _>>().ok()
+}
+
+/// The counts last worked out, by service, with a digest of what they came from.
+pub(crate) type Kept = std::sync::Mutex<HashMap<&'static str, (u64, PlanCounts)>>;
+pub(crate) struct PlanCounts(Plan);
+
+/// [`plan`], worked out again only when something it reads has changed: it writes and hashes the record of every
+/// contact. Ten minutes at most, as a contact dated ahead becomes one to send by the clock alone.
+fn plan_kept(
+    a: &AppState,
+    c: &Connection,
+    stations: &[Station],
+    kind: &'static str,
+) -> Option<Plan> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let own = format!("SELECT * FROM {kind}_qsos");
+    crate::routes::desk::data::digest(
+        c,
+        &mut h,
+        &[
+            "SELECT * FROM qsos",
+            &own,
+            "SELECT qso_id, sent_at, rcvd_at FROM qsl_cards",
+            "SELECT k, v FROM state WHERE k LIKE 'wrl.logbook.%'",
+        ],
+    );
+    format!("{stations:?}").hash(&mut h);
+    (now_ms() / 600_000).hash(&mut h);
+    let from = h.finish();
+    let kept = |m: &Kept| {
+        let g = m.lock().unwrap_or_else(|e| e.into_inner());
+        g.get(kind).filter(|k| k.0 == from).map(|k| k.1.0)
+    };
+    if let Some(p) = kept(&a.plans_kept) {
+        return Some(p);
+    }
+    let p = plan(c, stations, &log_rows(c)?, kind)?;
+    a.plans_kept
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(kind, (from, PlanCounts(p)));
+    Some(p)
 }
 
 /// `plan(cfg, log)` of the three services, counted. `kind`: "clublog", "hamqth" or "wrl".
@@ -275,8 +319,7 @@ pub async fn status(app: &Arc<AppState>, path: &str) -> Option<Reply> {
                 let token = t("CLUBLOG_TOKEN");
                 let mut counts = json!({ "total": 0, "uploaded": 0, "waiting": 0, "error": 0, "matched": 0 });
                 if token.is_some() {
-                    let rows = log_rows(&c)?;
-                    let p = plan(&c, &stations, &rows, "clublog")?;
+                    let p = plan_kept(&a, &c, &stations, "clublog")?;
                     let n = |w: &str| count(&c, &format!("SELECT COUNT(*) FROM clublog_qsos WHERE status = '{w}'"));
                     counts = json!({ "total": p.current + p.send + p.problems + p.held, "uploaded": n("uploaded"), "waiting": p.send, "error": n("error"),
                         "matched": count(&c, "SELECT COUNT(matched_at) FROM clublog_qsos") });
@@ -302,8 +345,7 @@ pub async fn status(app: &Arc<AppState>, path: &str) -> Option<Reply> {
                 };
                 let mut counts = json!({ "total": 0, "uploaded": 0, "waiting": 0, "error": 0, "matched": 0 });
                 if login.is_some() {
-                    let rows = log_rows(&c)?;
-                    let p = plan(&c, &stations, &rows, "hamqth")?;
+                    let p = plan_kept(&a, &c, &stations, "hamqth")?;
                     counts = json!({
                         "total": p.current + p.send + p.problems + p.held,
                         "uploaded": count(&c, "SELECT COUNT(*) FROM hamqth_qsos WHERE status = 'uploaded'"), "waiting": p.send,
@@ -323,8 +365,7 @@ pub async fn status(app: &Arc<AppState>, path: &str) -> Option<Reply> {
                 let key = t("WRL_API_KEY");
                 let mut counts = json!({ "total": 0, "uploaded": 0, "waiting": 0, "error": 0 });
                 if key.is_some() {
-                    let rows = log_rows(&c)?;
-                    let p = plan(&c, &stations, &rows, "wrl")?;
+                    let p = plan_kept(&a, &c, &stations, "wrl")?;
                     counts = json!({
                         "total": p.current + p.send + p.problems + p.held, "uploaded": count(&c, "SELECT COUNT(*) FROM wrl_qsos WHERE status = 'uploaded'"),
                         "waiting": p.send, "error": count(&c, "SELECT COUNT(*) FROM wrl_qsos WHERE status = 'error'"),

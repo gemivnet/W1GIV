@@ -27,6 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::Arc;
 use wasm_bindgen::JsCast;
 
 // Categories in the order the page lists them; any other category follows
@@ -672,6 +673,35 @@ struct Slot {
     m: Memory,
 }
 
+/// Rows of the library drawn at first, and added by each "Show more".
+const ROWS: usize = 200;
+
+/// A radio's channels are drawn this many at a time, a turn of the page between them: 500 at once held it for a third of
+/// a second.
+const PART: usize = 60;
+
+/// The buttons beside a channel, by its place in its bank.
+type Controls = Arc<dyn Fn(usize, &Slot) -> AnyView + Send + Sync>;
+
+/// How many channels are drawn so far: `PART` at first, then more until all of `total` are.
+fn drawn_bit_by_bit(total: usize) -> RwSignal<usize> {
+    let drawn = RwSignal::new(PART);
+    if total > PART {
+        leptos::task::spawn_local(async move {
+            let mut n = PART;
+            while n < total {
+                gloo_timers::future::TimeoutFuture::new(0).await;
+                n += PART;
+                // the page or the list may be gone by now
+                if drawn.try_set(n).is_some() {
+                    return;
+                }
+            }
+        });
+    }
+    drawn
+}
+
 #[component]
 pub fn Memories() -> impl IntoView {
     let mems = use_load(|| mem::list());
@@ -692,6 +722,12 @@ pub fn Memories() -> impl IntoView {
     let file = NodeRef::<leptos::html::Input>::new();
     let narrow = use_narrow();
 
+    // a library of thousands is drawn a part at a time: all of it at once held the page for over half a second
+    let shown = RwSignal::new(ROWS);
+    Effect::new(move |_| {
+        (q.track(), group.track(), sort.track(), vf.track());
+        shown.set(ROWS);
+    });
     let lib = Memo::new(move |_| mems.state.get().data.unwrap_or_default());
     let all_rigs = Memo::new(move |_| rigsl.state.get().data.unwrap_or_default());
     // Only radios that have memory channels: a rig with no channel count (an HF rig, an SDR) has nothing to plan.
@@ -1262,11 +1298,12 @@ pub fn Memories() -> impl IntoView {
                                let t = if l.is_empty() { "The library is empty. Add an entry or import a CHIRP CSV.".to_string() } else if !qt.trim().is_empty() { format!("Nothing in {} matches \"{}\".", if g == "All" { "the library".to_string() } else { g }, qt.trim()) } else { format!("No entries in {g}.") };
                                return view! { <div class="ss-empty">{t}</div> }.into_any();
                            }
+                           let n = rws.len();
                            view! {
                                <table class="ss-table">
                                    <thead><tr><th>"Name"</th><th>"Freq"</th><th>"Mode"</th><th>"Offset"</th><th>"Tone"</th><th>"Distance"</th><th>"In radios"</th></tr></thead>
                                    <tbody>
-                                       {rws.into_iter().map(|e| {
+                                       {move || rws.iter().take(shown.get()).cloned().map(|e| {
                                            let id = e.id;
                                            let toggle = move || sel_id.update(|s| *s = if *s == Some(id) { None } else { Some(id) });
                                            let t2 = toggle.clone();
@@ -1286,6 +1323,7 @@ pub fn Memories() -> impl IntoView {
                                        }).collect_view()}
                                    </tbody>
                                </table>
+                               {move || (shown.get() < n).then(|| view! { <button type="button" class="ss-btn" style="margin: 10px 14px" on:click=move |_| shown.update(|s| *s += ROWS)>{format!("Show more ({} of {} shown)", shown.get(), n)}</button> })}
                            }.into_any()
                        }}
                    </div>
@@ -1305,6 +1343,8 @@ pub fn Memories() -> impl IntoView {
                            let rname = r.name.clone();
                            let rchan = r.channels;
                            let r_for_slots = r.clone();
+                           // a change after the first drawing draws the list in one go: in parts it would jump
+                           let whole = StoredValue::new(false);
                            let r_link = r.clone();
                            let r_vb = r.clone();
                            let opts: Vec<(String, String)> = radios.get().iter().map(|x| (x.id.to_string(), radio_label(x))).collect();
@@ -1331,39 +1371,55 @@ pub fn Memories() -> impl IntoView {
                                        let banks = my_banks.get();
                                        let keys = setting_keys.clone();
                                        let nar = narrow.get();
-                                       let row = |s: &Slot, ctl: Option<AnyView>| slot_row(cx, &r, s, ctl, nar, &keys, rename, channel_set);
-                                       if banks.is_empty() { return sl.iter().map(|s| row(s, None)).collect_view().into_any(); }
+                                       let of_radio = StoredValue::new((r, keys));
+                                       let row = move |s: &Slot, ctl: Option<AnyView>| of_radio.with_value(|(r, keys)| slot_row(cx, r, s, ctl, nar, keys, rename, channel_set));
+                                       let drawn = whole.with_value(|w| if *w { RwSignal::new(usize::MAX) } else { drawn_bit_by_bit(sl.len()) });
+                                       whole.set_value(!sl.is_empty());
+                                       // the rows from `from` on, built once their turn has come
+                                       let part = move |from: usize, rows: Vec<Slot>, ctl: Option<Controls>| {
+                                           let due = Memo::new(move |_| drawn.get() > from);
+                                           view! { {move || due.get().then(|| rows.iter().enumerate().map(|(i, s)| row(s, ctl.as_ref().map(|c| c(i, s)))).collect_view())} }.into_any()
+                                       };
+                                       let parts = move |from: usize, rows: Vec<Slot>, ctl: Option<Controls>| rows.chunks(PART).enumerate().map(|(k, c)| {
+                                           let at = k * PART;
+                                           let ctl = ctl.clone().map(|f| -> Controls { Arc::new(move |i, s| f(at + i, s)) });
+                                           part(from + at, c.to_vec(), ctl)
+                                       }).collect_view();
+                                       if banks.is_empty() { return parts(0, sl, None).into_any(); }
                                        let in_bank = |b: &VBank| sl.iter().filter(|s| s.ch >= b.first && s.ch <= b.last).cloned().collect::<Vec<_>>();
                                        let loose: Vec<Slot> = sl.iter().filter(|s| !banks.iter().any(|b| s.ch >= b.first && s.ch <= b.last)).cloned().collect();
+                                       let mut before = 0;
+                                       let not_banked = sl.len() - loose.len();
                                        let arrow = "height: 22px; width: 22px; padding: 0; font-size: 11px; justify-content: center";
                                        view! {
                                            {banks.iter().map(|b| {
                                                let rws = in_bank(b);
                                                let last = rws.len().saturating_sub(1);
-                                               let (bid, bname) = (b.id, b.name.clone());
+                                               let from = before;
+                                               before += rws.len();
                                                view! { <div role="group" aria-label=format!("Virtual bank {}", b.name)>
                                                    <div style="display: flex; align-items: center; gap: 8px; min-height: 30px; border-top: 1px solid var(--line); font-size: 12px; background: var(--sunken); padding: 0 6px">
                                                        <span style="font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{b.name.clone()}</span>
                                                        <span class="m" style="color: var(--muted)">{format!("{}-{}", b.first_label, b.last_label)}</span>
                                                        {if b.full { view! { <span class="ss-tag ss-warn">"Full"</span> }.into_any() } else { view! { <span class="ss-tag">{b.free}" free"</span> }.into_any() }}
                                                    </div>
-                                                   {rws.iter().enumerate().map(|(i, s)| {
-                                                       let (rws2, bname, bn2) = (rws.clone(), bname.clone(), bname.clone());
-                                                       let (n1, n2) = (s.m.name.clone(), s.m.name.clone());
-                                                       let bk = b.clone();
-                                                       let (rws3, bk3, bname3) = (rws2.clone(), bk.clone(), bname.clone());
-                                                       let ctl = view! { <span style="display: flex; gap: 2px">
-                                                           <button class="ss-btn" style=arrow aria-label=format!("Move {n1} up in {bname}") disabled=i == 0 on:click=move |_| move_entry(cx, bk.clone(), rws2.clone(), i, -1)>"▲"</button>
-                                                           <button class="ss-btn" style=arrow aria-label=format!("Move {n2} down in {bn2}") disabled=i == last on:click=move |_| move_entry(cx, bk3.clone(), rws3.clone(), i, 1)>"▼"</button>
-                                                       </span> }.into_any();
-                                                       let _ = (bid, bname3);
-                                                       row(s, Some(ctl))
-                                                   }).collect_view()}
+                                                   {
+                                                       let (bk, all) = (b.clone(), rws.clone());
+                                                       let ctl: Controls = Arc::new(move |i, s| {
+                                                           let (bk, bk3, rws2, rws3) = (bk.clone(), bk.clone(), all.clone(), all.clone());
+                                                           let (n1, n2, bname, bn2) = (s.m.name.clone(), s.m.name.clone(), bk.name.clone(), bk.name.clone());
+                                                           view! { <span style="display: flex; gap: 2px">
+                                                               <button class="ss-btn" style=arrow aria-label=format!("Move {n1} up in {bname}") disabled=i == 0 on:click=move |_| move_entry(cx, bk.clone(), rws2.clone(), i, -1)>"▲"</button>
+                                                               <button class="ss-btn" style=arrow aria-label=format!("Move {n2} down in {bn2}") disabled=i == last on:click=move |_| move_entry(cx, bk3.clone(), rws3.clone(), i, 1)>"▼"</button>
+                                                           </span> }.into_any()
+                                                       });
+                                                       parts(from, rws, Some(ctl))
+                                                   }
                                                </div> }
                                            }).collect_view()}
                                            {(!loose.is_empty()).then(|| view! { <div role="group" aria-label="Not in a virtual bank">
                                                <div style="display: flex; align-items: center; min-height: 30px; border-top: 1px solid var(--line); font-size: 12px; font-weight: 600; padding: 0 6px; color: var(--muted)">"Not in a virtual bank"</div>
-                                               {loose.iter().map(|s| row(s, None)).collect_view()}
+                                               {parts(not_banked, loose, None)}
                                            </div> })}
                                        }.into_any()
                                    }}

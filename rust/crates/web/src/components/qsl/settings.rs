@@ -81,6 +81,11 @@ fn Money(s: Settings) -> impl IntoView {
 #[component]
 fn CardLayout(layout: Layout) -> impl IntoView {
     let pg = page();
+    // what was being changed when another page of the card manager was opened comes back, and says so
+    let kept = pg.draft.get_value();
+    let unsaved = RwSignal::new(kept.is_some());
+    let stored = layout.clone();
+    let layout = kept.unwrap_or(layout);
     let fields = RwSignal::new(
         layout
             .fields
@@ -112,18 +117,29 @@ fn CardLayout(layout: Layout) -> impl IntoView {
             }
         })
     };
+    let now = Memo::new(move |_| Layout {
+        width_in: width.get().parse().unwrap_or(0.0),
+        height_in: height.get().parse().unwrap_or(0.0),
+        contact_rows: rows.get(),
+        address_lines: lines.get(),
+        fields: fields.get().into_iter().map(|x| x.1).collect(),
+    });
+    Effect::new(move |_| {
+        let l = now.get();
+        let changed = l != stored;
+        unsaved.set(changed);
+        pg.draft.set_value(changed.then_some(l));
+    });
     let submit = move || {
-        let l = Layout {
-            width_in: width.get_untracked().parse().unwrap_or(0.0),
-            height_in: height.get_untracked().parse().unwrap_or(0.0),
-            contact_rows: rows.get_untracked(),
-            address_lines: lines.get_untracked(),
-            fields: fields.get_untracked().into_iter().map(|x| x.1).collect(),
-        };
-        save(json!({ "layout": l }), pg, "Card layout saved.");
+        pg.draft.set_value(None);
+        save(
+            json!({ "layout": now.get_untracked() }),
+            pg,
+            "Card layout saved.",
+        );
     };
     view! { <form class="ss-panel qsl-panel" aria-label="My card" on:submit=move |e| { e.prevent_default(); submit(); }>
-        <div class="qsl-head"><h2>"My card"</h2></div>
+        <div class="qsl-head"><h2>"My card"</h2>{move || unsaved.get().then(|| view! { <span class="ss-tag ss-warn">"Not saved yet"</span> })}</div>
         <p class="ss-muted qsl-small">"The boxes on the back of your card, in the order you write them. Tick Printed for what the card already says."</p>
         <div class="qsl-filters">
             <label class="qsl-field"><span class="ss-label">"Contact rows"</span><select class="ss-input" on:change=move |e| rows.set(value_of(&e).parse().unwrap_or(3))>{(1..=4).map(|n| view! { <option value=n.to_string() selected=layout.contact_rows == n>{n}</option> }).collect_view()}</select></label>
@@ -149,7 +165,7 @@ fn CardLayout(layout: Layout) -> impl IntoView {
             </li> } }).collect_view()}</ol>
         <div class="qsl-actions">
             <button type="button" class="ss-btn" on:click=move |_| { let k = next.get_untracked(); next.set(k + 1); fields.update(|l| { let no = l.iter().map(|x| x.1.no).max().unwrap_or(0) + 1; l.push((k, Field { no, label: "New box".into(), value: "text".into(), ..Default::default() })); }); }>"Add a box"</button>
-            <button type="button" class="ss-btn" on:click=move |_| save(json!({ "layout": null }), pg, "Back to the common layout.")>"Use the common layout"</button>
+            <button type="button" class="ss-btn" on:click=move |_| { pg.draft.set_value(None); save(json!({ "layout": null }), pg, "Back to the common layout."); }>"Use the common layout"</button>
             <button type="submit" class="ss-btn ss-btn-primary">"Save card"</button>
         </div>
     </form> }

@@ -5,7 +5,7 @@ use crate::{
     api::{
         self, Qso, Station, logentry, logsvc,
         lookup::{self, Lookup},
-        qsl,
+        qsl_desk,
     },
     app::app,
     components::{
@@ -1045,7 +1045,7 @@ fn Detail(q: Qso, list: String, on_changed: Callback<()>) -> impl IntoView {
             </details>
             <div style="display: flex; flex-direction: column; gap: 16px; min-width: 0">
                 <LookupCard call=q_call.clone() state=lk />
-                <PaperCard qso_id=q.id />
+                <PaperCard qso_id=q.id call=q.call.clone() />
                 <section class="ss-panel qsl-panel" aria-label="Does this station send cards"><h2>"Do they send cards"</h2><button type="button" class="ss-btn ss-btn-primary" on:click={let c = q.call.clone(); let id = q.id; move |_| crate::components::qsl::mark::write_card(c.clone(), Some(id))}>"Write card"</button><crate::components::qsl::mark::MarkControl call=q.call.clone() /></section>
                 <section class="ss-panel" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 8px">
                     <h2>"Notes"</h2>
@@ -1212,45 +1212,47 @@ fn lookup_body(call: &str, l: Lookup) -> impl IntoView {
     }
 }
 
-/// The paper card for this QSO: queue one, mark it mailed or received (/api/qsl).
+/// The paper card for this contact: its stage, its dates, their card (the card manager, /api/qsl/desk).
 #[component]
-fn PaperCard(qso_id: i64) -> impl IntoView {
-    let st = use_load(move || qsl::for_qso(qso_id));
-    let err = RwSignal::new(String::new());
-    let act = move |r: api::ApiResult<qsl::Card>| match r {
-        Ok(_) => {
-            err.sset(String::new());
-            st.reload();
-        }
-        Err(e) => err.sset(e.message),
+fn PaperCard(qso_id: i64, #[prop(into)] call: String) -> impl IntoView {
+    use crate::components::qsl::shared::{day, stage_of};
+    let of = call.clone();
+    let st = use_load(move || {
+        let c = of.clone();
+        async move { qsl_desk::station(&c).await }
+    });
+    let came = move |b: serde_json::Value| {
+        spawn_local(async move {
+            match qsl_desk::post_("received", &b).await {
+                Ok(_) => {
+                    say("Their card is in.", Tone::Ok);
+                    st.reload();
+                }
+                Err(e) => say(e.message, Tone::Bad),
+            }
+        })
     };
     view! { <section class="ss-panel" aria-label="Paper card" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 10px">
         <div style="display: flex; align-items: center; gap: 8px"><h2>"Paper card"</h2><div style="flex: 1"></div><A to="/qsl" style="font-size: 12px">"QSL Cards"</A></div>
-        {move || { let s = st.state.get();
-            if let Some(e) = s.error.clone() { return view! { <Failed error=e retry=st.reloader() /> }.into_any(); }
-            let Some(d) = s.data.clone() else { return view! { <Loading /> }.into_any() };
-            match d.card {
-                None => { let w = d.warnings.clone(); let w2 = w.clone(); view! {
-                    <div style="font-size: 13px; color: var(--muted)">"No card sent or received for this contact."</div>
-                    {(!w.is_empty()).then(|| view! { <ul style="margin: 0; padding-left: 18px; font-size: 12px; color: var(--warn-ink)">{w.iter().map(|x| view! { <li>{x.clone()}</li> }).collect_view()}</ul> })}
-                    <div style="display: flex; gap: 8px; flex-wrap: wrap">
-                        <button class="ss-btn" type="button" on:click=move |_| { let w = w2.clone(); spawn_local(async move {
-                            if !w.is_empty() && !confirm(Ask { title: "Queue a card anyway?".into(), body: Some(w.join(" ")), action: Some("Queue it".into()), danger: false }).await { return; }
-                            act(qsl::queue(&serde_json::json!({ "qsoId": qso_id })).await); }); }>"Queue a card"</button>
-                        <button class="ss-btn" type="button" on:click=move |_| spawn_local(async move { act(qsl::received(qso_id, &serde_json::json!({})).await); })>"Their card arrived"</button>
-                    </div> }.into_any() }
-                Some(c) => { let (id, sent, queued, rcvd) = (c.id, c.sent_at.is_some(), c.queued_at.is_some(), c.rcvd_at.is_some()); view! {
-                    <div style="display: grid; grid-template-columns: 90px 1fr; gap: 6px 12px; font-size: 13px">
-                        <span style="color: var(--muted)">"Route"</span><span>{qsl::route_name(&c.route)}{if c.via.is_empty() { String::new() } else { format!(" via {}", c.via) }}</span>
-                        <span style="color: var(--muted)">"Sent"</span><span>{match &c.sent_at { Some(a) => format!("{}{}", a.chars().take(10).collect::<String>(), c.postage_cents.filter(|p| *p > 0).map(|p| format!(" · {}", qsl::dollars(p))).unwrap_or_default()), None => if queued { "Queued to send".into() } else { "Not sending".into() } }}</span>
-                        <span style="color: var(--muted)">"Received"</span><span>{match &c.rcvd_at { Some(a) => a.chars().take(10).collect::<String>(), None => match (crate::util::mailed_later(c.sent_at.as_deref()), c.waiting_days) { (Some(day), _) => format!("Mailed on {day}"), (None, Some(d)) => format!("Waiting {d} days"), _ => "No".into() } }}</span>
-                    </div>
-                    {c.scans.first().map(|s| view! { <a href=qsl::scan_url(*s) target="_blank" rel="noreferrer"><img src=qsl::scan_url(*s) alt=format!("QSL card from {}", c.qso.call) style="width: 100%; border-radius: var(--radius-md); border: 1px solid var(--line)" /></a> })}
-                    <div style="display: flex; gap: 8px; flex-wrap: wrap">
-                        {(!sent && queued).then(|| view! { <button class="ss-btn" type="button" on:click=move |_| spawn_local(async move { act(qsl::update(id, &serde_json::json!({ "sent": {} })).await); })>"Mark mailed"</button> })}
-                        {(!rcvd).then(|| view! { <button class="ss-btn" type="button" on:click=move |_| spawn_local(async move { act(qsl::update(id, &serde_json::json!({ "rcvd": {} })).await); })>"Their card arrived"</button> })}
-                    </div> }.into_any() }
-            } }}
-        {move || { let e = err.get(); (!e.is_empty()).then(|| view! { <div role="status" style="font-size: 12px; color: var(--warn-ink)">{e}</div> }) }}
+        {render(st, move |s| {
+            let pictures = s.files.iter().filter(|f| f.qso_id == Some(qso_id) && f.mime != "application/pdf").take(2).cloned().collect::<Vec<_>>();
+            let card = s.cards.iter().find(|c| c.state != "none" && c.contacts.iter().any(|x| x.id == qso_id)).cloned();
+            view! {
+                {match card {
+                    None => view! {
+                        <div style="font-size: 13px; color: var(--muted)">"No card sent or received for this contact."</div>
+                        <div><button class="ss-btn" type="button" on:click=move |_| came(serde_json::json!({ "qsoId": qso_id }))>"Their card came"</button></div>
+                    }.into_any(),
+                    Some(c) => { let id = c.id; let (tab, name) = stage_of(&c.state);
+                        let rows: Vec<(&str, String)> = [("Queued", day(&c.queued_at)), ("Written", day(&c.written_at)), ("Mailed", day(&c.sent_at)), ("Theirs came", day(&c.rcvd_at)), ("To", c.mail_to.clone())].into_iter().filter(|r| !r.1.is_empty()).collect();
+                        view! {
+                            <div style="font-size: 13px">"This card is under "<A to=format!("/qsl?tab={tab}")>{name}</A>"."</div>
+                            <div style="display: grid; grid-template-columns: 90px 1fr; gap: 6px 12px; font-size: 13px">{rows.into_iter().map(|(k, v)| view! { <span style="color: var(--muted)">{k}</span><span class="m">{v}</span> }).collect_view()}</div>
+                            {c.rcvd_at.is_none().then(|| view! { <div><button class="ss-btn" type="button" on:click=move |_| came(serde_json::json!({ "cardId": id }))>"Their card came"</button></div> })}
+                        }.into_any() }
+                }}
+                {pictures.into_iter().map(|f| view! { <a href=f.url.clone() target="_blank" rel="noreferrer"><img src=f.thumb_url.clone() alt=format!("QSL card from {}", f.call) style="width: 100%; border-radius: var(--radius-md); border: 1px solid var(--line)" /></a> }).collect_view()}
+            }.into_any()
+        })}
     </section> }
 }

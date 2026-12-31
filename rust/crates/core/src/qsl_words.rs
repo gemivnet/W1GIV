@@ -31,6 +31,10 @@ pub struct Signals {
     pub silent_key: bool,
     /// A refusal of something not understood stands beside a card: no verdict either way.
     pub unsure: bool,
+    /// Cards are asked for online (OQRS), and nothing else about paper is said.
+    pub online: bool,
+    /// Electronic services are named.
+    pub electronic: bool,
 }
 
 /// What the words alone come to.
@@ -41,6 +45,8 @@ pub enum Said {
     Envelope,
     Manager,
     Bureau,
+    /// Asked for online (OQRS), usually paid: a postcard is not what they answer.
+    Online,
     No,
     Nothing,
 }
@@ -88,6 +94,9 @@ impl Signals {
         if yes {
             return Said::Replies;
         }
+        if self.online {
+            return Said::Online;
+        }
         if self.friendly {
             return Said::Probably;
         }
@@ -105,6 +114,8 @@ impl Signals {
         self.envelope_optional |= o.envelope_optional;
         self.silent_key |= o.silent_key;
         self.unsure |= o.unsure;
+        self.online |= o.online;
+        self.electronic |= o.electronic;
         if self.manager.is_none() {
             self.manager = o.manager;
         }
@@ -131,6 +142,8 @@ static REWRITES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
         // an address is e-mail, whatever stands before it
         (r"(\b(E[- ]?)?MAIL( ME)?( AT| TO)? *[:=]? *)?[^\s,;()]*@[^\s,;()]*", " EMAIL "),
         (r"\bQSL(DIRECT|DIREKT)", " QSL DIRECT "),
+        // "DIRECT VIA OQRS" is the online request, not a card in the post
+        (r"\b(DIRECTLY|DIRECT|DIRECTA|DIREKT)( +(QSL|CARDS?))? +(VIA|BY|THROUGH|ON|USING) +(CLUB ?LOG +)?OQRS\b", " OQRS "),
         // "LOTW-NO-CARDS": a dash that joins words, not one that parts clauses
         (r"\bNO-+", "NO "),
         (r"\bSEND(ING)? +(US|ME)\b", " SEND "),
@@ -154,7 +167,7 @@ static REWRITES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
         (r"\bENVELOPPE (PRE[- ]?)?(TIMBREE|AFFRANCHIE|SELF[- ]?ADDRESSEE)\b", " SASE "),
         (r"\bENVELOPE (PRE[- ]?)?(SELADO|ENDERECADO|FRANQUEADO)\b", " SASE "),
         (r"\b[0-9]+([.,][0-9]+)? ?US *\$", " XMONEY "),
-        (r"\bGREEN ?STAMPS?\b|\b[0-9]+([.,][0-9]+)? ?(US\$|USD|GS|IRCS?|EUROS?|EUR|DOLLARS?|BUCKS?)\b|(US\$|\$|€) ?[0-9]+([.,][0-9]+)? ?(USD|EUR)?|\b[0-9]+ ?\$|\b(IRCS?|USD|DOLLARS?|DOLARES?|GREENSTAMPS?|POSTAGE MONEY|POSTAGE)\b", " XMONEY "),
+        (r"\bGREEN ?STAMPS?\b|\b[0-9]+([.,][0-9]+)? ?(US\$|USD|GS|IRCS?|EUROS?|EUR|DOLLARS?|BUCKS?)\b|(US\$|\$|€) ?[0-9]+([.,][0-9]+)? ?(USD|EUR)?|\b[0-9]+ ?\$|\b(IRCS?|USD|DOLLARS?|DOLARES?|GREENSTAMPS?|POSTAGE MONEY|POSTAGE|PAYPAL)\b", " XMONEY "),
         (r"\b(BUREAUS?|BUREAUX|BUROS?|BUEROS?|BURAU|BURO-SERVICE)\b", " BURO "),
         (r"\b(DIRECTLY|DIRECTAS?|DIRECTOS?|DIRETTA|DIRETTO|DIREKT|DIRECTE|DIRETO|DIRETA|DIRECT)\b", " DIRECT "),
         (r"\bQSL[- ]?(CARDS?|KARTEN?|POSTCARDS?)\b|\b(CARDS?|CARTES?( QSL)?|TARJETAS?( QSL)?|CARTOLIN[AE]( QSL)?|CARTAO|CARTOES|KARTEN?|POSTCARDS?)\b", " CARD "),
@@ -512,8 +525,10 @@ fn refused(words: &[&str], at: usize, s: &mut Signals, neg: &mut [bool]) -> (boo
         }
         i = end + 1;
     }
-    // "NO QSL", "NO QSL PLEASE": refusing QSLs and nothing narrower
-    if !hit && !need && saw_qsl && i >= words.len() {
+    // "NO QSL", "NO QSL PLEASE": refusing QSLs and nothing narrower ("I DO NOT SEND QSL, PLEASE DONT EITHER")
+    let ends = i >= words.len()
+        || words[i] == "NEG" && matches!(words.get(i + 1), Some(&("EITHER" | "TOO")));
+    if !hit && !need && saw_qsl && ends {
         s.no_paper = true;
     }
     (hit, true)
@@ -597,7 +612,15 @@ fn read_clause(words: &[&str], conditional: &[bool]) -> (Signals, bool) {
         || on_request
         || rather_not
         || hedged
-        || unread && words.iter().any(|w| card_word(w) || matches!(*w, "DIRECT"));
+        // (a card that is itself refused is not in doubt: "NOT ALL SENT TO LOTW, NO PAPER")
+        || unread
+            && words
+                .iter()
+                .enumerate()
+                .any(|(i, w)| {
+                    let clear = neg[i] && words[..i].iter().any(|w| ELECTRONIC.contains(w));
+                    !clear && (card_word(w) || matches!(*w, "DIRECT"))
+                });
     let live = |w: &str| words.iter().enumerate().any(|(i, x)| *x == w && !neg[i]);
     let dx_only = words.contains(&"DX")
         && !words
@@ -618,6 +641,8 @@ fn read_clause(words: &[&str], conditional: &[bool]) -> (Signals, bool) {
     buro_cards(words, &mut neg);
     let live = |w: &str| words.iter().enumerate().any(|(i, x)| *x == w && !neg[i]);
     s.paper |= live("PAPER") || live("CARD") || live("XPOST");
+    s.online = live("OQRS");
+    s.electronic = ELECTRONIC.iter().any(|w| *w != "EMAIL" && live(w));
     if words.contains(&"100%") && words.iter().any(|w| matches!(*w, "QSL" | "QSLS"))
         || words
             .windows(2)
@@ -828,8 +853,8 @@ fn manager_in(words: &[&str], own: &str) -> Option<String> {
         let before = words[..i]
             .iter()
             .rev()
-            .take(2)
-            .find(|w| **w != ".")
+            .take(3)
+            .find(|w| !matches!(**w, "." | "ONLY"))
             .copied()
             .unwrap_or("");
         let after = words.get(i + 1).copied().unwrap_or("");
@@ -989,6 +1014,14 @@ pub fn read_qslmgr(text: &str, own: &str) -> Signals {
         })
         .collect();
     s.manager = manager_in(&words, &own.to_uppercase());
+    // an address written out beside the bureau is an address to write to
+    static STREET: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\bP\.? ?O\.? ?BOX +[0-9]|^[0-9]+ .*\b[A-Z]{2},? +[0-9]{5}\b")
+            .expect("a fixed pattern")
+    });
+    if s.bureau && !s.no_direct && !s.no_paper && STREET.is_match(&raw) {
+        s.direct = true;
+    }
     s
 }
 

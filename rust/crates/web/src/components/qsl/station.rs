@@ -1,5 +1,5 @@
 //! One station: what is known and why, contacts, cards both ways, pictures, and what was done.
-use super::mark::MarkButtons;
+use super::mark::{MarkButtons, write_card};
 use super::shared::*;
 use crate::api::qsl_desk;
 use crate::ui::*;
@@ -23,13 +23,19 @@ pub fn StationDialog(call: String) -> impl IntoView {
         }
     });
     let done = pg.tick;
+    // closing the dialog itself gives the focus back to what opened it
+    let shut = move || {
+        if let Some(d) = dlg.get_untracked() {
+            d.close();
+        }
+    };
     view! {
         <dialog node_ref=dlg class="ss-dialog qsl-dialog" aria-label=format!("Station {call}") on:keydown=|e| e.stop_propagation()
             on:close=move |_| { pg.station.try_set(None); }>
             <div class="qsl-head">
                 <h2 class="m">{call.clone()}</h2>
                 <Qrz call=call.clone() />
-                <button type="button" class="ss-btn" on:click=move |_| { pg.station.set(None); }>"Close"</button>
+                <button type="button" class="ss-btn" on:click=move |_| shut()>"Close"</button>
             </div>
             {render(st, move |s| {
                 let r = s.row.clone();
@@ -40,6 +46,9 @@ pub fn StationDialog(call: String) -> impl IntoView {
                         {s.mark.as_ref().map(|m| view! { <span class="ss-muted">"Marked "{m.date.clone()}{(!m.reason.is_empty()).then(|| format!(": {}", m.reason))}</span> })}</div>
                     {if r.evidence.is_empty() { view! { <p class="ss-muted">"Nothing says either way yet."</p> }.into_any() } else { view! { <Why list=r.evidence.clone() /> }.into_any() }}
                     {r.moved.clone().map(|m| view! { <div class="ss-banner ss-warn"><p>"Address differs: "{m}</p></div> })}
+                    {(!s.all_contacts.is_empty()).then(|| { let (a, b) = (r.call.clone(), r.call.clone()); view! { <div class="qsl-actions">
+                        <button type="button" class="ss-btn ss-btn-primary" on:click=move |_| { shut(); write_card(a.clone(), None); }>"Write card"</button>
+                        <button type="button" class="ss-btn" on:click=move |_| { shut(); pg.arrived.set(Some(b.clone())); }>"A card arrived"</button></div> } })}
                     <MarkButtons call=r.call.clone() mark=mark done=done />
                     <h3>{if r.mail_to == r.call { "Mail to".to_string() } else { format!("Mail to {}", r.mail_to) }}</h3>
                     {match r.address.clone() {

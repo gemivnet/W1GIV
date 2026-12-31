@@ -358,3 +358,30 @@ fn a_very_large_page_is_read_quickly_and_only_so_far() {
     assert!(text.len() < 2_100_000);
     assert!(text.starts_with("QSL direct."));
 }
+
+#[test]
+fn a_name_is_not_written_twice() {
+    let line = |name: &str, attn: &str| {
+        let a = Address {
+            name: name.into(),
+            attn: attn.into(),
+            ..addr()
+        };
+        address_lines(&a, "K1ABC", false, 5)[1].clone()
+    };
+    for (name, attn) in [
+        ("ANN B EXAMPLE", "Ann B Example"),
+        ("Ann B Example", "ANN EXAMPLE"),
+        ("Ann Example", "Dr. Ann B. Example"),
+        ("Ann \"Annie\" Example", "Ann Example Jr"),
+    ] {
+        let l = line(name, attn);
+        assert_eq!(l, name.to_uppercase(), "{attn}");
+    }
+    // another person or a club is kept
+    assert_eq!(
+        line("Sample Radio Club", "Ann Example"),
+        "SAMPLE RADIO CLUB, ANN EXAMPLE"
+    );
+    assert_eq!(line("", "Ann Example"), "ANN EXAMPLE");
+}

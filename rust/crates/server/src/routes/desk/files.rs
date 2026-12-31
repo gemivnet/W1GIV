@@ -4,7 +4,7 @@
 //! received; an electronic card is only kept with the contact and never counts as paper or as a confirmation.
 
 use super::actions::{Body, arrived, call_of, his_day, unreceive, when};
-use super::data::{World, iso, load, shared};
+use super::data::{World, iso, shared};
 use crate::db::{self};
 use crate::respond::Reply;
 use crate::routes::feature::{Cx, Done, R, bad, ok};
@@ -311,7 +311,7 @@ pub struct Upload {
 fn sure_contact(w: &World, call: &str) -> Option<i64> {
     let waiting = w
         .cards_of(call)
-        .filter(|c| matches!(c.state(), "mailed" | "write" | "written" | "owed"))
+        .filter(|c| matches!(c.state(), "mailed" | "write" | "written"))
         .max_by_key(|c| c.sent_at.clone())
         .map(|c| c.qso_id);
     waiting.or_else(|| match w.contacts(call, false).as_slice() {
@@ -403,7 +403,7 @@ pub fn upload(cx: &Cx, w: &mut World, u: &Upload, ready: &Ready) -> R<Done> {
         .optional()?;
     if let Some(id) = same {
         return Ok(Done::Read(Box::new(move |cx| {
-            let w = load(cx)?;
+            let w = shared(cx)?;
             let f = row(cx, id)?;
             Ok(ok(
                 json!({ "file": f.map(|f| json_of(&w, &f)), "duplicate": true }),
@@ -541,7 +541,7 @@ pub fn upload(cx: &Cx, w: &mut World, u: &Upload, ready: &Ready) -> R<Done> {
         received = true;
     }
     Ok(Done::Read(Box::new(move |cx| {
-        let w = load(cx)?;
+        let w = shared(cx)?;
         let f = row(cx, id)?;
         Ok(ok(json!({
             "file": f.map(|f| json_of(&w, &f)), "duplicate": false, "received": received, "markCleared": cleared,
@@ -669,7 +669,7 @@ pub fn edit(cx: &Cx, w: &mut World, id: i64, b: &Body) -> R<Done> {
         received = true;
     }
     Ok(Done::Read(Box::new(move |cx| {
-        let w = load(cx)?;
+        let w = shared(cx)?;
         let f = row(cx, id)?;
         Ok(ok(
             json!({ "file": f.map(|f| json_of(&w, &f)), "received": received, "markCleared": cleared }),

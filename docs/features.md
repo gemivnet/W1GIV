@@ -609,14 +609,20 @@ The card manager needs the Rust server: at `/next/qsl` with `W1GIV_SERVER=rust`,
 - **QRZ link** beside every station in the lists and in its details, opening its QRZ page in a new tab.
 - **Copy sheet** for writing cards by hand, on a phone, tablet or desktop, laid out like the back of the card: a table of
   the contacts, station boxes, PSE or TNX, how to answer (direct always, LoTW while a contact is not confirmed there,
-  the bureau only if you tick it), and the address with an ATTN line. One tap on "Write card" from a contact, a ticked
-  logbook row or the callsign panel opens it; the address in block capitals, what is missing or odd, keyboard and swipe, the screen kept awake where the
+  the bureau only if you tick it), and the address with an ATTN line. "Write card" on a contact or in the callsign panel, or on ticked
+  logbook rows, opens it; the address in block capitals, what is missing or odd, arrow keys and swipes that only turn the
+  page, one button that marks the card written and shows the next, the screen kept awake where the
   browser can, and a printout of all cards. Up to 3 contacts with a station on one card. "To radio" is the call as
   logged; one card is never filled with two logged calls on its own.
 - **My card layout**: box numbers, labels, values and formats, contact rows, address lines and preprinted boxes.
-- **Tracking**: to write, written, mailed, answered; mail many at once; postcard and international postage and the stamps
-  you have left, with a warning when the queue needs more; totals by year; reply rate and usual days to a reply, by
-  country and by verdict; a timeline for each station.
+- **Stages of a card**: QSOs, To write, To mail, Waiting and Received, each a list with its count, and every card in
+  exactly one of them. Written moves a card on to To mail, mailed (many at once) to Waiting, a card that arrived to
+  Received; each step can be undone or put back. A card can be put at the top of To write, sent straight to them,
+  through their manager or through the bureau, and one with nothing to wait for can be marked "No reply needed".
+  "A card arrived" takes in a card by callsign, also one nobody was waiting for, and says when you still owe one back.
+- **Card numbers**: postcard and international postage and the stamps you have left, with a warning when the cards to
+  mail need more; totals by year; reply rate and usual days to a reply, by country and by verdict; a timeline for each
+  station.
 - **Card scans and electronic cards**: many at once by drop, file picker, camera or paste (JPEG, PNG, WebP, PDF; HEIC
   where the browser can turn it into JPEG, the original kept beside it), up to 20 MB each. Matched by the call in the file name, fronts paired with
   backs (numbered ones by their numbers), turned and cropped with the original kept, searched by call, country, state, year and kind. A paper card marks

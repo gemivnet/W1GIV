@@ -1,4 +1,4 @@
-//! To send: a new state or country first, one station each, then everyone else who replies direct. Stations that want an
+//! QSOs, where a card starts: a new state or country first, one station each, then everyone else who replies direct. Stations that want an
 //! envelope have their own list, never this one.
 use super::shared::*;
 use crate::api::qsl_desk::{self, Row, Send_};
@@ -59,6 +59,7 @@ impl Filters {
 }
 
 async fn snooze(call: String, pg: Page) {
+    pg.hold();
     match qsl_desk::put_("snooze", &json!({ "call": call, "kind": "hide" })).await {
         Err(e) => say(e.message, Tone::Bad),
         Ok(_) => {
@@ -81,6 +82,7 @@ async fn snooze(call: String, pg: Page) {
 }
 
 pub async fn queue(calls: Vec<String>, pg: Page) -> bool {
+    pg.hold();
     match qsl_desk::post_("queue", &json!({ "calls": calls })).await {
         Err(e) => {
             say(e.message, Tone::Bad);
@@ -100,7 +102,13 @@ pub async fn queue(calls: Vec<String>, pg: Page) -> bool {
                     )
                 })
                 .collect();
-            let words = format!("{n} card{} to write.", if n == 1 { "" } else { "s" });
+            let words = match (n, calls.as_slice()) {
+                (1, [call]) => format!("{call} is under To write."),
+                _ => format!(
+                    "{n} {} added under To write.",
+                    plural(n as i64, "card", "cards")
+                ),
+            };
             say(
                 if skipped.is_empty() {
                     words
@@ -113,6 +121,22 @@ pub async fn queue(calls: Vec<String>, pg: Page) -> bool {
             true
         }
     }
+}
+
+/// The ticked calls by name: a search may have taken some of them off the screen.
+fn selected(s: &BTreeSet<String>) -> String {
+    let some: Vec<&str> = s.iter().take(8).map(String::as_str).collect();
+    let more = s.len() - some.len();
+    format!(
+        "{} selected: {}{}",
+        s.len(),
+        some.join(", "),
+        if more > 0 {
+            format!(" and {more} more")
+        } else {
+            String::new()
+        }
+    )
 }
 
 #[component]
@@ -130,7 +154,7 @@ fn Station(r: Row, sel: RwSignal<BTreeSet<String>>, selectable: bool) -> impl In
         (false, Some(_)) => Some("No address found"),
         (false, None) => Some("Not looked up yet"),
     };
-    view! { <li class="qsl-row">
+    view! { <li class="qsl-row" data-row=r.call.clone()>
         {selectable.then(|| view! { <input type="checkbox" class="qsl-pick" aria-label=format!("Select {c1}")
             prop:checked=move || sel.get().contains(&c2)
             on:change=move |e| { let on = checked_of(&e); sel.update(|s| { if on { s.insert(c3.clone()); } else { s.remove(&c3); } }); } /> })}
@@ -148,12 +172,13 @@ fn Station(r: Row, sel: RwSignal<BTreeSet<String>>, selectable: bool) -> impl In
                 {address.map(|a| view! { <span class="ss-tag ss-warn">{a}</span> })}
                 {r.moved.is_some().then(|| view! { <span class="ss-tag ss-warn">"Address differs"</span> })}
             </div>
+            {r.away.clone().map(|a| view! { <div class="qsl-small qsl-warn">{a}</div> })}
             <Why list=r.evidence.clone() first_only=true />
             <div class="ss-muted qsl-small">{r.contacts}" "{plural(r.contacts as i64, "contact", "contacts")}": "{r.picks.iter().map(contact_line).collect::<Vec<_>>().join("; ")}</div>
             {(!r.alternates.is_empty()).then(|| view! { <div class="ss-muted qsl-small">"Also there: "{r.alternates.join(", ")}</div> })}
         </div>
         <div class="qsl-actions">
-            {selectable.then(|| { let c = c5.clone(); view! { <button type="button" class="ss-btn ss-btn-primary" on:click=move |_| { let c = c.clone(); spawn_local(async move { queue(vec![c], pg).await; }); }>"Add to queue"</button> } })}
+            {selectable.then(|| { let c = c5.clone(); view! { <button type="button" class="ss-btn ss-btn-primary" on:click=move |_| { let c = c.clone(); spawn_local(async move { queue(vec![c], pg).await; }); }>"Add to write list"</button> } })}
             <button type="button" class="ss-btn" on:click=move |_| spawn_local(snooze(c5.clone(), pg))>"Not now"</button>
         </div>
     </li> }
@@ -217,7 +242,7 @@ pub fn SendTab() -> impl IntoView {
             <label class="qsl-field"><span class="ss-label">"Verdict"</span>
                 <select class="ss-input" on:change=move |e| f.verdict.set(value_of(&e))>
                     <option value="">"Any"</option>
-                    {[("confirmed_yes", "You say they do"), ("replies", "Replies"), ("manager", "Through a manager"), ("probably", "Probably"), ("unknown", "Unknown")].into_iter().map(|(v, l)| view! { <option value=v>{l}</option> }).collect_view()}
+                    {[("confirmed_yes", "You say they do"), ("replies", "Replies"), ("manager", "Through a manager"), ("probably", "Probably"), ("electronic", "Electronic only"), ("unknown", "Unknown")].into_iter().map(|(v, l)| view! { <option value=v>{l}</option> }).collect_view()}
                 </select></label>
             <label class="qsl-field"><span class="ss-label">"Sort"</span>
                 <select class="ss-input" on:change=move |e| f.sort.set(value_of(&e))>
@@ -227,13 +252,14 @@ pub fn SendTab() -> impl IntoView {
                 <input class="ss-input" type="search" placeholder="Call, name or place" on:input=move |e| f.text.set(value_of(&e)) /></label>
         </div>
         {move || { let n = sel.get().len(); (n > 0).then(|| view! { <div class="qsl-bar" role="status">
-            <span>{n}" selected"</span>
-            <button type="button" class="ss-btn ss-btn-primary" on:click=move |_| { let calls: Vec<String> = sel.get_untracked().into_iter().collect(); spawn_local(async move { if queue(calls, pg).await { sel.try_set(BTreeSet::new()); } }); }>"Add "{n}" to queue"</button>
+            <span>{selected(&sel.get())}</span>
+            <button type="button" class="ss-btn ss-btn-primary" on:click=move |_| { let calls: Vec<String> = sel.get_untracked().into_iter().collect(); spawn_local(async move { if queue(calls, pg).await { sel.try_set(BTreeSet::new()); } }); }>"Add "{n}" to write list"</button>
             <button type="button" class="ss-btn" on:click=move |_| sel.set(BTreeSet::new())>"Clear"</button>
         </div> }) }}
         {render(load, move |d| {
             let c = d.counts.clone();
             let hidden = d.hidden.clone();
+            Effect::new(move |_| pg.refocus());
             view! {
                 <p class="ss-muted qsl-small">
                     "DXCC and WAS on paper: "{c.paper_states}" of 50 states ("{c.paper_states_waiting}" more mailed and waiting), "
@@ -245,11 +271,11 @@ pub fn SendTab() -> impl IntoView {
                     <Group title="New state" empty="No station here would give a new state by paper." rows=f.apply(&d.new_state) sel=sel selectable=true />
                     <Group title="New country" empty="No station here would give a new country by paper." rows=f.apply(&d.new_country) sel=sel selectable=true />
                     <Group title="Others who reply direct" empty="Nobody else is known to reply direct." rows=f.apply(&d.others) sel=sel selectable=true />
-                    <Group title="Needs an envelope" empty="No station asks for an envelope or money." rows=f.apply(&d.envelope) sel=sel selectable=false />
+                    <Group title="Asks for more than a postcard" empty="No station asks for an envelope, money or a request online." rows=f.apply(&d.envelope) sel=sel selectable=false />
                 }}
                 {(!hidden.is_empty()).then(|| view! { <details class="ss-panel qsl-panel"><summary>"Not now ("{hidden.len()}")"</summary>
                     <ul class="qsl-list">{hidden.into_iter().map(|h| { let c = h.call.clone(); view! { <li class="qsl-row"><span class="m">{h.call}</span><span class="ss-muted">"hidden until "{h.until}</span>
-                        <button type="button" class="ss-btn" on:click=move |_| { let c = c.clone(); spawn_local(async move { let _ = qsl_desk::put_("snooze", &json!({ "call": c, "kind": "hide", "off": true })).await; pg.changed(); }); }>"Show again"</button></li> } }).collect_view()}</ul></details> })}
+                        <button type="button" class="ss-btn" on:click=move |_| { let c = c.clone(); spawn_local(async move { match qsl_desk::put_("snooze", &json!({ "call": c, "kind": "hide", "off": true })).await { Ok(_) => pg.changed(), Err(e) => say(e.message, Tone::Bad) } }); }>"Show again"</button></li> } }).collect_view()}</ul></details> })}
             }.into_any()
         })}
     }

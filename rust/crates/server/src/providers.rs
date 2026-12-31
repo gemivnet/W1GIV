@@ -181,7 +181,11 @@ impl Qrz {
                 return Ok(text);
             }
             let p = parse_qrz(&text);
-            let error = p.error.unwrap_or_default();
+            // an answer without a page need not say why: then what else it says, never nothing at all
+            let said = |t: Option<String>| t.filter(|t| !t.trim().is_empty());
+            let error = said(p.error)
+                .or_else(|| said(p.message).map(|m| format!("no page, it said: {m}")))
+                .unwrap_or_else(|| "it sent no page and gave no reason".into());
             if again && error.to_ascii_lowercase().contains("session") {
                 *self.key.lock().unwrap() = None;
                 key = self.login(app).await?;

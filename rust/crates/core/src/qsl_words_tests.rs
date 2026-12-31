@@ -666,7 +666,6 @@ const WRITTEN: &[(Said, &[&str])] = &[
             "Only on weekends, log goes to LoTW",
             "LoTW only for contests",
             "Email only for questions about the club",
-            "OQRS only",
             "No eQSL",
             "no bureau cards",
             "not a member of the bureau",
@@ -934,7 +933,6 @@ const SEEN: &[(Said, &[&str])] = &[
             "QRZ, LOTW, EQSL, QSL CARD VIA EMAIL",
             "I PREFER NOT TO DO CARDS, BUT WILL IF YOU NEED",
             "HF QSLS LOTW ONLY, EME QSLS 100%",
-            "NO IRCS -OQRS CLUBLOG-",
             "PREFERABLY LOTW, NO IRC PLEASE",
             "PREFERABLY LOTW - NO BUREAU - NO IRC",
         ],
@@ -1002,4 +1000,36 @@ fn texts_the_second_check_found_misread() {
     for text in ["NO ELECTRONIC QSL EXCEPT LOTW", "I AM A MEMBER OF LOTW"] {
         assert!(!refuses_lotw(text), "{text}");
     }
+}
+
+/// Cards asked for online, refusals beside something else, an address written out: what the 2026-12-31 audit found.
+#[test]
+fn online_requests_and_plain_refusals_are_told_apart() {
+    check(
+        &[
+            "OQRS only",
+            "ClubLog OQRS",
+            "NO IRCS -OQRS CLUBLOG-",
+            "LoTW, Direct via OQRS, NO eQSL",
+        ],
+        Said::Online,
+    );
+    check(
+        &[
+            "NO all sent to QRZ & LOTW / no EQSL and no paper",
+            "I do not send QSL. Please don't either",
+            "I do not send QSL please don't either",
+        ],
+        Said::No,
+    );
+    check(
+        &["12 Invented Rd, Sampletown OK 74000 or BUREAU"],
+        Said::Replies,
+    );
+    check(&["Direct/OQRS Clublog (paypal: ask me)"], Said::Envelope);
+    let via = read_qslmgr("QSL Via ONLY N0CALL ANN Thank you", OWN);
+    assert_eq!(
+        (via.said(), via.manager.as_deref()),
+        (Said::Manager, Some("N0CALL"))
+    );
 }

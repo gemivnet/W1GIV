@@ -99,8 +99,10 @@ pub async fn list() -> ApiResult<Vec<Rig>> {
 pub async fn active() -> ApiResult<Rig> {
     get("/api/rigs/active").await
 }
-pub async fn memories() -> ApiResult<Vec<Value>> {
-    get("/api/rigs/memories").await
+/// Whether the memory library holds anything, without fetching it (megabytes).
+pub async fn any_memories() -> ApiResult<bool> {
+    let l: Vec<Value> = get("/api/rigs/memories?some=1").await?;
+    Ok(!l.is_empty())
 }
 
 /// The live state of one rig ('active' follows the active rig) from the event stream, as a signal.
