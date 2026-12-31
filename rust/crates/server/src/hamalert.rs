@@ -36,8 +36,8 @@ fn login(app: &AppState) -> Result<Login, &'static str> {
     // a name of letters, digits, / and -; nothing that could end the line early or say another command
     let name_ok = (1..=32).contains(&user.len())
         && user
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'/' || b == b'-');
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '/' || c == '-');
     if !name_ok {
         return Err("the HamAlert username can hold only letters, digits, / and -");
     }
