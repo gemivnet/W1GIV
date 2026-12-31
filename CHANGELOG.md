@@ -1,5 +1,11 @@
 # w1giv
 
+## 1.19.2
+
+### Patch Changes
+
+- 6bf6d23: The QSL Cards pages answer about ten times faster: what they are made from is kept until something in it changes, and the license files are read before the page is opened, after a start and when a new license build comes.
+
 ## 1.19.1
 
 ### Patch Changes
