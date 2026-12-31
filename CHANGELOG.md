@@ -1,5 +1,11 @@
 # w1giv
 
+## 1.19.1
+
+### Patch Changes
+
+- 7efdcf2: New look (Stylesheet 2.0): raised cards and side list, the library's search box, tabs and menus. Controls stay where they were.
+
 ## 1.19.0
 
 ### Minor Changes
