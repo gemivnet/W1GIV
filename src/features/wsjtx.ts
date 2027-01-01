@@ -4,6 +4,7 @@
 // the main log, and sends Reply (answer a CQ, as a double-click would), Halt Tx and Free Text back to the instance.
 // Messages are Qt QDataStream, big-endian: magic 0xadbccbda, schema, type, id, then the type's fields
 // (NetworkMessage.hpp in the WSJT-X source).
+import { gridToLatLon, pathTo } from '../geo.js';
 import { rustOwns } from '../owns.js';
 import { answerSpot, cqSpot } from './digital/bands.js';
 import { cqNext, newestCaller, type CqRun } from './cqrun.js';
@@ -2133,7 +2134,10 @@ export class Hub {
         /** The oldest decode the server still holds: the page drops anything older (cleared, or trimmed). */
         firstSeq: i.decodes[0]?.seq ?? null,
         // name and place of every call in the last 200 decodes (filled in as lookups finish, so sent whole each time)
-        who: Object.fromEntries([...new Set(i.decodes.slice(-200).map((d) => d.call).filter((c): c is string => !!c))].map((c) => [c, this.whoFor(c)]).filter(([, w]) => w)), lastSeq: i.decodes.at(-1)?.seq ?? since, logged: i.logged,
+        who: Object.fromEntries([...new Set(i.decodes.slice(-200).map((d) => d.call).filter((c): c is string => !!c))].map((c) => {
+          const w = this.whoFor(c);
+          return [c, w && heardIn(w, i.decodes.slice(-200).findLast((d) => d.call === c && d.grid)?.grid ?? undefined)] as const;
+        }).filter(([, w]) => w)), lastSeq: i.decodes.at(-1)?.seq ?? since, logged: i.logged,
         // who called us on this band in the last 10 minutes, newest first
         callers: [...i.addressed.values()].filter((c) => c.band === band && now - c.at < CALLED_MS && !this.ignoredOf(i, c.call, c.band)).sort((a, b) => b.at - a.at).slice(0, 12)
           .map((c) => ({ call: c.call, at: new Date(c.at).toISOString(), utc: c.utc, snr: c.snr, message: c.message })),
@@ -2445,7 +2449,10 @@ export const wsjtx: Feature = {
         const calls = (url.searchParams.get('calls') ?? '').toUpperCase().split(',').map((c) => c.trim()).filter((c) => /^[A-Z0-9/]{3,15}$/.test(c)).slice(0, 300);
         const hub = hubFor(log, cfg);
         const out: Record<string, Who> = {};
-        for (const c of new Set(calls)) { const w = hub.whoFor(c); if (w) out[c] = w; }
+        for (const c of new Set(calls)) {
+          const w = hub.whoFor(c);
+          if (w) out[c] = heardIn(w, (log.db.prepare("SELECT json_extract(fields, '$.GRIDSQUARE') AS g FROM qsos WHERE call = ? ORDER BY ts DESC LIMIT 1").get(c) as { g?: string | null } | undefined)?.g ?? undefined);
+        }
         return out;
       },
     },
@@ -2618,9 +2625,22 @@ export interface Who { name: string; place: string; /** US state (two letters), 
 /** The name and place of a lookup, or null when it has neither. */
 export function whoOf(l: LookupResult): Who | null {
   const first = l.name ? titleWord(l.name.split(/\s+/)[0]!) : '';
-  const where = l.city && l.state ? `${titleWord(l.city)}, ${l.state}` : l.city ? `${titleWord(l.city)}${l.entity ? `, ${l.entity}` : ''}` : l.state ? `${l.state}${l.entity && l.entity !== 'United States' ? `, ${l.entity}` : ''}` : l.entity ?? '';
+  // a US address on a call from elsewhere (a mail forwarder) is where their mail goes, not where they are
+  const mailDrop = l.country === 'United States' && typeof l.dxcc === 'number' && ![291, 6, 110, 202, 285, 103, 105, 166, 9].includes(l.dxcc);
+  const city = mailDrop ? '' : l.city, state = mailDrop ? '' : l.state;
+  const where = city && state ? `${titleWord(city)}, ${state}` : city ? `${titleWord(city)}${l.entity ? `, ${l.entity}` : ''}` : state ? `${state}${l.entity && l.entity !== 'United States' ? `, ${l.entity}` : ''}` : l.entity ?? '';
   const us = l.dxcc === 291 || l.dxcc === 6 || l.dxcc === 110;
-  return first || where ? { name: first, place: where, ...(us && l.state && /^[A-Z]{2}$/.test(l.state) ? { state: l.state } : {}) } : null;
+  if (!first && !where) return null;
+  const who: Who = { name: first, place: where, ...(us && state && /^[A-Z]{2}$/.test(state) ? { state } : {}) };
+  // not sent to the page: only heardIn reads it
+  const at = !mailDrop && typeof l.lat === 'number' && typeof l.lon === 'number' ? { lat: l.lat, lon: l.lon } : null;
+  return Object.defineProperty(who, 'seen', { value: { at, away: l.entity ?? '' } });
+}
+
+/** The address's city and state are dropped when the square they sent is nowhere near it (a square is 100 by 200 km). */
+export function heardIn(w: Who, grid: string | undefined): Who {
+  const heard = grid ? gridToLatLon(grid) : null, seen = (w as Who & { seen?: { at: { lat: number; lon: number } | null; away: string } }).seen;
+  return heard && seen?.at && pathTo(heard, seen.at).km > 300 ? { name: w.name, place: seen.away } : w;
 }
 
 /** "DAYTON" or "dayton" -> "Dayton"; mixed case is left alone. */

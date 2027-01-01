@@ -471,6 +471,16 @@ impl Hub {
             if !out.contains_key(c)
                 && let Some(w) = self.who_for(c)
             {
+                let grid: Option<String> = self.app.db.ready().and_then(|db| {
+                    db.query_row(
+                        "SELECT json_extract(fields, '$.GRIDSQUARE') FROM qsos WHERE call = ? ORDER BY ts DESC LIMIT 1",
+                        [c],
+                        |r| r.get(0),
+                    )
+                    .ok()
+                    .flatten()
+                });
+                let w = w.heard_in(grid.as_deref());
                 out.insert(c.into(), serde_json::to_value(&w).unwrap_or(Value::Null));
             }
         }

@@ -105,10 +105,23 @@ pub struct Evidence {
 
 #[derive(Debug, Clone)]
 pub struct Mark {
-    /// true: "Does direct QSL"; false: "Does not direct QSL".
+    /// true: "Does direct QSL" or by way of a manager; false: "Does not direct QSL".
     pub yes: bool,
+    /// "Does QSL via manager": the manager's call.
+    pub via: Option<String>,
     pub date: String,
     pub reason: String,
+}
+
+impl Mark {
+    /// What the API calls it: "yes", "no" or "via CALL".
+    pub fn word(&self) -> String {
+        match &self.via {
+            Some(v) => format!("via {v}"),
+            None if self.yes => "yes".into(),
+            None => "no".into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -209,7 +222,9 @@ pub fn judge(f: &Facts) -> Judgement {
             } else {
                 Verdict::ConfirmedNo
             });
-            let mut words = if m.yes {
+            let mut words = if let Some(via) = &m.via {
+                format!("You marked: does QSL via {via}")
+            } else if m.yes {
                 "You marked: does direct QSL".to_string()
             } else {
                 "You marked: does not direct QSL".to_string()
@@ -357,6 +372,10 @@ pub fn judge(f: &Facts) -> Judgement {
         });
     }
     let verdict = verdict.unwrap_or(Verdict::Unknown);
+    // his word on the manager beats what their words name
+    if let Some(v) = f.mark.as_ref().and_then(|m| m.via.clone()) {
+        manager = Some(v);
+    }
     Judgement {
         verdict,
         evidence: ev,

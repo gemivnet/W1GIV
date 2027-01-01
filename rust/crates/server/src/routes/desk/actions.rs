@@ -109,13 +109,18 @@ pub fn mark(cx: &Cx, b: &Body) -> R<Reply> {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .ok();
+    let via = mark.strip_prefix("via ").filter(|v| {
+        (3..=15).contains(&v.len())
+            && v.bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'/')
+    });
     match mark {
         "" => {
             cx.c()
                 .execute("DELETE FROM qsl_marks WHERE call = ?", [&call])?;
             history(cx, &call, "Your mark was cleared", &reason)?;
         }
-        "yes" | "no" => {
+        _ if mark == "yes" || mark == "no" || via.is_some() => {
             // undo puts back the day it was set
             let at = match b.get("date").and_then(Value::as_str) {
                 Some(d) if iso_ms(d).is_some() => d.to_string(),
@@ -128,10 +133,10 @@ pub fn mark(cx: &Cx, b: &Body) -> R<Reply> {
             history(
                 cx,
                 &call,
-                if mark == "no" {
-                    "You marked: does not direct QSL"
-                } else {
-                    "You marked: does direct QSL"
+                &match via {
+                    Some(v) => format!("You marked: does QSL via {v}"),
+                    None if mark == "no" => "You marked: does not direct QSL".into(),
+                    None => "You marked: does direct QSL".into(),
                 },
                 &reason,
             )?;
@@ -141,7 +146,7 @@ pub fn mark(cx: &Cx, b: &Body) -> R<Reply> {
                 [&call],
             )?;
         }
-        _ => return bad("mark is yes, no or empty"),
+        _ => return bad("mark is yes, no, via a manager's call, or empty"),
     }
     Ok(ok(json!({
         "call": call, "mark": mark,

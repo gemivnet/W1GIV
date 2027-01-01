@@ -728,13 +728,14 @@ fn qsl_date(d: Option<&String>) -> String {
 }
 
 fn pull_book(svc: &Svc, st: &Station, key: &str) -> Res<(i64, i64, i64)> {
-    // "since2": every log reads all its confirmations once more, for the states (`take_state`)
-    let state_key = format!("qrz.{}.since2", st.id);
+    // "since3": every log reads all its confirmations once more, for the states (`take_state`)
+    let state_key = format!("qrz.{}.since3", st.id);
     let since = svc.get_state(&state_key).filter(|s| !s.is_empty());
     let run_day = super::common::today();
     let option = match &since {
         Some(s) => format!("MODSINCE:{s};STATUS:CONFIRMED;TYPE:ADIF"),
-        None => "STATUS:CONFIRMED;TYPE:ADIF".to_string(),
+        // QRZ answers "no records" to STATUS:CONFIRMED;TYPE:ADIF (2027-01-01); ADIF is what it sends anyway
+        None => "STATUS:CONFIRMED".to_string(),
     };
     let r = qrz_post(svc, key, &[("ACTION", "FETCH"), ("OPTION", &option)])?;
     if is_auth(&r) {

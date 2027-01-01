@@ -474,7 +474,7 @@ pub fn marks(w: &World) -> Value {
         all.into_iter()
             .map(|(call, m)| {
                 json!({
-                    "call": call, "mark": if m.yes { "yes" } else { "no" }, "reason": m.reason,
+                    "call": call, "mark": m.word(), "reason": m.reason,
                     "date": m.date.chars().take(10).collect::<String>(),
                     "name": w.looks.get(call).map(|l| l.field("name")).unwrap_or_default(),
                 })

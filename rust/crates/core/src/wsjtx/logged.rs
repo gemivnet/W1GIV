@@ -331,6 +331,28 @@ pub struct Who {
     /// US state (two letters), for WAS.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// Where the callbook puts them, and what to call them when they are on the air from somewhere else.
+    #[serde(skip)]
+    pub at: Option<(f64, f64)>,
+    #[serde(skip)]
+    pub away: String,
+}
+
+/// How far from its callbook address a station can be and still be "at" it: a 4 character square is 100 by 200 km.
+const AWAY_KM: f64 = 300.0;
+
+impl Who {
+    /// The address's city and state are dropped when the square they sent is nowhere near it.
+    pub fn heard_in(mut self, grid: Option<&str>) -> Who {
+        let heard = grid.and_then(crate::geo::grid_to_lat_lon);
+        if let (Some(a), Some((lat, lon))) = (heard, self.at)
+            && crate::geo::path_to(a, crate::geo::LatLon { lat, lon }).km > AWAY_KM
+        {
+            self.place = self.away.clone();
+            self.state = None;
+        }
+        self
+    }
 }
 
 /// What [`who_of`] reads of a lookup.
@@ -341,6 +363,9 @@ pub struct LookupName<'a> {
     pub state: Option<&'a str>,
     pub entity: Option<&'a str>,
     pub dxcc: Option<f64>,
+    pub country: Option<&'a str>,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
 }
 
 /// "DAYTON" or "dayton" is "Dayton"; mixed case is left alone.
@@ -365,7 +390,16 @@ pub fn who_of(l: &LookupName) -> Option<Who> {
         x.filter(|s| !s.is_empty())
     }
     let first = some(l.name).map_or_else(String::new, |n| title_word(split_ws(n)[0]));
-    let (city, state) = (some(l.city), some(l.state));
+    // a US address on a call from elsewhere (a mail forwarder) is where their mail goes, not where they are
+    let mail_drop = l.country == Some("United States")
+        && l.dxcc.is_some_and(|d| {
+            ![291.0, 6.0, 110.0, 202.0, 285.0, 103.0, 105.0, 166.0, 9.0].contains(&d)
+        });
+    let (city, state) = if mail_drop {
+        (None, None)
+    } else {
+        (some(l.city), some(l.state))
+    };
     let place = match (city, state) {
         (Some(c), Some(s)) => format!("{}, {s}", title_word(c)),
         (Some(c), None) => {
@@ -386,5 +420,41 @@ pub fn who_of(l: &LookupName) -> Option<Who> {
         name: first,
         place,
         state: two.filter(|_| us).map(str::to_string),
+        at: if mail_drop { None } else { l.lat.zip(l.lon) },
+        away: l.entity.unwrap_or("").to_string(),
     })
+}
+
+#[cfg(test)]
+mod place_tests {
+    use super::*;
+
+    #[test]
+    fn a_mail_drop_or_a_far_square_gives_no_city() {
+        let mail = who_of(&LookupName {
+            city: Some("MIAMI"),
+            state: Some("FL"),
+            entity: Some("Venezuela"),
+            dxcc: Some(148.0),
+            country: Some("United States"),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!((mail.place.as_str(), mail.state), ("Venezuela", None));
+        let home = who_of(&LookupName {
+            city: Some("Denver"),
+            state: Some("CO"),
+            entity: Some("United States"),
+            dxcc: Some(291.0),
+            country: Some("United States"),
+            lat: Some(39.7),
+            lon: Some(-105.0),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(home.clone().heard_in(Some("DM79")).place, "Denver, CO");
+        assert_eq!(home.clone().heard_in(None).place, "Denver, CO");
+        let away = home.heard_in(Some("CN87"));
+        assert_eq!((away.place.as_str(), away.state), ("United States", None));
+    }
 }

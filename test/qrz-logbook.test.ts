@@ -229,7 +229,7 @@ test('confirmations: matched by log id, else by call, band, mode group and time;
   const q0 = fakeQrz();
   await qrzSync(cfg, log, { ...fast, fetchImpl: q0.impl, now: () => new Date('2025-03-05T12:00:00Z') });
   // the first pull asks for everything confirmed, later ones only what changed since the last good pull
-  assert.equal(q0.calls.find((x) => x.action === 'FETCH' && x.key === KEY_HOME)!.option, 'STATUS:CONFIRMED;TYPE:ADIF');
+  assert.equal(q0.calls.find((x) => x.action === 'FETCH' && x.key === KEY_HOME)!.option, 'STATUS:CONFIRMED');
   const idA = log.qso(a.id)!.qrz_logid!;
   const before = log.countQsos();
   const confirmed = {
@@ -270,7 +270,7 @@ test('a cut-off confirmation pull keeps the watermark, so the next run asks agai
   log.addQso(rec(), 'import');
   const confirmed = { [KEY_HOME]: [{ CALL: 'K1ZZZ', QSO_DATE: '20250301', TIME_ON: '1500', BAND: '20M', MODE: 'CW', APP_QRZLOG_STATUS: 'C' }] };
   await qrzSync(cfg, log, { ...fast, fetchImpl: fakeQrz({ confirmed, fetchCount: 5 }).impl });
-  assert.equal(log.getState('qrz.home.since2'), undefined);
+  assert.equal(log.getState('qrz.home.since3'), undefined);
 });
 
 test('archive station uploads its old QSOs; an unlinked station sends nothing', async () => {

@@ -725,7 +725,11 @@ pub fn load(cx: &Cx) -> R<World> {
             Ok((
                 r.get::<_, String>(0)?,
                 Mark {
-                    yes: r.get::<_, String>(1)? == "yes",
+                    yes: r.get::<_, String>(1)? != "no",
+                    via: r
+                        .get::<_, String>(1)?
+                        .strip_prefix("via ")
+                        .map(str::to_string),
                     reason: r.get(2)?,
                     date: r.get(3)?,
                 },

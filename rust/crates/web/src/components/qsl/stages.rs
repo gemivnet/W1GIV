@@ -240,7 +240,7 @@ fn More(c: Card, open: RwSignal<bool>) -> impl IntoView {
             Box::new(move || {
                 spawn_local(set_mark(
                     call.get_value(),
-                    "no",
+                    "no".into(),
                     "No card back".into(),
                     pg.tick,
                 ))

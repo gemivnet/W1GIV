@@ -14,6 +14,7 @@ fn words(w: &str) -> Facts {
 }
 fn mark(yes: bool) -> Option<Mark> {
     Some(Mark {
+        via: None,
         yes,
         date: "2026-03-01T00:00:00.000Z".into(),
         reason: String::new(),

@@ -75,7 +75,10 @@ fn meter(x: &Meter) -> Value {
 }
 
 /// Everything about one instance but the names of its calls.
-fn instance(i: &Instance, since: f64, now: f64, no_audio: Option<f64>) -> (Value, Vec<String>) {
+/// A call heard, with the square it sent last.
+type Heard = (String, Option<String>);
+
+fn instance(i: &Instance, since: f64, now: f64, no_audio: Option<f64>) -> (Value, Vec<Heard>) {
     let band = i.status.as_ref().map(|s| band_of(s.dial_hz));
     #[allow(clippy::cast_precision_loss)]
     let new: Vec<Value> = i
@@ -91,6 +94,18 @@ fn instance(i: &Instance, since: f64, now: f64, no_audio: Option<f64>) -> (Value
             calls.push(c.clone());
         }
     }
+    // the square each one sent last
+    let calls: Vec<Heard> = calls
+        .into_iter()
+        .map(|c| {
+            let grid = i.decodes[last..]
+                .iter()
+                .rev()
+                .filter(|d| d.call.as_ref() == Some(&c))
+                .find_map(|d| d.grid.clone());
+            (c, grid)
+        })
+        .collect();
     let callers: Vec<Value> = decodes::callers(i, band.as_deref(), now)
         .into_iter()
         .filter(|c| now - c.at < CALLED_MS)
@@ -201,7 +216,7 @@ impl Hub {
             listed.sort_by(|&a, &b| {
                 whole(i.slots[b].inst.last_seen).cmp(&whole(i.slots[a].inst.last_seen))
             });
-            let (instances, calls): (Vec<Value>, Vec<Vec<String>>) = listed
+            let (instances, calls): (Vec<Value>, Vec<Vec<Heard>>) = listed
                 .iter()
                 .map(|&k| instance(&i.slots[k].inst, since, cx.now, no_audio))
                 .unzip();
@@ -218,8 +233,9 @@ impl Hub {
         };
         for (inst, calls) in instances.iter_mut().zip(calls.drain(..)) {
             let mut who = Map::new();
-            for c in calls {
+            for (c, grid) in calls {
                 if let Some(w) = self.who_for(&c) {
+                    let w = w.heard_in(grid.as_deref());
                     who.insert(c, serde_json::to_value(&w).unwrap_or(Value::Null));
                 }
             }

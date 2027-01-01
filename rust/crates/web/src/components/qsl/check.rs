@@ -66,8 +66,8 @@ fn Ask_(r: Row) -> impl IntoView {
             <Why list=r.evidence.clone() />
         </div>
         <div class="qsl-actions">
-            <button type="button" class="ss-btn" aria-label=format!("Does not direct QSL, {}", r.call) on:click=move |_| { pg.hold(); spawn_local(set_mark(c1.clone(), "no", note.clone(), done)); }>"Does not direct QSL"</button>
-            <button type="button" class="ss-btn" aria-label=format!("They do reply, {}", r.call) on:click=move |_| { pg.hold(); spawn_local(set_mark(c2.clone(), "yes", String::new(), done)); }>"They do reply"</button>
+            <button type="button" class="ss-btn" aria-label=format!("Does not direct QSL, {}", r.call) on:click=move |_| { pg.hold(); spawn_local(set_mark(c1.clone(), "no".into(), note.clone(), done)); }>"Does not direct QSL"</button>
+            <button type="button" class="ss-btn" aria-label=format!("They do reply, {}", r.call) on:click=move |_| { pg.hold(); spawn_local(set_mark(c2.clone(), "yes".into(), String::new(), done)); }>"They do reply"</button>
             <button type="button" class="ss-btn" aria-label=format!("Ask me later, {}", r.call) on:click=move |_| { pg.hold(); spawn_local(later(c3.clone(), pg)); }>"Ask me later"</button>
         </div>
     </li> }
@@ -100,7 +100,7 @@ fn MarkItem(m: MarkRow) -> impl IntoView {
                 <button type="button" class="linkbtn m qsl-call" on:click=move |_| pg.station.set(Some(c0.clone()))>{m.call.clone()}</button>
                 <Qrz call=m.call.clone() />
                 <span>{m.name.clone()}</span>
-                <span class=if m.mark == "no" { "ss-tag ss-bad" } else { "ss-tag ss-good" }>{if m.mark == "no" { "Does not direct QSL" } else { "Does direct QSL" }}</span>
+                <span class=if m.mark == "no" { "ss-tag ss-bad" } else { "ss-tag ss-good" }>{if m.mark == "no" { "Does not direct QSL".to_string() } else if let Some(v) = m.mark.strip_prefix("via ") { format!("Does QSL via {v}") } else { "Does direct QSL".to_string() }}</span>
                 <span class="ss-muted m">{m.date.clone()}</span>
             </div>
             <label class="qsl-field"><span class="ss-label">"Reason"</span>

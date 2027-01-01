@@ -497,6 +497,17 @@ async fn marks_are_his_alone_and_can_be_undone() {
         "confirmed_yes"
     );
     assert!(calls(&d.get("send").await["newState"]).contains(&"W4NOC"));
+    // by way of a manager: the mark names them, and undo hands the same word back
+    d.ok(
+        "PUT",
+        "mark",
+        json!({ "call": "W4NOC", "mark": "via K1ABC" }),
+    )
+    .await;
+    let r = d
+        .ok("PUT", "mark", json!({ "call": "W4NOC", "mark": "yes" }))
+        .await;
+    assert_eq!(r["previous"]["mark"], "via K1ABC");
     d.ok("PUT", "mark", json!({ "call": "W4NOC", "mark": "" }))
         .await;
     assert_eq!(d.get("marks").await, json!([]));
@@ -505,7 +516,7 @@ async fn marks_are_his_alone_and_can_be_undone() {
             .as_array()
             .unwrap()
             .len(),
-        3
+        5
     );
     // ask me later, and back
     d.ok("PUT", "snooze", json!({ "call": "W4NOC", "kind": "ask" }))

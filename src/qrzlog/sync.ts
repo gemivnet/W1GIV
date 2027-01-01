@@ -246,11 +246,12 @@ function takeState(log: Log, id: number, rec: Record<string, string>, now: Date)
 }
 
 async function pullBook(log: Log, st: Station, key: string, fetchImpl: typeof fetch | undefined, now: () => Date) {
-  // 'since2': every log reads all its confirmations once more, for the states (takeState)
-  const stateKey = `qrz.${st.id}.since2`;
+  // 'since3': every log reads all its confirmations once more, for the states (takeState)
+  const stateKey = `qrz.${st.id}.since3`;
   const since = log.getState(stateKey);
   const runDay = now().toISOString().slice(0, 10);
-  const option = since ? `MODSINCE:${since};STATUS:CONFIRMED;TYPE:ADIF` : 'STATUS:CONFIRMED;TYPE:ADIF';
+  // QRZ answers "no records" to STATUS:CONFIRMED;TYPE:ADIF (2027-01-01); ADIF is what it sends anyway
+  const option = since ? `MODSINCE:${since};STATUS:CONFIRMED;TYPE:ADIF` : 'STATUS:CONFIRMED';
   const r = await qrzPost(key, { ACTION: 'FETCH', OPTION: option }, fetchImpl);
   if (isAuth(r)) throw new Error(`QRZ refused the API key for ${st.id} on the confirmation pull`);
   const empty = r.records.length === 0 && (r.count === 0 || /no (records|results|qsos)|nothing/i.test(r.reason ?? ''));
@@ -320,7 +321,7 @@ export function qrzStatus(cfg: Config, log: Log, running = false) {
         /** QRZ records still to delete (a QSO deleted, moved or busted); a book that is no longer linked never sends them. */
         pendingDeletes: (log.db.prepare('SELECT COUNT(*) n FROM qrz_deletes WHERE station = ?').get(s.id) as { n: number }).n,
         book: parse<BookInfo>(`qrz.${s.id}.book`),
-        since: log.getState(`qrz.${s.id}.since2`) ?? null,
+        since: log.getState(`qrz.${s.id}.since3`) ?? null,
         lastRun: last,
         lastError: last?.error ?? null,
       };
