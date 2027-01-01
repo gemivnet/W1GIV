@@ -68,6 +68,7 @@ pub fn record_tx_start(inst: &mut Instance, next: &Status, now: f64) {
             df: next.tx_df,
             at: now,
         });
+        inst.sent_on = Some((next.dial_hz, next.mode.clone()));
         if inst.sent.len() > 8 {
             inst.sent.remove(0);
         }
@@ -210,7 +211,7 @@ pub fn watch_tries(
     let tail = w[w.len() - 1].as_str();
     // the opening call has its own number of tries
     let limit = if is_final(tail) {
-        1 // our RR73 or 73 goes out once, whatever the number of tries is (2027-01-01)
+        1 // our RR73 or 73 goes out once a go, whatever the number of tries is (2027-01-01)
     } else if w.len() == 2 || is_real_grid(tail) {
         first
     } else {

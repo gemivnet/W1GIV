@@ -420,6 +420,10 @@ pub struct Instance {
     pub notice: Option<Notice>,
     pub notices: Vec<Notice>,
     pub sent: Vec<Sent>,
+    /// The dial and the mode the last of `sent` went out on.
+    pub sent_on: Option<(f64, String)>,
+    /// When the queued station was last let go to be called: its call may still be on its way.
+    pub released_at: Option<f64>,
     /// When the dial last moved to another band.
     pub band_since: Option<f64>,
     pub tx_acc: Option<TxAcc>,

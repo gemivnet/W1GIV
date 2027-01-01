@@ -2,10 +2,10 @@
 //! way (`answer`, `answerClick`, `sendAnswer` and `clearSpot` of the TypeScript's Hub).
 
 use super::act::Outgoing;
-use super::queue::{Queued, exchange_with, working_with};
+use super::queue::{Queued, ended, exchange_with, working_with};
 use super::slot::{NO_START, TOO_LATE, band_of, into_slot, whole_by};
 use super::spot::answer_spot;
-use super::text::{bare, ends_73, has_73_word, opens_with_grid, split_ws};
+use super::text::{bare, ends_73, has_73_word, is_r_report, opens_with_grid, split_ws};
 use super::types::{Answered, Asked, DecodeOut, Instance, Level, Status, WConfigure};
 use crate::jsutil;
 use std::collections::VecDeque;
@@ -201,7 +201,12 @@ pub fn answer(inst: &mut Instance, d: &DecodeOut, marks: Marks, now: f64) -> Ans
         again.message = format!("{trimmed} ");
         out.sends.push_back(Outgoing::Reply(again));
     }
-    out.enable_watch = Some(call);
+    // after our RR73 WSJT-X has its CQ picked until it takes the Reply: with Enable Tx pressed it would call CQ
+    let rr73_out = inst.sent.last().is_some_and(|s| ended(&s.message, &call))
+        && split_ws(trimmed).last().is_some_and(|x| is_r_report(x));
+    if !rr73_out {
+        out.enable_watch = Some(call);
+    }
     out
 }
 

@@ -128,7 +128,7 @@ pub fn cq_next(
     let over = if kind == "73" {
         true
     } else if kind == "RR73" || kind == "RRR" {
-        // in our next slot: whatever they send in theirs, our RR73 is not sent again by itself
+        // in our next slot, unless they asked for our RR73 again: then that goes first (contact.rs `rr73_again`)
         match theirs {
             Some(t) if t.at > at => true,
             _ => now >= slot + 2.0 * p + 300.0 && (!st.decoding || now > slot + 2.0 * p + 2500.0),

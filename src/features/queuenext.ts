@@ -44,7 +44,7 @@ export function contactOn(inst: Instance, now: number): boolean {
   const st = inst.status;
   if (!st) return true;
   if (st.transmitting || st.txEnabled) return true;
-  // our RR73 ends it: it is not sent again, and their 73 is not waited for (2027-01-01)
+  // our RR73 ends it: their 73 is not waited for (2027-01-01)
   return !!inst.wait && !inst.wait.replied && now <= inst.wait.until && !FINAL.test(words(inst.wait.last).at(-1) ?? '');
 }
 /** A message of ours that ends our contact with `dx`. */

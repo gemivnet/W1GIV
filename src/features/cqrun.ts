@@ -33,7 +33,7 @@ export function cqNext(inst: Instance, run: CqRun, now: number, recent: (call: s
   let over: boolean;
   if (kind === '73') over = true;
   else if (kind === 'RR73' || kind === 'RRR') {
-    // in our next slot: whatever they send in theirs, our RR73 is not sent again by itself
+    // in our next slot, unless they asked for our RR73 again: then that goes first (wsjtx.ts rr73Again)
     over = theirs && theirs.at > at ? true
       : now >= slot + 2 * P + 300 && (!st.decoding || now > slot + 2 * P + 2500);
   } else over = run.gaveUp === to || (!!inst.wait && inst.wait.dx === to && !inst.wait.replied && now > inst.wait.until);

@@ -9,7 +9,8 @@ use super::cqrun::RunAsked;
 use super::queue::{ended, exchange_with};
 use super::slot::band_of;
 use super::text::{
-    bare, is_any_report, is_final, is_grid, opens_qso, opens_with_grid, split_ws, words,
+    bare, is_any_report, is_final, is_grid, is_r_report, opens_qso, opens_with_grid, split_ws,
+    words,
 };
 use super::types::{
     Asked, AutoReplies, Decode, DecodeOut, Instance, Level, Passed, Status, Untouched,
@@ -219,9 +220,9 @@ fn wait_reply(
         return WaitReply::Done;
     }
     if ours {
-        // our RR73 is not sent again by itself (2027-01-01); the page offers it
+        // it goes out once more at most ([`rr73_again`]); after that the page offers it
         let text = format!(
-            "{call} sent {theirs} again: they may not have your RR73. It is not repeated unless you pick them up."
+            "{call} sent {theirs} again: they may still need your RR73. Nothing more goes out unless you pick them up."
         );
         inst.note(now, text, None);
         return WaitReply::Done;
@@ -253,6 +254,77 @@ fn wait_reply(
     WaitReply::Reply {
         note: format!("{call} answered ({}): replying.", jsutil::trim(message)),
     }
+}
+
+/// They send their R-report again after our RR73, so they did not copy it: it goes out once more by itself, and only
+/// once (the operator, 2027-01-01). Only while that RR73 is the last thing we sent, Tx is off, and nothing was stopped,
+/// answered, queued or retuned since; in a CQ run before the next CQ is asked for. Returns what to tell him.
+fn rr73_again(
+    inst: &mut Instance,
+    call: &str,
+    message: &str,
+    utc: &str,
+    env: &LateEnv,
+    attended: bool,
+    now: f64,
+) -> Option<String> {
+    let st = inst.status.as_ref()?;
+    let theirs = last_of(message);
+    let rogers = |m: &str| ended(m, call) && last_of(m) != "73";
+    let at = inst.sent.last().filter(|s| rogers(&s.message))?.at;
+    let times = inst
+        .sent
+        .iter()
+        .rev()
+        .filter(|s| bare(split_ws(&s.message)[0]) == call)
+        .take_while(|s| rogers(&s.message))
+        .count();
+    let p = st.period_ms();
+    let since = |t: Option<f64>| t.is_some_and(|t| t >= at);
+    let auto = auto_count(inst, call);
+    let go = is_r_report(&theirs)
+        && times == 1
+        // their next two turns, not a late decode of the one our RR73 answered
+        && now - at > p
+        && now - at <= 4.0 * p + 3_000.0
+        && !st.transmitting
+        && !st.tx_enabled
+        && bare(&st.dx_call) == call
+        && env.stop_at < at
+        && !since(inst.stopped_at)
+        && !since(inst.no_cold_at)
+        && inst
+            .sent_on
+            .as_ref()
+            .is_some_and(|(hz, mode)| (st.dial_hz - hz).abs() <= 100.0 && st.mode == *mode)
+        // his click goes first, also while it still waits for its slot or for the signal to move
+        && env.replied_at < at
+        && !since(inst.released_at)
+        && !since(inst.answered.as_ref().map(|a| a.at))
+        && inst.queued.is_none()
+        && inst
+            .run
+            .as_ref()
+            .is_none_or(|r| r.asked == RunAsked::Answer && !r.left(call))
+        && inst.answered_utc.as_deref() != Some(utc)
+        && env.held.as_deref().is_none_or(str::is_empty)
+        && attended
+        && auto < MAX_AUTO_REPLIES;
+    if !go {
+        return None;
+    }
+    inst.auto_replies = Some(AutoReplies {
+        dx: call.into(),
+        n: auto + 1,
+    });
+    inst.answered_utc = Some(utc.into());
+    if let Some(w) = inst.wait.as_mut().filter(|w| w.dx == call) {
+        w.replied = true;
+    }
+    answering(inst, now); // the run's next CQ waits for it
+    Some(format!(
+        "{call} sent {theirs} again: sending RR73 once more."
+    ))
 }
 
 /// When an answer the server sends a moment later was decided.
@@ -301,7 +373,7 @@ fn late_answer(
         .stop_at
         .max(inst.stopped_at.unwrap_or(f64::NEG_INFINITY));
     let no_cold = inst.no_cold_at.unwrap_or(f64::NEG_INFINITY);
-    // ended with our RR73 or 73: nothing of it is sent again by itself
+    // ended with our RR73 or 73: only [`rr73_again`] sends any of it again
     let over = inst
         .sent
         .iter()
@@ -554,6 +626,13 @@ pub fn react(inst: &mut Instance, env: &LateEnv, now: f64) -> React {
     };
     let there = attended(inst, env, now);
     back_to_called(inst, &call, &x.d.message, &x.utc, env, now);
+    if let Some(note) = rr73_again(inst, &bare(&call), &x.d.message, &x.utc, env, there, now) {
+        return React::Reply {
+            d: Box::new(x),
+            note,
+            decided,
+        };
+    }
     match wait_reply(inst, &call, &x.d.message, there, now) {
         WaitReply::No => {}
         WaitReply::Done => return React::Nothing,
