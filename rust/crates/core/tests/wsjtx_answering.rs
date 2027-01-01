@@ -459,7 +459,10 @@ fn our_rr73_ends_the_contact() {
     sent_last(&mut i, "K1ABC N0CALL RR73", T);
     assert!(!contact_on(&i, T + 1.0), "their 73 is not waited for");
     addressed(&mut i, "K1ABC", "N0CALL K1ABC R-05", T + 15_000.0);
-    assert!(!contact_on(&i, T + 15_001.0), "nor is it sent again");
+    assert!(
+        !contact_on(&i, T + 15_001.0),
+        "nor does their asking again hold up a queued station"
+    );
 }
 
 #[test]
@@ -720,4 +723,240 @@ fn the_station_called_goes_first_when_another_is_decoded_before_it() {
             "another period",
         );
     }
+}
+
+/// Our RR73 to K1ABC began 27 s ago, Tx is off, and it sends its R-report again.
+fn asks_again() -> Instance {
+    let mut i = inst(T);
+    i.status.as_mut().unwrap().dx_call = "K1ABC".into();
+    for (m, ago) in [
+        ("K1ABC N0CALL -07", 57_000.0),
+        ("K1ABC N0CALL RR73", 27_000.0),
+    ] {
+        i.sent.push(Sent {
+            utc: String::new(),
+            message: m.into(),
+            df: 1500,
+            at: T - ago,
+        });
+    }
+    i.sent_on = Some((14_074_000.0, "FT8".into()));
+    i.tried.insert("K1ABC|20M".into(), T - 27_000.0);
+    i.decodes.push(heard("N0CALL K1ABC R-05", T));
+    i
+}
+
+fn replied(i: &mut Instance, e: &LateEnv, now: f64) -> bool {
+    matches!(react(i, e, now), React::Reply { .. })
+}
+
+/// 2027-01-01: they sent their R-report again, never having copied our RR73, and nothing went out.
+#[test]
+fn our_rr73_goes_out_once_more_when_they_send_their_r_report_again() {
+    let e = env(T - 60_000.0);
+    let mut i = asks_again();
+    assert!(replied(&mut i, &e, T));
+    assert_eq!(
+        react(&mut i, &e, T + 500.0),
+        React::Nothing,
+        "the same period decoded twice"
+    );
+    // the wait the server left after our RR73 does not answer it a second time
+    let mut i = asks_again();
+    i.wait = Some(Wait {
+        dx: "K1ABC".into(),
+        since: T - 14_000.0,
+        until: T + 19_000.0,
+        last: "K1ABC N0CALL RR73".into(),
+        replied: false,
+    });
+    assert!(replied(&mut i, &e, T));
+    assert!(i.wait.is_none_or(|w| w.replied));
+    // in a CQ run too, before the next CQ is asked for
+    let mut i = asks_again();
+    i.run = Some(run());
+    i.run.as_mut().unwrap().asked = RunAsked::Answer;
+    assert!(replied(&mut i, &e, T));
+    assert_eq!(i.run.as_ref().unwrap().asked_at, T, "the CQ waits for it");
+}
+
+#[test]
+fn our_rr73_is_sent_again_only_when_all_of_it_holds() {
+    let sent = |m: &str, ago: f64| Sent {
+        utc: String::new(),
+        message: m.into(),
+        df: 1500,
+        at: T - ago,
+    };
+    let e = env(T - 120_000.0);
+    type Edit<'a> = (&'a str, Box<dyn Fn(&mut Instance, &mut LateEnv)>);
+    let edits: Vec<Edit> = vec![
+        (
+            "sent twice already",
+            Box::new(move |i, _| i.sent.insert(1, sent("K1ABC N0CALL RR73", 42_000.0))),
+        ),
+        (
+            "we called somebody else since",
+            Box::new(move |i, _| i.sent.push(sent("W9XYZ N0CALL DM79", 20_000.0))),
+        ),
+        (
+            "our 73, not RR73",
+            Box::new(|i, _| i.sent[1].message = "K1ABC N0CALL 73".into()),
+        ),
+        ("a Halt since", Box::new(|_, e| e.stop_at = T - 5_000.0)),
+        (
+            "stopped since",
+            Box::new(|i, _| i.stopped_at = Some(T - 5_000.0)),
+        ),
+        (
+            "Stop CQ since",
+            Box::new(|i, _| i.no_cold_at = Some(T - 5_000.0)),
+        ),
+        (
+            "another station in the DX box",
+            Box::new(|i, _| i.status.as_mut().unwrap().dx_call = "W9XYZ".into()),
+        ),
+        (
+            "something was answered since",
+            Box::new(|i, _| {
+                i.answered = Some(w1giv_core::wsjtx::types::Answered {
+                    call: "W9XYZ".into(),
+                    at: T - 2_000.0,
+                })
+            }),
+        ),
+        (
+            "Tx on",
+            Box::new(|i, _| i.status.as_mut().unwrap().tx_enabled = true),
+        ),
+        (
+            "transmitting",
+            Box::new(|i, _| i.status.as_mut().unwrap().transmitting = true),
+        ),
+        (
+            "the dial moved since",
+            Box::new(|i, _| i.status.as_mut().unwrap().dial_hz = 14_090_000.0),
+        ),
+        (
+            "another mode",
+            Box::new(|i, _| i.status.as_mut().unwrap().mode = "FT4".into()),
+        ),
+        (
+            "a click since, still on its way",
+            Box::new(|_, e| e.replied_at = T - 500.0),
+        ),
+        (
+            "held",
+            Box::new(|_, e| e.held = Some("the noise scan".into())),
+        ),
+        (
+            "nobody there",
+            Box::new(|_, e| e.replied_at = T - 600_001.0),
+        ),
+        (
+            "four times already",
+            Box::new(|i, _| i.auto_replies = replies(4)),
+        ),
+        (
+            "the next CQ is asked for",
+            Box::new(|i, _| {
+                i.run = Some(run());
+                i.run.as_mut().unwrap().asked = RunAsked::Cq;
+            }),
+        ),
+        (
+            "a plain report",
+            Box::new(|i, _| i.decodes[0].d.message = "N0CALL K1ABC -05".into()),
+        ),
+        (
+            "their 73",
+            Box::new(|i, _| i.decodes[0].d.message = "N0CALL K1ABC 73".into()),
+        ),
+    ];
+    for (why, edit) in edits {
+        let (mut i, mut e) = (asks_again(), e.clone());
+        edit(&mut i, &mut e);
+        assert!(!replied(&mut i, &e, T), "{why}");
+    }
+    // the station he queued goes first
+    let mut i = asks_again();
+    let d = heard("CQ W9XYZ EN34", T - 5_000.0);
+    w1giv_core::wsjtx::answer::queue(&mut i, &d, "W9XYZ", "20M", T, T);
+    assert!(!replied(&mut i, &e, T), "queued");
+    // from the period after our RR73 to their second turn
+    for (after, yes) in [
+        (15_000.0, false),
+        (15_001.0, true),
+        (63_000.0, true),
+        (63_001.0, false),
+    ] {
+        let mut i = asks_again();
+        i.sent[1].at = T - after;
+        assert_eq!(replied(&mut i, &e, T), yes, "{after} ms after");
+    }
+}
+
+#[test]
+fn a_queued_station_just_let_go_comes_before_our_rr73_again() {
+    let mut i = asks_again();
+    let d = heard("CQ W9XYZ EN34", T - 5_000.0);
+    w1giv_core::wsjtx::answer::queue(&mut i, &d, "W9XYZ", "20M", T - 60_000.0, T - 50_000.0);
+    let q = QueueEnv {
+        replied_at: T - 60_000.0,
+        stop_at: f64::NEG_INFINITY,
+        held: None,
+    };
+    let acts = queue_tick(&mut i, &q, T - 300.0);
+    assert!(matches!(acts[..], [Act::SendAnswer(_)]), "{acts:?}");
+    assert!(i.queued.is_none());
+    assert!(!replied(&mut i, &env(T - 60_000.0), T));
+}
+
+/// WSJT-X picks its CQ once our RR73 starts: pressing Enable Tx for a Reply it did not take would call CQ.
+#[test]
+fn enable_tx_is_not_pressed_for_our_rr73_again() {
+    let mut i = asks_again();
+    let d = i.decodes[0].clone();
+    assert_eq!(answer(&mut i, &d, NONE, T).enable_watch, None);
+    i.sent.pop();
+    let a = answer(&mut i, &d, NONE, T);
+    assert_eq!(a.enable_watch.as_deref(), Some("K1ABC"), "after our report");
+}
+
+/// The whole of it through Status packets: the second RR73 is let out, is the last, and a third is refused.
+#[test]
+fn our_second_rr73_goes_out_whole_and_is_the_last() {
+    use w1giv_core::wsjtx::status::{record_tx_start, watch_tries};
+    let e = env(T - 60_000.0);
+    let mut i = inst(T);
+    let st = |tx: bool, on: bool| Status {
+        transmitting: tx,
+        tx_enabled: on,
+        ..calling("K1ABC", "K1ABC N0CALL RR73")
+    };
+    i.status = Some(st(false, true));
+    let step = |i: &mut Instance, s: Status, now: f64| {
+        record_tx_start(i, &s, now);
+        let acts = watch_tries(i, &s, 2, 1, now);
+        i.status = Some(s);
+        acts
+    };
+    assert!(step(&mut i, st(true, false), T + 200.0).is_empty());
+    step(&mut i, st(false, false), T + 12_900.0);
+    i.decodes.push(heard("N0CALL K1ABC R-05", T + 15_000.0));
+    addressed(&mut i, "K1ABC", "N0CALL K1ABC R-05", T + 28_000.0);
+    assert!(replied(&mut i, &e, T + 28_000.0));
+    step(&mut i, st(false, true), T + 28_100.0);
+    assert!(
+        step(&mut i, st(true, true), T + 30_200.0).is_empty(),
+        "not halted as it starts"
+    );
+    let end = step(&mut i, st(false, true), T + 42_900.0);
+    assert!(
+        matches!(end[..], [Act::Send(Outgoing::HaltTx { auto_only: true })]),
+        "{end:?}"
+    );
+    step(&mut i, st(false, false), T + 43_000.0);
+    i.decodes.push(heard("N0CALL K1ABC R-05", T + 45_000.0));
+    assert!(!replied(&mut i, &e, T + 58_000.0));
 }

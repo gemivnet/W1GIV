@@ -191,6 +191,8 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
   and they are queued for when they are free.
 - **RR73 ends the contact**: once your RR73 is out, a new caller is answered and a click goes at once, without waiting for
   their 73.
+- **RR73 once more when it was missed**: a station that sends its R-report again after your RR73 gets it one more time by
+  itself, never a third, and not after Halt or once you have moved on.
 - **Queue next**: a station clicked during your contact, or while it works someone else, is called once both are over.
     - One queued at a time, the newest click wins; a busy station is waited on for 3 minutes; a queued call lasts at most
       15 minutes.

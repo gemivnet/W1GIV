@@ -439,6 +439,7 @@ pub fn queue_tick(inst: &mut Instance, env: &QueueEnv, now: f64) -> Vec<Act> {
         }
         QueueStep::Go(d) => {
             inst.queued = None;
+            inst.released_at = Some(now);
             vec![Act::SendAnswer(d)]
         }
     }

@@ -247,7 +247,7 @@ test('wsjtx one call: Enable Tx on again by hand is one more try, stopped the sa
   assert.deepEqual(sent, ['halt(auto-only)', 'halt(auto-only)', 'HALT(now)'], 'never a third');
 });
 
-test('wsjtx one call: after our RR73 their 73 needs nothing; a repeated report does not get our RR73 again (2027-01-01)', (t) => {
+test('wsjtx one call: after our RR73 their 73 needs nothing; their R-report again gets our RR73 once more, and only once (2027-01-01)', (t) => {
   clean(t);
   const a = rig({ dxCall: 'K1ABC', txEnabled: true, txMessage: `K1ABC ${me} RR73` });
   at('00:00.100'); a.st({ transmitting: true }); at('00:12.740'); a.st({ transmitting: false });
@@ -257,8 +257,28 @@ test('wsjtx one call: after our RR73 their 73 needs nothing; a repeated report d
   const b = rig({ dxCall: 'K1ABC', txEnabled: true, txMessage: `K1ABC ${me} RR73` });
   at('00:00.100'); b.st({ transmitting: true }); at('00:12.740'); b.st({ transmitting: false });
   at('00:29.800'); b.hub.pageAt = Date.parse(process.env.W1GIV_FAKE_NOW!); b.dec(`${me} K1ABC R-09`);
-  assert.deepEqual(b.sent, ['halt(auto-only)']);
-  assert.match(b.hub.json().instances[0]!.notice!.text, /not repeated unless you pick them up/);
+  assert.deepEqual(b.sent, ['halt(auto-only)'], 'not while Enable Tx is still on');
+  const again = (edit?: (r: ReturnType<typeof rig>) => unknown) => {
+    const r = rig({ dxCall: 'K1ABC', txEnabled: true, txMessage: `K1ABC ${me} RR73` });
+    at('00:00.100'); r.st({ transmitting: true }); at('00:12.740'); r.st({ transmitting: false }); r.st({ txEnabled: false });
+    at('00:29.800'); r.hub.pageAt = Date.parse(process.env.W1GIV_FAKE_NOW!); edit?.(r); r.sent.length = 0;
+    r.dec(`${me} K1ABC R-09`);
+    return r;
+  };
+  const c = again();
+  assert.deepEqual(c.sent, ['REPLY']);
+  assert.match(c.hub.json().instances[0]!.notice!.text, /K1ABC sent R-09 again: sending RR73 once more/);
+  c.dec(`${me} K1ABC R-09`);
+  assert.deepEqual(c.sent, ['REPLY'], 'the same period decoded twice');
+  at('00:30.100'); c.st({ txEnabled: true, transmitting: true }); at('00:42.740'); c.st({ txEnabled: true, transmitting: false }); c.st({ txEnabled: false });
+  at('00:59.800'); c.sent.length = 0; c.dec(`${me} K1ABC R-09`, { timeMs: (12 * 3600 + 45) * 1000 });
+  assert.deepEqual(c.sent, [], 'never a third');
+  assert.match(c.hub.json().instances[0]!.notice!.text, /still need your RR73.*pick them up/);
+  assert.deepEqual(again((r) => r.hub.haltAll(false)).sent, [], 'a Halt since');
+  assert.deepEqual(again((r) => { r.hub.pageAt = -Infinity; }).sent, [], 'nobody at a page');
+  assert.deepEqual(again((r) => r.hub.clicked(r.inst())).sent, [], 'a click since, still on its way');
+  assert.deepEqual(again((r) => { r.inst().releasedAt = Date.parse(process.env.W1GIV_FAKE_NOW!); }).sent, [], 'the queued station was just let go');
+  assert.deepEqual(again((r) => r.st({ dialHz: 14_090_000, txEnabled: false })).sent, [], 'the dial moved since');
 });
 
 test('wsjtx one call: after our R-report Enable Tx stays on, so WSJT-X sends 73 to their RR73; a second unanswered R-report stops', (t) => {
@@ -1273,8 +1293,10 @@ test('CQ run: after the contact it calls CQ again, until it is stopped', async (
 
   await worked(); at('01:45.100'); st(k9); up(); await go(); assert.equal(count(), 0); at('01:45.400'); up(); await go(); assert.equal(count(), 1, 'no 73 heard: CQ after their turn');
   await worked(); at('01:47.500'); st(k9); up(); await go(); assert.equal(count(), 0, 'never in the middle of our slot'); at('02:01.000'); up(); await go(); assert.equal(count(), 1);
-  await worked(); theirs(`${me} K9ZZB R-07`); await nap(30); await go(); assert.equal(count(), 1, 'they ask for RR73 again: it is not repeated, the CQ goes on');
-  assert.ok(!sent.includes('REPLY'));
+  await worked(); theirs(`${me} K9ZZB R-07`); await nap(30); await go(); assert.equal(count(), 0, 'they ask for RR73 again: it goes out once more before the next CQ');
+  assert.ok(sent.includes('REPLY'));
+  at('01:45.200'); st({ ...k9, transmitting: true, txEnabled: true }); at('01:58.100'); st(k9); up(); sent.length = 0; at('02:13.600'); up(); r.dec(`${me} K9ZZB R-07`, { timeMs: (12 * 3600 + 120) * 1000 }); await nap(30); await go(); at('02:15.400'); up(); await go();
+  assert.deepEqual([count(), sent.includes('REPLY')], [1, false], 'then the CQ goes on');
   // a station that called as we finished comes before the next CQ
   await worked(); theirs(`${me} N0ZZD EN10`, '01:43.500'); r.dec(`${me} K9ZZB 73`, { timeMs: (12 * 3600 + 90) * 1000 }); await nap(30); await go();
   assert.deepEqual([count(), sent.filter((x) => x === 'REPLY').length], [0, 1], 'answered at once, and only once');

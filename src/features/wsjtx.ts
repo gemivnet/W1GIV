@@ -289,6 +289,10 @@ export interface Instance {
   notices: Notice[];
   /** Our own last transmissions, for the passband: period start (HHMMSS, as decodes carry it), message, Tx offset. */
   sent?: { utc: string; message: string; df: number; at: string }[];
+  /** The dial and the mode the last of `sent` went out on. */
+  sentOn?: { dialHz: number; mode: string };
+  /** When the queued station was last let go to be called: its call may still be on its way. */
+  releasedAt?: number;
   /** When WSJT-X's dial last moved to another band (the page starts its list afresh then). */
   bandSince?: string;
   /** The transmission in progress, collected for perf_tx. */
@@ -1064,6 +1068,8 @@ export class Hub {
     else if (st && d.toMe && (bare(st.dxCall) !== call || back) && !opensWithGrid(d.message)) await this.send(inst, encode.configure(inst.id, { fastMode: st.fastMode, dxCall: d.call! }));
     await this.send(inst, encode.reply(inst.id, d, 0));
     if (/\s(RR)?73$/.test(d.message.trim())) await this.send(inst, encode.reply(inst.id, { ...d, message: `${d.message.trim()} ` }, 0));
+    // after our RR73 WSJT-X has its CQ picked until it takes the Reply: with Enable Tx pressed it would call CQ
+    if (ended(inst.sent?.at(-1)?.message ?? '', call) && /\sR[+-]\d{2}$/i.test(d.message.trim())) return;
     const halts = this.halts;
     const t = setTimeout(() => {
       const now = inst.status;
@@ -1355,7 +1361,7 @@ export class Hub {
       if (q.told !== step.with) { q.told = step.with; this.note(inst, `${q.call} is working ${step.with}: you call them when they are free (up to ${BUSY_MS / 60_000} minutes).`); }
       return;
     }
-    inst.queued = undefined;
+    inst.queued = undefined; inst.releasedAt = now;
     this.sendAnswer(inst, step.d).then(() => {}, () => {});
   }
 
@@ -1421,6 +1427,7 @@ export class Hub {
           const utc = [Math.floor(start / 3600_000), Math.floor(start / 60_000) % 60, Math.floor(start / 1000) % 60].map((x) => String(x).padStart(2, '0')).join('');
           (inst.sent ??= []).push({ utc, message: m.status.txMessage.trim(), df: m.status.txDf, at: now });
           if (inst.sent.length > 8) inst.sent.shift();
+          inst.sentOn = { dialHz: m.status.dialHz, mode: m.status.mode };
           const to = bare(m.status.txMessage.trim().split(/\s+/)[0]), tried = (inst.tried ??= new Map());
           if (tried.size > 300) tried.clear();
           tried.set(`${to}|${bandOf(m.status.dialHz)}`, Date.parse(now));
@@ -1558,6 +1565,7 @@ export class Hub {
       o.back = nowMs;
       inst.wait = o.wait;
     }
+    if (this.rr73Again(inst, d.message, bare(p.call), nowMs, utc)) return;
     // After our last allowed call: their answer turns Enable Tx back on through a Reply (a double-click on it), so
     // WSJT-X sends the next message of the exchange. Nothing is sent when both sides have already signed (73).
     const w = inst.wait;
@@ -1565,28 +1573,17 @@ export class Hub {
       w.replied = true;
       const theirs = d.message.trim().toUpperCase().split(/\s+/).at(-1) ?? '';
       if (FINAL.test(w.last.split(/\s+/).at(-1) ?? '') && FINAL.test(theirs)) { this.note(inst, `${p.call} sent ${theirs}: the QSO is complete.`); return; }
-      // our RR73 is not sent again by itself (2027-01-01); the page offers it
-      if (FINAL.test(w.last.split(/\s+/).at(-1) ?? '')) { this.note(inst, `${p.call} sent ${theirs} again: they may not have your RR73. It is not repeated unless you pick them up.`); return; }
+      // it goes out once more at most (rr73Again); after that the page offers it
+      if (FINAL.test(w.last.split(/\s+/).at(-1) ?? '')) { this.note(inst, `${p.call} sent ${theirs} again: they may still need your RR73. Nothing more goes out unless you pick them up.`); return; }
       // only while somebody clicked, here or in WSJT-X, or had the page open lately, or a CQ run (which needs that itself)
       // is on (97.109). A contact under way is finished for a few minutes after the last sign of somebody at a page
       // (one later than now means the clock was set back, and counts as none)
-      const there = !!inst.run || lately(this.repliedAt, nowMs, 2 * LATE_MS) || lately(inst.handAt ?? -Infinity, nowMs, 2 * LATE_MS) || lately(this.pageAt, nowMs, LATE_MS);
+      const there = this.attended(inst, nowMs);
       if (!there) { this.note(inst, `${p.call} answered (${d.message.trim()}), but nobody is at a W1GIV page: not replied. Click to go on.`, 'warn'); return; }
       const auto = inst.autoReplies?.dx === p.call ? inst.autoReplies.n : 0;
       if (auto >= MAX_AUTO_REPLIES) { this.note(inst, `${p.call} keeps sending "${d.message.trim()}" and is not getting your answer: stopped. Click to try again.`, 'warn'); if (inst.run) inst.run.gaveUp = bare(p.call); return; }
       inst.autoReplies = { dx: p.call, n: auto + 1 };
-      const who = p.call, halts = this.halts, mine = inst.decodes.at(-1)!, calls = this.calls;
-      const go = () => {
-        if (this.halts !== halts || this.calls !== calls || this.heldReason()) return; // a click since then goes first
-        // gone back to a moment ago: this may have waited for the power since
-        const b = inst.passed, since = clock().getTime() - (b?.back ?? -Infinity);
-        if (b && since >= 0 && since < 2000 && bare(b.wait.dx) === bare(who) && !this.mayGoBack(inst, b)) return;
-        this.answer(inst, mine).catch(() => {});
-        this.note(inst, `${who} answered (${d.message.trim()}): replying.`);
-      };
-      // a Reply keys at once, so the power has to be up before it; a slow radio does not hold it up for long
-      const up = this.boost?.raise(inst, true);
-      if (up) void Promise.race([up, new Promise((r) => setTimeout(r, 700))]).then(go); else go();
+      this.replySoon(inst, p.call, `${p.call} answered (${d.message.trim()}): replying.`);
       return;
     }
     if (this.lateAnswer(inst, d.message, p.call, band, nowMs, utc)) return;
@@ -1612,6 +1609,59 @@ export class Hub {
       };
       if (!cqTiming.waitMs) go(); else setTimeout(go, cqTiming.waitMs).unref?.();
     }
+  }
+
+  /** Somebody clicked, here or in WSJT-X, or had the page open lately, or a CQ run (which needs that itself) is on (97.109). */
+  private attended(inst: Instance, nowMs: number): boolean {
+    return !!inst.run || lately(this.repliedAt, nowMs, 2 * LATE_MS) || lately(inst.handAt ?? -Infinity, nowMs, 2 * LATE_MS) || lately(this.pageAt, nowMs, LATE_MS);
+  }
+
+  /** Answer the newest decode, once the power is up, unless a Halt, a click or a hold comes first. */
+  private replySoon(inst: Instance, who: string, note: string): void {
+    const halts = this.halts, mine = inst.decodes.at(-1)!, calls = this.calls;
+    const go = () => {
+      if (this.halts !== halts || this.calls !== calls || this.heldReason()) return; // a click since then goes first
+      // gone back to a moment ago: this may have waited for the power since
+      const b = inst.passed, since = clock().getTime() - (b?.back ?? -Infinity);
+      if (b && since >= 0 && since < 2000 && bare(b.wait.dx) === bare(who) && !this.mayGoBack(inst, b)) return;
+      this.answer(inst, mine).catch(() => {});
+      this.note(inst, note);
+    };
+    // a Reply keys at once, so the power has to be up before it; a slow radio does not hold it up for long
+    const up = this.boost?.raise(inst, true);
+    if (up) void Promise.race([up, new Promise((r) => setTimeout(r, 700))]).then(go); else go();
+  }
+
+  /**
+   * They send their R-report again after our RR73, so they did not copy it: it goes out once more by itself, and only
+   * once (the operator, 2027-01-01). Only while that RR73 is the last thing we sent, Tx is off, and nothing was stopped,
+   * answered, queued or retuned since; in a CQ run before the next CQ is asked for.
+   */
+  private rr73Again(inst: Instance, message: string, call: string, now: number, utc: string): boolean {
+    const st = inst.status!, sent = inst.sent ?? [], theirs = message.trim().toUpperCase().split(/\s+/).at(-1)!;
+    const rogers = (m: string) => ended(m, call) && !/\s73$/.test(m.trim());
+    const last = sent.at(-1);
+    if (!last || !rogers(last.message) || !/^R[+-]\d{2}$/.test(theirs)) return false;
+    const mine = sent.filter((s) => bare(s.message.trim().split(/\s+/)[0]) === call);
+    if (mine.length - 1 - mine.findLastIndex((s) => !rogers(s.message)) !== 1) return false;
+    const at = Date.parse(last.at), P = periodMs(st), since = (t: number | undefined) => t !== undefined && t >= at;
+    // their next two turns, not a late decode of the one our RR73 answered
+    if (!(now - at > P && now - at <= 4 * P + 3_000)) return false;
+    if (st.transmitting || st.txEnabled || bare(st.dxCall) !== call) return false;
+    if (this.stopAt() >= at || since(inst.stoppedAt) || since(inst.noColdAt) || since(inst.answered?.at) || inst.queued) return false;
+    if (!inst.sentOn || Math.abs(st.dialHz - inst.sentOn.dialHz) > 100 || st.mode !== inst.sentOn.mode) return false;
+    // his click goes first, also while it still waits for its slot or for the signal to move
+    if (this.repliedAt >= at || since(inst.releasedAt)) return false;
+    if (inst.run && (inst.run.asked !== 'answer' || inst.run.dropped?.includes(call))) return false;
+    if (inst.answeredUtc === utc || this.heldReason() || !this.attended(inst, now)) return false;
+    const auto = inst.autoReplies?.dx === call ? inst.autoReplies.n : 0;
+    if (auto >= MAX_AUTO_REPLIES) return false;
+    inst.autoReplies = { dx: call, n: auto + 1 };
+    inst.answeredUtc = utc;
+    if (inst.wait?.dx === call) inst.wait.replied = true;
+    this.answering(inst); // the run's next CQ waits for it
+    this.replySoon(inst, call, `${call} sent ${theirs} again: sending RR73 once more.`);
+    return true;
   }
 
   /**
@@ -1658,7 +1708,7 @@ export class Hub {
    */
   private lateAnswer(inst: Instance, message: string, from: string, band: string, now: number, utc: string): boolean {
     const st = inst.status!, call = bare(from), last = message.trim().toUpperCase().split(/\s+/).at(-1)!;
-    // ended with our RR73 or 73: nothing of it is sent again by itself
+    // ended with our RR73 or 73: only rr73Again sends any of it again
     const ours = inst.sent?.findLast((s) => bare(s.message.trim().split(/\s+/)[0]) === call), over = !!ours && ended(ours.message, call);
     const at = over ? undefined : inst.tried?.get(`${call}|${band}`), stopped = Math.max(this.stopAt(), inst.stoppedAt ?? -Infinity), tried = at !== undefined && lately(at, now, LATE_MS) && stopped < at && ((inst.noColdAt ?? -Infinity) < at || call === bare(st.dxCall));
     // a cold call from a station worked from where it is now, or from a random without a known grid, is left alone
@@ -1711,7 +1761,7 @@ export class Hub {
     const msg = next.txMessage.trim().toUpperCase();
     const words = msg.split(/\s+/);
     // the opening call ("K1ABC W1XYZ EM58", or the two calls alone) has its own number of tries
-    // our RR73 or 73 goes out once, whatever the number of tries is (2027-01-01)
+    // our RR73 or 73 goes out once a go, whatever the number of tries is (2027-01-01)
     const limit = FINAL.test(words.at(-1)!) ? 1 : words.length === 2 || (words.at(-1) !== 'RR73' && /^[A-R]{2}\d{2}$/.test(words.at(-1)!)) ? firstTries(this.log) : triesLimit(this.log);
     const dx = bare(next.dxCall);
     // "K1ABC W1XYZ EM58", or with a non-standard call in brackets: "<PJ4/K1ABC> W1XYZ -12"

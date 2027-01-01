@@ -68,7 +68,7 @@ pub fn working_with(inst: &Instance, call: &str, band: &str, me: &str, now: f64)
 }
 
 /// Our own contact is under way: something is about to go out or going out, or the server still gives them their two
-/// slots to answer late. Our RR73 ends it: it is not sent again, and their 73 is not waited for (2027-01-01).
+/// slots to answer late. Our RR73 ends it: their 73 is not waited for (2027-01-01).
 pub fn contact_on(inst: &Instance, now: f64) -> bool {
     let Some(st) = &inst.status else { return true };
     if st.transmitting || st.tx_enabled {
