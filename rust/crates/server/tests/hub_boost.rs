@@ -174,3 +174,21 @@ async fn a_power_set_by_the_operator_is_not_overwritten() {
         }
     }
 }
+
+/// The drive each band was left at is read at the start and set when the station app polls.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_drive_of_the_band_comes_back_after_a_restart() {
+    if skip() {
+        return;
+    }
+    let seed = "INSERT OR REPLACE INTO state (k, v) VALUES ('wsjtx.drive', '20M=0.41,40M=0.3')";
+    let o = ours(&[], seed).await;
+    o.connect(&idle()).await;
+    let body = || Some(serde_json::json!({ "volume": 0.3, "hold": true }));
+    let (code, text) = o.call("POST", "/api/wsjtx/audio", body()).await;
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!((code, v["volume"].as_f64()), (200, Some(0.41)), "{text}");
+    let (_, text) = o.call("POST", "/api/wsjtx/audio", body()).await;
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(v["volume"].is_null(), "once: {text}");
+}

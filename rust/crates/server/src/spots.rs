@@ -6,10 +6,12 @@
 //! TypeScript server opens none of the three and asks this one for the spots every few seconds
 //! (`GET /api/internal/spots`), for what it still does with them.
 //!
-//! Variables, read as the TypeScript server reads them: `W1GIV_DXCLUSTER` (host:port, `off`), `W1GIV_RBN` (`1`),
+//! Variables, read as the TypeScript server reads them: `W1GIV_DXCLUSTER` (host:port, several
+//! comma-separated, `off`), `W1GIV_RBN` (`1`),
 //! `W1GIV_POTA` (`0`), and where the two that have no setting go, for tests: `W1GIV_RBN_ADDR`, `W1GIV_POTA_URL`. For
 //! tests too, the times: `W1GIV_POTA_EVERY_MS` (90 s), `W1GIV_SPOTS_BACKOFF_MS` (5 s, the start of the reconnect
-//! back-off), `_PROMPT_MS` (5 s, the login without a prompt), `_IDLE_MS` (10 min), `_PRUNE_MS` (60 s), `_MARKS_MS`
+//! back-off), `_PROMPT_MS` (5 s, the login without a prompt), `_IDLE_MS` (10 min), `_SILENT_MS` (90 s, a node
+//! that says nothing after the login, when there are others), `_PRUNE_MS` (60 s), `_MARKS_MS`
 //! (30 s), `_RETRY_MS` (5 s, the RBN reports a busy log did not take), `_ANSWER_MS` (8 s) and `_REFUSAL_MS` (3 s, a
 //! press's waits), `_SEND_AFTER_MS` (0: holds a press's line back).
 
@@ -423,8 +425,8 @@ async fn record(app: Arc<AppState>, mut queue: mpsc::Receiver<Heard>) {
 struct Feed {
     app: Arc<AppState>,
     source: Source,
-    host: String,
-    port: f64,
+    /// Tried in turn: each reconnect goes to the next.
+    nodes: Vec<(String, f64)>,
     call: String,
     home: Option<LatLon>,
     my_base: String,
@@ -472,14 +474,14 @@ impl Feed {
     }
 
     /// One connection until it ends. `opened` is set once it is up.
-    async fn connection(&mut self, opened: &mut Option<Instant>) {
-        let port = if self.port.fract() == 0.0 && (0.0..=65535.0).contains(&self.port) {
-            self.port as u16
+    async fn connection(&mut self, (host, port): (String, f64), opened: &mut Option<Instant>) {
+        let port = if port.fract() == 0.0 && (0.0..=65535.0).contains(&port) {
+            port as u16
         } else {
             self.status(|s| s.last_error = Some("Port should be >= 0 and < 65536.".into()));
             return;
         };
-        let connecting = tokio::net::TcpStream::connect((self.host.clone(), port));
+        let connecting = tokio::net::TcpStream::connect((host.clone(), port));
         let socket = tokio::select! {
             s = connecting => s,
             () = held(&self.app) => return,
@@ -487,7 +489,7 @@ impl Feed {
         let mut socket = match socket {
             Ok(s) => s,
             Err(e) => {
-                let words = socket_error(&e, &self.host, port);
+                let words = socket_error(&e, &host, port);
                 self.status(|s| s.last_error = Some(words));
                 return;
             }
@@ -507,12 +509,16 @@ impl Feed {
         let mut pending: Option<Outgoing> = None;
         let mut reader = LineReader::default();
         let mut logged_in = false;
+        // a node that takes the login and then says nothing is dead to us: with others listed, move on
+        let silent_after = ms("W1GIV_SPOTS_SILENT_MS", 90_000);
+        let mut awaited = false;
         let mut buf = vec![0u8; 65536];
         // some nodes print no prompt
         let prompt_wait = tokio::time::sleep(ms("W1GIV_SPOTS_PROMPT_MS", 5_000));
         let idle = tokio::time::sleep(idle_after);
+        let silent = tokio::time::sleep(silent_after);
         let due = tokio::time::sleep(Duration::ZERO);
-        tokio::pin!(prompt_wait, idle, due);
+        tokio::pin!(prompt_wait, idle, silent, due);
         let app = self.app.clone();
         let stop = held(&app);
         tokio::pin!(stop);
@@ -524,12 +530,13 @@ impl Feed {
                     Ok(0) => return,
                     Ok(n) => {
                         idle.as_mut().reset(tokio::time::Instant::now() + idle_after);
+                        awaited = false;
                         let c = reader.feed(&buf[..n]);
                         login = c.prompt;
                         chunk = Some(c);
                     }
                     Err(e) => {
-                        let words = socket_error(&e, &self.host, port);
+                        let words = socket_error(&e, &host, port);
                         self.status(|s| s.last_error = Some(words));
                         return;
                     }
@@ -537,6 +544,10 @@ impl Feed {
                 () = &mut prompt_wait, if !logged_in => login = true,
                 () = &mut idle => {
                     self.status(|s| s.last_error = Some("no data for 10 minutes".into()));
+                    return;
+                }
+                () = &mut silent, if awaited => {
+                    self.status(|s| s.last_error = Some("silent after login".into()));
                     return;
                 }
                 () = &mut stop => return,
@@ -556,6 +567,10 @@ impl Feed {
             }
             if login && !logged_in {
                 logged_in = true;
+                awaited = self.nodes.len() > 1;
+                silent
+                    .as_mut()
+                    .reset(tokio::time::Instant::now() + silent_after);
                 if write
                     .write_all(format!("{}\r\n", self.call).as_bytes())
                     .await
@@ -590,12 +605,19 @@ impl Feed {
     async fn run(mut self) {
         let first = env_ms(&self.app, "W1GIV_SPOTS_BACKOFF_MS", 5_000);
         let mut delay = first;
+        let mut turn = 0;
         loop {
             while crate::owns::held(&self.app, "spots") {
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
+            let Some((host, port)) = self.nodes.get(turn % self.nodes.len().max(1)).cloned() else {
+                return;
+            };
+            turn += 1;
+            let target = format!("{host}:{}", jsutil::number_to_string(port));
+            self.status(|s| s.target = Some(target));
             let mut opened = None;
-            self.connection(&mut opened).await;
+            self.connection((host, port), &mut opened).await;
             {
                 let mut m = mem(&self.app);
                 m.status.of(self.source).connected = false;
@@ -607,7 +629,9 @@ impl Feed {
                     }
                 }
             }
-            delay = if opened.is_some_and(|at| at.elapsed() > Duration::from_secs(300)) {
+            // another node comes next: no need to back off
+            let lasted = opened.is_some_and(|at| at.elapsed() > Duration::from_secs(300));
+            delay = if lasted || self.nodes.len() > 1 {
                 first
             } else {
                 (delay * 2).min(10 * 60_000)
@@ -764,25 +788,34 @@ pub fn start(app: &Arc<AppState>) {
     let cluster = var("W1GIV_DXCLUSTER");
     let cluster = cluster.as_deref().unwrap_or(CLUSTER);
     if !call.is_empty() && !["", "off", "0"].contains(&cluster) {
-        feeds.push((Source::Cluster, host_port(cluster, 23.0)));
+        let nodes: Vec<_> = cluster
+            .split(',')
+            .map(jsutil::trim)
+            .filter(|x| !x.is_empty())
+            .map(|x| host_port(x, 23.0))
+            .collect();
+        if !nodes.is_empty() {
+            feeds.push((Source::Cluster, nodes));
+        }
     }
     if !call.is_empty() && var("W1GIV_RBN").as_deref() == Some("1") {
         let at = var("W1GIV_RBN_ADDR").filter(|v| !v.is_empty());
         let at = at.as_deref().unwrap_or(RBN);
-        feeds.push((Source::Rbn, host_port(at, 7000.0)));
+        feeds.push((Source::Rbn, vec![host_port(at, 7000.0)]));
     }
-    for (source, (host, port)) in feeds {
+    for (source, nodes) in feeds {
         {
             let mut m = mem(app);
             let s = m.status.of(source);
             s.enabled = true;
-            s.target = Some(format!("{host}:{}", jsutil::number_to_string(port)));
+            s.target = nodes
+                .first()
+                .map(|(h, p)| format!("{h}:{}", jsutil::number_to_string(*p)));
         }
         let feed = Feed {
             app: app.clone(),
             source,
-            host,
-            port,
+            nodes,
             call: call.clone(),
             home,
             my_base: my_base.clone(),

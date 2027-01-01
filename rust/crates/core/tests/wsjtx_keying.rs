@@ -233,6 +233,47 @@ fn the_drive_moves_on_three_readings_of_this_transmission_once() {
 }
 
 #[test]
+fn each_band_gets_the_drive_it_was_left_at() {
+    let on = |mut i: Instance, hz: f64| {
+        if let Some(s) = i.status.as_mut() {
+            s.dial_hz = hz;
+        }
+        i
+    };
+    let read = [4_000.0, 5_000.0, 6_000.0];
+    let mut a = AudioState::default();
+    let step = |i: &mut Instance, a: &mut AudioState, v, now| drive_step(i, a, &mut None, v, now);
+    // 40 m is right at 30%; 20 m is short of power there and goes up
+    let mut forty = on(keyed(&read, 0.2, 29.0), 7_074_000.0);
+    assert_eq!(step(&mut forty, &mut a, 0.3, T + 7_000.0), None);
+    let mut twenty = on(keyed(&read, 0.1, 18.0), 14_074_000.0);
+    assert_eq!(step(&mut twenty, &mut a, 0.3, T + 7_000.0), Some(0.32));
+    assert_eq!(a.stored(), "20M=0.32,40M=0.3");
+    // 0 W teaches nothing
+    let mut dead = on(keyed(&read, 0.1, 0.0), 14_074_000.0);
+    a.changed_at = None;
+    assert_eq!(step(&mut dead, &mut a, 0.5, T + 7_000.0), None);
+    assert_eq!(a.levels["20M"], 0.32);
+    // back to 40 m, on receive: its own level, once
+    let mut idle = inst(T);
+    idle.status = Some(Status {
+        dial_hz: 7_074_000.0,
+        ..status()
+    });
+    assert_eq!(step(&mut idle, &mut a, 0.32, T + 20_000.0), Some(0.3));
+    assert_eq!(step(&mut idle, &mut a, 0.32, T + 21_000.0), None, "once");
+    // a band not heard of yet keeps the level there is
+    let mut ten = on(idle, 28_074_000.0);
+    assert_eq!(step(&mut ten, &mut a, 0.3, T + 30_000.0), None);
+    // across a restart; what is no level is left out
+    let mut b = AudioState::default();
+    b.restore("20M=0.32,40M=0.3,15M=x,17M=7,=0.4,");
+    assert_eq!(b.levels, a.levels);
+    let mut twenty = on(ten, 14_074_000.0);
+    assert_eq!(step(&mut twenty, &mut b, 0.3, T + 40_000.0), Some(0.32));
+}
+
+#[test]
 fn the_tx_frequency_is_asked_of_its_own_wsjtx_between_transmissions() {
     let i = inst(T);
     let ask = || {

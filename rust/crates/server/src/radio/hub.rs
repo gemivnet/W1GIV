@@ -296,6 +296,7 @@ impl Hub {
         }
         self.refresh_env();
         self.restore_boost();
+        self.restore_drive();
         super::hub_psk::settle(self);
         self.retry_kept();
         let Some(queue) = lk(&self.queue).take() else {

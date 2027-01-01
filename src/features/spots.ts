@@ -822,7 +822,7 @@ function startFeeds(cfg: Config, log: Log): () => void {
   const cl = process.env.W1GIV_DXCLUSTER ?? 'dxc.ve7cc.net:23';
   if (call && cl && cl !== 'off' && cl !== '0') {
     const nodes = cl.split(',').map((x) => x.trim()).filter(Boolean).map((x) => hostPort(x, 23));
-    stops.push(telnetFeed('cluster', nodes, call, (line) => { const s = parseDxLine(line, 'cluster'); if (s) { status.cluster.okAt = new Date().toISOString(); addSpot(s); } }));
+    if (nodes.length) stops.push(telnetFeed('cluster', nodes, call, (line) => { const s = parseDxLine(line, 'cluster'); if (s) { status.cluster.okAt = new Date().toISOString(); addSpot(s); } }));
   }
 
   if (call && process.env.W1GIV_RBN === '1') {

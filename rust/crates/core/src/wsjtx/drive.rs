@@ -9,6 +9,7 @@ use super::text::bare;
 use super::types::{Instance, Level, Status};
 use crate::jsutil;
 use crate::rules60::is_60m;
+use std::collections::BTreeMap;
 
 /// ALC above this (0..1 of the meter) is too much drive.
 pub const ALC_HIGH: f64 = 0.3;
@@ -57,6 +58,47 @@ pub struct AudioState {
     pub reason: Option<String>,
     /// Hold Tx Freq in WSJT-X, as the app last saw it.
     pub hold: Option<bool>,
+    /// The level each band was last left at: one level does not fit all of them (20 m takes more than 40 m).
+    pub levels: BTreeMap<String, f64>,
+    /// The band the level was last set for.
+    pub band: Option<String>,
+}
+
+impl AudioState {
+    /// For state `wsjtx.drive`: `20M=0.41,40M=0.3`.
+    pub fn stored(&self) -> String {
+        let one = |(b, v): (&String, &f64)| format!("{b}={}", jsutil::number_to_string(*v));
+        self.levels.iter().map(one).collect::<Vec<_>>().join(",")
+    }
+
+    /// From state `wsjtx.drive`. What is not a level is left out: that band is then learned again.
+    pub fn restore(&mut self, stored: &str) {
+        self.levels = stored
+            .split(',')
+            .filter_map(|x| {
+                let (b, v) = x.split_once('=')?;
+                let v: f64 = v.parse().ok()?;
+                (!b.is_empty() && (VOL_MIN..=1.0).contains(&v)).then(|| (b.to_string(), v))
+            })
+            .collect();
+    }
+}
+
+/// The dial is on another band than the level was set for: the level that band was left at, once. None when it is not
+/// known yet or is the one already set.
+fn band_level(audio: &mut AudioState, dial_hz: f64, volume: f64, now: f64) -> Option<f64> {
+    let band = band_of(dial_hz);
+    if band.is_empty() || audio.band.as_deref() == Some(band.as_str()) {
+        return None;
+    }
+    let level = audio.levels.get(&band).copied();
+    let reason = format!("{}: the drive it had last time", band.to_lowercase());
+    audio.band = Some(band);
+    let level = level.filter(|l| (l - volume).abs() >= 0.005)?;
+    audio.changed_at = Some(now);
+    audio.from = Some(volume);
+    audio.reason = Some(reason);
+    Some(level)
 }
 
 /// The station app is there: it polled in the last 15 s.
@@ -250,7 +292,8 @@ pub fn poll_ms(asked_at: Option<f64>, live: Option<&Instance>, now: f64) -> u32 
 }
 
 /// The drive level to set now, or None. `inst` is the first live instance; `no_power_band` the band 0 W was last noted
-/// on. Changes only on readings of this transmission from 4 s in, at most one change per transmission.
+/// on. On a band change the level that band was left at; else changes only on readings of this transmission from 4 s in,
+/// at most one change per transmission.
 pub fn drive_step(
     inst: &mut Instance,
     audio: &mut AudioState,
@@ -259,6 +302,9 @@ pub fn drive_step(
     now: f64,
 ) -> Option<f64> {
     let st = inst.status.clone()?;
+    if let Some(level) = band_level(audio, st.dial_hz, volume, now) {
+        return Some(level);
+    }
     let m = inst.meter.clone()?;
     if !st.transmitting || now - m.at > 2500.0 {
         return None;
@@ -304,7 +350,14 @@ pub fn drive_step(
     }
     let alc = upper_median(&alcs)?;
     let fwd = upper_median(&fwds);
-    let next = audio_step(volume, Some(alc), fwd, m.set_w)?;
+    let next = audio_step(volume, Some(alc), fwd, m.set_w);
+    // 0 W says nothing about the level
+    let band = band_of(st.dial_hz);
+    if fwd.is_some_and(|f| f >= 1.0) && (VOL_MIN..=1.0).contains(&volume) && !band.is_empty() {
+        let level = next.unwrap_or(jsutil::round(volume * 100.0) / 100.0);
+        audio.levels.insert(band, level);
+    }
+    let next = next?;
     let pct = jsutil::number_to_string(jsutil::round(alc * 100.0));
     let text = |x: Option<f64>| x.map_or_else(|| "null".to_string(), jsutil::number_to_string);
     audio.changed_at = Some(now);

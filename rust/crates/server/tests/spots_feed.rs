@@ -1464,6 +1464,45 @@ async fn no_prompt_is_waited_out_and_silence_drops_the_connection() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn with_several_nodes_a_failed_or_silent_one_gives_way_to_the_next() {
+    if skip() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let baseline = baseline(work.path());
+    let slams = node(vec![], Manner::Slams).await;
+    let silent = node(vec![], Manner::Silent).await;
+    let talks = node(vec!["hello".into()], Manner::Prompts).await;
+    let list = format!(
+        "127.0.0.1:{}, 127.0.0.1:{},127.0.0.1:{}",
+        slams.port, silent.port, talks.port
+    );
+    let s = start(
+        Side::Rust,
+        &baseline,
+        &work.path().join("rust"),
+        &[
+            ("W1GIV_DXCLUSTER", list),
+            ("W1GIV_SPOTS_PROMPT_MS", "100".into()),
+            ("W1GIV_SPOTS_SILENT_MS", "400".into()),
+            ("W1GIV_SPOTS_BACKOFF_MS", "100".into()),
+        ],
+    )
+    .await;
+    let target = format!("127.0.0.1:{}", talks.port);
+    s.until("the third node", "/api/spots/status", |v| {
+        let c = &v["sources"]["cluster"];
+        c["connected"] == true && c["target"] == target.as_str()
+    })
+    .await;
+    counts(&slams, "the one that closes", 1, 0).await;
+    counts(&silent, "the silent one", 1, 0).await;
+    // it has spoken since the login: it stays
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    counts(&talks, "the one that talks", 1, 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn old_spots_and_reports_leave_memory_and_marks_follow_the_log() {
     if skip() {
         return;

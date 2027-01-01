@@ -687,6 +687,29 @@ test('wsjtx: the desktop helper gets a lower level only on a fresh reading with 
   assert.equal(hub.json().audio.helper, true);
 });
 
+test('wsjtx: each band gets the drive it was left at, also after a restart', (t) => {
+  clean(t);
+  const { st, hub, inst, log, from } = rig({ txEnabled: false });
+  at('00:00.000'); st({ dialHz: 14_074_000, txEnabled: true, transmitting: true });
+  const now = () => Date.parse(process.env.W1GIV_FAKE_NOW!);
+  const i = inst() as unknown as { meter: unknown };
+  const samples = [5, 6, 7].map((s) => ({ t: now() + s * 1000, alc: 0.11, fwd: 24 }));
+  at('00:07.000');
+  i.meter = { at: new Date(now()).toISOString(), alc: 0.11, fwd: 24, setW: 40, swr: null, peakSwr: null, band: '20M', samples };
+  assert.equal(hub.audioReport(0.3).volume, 0.32);
+  assert.equal(log.getState('wsjtx.drive'), '20M=0.32');
+  log.setState('wsjtx.drive', '20M=0.41,40M=0.3,15M=x');
+  const next = new Hub(log, cfg);
+  const say = (dialHz: number) => next.handle(encode.status('WSJT-X', { ...status, decoding: false, dialHz }), from);
+  at('01:00.000'); say(14_074_000);
+  assert.equal(next.audioReport(0.41).volume, null, 'already there');
+  say(7_074_000);
+  assert.equal(next.audioReport(0.41).volume, 0.3);
+  assert.equal(next.audioReport(0.41).volume, null, 'once');
+  say(21_074_000);
+  assert.equal(next.audioReport(0.3).volume, null, 'not known yet: left alone');
+});
+
 test('wsjtx: directed CQs not meant for us are marked; POTA, our continent and DX from abroad are fine', async () => {
   const { cqNotForMe } = await import('../src/features/wsjtx.ts');
   const who = (c: string) => (c.startsWith('JA') ? { dxcc: 339, cont: 'AS' } : c.startsWith('G') ? { dxcc: 223, cont: 'EU' } : { dxcc: 291, cont: 'NA' });

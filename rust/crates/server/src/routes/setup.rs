@@ -122,7 +122,7 @@ pub(crate) const DEFS: [Def; 27] = [
     d("W1GIV_WSJTX_ALLOW", "server", "Who may send WSJT-X traffic", "Addresses allowed to talk to the WSJT-X link. Default: private networks.", false, false), // gitleaks:allow (a variable name)
     d("W1GIV_WSJTX_ADVERTISE", "server", "Address WSJT-X sends to", "This server's address as the station computer sees it, shown in the setup steps.", false, false), // gitleaks:allow (a variable name)
     d("KUMA_PUSH_URL", "server", "Monitor push address", "Called with status=up or down after each nightly sync (Uptime Kuma and the like).", false, false),
-    d("W1GIV_DXCLUSTER", "feeds", "DX cluster", "host:port of a DX cluster for live spots (default dxc.ve7cc.net:23), or off.", false, true),
+    d("W1GIV_DXCLUSTER", "feeds", "DX cluster", "host:port of a DX cluster for live spots (default dxc.ve7cc.net:23), or off. Several, comma-separated: the next is tried when one fails or stays silent after login.", false, true),
     d("W1GIV_RBN", "feeds", "Reverse Beacon Network", "1 adds skimmer spots heard near you and who hears you.", false, true),
     d("W1GIV_POTA", "feeds", "POTA spots", "0 stops polling Parks on the Air activator spots.", false, true),
     d("HAMALERT_USERNAME", "feeds", "HamAlert username", "The account name you log in to hamalert.org with. Your triggers there decide which alerts come: they show on Spots, with a sound and a notice.", false, false),
