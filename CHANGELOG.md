@@ -1,5 +1,13 @@
 # w1giv
 
+## 1.21.1
+
+### Patch Changes
+
+- 860edc4: The DX cluster setting takes several nodes, comma-separated: when one drops or stays silent after login, the next is tried.
+- 6ce1d13: The transmit drive is remembered per band and set again on a band change, so the first transmissions on a band no longer go out short of power or with too much ALC.
+- 6ce1d13: Last calls: a station that had finished with someone else when you called is no longer said to have been "already working" a station it had only called earlier. The Rust server takes several DX cluster nodes too.
+
 ## 1.21.0
 
 ### Minor Changes
