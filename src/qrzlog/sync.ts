@@ -233,8 +233,21 @@ function qslDate(d: string | undefined, now: Date): string {
   return /^\d{8}$/.test(v) ? `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6, 8)}` : now.toISOString().slice(0, 10);
 }
 
+/**
+ * A confirmed record carries the other station's state and county, which the log often lacks (FT8 sends neither, and
+ * LoTW has them only once confirmed there). Taken only where the log has no state; LoTW's word still wins later.
+ */
+function takeState(log: Log, id: number, rec: Record<string, string>, now: Date): void {
+  const state = rec.STATE?.trim().toUpperCase(), county = rec.CNTY?.trim();
+  if (!state) return;
+  const set = county ? "'$.STATE', ?, '$.CNTY', ?" : "'$.STATE', ?";
+  log.db.prepare(`UPDATE qsos SET fields = json_set(fields, ${set}), updated_at = ? WHERE id = ? AND json_valid(fields) AND coalesce(json_extract(fields, '$.STATE'), '') = '' AND coalesce(json_extract(iif(json_valid(defaults), defaults, NULL), '$.STATE'), '') = ''`)
+    .run(...(county ? [state, county] : [state]), now.toISOString(), id);
+}
+
 async function pullBook(log: Log, st: Station, key: string, fetchImpl: typeof fetch | undefined, now: () => Date) {
-  const stateKey = `qrz.${st.id}.since`;
+  // 'since2': every log reads all its confirmations once more, for the states (takeState)
+  const stateKey = `qrz.${st.id}.since2`;
   const since = log.getState(stateKey);
   const runDay = now().toISOString().slice(0, 10);
   const option = since ? `MODSINCE:${since};STATUS:CONFIRMED;TYPE:ADIF` : 'STATUS:CONFIRMED;TYPE:ADIF';
@@ -250,6 +263,7 @@ async function pullBook(log: Log, st: Station, key: string, fetchImpl: typeof fe
       const row = matchQrz(log, st.id, rec);
       if (!row) { unmatched++; continue; }
       matched++;
+      takeState(log, row.id, rec, now());
       const date = qslDate(rec.APP_QRZLOG_QSLDATE, now());
       // the log id this log uploaded under stays (it is what a REPLACE targets); else learn QRZ's
       const logid = row.qrz_logid || rec.APP_QRZLOG_LOGID?.trim() || null;
@@ -306,7 +320,7 @@ export function qrzStatus(cfg: Config, log: Log, running = false) {
         /** QRZ records still to delete (a QSO deleted, moved or busted); a book that is no longer linked never sends them. */
         pendingDeletes: (log.db.prepare('SELECT COUNT(*) n FROM qrz_deletes WHERE station = ?').get(s.id) as { n: number }).n,
         book: parse<BookInfo>(`qrz.${s.id}.book`),
-        since: log.getState(`qrz.${s.id}.since`) ?? null,
+        since: log.getState(`qrz.${s.id}.since2`) ?? null,
         lastRun: last,
         lastError: last?.error ?? null,
       };

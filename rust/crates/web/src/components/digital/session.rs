@@ -49,7 +49,7 @@ pub fn SessionCard(
                             <div style="font-size: 13px">
                                 <b>{plural(s.qsos, "QSO")}</b>{if s.per_hour > 0.0 { format!(", {} an hour", s.per_hour.round()) } else { String::new() }}
                                 {(s.new_ones != 0).then(|| view! { ", "<b style="color: var(--info-ink)">{format!("{} new", s.new_ones)}</b> })}". "
-                                {(s.called > 0).then(|| view! { <span class="ss-muted">{format!("Called {}, {}.", s.called, if s.unanswered != 0 { format!("{} did not answer", s.unanswered) } else { "everyone answered".to_string() })}</span> })}
+                                {(s.called > 0).then(|| view! { <span class="ss-muted">{format!("Called {}, {}.", plural(s.called, "station"), if s.unanswered != 0 { format!("{} did not answer", s.unanswered) } else { "everyone answered".to_string() })}</span> })}
                             </div> }.into_any(),
                         None => view! { <div class="ss-muted" style="font-size: 13px">"Nothing yet."</div> }.into_any(),
                     }}
@@ -80,7 +80,7 @@ pub fn SessionCard(
                         </div> })}
                     {(!missed.is_empty()).then(|| { let n = missed.len(); view! {
                         <details style="font-size: 12px">
-                            <summary style="cursor: pointer; font-size: 13px">{format!("Missed today ({n})")}</summary>
+                            <summary style="cursor: pointer; font-size: 13px">{format!("Missed in the last 24 h ({n})")}</summary>
                             <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 8px">
                                 {missed.iter().take(12).map(|m| view! {
                                     <div>

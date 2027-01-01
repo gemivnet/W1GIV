@@ -40,37 +40,39 @@ pub struct Group {
     pub txs: Vec<Tx>,
 }
 
-/// Runs of transmissions to one station on one band; a CQ, another station or 5 minutes ends a run.
-pub fn group_tries(txs: Vec<Tx>, me: &str) -> Vec<Group> {
+/// Runs of transmissions to one station on one band; a CQ or 5 minutes ends a run, and so does another station unless
+/// `interleaved`: then working someone in between and coming back is one try.
+pub fn group_tries(txs: Vec<Tx>, me: &str, interleaved: bool) -> Vec<Group> {
     let mut out: Vec<Group> = vec![];
-    let mut cur = false;
+    // the first run that a CQ has not closed
+    let mut open = 0;
     for mut t in txs {
         let r = read(&t.msg, "");
         let call =
             r.to.filter(|_| r.what != What::Cq && same_call(r.from.as_deref(), me));
         let Some(call) = call else {
-            cur = false;
+            open = out.len();
             continue;
         };
         t.what = r.what;
-        match out.last_mut() {
-            Some(g)
-                if cur
-                    && g.call == call
-                    && g.band == t.band
-                    && g.txs.last().is_some_and(|l| t.start - l.start <= GAP_MS) =>
-            {
-                g.txs.push(t)
-            }
-            _ => {
-                out.push(Group {
-                    call,
-                    band: t.band.clone(),
-                    mode: t.mode.clone(),
-                    txs: vec![t],
-                });
-                cur = true;
-            }
+        let from = if interleaved {
+            open
+        } else {
+            open.max(out.len().saturating_sub(1))
+        };
+        let run = out[from..].iter_mut().rfind(|g| {
+            g.call == call
+                && g.band == t.band
+                && g.txs.last().is_some_and(|l| t.start - l.start <= GAP_MS)
+        });
+        match run {
+            Some(g) => g.txs.push(t),
+            None => out.push(Group {
+                call,
+                band: t.band.clone(),
+                mode: t.mode.clone(),
+                txs: vec![t],
+            }),
         }
     }
     out

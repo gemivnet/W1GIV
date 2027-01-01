@@ -272,7 +272,30 @@ pub fn qso_strip(
     let all = sent_since(cx, Some(inst), now - KEEP_MS - GAP_MS)?;
     let last = all.last();
 
-    if live && cur.what == What::Cq {
+    // WSJT-X names the message sent last until the next one starts: what was clicked since then is what is on now
+    let clicked = inst.asked.as_ref().filter(|a| {
+        !st.transmitting
+            && last.is_none_or(|l| a.at > l.at as f64)
+            && (live || (now as f64) - a.at < 15_000.0)
+    });
+    let cq_next = clicked.is_some_and(|a| a.cq) && cur.what != What::Cq;
+    if cq_next {
+        return Ok(Some(QsoStrip {
+            call: String::new(),
+            instance: inst.id.clone(),
+            stage: "cq",
+            step: 0,
+            now: "Your CQ goes out next".into(),
+            next: "The first station that answers gets your report".into(),
+            tries: 0,
+            tries_limit: 0,
+            since_ms: 0,
+            hears: None,
+            rescue: None,
+            can_log: false,
+        }));
+    }
+    if live && cur.what == What::Cq && clicked.is_none_or(|a| a.call.is_none()) {
         let mut i = all.len();
         while i > 0 && all[i - 1].r.what == What::Cq {
             i -= 1;
@@ -298,6 +321,7 @@ pub fn qso_strip(
         }));
     }
     let call = match (&cur.to, cur.from.as_deref()) {
+        _ if clicked.is_some_and(|a| a.call.is_some()) => clicked.and_then(|a| a.call.clone()),
         (Some(to), Some(from)) if live && from == me => Some(to.clone()),
         _ => last
             .filter(|l| l.r.from.as_deref() == Some(me) && now - l.at < KEEP_MS)

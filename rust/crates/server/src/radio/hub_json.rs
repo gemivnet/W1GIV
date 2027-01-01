@@ -420,6 +420,11 @@ fn seen(i: &Instance) -> view::Instance {
                 level: level(n.level).map(str::to_string),
             })
             .collect(),
+        asked: i.asked.as_ref().map(|a| view::Asked {
+            cq: a.cq,
+            call: a.call.clone(),
+            at: a.at,
+        }),
         wait: i.wait.as_ref().map(|w| view::Wait {
             dx: w.dx.clone(),
             until: whole(w.until),

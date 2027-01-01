@@ -235,7 +235,7 @@ test('confirmations: matched by log id, else by call, band, mode group and time;
   const confirmed = {
     [KEY_HOME]: [
       // by log id (the call as QRZ shows it may even differ in case)
-      { CALL: 'k1aaa', QSO_DATE: '20250301', TIME_ON: '1500', BAND: '20m', MODE: 'CW', APP_QRZLOG_STATUS: 'C', APP_QRZLOG_QSLDATE: '20250310', APP_QRZLOG_LOGID: idA },
+      { CALL: 'k1aaa', QSO_DATE: '20250301', TIME_ON: '1500', BAND: '20m', MODE: 'CW', APP_QRZLOG_STATUS: 'C', APP_QRZLOG_QSLDATE: '20250310', APP_QRZLOG_LOGID: idA, STATE: 'nd', CNTY: 'ND,Ward' },
       // no known log id: call, band, mode group (FT4 vs FT8, both data) and 10 minutes off
       { CALL: 'K2BBB', QSO_DATE: '20250301', TIME_ON: '1610', BAND: '20M', MODE: 'MFSK', SUBMODE: 'FT4', APP_QRZLOG_STATUS: 'C', APP_QRZLOG_QSLDATE: '20250311', APP_QRZLOG_LOGID: '999001' },
       // 20 minutes off: not the same QSO
@@ -252,6 +252,8 @@ test('confirmations: matched by log id, else by call, band, mode group and time;
   assert.equal(home.unmatched, 2);
   assert.equal(log.qso(a.id)!.qrz_status, 'confirmed');
   assert.equal(log.qso(a.id)!.qrz_confirmed_at, '2025-03-10');
+  const got = JSON.parse(log.qso(a.id)!.fields) as Record<string, string>;
+  assert.deepEqual([got.STATE, got.CNTY], ['ND', 'ND,Ward']);
   assert.equal(log.qso(b.id)!.qrz_status, 'confirmed');
   assert.equal(log.qso(b.id)!.qrz_confirmed_at, '2025-03-11');
   assert.equal(log.qso(c.id)!.qrz_status, 'uploaded');
@@ -268,7 +270,7 @@ test('a cut-off confirmation pull keeps the watermark, so the next run asks agai
   log.addQso(rec(), 'import');
   const confirmed = { [KEY_HOME]: [{ CALL: 'K1ZZZ', QSO_DATE: '20250301', TIME_ON: '1500', BAND: '20M', MODE: 'CW', APP_QRZLOG_STATUS: 'C' }] };
   await qrzSync(cfg, log, { ...fast, fetchImpl: fakeQrz({ confirmed, fetchCount: 5 }).impl });
-  assert.equal(log.getState('qrz.home.since'), undefined);
+  assert.equal(log.getState('qrz.home.since2'), undefined);
 });
 
 test('archive station uploads its old QSOs; an unlinked station sends nothing', async () => {

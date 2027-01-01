@@ -129,6 +129,7 @@ pub fn contact_json(q: &Q) -> Value {
     json!({
         "id": q.row.id, "ts": q.row.ts, "band": q.row.band, "mode": q.mode, "confirmed": q.confirmed,
         "station": q.row.station, "busted": q.busted,
+        "rstSent": q.fields.get("RST_SENT").and_then(Value::as_str), "rstRcvd": q.fields.get("RST_RCVD").and_then(Value::as_str),
     })
 }
 
@@ -482,6 +483,17 @@ pub fn marks(w: &World) -> Value {
     )
 }
 
+/// The contacts their card confirms: this card's own receipt, or the card of theirs that answered it.
+fn theirs(w: &World, c: &Card) -> Vec<Value> {
+    let from = match &c.answer {
+        Some(a) => w.cards.iter().find(|x| x.id == a.0),
+        None => c.rcvd_at.is_some().then_some(c),
+    };
+    from.map_or_else(Vec::new, |x| {
+        w.confirms(x).into_iter().map(contact_json).collect()
+    })
+}
+
 pub fn card_json(w: &World, c: &Card, cty: &Cty) -> Value {
     let q = w.q(c.qso_id);
     let base = q.map(|q| q.base.clone()).unwrap_or_default();
@@ -511,6 +523,7 @@ pub fn card_json(w: &World, c: &Card, cty: &Cty) -> Value {
         "overdue": waiting.is_some_and(|d| d >= limit),
         "verdict": s.judgement.verdict.id(), "verdictLabel": s.judgement.verdict.label(),
         "noReply": c.no_reply,
+        "theirs": theirs(w, c),
     })
 }
 

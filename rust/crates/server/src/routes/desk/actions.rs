@@ -612,7 +612,12 @@ fn drop_card(cx: &Cx, id: i64) -> R<()> {
         "UPDATE qsl_scans SET card_id = NULL WHERE card_id = ?",
         [id],
     )?;
-    for t in ["qsl_card_qsos", "qsl_card_notes", "qsl_receipts"] {
+    for t in [
+        "qsl_card_qsos",
+        "qsl_card_notes",
+        "qsl_receipts",
+        "qsl_receipt_qsos",
+    ] {
         cx.c()
             .execute(&format!("DELETE FROM {t} WHERE card_id = ?"), [id])?;
     }
@@ -980,8 +985,11 @@ pub fn unreceive(cx: &Cx, w: &mut World, id: i64) -> R<()> {
     if let Some((_, _, reason, Some(set))) = kept {
         restore_mark(cx, &base, reason.as_deref().unwrap_or(""), &set)?;
     }
-    cx.c()
-        .execute("DELETE FROM qsl_receipts WHERE card_id = ?", [id])?;
+    for t in ["qsl_receipts", "qsl_receipt_qsos"] {
+        cx.c()
+            .execute(&format!("DELETE FROM {t} WHERE card_id = ?"), [id])?;
+    }
+    w.named.remove(&id);
     Ok(())
 }
 
@@ -991,15 +999,39 @@ pub fn received(cx: &Cx, w: &mut World, b: &Body) -> R<Done> {
         _ => None,
     };
     let no_reply = flag(b, "noReply")? == Some(true);
-    let qso = match (
-        b.get("cardId").and_then(Value::as_i64),
-        b.get("qsoId").and_then(Value::as_i64),
-    ) {
-        (Some(card_id), _) => card(w, card_id)?.qso_id,
-        (_, Some(q)) => q,
-        _ => return bad("which contact?"),
+    // what their card names: each card of his among them is answered by it, the rest go with the first
+    let groups: Vec<Vec<i64>> = match b.get("qsoIds") {
+        Some(v) => named_groups(w, &ids(Some(v))?)?,
+        None => match (
+            b.get("cardId").and_then(Value::as_i64),
+            b.get("qsoId").and_then(Value::as_i64),
+        ) {
+            (Some(card_id), _) => vec![vec![card(w, card_id)?.qso_id]],
+            (_, Some(q)) => vec![vec![q]],
+            _ => return bad("which contact?"),
+        },
     };
-    let (id, cleared) = arrived(cx, w, qso, at.as_deref(), no_reply, None)?;
+    let ticked = b.contains_key("qsoIds");
+    let (mut done, mut cleared) = (Vec::new(), false);
+    for group in &groups {
+        let (id, mark) = arrived(cx, w, group[0], at.as_deref(), no_reply, None)?;
+        cleared |= mark;
+        if ticked {
+            // one already named by a picture or an earlier press stays named
+            cx.c().execute(
+                "INSERT OR IGNORE INTO qsl_receipt_qsos (card_id, qso_id) SELECT card_id, qso_id FROM qsl_receipts WHERE card_id = ?",
+                [id],
+            )?;
+            for q in group {
+                cx.c().execute(
+                    "INSERT OR IGNORE INTO qsl_receipt_qsos (card_id, qso_id) VALUES (?, ?)",
+                    [id, *q],
+                )?;
+            }
+        }
+        done.push(id);
+    }
+    let id = done[0];
     Ok(Done::Read(Box::new(move |cx| {
         let w = shared(cx)?;
         let cty = cx.app.cty(cx.c());
@@ -1010,9 +1042,40 @@ pub fn received(cx: &Cx, w: &mut World, b: &Body) -> R<Done> {
             .find(|c| c.answer.as_ref().is_some_and(|a| a.0 == id))
             .map_or(id, |c| c.id);
         Ok(ok(
-            json!({ "card": card_json(&w, card(&w, of)?, &cty), "markCleared": cleared }),
+            json!({ "card": card_json(&w, card(&w, of)?, &cty), "cardIds": done, "markCleared": cleared }),
         ))
     })))
+}
+
+/// The contacts their card names, split by which of his cards each is on.
+fn named_groups(w: &World, want: &[i64]) -> R<Vec<Vec<i64>>> {
+    let Some(base) = want.first().and_then(|id| w.q(*id)).map(|q| q.base.clone()) else {
+        return bad("pick at least one contact");
+    };
+    if want.len() > 40 {
+        return bad("that is more contacts than one card names");
+    }
+    let mut on: Vec<(i64, Vec<i64>)> = Vec::new();
+    let mut loose = Vec::new();
+    for id in want {
+        if w.q(*id).is_none_or(|q| q.base != base || q.busted) {
+            return bad(format!("that contact is not with {base}"));
+        }
+        let card = w.card_of.get(id).map(|i| &w.cards[*i]);
+        match card.filter(|c| !c.gone && c.state() != "none") {
+            Some(c) => match on.iter_mut().find(|g| g.0 == c.id) {
+                Some(g) => g.1.push(*id),
+                None => on.push((c.id, vec![*id])),
+            },
+            None => loose.push(*id),
+        }
+    }
+    let mut out: Vec<Vec<i64>> = on.into_iter().map(|g| g.1).collect();
+    match out.first_mut() {
+        Some(first) => first.extend(loose),
+        None => out.push(loose),
+    }
+    Ok(out)
 }
 
 /// "That card did not arrive after all."
@@ -1020,9 +1083,16 @@ pub fn not_received(cx: &Cx, w: &mut World, b: &Body) -> R<Done> {
     let Some(id) = b.get("cardId").and_then(Value::as_i64) else {
         return bad("which card?");
     };
-    // ours was answered by a card for another contact: that is the one taken back
-    let of = card(w, id)?.answer.as_ref().map_or(id, |a| a.0);
-    unreceive(cx, w, of)?;
+    // one press marked several cards: one press takes them all back
+    let all = match b.get("cardIds") {
+        Some(v) => ids(Some(v))?,
+        None => vec![id],
+    };
+    for one in all {
+        // ours was answered by a card for another contact: that is the one taken back
+        let of = card(w, one)?.answer.as_ref().map_or(one, |a| a.0);
+        unreceive(cx, w, of)?;
+    }
     Ok(Done::Read(Box::new(move |cx| {
         let w = shared(cx)?;
         let cty = cx.app.cty(cx.c());

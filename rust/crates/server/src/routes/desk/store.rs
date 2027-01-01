@@ -16,11 +16,12 @@ CREATE TABLE IF NOT EXISTS qsl_bio (call TEXT PRIMARY KEY, fetched_at TEXT NOT N
 CREATE TABLE IF NOT EXISTS qsl_files (id INTEGER PRIMARY KEY AUTOINCREMENT, file TEXT NOT NULL, thumb TEXT NOT NULL DEFAULT '', mime TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', call TEXT NOT NULL DEFAULT '', qso_id INTEGER, pair_id INTEGER, rotate INTEGER NOT NULL DEFAULT 0, crop TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL, sha256 TEXT NOT NULL, uploaded_at TEXT NOT NULL, deleted_at TEXT, rcvd_before TEXT);
 CREATE TABLE IF NOT EXISTS qsl_kept (card_id INTEGER PRIMARY KEY, call TEXT NOT NULL, ts TEXT NOT NULL, sent_at TEXT, rcvd_at TEXT, postage_cents INTEGER, via TEXT NOT NULL DEFAULT '', deleted_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS qsl_receipts (card_id INTEGER PRIMARY KEY, qso_id INTEGER NOT NULL, file_id INTEGER, made INTEGER NOT NULL DEFAULT 0, queued INTEGER NOT NULL DEFAULT 0, mark_reason TEXT, mark_at TEXT);
+CREATE TABLE IF NOT EXISTS qsl_receipt_qsos (card_id INTEGER NOT NULL, qso_id INTEGER NOT NULL, PRIMARY KEY (card_id, qso_id));
 ";
 
 /// The last table of [`SCHEMA`], and the tables the old card routes make (the TypeScript server creates those).
 fn there(c: &Connection) -> bool {
-    crate::db::has_table(c, "qsl_receipts")
+    crate::db::has_table(c, "qsl_receipt_qsos")
 }
 
 /// Make the tables when they are not there yet. False: the log is not ready (not made yet, or of another schema).
