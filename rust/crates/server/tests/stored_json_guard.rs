@@ -18,6 +18,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "a line from the HamAlert feed, read as it arrives and never stored as JSON: one that is not an alert is dropped",
     ),
     (
+        "digital/forest.rs",
+        "let x: Vec<Option<f64>> = serde_json::from_str(&x).ok()?;",
+        "numbers this server wrote itself, one row per earlier call: a damaged row teaches the forest nothing, the rest do",
+    ),
+    (
         "digital/pending.rs",
         "serde_json::from_str(adif).ok()",
         "a damaged held contact: listed without its details, never logged and never deleted by a retry",
