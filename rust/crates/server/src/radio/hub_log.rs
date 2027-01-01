@@ -28,6 +28,9 @@ pub enum Keep {
     Stop,
 }
 
+/// The state the drive per band is kept in.
+const DRIVE: &str = "wsjtx.drive";
+
 /// How long a grid a station sent is taken to still hold.
 const GRID_KNOWN_MS: i64 = w1giv_core::wsjtx::decodes::GRID_KNOWN_MS as i64;
 
@@ -44,10 +47,29 @@ fn whole(ms: f64) -> i64 {
 }
 
 impl Hub {
+    /// From state `wsjtx.drive`: the transmit drive each band was left at.
+    pub(super) fn restore_drive(&self) {
+        if let Ok(Some(s)) = super::state_get(&self.app, DRIVE) {
+            lk(&self.inner).audio.restore(&s);
+        }
+    }
+
+    /// Written after a transmission, when it changed. `kept`: what is stored.
+    fn keep_drive(&self, kept: &mut String) {
+        let now = lk(&self.inner).audio.stored();
+        if now != *kept && super::state_set(&self.app, DRIVE, &now).is_ok() {
+            *kept = now;
+        }
+    }
+
     pub(super) fn log_loop(&self, queue: Receiver<Keep>) {
+        let mut drive = lk(&self.inner).audio.stored();
         loop {
             match queue.recv_timeout(Duration::from_millis(100)) {
-                Ok(Keep::Tx(r)) => guarded("keeping a transmission", || self.keep_tx(*r)),
+                Ok(Keep::Tx(r)) => {
+                    guarded("keeping a transmission", || self.keep_tx(*r));
+                    guarded("keeping the drive", || self.keep_drive(&mut drive));
+                }
                 Ok(Keep::Stop) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             }

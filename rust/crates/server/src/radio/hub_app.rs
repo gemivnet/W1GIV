@@ -46,7 +46,8 @@ pub struct AudioAnswer {
 impl AudioAnswer {
     /// Nothing for the app to do soon.
     fn idle(&self) -> bool {
-        self.poll_ms >= 5000
+        self.volume.is_none()
+            && self.poll_ms >= 5000
             && !self.restart_rig
             && !self.restart_wsjtx
             && !self.start_wsjtx

@@ -174,7 +174,7 @@ to the source of the version they run. Private-pattern check: the `PII_PATTERNS`
   the stamp stays). Two 401/403/404 answers to `/api/internal/owns` (non-answers in between do not reset the count) hold every unit of the
   Rust server back until a list agrees (that server may have lost its list too): the spot logins close, no sync starts. Tests point the
   three at fakes with `W1GIV_DXCLUSTER`, `W1GIV_RBN_ADDR`, `W1GIV_POTA_URL` and shorten the times with
-  `W1GIV_POTA_EVERY_MS` and `W1GIV_SPOTS_{POLL,BACKOFF,PROMPT,IDLE,PRUNE,MARKS,RETRY,ANSWER,REFUSAL,SEND_AFTER}_MS`;
+  `W1GIV_POTA_EVERY_MS` and `W1GIV_SPOTS_{POLL,BACKOFF,PROMPT,IDLE,SILENT,PRUNE,MARKS,RETRY,ANSWER,REFUSAL,SEND_AFTER}_MS`;
   parsers fuzzed against the TypeScript in `tests/spots_fuzz.rs` (`W1GIV_FUZZ_N`).
   `solar` (Rust: `rust/crates/server/src/solar.rs`) = the N0NBH fetch loop and `/api/solar`; Rust keeps its last error in `state` key
   `solar.error`, which `/api/health` here reads with `solar_cache`. Tests point both at a fake feed with `W1GIV_SOLAR_URL`,

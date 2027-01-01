@@ -98,7 +98,10 @@ fn why(key: &str, v: &str) -> Option<String> {
             })
         }
         "W1GIV_RBN" | "W1GIV_POTA" => no(v == "0" || v == "1", "1 (on) or 0 (off)"),
-        "W1GIV_DXCLUSTER" => no(v == "off" || HOST_PORT.is_match(v), "host:port, or off"),
+        "W1GIV_DXCLUSTER" => no(
+            v == "off" || every(&HOST_PORT),
+            "host:port, comma-separated for several, or off",
+        ),
         "W1GIV_HOSTS" | "W1GIV_WSJTX_ADVERTISE" => {
             no(every(&HOST), "host names separated by commas")
         }

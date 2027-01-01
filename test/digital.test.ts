@@ -155,6 +155,9 @@ test('tries: they worked somebody else', () => {
   assert.deepEqual([r.call, r.band, r.tries, r.outcome, r.cause, r.confidence, r.text], ['K9ZZA', '20M', 2, 'no-answer', 'busy', 'likely', 'They answered K5ZZQ instead.']);
   const r2 = tryOf({ heard: [[-3, 'K5ZZQ K9ZZA -09'], [1, 'K5ZZQ K9ZZA R-09']] })!;
   assert.equal(r2.text, 'They were already working K5ZZQ.');
+  // called K5ZZQ, worked W1ZZB to the end, was tail-ended, then K5ZZQ came back to them
+  const r3 = tryOf({ heard: [[-5, 'K5ZZQ K9ZZA EN51'], [-3, 'W1ZZB K9ZZA -02'], [-1, 'W1ZZB K9ZZA RR73'], [1, 'K5ZZQ K9ZZA R-10']] })!;
+  assert.deepEqual([r3.cause, r3.text], ['busy', 'They went back to K5ZZQ, whom they had called earlier.']);
   // ending another contact and calling CQ again is not being busy
   assert.equal(tryOf({ heard: [[1, 'K5ZZQ K9ZZA RR73'], [3, 'CQ K9ZZA EN51']] })!.cause, 'not-copied');
 });

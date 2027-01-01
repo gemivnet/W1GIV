@@ -330,11 +330,15 @@ fn judge(cx: &Ctx, g: &Group, ctx: &TryCtx) -> R<Option<Verdict>> {
     }
     if let Some(o) = working(&after, ctx.me) {
         let to = o.r.to.as_deref().unwrap_or_default();
-        let already = before
-            .iter()
-            .any(|m| m.r.to == o.r.to && !matches!(m.r.what, What::Roger | What::SeventyThree));
-        let text = if already {
+        // only their last message before the call says whom they were working: one further back may be a contact they
+        // had left, or a call nobody had answered yet
+        let busy =
+            |m: &Heard| m.r.to == o.r.to && !matches!(m.r.what, What::Roger | What::SeventyThree);
+        let text = if before.last().is_some_and(|m| busy(m)) {
             format!("They were already working {to}.")
+        } else if before.last().is_some_and(|m| m.r.to != o.r.to) && before.iter().any(|m| busy(m))
+        {
+            format!("They went back to {to}, whom they had called earlier.")
         } else {
             format!("They answered {to} instead.")
         };

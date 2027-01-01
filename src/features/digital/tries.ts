@@ -143,8 +143,13 @@ export function judge(log: Log, g: Group, ctx: TryCtx): Verdict | null {
   if (fault) return v('no-answer', 'you', fault, 'likely');
   const other = working(after);
   if (other) {
-    const already = before.some((m) => m.to === other.to && m.what !== 'roger' && m.what !== '73');
-    return v('no-answer', 'busy', already ? `They were already working ${other.to}.` : `They answered ${other.to} instead.`, 'likely');
+    // only their last message before the call says whom they were working: one further back may be a contact they had
+    // left, or a call nobody had answered yet
+    const busy = (m: Read | undefined) => !!m && m.to === other.to && m.what !== 'roger' && m.what !== '73';
+    const prev = before.at(-1);
+    return v('no-answer', 'busy', busy(prev) ? `They were already working ${other.to}.`
+      : prev && prev.to !== other.to && before.some(busy) ? `They went back to ${other.to}, whom they had called earlier.`
+        : `They answered ${other.to} instead.`, 'likely');
   }
   const c = cqs(after);
   if (c) {

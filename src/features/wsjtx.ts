@@ -28,7 +28,7 @@ import { gridSent, recentGrid, recordMessage } from './digital/messages.js';
 import { SQUARES } from '../squares.js';
 import { isBusy, inTx } from '../dbsafe.js';
 import { keepUnlogged, retryUnlogged, stopUnlogged, type Unlogged } from './unlogged.js';
-import { audioStep, type AudioState } from './txaudio.js';
+import { audioStep, VOL_MIN, type AudioState } from './txaudio.js';
 import { audioStoppedS } from './noiseaudio.js';
 import { median, wattsText } from './rigs/power.js';
 import { keepWide } from './rxwidth.js';
@@ -567,7 +567,32 @@ export class Hub {
   sock: Socket | null = null;
   listening: { port: number; error: string | null } = { port: 0, error: null };
 
-  constructor(private log: Log, private cfg: Config) {}
+  constructor(private log: Log, private cfg: Config) {
+    for (const x of (log.getState('wsjtx.drive') ?? '').split(',')) {
+      const [band, v] = x.split('='), level = Number(v);
+      if (band && v && level >= VOL_MIN && level <= 1) this.driveLevels.set(band, level);
+    }
+  }
+
+  /** The level each band was last left at, kept in state wsjtx.drive (`20M=0.41,40M=0.3`): one level does not fit all of them. */
+  private driveLevels = new Map<string, number>();
+  /** The band the level was last set for. */
+  private driveBand: string | undefined;
+  /** The dial is on another band than the level was set for: the level that band was left at, once. */
+  private bandLevel(dialHz: number, volume: number, now: number): number | null {
+    const band = bandOf(dialHz);
+    if (!band || band === this.driveBand) return null;
+    this.driveBand = band;
+    const level = this.driveLevels.get(band);
+    if (level === undefined || Math.abs(level - volume) < 0.005) return null;
+    this.audio = { ...this.audio, changedAt: new Date(now).toISOString(), from: volume, reason: `${band.toLowerCase()}: the drive it had last time` };
+    return level;
+  }
+  private keepLevel(band: string, level: number): void {
+    if (!band || this.driveLevels.get(band) === level) return;
+    this.driveLevels.set(band, level);
+    this.log.setState('wsjtx.drive', [...this.driveLevels].sort(([a], [b]) => (a < b ? -1 : 1)).map(([b, v]) => `${b}=${v}`).join(','));
+  }
 
   /** The active rig and the power it is set to, read now; tests replace this. */
   /** The desktop helper's playback level and the server's last change to it (txaudio.ts). */
@@ -702,7 +727,7 @@ export class Hub {
   async audioPoll(volume: number, holdMs = 3500, hold: boolean | null = null): Promise<ReturnType<Hub['audioReport']>> {
     const now = () => Date.now(), end = now() + holdMs;
     let r = this.audioReport(volume, hold);
-    const idle = () => r.pollMs >= 5000 && !r.restartRig && !r.restartWsjtx && !r.startWsjtx && !r.enableTx && r.txNext === undefined && r.txDf === undefined;
+    const idle = () => r.volume === null && r.pollMs >= 5000 && !r.restartRig && !r.restartWsjtx && !r.startWsjtx && !r.enableTx && r.txNext === undefined && r.txDf === undefined;
     if (!idle() || ![...this.instances.values()].some((i) => i.status && clock().getTime() - Date.parse(i.lastSeen) < STALE_MS)) return r;
     while (idle() && now() < end) {
       await new Promise((f) => { setTimeout(f, 100); });
@@ -725,6 +750,8 @@ export class Hub {
     if (enableTx || (want && live?.status?.txEnabled)) { this.enableTxAt = undefined; this.enableFor = undefined; }
     const pollMs = tx || live?.status?.txEnabled || want ? 1000 : 5000;
     const out = (v: number | null) => enableTx ? { volume: v, pollMs, enableTx } : { volume: v, pollMs };
+    const remembered = live?.status ? this.bandLevel(live.status.dialHz, volume, now) : null;
+    if (remembered !== null) return out(remembered);
     const m = live?.meter;
     if (!tx || !m || now - Date.parse(m.at) > 2500) return out(null);
     if (this.audio.changedAt && now - Date.parse(this.audio.changedAt) < 1500) return out(null);
@@ -753,6 +780,8 @@ export class Hub {
     if (alcs.length < 3) return out(null);
     const alc = median(alcs), fwd = fwdsNow.length ? median(fwdsNow) : null;
     const next = audioStep(volume, alc, fwd, m.setW ?? null);
+    // 0 W says nothing about the level
+    if (live?.status && fwd !== null && fwd >= 1 && volume >= VOL_MIN && volume <= 1) this.keepLevel(bandOf(live.status.dialHz), next ?? Math.round(volume * 100) / 100);
     if (next === null) return out(null);
     this.audio = { ...this.audio, changedAt: new Date(now).toISOString(), from: volume,
       reason: next < volume ? `ALC ${Math.round(alc * 100)}%: drive down` : `ALC ${Math.round(alc * 100)}%, ${fwd} W of ${m.setW} W: drive up` };
