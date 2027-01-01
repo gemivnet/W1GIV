@@ -95,12 +95,18 @@ export function qsoStrip(o: { log: Log; inst: Instance; me: string; limit: numbe
   const sent = sentSince(log, inst, now - KEEP_MS - GAP_MS, now);
   const last = sent.at(-1);
 
-  if (live && cur.what === 'cq') {
+  // WSJT-X names the message sent last until the next one starts: what was clicked since then is what is on now
+  const a = inst.asked, clicked = a && !st.transmitting && (!last || a.at > last.at) && (live || now - a.at < 15_000) ? a : null;
+  if (clicked?.cq && cur.what !== 'cq') {
+    return { call: '', instance: inst.id, stage: 'cq', step: 0, now: 'Your CQ goes out next', next: 'The first station that answers gets your report',
+      tries: 0, triesLimit: 0, sinceMs: 0, hears: null, rescue: null, canLog: false };
+  }
+  if (live && cur.what === 'cq' && !clicked?.call) {
     let i = sent.length; while (i > 0 && sent[i - 1]!.what === 'cq') i--;
     return { call: '', instance: inst.id, stage: 'cq', step: 0, now: st.transmitting ? 'Calling CQ' : 'Calling CQ: listening for answers', next: 'The first station that answers gets your report',
       tries: sent.length - i, triesLimit: 0, sinceMs: now - (sent[i]?.at ?? now), hears: null, rescue: null, canLog: false };
   }
-  const call = live && cur.to && cur.from === me ? cur.to : last?.to && last.from === me && now - last.at < KEEP_MS ? last.to : null;
+  const call = clicked?.call ? clicked.call : live && cur.to && cur.from === me ? cur.to : last?.to && last.from === me && now - last.at < KEEP_MS ? last.to : null;
   if (!call) return null;
 
   // the run may have ended long ago when this is a fresh click on a station worked or called before

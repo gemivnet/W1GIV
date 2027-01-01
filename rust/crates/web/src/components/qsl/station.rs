@@ -90,7 +90,20 @@ fn timeline(s: &qsl_desk::Station) -> impl IntoView + use<> {
             rows.push((t.clone(), "Card mailed".into()));
         }
         if let Some(t) = &c.rcvd_at {
-            rows.push((t.clone(), "Their card arrived".into()));
+            let named = c
+                .theirs
+                .iter()
+                .map(contact_line)
+                .collect::<Vec<_>>()
+                .join("; ");
+            rows.push((
+                t.clone(),
+                if named.is_empty() {
+                    "Their card arrived".into()
+                } else {
+                    format!("Their card arrived, for {named}")
+                },
+            ));
         }
     }
     for f in &s.files {

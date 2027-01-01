@@ -128,10 +128,11 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
   farthest 1,200 miles".
 - **Quiet transmit offsets**: up to three clear spots in the 400 to 2600 Hz passband, at least 150 Hz apart, from the
   widest gaps between recent decodes.
-- **Missed today**: needed stations decoded at least twice and not worked on that band, with their entity, award
+- **Missed in the last 24 h**: needed stations decoded at least twice and not worked on that band, with their entity, award
   reason, times heard, whether they heard you and the hours they usually show up (once seen on 3 days or more).
-- **This session**: QSOs (a session ends after 2 hours without activity), QSOs per hour, new DXCC and states, calls made
-  and unanswered, the overall answer rate, and the last 6 calls with outcomes.
+- **This session**: QSOs (a session ends after 2 hours without activity), QSOs per hour (after 10 minutes), new DXCC and
+  states, stations called and how many never answered, the overall answer rate (tail-ends counted apart), and the last 6
+  calls with outcomes.
 
 ### The contact under way
 
@@ -619,7 +620,8 @@ The card manager needs the Rust server: at `/next/qsl` with `W1GIV_SERVER=rust`,
   exactly one of them. Written moves a card on to To mail, mailed (many at once) to Waiting, a card that arrived to
   Received; each step can be undone or put back. A card can be put at the top of To write, sent straight to them,
   through their manager or through the bureau, and one with nothing to wait for can be marked "No reply needed".
-  "A card arrived" takes in a card by callsign, also one nobody was waiting for, and says when you still owe one back.
+  "A card arrived" takes in a card by callsign, also one nobody was waiting for, and says when you still owe one back. You
+  tick every contact their card names (date, time, band, mode and reports shown), and only those count as confirmed by it.
 - **Card numbers**: postcard and international postage and the stamps you have left, with a warning when the cards to
   mail need more; totals by year; reply rate and usual days to a reply, by country and by verdict; a timeline for each
   station.

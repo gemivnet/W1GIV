@@ -51,6 +51,16 @@ pub struct Instance {
     pub addressed: Vec<Caller>,
     /// Since when (ms) this instance's decodes have been received without a gap.
     pub watch_since: Option<i64>,
+    /// What the server last asked WSJT-X to send.
+    pub asked: Option<Asked>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Asked {
+    pub cq: bool,
+    pub call: Option<String>,
+    pub at: f64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

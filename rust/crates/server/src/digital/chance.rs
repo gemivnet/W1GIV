@@ -177,7 +177,7 @@ pub fn learn(cx: &Ctx, me: &str) -> R<()> {
     .flatten()
     .map_or(0, |v| v as i64);
     let txs = tries::transmissions(cx, "start > ? AND start <= ?", from, cx.now)?;
-    let mut waiting: VecDeque<_> = group_tries(txs, me).into();
+    let mut waiting: VecDeque<_> = group_tries(txs, me, false).into();
     while let Some(g) = waiting.pop_front() {
         let (first, last) = match (g.txs.first(), g.txs.last()) {
             (Some(a), Some(b)) => (a, b),

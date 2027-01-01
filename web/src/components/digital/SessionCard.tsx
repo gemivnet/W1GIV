@@ -19,7 +19,7 @@ export function SessionCard({ advice, onLog }: { advice: DigitalAdvice; onLog: (
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}><h2>This session</h2><div style={{ flex: 1 }} />{s && <span className="ss-muted" style={{ fontSize: 12 }}>since {hm(s.since)} UTC</span>}</div>
       {s ? (
         <div style={{ fontSize: 13 }}>
-          <b>{plural(s.qsos, 'QSO')}</b>{s.perHour > 0 ? `, ${Math.round(s.perHour)} an hour` : ''}{s.newOnes ? <>, <b style={{ color: 'var(--info-ink)' }}>{s.newOnes} new</b></> : ''}. {s.called > 0 && <span className="ss-muted">Called {s.called}, {s.unanswered ? `${s.unanswered} did not answer` : 'everyone answered'}.</span>}
+          <b>{plural(s.qsos, 'QSO')}</b>{s.perHour > 0 ? `, ${Math.round(s.perHour)} an hour` : ''}{s.newOnes ? <>, <b style={{ color: 'var(--info-ink)' }}>{s.newOnes} new</b></> : ''}. {s.called > 0 && <span className="ss-muted">Called {plural(s.called, 'station')}, {s.unanswered ? `${s.unanswered} did not answer` : 'everyone answered'}.</span>}
         </div>
       ) : <div className="ss-muted" style={{ fontSize: 13 }}>Nothing yet.</div>}
       {o && o.tries > 0 && <div className="ss-muted" style={{ fontSize: 12 }} title={o.calibration ?? undefined}>{o.percentReady ? `${Math.round((o.answered / o.tries) * 100)}% of your calls get an answer (${o.answered} of ${o.tries}).${o.calibration ? ` ${o.calibration}` : ''}` : `${o.answered} of ${plural(o.tries, 'call')} answered so far.`}{o.record ? ` ${o.record}` : ''}</div>}
@@ -37,7 +37,7 @@ export function SessionCard({ advice, onLog }: { advice: DigitalAdvice; onLog: (
       )}
       {missed.length > 0 && (
         <details style={{ fontSize: 12 }}>
-          <summary style={{ cursor: 'pointer', fontSize: 13 }}>Missed today ({missed.length})</summary>
+          <summary style={{ cursor: 'pointer', fontSize: 13 }}>Missed in the last 24 h ({missed.length})</summary>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
             {missed.slice(0, 12).map((m) => (
               <div key={`${m.call}${m.band}`}>

@@ -728,7 +728,8 @@ fn qsl_date(d: Option<&String>) -> String {
 }
 
 fn pull_book(svc: &Svc, st: &Station, key: &str) -> Res<(i64, i64, i64)> {
-    let state_key = format!("qrz.{}.since", st.id);
+    // "since2": every log reads all its confirmations once more, for the states (`take_state`)
+    let state_key = format!("qrz.{}.since2", st.id);
     let since = svc.get_state(&state_key).filter(|s| !s.is_empty());
     let run_day = super::common::today();
     let option = match &since {
@@ -773,6 +774,7 @@ fn pull_book(svc: &Svc, st: &Station, key: &str) -> Res<(i64, i64, i64)> {
                 continue;
             };
             matched += 1;
+            take_state(svc, &row, rec)?;
             let date = qsl_date(rec.get("APP_QRZLOG_QSLDATE"));
             // the log id this log uploaded under stays (it is what a REPLACE targets); else learn QRZ's
             let logid = row.qrz_logid.clone().filter(|v| !v.is_empty()).or_else(|| {
@@ -841,6 +843,34 @@ fn pull_book(svc: &Svc, st: &Station, key: &str) -> Res<(i64, i64, i64)> {
         svc.set_state(&state_key, &run_day);
     }
     Ok((confirmed, matched, unmatched))
+}
+
+/// A confirmed record carries the other station's state and county, which the log often lacks (FT8 sends neither, and
+/// LoTW has them only once confirmed there). Taken only where the log has no state; LoTW's word still wins later.
+fn take_state(svc: &Svc, row: &QsoRow, rec: &AdifRecord) -> Res<()> {
+    let of = |k: &str| rec.get(k).map(|v| trim(v)).filter(|v| !v.is_empty());
+    let Some(state) = of("STATE") else {
+        return Ok(());
+    };
+    let mut sql = String::from(
+        "UPDATE qsos SET fields = json_set(fields, '$.STATE', ?1), updated_at = ?2 WHERE id = ?3",
+    );
+    let county = of("CNTY");
+    if county.is_some() {
+        sql = sql.replace("?1)", "?1, '$.CNTY', ?4)");
+    }
+    sql.push_str(
+        " AND json_valid(fields) AND coalesce(json_extract(fields, '$.STATE'), '') = '' AND coalesce(json_extract(iif(json_valid(defaults), defaults, NULL), '$.STATE'), '') = ''",
+    );
+    let (state, now) = (state.to_uppercase(), now_iso());
+    match county {
+        Some(c) => svc
+            .c
+            .execute(&sql, rusqlite::params![state, now, row.id, c]),
+        None => svc.c.execute(&sql, rusqlite::params![state, now, row.id]),
+    }
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// The QSO a QRZ record is: by QRZ log id, else call, band, mode group and start within 15 minutes, on this station.

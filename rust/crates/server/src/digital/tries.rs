@@ -275,12 +275,17 @@ fn judge(cx: &Ctx, g: &Group, ctx: &TryCtx) -> R<Option<Verdict>> {
         let later: Vec<&Heard> = after.iter().copied().filter(|m| m.at > lt.at).collect();
         let other = working(&later, ctx.me);
         if mine.is_empty() {
-            return v(
-                "lost",
-                "you",
-                s("They answered, but nothing was sent back: transmit was off."),
-                "likely",
-            );
+            let next = transmissions(cx, "start >= ? AND start <= ?", lt.at, lt.at + GAP_MS)?
+                .iter()
+                .filter_map(|t| read(&t.msg, "").to)
+                .find(|to| *to != g.call && to != "CQ");
+            let text = match next {
+                Some(to) => {
+                    format!("They answered while you were working {to}, and got nothing back.")
+                }
+                None => s("They answered, and nothing was sent back."),
+            };
+            return v("lost", "you", text, "likely");
         }
         if let Some(fault) = our_fault(&mine, p, ctx.swr_stop, ctx.notices) {
             return v("lost", "you", fault, "likely");
@@ -358,7 +363,15 @@ fn judge(cx: &Ctx, g: &Group, ctx: &TryCtx) -> R<Option<Verdict>> {
                 "unknown",
             );
         }
-        return if c > 1 {
+        // after a tail-end they had only just finished a contact: they started calling CQ, they did not keep at it
+        return if tail {
+            v(
+                "no-answer",
+                "not-copied",
+                s("They went on to call CQ, so they may not have copied you."),
+                if c > 1 { "likely" } else { "maybe" },
+            )
+        } else if c > 1 {
             v(
                 "no-answer",
                 "not-copied",
@@ -402,9 +415,10 @@ pub(crate) fn settle(cx: &Ctx, ctx: &TryCtx) -> R<()> {
         return Ok(());
     };
     let txs = transmissions(cx, "start >= ? AND start <= ?", since - 4 * GAP_MS, cx.now)?;
-    let groups = group_tries(txs, ctx.me);
+    let newest = txs.iter().map(|t| t.start).max();
+    let groups = group_tries(txs, ctx.me, true);
     let mut judged = vec![];
-    for (i, g) in groups.iter().enumerate() {
+    for g in &groups {
         let (Some(first), Some(last)) = (g.txs.first(), g.txs.last()) else {
             continue;
         };
@@ -415,7 +429,7 @@ pub(crate) fn settle(cx: &Ctx, ctx: &TryCtx) -> R<()> {
         let done = in_log(cx, &g.call, &g.band, first.start, last.end)?;
         if !done
             && (cx.now - last.start < 3 * period_ms(&g.mode)
-                || (i == groups.len() - 1 && ctx.active == Some(g.call.as_str())))
+                || (Some(last.start) == newest && ctx.active == Some(g.call.as_str())))
         {
             continue;
         }
@@ -510,7 +524,7 @@ pub fn odds(cx: &Ctx) -> R<serde_json::Map<String, Value>> {
     .unwrap_or_default();
     let [n, a, hn, ha] = row(
         cx.c,
-        "SELECT COUNT(*) n, coalesce(SUM(answered), 0) a, coalesce(SUM(heard), 0) hn, coalesce(SUM(heard * answered), 0) ha FROM digital_tries WHERE cold = 1 AND cause != 'you'",
+        "SELECT COUNT(*) n, coalesce(SUM(answered), 0) a, coalesce(SUM(heard), 0) hn, coalesce(SUM(heard * answered), 0) ha FROM digital_tries WHERE cold = 1 AND tail = 0 AND cause != 'you'",
         [],
         |r| Ok([super::int(r, 0)?, super::int(r, 1)?, super::int(r, 2)?, super::int(r, 3)?]),
     )?

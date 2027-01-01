@@ -230,6 +230,8 @@ pub struct World {
     pub kept: Vec<(Option<String>, Option<String>, i64)>,
     /// Card to the contact their card came for.
     pub receipts: HashMap<i64, i64>,
+    /// The contacts their card names, as he ticked them. None kept: a receipt from a picture, or from before.
+    pub named: HashMap<i64, Vec<i64>>,
     /// Worked out before a change takes the log, for the stations it is about.
     pub briefs: HashMap<String, Brief>,
 }
@@ -267,7 +269,8 @@ pub(crate) fn digest(c: &rusqlite::Connection, h: &mut impl Hasher, sqls: &[&str
     }
 }
 
-const CARD_TABLES: [&str; 8] = [
+const CARD_TABLES: [&str; 9] = [
+    "SELECT * FROM qsl_receipt_qsos",
     "SELECT * FROM qsl_cards",
     "SELECT * FROM qsl_card_qsos",
     "SELECT * FROM qsl_card_notes",
@@ -757,6 +760,14 @@ pub fn load(cx: &Cx) -> R<World> {
     })?
     .into_iter()
     .collect();
+    let mut named: HashMap<i64, Vec<i64>> = HashMap::new();
+    for (card, qso) in rows(
+        cx,
+        "SELECT card_id, qso_id FROM qsl_receipt_qsos ORDER BY card_id, qso_id",
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+    )? {
+        named.entry(card).or_default().push(qso);
+    }
     // the license build is read for the calls that matter: US ones
     let mut us: Vec<&str> = by_base
         .iter()
@@ -806,6 +817,7 @@ pub fn load(cx: &Cx) -> R<World> {
         looks,
         originals: originals(cx),
         receipts,
+        named,
         kept: rows(
             cx,
             "SELECT sent_at, rcvd_at, postage_cents FROM qsl_kept",
@@ -1065,6 +1077,19 @@ impl World {
     /// The contacts a received card confirms: the one their card came for, and those on ours made from the same
     /// place (one card names one place).
     pub fn confirms(&self, c: &Card) -> Vec<&Q> {
+        // what he ticked off their card counts, and nothing else (a deleted contact's id may be used again)
+        let base = self.q(c.qso_id).map(|q| q.base.as_str());
+        let named: Vec<&Q> = self
+            .named
+            .get(&c.id)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.q(*id))
+            .filter(|q| !q.busted && Some(q.base.as_str()) == base)
+            .collect();
+        if !named.is_empty() {
+            return named;
+        }
         let theirs = self
             .receipts
             .get(&c.id)

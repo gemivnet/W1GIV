@@ -153,14 +153,23 @@ pub fn session_now(cx: &Ctx) -> R<Value> {
         .collect();
     let (n, a) = row(
         cx.c,
-        "SELECT COUNT(*) n, coalesce(SUM(answered), 0) a FROM digital_tries WHERE id >= ? AND cold = 1",
+        // stations, not tries: one called three times is one station
+        "SELECT COUNT(*) n, coalesce(SUM(a), 0) a FROM (SELECT MAX(answered) a FROM digital_tries WHERE id >= ? AND cold = 1 GROUP BY call)",
         [since],
         |r| Ok((super::int(r, 0)?, super::int(r, 1)?)),
     )?
     .unwrap_or_default();
-    let per_hour =
-        jsutil::round(qsos.len() as f64 / ((cx.now - since) as f64 / HOUR as f64).max(0.5) * 10.0)
-            / 10.0;
+    // measured to now while operating, to the last activity once it has stopped; no rate from under 10 minutes
+    let end = if cx.now - newest <= 5 * 60_000 {
+        cx.now
+    } else {
+        newest
+    };
+    let per_hour = if end - since < 10 * 60_000 {
+        0.0
+    } else {
+        jsutil::round(qsos.len() as f64 / ((end - since) as f64 / HOUR as f64) * 10.0) / 10.0
+    };
     Ok(json!({
         "since": w1giv_core::log::iso_from_ms(since), "qsos": qsos.len(), "perHour": Num(per_hour),
         "called": n, "unanswered": n - a, "newOnes": new_in(cx, &qsos, &iso, &scope.dxcc.stations, &scope.was.stations)?,

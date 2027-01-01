@@ -604,6 +604,8 @@ pub fn ArrivedDialog(call: String) -> impl IntoView {
     let asked = RwSignal::new(call);
     let at = RwSignal::new(local_today());
     let no_reply = RwSignal::new(false);
+    // what their card names, as ticked; another station is another card
+    let named = RwSignal::new(BTreeSet::<i64>::new());
     let station = use_load(move || {
         pg.tick.track();
         let c = asked.get();
@@ -627,20 +629,25 @@ pub fn ArrivedDialog(call: String) -> impl IntoView {
             d.close();
         }
     };
-    let take = move |qso: i64, call: String| {
+    let take = move |call: String| {
         let mut day = at.get_untracked();
         if day == local_today() {
             day.clear();
         }
-        let b = json!({ "qsoId": qso, "at": day, "noReply": no_reply.get_untracked() });
+        let ids: Vec<i64> = named.get_untracked().into_iter().collect();
+        let b = json!({ "qsoIds": ids, "at": day, "noReply": no_reply.get_untracked() });
         spawn_local(async move {
             let done = change(
                 Change("POST", "received".into(), b),
                 format!("{call}'s card is in."),
                 |v| {
-                    v["card"]["id"]
-                        .as_i64()
-                        .map(|id| Change("POST", "not-received".into(), json!({ "cardId": id })))
+                    let id = v["card"]["id"].as_i64()?;
+                    let all = v["cardIds"].clone();
+                    Some(Change(
+                        "POST",
+                        "not-received".into(),
+                        json!({ "cardId": id, "cardIds": all }),
+                    ))
                 },
                 pg,
             )
@@ -652,7 +659,7 @@ pub fn ArrivedDialog(call: String) -> impl IntoView {
     };
     view! { <dialog node_ref=dlg class="ss-dialog qsl-dialog" aria-label="A card arrived" on:keydown=|e| e.stop_propagation() on:close=move |_| { pg.arrived.try_set(None); }>
         <div class="qsl-head"><h2>"A card arrived"</h2><button type="button" class="ss-btn" on:click=move |_| shut()>"Close"</button></div>
-        <form class="qsl-filters" on:submit=move |e| { e.prevent_default(); asked.set(typed.get_untracked().trim().to_uppercase()); }>
+        <form class="qsl-filters" on:submit=move |e| { e.prevent_default(); named.set(BTreeSet::new()); asked.set(typed.get_untracked().trim().to_uppercase()); }>
             <label class="qsl-field"><span class="ss-label">"Callsign on the card"</span><input class="ss-input m" autocapitalize="characters" autocomplete="off" prop:value=move || typed.get() on:input=move |e| { typed.try_set(value_of(&e).to_uppercase()); } /></label>
             <button type="submit" class="ss-btn ss-btn-primary">"Find"</button>
             <label class="qsl-field"><span class="ss-label">"Arrived on"</span><input class="ss-input" type="date" prop:value=move || at.get() on:change=move |e| { at.try_set(value_of(&e)); } /></label>
@@ -668,12 +675,15 @@ pub fn ArrivedDialog(call: String) -> impl IntoView {
             list.sort_by_key(|c| (!waiting.contains(&c.id), !open.contains(&c.id)));
             view! {
                 <p>{[s.row.name.clone(), s.row.place.clone()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")}</p>
-                <p class="ss-muted">"Which contact does it name? One press marks it received."</p>
+                <p class="ss-muted">"Tick every contact their card shows, after checking date, time, band, mode and report. Only those count as confirmed by it."</p>
                 {(!sent).then(|| view! { <label class="ss-check"><input type="checkbox" prop:checked=move || no_reply.get() on:change=move |e| { no_reply.try_set(checked_of(&e)); } />"No card goes back to them"</label> })}
-                <ul class="qsl-list">{list.into_iter().take(40).map(|c| { let (id, call) = (c.id, call.clone()); let tag = if waiting.contains(&id) { Some("On the card you mailed") } else if open.contains(&id) { Some("On your card to go") } else if answered.contains(&id) { Some("Their card is already in") } else { None }; view! { <li class="qsl-row">
-                    <div class="qsl-main"><div class="qsl-line"><span class="m">{contact_line(&c)}</span>{tag.map(|t| view! { <span class="ss-tag ss-info">{t}</span> })}</div></div>
-                    <div class="qsl-actions"><button type="button" class="ss-btn" aria-label=format!("This one, {}", contact_line(&c)) on:click=move |_| take(id, call.clone())>"This one"</button></div>
+                <ul class="qsl-list">{list.into_iter().take(40).map(|c| { let id = c.id; let tag = if waiting.contains(&id) { Some("On the card you mailed") } else if open.contains(&id) { Some("On your card to go") } else if answered.contains(&id) { Some("Their card is already in") } else { None };
+                    let report = [c.rst_rcvd.clone().map(|r| format!("your report {r}")), c.rst_sent.clone().map(|r| format!("theirs {r}"))].into_iter().flatten().collect::<Vec<_>>().join(", ");
+                    view! { <li class="qsl-row">
+                    <div class="qsl-main"><label class="ss-check"><input type="checkbox" prop:checked=move || named.get().contains(&id) on:change=move |e| { let on = checked_of(&e); named.try_update(|n| if on { n.insert(id); } else { n.remove(&id); }); } /><span class="m">{contact_line(&c)}</span></label>
+                        <div class="qsl-line">{(!report.is_empty()).then(|| view! { <span class="ss-muted">{report}</span> })}{tag.map(|t| view! { <span class="ss-tag ss-info">{t}</span> })}</div></div>
                 </li> } }).collect_view()}</ul>
+                <div class="qsl-actions"><button type="button" class="ss-btn ss-btn-primary" disabled=move || named.get().is_empty() on:click={ let call = call.clone(); move |_| take(call.clone()) }>{move || match named.get().len() { 0 => "Their card names these".to_string(), 1 => "Their card names this 1 contact".to_string(), n => format!("Their card names these {n} contacts") }}</button></div>
             }.into_any()
         }))}
     </dialog> }

@@ -112,8 +112,13 @@ export function sessionNow(log: Log, now = Date.now()): Session | null {
   const iso = new Date(since).toISOString().replace(/\.\d+Z/, 'Z');
   const q = log.db.prepare("SELECT call, station, fields FROM qsos WHERE ts >= ? AND coalesce(json_extract(fields, '$.APP_W1GIV_BUSTED'), '') != 'Y' ORDER BY ts").all(iso) as { call: string; station: string; fields: string }[];
   const qsos = q.filter((r) => r.station === home);
-  const t = log.db.prepare('SELECT COUNT(*) n, coalesce(SUM(answered), 0) a FROM digital_tries WHERE id >= ? AND cold = 1').get(since) as { n: number; a: number };
-  return { since: new Date(since).toISOString(), qsos: qsos.length, perHour: Math.round((qsos.length / Math.max(0.5, (now - since) / HOUR)) * 10) / 10,
+  // stations, not tries: one called three times is one station
+  const t = log.db.prepare('SELECT COUNT(*) n, coalesce(SUM(a), 0) a FROM (SELECT MAX(answered) a FROM digital_tries WHERE id >= ? AND cold = 1 GROUP BY call)').get(since) as { n: number; a: number };
+  // measured to now while operating, to the last activity once it has stopped; no rate from under 10 minutes
+  const newest = ts[0]!;
+  const end = now - newest <= 5 * 60_000 ? now : newest;
+  const perHour = end - since < 10 * 60_000 ? 0 : Math.round((qsos.length / ((end - since) / HOUR)) * 10) / 10;
+  return { since: new Date(since).toISOString(), qsos: qsos.length, perHour,
     called: t.n, unanswered: t.n - t.a, newOnes: newIn(log, qsos, iso, scope) };
 }
 

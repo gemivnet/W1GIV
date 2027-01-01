@@ -22,17 +22,22 @@ const HOUR = 3600_000;
 export const periodMsOf = (mode: string) => (mode.toUpperCase() === 'FT4' ? 7500 : mode.toUpperCase() === 'FT8' ? 15_000 : 60_000);
 const sameCall = (a: string | null, b: string) => a === b.toUpperCase();
 
-/** Runs of transmissions to one station on one band; a CQ, another station or 5 minutes ends a run. */
-export function groupTries(txs: (Omit<Tx, 'what'>)[], me: string): Group[] {
+/**
+ * Runs of transmissions to one station on one band; a CQ or 5 minutes ends a run, and so does another station unless
+ * `interleaved`: then working someone in between and coming back is one try.
+ */
+export function groupTries(txs: (Omit<Tx, 'what'>)[], me: string, interleaved = false): Group[] {
   const out: Group[] = [];
-  let cur: Group | null = null;
+  let open = 0; // the first run that a CQ has not closed
   for (const t of txs) {
     const r = read(t.msg);
     const call = r.what !== 'cq' && sameCall(r.from, me) ? r.to : null;
-    if (!call) { cur = null; continue; }
+    if (!call) { open = out.length; continue; }
     const x = { ...t, what: r.what };
-    if (cur && cur.call === call && cur.band === t.band && t.start - cur.txs.at(-1)!.start <= GAP_MS) cur.txs.push(x);
-    else out.push((cur = { call, band: t.band, mode: t.mode, txs: [x] }));
+    const from = interleaved ? open : Math.max(open, out.length - 1);
+    const run = out.slice(from).findLast((g) => g.call === call && g.band === t.band && t.start - g.txs.at(-1)!.start <= GAP_MS);
+    if (run) run.txs.push(x);
+    else out.push({ call, band: t.band, mode: t.mode, txs: [x] });
   }
   return out;
 }
@@ -120,7 +125,11 @@ export function judge(log: Log, g: Group, ctx: TryCtx): Verdict | null {
     if (theirs.some(said) && g.txs.some((t) => ['report', 'rreport', 'roger', '73'].includes(t.what))) return v('worked', 'unknown', 'Both reports went across, but it is not in the log.', 'maybe');
     const mine = g.txs.filter((t) => t.start >= lt.at), later = after.filter((m) => m.at > lt.at);
     const other = working(later);
-    if (!mine.length) return v('lost', 'you', 'They answered, but nothing was sent back: transmit was off.', 'likely');
+    if (!mine.length) {
+      const next = (log.db.prepare('SELECT msg FROM perf_tx WHERE start >= ? AND start <= ? ORDER BY start').all(lt.at, lt.at + GAP_MS) as { msg: string }[])
+        .map((t) => read(t.msg).to).find((to) => to && to !== g.call && to !== 'CQ');
+      return v('lost', 'you', next ? `They answered while you were working ${next}, and got nothing back.` : 'They answered, and nothing was sent back.', 'likely');
+    }
     const fault = ourFault(mine, P, ctx);
     if (fault) return v('lost', 'you', fault, 'likely');
     if (other) return v('lost', 'busy', `They answered you, then went on to ${other.to}.`, 'likely');
@@ -142,6 +151,8 @@ export function judge(log: Log, g: Group, ctx: TryCtx): Verdict | null {
     const copied = log.db.prepare('SELECT 1 FROM psk_reports WHERE call = ? AND rx_call = ? AND at >= ? AND at <= ? AND upper(band) = ? LIMIT 1')
       .get(ctx.me, call, Math.floor(first.start / 1000), Math.ceil((last.start + 6 * P) / 1000), g.band);
     if (copied) return v('no-answer', 'unknown', 'They reported hearing you but kept calling CQ. Not known why.', 'unknown');
+    // after a tail-end they had only just finished a contact: they started calling CQ, they did not keep at it
+    if (tail) return v('no-answer', 'not-copied', 'They went on to call CQ, so they may not have copied you.', c > 1 ? 'likely' : 'maybe');
     return c > 1 ? v('no-answer', 'not-copied', 'They kept calling CQ, so they probably did not copy you.', 'likely') : v('no-answer', 'not-copied', 'They called CQ again, so they may not have copied you.', 'maybe');
   }
   // a tail-end often goes unanswered: the station may leave, or answer another caller we did not copy (2026-12-15)
@@ -158,14 +169,14 @@ export function settle(log: Log, ctx: TryCtx, now = Date.now(), since = now - 45
   const from = (log.db.prepare('SELECT MIN(at) m FROM digital_messages').get() as { m: number | null }).m;
   if (from === null) return;
   const txs = log.db.prepare('SELECT start, end, band, mode, msg, fwd, swr FROM perf_tx WHERE start >= ? AND start <= ? ORDER BY start').all(since - 4 * GAP_MS, now) as unknown as Omit<Tx, 'what'>[];
-  const groups = groupTries(txs, ctx.me);
-  groups.forEach((g, i) => {
+  const newest = Math.max(...txs.map((t) => t.start));
+  groupTries(txs, ctx.me, true).forEach((g) => {
     const first = g.txs[0]!, last = g.txs.at(-1)!;
     if (first.start < Math.max(since, from)) return;
     // a contact in the log is judged at once (it shows under Last calls as it is logged); any other waits until the
     // station has had its turn to answer our last message
     const done = inLog(log, g.call, g.band, first.start, last.end);
-    if (!done && (now - last.start < 3 * periodMsOf(g.mode) || (i === groups.length - 1 && g.call === ctx.active))) return;
+    if (!done && (now - last.start < 3 * periodMsOf(g.mode) || (last.start === newest && g.call === ctx.active))) return;
     const v = judge(log, g, ctx);
     if (!v) return;
     const heard = log.db.prepare('SELECT 1 FROM psk_reports WHERE call = ? AND rx_call = ? AND at >= ? AND at <= ? AND upper(band) = ? LIMIT 1').get(ctx.me, g.call, Math.floor((first.start - HOUR) / 1000), Math.floor((first.start - 8000) / 1000), g.band);
@@ -191,7 +202,7 @@ export function missedOn(log: Log, band: string, now = Date.now()): Map<string, 
 export function odds(log: Log): { tries: number; answered: number; percentReady: boolean; calibration: string | null; /** Tail-ends, counted apart (2026-12-15). */ tails: { n: number; worked: number } } {
   withTail(log);
   const t = log.db.prepare(`SELECT COUNT(*) n, coalesce(SUM(outcome = 'worked'), 0) w FROM digital_tries WHERE tail = 1 AND cause != 'you'`).get() as { n: number; w: number };
-  const r = log.db.prepare(`SELECT COUNT(*) n, coalesce(SUM(answered), 0) a, coalesce(SUM(heard), 0) hn, coalesce(SUM(heard * answered), 0) ha FROM digital_tries WHERE cold = 1 AND cause != 'you'`).get() as { n: number; a: number; hn: number; ha: number };
+  const r = log.db.prepare(`SELECT COUNT(*) n, coalesce(SUM(answered), 0) a, coalesce(SUM(heard), 0) hn, coalesce(SUM(heard * answered), 0) ha FROM digital_tries WHERE cold = 1 AND tail = 0 AND cause != 'you'`).get() as { n: number; a: number; hn: number; ha: number };
   const ready = r.n >= 200;
   return { tries: r.n, answered: r.a, percentReady: ready, tails: { n: t.n, worked: t.w },
     calibration: ready && r.hn >= 20 && r.n - r.hn >= 20 ? `Stations that had reported your signal answered ${r.ha} of ${r.hn} calls; the rest ${r.a - r.ha} of ${r.n - r.hn}.` : null };

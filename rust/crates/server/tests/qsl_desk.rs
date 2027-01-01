@@ -3074,3 +3074,45 @@ async fn a_contact_away_from_home_counts_for_no_state() {
     d.ok("POST", "received", json!({ "cardId": id })).await;
     assert_eq!(states_on_paper(&d).await, 0);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn their_card_counts_exactly_the_contacts_ticked_off_it() {
+    if skip() {
+        return;
+    }
+    let d = desk().await;
+    // ours names one contact; theirs names that one and another we never wrote
+    let q = d
+        .ok(
+            "POST",
+            "queue",
+            json!({ "items": [{ "call": "K8AAA", "qsoIds": [1] }] }),
+        )
+        .await;
+    let ours = q["queued"][0]["cardId"].as_i64().unwrap();
+    d.ok("POST", "mail", json!({ "ids": [ours] })).await;
+    let named = |v: &Value| -> Vec<i64> {
+        v["card"]["theirs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].as_i64().unwrap())
+            .collect()
+    };
+    let r = d.ok("POST", "received", json!({ "qsoIds": [3, 1] })).await;
+    assert_eq!(named(&r), [1, 3]);
+    assert_eq!(r["card"]["theirs"][0]["rstRcvd"], "-12");
+    d.refused("POST", "received", json!({ "qsoIds": [1, 5] }))
+        .await;
+    d.refused("POST", "received", json!({ "qsoIds": [] })).await;
+    // taken back, then only one of the two: the other is not assumed from the same state
+    d.ok(
+        "POST",
+        "not-received",
+        json!({ "cardId": ours, "cardIds": r["cardIds"] }),
+    )
+    .await;
+    assert_eq!(rcvd(&d, 1), "");
+    let r = d.ok("POST", "received", json!({ "qsoIds": [1] })).await;
+    assert_eq!(named(&r), [1]);
+}

@@ -462,7 +462,7 @@ fn answer(c: &Value) -> Value {
                 })
                 .collect();
             Value::Array(
-                group_tries(txs, text(&c["me"]))
+                group_tries(txs, text(&c["me"]), false)
                     .iter()
                     .map(|g| json!({ "call": g.call, "band": g.band, "mode": g.mode, "txs": g.txs.iter().map(|t| json!([t.start, what_name(t.what)])).collect::<Vec<_>>() }))
                     .collect(),

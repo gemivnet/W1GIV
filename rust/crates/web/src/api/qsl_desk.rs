@@ -11,13 +11,15 @@ pub struct Evidence {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Contact {
     pub id: i64,
     pub ts: String,
     pub band: String,
     pub mode: String,
     pub confirmed: bool,
+    pub rst_sent: Option<String>,
+    pub rst_rcvd: Option<String>,
 }
 
 /// A station in a list.
@@ -143,6 +145,8 @@ pub struct Card {
     pub busted: bool,
     pub away: Option<String>,
     pub verdict_label: String,
+    /// The contacts their card confirms.
+    pub theirs: Vec<Contact>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]

@@ -214,6 +214,9 @@ test('tries: grouped, counted, and not judged before they end or before messages
   const t = (start: number, m: string) => ({ start, end: start + 12_000, band: '20M', mode: 'FT8', msg: m, fwd: null, swr: null });
   const g = groupTries([t(0, `K9ZZA ${ME} DM79`), t(30_000, `K9ZZA ${ME} DM79`), t(60_000, `CQ ${ME} DM79`), t(90_000, `K9ZZA ${ME} DM79`), t(900_000, `K9ZZA ${ME} DM79`)], ME);
   assert.deepEqual(g.map((x) => x.txs.length), [2, 1, 1]);
+  const between = [t(0, `K9ZZA ${ME} DM79`), t(30_000, `W8ZZD ${ME} DM79`), t(60_000, `K9ZZA ${ME} R-05`)];
+  assert.deepEqual(groupTries(between, ME).map((x) => x.txs.length), [1, 1, 1]);
+  assert.deepEqual(groupTries(between, ME, true).map((x) => [x.call, x.txs.length]), [['K9ZZA', 2], ['W8ZZD', 1]]);
   const log = setup(), now = Date.now();
   msg(log, now - 3600_000, 'CQ W0ZZZ DM79');
   tx(log, now - 20_000, `K9ZZA ${ME} DM79`);
@@ -494,6 +497,15 @@ test('strip: CQ, then a station that answers it', (t) => {
   o.hear(3, `${ME} G4ZZF R-11`);
   o.status({ txEnabled: false }); o.at(4, 5000);
   assert.deepEqual([o.q()!.stage, o.q()!.canLog], ['stalled', true], 'they copied ours, we copied theirs');
+});
+
+test('strip: Call CQ clicked after a call shows the CQ at once, not the station before', (t) => {
+  const log = setup(), o = onAir(log, t);
+  o.say(0, `JA1ZZC ${ME} DM79`);
+  assert.equal(o.q()!.call, 'JA1ZZC');
+  o.at(1);
+  o.inst.asked = { cq: true, call: null, at: Date.now() };
+  assert.deepEqual([o.q()!.stage, o.q()!.call, o.q()!.now], ['cq', '', 'Your CQ goes out next']);
 });
 
 test('strip: a call nobody answers is no stall, and goes when transmit stops', (t) => {
