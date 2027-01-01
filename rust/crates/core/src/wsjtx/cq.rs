@@ -46,9 +46,19 @@ pub fn mark_site_cq(inst: &mut Instance, text: Option<&str>) {
         .map(|t| jsutil::trim(t).to_uppercase());
 }
 
-/// Where to move our signal before a CQ: only with the helper there.
-pub fn cq_move(inst: &Instance, helper_on: bool, now: f64) -> Option<f64> {
-    if helper_on { cq_spot(inst, now) } else { None }
+/// Where to move our signal before a CQ: only with the helper there. `next`: it goes out in the period that starts
+/// next (up to half a second into one still counts), not in those of our last transmission.
+pub fn cq_move(inst: &Instance, helper_on: bool, next: bool, now: f64) -> Option<f64> {
+    let slot = inst
+        .status
+        .as_ref()
+        .filter(|_| next)
+        .map(|s| ((now - 500.0) / s.period_ms()).ceil().rem_euclid(2.0));
+    if helper_on {
+        cq_spot(inst, now, slot)
+    } else {
+        None
+    }
 }
 
 /// The CQ sent.

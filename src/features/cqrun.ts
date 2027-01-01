@@ -12,7 +12,6 @@ export interface CqRun {
 }
 export type CqStep = { do: 'wait' } | { do: 'cq' } | { do: 'answer'; d: DecodeOut } | { do: 'end'; why: string };
 
-const FINAL = /^(RR73|RRR|73)$/;
 const WAIT: CqStep = { do: 'wait' };
 
 /** `recent`: in the log on this band a few minutes ago, so a call of theirs is the end of that contact. */
@@ -34,8 +33,8 @@ export function cqNext(inst: Instance, run: CqRun, now: number, recent: (call: s
   let over: boolean;
   if (kind === '73') over = true;
   else if (kind === 'RR73' || kind === 'RRR') {
-    // not before their turn has gone by: they may ask for it again
-    over = theirs && theirs.at > at ? FINAL.test(theirs.message.toUpperCase().split(/\s+/).at(-1)!) || now > theirs.at + P
+    // in our next slot: whatever they send in theirs, our RR73 is not sent again by itself
+    over = theirs && theirs.at > at ? true
       : now >= slot + 2 * P + 300 && (!st.decoding || now > slot + 2 * P + 2500);
   } else over = run.gaveUp === to || (!!inst.wait && inst.wait.dx === to && !inst.wait.replied && now > inst.wait.until);
   if (!over) return now - at > 6 * P ? { do: 'end', why: `the contact with ${to} stopped halfway` } : WAIT;

@@ -204,13 +204,14 @@ pub fn recent_grid(cx: &Ctx, call: &str, max_age_ms: i64) -> R<Option<String>> {
     Ok(g.filter(|_| cx.now - at <= max_age_ms))
 }
 
-/// The grid a station sent over the air on this band in the hour up to `at` (ms). Writes what waits first.
-pub fn grid_sent(cx: &Ctx, call: &str, band: &str, at: i64) -> R<Option<String>> {
+/// The grid a station sent over the air in the `ms` up to `at` (ms), on any band: the same grids that let it be
+/// called at all (`no_grid`). Writes what waits first.
+pub fn grid_sent(cx: &Ctx, call: &str, at: i64, ms: i64) -> R<Option<String>> {
     record::flush_messages(cx.app);
     let found = rows(
         cx.c,
-        "SELECT message FROM digital_messages WHERE call = ? AND band = ? AND at <= ? AND at >= ? ORDER BY at DESC LIMIT 300",
-        params![call.to_uppercase(), band.to_uppercase(), at, at - 3_600_000],
+        "SELECT message FROM digital_messages WHERE call = ? AND at <= ? AND at >= ? ORDER BY at DESC",
+        params![call.to_uppercase(), at + 60_000, at - ms],
         |r| text(r, 0),
     )?;
     Ok(found.iter().find_map(|m| grid_word(m)))

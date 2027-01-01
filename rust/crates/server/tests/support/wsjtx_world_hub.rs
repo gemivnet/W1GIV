@@ -242,7 +242,7 @@ impl World {
     /// `run`: the CQ run calling again; None: the operator pressed Call CQ.
     pub(super) fn call_cq(&mut self, k: usize, text: String, run: Option<RunId>) {
         let (helper, now) = (self.helper_on(), self.now);
-        match cq::cq_move(&self.slots[k].inst, helper, now) {
+        match cq::cq_move(&self.slots[k].inst, helper, false, now) {
             Some(spot) => self.start_move(
                 k,
                 spot,
@@ -549,7 +549,7 @@ impl World {
             None => decodes::Qth::default(),
         };
         let no_grid = call.as_deref().is_some_and(|c| {
-            decodes::grid_unknown(i, c, p.grid.as_deref(), |c| recent_grid(c).is_some())
+            decodes::grid_unknown(i, c, p.grid.as_deref(), now, |c| recent_grid(c).is_some())
         });
         self.seq += 1;
         decodes::push_decode(

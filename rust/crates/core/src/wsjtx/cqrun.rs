@@ -2,7 +2,7 @@
 //! what WSJT-X says. It only calls again when the contact is over or the station gave up.
 
 use super::slot::band_of;
-use super::text::{bare, is_final, is_report, opens_qso, split_ws, words};
+use super::text::{bare, is_report, opens_qso, words};
 use super::types::{Caller, DecodeOut, Instance};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -128,12 +128,9 @@ pub fn cq_next(
     let over = if kind == "73" {
         true
     } else if kind == "RR73" || kind == "RRR" {
-        // not before their turn has gone by: they may ask for it again
+        // in our next slot: whatever they send in theirs, our RR73 is not sent again by itself
         match theirs {
-            Some(t) if t.at > at => {
-                let up = t.message.to_uppercase();
-                split_ws(&up).last().is_some_and(|x| is_final(x)) || now > t.at + p
-            }
+            Some(t) if t.at > at => true,
             _ => now >= slot + 2.0 * p + 300.0 && (!st.decoding || now > slot + 2.0 * p + 2500.0),
         }
     } else {

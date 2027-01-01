@@ -13,8 +13,8 @@ use super::text::{ParsedMessage, bare, can_send_grid, is_final, split_ws};
 use super::types::{Caller, Decode, DecodeOut, Instance, WsprExtra, WsprSpot};
 use crate::jsutil;
 
-/// A grid heard from a station counts for a day.
-pub const GRID_KNOWN_MS: f64 = 24.0 * 3_600_000.0;
+/// A grid heard from a station counts for 3 hours (the operator, 2027-01-01), on the page and for the log alike.
+pub const GRID_KNOWN_MS: f64 = 3.0 * 3_600_000.0;
 /// The mode "data" asked of the log for a dupe.
 pub const DATA: &str = "DATA";
 
@@ -244,12 +244,13 @@ pub fn qth_verdict(
     }
 }
 
-/// A random: no grid in the message, none from it in the decodes kept or the last 24 hours, and a call that could send
+/// A random: no grid in the message, none from it in the decodes kept or the last 3 hours, and a call that could send
 /// one. `recent_grid`: the log has one from the last [`GRID_KNOWN_MS`].
 pub fn grid_unknown(
     inst: &Instance,
     call: &str,
     grid: Option<&str>,
+    now: f64,
     recent_grid: impl FnOnce(&str) -> bool,
 ) -> bool {
     if grid.is_some_and(|g| !g.is_empty()) || !can_send_grid(call) {
@@ -260,7 +261,8 @@ pub fn grid_unknown(
         return false; // the station being worked
     }
     let heard = inst.decodes.iter().any(|x| {
-        x.grid.as_deref().is_some_and(|g| !g.is_empty())
+        now - x.at <= GRID_KNOWN_MS
+            && x.grid.as_deref().is_some_and(|g| !g.is_empty())
             && x.call
                 .as_deref()
                 .is_some_and(|k| !k.is_empty() && bare(k) == c)

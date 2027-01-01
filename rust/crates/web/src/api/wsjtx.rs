@@ -189,6 +189,7 @@ pub struct WCaller {
 pub struct WWho {
     pub name: String,
     pub place: String,
+    pub grid: Option<String>,
     pub state: Option<String>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]

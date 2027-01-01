@@ -52,9 +52,12 @@ export function quietSpots(inst: Instance, now = Date.now()): { df: number; text
 }
 /** Near enough clear to stay where we are. */
 const STAY_HZ = 50;
-/** Where to move our signal before a CQ: the clearest spot, or null to stay (clear enough already, or too little heard to say). */
-export function cqSpot(inst: Instance, now = Date.now()): number | null {
-  return moveTo(inst, now);
+/**
+ * Where to move our signal before a CQ: the clearest spot, or null to stay (clear enough already, or too little heard
+ * to say). `slot`: the odd (1) or even (0) periods it will go out in, when that is known.
+ */
+export function cqSpot(inst: Instance, now = Date.now(), slot?: number): number | null {
+  return moveTo(inst, now, slot);
 }
 /**
  * The same before answering a station: what counts is the slot we answer in, which is the one they do not transmit in,

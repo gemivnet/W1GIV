@@ -29,7 +29,7 @@ pub enum Keep {
 }
 
 /// How long a grid a station sent is taken to still hold.
-const GRID_KNOWN_MS: i64 = 24 * 3_600_000;
+const GRID_KNOWN_MS: i64 = w1giv_core::wsjtx::decodes::GRID_KNOWN_MS as i64;
 
 /// What `logAdif` answers for one record.
 #[derive(Debug, Clone, Default)]

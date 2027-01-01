@@ -545,11 +545,15 @@ pub fn BandActivity(
                 } else {
                     None
                 };
+                let a = if d.call.is_some() { adv_of(d) } else { None };
+                // not on the page any more: the last one they ever sent us, else the square of their address
                 let grid = d
                     .grid
                     .clone()
-                    .unwrap_or_else(|| grid_of.get(d.call()).cloned().unwrap_or_default());
-                let a = if d.call.is_some() { adv_of(d) } else { None };
+                    .or_else(|| grid_of.get(d.call()).cloned())
+                    .or_else(|| a.and_then(|a| a.grid.as_ref()).map(|g| g.g.clone()))
+                    .or_else(|| w.and_then(|w| w.grid.clone()))
+                    .unwrap_or_default();
                 let arm = armed
                     .as_ref()
                     .filter(|ar| ar.target == bare(d.call()) && action.is_some())

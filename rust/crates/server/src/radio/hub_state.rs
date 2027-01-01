@@ -119,7 +119,28 @@ pub struct Listening {
     pub error: Option<String>,
 }
 
+/// The presses and clicks counted when a CQ was asked for: any later one takes its place.
+pub type CqStamp = (u64, u64);
+
+pub struct CqWait {
+    pub born: u64,
+    pub text: String,
+    pub at: f64,
+    /// Enable Tx was on then: seen off while still transmitting, somebody turned it off.
+    pub enabled: bool,
+    /// Stops, halts, clicks, the dial and the mode as they were: any change drops it.
+    pub disturb: w1giv_core::wsjtx::answer::Disturb,
+}
+
 pub struct Inner {
+    /// A CQ pressed on the page went out: the station app is to tick even or odd so it starts with the next period.
+    pub cq_slot: Option<(f64, CqStamp)>,
+    /// Stop CQ was pressed since the last Call CQ: one still moving its signal does not go out.
+    pub cq_off: bool,
+    /// The station app ticks even or odd when asked (1.21 on).
+    pub app_slot: bool,
+    /// A CQ pressed while a transmission was going out, sent when that one ends (never in its middle).
+    pub cq_wait: Option<CqWait>,
     /// The number of the settings reading `env` comes from, and of the last change to the PSK switch: an older reading
     /// never undoes a newer one.
     pub env_read: u64,
@@ -226,6 +247,10 @@ impl Default for Inner {
             page_at: f64::NEG_INFINITY,
             enable_at: None,
             enable_for: None,
+            cq_slot: None,
+            cq_wait: None,
+            cq_off: false,
+            app_slot: false,
             move_ask: None,
             restart: Restart::default(),
             restart_rig_at: None,
@@ -413,6 +438,10 @@ impl Inner {
 
     pub fn note(&mut self, k: usize, now: f64, text: impl Into<String>, level: Option<Level>) {
         self.slots[k].inst.note(now, text, level);
+    }
+
+    pub fn cq_stamp(&self) -> CqStamp {
+        (self.presses(), self.calls)
     }
 
     pub fn presses(&self) -> u64 {

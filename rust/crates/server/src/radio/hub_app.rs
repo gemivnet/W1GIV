@@ -34,6 +34,8 @@ pub struct AudioAnswer {
     pub volume: Option<f64>,
     pub poll_ms: u32,
     pub enable_tx: bool,
+    /// The period in ms: tick even or odd so the next one to start is ours.
+    pub tx_next: Option<f64>,
     pub tx_df: Option<f64>,
     pub tick_hold: bool,
     pub restart_wsjtx: bool,
@@ -49,6 +51,7 @@ impl AudioAnswer {
             && !self.restart_wsjtx
             && !self.start_wsjtx
             && !self.enable_tx
+            && self.tx_next.is_none()
             && self.tx_df.is_none()
     }
 
@@ -61,6 +64,9 @@ impl AudioAnswer {
         m.insert("pollMs".into(), json!(self.poll_ms));
         if self.enable_tx {
             m.insert("enableTx".into(), json!(true));
+        }
+        if let Some(p) = self.tx_next {
+            m.insert("txNext".into(), json!(Num(p)));
         }
         if let Some(df) = self.tx_df {
             m.insert("txDf".into(), json!(Num(df)));
@@ -123,6 +129,7 @@ impl Inner {
             volume,
             poll_ms,
             enable_tx: press,
+            tx_next: None,
             tx_df: None,
             tick_hold: false,
             restart_wsjtx: false,
@@ -131,11 +138,78 @@ impl Inner {
         }
     }
 
+    /// The CQ waiting for a transmission to end, and the even or odd tick of the one that went out.
+    fn cq_steps(&mut self, cx: &Ctx, r: &mut AudioAnswer) {
+        let now = cx.now;
+        if let Some(w) = self.cq_wait.take()
+            && let Some(k) = self.slots.iter().position(|s| s.inst.born == w.born)
+        {
+            let disturbed = w.disturb.check(&self.slots[k].inst, self.marks());
+            let held = self.no_tx(cx);
+            let inst = &self.slots[k].inst;
+            // the number of tries ran out as it ended: Enable Tx is about to go off, and must be seen off to be pressed
+            let going_off = inst
+                .halt_sent
+                .is_some_and(|t| (0.0..1500.0).contains(&(now - t)));
+            let (sending, ps) = inst.status.as_ref().map_or((false, 15.0), |s| {
+                (s.transmitting || s.tx_enabled && going_off, s.period_s())
+            });
+            // Enable Tx went off in the middle of it, and not by the server: somebody did that in WSJT-X
+            let by_hand = w.enabled
+                && inst.halt_sent.is_none_or(|t| now - t > 5_000.0)
+                && inst
+                    .status
+                    .as_ref()
+                    .is_some_and(|s| s.transmitting && !s.tx_enabled);
+            if by_hand {
+                let why = "The CQ was not sent: transmit was turned off in WSJT-X.";
+                self.slots[k].inst.note(now, why, Some(Level::Warn));
+            } else if let Some(why) = disturbed {
+                if why != w1giv_core::wsjtx::answer::OTHER {
+                    let why = format!("The CQ was not sent: {why}.");
+                    self.slots[k].inst.note(now, why, Some(Level::Warn));
+                }
+            } else if now - w.at > 2000.0 * ps + 5000.0 {
+                let why = "The CQ was not sent: the transmission before it did not end.";
+                self.slots[k].inst.note(now, why, Some(Level::Warn));
+            } else if sending {
+                self.cq_wait = Some(w);
+            } else if let Some(why) = held {
+                let why = format!("The CQ was not sent: transmitting is held: {why}");
+                self.slots[k].inst.note(now, why, Some(Level::Warn));
+            } else {
+                self.call_cq(cx, k, w.text, None, None);
+            }
+        }
+        let held =
+            self.held_reason(cx, true).is_some() || self.gate(cx).is_some() || self.crowded(now);
+        let stamp = self.cq_stamp();
+        if let Some((at, asked)) = self.cq_slot {
+            let st = self
+                .live(now)
+                .and_then(|k| self.slots[k].inst.status.as_ref());
+            // once the CQ is going out its slot is settled: a tick now would move the next one
+            if asked != stamp || held || now - at >= 10_000.0 || st.is_some_and(|s| s.transmitting)
+            {
+                self.cq_slot = None;
+            } else if let Some(s) = st
+                && (r.enable_tx || s.tx_enabled)
+            {
+                r.tx_next = Some(s.period_s() * 1000.0);
+                self.cq_slot = None;
+            }
+        }
+        if self.cq_wait.is_some() || self.cq_slot.is_some() {
+            r.poll_ms = r.poll_ms.min(100);
+        }
+    }
+
     /// `audioReport`: one poll of the station app.
     pub fn audio_report(&mut self, cx: &Ctx, volume: f64, hold: Option<bool>) -> AudioAnswer {
         let now = cx.now;
         let mut r = self.audio_inner(cx, volume);
         self.audio.hold = hold;
+        self.cq_steps(cx, &mut r);
         let listed = self.listed();
         let insts: Vec<&Instance> = listed.iter().map(|&k| &self.slots[k].inst).collect();
         // the move asked for: given up after a while, held back while that one transmits
@@ -210,6 +284,8 @@ impl Inner {
             self.enable_at = None;
             self.enable_for = None;
             self.move_ask = None;
+            self.cq_slot = None;
+            self.cq_wait = None;
             let i = &mut self.slots[k].inst;
             i.stopped_at = Some(cx.now);
             if i.status
@@ -258,6 +334,8 @@ impl Hub {
                         .is_some_and(|s| s.tx_enabled || s.transmitting)
                 }) || i.move_ask.is_some()
                     || i.enable_at.is_some()
+                    || i.cq_slot.is_some()
+                    || i.cq_wait.is_some()
                     || i.restart_rig_at.is_some()
                     || i.start_wsjtx_at.is_some()
             };

@@ -15,7 +15,7 @@ use w1giv_core::wsjtx::cq::{QueueEnv, queue_tick};
 use w1giv_core::wsjtx::cqrun::{CqRun, CqStep, RunAsked, cq_next, newest_caller};
 use w1giv_core::wsjtx::logged::{add_logged, logged_again, signed_off, wants73};
 use w1giv_core::wsjtx::queue::{QueueStep, Queued, contact_on, queue_next};
-use w1giv_core::wsjtx::types::{AutoReplies, Instance, Logged, Status, Wait};
+use w1giv_core::wsjtx::types::{AutoReplies, Instance, Logged, Sent, Status, Wait};
 
 fn env(replied_at: f64) -> LateEnv {
     LateEnv {
@@ -151,6 +151,30 @@ fn a_call_out_of_the_blue_is_taken_only_within_5_minutes_of_a_click_with_nothing
     assert!(
         !answers(&mut i, &env(T - 1_000.0)),
         "stopped since the click"
+    );
+}
+
+/// Our RR73 went out a period ago and their 73 has not come: a new caller is answered at once.
+#[test]
+fn a_caller_after_our_rr73_does_not_wait_for_the_73() {
+    let after = |ours: &str| {
+        let mut i = inst(T);
+        i.status.as_mut().unwrap().dx_call = "W1AW".into();
+        i.sent.push(Sent {
+            utc: String::new(),
+            message: ours.into(),
+            df: 1500,
+            at: T - 27_000.0,
+        });
+        i.decodes.push(heard("N0CALL K1ABC DM65", T));
+        i
+    };
+    let clicked = env(T - 120_000.0);
+    assert!(answers(&mut after("W1AW N0CALL RR73"), &clicked));
+    assert!(answers(&mut after("W1AW N0CALL 73"), &clicked));
+    assert!(
+        !answers(&mut after("W1AW N0CALL R-07"), &clicked),
+        "mid-contact"
     );
 }
 
@@ -430,12 +454,12 @@ fn a_stop_or_a_job_since_it_was_queued_drops_the_queued_call() {
 }
 
 #[test]
-fn after_rr73_their_turn_to_ask_again_is_part_of_the_contact() {
+fn our_rr73_ends_the_contact() {
     let mut i = inst(T);
     sent_last(&mut i, "K1ABC N0CALL RR73", T);
+    assert!(!contact_on(&i, T + 1.0), "their 73 is not waited for");
     addressed(&mut i, "K1ABC", "N0CALL K1ABC R-05", T + 15_000.0);
-    assert!(contact_on(&i, T + 30_000.0));
-    assert!(!contact_on(&i, T + 30_001.0));
+    assert!(!contact_on(&i, T + 15_001.0), "nor is it sent again");
 }
 
 #[test]

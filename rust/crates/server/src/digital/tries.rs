@@ -425,10 +425,11 @@ pub(crate) fn settle(cx: &Ctx, ctx: &TryCtx) -> R<()> {
         if first.start < since.max(from) {
             continue;
         }
-        // a contact in the log is judged at once; any other waits until the station has had its turn to answer
+        // a contact in the log is judged at once; any other waits until the station has had its turn to answer (1.5 s more:
+        // the decodes), not for the minutes a late answer is listened for: one that comes judges it again
         let done = in_log(cx, &g.call, &g.band, first.start, last.end)?;
         if !done
-            && (cx.now - last.start < 3 * period_ms(&g.mode)
+            && (cx.now - last.start < 2 * period_ms(&g.mode) + 1500
                 || (Some(last.start) == newest && ctx.active == Some(g.call.as_str())))
         {
             continue;

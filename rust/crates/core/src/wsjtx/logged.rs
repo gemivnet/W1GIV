@@ -284,8 +284,8 @@ pub fn stamp_mobile(rec: &mut AdifRecord, here: &Position) {
     }
 }
 
-/// A contact logged without the station's grid gets the one it sent on the air: ask for the grid sent by this call on
-/// this band in the hour before the returned time. None: nothing to do.
+/// A contact logged without the station's grid gets the one it sent on the air: ask for the grid this call sent in the
+/// 3 hours before the returned time. None: nothing to do.
 pub fn grid_stamp_at(rec: &AdifRecord) -> Option<f64> {
     if !jsutil::trim(get(rec, "GRIDSQUARE").unwrap_or("")).is_empty()
         || blank(rec, "CALL")
@@ -299,7 +299,7 @@ pub fn grid_stamp_at(rec: &AdifRecord) -> Option<f64> {
         .unwrap_or("");
     let d = get(rec, "QSO_DATE_OFF").or_else(|| get(rec, "QSO_DATE"))?;
     let at = adif_utc(d, t);
-    at.is_finite().then_some(at + 60_000.0)
+    at.is_finite().then_some(at)
 }
 
 /// Contacts the operator discarded from the held list: never logged by the server on its own.
@@ -331,6 +331,9 @@ pub struct Who {
     /// US state (two letters), for WAS.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// The square of their callbook address, for the distance of one that never sent its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grid: Option<String>,
     /// Where the callbook puts them, and what to call them when they are on the air from somewhere else.
     #[serde(skip)]
     pub at: Option<(f64, f64)>,
@@ -341,15 +344,49 @@ pub struct Who {
 /// How far from its callbook address a station can be and still be "at" it: a 4 character square is 100 by 200 km.
 const AWAY_KM: f64 = 300.0;
 
+/// Written by scripts/build-squares.ts: the states and provinces of each grid square.
+const SQUARES: &str = include_str!("../squares.txt");
+
+/// "NC", "GA or AL", "ON, Canada": the states or provinces a square lies in, None for a square of neither.
+fn states_of(grid: &str, entity: &str) -> Option<String> {
+    let land = match entity {
+        "United States" | "Alaska" | "Hawaii" => "US-",
+        "Canada" => "CA-",
+        _ => return None,
+    };
+    let at = crate::geo::grid_to_lat_lon(&jsutil::slice16(jsutil::trim(grid), 0, 4))?;
+    let corner = format!("{},{}", at.lat.floor(), (at.lon / 2.0).floor() * 2.0);
+    let line = SQUARES
+        .lines()
+        .find(|l| l.split(' ').next() == Some(corner.as_str()))?;
+    let all: Vec<&str> = line
+        .split(' ')
+        .skip(1)
+        .filter_map(|s| s.strip_prefix(land))
+        .collect();
+    let said = all.join(" or ");
+    (!all.is_empty()).then(|| {
+        if land == "CA-" {
+            format!("{said}, Canada")
+        } else {
+            said
+        }
+    })
+}
+
 impl Who {
-    /// The address's city and state are dropped when the square they sent is nowhere near it.
+    /// The address's city and state are dropped when the square they sent is nowhere near it: the state or states of the
+    /// square then ("United States" says nothing, 2027-01-01).
     pub fn heard_in(mut self, grid: Option<&str>) -> Who {
         let heard = grid.and_then(crate::geo::grid_to_lat_lon);
         if let (Some(a), Some((lat, lon))) = (heard, self.at)
             && crate::geo::path_to(a, crate::geo::LatLon { lat, lon }).km > AWAY_KM
         {
-            self.place = self.away.clone();
+            self.place = grid
+                .and_then(|g| states_of(g, &self.away))
+                .unwrap_or_else(|| self.away.clone());
             self.state = None;
+            self.grid = None;
         }
         self
     }
@@ -384,6 +421,16 @@ fn title_word(s: &str) -> String {
         .collect()
 }
 
+/// The 4 character square of a place.
+fn square(lat: f64, lon: f64) -> Option<String> {
+    if !(-90.0..90.0).contains(&lat) || !(-180.0..180.0).contains(&lon) {
+        return None;
+    }
+    let (x, y) = (((lon + 180.0) / 2.0) as u8, (lat + 90.0) as u8);
+    let s = [b'A' + x / 10, b'A' + y / 10, b'0' + x % 10, b'0' + y % 10];
+    Some(s.iter().map(|&b| b as char).collect())
+}
+
 /// The name and place of a lookup, or None when it has neither.
 pub fn who_of(l: &LookupName) -> Option<Who> {
     fn some(x: Option<&str>) -> Option<&str> {
@@ -416,11 +463,13 @@ pub fn who_of(l: &LookupName) -> Option<Who> {
     };
     let us = l.dxcc.is_some_and(|d| d == 291.0 || d == 6.0 || d == 110.0);
     let two = state.filter(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_uppercase()));
+    let at = if mail_drop { None } else { l.lat.zip(l.lon) };
     (!first.is_empty() || !place.is_empty()).then(|| Who {
         name: first,
         place,
         state: two.filter(|_| us).map(str::to_string),
-        at: if mail_drop { None } else { l.lat.zip(l.lon) },
+        grid: at.and_then(|(lat, lon)| square(lat, lon)),
+        at,
         away: l.entity.unwrap_or("").to_string(),
     })
 }
@@ -454,7 +503,13 @@ mod place_tests {
         .unwrap();
         assert_eq!(home.clone().heard_in(Some("DM79")).place, "Denver, CO");
         assert_eq!(home.clone().heard_in(None).place, "Denver, CO");
-        let away = home.heard_in(Some("CN87"));
-        assert_eq!((away.place.as_str(), away.state), ("United States", None));
+        assert_eq!(home.grid.as_deref(), Some("DM79"));
+        assert_eq!(mail.grid, None);
+        let away = home.clone().heard_in(Some("CN87"));
+        assert_eq!((away.place.as_str(), away.state), ("WA", None));
+        assert_eq!(away.grid, None);
+        assert_eq!(home.clone().heard_in(Some("JO22")).place, "United States");
+        assert_eq!(states_of("FN03", "Canada").as_deref(), Some("ON, Canada"));
+        assert_eq!(states_of("DM79", "Canada"), None);
     }
 }

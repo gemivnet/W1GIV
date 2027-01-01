@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 groups=(services lotw feeds hub sstv owns rest alone)
-services=(services_sync digital_fuzz digital_hub front_second hub_boost hub_round2 lookup_providers radio_round3
+services=(services_sync digital_forest digital_fuzz digital_hub front_second hub_boost hub_round2 lookup_providers radio_round3
   rigs_contract spots_feed writes_routes) # services_sync 244, hub_round2 69, rigs_contract 52
 lotw=(lotw_sync writes_diff hub_page hub_radio hub_round2b json_numbers radio_refusals radio_round2 sats_sgp4
   wsjtx_sim upload_limits) # writes_diff 202, lotw_sync 137, hub_radio 47

@@ -20,6 +20,7 @@ pub mod advice;
 pub mod awards;
 pub mod bands;
 pub mod chance;
+pub mod forest;
 pub mod hears;
 pub mod kept;
 pub mod lotw;
@@ -90,6 +91,7 @@ pub struct State {
     pub(crate) lotw: Mutex<lotw::Memo>,
     pub(crate) grids: Mutex<messages::Grids>,
     pub(crate) model: Mutex<Option<Arc<chance::Model>>>,
+    pub(crate) forest: Mutex<Option<Arc<forest::Grown>>>,
     pub(crate) new_ones: Mutex<Option<(String, i64)>>,
     /// Text searches of the last 2 s (`offload`).
     pub(crate) searches: crate::routes::perf::Kept,

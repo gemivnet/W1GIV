@@ -3,6 +3,7 @@
 //! is in the server (`server/src/digital/`). Numbers come out equal to the TypeScript's to the last digit.
 
 pub mod chance;
+pub mod forest;
 pub mod hears;
 pub mod messages;
 pub mod power;

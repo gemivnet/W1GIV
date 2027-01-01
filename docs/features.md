@@ -62,9 +62,9 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
   where it was worked: its grid now (as sent, else the last one it sent) matches the logged one, or either is unknown.
   A /M, /MM, /AM or /P call counts only with its suffix and from the same grid; a POTA activator (CQ POTA, or spotted on
   POTA) always shows. One worked from another grid is a normal row, not grey. The grid "now" is the one in the message,
-  else one the station sent in the last 24 hours.
+  else one the station sent in the last 3 hours.
 - **No calls from randoms**: a station that could send a grid (a standard call, not a special event, compound or /M
-  call), sent none in the message, and was heard with none in the last 24 hours, is not listed when it calls you, calls
+  call), sent none in the message, and was heard with none in the last 3 hours, is not listed when it calls you, calls
   CQ or ends a contact with someone (no tail-ending it), is left out of the Calling you bar and Call next, and is never
   answered by itself. Its other rows still show, and the station you are working always does.
 - **Calling you bar**: every station that called you on this band in the last 10 minutes, with SNR and age, in a
@@ -119,6 +119,9 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
     - Uses how well you copy them, whether they heard you, your recent answer rate on the band, calls missed today,
       others calling them and the band's answer rate.
     - The tooltip explains the basis, and the model checks its own record.
+    - From 300 ended calls on it is averaged with a second model, a random forest of 300 trees grown from your last
+      3000 calls: signal, distance, position, hour, who they are talking to, how busy they are, who hears you on PSK
+      Reporter, and more. This session shows how both did on the calls since, so you can see whether it helps.
 - **Who hears you**: from PSK Reporter reports of your signal in the last hour, the station answering you, a station in
   your grid square hearing you, or receivers within 250 miles of them in the last 30 minutes. No evidence is shown as unknown, never as no.
 - **Power to try**: a suggestion from how strongly stations just reported you (0.84 dB per dB of power), in steps of 5
@@ -164,6 +167,8 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
     - With the station app, the transmit offset moves to the clearest spot before a CQ, unless the current one is
       already clear.
     - The next CQ or answer waits for the right phase of the slot, so a transmission never starts mid-slot.
+    - With the station app, it starts with the next period: the app ticks WSJT-X's Tx even or odd to suit. Pressed
+      during a transmission, it waits for that one to end.
 - **CQ ends by itself**: when WSJT-X goes quiet for 60 seconds, the radio is tuned elsewhere or the mode changes,
   transmit did not come on or was turned off in WSJT-X, WSJT-X's watchdog fires, a contact stops halfway for 6 periods,
   or you click a station yourself.
@@ -184,6 +189,8 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
   unless you are mid-contact or pressed Halt.
 - **Stops calling a station that went to someone else**: Enable Tx is turned off, the page names who they are working,
   and they are queued for when they are free.
+- **RR73 ends the contact**: once your RR73 is out, a new caller is answered and a click goes at once, without waiting for
+  their 73.
 - **Queue next**: a station clicked during your contact, or while it works someone else, is called once both are over.
     - One queued at a time, the newest click wins; a busy station is waited on for 3 minutes; a queued call lasts at most
       15 minutes.
@@ -266,8 +273,8 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
   LoTW, QRZ and Club Log.
 - **Measured power in the log**: the median forward power measured over your transmissions to that station, or the
   power set when there is no reading.
-- **Grid filled in**: a contact logged without the other station's grid gets the one they sent on the air on that band
-  in the hour before; a mobile profile also gets its current state, county and grid.
+- **Grid filled in**: a contact logged without the other station's grid gets the one they last sent on the air in
+  the 3 hours before, on any band; a mobile profile also gets its current state, county and grid.
 - **Wait for their 73**: after your RR73 a contact is held until they send 73 (logged by itself if it comes within 10
   minutes); Log anyway and Discard on the page.
 - **No duplicates**: a repeated 73 that makes WSJT-X log the same contact twice is logged once.
@@ -386,7 +393,8 @@ receive audio to it and plays a picture into the radio's sound card. No SSTV pro
     - The state at each service is an icon with its own shape and color, its words on hover, and a key under the list.
       A Club Log or HamQTH match has its own icon, apart from a LoTW or QRZ confirmation.
     - Name and place come from the QSO, or else from the callsign lookup. A lookup's city is left out when it is a
-      United States mail address for a foreign call, or far from the grid square the station sent.
+      United States mail address for a foreign call, or far from the grid square the station sent: a US or Canadian
+      station then shows the states or provinces of that square. Without a grid the distance is to the callbook address.
     - Search across call, grid, name, QTH, comment, notes, country and state.
     - Filters: station, band, mode, LoTW confirmed or not, QRZ state, Club Log state, HamQTH state, World Radio League state, and archive stations shown or
       hidden.

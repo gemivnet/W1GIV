@@ -133,9 +133,9 @@ fn stamp_mobile(cx: &Ctx, rec: &mut AdifRecord) -> R<()> {
     Ok(())
 }
 
-/// `stampGrid`: a contact logged without the station's grid gets the one it sent on that band in the hour before.
+/// `stampGrid`: a contact logged without the station's grid gets the one it sent in the 3 hours before.
 fn stamp_grid(cx: &Ctx, rec: &mut AdifRecord) -> R<()> {
-    let (Some(call), Some(band), Some(date)) =
+    let (Some(call), Some(_), Some(date)) =
         (has(rec, "CALL"), has(rec, "BAND"), has(rec, "QSO_DATE"))
     else {
         return Ok(());
@@ -151,7 +151,9 @@ fn stamp_grid(cx: &Ctx, rec: &mut AdifRecord) -> R<()> {
     let Some(at) = when(d, t.map_or("", String::as_str)) else {
         return Ok(());
     };
-    if let Some(g) = messages::grid_sent(cx, call, band, at + 60_000)? {
+    // a quarter of an hour more: it was young enough when the contact began
+    let known = w1giv_core::wsjtx::decodes::GRID_KNOWN_MS as i64 + 900_000;
+    if let Some(g) = messages::grid_sent(cx, call, at, known)? {
         rec.insert("GRIDSQUARE".into(), g);
     }
     Ok(())

@@ -810,12 +810,25 @@ export class Agent {
       const vol = await this.p.volumeGet(device);
       if (vol < 0) { this.set('drive', 'waiting', `no playback device named like ${device}`); return 30_000; }
       if (this.now() >= this.nextHold) { this.nextHold = this.now() + 5000; this.hold = await this.p.hold(false).catch(() => null); }
-      const r = await this.client.call<{ volume?: number | null; pollMs?: number; tickHold?: boolean; txDf?: number; enableTx?: boolean; restartRig?: boolean; restartWsjtx?: boolean; startWsjtx?: boolean }>(
-        '/api/wsjtx/audio', { volume: Math.round(vol * 1000) / 1000, hold: this.hold }, 5000);
+      const r = await this.client.call<{ volume?: number | null; pollMs?: number; tickHold?: boolean; txDf?: number; txNext?: number; enableTx?: boolean; restartRig?: boolean; restartWsjtx?: boolean; startWsjtx?: boolean }>(
+        '/api/wsjtx/audio', { volume: Math.round(vol * 1000) / 1000, hold: this.hold, slot: true }, 5000);
       if (r.volume !== null && r.volume !== undefined) await this.p.volumeSet(device, r.volume);
       if (r.tickHold) this.hold = await this.p.hold(true).catch(() => null);
       if (r.txDf) logChange('drive.txdf', `Tx frequency ${r.txDf} Hz: ${await this.p.setTxDf(r.txDf).catch((e: Error) => e.message)}`);
-      if (r.enableTx && !this.quitting) log('drive', `Enable Tx asked by the server: ${await this.p.pressEnableTx().catch((e: Error) => e.message)}`);
+      // even or odd before Enable Tx: the next period to start is ours (up to half a second into it still counts)
+      const asked = this.now();
+      let slotOk = true;
+      for (let again = true; r.txNext && again && !this.quitting;) {
+        const n = Math.ceil((this.now() - 500) / r.txNext);
+        const said = await this.p.setTxFirst(n % 2 === 0).catch((e: Error) => e.message);
+        log('drive', `Tx even/1st for the next period: ${said}`);
+        // ticked too late for that period: the one after it, while Enable Tx is still off
+        again = !!r.enableTx && this.now() > n * r.txNext + 500 && this.now() - asked < 2500;
+        // with the wrong slot or after a long wait it is not pressed: it could start mid-period, or after a Halt
+        slotOk = (said === 'set' || said === 'already so') && !again && this.now() - asked < 2500;
+        if (!slotOk && said !== 'set' && said !== 'already so') break;
+      }
+      if (r.enableTx && slotOk && !this.quitting) log('drive', `Enable Tx asked by the server: ${await this.p.pressEnableTx().catch((e: Error) => e.message)}`);
       if (r.restartRig && this.manage()) await this.restartRadioLink();
       else if (r.startWsjtx && this.manage()) await this.startWsjtxFromSite();
       if (r.restartWsjtx) await this.restartWsjtx('keyed with 0 W out: no audio reaching the radio');

@@ -26,6 +26,8 @@ export interface Platform {
   volumeGet(device: string): Promise<number>;
   volumeSet(device: string, v: number): Promise<boolean>;
   pressEnableTx(): Promise<string>;
+  /** Tick or untick WSJT-X's "Tx even/1st". */
+  setTxFirst(on: boolean): Promise<string>;
   /** WSJT-X's Halt Tx: Enable Tx off, Tune off. */
   pressHaltTx(): Promise<string>;
   hold(tick: boolean): Promise<boolean | null>;

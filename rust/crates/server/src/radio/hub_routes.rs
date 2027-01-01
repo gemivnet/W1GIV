@@ -214,6 +214,8 @@ pub async fn serve(hub: Arc<Hub>, req: Request<Body>, route: Route) -> Response 
             return finish(&asked, reply(refused("volume: 0 to 1")));
         }
         let hold = b.get("hold").and_then(Value::as_bool);
+        let slot = b.get("slot") == Some(&Value::Bool(true));
+        hub.with(|i, _cx, _fx| i.app_slot = slot);
         let v = hub.audio_poll(v, 3500, hold).await;
         return finish(&asked, reply(Ok(v)));
     }
@@ -605,7 +607,12 @@ impl Hub {
             if send && let Some(why) = i.no_tx(cx) {
                 return refused(format!("transmitting is held: {why}"));
             }
-            if send && let Some(mid) = queue::sending_to(&i.slots[k].inst) {
+            // the page's CQ waits for that message to end
+            let waits = text.starts_with("CQ ") && i.helper_on(cx.now);
+            if send
+                && !waits
+                && let Some(mid) = queue::sending_to(&i.slots[k].inst)
+            {
                 return refused(format!(
                     "Not sent: your message to {mid} is going out now, and this would replace it. Send it once this transmission ends."
                 ));

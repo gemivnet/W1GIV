@@ -44,20 +44,15 @@ export function contactOn(inst: Instance, now: number): boolean {
   const st = inst.status;
   if (!st) return true;
   if (st.transmitting || st.txEnabled) return true;
-  if (inst.wait && !inst.wait.replied && now <= inst.wait.until) return true;
-  const last = inst.lastTx;
-  if (!last) return false;
-  const w = words(last.message), kind = w.at(-1)!;
-  if (kind !== 'RR73' && kind !== 'RRR') return false;
-  const P = periodS(st) * 1000, slot = Math.floor((last.start + 1000) / P) * P;
-  const theirs = inst.addressed.get(`${bare(w[0])}|${bandOf(st.dialHz)}`);
-  if (theirs && theirs.at > last.end) return !FINAL.test(words(theirs.message).at(-1)!) && now <= theirs.at + P;
-  return now < slot + 2 * P + 300;
+  // our RR73 ends it: it is not sent again, and their 73 is not waited for (2027-01-01)
+  return !!inst.wait && !inst.wait.replied && now <= inst.wait.until && !FINAL.test(words(inst.wait.last).at(-1) ?? '');
 }
+/** A message of ours that ends our contact with `dx`. */
+export const ended = (message: string, dx: string): boolean => { const w = words(message); return w.length === 3 && bare(w[0]!) === dx && FINAL.test(w[2]!); };
 
 const EXCHANGE = /^(R?[+-]\d{2}|RR73|RRR)$/;
-/** Our messages sent only once they have given us a report: an R-report, RR73 or RRR. */
-const THEIRS_IN = /^(R[+-]\d{2}|RR73|RRR)$/;
+/** Our message sent only once they have given us a report and we still need theirs: an R-report. */
+const THEIRS_IN = /^R[+-]\d{2}$/;
 /**
  * The station our transmission under way is part of a contact with: a report, R-report, RR73 or RRR to them. Any Reply,
  * Tx button click or Tx frequency change WSJT-X gets now restarts that transmission with the new message (its source:
@@ -89,7 +84,8 @@ export function exchangeWith(inst: Instance, now: number): string | null {
   if (w && !w.replied && now <= w.until && THEIRS_IN.test(words(w.last).at(-1) ?? '')) return bare(w.dx);
   const dx = bare(st.dxCall);
   if (!st.txEnabled || !dx) return null;
-  const theirs = inst.addressed.get(`${dx}|${bandOf(st.dialHz)}`);
+  const theirs = inst.addressed.get(`${dx}|${bandOf(st.dialHz)}`), mine = inst.sent?.at(-1);
+  if (theirs && mine && Date.parse(mine.at) > theirs.at && ended(mine.message, dx)) return null; // answered with our RR73: over
   return theirs && now - theirs.at < 2 * periodS(st) * 1000 && /^R?[+-]\d{2}$/.test(words(theirs.message).at(-1)!) ? dx : null;
 }
 

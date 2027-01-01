@@ -343,8 +343,12 @@ pub fn busy_with(inst: Option<&WInstance>, qso: Option<&QsoStrip>, now: f64) -> 
             return Some(dx);
         }
     }
-    // TX paused between our last call and their answer: the contact is still on
-    if let Some(q) = qso {
+    // TX paused between our last call and their answer: the contact is still on, until our RR73 has gone out
+    let ours = inst
+        .and_then(|i| i.sent.last())
+        .map(|s| s.message.trim().to_uppercase())
+        .unwrap_or_default();
+    if let Some(q) = qso.filter(|_| !(ours.ends_with(" RR73") || ours.ends_with(" RRR"))) {
         if matches!(q.stage.as_str(), "answered" | "reports" | "rogers") {
             return Some(bare(&q.call));
         }

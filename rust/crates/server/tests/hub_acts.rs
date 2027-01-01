@@ -199,3 +199,66 @@ async fn a_station_heard_is_looked_up() {
         nap(50).await;
     }
 }
+
+/// Call CQ tells the app to tick even or odd for the next period; during a transmission it waits for the end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn call_cq_starts_with_the_next_period_never_in_one() {
+    if skip() {
+        return;
+    }
+    let o = ours(&[], "").await;
+    o.connect(&idle()).await;
+    // the app is there, so there is someone to tick the box
+    poll(&o).await;
+    let cq = json!({"text": "CQ N0CALL", "send": true});
+
+    let mut s = keyed();
+    s.tx_message = "K1ABC N0CALL DM79".into();
+    say(&o, &s).await;
+    ok(&o, "/api/wsjtx/freetext", cq).await;
+    let r = poll(&o).await;
+    assert!(r.get("txNext").is_none(), "still transmitting: {r}");
+
+    // their one try is over: the server turns Enable Tx off, and the CQ waits to see it off
+    s.transmitting = false;
+    say(&o, &s).await;
+    let r = poll(&o).await;
+    assert!(r.get("txNext").is_none(), "Enable Tx is going off: {r}");
+    s.tx_enabled = false;
+    say(&o, &s).await;
+    let mut next = poll(&o).await;
+    if next.get("txNext").is_none() {
+        next = poll(&o).await;
+    }
+    assert_eq!(next["txNext"], 15_000, "{next}");
+    assert_eq!(next["enableTx"], true, "{next}");
+    assert!(poll(&o).await.get("txNext").is_none(), "told once");
+}
+
+/// A CQ waiting for a transmission to end is dropped by anything that stops transmitting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_waiting_cq_does_not_outlive_stop_cq() {
+    if skip() {
+        return;
+    }
+    let o = ours(&[], "").await;
+    o.connect(&idle()).await;
+    poll(&o).await;
+    let mut s = keyed();
+    s.tx_message = "K1ABC N0CALL -07".into();
+    say(&o, &s).await;
+    ok(
+        &o,
+        "/api/wsjtx/freetext",
+        json!({"text": "CQ N0CALL", "send": true}),
+    )
+    .await;
+    ok(&o, "/api/wsjtx/stop-cq", json!({})).await;
+    say(&o, &on(|s| s.tx_enabled = true)).await;
+    let r = poll(&o).await;
+    assert!(
+        r.get("txNext").is_none() && r.get("enableTx").is_none(),
+        "{r}"
+    );
+    assert!(poll(&o).await.get("txNext").is_none());
+}

@@ -67,38 +67,16 @@ pub fn working_with(inst: &Instance, call: &str, band: &str, me: &str, now: f64)
     None
 }
 
-/// Our own contact is under way: something is about to go out or going out, the server still gives them their two slots
-/// to answer late, or we sent RR73 and their turn to ask for it again has not gone by.
+/// Our own contact is under way: something is about to go out or going out, or the server still gives them their two
+/// slots to answer late. Our RR73 ends it: it is not sent again, and their 73 is not waited for (2027-01-01).
 pub fn contact_on(inst: &Instance, now: f64) -> bool {
     let Some(st) = &inst.status else { return true };
     if st.transmitting || st.tx_enabled {
         return true;
     }
-    if inst
-        .wait
+    inst.wait
         .as_ref()
-        .is_some_and(|w| !w.replied && now <= w.until)
-    {
-        return true;
-    }
-    let Some(last) = &inst.last_tx else {
-        return false;
-    };
-    let w = words(&last.message);
-    let kind = w[w.len() - 1].as_str();
-    if kind != "RR73" && kind != "RRR" {
-        return false;
-    }
-    let p = st.period_s() * 1000.0;
-    let slot = ((last.start + 1000.0) / p).floor() * p;
-    let key = format!("{}|{}", bare(&w[0]), band_of(st.dial_hz));
-    match inst.addressed.get(&key) {
-        Some(t) if t.at > last.end => {
-            let w = words(&t.message);
-            !is_final(&w[w.len() - 1]) && now <= t.at + p
-        }
-        _ => now < slot + 2.0 * p + 300.0,
-    }
+        .is_some_and(|w| !w.replied && now <= w.until && !is_final(&last_of(&w.last)))
 }
 
 /// The station our transmission under way is part of a contact with: a report, R-report, RR73 or RRR to them.
@@ -112,18 +90,28 @@ pub fn sending_to(inst: &Instance) -> Option<String> {
     (w.len() == 3 && w[0] != "CQ" && exchange(&w[2])).then(|| bare(&w[0]))
 }
 
+/// The last word of a message.
+fn last_of(m: &str) -> String {
+    words(m).pop().unwrap_or_default()
+}
+
+/// A message of ours that ends our contact with `dx`.
+pub fn ended(message: &str, dx: &str) -> bool {
+    let w = words(message);
+    w.len() == 3 && bare(&w[0]) == dx && is_final(&w[2])
+}
+
 /// The station we are partway through a contact with, which an answer to anybody else would cut off.
 pub fn exchange_with(inst: &Instance, now: f64) -> Option<String> {
     let st = inst.status.as_ref()?;
     if st.transmitting {
         return sending_to(inst);
     }
-    // our messages sent only once they have given us a report
-    let theirs_in = |x: &str| is_r_report(x) || x == "RR73" || x == "RRR";
+    // our R-report goes out only once they have given us a report; RR73 ends the contact
     if let Some(w) = &inst.wait
         && !w.replied
         && now <= w.until
-        && theirs_in(words(&w.last).last().map_or("", String::as_str))
+        && is_r_report(&last_of(&w.last))
     {
         return Some(bare(&w.dx));
     }
@@ -135,7 +123,12 @@ pub fn exchange_with(inst: &Instance, now: f64) -> Option<String> {
         .addressed
         .get(&format!("{dx}|{}", band_of(st.dial_hz)))?;
     let report = words(&t.message).last().is_some_and(|x| is_any_report(x));
-    (now - t.at < 2.0 * st.period_s() * 1000.0 && report).then_some(dx)
+    // answered with our RR73: over
+    let over = inst
+        .sent
+        .last()
+        .is_some_and(|s| s.at > t.at && ended(&s.message, &dx));
+    (now - t.at < 2.0 * st.period_s() * 1000.0 && report && !over).then_some(dx)
 }
 
 /// The message to answer now: their newest CQ (or call to us) on the band, else the one he clicked.

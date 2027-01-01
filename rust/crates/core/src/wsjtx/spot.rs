@@ -156,9 +156,10 @@ fn move_to(inst: &Instance, now: f64, slot: Option<f64>, also: Option<f64>) -> O
     (!stay).then_some(first)
 }
 
-/// Where to move our signal before a CQ: the clearest spot, or None to stay.
-pub fn cq_spot(inst: &Instance, now: f64) -> Option<f64> {
-    move_to(inst, now, None, None)
+/// Where to move our signal before a CQ: the clearest spot, or None to stay. `slot`: the odd (1) or even (0) periods
+/// it will go out in, when that is known.
+pub fn cq_spot(inst: &Instance, now: f64, slot: Option<f64>) -> Option<f64> {
+    move_to(inst, now, slot, None)
 }
 
 /// The same before answering a station: what counts is the slot we answer in, which is the one they do not transmit in,

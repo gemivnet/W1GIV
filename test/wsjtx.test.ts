@@ -247,7 +247,7 @@ test('wsjtx one call: Enable Tx on again by hand is one more try, stopped the sa
   assert.deepEqual(sent, ['halt(auto-only)', 'halt(auto-only)', 'HALT(now)'], 'never a third');
 });
 
-test('wsjtx one call: after our RR73 their 73 needs nothing; a repeated report gets our RR73 again', (t) => {
+test('wsjtx one call: after our RR73 their 73 needs nothing; a repeated report does not get our RR73 again (2027-01-01)', (t) => {
   clean(t);
   const a = rig({ dxCall: 'K1ABC', txEnabled: true, txMessage: `K1ABC ${me} RR73` });
   at('00:00.100'); a.st({ transmitting: true }); at('00:12.740'); a.st({ transmitting: false });
@@ -257,7 +257,8 @@ test('wsjtx one call: after our RR73 their 73 needs nothing; a repeated report g
   const b = rig({ dxCall: 'K1ABC', txEnabled: true, txMessage: `K1ABC ${me} RR73` });
   at('00:00.100'); b.st({ transmitting: true }); at('00:12.740'); b.st({ transmitting: false });
   at('00:29.800'); b.hub.pageAt = Date.parse(process.env.W1GIV_FAKE_NOW!); b.dec(`${me} K1ABC R-09`);
-  assert.deepEqual(b.sent, ['halt(auto-only)', 'REPLY']);
+  assert.deepEqual(b.sent, ['halt(auto-only)']);
+  assert.match(b.hub.json().instances[0]!.notice!.text, /not repeated unless you pick them up/);
 });
 
 test('wsjtx one call: after our R-report Enable Tx stays on, so WSJT-X sends 73 to their RR73; a second unanswered R-report stops', (t) => {
@@ -339,7 +340,7 @@ test('wsjtx: a station worked from where it is now on this band is a dupe; a new
   assert.deepEqual(callers, ['K1ABC', 'K6ZZF'], 'a dupe calling is no caller (no sound, no title); K1ABC counts again now it activates POTA');
 });
 
-test('wsjtx: a random (a call that could send a grid, with none known for 24 hours) is marked; special calls and known grids are not', (t) => {
+test('wsjtx: a random (a call that could send a grid, with none known for 3 hours) is marked; special calls and known grids are not', (t) => {
   clean(t);
   for (const c of ['K1ABC', '5P6MJ', 'JA1ZZC', 'W1AW', 'K1ABC/P', '3DA0XX']) assert.ok(canSendGrid(c), c);
   for (const c of ['W1AW/3', 'K4ZZD/M', 'EN35UARL', '<K1ABC>', 'VE3/K1ABC']) assert.ok(!canSendGrid(c), c);
@@ -348,11 +349,11 @@ test('wsjtx: a random (a call that could send a grid, with none known for 24 hou
   const now = Date.parse(process.env.W1GIV_FAKE_NOW!);
   const heard = (call: string, msAgo: number) => log.db.prepare('INSERT INTO digital_messages (at, band, dial, df, mode, snr, message, call) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .run(now - msAgo, '40M', 7074000, 1000, 'FT8', -10, `CQ ${call} EM12`, call);
-  heard('K2ZZB', 3 * 3600_000); heard('K3ZZC', 30 * 3600_000);
+  heard('K2ZZB', 2 * 3600_000); heard('K3ZZC', 4 * 3600_000);
   const marked = (m: string) => { dec(m); return !!inst().decodes.at(-1)!.noGrid; };
   assert.equal(marked(`${me} K7ZZQ -07`), true, 'a tailer with no grid anywhere');
-  assert.equal(marked(`${me} K2ZZB -07`), false, 'its grid was heard 3 hours ago, on another band');
-  assert.equal(marked(`${me} K3ZZC -07`), true, 'its grid is 30 hours old');
+  assert.equal(marked(`${me} K2ZZB -07`), false, 'its grid was heard 2 hours ago, on another band');
+  assert.equal(marked(`${me} K3ZZC -07`), true, 'its grid is 4 hours old');
   assert.equal(marked(`${me} W1AW/3 -07`), false, 'a special call cannot send a grid');
   assert.equal(marked('CQ K8ZZH EM14'), false, 'a CQ with its grid');
   assert.equal(marked(`${me} K8ZZH -07`), false, 'and from then on');
@@ -1249,11 +1250,11 @@ test('CQ run: after the contact it calls CQ again, until it is stopped', async (
 
   await worked(); at('01:45.100'); st(k9); up(); await go(); assert.equal(count(), 0); at('01:45.400'); up(); await go(); assert.equal(count(), 1, 'no 73 heard: CQ after their turn');
   await worked(); at('01:47.500'); st(k9); up(); await go(); assert.equal(count(), 0, 'never in the middle of our slot'); at('02:01.000'); up(); await go(); assert.equal(count(), 1);
-  await worked(); theirs(`${me} K9ZZB R-07`); await nap(30); await go(); assert.equal(count(), 0, 'they still ask for RR73');
-  assert.ok(sent.includes('REPLY'));
+  await worked(); theirs(`${me} K9ZZB R-07`); await nap(30); await go(); assert.equal(count(), 1, 'they ask for RR73 again: it is not repeated, the CQ goes on');
+  assert.ok(!sent.includes('REPLY'));
   // a station that called as we finished comes before the next CQ
-  await worked(); theirs(`${me} N0ZZD EN10`, '01:43.500'); r.dec(`${me} K9ZZB 73`, { timeMs: (12 * 3600 + 90) * 1000 }); sent.length = 0; await go();
-  assert.deepEqual([count(), sent.filter((x) => x === 'REPLY').length], [0, 1]);
+  await worked(); theirs(`${me} N0ZZD EN10`, '01:43.500'); r.dec(`${me} K9ZZB 73`, { timeMs: (12 * 3600 + 90) * 1000 }); await nap(30); await go();
+  assert.deepEqual([count(), sent.filter((x) => x === 'REPLY').length], [0, 1], 'answered at once, and only once');
 
   // what ends it
   for (const [what, f] of Object.entries({
@@ -1410,8 +1411,8 @@ test('CQ run: after a stop nobody is answered, however lately something was clic
   let x = await mk(); await x.report(); at('00:50.000'); x.st(rep); x.sent.length = 0; await x.hear('01:13.500', `${me} K9ZZB R-05`, '01:00'); assert.equal(x.keyed(), 0);
   x = await mk(); await x.rr73(); at('01:20.000'); x.st(rr); x.sent.length = 0; await x.hear('02:13.500', `${me} N0ZZD EN10`, '02:00'); assert.equal(x.keyed(), 0, 'our RR73 cut short');
   x = await mk(); await x.rr73(); await x.hub.stopCq(x.inst()); at('01:28.100'); x.st(rr); x.sent.length = 0; await x.hear('02:13.500', `${me} N0ZZD EN10`, '02:00'); assert.equal(x.keyed(), 0, 'Stop CQ in the contact');
-  // but that contact is finished: they ask for our RR73 again
-  x = await mk(); await x.rr73(); at('01:28.100'); x.st(rr); await x.hub.stopCq(x.inst()); x.sent.length = 0; await x.hear('01:43.500', `${me} K9ZZB R-05`, '01:30'); assert.equal(x.keyed(), 1);
+  // nor is our RR73 repeated when they ask for it again
+  x = await mk(); await x.rr73(); at('01:28.100'); x.st(rr); await x.hub.stopCq(x.inst()); x.sent.length = 0; await x.hear('01:43.500', `${me} K9ZZB R-05`, '01:30'); assert.equal(x.keyed(), 0);
   // the transmit lock: not the one that was being waited for either
   x = await mk(); await x.report(); at('00:58.100'); x.st({ ...rep, txEnabled: true }); at('00:58.300'); x.st(rep); x.hub.holdTx('the NanoVNA', 60_000); x.sent.length = 0; await x.hear('01:13.500', `${me} K9ZZB R-05`, '01:00'); assert.equal(x.keyed(), 0, 'transmit lock');
   // and the next click starts over

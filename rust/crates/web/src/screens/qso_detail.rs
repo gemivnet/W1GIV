@@ -746,14 +746,25 @@ fn Detail(q: Qso, list: String, on_changed: Callback<()>) -> impl IntoView {
     };
     let country2 = title(q.field("COUNTRY"));
     let q_st_grid = st.as_ref().map(|s| s.grid.clone()).unwrap_or_default();
-    let dist = path(
-        if my_grid.is_empty() {
-            &q_st_grid
-        } else {
-            &my_grid
-        },
-        &grid,
-    );
+    let from = if my_grid.is_empty() {
+        q_st_grid.clone()
+    } else {
+        my_grid.clone()
+    };
+    let dist = path(&from, &grid);
+    let no_grid = grid.is_empty();
+    // they sent no grid: measured to their callbook address, and said so
+    let dist_row = move || -> Option<AnyView> {
+        if !no_grid {
+            return s(dist.clone());
+        }
+        let g = lk.state.get().data?.grid.filter(|g| !g.is_empty())?;
+        let d = path(&from, &g);
+        (!d.is_empty()).then(|| {
+            view! { {d}" "<span style="color: var(--muted)">"· to "{g}", their address"</span> }
+                .into_any()
+        })
+    };
     let (q_time, q_call, q_mode) = (q.time.clone(), q.call.clone(), q.mode_name());
     let st2 = st.clone();
     let contact_dxcc = move || -> Option<AnyView> {
@@ -1014,7 +1025,7 @@ fn Detail(q: Qso, list: String, on_changed: Callback<()>) -> impl IntoView {
                 <h2>"Contact"</h2>
                 {move || kv(vec![
                     ("Date", s(date(&q_time)), true), ("Time on / off", s(time_txt.clone()), true), ("Frequency", s(freq_txt.clone()), true),
-                    ("Band · mode", s(format!("{} · {}", band_name(&q.band), q_mode)), false), ("RST sent / rcvd", s(rst.clone()), true), ("Distance", s(dist.clone()), true),
+                    ("Band · mode", s(format!("{} · {}", band_name(&q.band), q_mode)), false), ("RST sent / rcvd", s(rst.clone()), true), ("Distance", dist_row(), true),
                     ("DXCC", contact_dxcc(), false), ("County", s(cnty.clone()), false), ("Zones", s(zones.clone()), false)])}
             </section>
             <section class="ss-panel" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0">
