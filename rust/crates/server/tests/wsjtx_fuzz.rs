@@ -796,6 +796,9 @@ fn misc_case(r: &mut Rng) -> Case {
         state: st_name.as_deref(),
         entity: ent.as_deref(),
         dxcc,
+        country: None,
+        lat: None,
+        lon: None,
     });
     let level = |r: &mut Rng| match r.n(8) {
         0 => None,

@@ -49,7 +49,7 @@ pub fn StationDialog(call: String) -> impl IntoView {
                     {(!s.all_contacts.is_empty()).then(|| { let (a, b) = (r.call.clone(), r.call.clone()); view! { <div class="qsl-actions">
                         <button type="button" class="ss-btn ss-btn-primary" on:click=move |_| { shut(); write_card(a.clone(), None); }>"Write card"</button>
                         <button type="button" class="ss-btn" on:click=move |_| { shut(); pg.arrived.set(Some(b.clone())); }>"A card arrived"</button></div> } })}
-                    <MarkButtons call=r.call.clone() mark=mark done=done />
+                    <MarkButtons call=r.call.clone() mark=mark done=done manager=if r.mail_to == r.call { String::new() } else { r.mail_to.clone() } />
                     <h3>{if r.mail_to == r.call { "Mail to".to_string() } else { format!("Mail to {}", r.mail_to) }}</h3>
                     {match r.address.clone() {
                         Some(a) => view! { <address class="qsl-address">{a.into_iter().map(|l| view! { <div>{l}</div> }).collect_view()}</address> }.into_any(),

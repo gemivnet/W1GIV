@@ -191,7 +191,7 @@ if (SERVICES) {
 log.setState('qrz.last', JSON.stringify({ ok: true, started: '2025-06-13T02:00:00.000Z', finished: '2025-06-13T02:01:00.000Z', uploaded: 3, rate: 1.0, ratio: 0.5 }));
 log.setState('qrz.home.last', JSON.stringify({ at: '2025-06-13T02:00:00.000Z', uploaded: 3, error: 'QRZ said no' }));
 log.setState('qrz.home.book', JSON.stringify({ name: 'Invented Book', count: 12 }));
-log.setState('qrz.home.since2', '2025-06-01');
+log.setState('qrz.home.since3', '2025-06-01');
 log.db.exec("CREATE TABLE IF NOT EXISTS qrz_deletes (id INTEGER PRIMARY KEY, station TEXT NOT NULL, logid TEXT, at TEXT)");
 if (SERVICES) {
   log.setState('clublog.last', JSON.stringify({ ok: true, started: '2025-06-13T03:00:00.000Z', finished: '2025-06-13T03:00:30.000Z', uploaded: 5, duplicates: 1, refused: 0, left: 2, deleted: 0, matched: 1, unmatched: 0 }));

@@ -448,7 +448,7 @@ fn qrz(a: &AppState, c: &Connection, stations: &[Station]) -> Option<Value> {
         );
         m.insert(
             "since".into(),
-            db::get_state(c, &format!("qrz.{}.since2", s.id))
+            db::get_state(c, &format!("qrz.{}.since3", s.id))
                 .map(Value::String)
                 .unwrap_or(Value::Null),
         );

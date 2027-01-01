@@ -385,7 +385,8 @@ receive audio to it and plays a picture into the radio's sound card. No SSTV pro
       grid, band, mode, power, and LoTW, QRZ, Club Log, HamQTH and World Radio League status.
     - The state at each service is an icon with its own shape and color, its words on hover, and a key under the list.
       A Club Log or HamQTH match has its own icon, apart from a LoTW or QRZ confirmation.
-    - Name and place come from the QSO, or else from the callsign lookup.
+    - Name and place come from the QSO, or else from the callsign lookup. A lookup's city is left out when it is a
+      United States mail address for a foreign call, or far from the grid square the station sent.
     - Search across call, grid, name, QTH, comment, notes, country and state.
     - Filters: station, band, mode, LoTW confirmed or not, QRZ state, Club Log state, HamQTH state, World Radio League state, and archive stations shown or
       hidden.
@@ -630,6 +631,7 @@ The card manager needs the Rust server: at `/next/qsl` with `W1GIV_SERVER=rust`,
   backs (numbered ones by their numbers), turned and cropped with the original kept, searched by call, country, state, year and kind. A paper card marks
   their card received; an electronic card is kept with the contact and never counts as paper or as a confirmation.
   Deleting can be undone for 30 days; the file stays on disk.
+- **Your marks on a station**: does direct QSL, does not, or does QSL via a manager you name. Each can be undone.
 - **Paper awards**: states and countries confirmed by paper cards. The Awards page is not changed by this.
 - **QRZ pages in the background**, for candidate stations only, one request every few seconds, stopping for the day on a
   session or limit error or after three requests without an answer. Pages are read only when `W1GIV_RUST_OWNS` includes `lookup`; off with a switch in the QSL

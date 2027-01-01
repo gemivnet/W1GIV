@@ -135,7 +135,7 @@ fn station(cx: &Cx, call: &str) -> R<Reply> {
     let chosen = lists::picks(&contacts, 3);
     let mut v = lists::row(&w, &s, &chosen, 0);
     v["mark"] = w.marks.get(&base).map_or(Value::Null, |m| {
-        json!({ "mark": if m.yes { "yes" } else { "no" }, "reason": m.reason, "date": m.date.chars().take(10).collect::<String>() })
+        json!({ "mark": m.word(), "reason": m.reason, "date": m.date.chars().take(10).collect::<String>() })
     });
     v["allContacts"] = Value::Array(contacts.iter().map(|q| lists::contact_json(q)).collect());
     v["cards"] = Value::Array(

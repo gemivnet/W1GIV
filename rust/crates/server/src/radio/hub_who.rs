@@ -38,6 +38,9 @@ fn of(result: &Value) -> Option<Who> {
         state: t("state"),
         entity: t("entity"),
         dxcc: result.get("dxcc").and_then(Value::as_f64),
+        country: t("country"),
+        lat: result.get("lat").and_then(Value::as_f64),
+        lon: result.get("lon").and_then(Value::as_f64),
     })
 }
 
