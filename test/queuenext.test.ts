@@ -63,7 +63,7 @@ test('queue next: who a station is working, from its newest message', async (t) 
   assert.equal(workingWith(r.inst(), 'K1ABC', '20M', me, now + 180_000), null, 'two minutes of silence: nothing known');
 });
 
-test('queue next: our contact is on while Tx is on, and after our RR73 until their turn has gone by', () => {
+test('queue next: our contact is on while Tx is on, and our RR73 ends it', () => {
   const now = Date.parse('2026-12-09T12:31:00Z');
   const inst = { status: { ...status }, addressed: new Map(), decodes: [], lastSeen: new Date(now).toISOString() } as unknown as Instance;
   assert.equal(contactOn(inst, now), false);
@@ -75,8 +75,7 @@ test('queue next: our contact is on while Tx is on, and after our RR73 until the
   assert.equal(contactOn(inst, now + 29_000), false, 'then it is over');
   inst.wait = undefined;
   inst.lastTx = { start: Date.parse('2026-12-09T12:30:45.4Z'), end: Date.parse('2026-12-09T12:30:59Z'), message: `K1ABC ${me} RR73` };
-  assert.equal(contactOn(inst, now + 2000), true, 'their turn after our RR73');
-  assert.equal(contactOn(inst, Date.parse('2026-12-09T12:31:16Z')), false, 'it went by');
+  assert.equal(contactOn(inst, now + 2000), false, 'their 73 is not waited for');
   inst.addressed.set('K1ABC|20M', { call: 'K1ABC', band: '20M', at: Date.parse('2026-12-09T12:31:13Z'), utc: '123100', snr: -5, message: `${me} K1ABC 73` });
   assert.equal(contactOn(inst, Date.parse('2026-12-09T12:31:14Z')), false, 'their 73 ends it at once');
   inst.lastTx = { ...inst.lastTx, message: `K1ABC ${me} 73` };

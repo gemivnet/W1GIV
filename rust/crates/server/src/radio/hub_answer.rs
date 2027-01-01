@@ -2,10 +2,10 @@
 //! CQ, Halt and a job taking the radio, and the timers. The order is that of the TypeScript `Hub`; whether anything may
 //! go out is the core's and [`Inner::send`]'s.
 
-use super::hub_state::{CROWDED, Ctx, Inner};
+use super::hub_state::{CROWDED, CqWait, Ctx, Inner};
 use serde_json::{Value, json};
 use std::sync::mpsc::Sender;
-use w1giv_core::jsutil::Num;
+use w1giv_core::jsutil::{self, Num};
 use w1giv_core::wsjtx::act::{Act, Outgoing, halt};
 use w1giv_core::wsjtx::answer::{
     self, Answer, Click, Disturb, Marks, MoveStep, MoveWait, SlotWait, WaitStep,
@@ -239,6 +239,8 @@ impl Inner {
                     self.enable_at = None;
                     self.enable_for = None;
                     self.move_ask = None;
+                    self.cq_wait = None;
+                    self.cq_slot = None;
                 }
                 Act::Answer(d) => {
                     let _ = self.answer(cx, k, &d);
@@ -402,6 +404,7 @@ impl Inner {
                         done,
                     } => {
                         let r = self.finish_cq(cx, k, &text, run, Some(spot), helper, undisturbed);
+                        self.say_unsent(cx, k, run.is_none() && done.is_none(), &r);
                         if let Some(d) = done {
                             let _ = d.send(r);
                         }
@@ -509,6 +512,9 @@ impl Inner {
     ) -> Click {
         self.settle_clock(cx);
         self.replied_at = cx.now;
+        // any click, a queued one too, takes the place of a CQ still waiting
+        self.cq_wait = None;
+        self.cq_slot = None;
         let c = answer::answer_click(&mut self.slots[k].inst, d, queue, cx.now);
         if c == Click::Send {
             self.calls += 1;
@@ -536,9 +542,23 @@ impl Inner {
         run: Option<RunId>,
         done: Option<Sender<Called>>,
     ) {
+        if run.is_none() {
+            self.cq_off = false;
+        }
+        if run.is_none() && self.cq_must_wait(cx, k, &text) {
+            if let Some(d) = done {
+                let _ = d.send(Ok(Some(Value::Object(serde_json::Map::new()))));
+            }
+            return;
+        }
         // with a second computer sending as WSJT-X nothing is pressed: the page then says to click Enable Tx there
         let helper = self.helper_on(cx.now) && !self.crowded(cx.now);
-        match cq::cq_move(&self.slots[k].inst, helper, cx.now) {
+        match cq::cq_move(
+            &self.slots[k].inst,
+            helper,
+            run.is_none() && self.app_slot,
+            cx.now,
+        ) {
             Some(spot) => self.start_move(
                 cx,
                 k,
@@ -554,11 +574,57 @@ impl Inner {
             ),
             None => {
                 let r = self.finish_cq(cx, k, &text, run, None, helper, true);
+                self.say_unsent(cx, k, run.is_none() && done.is_none(), &r);
                 if let Some(d) = done {
                     let _ = d.send(r);
                 }
             }
         }
+    }
+
+    /// A CQ that waited and did not go out after all: nobody is asking any more, so the page's notes say it.
+    fn say_unsent(&mut self, cx: &Ctx, k: usize, waited: bool, r: &Called) {
+        let why = match r {
+            Ok(Some(_)) => return,
+            Ok(None) => "something else came first",
+            Err(e) => e.as_str(),
+        };
+        if waited {
+            let text = format!("The CQ was not sent: {why}.");
+            self.slots[k]
+                .inst
+                .note(cx.now, text, Some(w1giv_core::wsjtx::types::Level::Warn));
+        }
+    }
+
+    /// A message sent while another goes out restarts it in the middle of the period: a pressed CQ waits for its end.
+    /// Without the station app nothing would send it later, so it goes at once as before.
+    fn cq_must_wait(&mut self, cx: &Ctx, k: usize, text: &str) -> bool {
+        if !self.helper_on(cx.now) {
+            return false;
+        }
+        let marks = self.marks();
+        let i = &mut self.slots[k].inst;
+        let Some(st) = i.status.as_ref().filter(|s| s.transmitting) else {
+            return false;
+        };
+        // this very CQ is going out and will go on
+        if st.tx_enabled && jsutil::trim(&st.tx_message) == text {
+            cq::start_run(i, text, cx.now);
+            return true;
+        }
+        let enabled = st.tx_enabled;
+        let disturb = Disturb::new(i, marks);
+        let born = i.born;
+        i.note(cx.now, "The CQ starts when this transmission ends.", None);
+        self.cq_wait = Some(CqWait {
+            born,
+            text: text.into(),
+            at: cx.now,
+            enabled,
+            disturb,
+        });
+        true
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -573,6 +639,11 @@ impl Inner {
         undisturbed: bool,
     ) -> Called {
         let mut told = Ok(None);
+        let undisturbed = undisturbed && !(run.is_none() && self.cq_off);
+        // the move may have run into our own transmission
+        if run.is_none() && undisturbed && self.cq_must_wait(cx, k, text) {
+            return Ok(Some(Value::Object(serde_json::Map::new())));
+        }
         let i = &mut self.slots[k].inst;
         if undisturbed && run.is_none_or(|r| cq::still_calls(i, r)) {
             let sent = cq::send_cq(i, text, spot, helper, cx.now);
@@ -580,6 +651,9 @@ impl Inner {
             let out = self.send(cx, k, &sent.send);
             self.settle_call(&out, true);
             if out.is_ok() {
+                if run.is_none() && helper {
+                    self.cq_slot = Some((cx.now, self.cq_stamp()));
+                }
                 if sent.request_enable {
                     self.enable_for = None;
                     self.enable_at = Some(cx.now);
@@ -619,6 +693,8 @@ impl Inner {
         self.enable_at = None;
         self.enable_for = None;
         self.move_ask = None;
+        self.cq_slot = None;
+        self.cq_wait = None;
         self.boost.halted();
         self.boost_timer.clear();
         self.timers.retain(|t| !matches!(t.job, Job::BoostRaise));
@@ -708,6 +784,8 @@ impl Inner {
         self.enable_at = None;
         self.enable_for = None;
         self.move_ask = None;
+        self.cq_slot = None;
+        self.cq_wait = None;
         for k in self.listed() {
             guards::job_took_radio(&mut self.slots[k].inst, cx.now);
         }
@@ -721,6 +799,9 @@ impl Inner {
 
     /// Stop CQ: what the page is told. A contact under way is finished; else every WSJT-X is halted.
     pub fn stop_cq(&mut self, cx: &Ctx, k: usize) -> Result<Option<String>, String> {
+        self.cq_off = true;
+        self.cq_wait = None;
+        self.cq_slot = None;
         let s = cq::stop_cq(&mut self.slots[k].inst, cx.now);
         self.restart.resume_cq = None;
         if s.halt_all {

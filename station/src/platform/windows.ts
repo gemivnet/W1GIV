@@ -61,6 +61,7 @@ export class WindowsPlatform implements Platform {
   volumeGet(device: string) { return this.lane('ui').call<number>('volume.get', { device }); }
   volumeSet(device: string, value: number) { return this.lane('ui').call<boolean>('volume.set', { device, value }); }
   pressEnableTx() { return this.lane('ui').call<string>('uia.enableTx', {}); }
+  setTxFirst(on: boolean) { return this.lane('ui').call<string>('uia.txFirst', { on }, 2000); }
   // Halt has a lane of its own: it never waits behind a slow volume read or another press
   pressHaltTx() { return this.lane('halt').call<string>('uia.haltTx', {}, 10_000); }
   hold(tick: boolean) { return this.lane('ui').call<boolean | null>('uia.hold', { tick }); }

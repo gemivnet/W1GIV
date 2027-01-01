@@ -152,14 +152,15 @@ export function recentGrid(log: Log, call: string, maxAgeMs: number, now = Date.
 }
 
 /**
- * The grid a station sent over the air on this band in the hour up to `at` (ms), or null. Fills a logged contact that
+ * The grid a station sent over the air in the `ms` up to `at` (ms), on any band, or null: the same grids that let it
+ * be called at all (`noGrid`; one sent 82 minutes before was missing from the log, 2027-01-01). Fills a logged contact that
  * WSJT-X sent without one: a tail-end skips the grid exchange (2026-12-15, a station was logged with no grid though it had
  * sent DM52 two minutes earlier).
  */
-export function gridSent(log: Log, call: string, band: string, at: number): string | null {
+export function gridSent(log: Log, call: string, at: number, ms: number): string | null {
   flush(log);
-  for (const r of log.db.prepare('SELECT message FROM digital_messages WHERE call = ? AND band = ? AND at <= ? AND at >= ? ORDER BY at DESC LIMIT 300')
-    .all(call.toUpperCase(), band.toUpperCase(), at, at - 3600_000) as { message: string }[]) {
+  for (const r of log.db.prepare('SELECT message FROM digital_messages WHERE call = ? AND at <= ? AND at >= ? ORDER BY at DESC')
+    .all(call.toUpperCase(), at + 60_000, at - ms) as { message: string }[]) {
     const last = r.message.trim().split(/\s+/).at(-1)!.toUpperCase();
     if (last !== 'RR73' && /^[A-R]{2}\d{2}$/.test(last)) return last;
   }

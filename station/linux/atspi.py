@@ -98,6 +98,18 @@ def enable_tx():
     raise RuntimeError(f'Enable Tx still off after {TRIES} presses')
 
 
+def tx_first(on):
+    b = control('Tx even/1st', (pyatspi.ROLE_CHECK_BOX,))
+    if checked(b) == on:
+        return 'already so'
+    for _ in range(TRIES):
+        if checked(b) != on:  # an earlier press that took late must not be undone
+            press(b)
+        if until(lambda: checked(b) == on, WAIT / TRIES):
+            return 'set'
+    raise RuntimeError('Tx even/1st did not change')
+
+
 def halt_tx():
     # WSJT-X's stopTxButton: Enable Tx off, Tune off, the CQ dropped. Done means Enable Tx and Tune are both off.
     halt = control('Halt Tx', (pyatspi.ROLE_PUSH_BUTTON,))
@@ -139,6 +151,8 @@ def run(cmd, args):
         return 'pong'
     if cmd == 'uia.enableTx':
         return enable_tx()
+    if cmd == 'uia.txFirst':
+        return tx_first(bool(args.get('on')))
     if cmd == 'uia.haltTx':
         return halt_tx()
     if cmd == 'uia.hold':

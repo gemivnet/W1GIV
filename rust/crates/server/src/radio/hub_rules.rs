@@ -37,7 +37,7 @@ pub struct Facts {
     pub cty: Arc<Cty>,
     pub me: String,
     pub band: String,
-    /// The grid this call last sent (24 hours).
+    /// The grid this call last sent (3 hours).
     pub recent_grid: Option<String>,
     /// Spotted on POTA now.
     pub pota: bool,
@@ -395,7 +395,9 @@ impl Inner {
             None => decodes::Qth::default(),
         };
         let no_grid = call.as_deref().is_some_and(|c| {
-            decodes::grid_unknown(i, c, p.grid.as_deref(), |_| facts.recent_grid.is_some())
+            decodes::grid_unknown(i, c, p.grid.as_deref(), now, |_| {
+                facts.recent_grid.is_some()
+            })
         });
         self.seq += 1;
         decodes::push_decode(

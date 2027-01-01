@@ -245,6 +245,19 @@ test('tries: a contact in the log shows at once, without waiting out the turn af
   assert.deepEqual(latest(log).map((r) => [r.call, r.outcome]), [['K9ZZA', 'worked']]);
 });
 
+test('tries: a call nobody answered shows after their next period, and a late answer corrects it (2027-01-01)', () => {
+  const log = setup(), now = Date.now();
+  msg(log, now - 3600_000, 'CQ W0ZZZ DM79');
+  tx(log, now - 30_500, `K9ZZA ${ME} DM79`);
+  settle(log, ctx); assert.equal(latest(log).length, 0, 'their period has just ended: the decodes are not in yet');
+  const late = setup();
+  msg(late, now - 3600_000, 'CQ W0ZZZ DM79');
+  tx(late, now - 33_000, `K9ZZA ${ME} DM79`);
+  settle(late, ctx); assert.deepEqual(latest(late).map((r) => [r.call, r.outcome]), [['K9ZZA', 'no-answer']]);
+  msg(late, now - 1000, `${ME} K9ZZA -12`);
+  settle(late, ctx); assert.notEqual(latest(late)[0]!.outcome, 'no-answer');
+});
+
 test('odds: plain counts until 200 tries, then how the evidence did', () => {
   const log = setup(), ins = log.db.prepare("INSERT INTO digital_tries (id, until, call, band, mode, tries, outcome, cause, text, confidence, cold, answered, heard) VALUES (?, ?, 'K9ZZA', '20M', 'FT8', 1, ?, ?, '', 'unknown', ?, ?, ?)");
   for (let i = 0; i < 199; i++) ins.run(i + 1, i + 2, 'no-answer', 'unknown', 1, i % 4 === 0 ? 1 : 0, i % 2);
@@ -878,6 +891,7 @@ test('log: a tail-end logged with no grid gets the one the station sent on the a
   const rec = (o: Record<string, string> = {}) => ({ CALL: 'K9ZZA', BAND: '20M', QSO_DATE: '20261215', TIME_ON: '174300', TIME_OFF: '174345', ...o });
   const a = rec(); stampGrid(log, a); assert.equal(a.GRIDSQUARE, 'EM48');
   const b = rec({ GRIDSQUARE: 'EM49' }); stampGrid(log, b); assert.equal(b.GRIDSQUARE, 'EM49', 'WSJT-X had one: kept');
-  const c = rec({ BAND: '40M' }); stampGrid(log, c); assert.equal(c.GRIDSQUARE, undefined, 'another band');
-  const d = rec({ TIME_ON: '190000', TIME_OFF: '190030' }); stampGrid(log, d); assert.equal(d.GRIDSQUARE, undefined, 'over an hour old');
+  const c = rec({ BAND: '40M' }); stampGrid(log, c); assert.equal(c.GRIDSQUARE, 'EM48', 'another band');
+  const e = rec({ TIME_ON: '190000', TIME_OFF: '190030' }); stampGrid(log, e); assert.equal(e.GRIDSQUARE, 'EM48', 'over an hour old');
+  const d = rec({ TIME_ON: '210000', TIME_OFF: '210030' }); stampGrid(log, d); assert.equal(d.GRIDSQUARE, undefined, 'over 3 hours old');
 });

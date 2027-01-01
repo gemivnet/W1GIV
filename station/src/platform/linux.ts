@@ -125,6 +125,7 @@ export class LinuxPlatform implements Platform {
 
   private ui(): LineHost { return (this.atspi ??= new LineHost('atspi', 'python3', ['-I', this.atspiScript])); }
   pressEnableTx() { return this.ui().call<string>('uia.enableTx'); }
+  setTxFirst(on: boolean) { return this.ui().call<string>('uia.txFirst', { on }, 2000); }
   // Halt has a helper of its own: it never waits behind another press
   pressHaltTx() { return (this.atspiHalt ??= new LineHost('atspi-halt', 'python3', ['-I', this.atspiScript])).call<string>('uia.haltTx', {}, 10_000); }
   hold(tick: boolean) { return this.ui().call<boolean | null>('uia.hold', { tick }).catch(() => null); }

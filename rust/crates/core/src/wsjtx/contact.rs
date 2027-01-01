@@ -6,7 +6,7 @@ use super::act::{Act, halt};
 use super::answer::{Answer, Marks, answer, answering, queue};
 use super::cq::CALLED_MS;
 use super::cqrun::RunAsked;
-use super::queue::exchange_with;
+use super::queue::{ended, exchange_with};
 use super::slot::band_of;
 use super::text::{
     bare, is_any_report, is_final, is_grid, opens_qso, opens_with_grid, split_ws, words,
@@ -161,7 +161,7 @@ fn may_go_back(inst: &Instance, p: &Passed, halts: u64, calls: u64) -> bool {
 /// The station we called answers in the same period as somebody who was decoded a moment earlier and is being answered:
 /// the wait for the one we called is on again, unless a transmission has begun, anything was stopped, or
 /// the operator picked another station, band or mode since.
-/// A 73, theirs or ours, has ended that contact: there is nothing to go back for.
+/// Their 73, or our RR73 or 73, has ended that contact: there is nothing to go back for.
 fn back_to_called(
     inst: &mut Instance,
     call: &str,
@@ -182,7 +182,7 @@ fn back_to_called(
         && p.back.is_none()
         && p.wait.dx == call
         && p.utc == utc
-        && last_of(&p.wait.last) != "73"
+        && !is_final(&last_of(&p.wait.last))
         && free
         && !held
     {
@@ -216,6 +216,14 @@ fn wait_reply(
             format!("{call} sent {theirs}: the QSO is complete."),
             None,
         );
+        return WaitReply::Done;
+    }
+    if ours {
+        // our RR73 is not sent again by itself (2027-01-01); the page offers it
+        let text = format!(
+            "{call} sent {theirs} again: they may not have your RR73. It is not repeated unless you pick them up."
+        );
+        inst.note(now, text, None);
         return WaitReply::Done;
     }
     if !attended {
@@ -293,8 +301,17 @@ fn late_answer(
         .stop_at
         .max(inst.stopped_at.unwrap_or(f64::NEG_INFINITY));
     let no_cold = inst.no_cold_at.unwrap_or(f64::NEG_INFINITY);
-    let tried = at
-        .is_some_and(|at| lately(at, now, LATE_MS) && stopped < at && (no_cold < at || call == dx));
+    // ended with our RR73 or 73: nothing of it is sent again by itself
+    let over = inst
+        .sent
+        .iter()
+        .rev()
+        .find(|s| bare(split_ws(&s.message)[0]) == call)
+        .is_some_and(|s| ended(&s.message, &call));
+    let tried = !over
+        && at.is_some_and(|at| {
+            lately(at, now, LATE_MS) && stopped < at && (no_cold < at || call == dx)
+        });
     // a cold call from a dupe or a random is left alone
     let newest = inst.decodes.last();
     let cold = opens_qso(message)
@@ -359,10 +376,7 @@ fn late_answer(
         && now - before.at < 3.0 * pm
         && bare(split_ws(&before.message)[0]) != call
         && !opening(&before.message)
-        && !before
-            .message
-            .strip_suffix("73")
-            .is_some_and(|s| s.chars().next_back().is_some_and(crate::spots::is_js_space))
+        && !is_final(&last_of(&before.message))
     {
         return None;
     }
@@ -373,6 +387,7 @@ fn late_answer(
             .addressed
             .get(&format!("{dx}|{band}"))
             .is_some_and(|t| now - t.at < 2.0 * pm)
+        && !inst.sent.last().is_some_and(|s| ended(&s.message, &dx))
     {
         return None;
     }

@@ -257,14 +257,17 @@ pub fn learn(cx: &Ctx, me: &str) -> R<()> {
         if done.is_none() {
             break; // busy: the next time, from the last one kept
         }
+        super::forest::learned(cx, me, t, &g.call, &g.band, p)?;
     }
-    Ok(())
+    super::forest::tend(cx, me)
 }
 
-/// The chance of an answer, to the nearest 5%, and what it rests on.
-pub fn chance_of(cx: &Ctx, f: &Facts) -> R<Chance> {
+/// The chance of an answer, to the nearest 5%, and what it rests on. `better`: the forest's word on it, given what the
+/// small model says.
+pub fn chance_of(cx: &Ctx, f: &Facts, better: impl FnOnce(f64) -> Option<f64>) -> R<Chance> {
     let m = model(cx)?;
-    Ok(core::chance_of(&m.w, m.n, f))
+    let p = core::at(&m.w, &core::vec(f));
+    Ok(core::chance_from(better(p).unwrap_or(p), m.n, f))
 }
 
 /// How right it has been. None until there is something to say.
@@ -277,7 +280,12 @@ pub fn track_record(cx: &Ctx) -> R<Option<String>> {
     )?
     .unwrap_or_default();
     let [hi, hia, lo, loa] = r;
-    Ok((hi >= 10 && lo >= 10).then(|| {
+    let said = (hi >= 10 && lo >= 10).then(|| {
         format!("Chance of an answer, checked: {hia} of {hi} answered at 50% or more, {loa} of {lo} under 25%.")
-    }))
+    });
+    let both: Vec<String> = [said, super::forest::against(cx)?]
+        .into_iter()
+        .flatten()
+        .collect();
+    Ok((!both.is_empty()).then(|| both.join(" ")))
 }

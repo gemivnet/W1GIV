@@ -43,6 +43,7 @@ pub fn base_env(dir: &Path) -> BTreeMap<String, String> {
         ("TZ", "America/Denver".into()),
         ("W1GIV_DATA", dir.to_str().unwrap().into()),
         ("W1GIV_APP_ROOT", root().to_str().unwrap().to_string()),
+        ("W1GIV_CHANCE_FOREST", "off".into()),
         ("W1GIV_POTA", "0".into()),
         ("W1GIV_DXCLUSTER", "off".into()),
         ("W1GIV_CTY_URL", "off".into()),

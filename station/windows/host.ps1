@@ -331,6 +331,7 @@ public class W1Win { public delegate bool P(IntPtr h, IntPtr l);
 $Ids = @{
   enable = 'MainWindow.centralWidget.lower_panel_widget.autoButton'
   hold   = 'MainWindow.centralWidget.lower_panel_widget.controls_stack_widget.page.QSO_controls_widget.cbHoldTxFreq'
+  first  = 'MainWindow.centralWidget.lower_panel_widget.controls_stack_widget.page.QSO_controls_widget.txFirstCheckBox'
   txdf   = 'MainWindow.centralWidget.lower_panel_widget.controls_stack_widget.page.QSO_controls_widget.TxFreqSpinBox'
   halt   = 'MainWindow.centralWidget.lower_panel_widget.stopTxButton'
   tune   = 'MainWindow.centralWidget.lower_panel_widget.tuneButton'
@@ -346,6 +347,17 @@ function Find-Control([string]$automationId) {
     if ($b) { return @{ el = $b; pid = $p.Id } }
   }
   return $null
+}
+
+# "Tx even/1st": ticked, WSJT-X transmits in the periods starting at :00 and :30.
+function Set-TxFirst([bool]$on) {
+  $c = Find-Control $Ids.first
+  if (-not $c) { return 'no WSJT-X window' }
+  $t = $c.el.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+  if (($t.Current.ToggleState -eq [Windows.Automation.ToggleState]::On) -eq $on) { return 'already so' }
+  [W1Focus]::Keep($c.pid); $t.Toggle()
+  if (($t.Current.ToggleState -eq [Windows.Automation.ToggleState]::On) -ne $on) { return 'did not change' }
+  return 'set'
 }
 
 function Invoke-EnableTx {
@@ -592,6 +604,7 @@ function Invoke-Command1($cmd, $a) {
     'volume.get' { return [W1Vol]::Get([string]$a.device) }
     'volume.set' { return [W1Vol]::Set([string]$a.device, [float]$a.value) }
     'uia.enableTx' { return (Invoke-EnableTx) }
+    'uia.txFirst' { return (Set-TxFirst ([bool]$a.on)) }
     'uia.haltTx' { return (Invoke-HaltTx) }
     'uia.hold' { return (Get-Hold ([bool]$a.tick)) }
     'uia.txdf' { return (Set-TxDf ([int]$a.hz)) }

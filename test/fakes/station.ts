@@ -38,6 +38,7 @@ export class FakePlatform implements Platform {
   async volumeGet() { return this.volume; }
   async volumeSet(_d: string, v: number) { this.calls.push(`volume ${v}`); this.volume = v; return true; }
   async pressEnableTx() { this.calls.push('enableTx'); return 'pressed'; }
+  async setTxFirst(on: boolean) { this.calls.push(`txFirst ${on}`); return 'set'; }
   async pressHaltTx() { this.calls.push('haltTx'); return 'pressed'; }
   async hold(tick: boolean) { if (tick) this.calls.push('tickHold'); return true; }
   async setTxDf(hz: number) { this.calls.push(`txdf ${hz}`); return 'set'; }

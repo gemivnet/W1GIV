@@ -8,7 +8,7 @@ import { gridToLatLon, pathTo } from '../geo.js';
 import { rustOwns } from '../owns.js';
 import { answerSpot, cqSpot } from './digital/bands.js';
 import { cqNext, newestCaller, type CqRun } from './cqrun.js';
-import { BUSY_MS, exchangeWith, queueNext, sendingTo, workingWith, type Queued } from './queuenext.js';
+import { BUSY_MS, ended, exchangeWith, queueNext, sendingTo, workingWith, type Queued } from './queuenext.js';
 import { createSocket, type Socket } from 'node:dgram';
 import type { Config } from '../config.js';
 import type { Log } from '../db.js';
@@ -25,6 +25,7 @@ import { VERSION } from '../version.js';
 import { recordRx, recordTx } from './perf.js';
 import { reportDecode, setReceiverSource } from './pskupload.js';
 import { gridSent, recentGrid, recordMessage } from './digital/messages.js';
+import { SQUARES } from '../squares.js';
 import { isBusy, inTx } from '../dbsafe.js';
 import { keepUnlogged, retryUnlogged, stopUnlogged, type Unlogged } from './unlogged.js';
 import { audioStep, type AudioState } from './txaudio.js';
@@ -246,13 +247,13 @@ export interface DecodeOut extends WDecode {
   dupe?: true;
   /** Worked on this band, but from another grid, or activating POTA now: not counted as worked. */
   moved?: true;
-  /** A call that could send its grid, sent none here, and none was heard from it in 24 hours: a call to us, a CQ or a
+  /** A call that could send its grid, sent none here, and none was heard from it in 3 hours: a call to us, a CQ or a
    *  tail-end from it is not shown, and nothing answers it by itself (the operator, 2026-12-17: "ignore randoms"). */
   noGrid?: true;
 }
 
 /** A grid heard from a station counts for a day (the operator, 2026-12-17). */
-export const GRID_KNOWN_MS = 24 * 3600_000;
+export const GRID_KNOWN_MS = 3 * 3600_000; // the operator, 2027-01-01: 3 hours, for the page and the log alike
 /**
  * A call FT8 and FT4 can send with a grid: up to 3 characters of prefix, a digit, up to 3 letters, maybe /R or /P. A
  * special event call, a compound call (W1AW/3, K1ABC/M) or a hashed one cannot, so a missing grid says nothing.
@@ -597,11 +598,12 @@ export class Hub {
   private holdAskedAt = -Infinity;
 
   /** `hold`: whether Hold Tx Freq is ticked in WSJT-X (null when the helper cannot tell). */
-  audioReport(volume: number, hold: boolean | null = null): { volume: number | null; pollMs: number; enableTx?: true; restartRig?: true; restartWsjtx?: true; startWsjtx?: true; txDf?: number; tickHold?: true } {
+  audioReport(volume: number, hold: boolean | null = null): { volume: number | null; pollMs: number; enableTx?: true; restartRig?: true; restartWsjtx?: true; startWsjtx?: true; txDf?: number; tickHold?: true; txNext?: number } {
     const r0 = this.audioReportInner(volume);
     this.audio.hold = hold;
     const now = clock().getTime();
-    let r: typeof r0 & { restartWsjtx?: true; txDf?: number; tickHold?: true } = r0;
+    let r: typeof r0 & { restartWsjtx?: true; txDf?: number; tickHold?: true; txNext?: number } = r0;
+    r = this.cqSteps(r);
     const move = this.moveTx;
     if (move && now - move.at > 5_000) this.moveTx = null;
     else if (move && move.inst.status && !move.inst.status.transmitting) { this.moveTx = null; r = { ...r, txDf: move.df, pollMs: 100 }; } // back at once: Enable Tx may be next
@@ -642,6 +644,57 @@ export class Hub {
     return r;
   }
 
+  /** The station app ticks even or odd when asked. */
+  appSlot = false;
+  /** The CQ waiting for a transmission to end, and the even or odd tick of the one that went out. */
+  private cqSlot: { at: number; stamp: string } | null = null;
+  private cqWait: { inst: Instance; text: string; at: number; stamp: string; seen: string; enabled: boolean } | null = null;
+  /** Stop CQ was pressed since the last Call CQ: one still moving its signal does not go out. */
+  private cqOff = false;
+  private cqSeen(i: Instance): string { return `${i.stops ?? 0}/${this.halts}/${this.repliedAt}/${i.status?.dialHz}/${i.status?.mode}`; }
+  private cqStamp(): string { return `${this.halts}/${this.repliedAt}`; }
+  /** The even (0) or odd (1) period that starts next; up to half a second into one still counts. */
+  private comingSlot(st: WStatus): number { return Math.ceil((clock().getTime() - 500) / (periodS(st) * 1000)) % 2; }
+  private cqSteps<T extends { pollMs: number; enableTx?: true; txNext?: number }>(r: T): T {
+    const now = clock().getTime(), w = this.cqWait;
+    this.cqWait = null;
+    const st0 = w?.inst.status, ended = w?.inst.haltSent ?? -Infinity;
+    if (w && w.seen !== this.cqSeen(w.inst)) {
+      if (w.stamp === this.cqStamp()) this.note(w.inst, 'The CQ was not sent: transmitting was stopped or the radio was tuned somewhere else.', 'warn');
+    } else if (w) {
+      if (now - w.at > 2000 * (w.inst.status ? periodS(w.inst.status) : 15) + 5000) this.note(w.inst, 'The CQ was not sent: the transmission before it did not end.', 'warn');
+      // the number of tries ran out as it ended: Enable Tx is about to go off, and must be seen off to be pressed again
+      else if (st0?.transmitting || st0?.txEnabled && now - ended >= 0 && now - ended < 1500) this.cqWait = w;
+      else if (this.heldReason()) this.note(w.inst, `The CQ was not sent: transmitting is held: ${this.heldReason()}`, 'warn');
+      else this.callCq(w.inst, w.text, () => !w.inst.status?.transmitting, true).then((r) => { if (r) { this.startRun(w.inst, w.text); this.cqSlot = { at: clock().getTime(), stamp: this.cqStamp() }; } }).catch(() => {});
+    }
+    const q = this.cqSlot;
+    if (q) {
+      const st = [...this.instances.values()].find((i) => now - Date.parse(i.lastSeen) < STALE_MS && i.status)?.status;
+      if (q.stamp !== this.cqStamp() || this.heldReason() || this.crowded(now) || now - q.at >= 10_000 || st?.transmitting) this.cqSlot = null;
+      else if (st && (r.enableTx || st.txEnabled)) { r = { ...r, txNext: periodS(st) * 1000 }; this.cqSlot = null; }
+    }
+    return this.cqWait || this.cqSlot ? { ...r, pollMs: Math.min(r.pollMs, 100) } : r;
+  }
+
+  /** The page's Call CQ: it starts with the next period, never in the middle of one. */
+  async pressCq(inst: Instance, text: string, still: () => boolean): Promise<{ enableTx?: 'helper' | 'click'; txDf?: number; ok?: true } | null> {
+    const mid = () => this.helperOn() && !!inst.status?.transmitting;
+    const wait = () => {
+      if (inst.status?.txEnabled && inst.status.txMessage.trim() === text) this.startRun(inst, text);
+      else { this.cqWait = { inst, text, at: clock().getTime(), stamp: this.cqStamp(), seen: this.cqSeen(inst), enabled: !!inst.status?.txEnabled }; this.note(inst, 'The CQ starts when this transmission ends.'); }
+      return {};
+    };
+    this.cqOff = false;
+    if (mid()) return wait();
+    const r = await this.callCq(inst, text, () => still() && !this.cqOff && !mid(), true);
+    // the move ran into our own transmission
+    if (!r && still() && !this.cqOff && mid()) return wait();
+    if (r) this.startRun(inst, text);
+    if (r && this.helperOn()) this.cqSlot = { at: clock().getTime(), stamp: this.cqStamp() };
+    return r;
+  }
+
   /**
    * The helper's poll, held open while idle: pressing Enable Tx is wanted within a moment of the click, and a helper
    * asleep for 5 s cost one answer most of its slot (2026-12-10). Shorter than the helper's own 5 s timeout.
@@ -649,12 +702,12 @@ export class Hub {
   async audioPoll(volume: number, holdMs = 3500, hold: boolean | null = null): Promise<ReturnType<Hub['audioReport']>> {
     const now = () => Date.now(), end = now() + holdMs;
     let r = this.audioReport(volume, hold);
-    const idle = () => r.pollMs >= 5000 && !r.restartRig && !r.restartWsjtx && !r.startWsjtx && !r.enableTx && r.txDf === undefined;
+    const idle = () => r.pollMs >= 5000 && !r.restartRig && !r.restartWsjtx && !r.startWsjtx && !r.enableTx && r.txNext === undefined && r.txDf === undefined;
     if (!idle() || ![...this.instances.values()].some((i) => i.status && clock().getTime() - Date.parse(i.lastSeen) < STALE_MS)) return r;
     while (idle() && now() < end) {
       await new Promise((f) => { setTimeout(f, 100); });
       const busy = [...this.instances.values()].some((i) => i.status?.txEnabled || i.status?.transmitting);
-      if (busy || this.moveTx || this.enableTxAt !== undefined || this.restartRigAt !== undefined || this.startWsjtxAt !== undefined) r = this.audioReport(volume, hold);
+      if (busy || this.moveTx || this.cqSlot || this.cqWait || this.enableTxAt !== undefined || this.restartRigAt !== undefined || this.startWsjtxAt !== undefined) r = this.audioReport(volume, hold);
     }
     return idle() ? { ...r, pollMs: 100 } : r;
   }
@@ -716,7 +769,7 @@ export class Hub {
   /** Nothing waiting to go out may go out: a held answer, the next CQ. */
   dropPlans(inst: Instance): void { inst.stops = (inst.stops ?? 0) + 1; inst.run = undefined; inst.wait = undefined; this.dropPress(inst); }
   /** Nor is Enable Tx pressed for it. */
-  private dropPress(inst: Instance): void { this.enableTxAt = undefined; this.enableFor = undefined; this.moveTx = null; inst.siteCq = undefined; }
+  private dropPress(inst: Instance): void { this.enableTxAt = undefined; this.enableFor = undefined; this.moveTx = null; inst.siteCq = undefined; this.cqWait = null; this.cqSlot = null; }
   /** The server stopped transmitting for a reason (SWR, 60 m, the dial moved): nothing waiting to go out may go out. */
   stop(inst: Instance, autoOnly = false): Promise<void> {
     this.dropPlans(inst); inst.stoppedAt = inst.haltSent = clock().getTime();
@@ -1138,9 +1191,9 @@ export class Hub {
    * CQ from the site: on a clear spot, and with Enable Tx pressed by the helper, which does what UDP cannot. Null when
    * something else came first.
    */
-  async callCq(inst: Instance, text: string, still = () => true): Promise<{ enableTx?: 'helper' | 'click'; txDf?: number } | null> {
+  async callCq(inst: Instance, text: string, still = () => true, coming = false): Promise<{ enableTx?: 'helper' | 'click'; txDf?: number } | null> {
     // with a second computer sending as WSJT-X nothing is pressed: the page then says to click Enable Tx there
-    const helper = this.helperOn() && !this.crowded(), spot = helper ? cqSpot(inst, clock().getTime()) : null;
+    const helper = this.helperOn() && !this.crowded(), spot = helper ? cqSpot(inst, clock().getTime(), coming && this.appSlot && inst.status ? this.comingSlot(inst.status) : undefined) : null;
     if (spot !== null && !await this.moveTxTo(inst, spot) || !still()) return null;
     const txDf = spot !== null && inst.status?.txDf === spot ? { txDf: spot } : {};
     inst.asked = { cq: true, call: null, at: clock().getTime() };
@@ -1158,6 +1211,7 @@ export class Hub {
   }
   /** Stop CQ: a CQ going out stops now, a contact under way is finished. */
   async stopCq(inst: Instance): Promise<{ contact: string | null }> {
+    this.cqWait = null; this.cqSlot = null; this.cqOff = true;
     const st = inst.status, run = inst.run, on = !!st && (st.txEnabled || st.transmitting);
     const contact = run?.asked === 'answer' || (!!st?.transmitting && !st.txMessage.trim().toUpperCase().startsWith('CQ '));
     inst.run = undefined;
@@ -1411,12 +1465,13 @@ export class Hub {
     return workedFromHere(this.log, c, band, g) ? {} : { moved: true };
   }
 
-  /** A random: no grid in the message, none from it in the decodes kept or the last 24 hours, and a call that could send one. */
+  /** A random: no grid in the message, none from it in the decodes kept or the last 3 hours, and a call that could send one. */
   private gridUnknown(inst: Instance, call: string, grid: string | null): boolean {
     if (grid || !canSendGrid(call)) return false;
     const c = bare(call);
     if (c === bare(inst.status?.dxCall)) return false; // the station being worked
-    return !inst.decodes.some((x) => x.grid && x.call && bare(x.call) === c) && !recentGrid(this.log, c, GRID_KNOWN_MS, clock().getTime());
+    const now = clock().getTime();
+    return !inst.decodes.some((x) => x.grid && x.call && bare(x.call) === c && now - Date.parse(x.at) <= GRID_KNOWN_MS) && !recentGrid(this.log, c, GRID_KNOWN_MS, clock().getTime());
   }
 
   /** The newest decode of a call on a band: a dupe (worked from where it is now) or a random. Never answered by itself. */
@@ -1470,7 +1525,7 @@ export class Hub {
     // The station we called answers in the same period as somebody decoded a moment earlier who is being answered: it
     // goes first, unless a transmission has begun, anything was stopped, or he picked another station, band or mode since; a 73, theirs or ours, has ended that contact
     const o = inst.passed;
-    if (o && o.back === undefined && o.wait.dx === p.call && o.utc === utc && !/(^|\s)73$/i.test(d.message.trim()) && !/(^|\s)73$/i.test(o.wait.last.trim()) && this.mayGoBack(inst, o) && !this.heldReason()) {
+    if (o && o.back === undefined && o.wait.dx === p.call && o.utc === utc && !/(^|\s)73$/i.test(d.message.trim()) && !FINAL.test(o.wait.last.trim().toUpperCase().split(/\s+/).at(-1)!) && this.mayGoBack(inst, o) && !this.heldReason()) {
       o.back = nowMs;
       inst.wait = o.wait;
     }
@@ -1481,6 +1536,8 @@ export class Hub {
       w.replied = true;
       const theirs = d.message.trim().toUpperCase().split(/\s+/).at(-1) ?? '';
       if (FINAL.test(w.last.split(/\s+/).at(-1) ?? '') && FINAL.test(theirs)) { this.note(inst, `${p.call} sent ${theirs}: the QSO is complete.`); return; }
+      // our RR73 is not sent again by itself (2027-01-01); the page offers it
+      if (FINAL.test(w.last.split(/\s+/).at(-1) ?? '')) { this.note(inst, `${p.call} sent ${theirs} again: they may not have your RR73. It is not repeated unless you pick them up.`); return; }
       // only while somebody clicked, here or in WSJT-X, or had the page open lately, or a CQ run (which needs that itself)
       // is on (97.109). A contact under way is finished for a few minutes after the last sign of somebody at a page
       // (one later than now means the clock was set back, and counts as none)
@@ -1572,7 +1629,9 @@ export class Hub {
    */
   private lateAnswer(inst: Instance, message: string, from: string, band: string, now: number, utc: string): boolean {
     const st = inst.status!, call = bare(from), last = message.trim().toUpperCase().split(/\s+/).at(-1)!;
-    const at = inst.tried?.get(`${call}|${band}`), stopped = Math.max(this.stopAt(), inst.stoppedAt ?? -Infinity), tried = at !== undefined && lately(at, now, LATE_MS) && stopped < at && ((inst.noColdAt ?? -Infinity) < at || call === bare(st.dxCall));
+    // ended with our RR73 or 73: nothing of it is sent again by itself
+    const ours = inst.sent?.findLast((s) => bare(s.message.trim().split(/\s+/)[0]) === call), over = !!ours && ended(ours.message, call);
+    const at = over ? undefined : inst.tried?.get(`${call}|${band}`), stopped = Math.max(this.stopAt(), inst.stoppedAt ?? -Infinity), tried = at !== undefined && lately(at, now, LATE_MS) && stopped < at && ((inst.noColdAt ?? -Infinity) < at || call === bare(st.dxCall));
     // a cold call from a station worked from where it is now, or from a random without a known grid, is left alone
     // (the operator, 2026-12-17)
     const cold = opensQso(message) && !inst.decodes.at(-1)?.dupe && !inst.decodes.at(-1)?.noGrid && !st.txEnabled && !st.transmitting && ((!!inst.run && (inst.lastTx?.end ?? -Infinity) >= inst.run.askedAt) || (lately(this.repliedAt, now, LATE_MS) && Math.max(stopped, inst.noColdAt ?? -Infinity) < this.repliedAt));
@@ -1589,9 +1648,9 @@ export class Hub {
     // mid-contact: past our first call to somebody, or they have just answered it
     const before = inst.sent?.at(-1);
     if (!free && on && !opening(cur)) return false;
-    if (!free && before && now - Date.parse(before.at) < 3 * periodMs(st) && bare(before.message.split(/\s+/)[0]) !== call && !opening(before.message) && !/\s73$/.test(before.message)) return false;
+    if (!free && before && now - Date.parse(before.at) < 3 * periodMs(st) && bare(before.message.split(/\s+/)[0]) !== call && !opening(before.message) && !FINAL.test(before.message.toUpperCase().split(/\s+/).at(-1)!)) return false;
     const theirs = dx && dx !== call ? inst.addressed.get(`${dx}|${band}`) : undefined;
-    if (!free && theirs && now - theirs.at < 2 * periodMs(st)) return false;
+    if (!free && theirs && now - theirs.at < 2 * periodMs(st) && !(before && ended(before.message, dx))) return false;
     const auto = inst.autoReplies?.dx === call ? inst.autoReplies.n : 0;
     if (auto >= MAX_AUTO_REPLIES) return false;
     inst.autoReplies = { dx: call, n: auto + 1 };
@@ -1623,7 +1682,8 @@ export class Hub {
     const msg = next.txMessage.trim().toUpperCase();
     const words = msg.split(/\s+/);
     // the opening call ("K1ABC W1XYZ EM58", or the two calls alone) has its own number of tries
-    const limit = words.length === 2 || (words.at(-1) !== 'RR73' && /^[A-R]{2}\d{2}$/.test(words.at(-1)!)) ? firstTries(this.log) : triesLimit(this.log);
+    // our RR73 or 73 goes out once, whatever the number of tries is (2027-01-01)
+    const limit = FINAL.test(words.at(-1)!) ? 1 : words.length === 2 || (words.at(-1) !== 'RR73' && /^[A-R]{2}\d{2}$/.test(words.at(-1)!)) ? firstTries(this.log) : triesLimit(this.log);
     const dx = bare(next.dxCall);
     // "K1ABC W1XYZ EM58", or with a non-standard call in brackets: "<PJ4/K1ABC> W1XYZ -12"
     const calling = !!dx && words.length >= 2 && bare(words[0]) === dx;
@@ -1661,7 +1721,7 @@ export class Hub {
       inst.wait = { dx, since: now, until: now + 2 * periodMs(next) + 3_000, last: msg, replied: false };
       inst.haltSent = now;
       this.send(inst, encode.haltTx(inst.id, true)).catch(() => {});
-      this.note(inst, `Called ${dx} ${t.n === 1 ? 'once' : `${t.n} times`}: Enable Tx is off until ${dx} answers.`);
+      this.note(inst, FINAL.test(words.at(-1)!) ? `Sent ${words.at(-1)} to ${dx}: Enable Tx is off.` : `Called ${dx} ${t.n === 1 ? 'once' : `${t.n} times`}: Enable Tx is off until ${dx} answers.`);
     }
   }
 
@@ -2196,13 +2256,14 @@ export function stampMobile(cfg: Config, log: Log, rec: Record<string, string>):
   if (!rec.MY_CNTY && here.county) rec.MY_CNTY = here.state ? `${here.state},${here.county}` : here.county;
 }
 
-/** A contact WSJT-X logged without the station's grid gets the one it sent on the air on that band in the hour before. */
+/** A contact WSJT-X logged without the station's grid gets the one it sent on the air in the 3 hours before. */
 export function stampGrid(log: Log, rec: Record<string, string>): void {
   if (rec.GRIDSQUARE?.trim() || !rec.CALL || !rec.BAND || !rec.QSO_DATE) return;
   const t = rec.TIME_OFF ?? rec.TIME_ON ?? '', d = rec.QSO_DATE_OFF ?? rec.QSO_DATE;
   const at = Date.parse(`${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}T${t.slice(0, 2)}:${t.slice(2, 4)}:${t.slice(4, 6) || '00'}Z`);
   if (!Number.isFinite(at)) return;
-  const g = gridSent(log, rec.CALL, rec.BAND, at + 60_000);
+  // a quarter of an hour more: it was young enough when the contact began
+  const g = gridSent(log, rec.CALL, at, GRID_KNOWN_MS + 900_000);
   if (g) rec.GRIDSQUARE = g;
 }
 
@@ -2397,6 +2458,7 @@ export const wsjtx: Feature = {
       method: 'POST', path: '/api/wsjtx/audio', handle: wrap(async (c) => {
         const b = await obj(c), v = Number(b.volume);
         if (!(v >= 0 && v <= 1)) throw new Bad('volume: 0 to 1');
+        hubFor(c.log, c.cfg).appSlot = b.slot === true;
         return hubFor(c.log, c.cfg).audioPoll(v, undefined, typeof b.hold === 'boolean' ? b.hold : null);
       }),
     },
@@ -2582,14 +2644,14 @@ export const wsjtx: Feature = {
         const hub = hubFor(c.log, c.cfg);
         const held = hub.heldReason();
         if (b.send === true && held) throw new Bad(`transmitting is held: ${held}`);
-        const mid = b.send === true ? sendingTo(inst) : null;
+        // the page's CQ waits for that message to end
+        const mid = b.send === true && !(text.startsWith('CQ ') && hubFor(c.log, c.cfg).helperOn()) ? sendingTo(inst) : null;
         if (mid) throw new Bad(`Not sent: your message to ${mid} is going out now, and this would replace it. Send it once this transmission ends.`);
         if (b.send === true) hub.clicked(inst);
         if (b.send === true && text.startsWith('CQ ')) {
           inst.run = undefined;
-          const r = await hub.callCq(inst, text);
+          const r = await hub.pressCq(inst, text, () => true);
           if (!r) throw new Bad('The CQ was not sent: something else was clicked first.');
-          hub.startRun(inst, text);
           return { ok: true, ...r };
         }
         if (b.send === true) inst.asked = { cq: false, call: null, at: clock().getTime() };
@@ -2620,7 +2682,7 @@ export const wsjtx: Feature = {
 };
 
 /** Who a call is, for lists: first name and place ("Pat", "Dayton, OH"); either may be empty. */
-export interface Who { name: string; place: string; /** US state (two letters), for WAS */ state?: string }
+export interface Who { name: string; place: string; /** US state (two letters), for WAS */ state?: string; /** The square of their callbook address, for the distance of one that never sent its own */ grid?: string }
 
 /** The name and place of a lookup, or null when it has neither. */
 export function whoOf(l: LookupResult): Who | null {
@@ -2631,16 +2693,36 @@ export function whoOf(l: LookupResult): Who | null {
   const where = city && state ? `${titleWord(city)}, ${state}` : city ? `${titleWord(city)}${l.entity ? `, ${l.entity}` : ''}` : state ? `${state}${l.entity && l.entity !== 'United States' ? `, ${l.entity}` : ''}` : l.entity ?? '';
   const us = l.dxcc === 291 || l.dxcc === 6 || l.dxcc === 110;
   if (!first && !where) return null;
-  const who: Who = { name: first, place: where, ...(us && state && /^[A-Z]{2}$/.test(state) ? { state } : {}) };
   // not sent to the page: only heardIn reads it
   const at = !mailDrop && typeof l.lat === 'number' && typeof l.lon === 'number' ? { lat: l.lat, lon: l.lon } : null;
+  const grid = at ? square(at.lat, at.lon) : null;
+  const who: Who = { name: first, place: where, ...(us && state && /^[A-Z]{2}$/.test(state) ? { state } : {}), ...(grid ? { grid } : {}) };
   return Object.defineProperty(who, 'seen', { value: { at, away: l.entity ?? '' } });
 }
 
-/** The address's city and state are dropped when the square they sent is nowhere near it (a square is 100 by 200 km). */
+/** The 4 character square of a place. */
+function square(lat: number, lon: number): string | null {
+  if (!(lat >= -90 && lat < 90 && lon >= -180 && lon < 180)) return null;
+  const x = Math.floor((lon + 180) / 2), y = Math.floor(lat + 90);
+  return String.fromCharCode(65 + Math.floor(x / 10), 65 + Math.floor(y / 10)) + (x % 10) + (y % 10);
+}
+
+/** "NC", "GA or AL", "ON, Canada": the states or provinces a square lies in, null for a square of neither. */
+function statesOf(grid: string, entity: string): string | null {
+  const land = ['United States', 'Alaska', 'Hawaii'].includes(entity) ? 'US-' : entity === 'Canada' ? 'CA-' : null;
+  const at = gridToLatLon(grid.trim().slice(0, 4));
+  const line = land && at && SQUARES.split('\n').find((l) => l.startsWith(`${Math.floor(at.lat)},${Math.floor(at.lon / 2) * 2} `));
+  const all = line ? line.split(' ').slice(1).filter((s) => s.startsWith(land)).map((s) => s.slice(3)) : [];
+  return all.length ? `${all.join(' or ')}${land === 'CA-' ? ', Canada' : ''}` : null;
+}
+
+/**
+ * The address's city and state are dropped when the square they sent is nowhere near it (a square is 100 by 200 km): the
+ * state or states of the square then ("United States" says nothing, 2027-01-01).
+ */
 export function heardIn(w: Who, grid: string | undefined): Who {
   const heard = grid ? gridToLatLon(grid) : null, seen = (w as Who & { seen?: { at: { lat: number; lon: number } | null; away: string } }).seen;
-  return heard && seen?.at && pathTo(heard, seen.at).km > 300 ? { name: w.name, place: seen.away } : w;
+  return heard && seen?.at && pathTo(heard, seen.at).km > 300 ? { name: w.name, place: statesOf(grid!, seen.away) ?? seen.away } : w;
 }
 
 /** "DAYTON" or "dayton" -> "Dayton"; mixed case is left alone. */

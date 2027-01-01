@@ -171,7 +171,12 @@ pub struct Chance {
 /// The chance of an answer, to the nearest 5%, and what it rests on. `n` is the number of calls the weights learned
 /// from.
 pub fn chance_of(w: &[f64; N], n: usize, f: &Facts) -> Chance {
-    let pct = cap(jsutil::round(at(w, &vec(f)) * 20.0) * 5.0, 5.0, 80.0) as i64;
+    chance_from(at(w, &vec(f)), n, f)
+}
+
+/// The same for a chance worked out elsewhere (0 to 1).
+pub fn chance_from(p: f64, n: usize, f: &Facts) -> Chance {
+    let pct = cap(jsutil::round(p * 20.0) * 5.0, 5.0, 80.0) as i64;
     let s = number_to_string;
     let sign = |x: f64| if x > 0.0 { "+" } else { "" };
     let why: Vec<String> = [

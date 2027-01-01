@@ -72,6 +72,8 @@ struct Who {
     name: String,
     #[serde(default)]
     place: String,
+    #[serde(default)]
+    grid: Option<String>,
 }
 
 fn sel_filter(
@@ -713,6 +715,9 @@ pub fn Logbook() -> impl IntoView {
                         let bust = r.field("APP_W1GIV_BUSTED") == "Y";
                         let own = [r.field("NAME"), r.field("QTH")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
                         let (who_text, who_title, holder) = if !own.is_empty() { (own, "From the QSO".to_string(), false) } else { let w = wm.get(&r.call).cloned().unwrap_or_default(); let t = [w.name, w.place].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · "); let ti = if t.is_empty() { String::new() } else { "Current holder of the call, from the lookup".to_string() }; (t, ti, true) };
+                        // no grid sent: measured to their callbook address
+                        let sent_grid = r.field("GRIDSQUARE").to_string();
+                        let (to_grid, grid_tip) = if !sent_grid.is_empty() { (sent_grid.clone(), Some(sent_grid)) } else { let g = wm.get(&r.call).and_then(|w| w.grid.clone()).unwrap_or_default(); let t = (!g.is_empty()).then(|| format!("{g}, their callbook address")); (g, t) };
                         let who_tip = [who_text.clone(), who_title.clone()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n");
                         let when_txt = if wide { date(&r.time) } else { format!("{} {}", short_date(&r.time), utc(&r.time)) };
                         let id = r.id;
@@ -728,7 +733,7 @@ pub fn Logbook() -> impl IntoView {
                                 <td class="m" style="font-weight: 600; white-space: nowrap"><CallLink call=r.call.clone() style=format!("color: var(--ink); text-decoration: {}", if bust { "line-through" } else { "none" }) />{bust.then(|| view! { <span class="ss-tag ss-bad" style="margin-left: 6px" title="A busted call: it does not count for awards">"Busted"</span> })}</td>
                                 {wide.then(|| view! {
                                     <td style=format!("font-size: 12px; color: {}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0", if holder { "var(--muted)" } else { "var(--ink-2)" }) title=who_tip.clone()>{who_text.clone()}</td>
-                                    <td class="m lb2" style=format!("font-size: 12px; {dim} white-space: nowrap; text-align: right") title=(!r.field("GRIDSQUARE").is_empty()).then(|| r.field("GRIDSQUARE").to_string())>{grid_path(&sti.as_ref().map(|s| s.grid.clone()).unwrap_or_default(), r.field("GRIDSQUARE"))}</td> })}
+                                    <td class="m lb2" style=format!("font-size: 12px; {dim} white-space: nowrap; text-align: right") title=grid_tip.clone()>{grid_path(&sti.as_ref().map(|s| s.grid.clone()).unwrap_or_default(), &to_grid)}</td> })}
                                 {if wide { view! { <td>{band_name(&r.band)}</td><td>{mode.clone()}</td> }.into_any() } else { view! { <td>{band_name(&r.band)}" "{mode.clone()}</td> }.into_any() }}
                                 {wide.then(|| view! { <td class="m lb2">{logsvc::rst(&r)}</td>
                                     {show_rig.then(|| view! { <td class="lb3 cut" title=(!r.field("MY_RIG").is_empty()).then(|| r.field("MY_RIG").to_string()) style=format!("{dim} white-space: nowrap")>{r.field("MY_RIG").to_string()}</td> })}

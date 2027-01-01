@@ -1069,7 +1069,7 @@ fn log_case(r: &mut Rng) -> Case {
         if let Some(g) = sent.filter(|g| !g.is_empty()) {
             b.insert("GRIDSQUARE".into(), g.into());
         }
-        json!([rec_get("CALL"), rec_get("BAND"), num(at)])
+        json!([rec_get("CALL"), num(at), 11_700_000])
     });
     let window = logged::tx_window(&rec);
     let (query, power) = match &window {
@@ -1298,7 +1298,7 @@ fn spots_case(r: &mut Rng) -> Case {
     let (time_ms, df) = (r.n(86_400_000) as u32, f64::from(r.n(3000) as u32));
     let want = json!({
         "quiet": spot::quiet_spots(&inst, now).iter().map(|q| json!({ "df": num(q.df), "text": q.text })).collect::<Vec<_>>(),
-        "cq": opt(spot::cq_spot(&inst, now)),
+        "cq": opt(spot::cq_spot(&inst, now, None)),
         "ans": opt(spot::answer_spot(&inst, time_ms, df, now)),
     });
     let decodes: Vec<Value> = inst.decodes.iter().map(|d| json!({ "isNew": d.d.is_new, "offAir": d.d.off_air, "lowConfidence": d.d.low_confidence, "df": d.d.df, "utc": d.utc, "at": iso(d.at), "band": d.band })).collect();

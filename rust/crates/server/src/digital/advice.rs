@@ -4,7 +4,9 @@
 use super::awards::{grid_have, looked_up, why_for, worked_of, worked_on_band};
 use super::strip::{Refused, StripIn, Taken, log_by_hand, qso_strip};
 use super::view::{Decode, Instance, View};
-use super::{Ctx, R, bands, chance, hears, lock, lotw, messages, pending, power, record, tries};
+use super::{
+    Ctx, R, bands, chance, forest, hears, lock, lotw, messages, pending, power, record, tries,
+};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -24,6 +26,7 @@ pub(crate) enum Kept {
     Done,
     Missed(Arc<HashMap<String, (i64, i64)>>),
     Past(Arc<chance::History>),
+    Scene(Arc<forest::Scene>),
     Power(Option<PowerAdvice>),
     Json(Value),
 }
@@ -97,14 +100,9 @@ const GAVE_UP_MS: i64 = 20 * 60_000;
 /// Judge the tries that have ended. A busy log: the next time.
 pub fn settle_now(cx: &Ctx, inst: Option<&Instance>) -> R<()> {
     let status = inst.and_then(|i| i.status.as_ref());
-    let cur = status
+    let active = status
         .filter(|s| s.tx_enabled || s.transmitting)
         .and_then(|s| read(&s.tx_message, "").to);
-    let active = cur.or_else(|| {
-        inst.and_then(|i| i.wait.as_ref())
-            .filter(|w| !w.replied && cx.now <= w.until)
-            .map(|w| w.dx.clone())
-    });
     let notices: Vec<Notice> = inst
         .map(|i| {
             i.notices
@@ -271,6 +269,16 @@ pub fn advice(cx: &Ctx, view: &View, only: &[Only]) -> R<Value> {
     } else {
         Some(chance::callers(cx, &band, &me, now)?)
     };
+    let scene = if band.is_empty() || !forest::ready(cx) {
+        None
+    } else {
+        match keep(cx, format!("scene|{band}|{me}"), 5000, || {
+            Ok(Kept::Scene(Arc::new(forest::scene(cx, &me, &band, now)?)))
+        })? {
+            Kept::Scene(s) => Some(s),
+            _ => None,
+        }
+    };
     let wide = only.contains(&Only::GridConfirm);
     let wants_grid = |have: Have| {
         (only.contains(&Only::Grid) || only.contains(&Only::GridBand) || wide) && have == Have::No
@@ -305,6 +313,10 @@ pub fn advice(cx: &Ctx, view: &View, only: &[Only]) -> R<Value> {
                     missed: past.missed(c),
                     others: pile.get(c).map_or(0, HashSet::len) as f64,
                     band: Some(past.band(c)),
+                },
+                |old| {
+                    let s = scene.as_ref()?;
+                    forest::chance(cx, s, c, grid_now.as_deref(), old)
                 },
             )?),
             _ => None,

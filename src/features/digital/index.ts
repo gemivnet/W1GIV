@@ -54,8 +54,7 @@ function settleNow(cfg: Config, log: Log): void {
   const inst = hubFor(log, cfg).pick();
   const st = inst?.status;
   const cur = st && (st.txEnabled || st.transmitting) ? read(st.txMessage).to : null;
-  const active = cur ?? (inst?.wait && !inst.wait.replied && Date.now() <= inst.wait.until ? inst.wait.dx : null);
-  settle(log, { me: callOf(cfg, inst), swrStop: swrLimits(log).stop, notices: inst?.notices ?? [], active });
+  settle(log, { me: callOf(cfg, inst), swrStop: swrLimits(log).stop, notices: inst?.notices ?? [], active: cur });
   learn(log, callOf(cfg, inst));
 }
 

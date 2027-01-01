@@ -160,9 +160,21 @@ test('agent: drive sets the level and presses only what the server asks for', as
   a.stationOn = true;
   assert.equal(await a.driveStep(), 2000);
   assert.deepEqual(p.calls, [], 'nothing asked, nothing pressed');
-  reply = { volume: 0.55, tickHold: true, txDf: 1234, enableTx: true };
+  reply = { volume: 0.55, tickHold: true, txDf: 1234, txNext: 15_000, enableTx: true };
   await a.driveStep();
-  assert.deepEqual(p.calls, ['volume 0.55', 'tickHold', 'txdf 1234', 'enableTx']);
+  assert.deepEqual(p.calls.map((c) => c.replace(/^txFirst (true|false)$/, 'txFirst')), ['volume 0.55', 'tickHold', 'txdf 1234', 'txFirst', 'enableTx']);
+  // the tick came back 2 s later, past the start of the period it was for: ticked again for the one after it
+  const P = 15_000, real = a.now, start = Math.ceil(Date.now() / P) * P;
+  let t = start - 100;
+  a.now = () => t;
+  const tick = p.setTxFirst.bind(p);
+  p.setTxFirst = async (first: boolean) => { const r = await tick(first); if (t < start) t = start + 1900; return r; };
+  p.calls.length = 0;
+  reply = { volume: null, txNext: P, enableTx: true };
+  await a.driveStep();
+  a.now = real;
+  const even = (start / P) % 2 === 0;
+  assert.deepEqual(p.calls, [`txFirst ${even}`, `txFirst ${!even}`, 'enableTx']);
 });
 
 test('agent: Start WSJT-X from the site starts it when it is not running, and nothing else', async () => {

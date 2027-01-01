@@ -31,7 +31,7 @@ export const reportDecode = () => {};
 export const setReceiverSource = () => {};
 export const recordMessage = () => {};
 export const recentGrid = (_l: unknown, call: string) => (hash(`g${call}`) % 5 === 0 ? 'EM48' : null);
-export const gridSent = (_l: unknown, call: string, band: string, at: number) => { F.asked = [call, band, at]; return F.gridSent ?? null; };
+export const gridSent = (_l: unknown, call: string, at: number, ms: number) => { F.asked = [call, at, ms]; return F.gridSent ?? null; };
 export const audioStoppedS = () => null;
 export const positionOf = () => F.here;
 // spots, dxcc

@@ -209,7 +209,9 @@ pub fn watch_tries(
     let msg = jsutil::trim(&next.tx_message).to_uppercase();
     let tail = w[w.len() - 1].as_str();
     // the opening call has its own number of tries
-    let limit = if w.len() == 2 || is_real_grid(tail) {
+    let limit = if is_final(tail) {
+        1 // our RR73 or 73 goes out once, whatever the number of tries is (2027-01-01)
+    } else if w.len() == 2 || is_real_grid(tail) {
         first
     } else {
         tries
@@ -290,7 +292,11 @@ pub fn watch_tries(
             };
             inst.note(
                 now,
-                format!("Called {dx} {times}: Enable Tx is off until {dx} answers."),
+                if is_final(tail) {
+                    format!("Sent {tail} to {dx}: Enable Tx is off.")
+                } else {
+                    format!("Called {dx} {times}: Enable Tx is off until {dx} answers.")
+                },
                 None,
             );
         }

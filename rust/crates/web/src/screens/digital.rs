@@ -73,9 +73,6 @@ fn qso_key(q: &QsoStrip) -> String {
 #[derive(Clone, PartialEq, Default)]
 struct Derived {
     qso: Option<QsoStrip>,
-    /// The station we ended with RR73 that may not have it.
-    left: Option<String>,
-    again: bool,
     busy: Option<String>,
     stalled: Option<String>,
 }
@@ -329,28 +326,12 @@ pub fn Digital() -> impl IntoView {
             }
             o => o,
         };
-        let left = unf
-            .as_ref()
-            .filter(|u| {
-                !u.moved_on
-                    && !(u
-                        .again
-                        .as_ref()
-                        .is_some_and(|a| format!("{}|{}", u.call, a.seq) == dis))
-            })
-            .map(|u| u.call.clone());
-        let busy = busy_with(Some(&i), qso.as_ref(), now).or_else(|| left.clone());
+        let busy = busy_with(Some(&i), qso.as_ref(), now);
         let stalled = qso
             .as_ref()
             .filter(|q| q.stage == "stalled")
             .map(|q| bare(&q.call));
-        Derived {
-            qso,
-            left,
-            again: unf.as_ref().is_some_and(|u| u.again.is_some()),
-            busy,
-            stalled,
-        }
+        Derived { qso, busy, stalled }
     });
     let busy_sig = Signal::derive(move || derived.get().busy);
     let stalled_sig = Signal::derive(move || derived.get().stalled);
@@ -379,6 +360,16 @@ pub fn Digital() -> impl IntoView {
         if busy == target {
             return true;
         }
+        // our RR73 or 73 is going out: the CQ waits for its end, nothing is cut off
+        let ending = inst.with_untracked(|i| {
+            i.as_ref().and_then(|i| i.status.as_ref()).is_some_and(|s| {
+                let m = s.tx_message.trim().to_uppercase();
+                s.transmitting && [" RR73", " RRR", " 73"].iter().any(|e| m.ends_with(e))
+            })
+        });
+        if target == "CQ" && ending {
+            return true;
+        }
         let t = now_ms();
         if let Some(a) = armed.get_untracked() {
             if a.target == target && a.drop == busy && t - a.at < ARM_MS {
@@ -394,24 +385,6 @@ pub fn Digital() -> impl IntoView {
             drop: busy.clone(),
             at: t,
         }));
-        if dv.left.as_deref() == Some(busy.as_str()) {
-            say(
-                format!(
-                    "Not sent: {}. Click again to {} anyway.",
-                    if dv.again {
-                        format!("{busy} is still asking for your RR73")
-                    } else {
-                        format!("{busy} may not have your RR73 yet")
-                    },
-                    if target == "CQ" {
-                        "call CQ".to_string()
-                    } else {
-                        format!("call {target}")
-                    }
-                ),
-                Tone::Warn,
-            );
-        }
         false
     };
     let last_sent = StoredValue::new((-1i64, 0.0f64));

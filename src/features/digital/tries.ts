@@ -174,9 +174,10 @@ export function settle(log: Log, ctx: TryCtx, now = Date.now(), since = now - 45
     const first = g.txs[0]!, last = g.txs.at(-1)!;
     if (first.start < Math.max(since, from)) return;
     // a contact in the log is judged at once (it shows under Last calls as it is logged); any other waits until the
-    // station has had its turn to answer our last message
+    // station has had its turn to answer our last message (1.5 s more: the decodes). Not for the minutes a late answer is
+    // listened for (2027-01-01, "it seems to wait until i call someone again"): one that comes judges it again
     const done = inLog(log, g.call, g.band, first.start, last.end);
-    if (!done && (now - last.start < 3 * periodMsOf(g.mode) || (last.start === newest && g.call === ctx.active))) return;
+    if (!done && (now - last.start < 2 * periodMsOf(g.mode) + 1500 || (last.start === newest && g.call === ctx.active))) return;
     const v = judge(log, g, ctx);
     if (!v) return;
     const heard = log.db.prepare('SELECT 1 FROM psk_reports WHERE call = ? AND rx_call = ? AND at >= ? AND at <= ? AND upper(band) = ? LIMIT 1').get(ctx.me, g.call, Math.floor((first.start - HOUR) / 1000), Math.floor((first.start - 8000) / 1000), g.band);
