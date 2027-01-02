@@ -1,5 +1,6 @@
 // The class that comes from the FCC license data when none is set: what is not installed or not in it checks nothing,
 // what is there and cannot be read refuses. Invented licensees only.
+import './fakes/own-tmp.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';

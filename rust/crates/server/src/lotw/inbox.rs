@@ -227,11 +227,22 @@ pub fn process_inbox_with(
     Ok(out)
 }
 
-/// Every result the helper gave is that a certificate is there already (or was loaded), one of them the callsign's.
+/// Every message the helper gave is that a certificate is there already (or a key was loaded), one of them the
+/// callsign's. TQSL sends these as notes as well as results (`note: Duplicate Callsign certificate: ...`), and blank
+/// notes between them.
 fn only_duplicates(stdout: &str) -> bool {
-    let results = || stdout.lines().filter_map(|l| l.strip_prefix("result: "));
+    let results = || {
+        stdout
+            .lines()
+            .filter_map(|l| {
+                l.strip_prefix("result:")
+                    .or_else(|| l.strip_prefix("note:"))
+            })
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+    };
     results().any(|r| r.starts_with("Duplicate Callsign certificate"))
-        && results().all(|r| r.starts_with("Duplicate ") || r.starts_with("Loaded: "))
+        && results().all(|r| r.starts_with("Duplicate ") || r.starts_with("Loaded"))
 }
 
 /// What `inbox.<sha>` says of a file met before: installed files are done; a failed one is tried again every 6 hours.
@@ -282,5 +293,23 @@ mod stored {
     fn a_cut_emoji_does_not_install_a_certificate_twice() {
         let seen = r#"{"name":"x\ud83c.tq6","at":"2025-01-01T00:00:00.000Z","ok":true}"#;
         assert!(super::done_or_waiting(seen, 0));
+    }
+
+    #[test]
+    fn a_backup_already_in_the_store_counts_as_installed_when_tqsl_says_so_in_notes() {
+        let out = "note: Loaded private key for: N0CALL\nnote: Duplicate Trusted Root Authority certificate:   Invented Root\nnote: Duplicate Certificate Authority certificate:   Invented CA\nnote: \nnote: Duplicate Callsign certificate:   N0CALL (A N OTHER)  DXCC = 291\n";
+        assert!(super::only_duplicates(out));
+        let results = "result: Duplicate Callsign certificate:   N0CALL  DXCC = 291\nresult: Loaded: N0CALL\n";
+        assert!(super::only_duplicates(results));
+    }
+
+    #[test]
+    fn a_real_failure_among_duplicates_is_still_a_failure() {
+        let out =
+            "note: Duplicate Callsign certificate:   N0CALL  DXCC = 291\nnote: Bad password\n";
+        assert!(!super::only_duplicates(out));
+        assert!(!super::only_duplicates(
+            "note: Duplicate Certificate Authority certificate:   Invented CA\n"
+        ));
     }
 }

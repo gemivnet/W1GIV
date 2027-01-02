@@ -233,6 +233,15 @@ fn Chips(
 
 type OnRow = Callback<(i64, bool)>;
 
+/// The label of a row that asks "Click again to drop" is kept, unseen, so the row keeps its size.
+fn under(p: &RowInfo) -> &'static str {
+    if p.armed.is_some() {
+        "; visibility: hidden"
+    } else {
+        ""
+    }
+}
+
 #[component]
 fn Row(
     seq: i64,
@@ -275,11 +284,9 @@ fn Row(
             {move || show_dist.get().then(|| view! { <td class="m" style=move || format!("font-size: 12px; color: {}; text-align: right", if tier() == RowTier::Skip { GRAY } else { "var(--ink-2)" }) title=move || p().map(|p| p.grid.clone()).filter(|g| !g.is_empty())>{move || p().map(|p| p.dist.clone())}</td> })}
             <td><Chips chips=chips title=chips_title /></td>
             <td style="text-align: right; padding-inline: 6px">
-                {move || p().and_then(|p| match &p.armed {
-                    Some(a) => Some(view! { <span class="ss-tag dg-armed" role="alert">{format!("Click again to drop {a}")}</span> }.into_any()),
-                    None if p.action.is_some() => { let (label, color, why) = answer_text(&p); Some(view! { <span class="ss-tag m" style=format!("color: {color}; background: color-mix(in srgb, var(--surface) 72%, transparent); font-size: 11.5px") title=why>{label}</span> }.into_any()) }
-                    None => None,
-                })}
+                // the label keeps its room under the drop question: a row that shrinks moves the rows under a click
+                {move || p().filter(|p| p.action.is_some()).map(|p| { let (label, color, why) = answer_text(&p); view! { <span class="ss-tag m" style=format!("color: {color}; background: color-mix(in srgb, var(--surface) 72%, transparent); font-size: 11.5px{}", under(&p)) title=why>{label}</span> } })}
+                {move || p().and_then(|p| p.armed).map(|a| view! { <span class="ss-tag dg-armed" role="alert">{format!("Click again to drop {a}")}</span> })}
             </td>
         </tr>
     }
@@ -319,14 +326,13 @@ fn Card(seq: i64, props: Memo<HashMap<i64, RowInfo>>, on_pick: OnRow) -> impl In
                         {move || (chips.get().len() < 2).then(|| view! { <span class="dg-ell" style=format!("font-size: 12px; color: {}; flex: 1 1 40px", if p().is_some_and(|p| p.tier == RowTier::Skip) { GRAY } else { "var(--ink-2)" })>{p().map(|p| [if p.place.is_empty() { p.name.clone() } else { p.place.clone() }, p.dist.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "))}</span> })}
                     </div> })}
             </div>
-            {move || p().map(|p| match &p.armed {
-                Some(a) => view! { <span class="ss-tag dg-armed" role="alert">{format!("Tap again to drop {a}")}</span> }.into_any(),
-                None => {
+            {move || p().map(|p| {
                     let label = p.action.map(|_| answer_text(&p));
+                    let hide = under(&p);
                     let qrz = (p.d.call.is_some() && !quiet() && p.action.is_none()).then(|| { let c = p.d.call().to_string(); view! { <a class="ss-btn" href=qrz_url(&c) target="_blank" rel="noreferrer" aria-label=format!("Open {c} on QRZ.com") on:click=|e| e.stop_propagation() style="min-height: 40px; padding: 0 8px; font-size: 11px; color: var(--muted)">"QRZ"</a> } });
-                    view! { <div style="display: flex; gap: 6px; align-items: center">{label.map(|(l, c, _)| view! { <span class="ss-tag m" style=format!("color: {c}; background: color-mix(in srgb, var(--surface) 75%, transparent); font-size: 11.5px")>{l}</span> })}{qrz}</div> }.into_any()
-                }
+                    view! { <div style="display: flex; gap: 6px; align-items: center">{label.map(|(l, c, _)| view! { <span class="ss-tag m" style=format!("color: {c}; background: color-mix(in srgb, var(--surface) 75%, transparent); font-size: 11.5px{hide}")>{l}</span> })}{qrz}</div> }
             })}
+            {move || p().and_then(|p| p.armed).map(|a| view! { <span class="ss-tag dg-armed" role="alert">{format!("Tap again to drop {a}")}</span> })}
         </div>
     }
 }

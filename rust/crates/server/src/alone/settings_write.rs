@@ -5,8 +5,7 @@
 use crate::routes::setup::DEFS;
 use crate::settings::{self, SETTING_KEYS};
 use crate::state::AppState;
-use aes_gcm::aead::rand_core::RngCore;
-use aes_gcm::aead::{Aead, KeyInit, OsRng};
+use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -175,7 +174,7 @@ fn make_key(
     let cannot = failed("secret.key cannot be written");
     std::fs::create_dir_all(data).map_err(failed("the data folder cannot be made"))?;
     let mut k = vec![0u8; 32];
-    OsRng.fill_bytes(&mut k);
+    crate::random::fill(&mut k);
     let tmp = data.join(format!("secret.key.{}.tmp", std::process::id()));
     let _ = std::fs::remove_file(&tmp);
     let file = data.join("secret.key");
@@ -213,10 +212,10 @@ fn make_key(
 fn seal(key: &[u8], plain: &str) -> Result<String, SetError> {
     let no = || SetError::Failed("the value could not be sealed".into());
     let mut iv = [0u8; 12];
-    OsRng.fill_bytes(&mut iv);
+    crate::random::fill(&mut iv);
     let out = Aes256Gcm::new_from_slice(key)
         .map_err(|_| no())?
-        .encrypt(Nonce::from_slice(&iv), plain.as_bytes())
+        .encrypt(&Nonce::from(iv), plain.as_bytes())
         .map_err(|_| no())?;
     let (body, tag) = out.split_at(out.len() - 16);
     Ok([&iv[..], tag, body]
@@ -344,7 +343,7 @@ pub fn ensure_passphrase(app: &AppState, key: &str) -> Result<String, SetError> 
         )));
     }
     let mut bytes = [0u8; 24];
-    OsRng.fill_bytes(&mut bytes);
+    crate::random::fill(&mut bytes);
     let made = URL_SAFE_NO_PAD.encode(bytes);
     set(app, &[(key.to_string(), Some(made.clone()))])?;
     Ok(made)

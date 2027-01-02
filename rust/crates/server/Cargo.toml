@@ -18,16 +18,17 @@ path = "src/main.rs"
 yaml_serde = "0.10.7"
 chrono-tz = "0.10"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "blocking", "multipart", "gzip", "json"] }
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 anyhow = "1.0.105"
 axum = "0.8.9"
 base64 = "0.23"
-brotli = "8"
+brotli = "9"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 bytes = "1"
 flate2 = "1.1"
 form_urlencoded = "1"
 futures-util = "0.3"
+getrandom = "0.4"
 http-body = "1"
 http-body-util = "0.1"
 indexmap = "2"
@@ -39,7 +40,7 @@ rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order", "float_roundtrip"] }
 scrypt = { version = "0.11", default-features = false }
-sha2 = "0.10"
+sha2 = "0.11"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["full"] }
 url = "2"

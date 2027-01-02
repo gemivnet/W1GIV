@@ -22,6 +22,7 @@ pub mod providers;
 pub mod proxy;
 pub mod psk;
 pub mod radio;
+mod random;
 pub mod respond;
 pub mod routes;
 pub mod sats;

@@ -1,6 +1,7 @@
 // The station app (station/src): its WSJT-X.ini editor, the noise meter's numbers, the rigctld model list, and the
 // agent's rules (radio watch, the drive presses, the control-link Halt, updates only when idle) against a fake
 // computer and a fake server. Invented data only.
+import './fakes/own-tmp.ts';
 import { strict as assert } from 'node:assert';
 import { mkdtempSync as realMkdtemp, readdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

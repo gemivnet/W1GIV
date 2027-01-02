@@ -231,21 +231,24 @@ pub(crate) fn open(key: &[u8], sealed: &str) -> Option<String> {
     let cipher = Aes256Gcm::new_from_slice(key).ok()?;
     let mut ct = body;
     ct.extend_from_slice(&tag);
-    String::from_utf8(cipher.decrypt(Nonce::from_slice(&iv), ct.as_ref()).ok()?).ok()
+    String::from_utf8(
+        cipher
+            .decrypt(&Nonce::try_from(iv.as_slice()).ok()?, ct.as_ref())
+            .ok()?,
+    )
+    .ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aes_gcm::aead::OsRng;
-    use aes_gcm::aead::rand_core::RngCore;
 
     fn seal(key: &[u8], plain: &str) -> String {
         let mut iv = [0u8; 12];
-        OsRng.fill_bytes(&mut iv);
+        crate::random::fill(&mut iv);
         let out = Aes256Gcm::new_from_slice(key)
             .unwrap()
-            .encrypt(Nonce::from_slice(&iv), plain.as_bytes())
+            .encrypt(&Nonce::from(iv), plain.as_bytes())
             .unwrap();
         let (body, tag) = out.split_at(out.len() - 16);
         format!(
@@ -279,6 +282,21 @@ mod tests {
             Ok(Some("technician".into())),
             "gone is not \"not set\""
         );
+    }
+
+    /// Sealed by the TypeScript server's own code (Node's AES-256-GCM): an update of the cipher must still open what
+    /// is already on disk.
+    #[test]
+    fn a_secret_sealed_before_still_opens() {
+        let key: Vec<u8> = (0..32).collect();
+        let sealed = "dzFnaXYtbm9uY2Ux.xWjAly5-fTvVn0R5b4y1hg.R6719ZZuxmaZ0O4mgt5w_E4";
+        assert_eq!(open(&key, sealed).as_deref(), Some("invented-pw é 73"));
+        let mut other = key.clone();
+        other[0] ^= 1;
+        assert_eq!(open(&other, sealed), None);
+        let (iv, rest) = sealed.split_once('.').unwrap();
+        assert_eq!(open(&key, &format!("AAAA.{rest}")), None);
+        assert_eq!(open(&key, &format!("{iv}.AAAA.AAAA")), None);
     }
 
     #[test]

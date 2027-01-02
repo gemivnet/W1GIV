@@ -1,5 +1,6 @@
 // The log as a record: numbers never used twice, deletes that can be taken back whole, edits that do not throw a
 // confirmation away, busted calls that stay out of the way. Invented calls and contacts only, no network.
+import './fakes/own-tmp.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
