@@ -61,7 +61,7 @@ pub fn SoundsButton(
         if !any() {
             view! { "Sounds off" }.into_any()
         } else if audio.get() == AudioReady::Locked {
-            view! { <span style="color: var(--warn-ink)">"Sounds: click to start"</span> }
+            view! { <span style="color: var(--warn-ink)">"Sounds on"</span> }
                 .into_any()
         } else {
             view! { "Sounds on" }.into_any()
