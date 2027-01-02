@@ -160,8 +160,8 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
     - The first station to open a contact in a period gets a report, as WSJT-X's Call 1st would, unless it was logged on
       this band in the last 10 minutes, is a dupe (worked on this band from where it is now) or a random with no known
       grid (see Band activity).
-    - When your report to a caller goes unheard and another station calls you in that slot, the newest caller is
-      answered.
+    - When two reports in a row to a caller go unheard and another station calls you, the newest caller is answered; the
+      station left is still answered with RR73 when its R-report comes within 5 minutes and nothing else is under way.
     - Callers already waiting when a contact ends are answered, strongest first, before the next CQ; never a dupe or a
       random.
     - With the station app, the transmit offset moves to the clearest spot before a CQ, unless the current one is

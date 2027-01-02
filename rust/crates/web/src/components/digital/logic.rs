@@ -190,6 +190,51 @@ pub struct RowCtx {
     pub stalled: Option<String>,
     /// When each call was last logged here (ms).
     pub logged: HashMap<String, f64>,
+    /// When we last sent each call something (ms).
+    pub sent_to: HashMap<String, f64>,
+    /// Who our transmissions go to now: the contact that is on.
+    pub on: Option<String>,
+}
+/// When we last sent each call something, and who our transmissions go to now.
+fn sent_to(inst: &WInstance) -> (HashMap<String, f64>, Option<String>) {
+    let to = |m: &str| words_of(m).first().map(|w| bare(w)).unwrap_or_default();
+    let mut out = HashMap::new();
+    for s in &inst.sent {
+        out.insert(to(&s.message), ms(s.at.as_deref().unwrap_or("")));
+    }
+    let st = inst.status.as_ref().filter(|s| {
+        s.tx_enabled && !s.dx_call.is_empty() && !starts_cq(&s.tx_message.trim().to_uppercase())
+    });
+    // asked of WSJT-X since our last transmission began: its message still says the one before
+    let begun = inst
+        .sent
+        .last()
+        .map_or(f64::NEG_INFINITY, |s| ms(s.at.as_deref().unwrap_or("")));
+    let asked = inst
+        .asked
+        .as_ref()
+        .filter(|a| inst.status.as_ref().is_some_and(|s| s.tx_enabled) && ms(&a.at) > begun)
+        .and_then(|a| a.call.as_deref());
+    let on = asked
+        .map(bare)
+        .or_else(|| st.map(|s| bare(&s.dx_call)))
+        .or_else(|| inst.sent.last().map(|s| to(&s.message)));
+    (out, on)
+}
+/// Their R-report came after we went on to somebody else or to CQ: they still wait for our RR73 (2027-01-02). `at`: when
+/// their period began, so one decoded late is not taken for a new one; the page is told of 8 transmissions, 2 min of FT4.
+fn still_asks(
+    call: &str,
+    last: &str,
+    at: f64,
+    now: f64,
+    sent: &HashMap<String, f64>,
+    on: Option<&str>,
+) -> bool {
+    rrep(last)
+        && now - at < 100_000.0
+        && on.is_some_and(|o| o != call)
+        && sent.get(call).is_none_or(|t| *t < at)
 }
 pub fn row_ctx(inst: &WInstance, now: f64, stalled: Option<&str>) -> RowCtx {
     let mut latest: HashMap<String, i64> = HashMap::new();
@@ -209,7 +254,10 @@ pub fn row_ctx(inst: &WInstance, now: f64, stalled: Option<&str>) -> RowCtx {
     {
         logged.insert(bare(&l.call), ms(&l.at));
     }
+    let (sent_to, on) = sent_to(inst);
     RowCtx {
+        sent_to,
+        on,
         now,
         me: bare(
             inst.status
@@ -294,6 +342,18 @@ pub fn row_action(d: &WDecode, c: &RowCtx) -> Option<RowAction> {
         }
         return if c.stalled.as_deref() == Some(call.as_str()) && !d.old() && rogerish(&last) {
             Some(RowAction::Rescue)
+        } else if !d.old()
+            && c.latest.get(&call) == Some(&d.seq)
+            && still_asks(
+                &call,
+                &last,
+                period_start(&d.utc, c.now),
+                c.now,
+                &c.sent_to,
+                c.on.as_deref(),
+            )
+        {
+            Some(RowAction::Answer)
         } else {
             None
         };
@@ -823,6 +883,7 @@ pub fn waiting_callers(
     max_ms: f64,
     now: f64,
 ) -> Vec<WCaller> {
+    let (sent, on) = sent_to(inst);
     inst.callers
         .iter()
         .filter(|c| {
@@ -830,7 +891,17 @@ pub fn waiting_callers(
             let tail_word = m
                 .rsplit_once(char::is_whitespace)
                 .map(|(_, w)| w)
-                .is_some_and(|w| rrep(w) || w == "RR73" || w == "RRR" || w == "73");
+                .is_some_and(|w| {
+                    (rrep(w) || w == "RR73" || w == "RRR" || w == "73")
+                        && !still_asks(
+                            &bare(&c.call),
+                            w,
+                            period_start(&c.utc, now),
+                            now,
+                            &sent,
+                            on.as_deref(),
+                        )
+                });
             Some(bare(&c.call).as_str()) != busy
                 && !tail_word
                 && now - ms(&c.at) < max_ms

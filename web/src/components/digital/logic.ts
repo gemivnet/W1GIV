@@ -77,11 +77,27 @@ export interface RowCtx {
   stalled: string | null;
   /** When each call was last logged here (ms): a message from before that is finished business. */
   logged: Map<string, number>;
+  /** When we last sent each call something (ms), and who our transmissions go to now. */
+  sentTo: Map<string, number>; on: string | null;
 }
+/** When we last sent each call something, and who our transmissions go to now. */
+function sentTo(inst: WInstance): { sentTo: Map<string, number>; on: string | null } {
+  const sent = inst.sent ?? [], to = (m: string) => bare(wordsOf(m)[0] ?? ''), st = inst.status;
+  const going = st?.txEnabled && st.dxCall && !/^CQ\b/.test(st.txMessage.trim().toUpperCase());
+  // asked of WSJT-X since our last transmission began: its message still says the one before
+  const asked = st?.txEnabled && inst.asked?.call && !(Date.parse(inst.asked.at) <= Date.parse(sent.at(-1)?.at ?? '')) ? bare(inst.asked.call) : null;
+  return { sentTo: new Map(sent.map((s) => [to(s.message), Date.parse(s.at ?? '')])), on: asked ? asked : going ? bare(st.dxCall) : sent.length ? to(sent.at(-1)!.message) : null };
+}
+/**
+ * Their R-report came after we went on to somebody else or to CQ: they still wait for our RR73 (2027-01-02). `at`: when
+ * their period began, so one decoded late is not taken for a new one; the page is told of 8 transmissions, 2 min of FT4.
+ */
+const stillAsks = (call: string, last: string, at: number, now: number, s: { sentTo: Map<string, number>; on: string | null }): boolean =>
+  /^R[+-]\d{2}$/.test(last) && now - at < 100_000 && s.on !== null && s.on !== call && (s.sentTo.get(call) ?? -Infinity) < at;
 export function rowCtx(inst: WInstance, now: number, stalled: string | null): RowCtx {
   const latest = new Map<string, number>();
   for (const d of inst.decodes) if (d.call && d.isNew !== false) latest.set(bare(d.call), Math.max(d.seq, latest.get(bare(d.call)) ?? 0));
-  return { now, me: bare(inst.status?.deCall), online: inst.online, working: workingMap(inst.decodes, now), latest, stalled, logged: new Map([...inst.logged].reverse().filter((l) => l.id).map((l) => [bare(l.call), Date.parse(l.at)])) };
+  return { ...sentTo(inst), now, me: bare(inst.status?.deCall), online: inst.online, working: workingMap(inst.decodes, now), latest, stalled, logged: new Map([...inst.logged].reverse().filter((l) => l.id).map((l) => [bare(l.call), Date.parse(l.at)])) };
 }
 
 /** The station a CQ caller has started working since ("→ working K1XYZ"), or null. */
@@ -114,7 +130,8 @@ export function rowAction(d: WDecode, c: RowCtx): RowAction | null {
     // in the log, and they still ask: our last message did not reach them
     if (loggedAt > c.now - MAX_AGE && d.isNew !== false && c.latest.get(call) === d.seq && /^(R[+-]\d{2}|RR73|RRR)$/.test(last)) return 'rescue';
     if (opensQso(d.message)) return 'answer';
-    return c.stalled === call && d.isNew !== false && /^(R[+-]\d{2}|RR73|RRR)$/.test(last) ? 'rescue' : null;
+    if (c.stalled === call && d.isNew !== false && /^(R[+-]\d{2}|RR73|RRR)$/.test(last)) return 'rescue';
+    return d.isNew !== false && c.latest.get(call) === d.seq && stillAsks(call, last, periodStart(d.utc, c.now), c.now, c) ? 'answer' : null;
   }
   // someone else's contact ending: the station that sent RR73 or 73 is free next, if that is the last we heard of it
   if (d.isNew !== false && w.length === 3 && /^(RR73|73)$/.test(last) && !workedHere(d) && c.latest.get(call) === d.seq
@@ -277,7 +294,9 @@ export function pickQso(local: QsoStrip | null, advice: QsoStrip | null | undefi
 
 /** Stations calling us that are still waiting: not the one we are working, not one logged since it called. */
 export function waitingCallers(inst: WInstance, busy: string | null, maxMs = 600_000, now = Date.now()) {
-  return (inst.callers ?? []).filter((c) => bare(c.call) !== busy && !/\s(R[+-]\d{2}|RR73|RRR|73)$/.test(c.message.trim()) && now - Date.parse(c.at) < maxMs
+  const s = sentTo(inst);
+  return (inst.callers ?? []).filter((c) => bare(c.call) !== busy
+    && (!/\s(R[+-]\d{2}|RR73|RRR|73)$/.test(c.message.trim()) || stillAsks(bare(c.call), wordsOf(c.message).at(-1) ?? '', periodStart(c.utc, now), now, s)) && now - Date.parse(c.at) < maxMs
     && !inst.logged.some((l) => bare(l.call) === bare(c.call) && l.at >= c.at));
 }
 /** The caller's newest message a click can answer: on this band only (a decode kept from another band is not it). */

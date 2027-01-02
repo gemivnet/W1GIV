@@ -1331,8 +1331,9 @@ test('CQ run: after the contact it calls CQ again, until it is stopped', async (
 });
 
 // 2026-12-15: two stations answered his CQ in turn; our report to the second went unheard while a third called us, and
-// the report went out again. His rule: pick the newest caller, and do not go back to the one left.
-test('CQ run: a report that went unheard gives way to the newest caller, and that one is not gone back to', async (t) => {
+// the report went out again. His rule: pick the newest caller, and do not go back to the one left. 2027-01-02: only after
+// two unheard reports, and the one left is answered when its R-report comes after all.
+test('CQ run: a second report that went unheard gives way to the newest caller, and a new call of the one left is not gone back to', async (t) => {
   clean(t);
   const r = rig({ txEnabled: false }), { hub, st, sent, inst } = r;
   const cq = `CQ ${me} EM58`;
@@ -1351,19 +1352,27 @@ test('CQ run: a report that went unheard gives way to the newest caller, and tha
   };
   const replies = () => sent.filter((x) => x === 'REPLY').length;
 
+  /** One unheard report before: an earlier one in our turn before. */
+  const second = () => { inst().sent!.splice(0, inst().sent!.length - 1, { ...inst().sent!.at(-1)!, at: '2026-12-08T12:00:15.200Z' }); for (const c of inst().addressed.values()) if (c.call === 'K9ZZB') c.at -= 30_000; };
+
   await reported();
+  at('01:13.000'); r.dec(`${me} N0ZZD EN10`); at('01:13.400'); up(); await go();
+  assert.equal(replies(), 0, 'the first report is sent again');
+  assert.equal(inst().run?.dropped, undefined);
+
+  await reported(); second();
   at('01:13.000'); r.dec(`${me} N0ZZD EN10`); up();
   at('01:11.000'); await go(); assert.equal(replies(), 0, 'not before their slot is decoded');
   at('01:13.400'); up(); await go();
   assert.ok(replies() >= 1, 'answered the newest caller before our slot');
-  assert.match(inst().notice!.text, /K9ZZB did not answer your report and N0ZZD called you: switched to N0ZZD/);
+  assert.match(inst().notice!.text, /K9ZZB did not answer your 2 reports and N0ZZD called you: switched to N0ZZD/);
   assert.deepEqual(inst().run?.dropped, ['K9ZZB']);
   // K9ZZB comes back during the contact with N0ZZD, or after it: not gone back to
   sent.length = 0; at('01:28.000'); r.dec(`${me} K9ZZB DM79`); await nap(500);
   assert.equal(replies(), 0, 'the station left behind is not answered again');
 
   // they did answer: the contact goes on
-  await reported();
+  await reported(); second();
   at('01:13.000'); r.dec(`${me} K9ZZB R-05`); r.dec(`${me} N0ZZD EN10`); await nap(500); sent.length = 0;
   at('01:13.400'); up(); await go();
   assert.doesNotMatch(inst().notice?.text ?? '', /switched to N0ZZD/);
@@ -1374,7 +1383,7 @@ test('CQ run: a report that went unheard gives way to the newest caller, and tha
   at('01:13.400'); up(); await go();
   assert.equal(replies(), 0);
   // too late: our slot has begun
-  await reported();
+  await reported(); second();
   at('01:13.000'); r.dec(`${me} N0ZZD EN10`);
   at('01:15.100'); up(); await go();
   assert.equal(inst().run?.dropped, undefined, 'never once our transmission is due');
