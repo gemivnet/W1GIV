@@ -6,6 +6,7 @@
 //! None of these waits for the log: a `record_*` call from the hub only fills memory (a transmission is also tried at
 //! once). The writes are short, in chunks, so `WRITE_LOCK` is never held for long.
 
+use super::actions::{self, Action};
 use super::{Fail, R, lock, now_ms, write};
 use crate::state::AppState;
 use rusqlite::{Connection, params};
@@ -114,9 +115,11 @@ impl<T> Line<T> {
 pub struct Waiting {
     messages: Line<Message>,
     perf: Line<Perf>,
+    actions: Line<Action>,
     /// Not before this (ms), after a write that could not be done.
     messages_after: i64,
     perf_after: i64,
+    actions_after: i64,
 }
 
 /// What waits in memory at most, while the log cannot be written.
@@ -136,6 +139,11 @@ pub fn record_message(app: &AppState, m: Message) {
         return;
     }
     lock(&app.digital.recorder).messages.push(m);
+}
+
+/// Keep what was pressed or done ([`actions`]).
+pub fn record_action(app: &AppState, a: Action) {
+    lock(&app.digital.recorder).actions.push(a);
 }
 
 /// Keep a decode.
@@ -279,30 +287,48 @@ pub fn flush_perf(app: &AppState) {
     flush_line(app, |w| &mut w.perf, |w| &mut w.perf_after, insert);
 }
 
+/// Write the waiting presses and notices now.
+pub fn flush_actions(app: &AppState) {
+    flush_line(
+        app,
+        |w| &mut w.actions,
+        |w| &mut w.actions_after,
+        actions::insert,
+    );
+}
+
 /// Everything that waits, now (a stop).
 pub fn flush(app: &AppState) {
     flush_messages(app);
     flush_perf(app);
+    flush_actions(app);
 }
 
 /// Whether anything still waits to be written.
 pub fn any_waiting(app: &AppState) -> bool {
     let w = lock(&app.digital.recorder);
-    !w.perf.q.is_empty() || !w.messages.q.is_empty()
+    !w.perf.q.is_empty() || !w.messages.q.is_empty() || !w.actions.q.is_empty()
 }
 
 /// The hub's once-a-second call: writes what is due.
 pub fn tick(app: &AppState) {
-    let (messages, perf) = {
+    let (messages, perf, actions) = {
         let w = lock(&app.digital.recorder);
         let now = now_ms();
-        (now >= w.messages_after, now >= w.perf_after)
+        (
+            now >= w.messages_after,
+            now >= w.perf_after,
+            now >= w.actions_after,
+        )
     };
     if messages {
         flush_messages(app);
     }
     if perf {
         flush_perf(app);
+    }
+    if actions {
+        flush_actions(app);
     }
 }
 

@@ -7,7 +7,11 @@ use crate::util::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use send_wrapper::SendWrapper;
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 use wasm_bindgen::{JsCast, prelude::Closure};
 
 /// Date.now(), refreshed every `ms`.
@@ -297,4 +301,157 @@ pub fn use_advice(
         });
     }
     a
+}
+
+/// A press on something that may move or be redrawn before the button comes up. The browser sends a click only when the
+/// element under the pointer is the same one at both ends; here what was under the pointer as it went down is what
+/// counts, whatever the page does in between.
+pub struct Press<T: 'static> {
+    down: Rc<RefCell<Option<Down<T>>>>,
+    /// performance.now() of the last press seen to here: the click the browser sends after it is not another.
+    done: Rc<Cell<f64>>,
+    /// performance.now() of the last scrolling by a finger: the tap that stops it is no answer.
+    swept: Rc<Cell<f64>>,
+}
+/// How a press ended.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LetGo {
+    /// Where it began, or on the same row.
+    Here,
+    /// Somewhere else.
+    Away,
+    /// A finger that rested too long for a tap.
+    Long,
+}
+struct Down<T> {
+    what: T,
+    on: Option<web_sys::Element>,
+    touch: bool,
+    id: i32,
+    x: f64,
+    y: f64,
+    at: f64,
+}
+impl<T> Clone for Press<T> {
+    fn clone(&self) -> Self {
+        Press {
+            down: self.down.clone(),
+            done: self.done.clone(),
+            swept: self.swept.clone(),
+        }
+    }
+}
+/// A press let go this far from where it began (px), and not on the row it began on, is a drag or a change of mind.
+const SLOP: f64 = 12.0;
+/// A finger or pen down for longer is not a tap (ms).
+const TAP_MS: f64 = 700.0;
+/// A page that a finger threw still moves while its scroll events come closer together than this (ms).
+const SWEEP_MS: f64 = 200.0;
+pub fn perf_now() -> f64 {
+    win().performance().map(|p| p.now()).unwrap_or(0.0)
+}
+impl<T: 'static> Press<T> {
+    /// `on` is the row pressed: letting go anywhere on it counts.
+    pub fn start(&self, e: &web_sys::PointerEvent, on: Option<web_sys::Element>, what: T) {
+        let touch = e.pointer_type() != "mouse";
+        // it stops the page: the browser sends a click if it takes it for one, and that is heard by itself
+        if touch && perf_now() - self.swept.get() < SWEEP_MS {
+            return;
+        }
+        *self.down.borrow_mut() = Some(Down {
+            what,
+            on,
+            touch,
+            id: e.pointer_id(),
+            x: e.client_x() as f64,
+            y: e.client_y() as f64,
+            at: perf_now(),
+        });
+    }
+    /// The button or a finger is down on it (for 1.5 s at most: then it is no click any more for the layout).
+    pub fn held(&self) -> bool {
+        self.down
+            .borrow()
+            .as_ref()
+            .is_some_and(|d| perf_now() - d.at < 1500.0)
+    }
+    /// Whether this click belongs to a press already seen to. The keyboard's and a screen reader's never do (no count).
+    pub fn seen(&self, e: &web_sys::MouseEvent) -> bool {
+        e.detail() != 0 && perf_now() - self.done.get() < 700.0
+    }
+}
+/// `fire` runs when a press that `start` was told of is let go, with how it ended; a finger that scrolls is none.
+pub fn use_press<T: 'static>(fire: impl Fn(T, LetGo) + 'static) -> Press<T> {
+    let p = Press {
+        down: Rc::new(RefCell::new(None)),
+        done: Rc::new(Cell::new(f64::NEG_INFINITY)),
+        swept: Rc::new(Cell::new(f64::NEG_INFINITY)),
+    };
+    {
+        let p = p.clone();
+        listen_capture(&win(), "pointerup", move |e: web_sys::PointerEvent| {
+            let Some(d) = p.down.borrow_mut().take_if(|d| d.id == e.pointer_id()) else {
+                return;
+            };
+            let t = perf_now();
+            p.done.set(t);
+            let (dx, dy) = (e.client_x() as f64 - d.x, e.client_y() as f64 - d.y);
+            let same_row = || {
+                let to = e
+                    .target()
+                    .and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+                !d.touch
+                    && d.on
+                        .as_ref()
+                        .zip(to)
+                        .is_some_and(|(row, to)| row.contains(Some(&to)))
+            };
+            let how = if d.touch && t - d.at > TAP_MS {
+                LetGo::Long
+            } else if dx.hypot(dy) <= SLOP || same_row() {
+                LetGo::Here
+            } else {
+                LetGo::Away
+            };
+            fire(d.what, how);
+        });
+    }
+    // from the browser taking a touch for a scroll until the page has come to rest
+    let sweeping = Rc::new(Cell::new(false));
+    {
+        let (swept, sweeping) = (p.swept.clone(), sweeping.clone());
+        listen_capture(&win(), "scroll", move |_: web_sys::Event| {
+            let t = perf_now();
+            if sweeping.get() || t - swept.get() < SWEEP_MS {
+                swept.set(t);
+            }
+        });
+    }
+    for end in ["touchend", "touchcancel"] {
+        let (swept, sweeping) = (p.swept.clone(), sweeping.clone());
+        listen_capture(&win(), end, move |e: web_sys::Event| {
+            // the last finger has left
+            let left = js_sys::Reflect::get(&e, &"touches".into())
+                .and_then(|t| js_sys::Reflect::get(&t, &"length".into()))
+                .ok()
+                .and_then(|n| n.as_f64())
+                .unwrap_or(0.0);
+            if left == 0.0 && sweeping.replace(false) {
+                swept.set(perf_now());
+            }
+        });
+    }
+    {
+        let p = p.clone();
+        // a finger that scrolls
+        listen_capture(&win(), "pointercancel", move |e: web_sys::PointerEvent| {
+            if e.pointer_type() != "mouse" {
+                sweeping.set(true);
+                p.swept.set(perf_now());
+            }
+            // no click follows it
+            p.down.borrow_mut().take_if(|d| d.id == e.pointer_id());
+        });
+    }
+    p
 }

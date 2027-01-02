@@ -17,13 +17,19 @@ pub const DIGITAL_CSS: &str = r#"
 .dg-steps .done i { background: var(--good-ink); border-color: var(--good-ink); } .dg-steps .done { color: var(--good-ink); }
 .dg-steps .cur i { border-color: var(--accent-ink); background: var(--accent-soft); } .dg-steps .cur { color: var(--ink); font-weight: 600; }
 .dg-list table { table-layout: fixed; }
-.dg-list td { padding: 6px 8px; overflow: hidden; text-overflow: ellipsis; } .dg-list th { padding: 6px 8px; }
+/* the page scrolls itself to hold a row still (band_activity.rs): the browser must not do it too */
+.dg-list { overflow-anchor: none; touch-action: pan-y pinch-zoom; }
+/* one line a station, all the same height */
+.dg-list tbody tr:not(.dg-head) { height: 36px; line-height: 20px; }
+.dg-list td { padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .dg-list th { padding: 6px 8px; }
 .dg-list tr, .dg-card { scroll-margin: 150px 0 60px; }
 .dg-list tr:focus-visible { outline-offset: -2px; }
 /* one height with and without the chance chip: a row that grows moves the rows under a click */
 .dg-list td > .ss-tag:not(.dg-armed) { height: 22px; }
 .dg-list td:last-child { position: relative; overflow: visible; }
-.dg-chips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.dg-look { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: var(--r-control, 6px); color: var(--muted); }
+.dg-look:hover, .dg-look:focus-visible { color: var(--ink); background: color-mix(in srgb, var(--surface) 72%, transparent); }
+.dg-chips { display: flex; flex-wrap: nowrap; gap: 4px; min-width: 0; overflow: hidden; }
 .dg-chips .ss-tag { min-width: 0; flex: 0 1 auto; display: block; line-height: 22px; overflow: hidden; text-overflow: ellipsis; padding: 0 7px; font-size: 11.5px; }
 .dg-armed { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); z-index: 2; background: var(--warn-ink); color: var(--surface); font-weight: 600; box-shadow: var(--shadow-float); }
 .ss-pop-box.dg-pop { left: auto; right: 0; top: 98px; width: 320px; min-width: 0; max-height: none; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
@@ -31,8 +37,13 @@ pub const DIGITAL_CSS: &str = r#"
 .dg-callers > * { flex: 0 0 auto; }
 .dg-callers.some { background: var(--bad-soft); }
 .dg-caller { background: var(--row-you); color: var(--ink); border: 0; font: inherit; font-size: 12px; }
-button.dg-caller { cursor: pointer; }
-.dg-card { border-bottom: 1px solid var(--line); padding: 7px 10px; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: center; position: relative; }
+.dg-caller { position: relative; cursor: pointer; }
+.dg-caller.gray { background: var(--sunken); color: var(--ink-2); }
+.dg-caller[aria-disabled] { cursor: default; }
+.dg-ago { display: inline-block; min-width: 68px; text-align: left; color: var(--muted); }
+.dg-drop { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; }
+.dg-next { display: inline-flex; gap: 8px; align-items: center; font-size: 12.5px; padding-right: 8px; border-right: 1px solid var(--line); }
+.dg-card { border-bottom: 1px solid var(--line); padding: 7px 10px; box-sizing: border-box; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: center; position: relative; }
 .dg-chips .dg-odds { flex: none; font-weight: 600; }
 .dg-card .dg-chips { margin-top: 3px; }
 @media (max-width: 820px) {
@@ -46,7 +57,7 @@ button.dg-caller { cursor: pointer; }
   .dg-steps { gap: 6px; }
   .ss-pop-box.dg-pop { position: fixed; left: 12px; right: 12px; top: 120px; width: auto; max-height: calc(100vh - 270px); overflow-y: auto; }
   .dg-callers { height: 44px; }
-  .page button.dg-caller { min-height: 34px; }
+  .page .dg-caller { min-height: 34px; }
   .dg-list tr, .dg-card { scroll-margin: 220px 0 150px; }
   .dg-side { min-width: 0; }
 }

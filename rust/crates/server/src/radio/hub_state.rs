@@ -72,6 +72,8 @@ pub struct Slot {
     pub inst: Instance,
     /// A closed or forgotten instance stays while a timer still holds it, as the TypeScript object does.
     pub listed: bool,
+    /// How many of its notices the log has.
+    pub noted: u64,
     pub swr: Option<SwrWatch>,
 }
 
@@ -148,6 +150,10 @@ pub struct Inner {
     pub psk_set: u64,
     /// What a rule under the lock asked for without being handed the list ([`super::hub::Hub::with`] runs it).
     pub fx: Vec<super::hub_answer::Effect>,
+    /// What was pressed or done, for the log: [`super::hub::Hub::with`] hands it over.
+    pub acted: Vec<crate::digital::actions::Action>,
+    /// What sent the Halt being carried out.
+    pub halt_by: String,
     pub slots: Vec<Slot>,
     /// Every sender heard in the last 10 minutes: a Halt goes to all of them, so neither a forged goodbye nor packets
     /// from other ports can draw it away from the real WSJT-X.
@@ -214,6 +220,8 @@ impl Default for Inner {
     fn default() -> Inner {
         Inner {
             fx: vec![],
+            acted: vec![],
+            halt_by: String::new(),
             env_read: 0,
             gate_read: 0,
             psk_set: 0,
@@ -310,6 +318,7 @@ impl Inner {
         self.slots.push(Slot {
             inst,
             listed: false,
+            noted: 0,
             swr: None,
         });
         born
@@ -434,6 +443,54 @@ impl Inner {
     /// Why nothing this server sends may key WSJT-X now.
     pub fn no_tx(&self, cx: &Ctx) -> Option<String> {
         self.held_reason(cx, true).or_else(|| self.gate(cx))
+    }
+
+    /// What is known at this moment of something pressed or done to this WSJT-X.
+    pub fn action(
+        &self,
+        k: Option<usize>,
+        now: f64,
+        kind: &'static str,
+    ) -> crate::digital::actions::Action {
+        let i = k.map(|k| &self.slots[k].inst);
+        let st = i.and_then(|i| i.status.as_ref());
+        crate::digital::actions::Action {
+            at: now,
+            kind,
+            instance: i.map_or_else(String::new, |i| i.id.clone()),
+            band: st.map_or_else(String::new, |s| w1giv_core::wsjtx::slot::band_of(s.dial_hz)),
+            dx: st.map_or_else(String::new, |s| s.dx_call.clone()),
+            tx: st.map_or_else(String::new, |s| s.tx_message.trim().to_string()),
+            tx_on: st.is_some_and(|s| s.tx_enabled),
+            transmitting: st.is_some_and(|s| s.transmitting),
+            since_click: (self.replied_at.is_finite() && self.replied_at > 0.0)
+                .then_some(now - self.replied_at),
+            ..Default::default()
+        }
+    }
+
+    /// What is to be kept since the last time: what was pressed or done, and the notices the log does not have.
+    pub fn take_acted(&mut self, now: f64) -> Vec<crate::digital::actions::Action> {
+        let mut out = std::mem::take(&mut self.acted);
+        for k in 0..self.slots.len() {
+            let i = &self.slots[k].inst;
+            let n = (i.noted - self.slots[k].noted.min(i.noted)) as usize;
+            if n == 0 {
+                continue;
+            }
+            for x in i.notices.iter().take(n).rev() {
+                out.push(crate::digital::actions::Action {
+                    at: x.at,
+                    result: x.text.clone(),
+                    source: x
+                        .level
+                        .map_or_else(String::new, |l| format!("{l:?}").to_lowercase()),
+                    ..self.action(Some(k), now, "notice")
+                });
+            }
+            self.slots[k].noted = self.slots[k].inst.noted;
+        }
+        out
     }
 
     pub fn note(&mut self, k: usize, now: f64, text: impl Into<String>, level: Option<Level>) {
@@ -583,6 +640,11 @@ impl Inner {
                 self.note(k, cx.now, text, Some(Level::Warn));
             }
             return Err(why);
+        }
+        // the operator's Halt and its repeats are one line (`halt_all`)
+        if matches!(o, Outgoing::HaltTx { .. }) && cx.now - self.halted_at > 2000.0 {
+            let a = self.action(Some(k), cx.now, "stop");
+            self.acted.push(a);
         }
         if keys {
             self.slots[k].inst.keyed_at = Some(cx.now);

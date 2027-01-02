@@ -419,6 +419,8 @@ pub struct Instance {
     pub stops: u32,
     pub notice: Option<Notice>,
     pub notices: Vec<Notice>,
+    /// How many there have been in all: the log keeps every one (`digital::actions`).
+    pub noted: u64,
     pub sent: Vec<Sent>,
     /// The dial and the mode the last of `sent` went out on.
     pub sent_on: Option<(f64, String)>,
@@ -497,6 +499,7 @@ impl Instance {
         };
         self.notice = Some(n.clone());
         self.notices.insert(0, n);
+        self.noted += 1;
         self.notices.truncate(MAX_NOTICES);
     }
 

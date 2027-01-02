@@ -160,7 +160,7 @@ fn Panel(info: CallInfo, path: String) -> impl IntoView {
     let band_name = mhz.and_then(band_of_mhz);
     let halt = move |_| {
         spawn_local(async move {
-            match api::wsjtx::halt("", false).await {
+            match api::wsjtx::halt("", false, "call panel").await {
                 Ok(_) => say("Halt TX sent to WSJT-X.", Tone::Tx),
                 Err(e) => say(format!("Halt TX failed: {}", e.message), Tone::Bad),
             }

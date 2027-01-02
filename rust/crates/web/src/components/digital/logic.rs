@@ -1339,3 +1339,205 @@ pub fn recent_periods(inst: &WInstance) -> (Vec<String>, Vec<WDecode>, Vec<WSent
         .collect();
     (periods, recent, sent)
 }
+
+// ── the list holds still ──
+/// A row in its place: `tall` is the two-line card of a phone, fixed when the row comes in, so no row changes height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    pub seq: i64,
+    pub tall: bool,
+}
+/// One period as the list would show it now.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Want {
+    pub u: String,
+    /// The rows the filters pass, best first.
+    pub rows: Vec<Place>,
+    /// Every decode of the period still on the page, whatever the filters say.
+    pub there: Vec<i64>,
+    /// How many of our own transmissions it holds.
+    pub sent: usize,
+}
+/// One period as the list shows it.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Laid {
+    pub u: String,
+    pub rows: Vec<Place>,
+    pub sent: usize,
+}
+/// All of it in the order wanted now.
+pub fn lay_out(want: &[Want]) -> Vec<Laid> {
+    want.iter()
+        .filter(|w| !w.rows.is_empty() || w.sent > 0)
+        .map(|w| Laid {
+            u: w.u.clone(),
+            rows: w.rows.clone(),
+            sent: w.sent,
+        })
+        .collect()
+}
+/// A period with decodes that the list does not show yet has come in: the one moment the whole list is laid out anew.
+pub fn arrived(old: &[Laid], want: &[Want]) -> bool {
+    want.iter()
+        .find(|w| !w.rows.is_empty())
+        .is_some_and(|w| !old.iter().any(|o| o.u == w.u && !o.rows.is_empty()))
+}
+/// Until the next period comes in every row stays where it is: what is decoded late goes under its period, and a row
+/// the filters would now hide waits for the next layout. Our own transmissions are not put in here either (see
+/// `sent_since`).
+pub fn settle(old: &[Laid], want: &[Want]) -> Vec<Laid> {
+    old.iter()
+        .filter_map(|o| {
+            let w = want.iter().find(|w| w.u == o.u)?;
+            let mut rows: Vec<Place> = o
+                .rows
+                .iter()
+                .copied()
+                .filter(|r| w.there.contains(&r.seq))
+                .collect();
+            for r in &w.rows {
+                if !rows.iter().any(|x| x.seq == r.seq) {
+                    rows.push(*r);
+                }
+            }
+            let sent = o.sent.min(w.sent);
+            (!rows.is_empty() || sent > 0).then(|| Laid {
+                u: o.u.clone(),
+                rows,
+                sent,
+            })
+        })
+        .collect()
+}
+/// Our newest transmission that the layout has no line for: the header of the newest period says it.
+pub fn sent_since<'a>(laid: &[Laid], sent: &'a [WSent]) -> Option<&'a WSent> {
+    let shown: usize = laid.iter().map(|l| l.sent).sum();
+    (sent.len() > shown).then(|| sent.last()).flatten()
+}
+
+/// A station that answered our CQ and never sent a grid: the operator's own rule hides such calls ("no randoms",
+/// 2026-12-17), but these followed his CQ, so they show in gray and a click answers them (his choice, 2027-01-02).
+/// Nothing answers them by itself. Newest first.
+pub fn gridless_callers(inst: &WInstance, max_ms: f64, now: f64) -> Vec<WDecode> {
+    let p = inst.period() * 1000.0;
+    let Some(band) = inst.band.as_deref().filter(|b| !b.is_empty()) else {
+        return vec![];
+    };
+    let since = inst.band_since.as_deref().map(ms).filter(|s| s.is_finite());
+    let cqs: Vec<f64> = inst
+        .sent
+        .iter()
+        .filter(|s| starts_cq(&s.message.trim().to_uppercase()))
+        .map(|s| period_start(&s.utc, now))
+        .collect();
+    let dx = bare(
+        inst.status
+            .as_ref()
+            .map(|s| s.dx_call.as_str())
+            .unwrap_or(""),
+    );
+    let mine: Vec<&WDecode> = inst
+        .decodes
+        .iter()
+        .filter(|d| {
+            d.to_me
+                && d.no_grid
+                && !d.dupe
+                && !d.old()
+                && d.call.as_deref().is_some_and(|c| !c.is_empty())
+                && d.band.as_deref() == Some(band)
+                && since.is_none_or(|s| ms(&d.at) >= s)
+                && now - ms(&d.at) < max_ms
+        })
+        .collect();
+    let mut out: Vec<WDecode> = vec![];
+    for d in mine.iter().rev() {
+        let c = bare(d.call());
+        if c == dx || out.iter().any(|x| bare(x.call()) == c) {
+            continue;
+        }
+        // one of its calls came in the two periods after a CQ of ours
+        let answered_cq = mine.iter().filter(|x| bare(x.call()) == c).any(|x| {
+            let at = period_start(&x.utc, now);
+            cqs.iter().any(|q| at > *q && at - q < 2.5 * p)
+        });
+        if answered_cq {
+            out.push((*d).clone());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod still_tests {
+    use super::*;
+    fn w(u: &str, rows: &[i64], there: &[i64], sent: usize) -> Want {
+        Want {
+            u: u.into(),
+            rows: rows
+                .iter()
+                .map(|s| Place {
+                    seq: *s,
+                    tall: true,
+                })
+                .collect(),
+            there: there.iter().chain(rows).copied().collect(),
+            sent,
+        }
+    }
+    fn seqs(l: &[Laid]) -> Vec<(String, Vec<i64>, usize)> {
+        l.iter()
+            .map(|g| (g.u.clone(), g.rows.iter().map(|r| r.seq).collect(), g.sent))
+            .collect()
+    }
+    #[test]
+    fn a_late_decode_goes_under_its_period_and_nothing_is_sorted_again() {
+        let old = lay_out(&[w("15", &[3, 1, 2], &[], 0), w("00", &[9], &[], 0)]);
+        let want = [w("15", &[7, 2, 3, 1], &[], 0), w("00", &[9], &[], 0)];
+        assert!(!arrived(&old, &want));
+        assert_eq!(
+            seqs(&settle(&old, &want)),
+            vec![
+                ("15".into(), vec![3, 1, 2, 7], 0),
+                ("00".into(), vec![9], 0)
+            ]
+        );
+    }
+    #[test]
+    fn a_row_the_filters_drop_stays_until_the_next_period_and_a_cleared_one_goes() {
+        let old = lay_out(&[w("15", &[3, 1, 2], &[], 0)]);
+        assert_eq!(
+            seqs(&settle(&old, &[w("15", &[2], &[3], 0)])),
+            vec![("15".into(), vec![3, 2], 0)]
+        );
+        assert!(settle(&old, &[w("15", &[], &[], 0)]).is_empty());
+        assert!(settle(&old, &[]).is_empty());
+    }
+    #[test]
+    fn our_transmission_moves_nothing_until_the_next_period() {
+        let old = lay_out(&[w("15", &[3], &[], 0)]);
+        let want = [w("30", &[], &[], 1), w("15", &[3], &[], 0)];
+        assert!(!arrived(&old, &want));
+        let now = settle(&old, &want);
+        assert_eq!(seqs(&now), vec![("15".into(), vec![3], 0)]);
+        let sent = [WSent {
+            utc: "30".into(),
+            message: "K1ABC N0CALL DM79".into(),
+            ..Default::default()
+        }];
+        assert!(sent_since(&now, &sent).is_some());
+        let next = [
+            w("45", &[8], &[], 0),
+            w("30", &[], &[], 1),
+            w("15", &[3], &[], 0),
+        ];
+        assert!(arrived(&now, &next));
+        assert!(sent_since(&lay_out(&next), &sent).is_none());
+    }
+    #[test]
+    fn the_first_rows_of_a_period_are_an_arrival() {
+        assert!(arrived(&[], &[w("15", &[1], &[], 0)]));
+        assert!(!arrived(&[], &[w("15", &[], &[], 1)]));
+        assert!(!arrived(&[], &[]));
+    }
+}

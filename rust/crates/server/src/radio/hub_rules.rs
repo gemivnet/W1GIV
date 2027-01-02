@@ -106,6 +106,7 @@ impl Inner {
                 self.slots.push(Slot {
                     inst,
                     listed: true,
+                    noted: 0,
                     swr: None,
                 });
                 self.crowd_note(&address, now);

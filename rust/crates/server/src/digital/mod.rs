@@ -16,6 +16,7 @@
 //! [`kept::retry_kept`], which asks the hub who has signed off. Their 73 heard: [`kept::got_73`]. Logged by hand:
 //! [`kept::drop_await`] first.
 
+pub mod actions;
 pub mod advice;
 pub mod awards;
 pub mod bands;

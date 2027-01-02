@@ -227,7 +227,7 @@ pub fn Palette(#[prop(into)] open: Signal<bool>, on_close: Callback<()>) -> impl
             }
             Act::Halt => {
                 spawn_local(async move {
-                    match api::wsjtx::halt("", false).await {
+                    match api::wsjtx::halt("", false, "search box").await {
                         Ok(_) => say("Halt TX sent to WSJT-X.", Tone::Tx),
                         Err(e) => say(format!("Halt TX failed: {}", e.message), Tone::Bad),
                     }

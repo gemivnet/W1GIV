@@ -386,12 +386,20 @@ pub async fn unqueue(id: &str) -> ApiResult<()> {
     send_ok("/api/wsjtx/unqueue", json!({ "id": id })).await
 }
 /// Halt TX: the one call that must always work.
-pub async fn halt(id: &str, auto_only: bool) -> ApiResult<Value> {
+/// `by`: what sent it (the button, Esc...), for the record.
+pub async fn halt(id: &str, auto_only: bool, by: &str) -> ApiResult<Value> {
     post(
         "/api/wsjtx/halt",
-        &json!({ "id": id, "autoOnly": auto_only }),
+        &json!({ "id": id, "autoOnly": auto_only, "by": by }),
     )
     .await
+}
+/// Keep a press that sent nothing, and why: nothing else would ever know of it. Not waited for, and never an error.
+pub fn lost_press(id: &str, call: &str, message: &str, why: &str) {
+    let b = json!({ "id": id, "call": call, "message": message, "why": why });
+    leptos::task::spawn_local(async move {
+        let _ = send_json("/api/wsjtx/press", b).await;
+    });
 }
 /// Tells the server someone is at this page (calling CQ again stops without it).
 pub async fn watching() -> ApiResult<()> {

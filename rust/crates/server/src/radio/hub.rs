@@ -193,14 +193,17 @@ impl Hub {
     /// Run a rule under the lock, then what it asked for with no lock held, and wake the timers.
     pub(super) fn with<R>(&self, f: impl FnOnce(&mut Inner, &Ctx, &mut Vec<Effect>) -> R) -> R {
         let mut fx = vec![];
-        let r = {
+        let (r, acted) = {
             let mut i = lk(&self.inner);
             let cx = Ctx::new(&self.app); // under the lock, so times come in order
             let r = f(&mut i, &cx, &mut fx);
             fx.append(&mut i.fx);
-            r
+            (r, i.take_acted(cx.now))
         };
         self.run(fx);
+        for a in acted {
+            crate::digital::record::record_action(&self.app, a);
+        }
         self.wake();
         r
     }
@@ -236,11 +239,17 @@ impl Hub {
 
     /// The Halt button. Waits for nothing: what it stopped says how it ended through [`Halted::ends`].
     pub fn halt(&self, auto_only: bool) -> Halted {
+        self.halt_by(auto_only, "server")
+    }
+
+    /// [`Hub::halt`], with what sent it for the record.
+    pub fn halt_by(&self, auto_only: bool, by: &str) -> Halted {
         self.press_halt();
         // seen before anything stops: whether a picture is going out
         let picture = super::sstv_send::picture_on_air(&self.app);
         let (done, ends) = std::sync::mpsc::channel();
         let (sent, none, elsewhere, flooded) = self.with(|i, cx, _| {
+            i.halt_by = by.to_string();
             let sent = i.halt_all(cx, auto_only);
             for f in &mut i.fx {
                 if let Effect::RadioHalt { done: d, .. } = f {

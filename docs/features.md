@@ -55,6 +55,10 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
     - Each caller's first name, location and distance from your grid, looked up in the background and cached.
     - Rows sorted by worth: calls to you, then must, worth a try, plain, skip and busy, then by the chance of an
       answer, then by audio frequency.
+    - The list holds still: it is sorted once, when a period's first decodes come in, and no row changes place until the
+      next period. Late decodes go under their period, your own transmission is named in the newest header, and when
+      something is added above the row under the pointer the page scrolls by as much.
+    - One line per station, all the same height (two-line cards on a phone).
     - Colours: light red for calls to you, blue for must; everything else is plain, and a tail-end carries a "Tail" tag.
     - Signal bars, 1 to 4, beside each dB figure: a bar is added at -14, -9 and -2 dB.
 - **Dupes never listed**: a station already in the log on this band in a data mode (FT8 and FT4 count together) is
@@ -68,12 +72,23 @@ WSJT-X keeps decoding and transmitting; the Digital page in the browser does eve
   CQ or ends a contact with someone (no tail-ending it), is left out of the Calling you bar and Call next, and is never
   answered by itself. Its other rows still show, and the station you are working always does.
 - **Calling you bar**: every station that called you on this band in the last 10 minutes, with SNR and age, in a
-  fixed-height bar that stays put while the list scrolls. A click answers.
+  fixed-height bar that stays put while the list scrolls. A click answers. Nobody in it changes place while the pointer
+  is over it, and the station called next is named there.
+    - A station that answers your CQ without ever having sent a grid is there in gray, marked "no grid sent". A click
+      answers it; nothing answers it by itself.
 - **Click to answer**
-    - A click on a CQ or a call to you answers it, the way a double-click in WSJT-X would.
+    - A click anywhere on the row of a CQ or a call to you answers it, the way a double-click in WSJT-X would. The
+      magnifying glass at its left end looks the station up.
+    - A press counts for the station that was under the pointer when the button went down, whatever the list does before
+      it comes up. For 0.3 s after a new period has come in a press sends nothing and says so.
+      So does one let go away from the row, and a finger held for more than 0.7 s. A tap that stops a scrolling page
+      answers nobody.
     - The row shows the seconds left to answer in this slot, or "answer next" when it is too late.
     - An answer more than a third of the way into the slot waits for the next one (a late start is allowed up to 1.5 s
       on FT8 and 0.75 s on FT4), and the page says so.
+- **A record of every press** (Rust server): the station a click named and what came of it, presses that sent nothing and
+  why, every Halt with what sent it and what was on the air, and every notice are kept in the log database, in the table
+  `digital_actions`. It stays on your server.
 - **Tail-end calls**: a station that sends RR73 or 73 to someone else, and has sent its grid on the air, is offered as
   "call next" for 75 seconds (hidden with Hide tailing on).
 - **Call when free**: a CQ station that started working someone else shows "working K1ABC" and a click queues it.
