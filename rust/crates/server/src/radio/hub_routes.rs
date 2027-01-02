@@ -53,6 +53,7 @@ pub enum Route {
     Configuration,
     Halt,
     Unqueue,
+    Press,
     StopCq,
     Freetext,
     Boost,
@@ -89,6 +90,7 @@ pub fn route(method: &Method, path: &str) -> Option<Route> {
         "/api/wsjtx/configuration" if post => Route::Configuration,
         "/api/wsjtx/halt" if post => Route::Halt,
         "/api/wsjtx/unqueue" if post => Route::Unqueue,
+        "/api/wsjtx/press" if post => Route::Press,
         "/api/wsjtx/stop-cq" if post => Route::StopCq,
         "/api/wsjtx/freetext" if post => Route::Freetext,
         "/api/wsjtx/boost" if post => Route::Boost,
@@ -247,27 +249,34 @@ async fn halt(hub: Arc<Hub>, asked: Asked, req: Request<Body>) -> Response {
         .ok()
         .and_then(Result::ok)
         .unwrap_or_default();
-    let auto_only =
-        jsutil::js_value(&String::from_utf8_lossy(&body)).is_some_and(|v| v["autoOnly"] == true);
+    let said = jsutil::js_value(&String::from_utf8_lossy(&body));
+    let auto_only = said.as_ref().is_some_and(|v| v["autoOnly"] == true);
+    let by: String = said
+        .as_ref()
+        .and_then(|v| v["by"].as_str())
+        .unwrap_or("")
+        .chars()
+        .take(40)
+        .collect();
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let h = hub.clone();
+    let (h, by2) = (hub.clone(), by.clone());
     let spawned = std::thread::Builder::new()
         .name("wsjtx-halt".into())
         .spawn(move || {
-            let _ = tx.send(halted(&h, auto_only));
+            let _ = tx.send(halted(&h, auto_only, &by2));
         });
     let done = match spawned {
         Ok(_) => rx
             .await
             .unwrap_or_else(|_| failed("the Halt could not be carried out")),
         // no thread to be had: here and now
-        Err(_) => halted(&hub, auto_only),
+        Err(_) => halted(&hub, auto_only, &by),
     };
     finish(&asked, reply(done))
 }
 
-fn halted(hub: &Hub, auto_only: bool) -> R {
-    let h = hub.halt(auto_only);
+fn halted(hub: &Hub, auto_only: bool, by: &str) -> R {
+    let h = hub.halt_by(auto_only, by);
     if let Err(e) = &h.sent {
         return failed(e.clone());
     }
@@ -427,14 +436,37 @@ impl Hub {
                     i.send_bytes(k, &bytes).or_else(failed)
                 })
             }
-            Route::Unqueue => self.packet_route(b, |i, k| {
-                i.slots[k].inst.queued = None;
-                Ok(())
+            Route::Unqueue => self.with(|i, cx, _| {
+                let k = target(i, b)?;
+                let was = i.slots[k].inst.queued.take();
+                let mut a = i.action(Some(k), cx.now, "unqueue");
+                a.call = was.map_or_else(String::new, |q| q.call);
+                i.acted.push(a);
+                Ok(json!({ "ok": true }))
             }),
+            // a press the page sent nothing for: kept, and nothing else
+            Route::Press => {
+                let text =
+                    |k: &str, n: usize| -> String { string(b.get(k)).chars().take(n).collect() };
+                self.with(|i, cx, _| {
+                    let k = i.pick(b.get("id").and_then(Value::as_str));
+                    let mut a = i.action(k, cx.now, "lost");
+                    a.call = text("call", 20);
+                    a.message = text("message", 60);
+                    a.result = text("why", 120);
+                    i.acted.push(a);
+                });
+                Ok(json!({ "ok": true }))
+            }
             Route::StopCq => {
                 let contact = self.with(|i, cx, _| {
                     let k = target(i, b)?;
-                    i.stop_cq(cx, k).or_else(failed)
+                    let a = i.action(Some(k), cx.now, "stop-cq");
+                    i.acted.push(a);
+                    i.halt_by = "Stop CQ".into();
+                    let r = i.stop_cq(cx, k).or_else(failed);
+                    i.halt_by.clear();
+                    r
                 })?;
                 Ok(json!({ "ok": true, "contact": contact }))
             }
@@ -539,8 +571,41 @@ impl Hub {
         }
     }
 
-    /// Answer a decode, as a double-click on it in WSJT-X would.
+    /// [`Hub::answer_click`], kept with the station it named and what came of it.
     fn reply_click(&self, b: &Map<String, Value>, seen: u64) -> R {
+        let (mut a, call) = self.look(|i, cx| {
+            let k = i.pick(b.get("id").and_then(Value::as_str));
+            let seq = number(b.get("seq"));
+            #[allow(clippy::cast_precision_loss)]
+            let call = k.and_then(|k| {
+                let d = i.slots[k]
+                    .inst
+                    .decodes
+                    .iter()
+                    .find(|x| x.seq as f64 == seq)?;
+                d.call.clone()
+            });
+            (i.action(k, cx.now, "click"), call)
+        });
+        let r = self.answer_click(b, seen);
+        a.call = call.unwrap_or_default();
+        a.message = string(b.get("message")).chars().take(60).collect();
+        a.result = match &r {
+            Ok(v) if v["queued"].is_object() => match v["queued"]["with"].as_str() {
+                Some(w) => format!("queued: they work {w}"),
+                None => "queued: after the contact under way".into(),
+            },
+            Ok(v) if v["next"] == true => "goes out in the next slot".into(),
+            Ok(_) => "sent".into(),
+            Err(No::Refused(m)) => format!("refused: {m}"),
+            Err(No::Status(_, m)) => format!("failed: {m}"),
+        };
+        digital::record::record_action(&self.app, a);
+        r
+    }
+
+    /// Answer a decode, as a double-click on it in WSJT-X would.
+    fn answer_click(&self, b: &Map<String, Value>, seen: u64) -> R {
         // an acceptance or a class changed a moment ago counts for this click
         self.refresh_env();
         let seq = number(b.get("seq"));
@@ -623,6 +688,11 @@ impl Hub {
             }
             if send {
                 i.clicked(cx, k);
+            }
+            if send {
+                let mut a = i.action(Some(k), cx.now, if text.starts_with("CQ ") { "cq" } else { "text" });
+                a.message = text.clone();
+                i.acted.push(a);
             }
             if send && text.starts_with("CQ ") {
                 i.slots[k].inst.run = None;

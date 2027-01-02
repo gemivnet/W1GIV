@@ -22,6 +22,7 @@
 use crate::components::ss::Dot;
 use crate::{
     api::{
+        ApiResult,
         digital::{self, Best, QsoStrip},
         wsjtx::{self, WDecode, WInstance, WPending, WStatus, waits_for_next},
     },
@@ -30,7 +31,7 @@ use crate::{
         digital::{
             act,
             alerts::*,
-            band_activity::{BandActivity, use_filters},
+            band_activity::{BandActivity, Nothing, Picked, use_filters},
             bar::ActionBar,
             css::DIGITAL_CSS,
             held::{Held, Setup, StartWsjtx},
@@ -393,6 +394,13 @@ pub fn Digital() -> impl IntoView {
         let (s, at) = last_sent.get_value();
         s == seq && now_ms() - at < 1500.0
     };
+    // what did not go out may be pressed again at once
+    let failed = move |r: ApiResult<Option<Option<String>>>| {
+        if r.is_err() {
+            last_sent.set_value((-1, 0.0));
+        }
+        r
+    };
     let reply_with = move |seq: i64, call: String, message: String, said: String| {
         let Some(i) = inst.get_untracked() else {
             return;
@@ -405,7 +413,7 @@ pub fn Digital() -> impl IntoView {
         // the server queues it when our contact is still going on, which this page may not know yet
         let id = i.id.clone();
         act(
-            async move { wsjtx::reply(&id, seq, &message, false).await },
+            async move { failed(wsjtx::reply(&id, seq, &message, false).await) },
             move |r| {
                 if r.is_some() {
                     format!("{call} is next: called when your contact is over.")
@@ -415,15 +423,40 @@ pub fn Digital() -> impl IntoView {
             },
         );
     };
-    let answer = Callback::new(move |seq: i64| {
+    // a press that sends nothing always says so, and the server keeps it
+    let sent_nothing = move |p: &Picked, why: &str, said: String| {
+        let id = inst.get_untracked().map(|i| i.id).unwrap_or_default();
+        wsjtx::lost_press(&id, &p.call, &p.message, why);
+        say(said, Tone::Info);
+    };
+    let answer = Callback::new(move |p: Picked| {
         let Some(i) = inst.get_untracked() else {
             return;
         };
         let dv = derived.get_untracked();
-        let Some(d) = i.decodes.iter().find(|x| x.seq == seq).cloned() else {
+        // the numbers start again with the server: the message has to be the one pressed
+        let Some(d) = i
+            .decodes
+            .iter()
+            .find(|x| x.seq == p.seq && x.message == p.message)
+            .cloned()
+        else {
+            sent_nothing(
+                &p,
+                "gone from the list",
+                format!("{} is gone from the list, so nothing was sent.", p.call),
+            );
             return;
         };
         let Some(act_kind) = row_action(&d, &row_ctx(&i, now_ms(), dv.stalled.as_deref())) else {
+            sent_nothing(
+                &p,
+                "no longer to be answered",
+                format!(
+                    "{} can no longer be answered there, so nothing was sent.",
+                    p.call
+                ),
+            );
             return;
         };
         let busy = dv.busy.clone();
@@ -440,7 +473,7 @@ pub fn Digital() -> impl IntoView {
             let call = d.call().to_string();
             let (id, msg, dseq) = (i.id.clone(), d.message.clone(), d.seq);
             act(
-                async move { wsjtx::reply(&id, dseq, &msg, queue).await },
+                async move { failed(wsjtx::reply(&id, dseq, &msg, queue).await) },
                 move |r| {
                     let w = r.clone().flatten();
                     if queue {
@@ -461,6 +494,12 @@ pub fn Digital() -> impl IntoView {
             return;
         }
         if !guarded(&bare(d.call())) {
+            wsjtx::lost_press(
+                &i.id,
+                &p.call,
+                &p.message,
+                &format!("asked to click again to drop {}", busy.unwrap_or_default()),
+            );
             return;
         }
         let when = if waits_for_next(&d.utc, i.period(), now_ms()) {
@@ -476,11 +515,19 @@ pub fn Digital() -> impl IntoView {
         };
         reply_with(d.seq, call, d.message.clone(), said);
     });
-    let halt = Callback::new(move |_: ()| {
+    // from the passband and the strip, which know only the number
+    let answer_seq = Callback::new(move |seq: i64| {
+        let d = inst.with_untracked(|i| i.as_ref()?.decodes.iter().find(|x| x.seq == seq).cloned());
+        if let Some(d) = d {
+            answer.run(Picked::of(&d));
+        }
+    });
+    let halt = Callback::new(move |by: &'static str| {
         armed.set(None);
+        last_sent.set_value((-1, 0.0));
         let id = inst.get_untracked().map(|i| i.id).unwrap_or_default();
         spawn_local(async move {
-            match wsjtx::halt(&id, false).await {
+            match wsjtx::halt(&id, false, by).await {
                 Ok(_) => say("Halt TX sent to WSJT-X.", Tone::Info),
                 Err(e) => say(
                     format!(
@@ -550,11 +597,31 @@ pub fn Digital() -> impl IntoView {
             format!("{c} logged.")
         });
     });
-    let on_moved = Callback::new(move |_: ()| {
-        say(
-            "The list moved just as you clicked, so nothing was sent.",
-            Tone::Info,
-        )
+    let on_nothing = Callback::new(move |(p, why): (Picked, Nothing)| {
+        let c = &p.call;
+        let (why, said) = match why {
+            Nothing::Moved => (
+                "the list had just moved",
+                format!(
+                    "The list moved just as you clicked {c}, so nothing was sent. Click again."
+                ),
+            ),
+            Nothing::Away => (
+                "let go somewhere else",
+                format!("You let go away from {c}, so nothing was sent."),
+            ),
+            Nothing::Long => (
+                "held too long",
+                format!("You held {c} too long for a tap, so nothing was sent. Tap it again."),
+            ),
+        };
+        sent_nothing(&p, why, said);
+    });
+    let on_unqueue = Callback::new(move |call: String| {
+        let id = inst.get_untracked().map(|i| i.id).unwrap_or_default();
+        act(async move { wsjtx::unqueue(&id).await }, move |_| {
+            format!("{call} is no longer next.")
+        });
     });
 
     // ── keyboard ──
@@ -577,7 +644,7 @@ pub fn Digital() -> impl IntoView {
             return;
         }
         if key == "Escape" && !e.repeat() && closest(".dg-bar") && !one("dialog[open], .dg-pop") {
-            halt.run(());
+            halt.run("Esc");
             return;
         }
         if closest(
@@ -598,7 +665,7 @@ pub fn Digital() -> impl IntoView {
         }
         if key == "Escape" {
             if !e.repeat() {
-                halt.run(());
+                halt.run("Esc");
             }
             return;
         }
@@ -817,11 +884,6 @@ pub fn Digital() -> impl IntoView {
     let has_pending = Memo::new(move |_| !pending.get().is_empty());
     let has_advice = Memo::new(move |_| advice.get().is_some());
     let has_status = Memo::new(move |_| st.get().is_some());
-    let queued = Memo::new(move |_| {
-        inst.get()
-            .and_then(|i| i.queued)
-            .map(|q| (q, derived.get().busy))
-    });
     let mode_now = Memo::new(move |_| st.get().map(|s| s.mode).unwrap_or_default());
     let heard_key = Memo::new(move |_| {
         (
@@ -840,7 +902,11 @@ pub fn Digital() -> impl IntoView {
                     <Seg label="WSJT-X instance" value=Signal::derive(move || inst.get().map(|i| i.id).unwrap_or_default()) options={inst_ids.get().into_iter().map(|i| (i.clone(), i)).collect::<Vec<_>>()} on_change=Callback::new(move |v| pick.set(Some(v))) />
                 })}
                 <Seg label="Detail" value=Signal::derive(move || if advanced.get() { "a".to_string() } else { "s".to_string() }) options=pairs(&[("s", "Simple"), ("a", "Advanced")]) on_change=toggle_advanced />
-                <div style="flex: 1"></div>
+                // takes only the room that is left: a sound that is named must not wrap the header and move the list
+                <div style="flex: 1 1 0; min-width: 0; display: flex; justify-content: flex-end; overflow: hidden">
+                {move || { let s = alerts.said.get(); s.first().cloned().filter(|x| !narrow.get() && now.get() - x.at < 120_000.0).map(|x| view! {
+                    <span class=if x.kind == AlertKind::Problem { "ss-tag ss-bad" } else { "ss-tag ss-info" } title=format!("The last sound: {}", x.kind.sound().to_lowercase()) style="min-width: 0; max-width: 420px; overflow: hidden; text-overflow: ellipsis">{x.text.clone()}</span> }) }}
+                </div>
                 {move || if !ws.err.get().is_empty() {
                     view! { <span class="ss-tag ss-bad" role="alert" title=ws.err.get()>"Server not answering, this is the last it said"</span> }.into_any()
                 } else if let Some(i) = inst.get() {
@@ -849,8 +915,6 @@ pub fn Digital() -> impl IntoView {
                     }
                 } else if data.get().is_some() { view! { <span class="ss-tag">"WSJT-X not linked"</span> }.into_any() } else { ().into_any() }}
                 {move || (!narrow.get()).then(|| view! { <crate::components::rxaudio::RxMeter /> })}
-                {move || { let s = alerts.said.get(); s.first().cloned().filter(|x| !narrow.get() && now.get() - x.at < 120_000.0).map(|x| view! {
-                    <span class=if x.kind == AlertKind::Problem { "ss-tag ss-bad" } else { "ss-tag ss-info" } title=format!("The last sound: {}", x.kind.sound().to_lowercase()) style="min-width: 0; max-width: 420px; overflow: hidden; text-overflow: ellipsis">{x.text.clone()}</span> }) }}
                 <SoundsButton said=alerts.said alerts=alerts audio=audio open=Signal::derive(move || pop.get() == 1) set_open=Callback::new(move |v: bool| pop.set(if v { 1 } else { 0 })) />
                 {move || (!narrow.get()).then(|| view! { <HelpButton open=Signal::derive(move || pop.get() == 2) set_open=Callback::new(move |v: bool| pop.set(if v { 2 } else { 0 })) /> })}
             })}
@@ -858,7 +922,7 @@ pub fn Digital() -> impl IntoView {
         {move || if tab.get() == "sstv" { view! { <SstvTab narrow=narrow /> }.into_any() } else { view! {
             <Confirmations inst=inst />
             <SstvOnBanner on_open=Callback::new(move |_| set_tab.run("sstv".into())) />
-            <ActionBar inst=inst rig=rig bands=Signal::derive(move || advice.get().map(|a| a.bands).unwrap_or_default()) narrow=narrow tries=first_tries suggest=Signal::derive(move || advice.get().and_then(|a| a.power)) on_halt=halt on_cq=call_cq on_stop_cq=stop_cq cq_armed=cq_armed />
+            <ActionBar inst=inst rig=rig bands=Signal::derive(move || advice.get().map(|a| a.bands).unwrap_or_default()) narrow=narrow tries=first_tries suggest=Signal::derive(move || advice.get().and_then(|a| a.power)) on_halt=Callback::new(move |_: ()| halt.run("button")) on_cq=call_cq on_stop_cq=stop_cq cq_armed=cq_armed />
             {move || no_inst.get().then(|| view! { {move || setup_key.get().map(|(port, error, host, last_heard, helper)| view! { <Setup port=port error=error host=host last_heard=last_heard helper=helper /> })} })}
             {move || lost.get().then(|| view! {
                 <section class="ss-panel" role="status" aria-label="WSJT-X not sending" style="padding: 10px 14px; display: flex; flex-direction: column; gap: 6px">
@@ -866,7 +930,7 @@ pub fn Digital() -> impl IntoView {
                     <StartWsjtx />
                 </section> })}
             {move || (has_inst.get() && advanced.get()).then(|| view! {
-                <Passband inst=inst quiet=Signal::derive(move || advice.get().map(|a| a.quiet).unwrap_or_default()) on_pick=answer
+                <Passband inst=inst quiet=Signal::derive(move || advice.get().map(|a| a.quiet).unwrap_or_default()) on_pick=answer_seq
                     answerable=Callback::new(move |d: WDecode| inst.get().is_some_and(|i| row_action(&d, &row_ctx(&i, now.get(), derived.get().stalled.as_deref())).is_some()))
                     can_set_rx=Signal::derive(move || inst.get().is_some_and(|i| i.online))
                     on_set_rx=Callback::new(move |hz: f64| { if let Some(i) = inst.get_untracked() { let id = i.id.clone(); act(async move { wsjtx::configure(&id, serde_json::json!({ "rxDf": hz })).await }, move |_| format!("Rx offset {} Hz.", num(hz))); } }) />
@@ -876,14 +940,9 @@ pub fn Digital() -> impl IntoView {
                     <div class="dg-main">
                         <Strip qso=Signal::derive(move || derived.get().qso) best=best idle=idle note=line narrow=narrow transmitting=Signal::derive(move || st.get().is_some_and(|s| s.transmitting)) tx_on=Signal::derive(move || st.get().is_some_and(|s| s.tx_enabled)) armed=strip_armed
                             on_reply=Callback::new(move |q: QsoStrip| { if let Some(r) = q.rescue.clone() { if guarded(&bare(&q.call)) { let said = format!("Picking the contact with {} back up.", q.call); reply_with(r.seq, q.call.clone(), r.message, said); } } })
-                            on_log=log_it on_dismiss=Callback::new(move |q: QsoStrip| dismissed.set(qso_key(&q))) on_call=Callback::new(move |b: Best| answer.run(b.seq)) />
-                        {move || queued.get().map(|(q, busy)| { view! {
-                            <div class="ss-panel" role="status" style="display: flex; align-items: center; gap: 10px; padding: 8px 12px; font-size: 13px">
-                                <span>"Next: "<b>{q.call.clone()}</b>{format!(", {}.", match (&q.busy_with, &busy) { (Some(w), _) => format!("once they finish with {w}"), (None, Some(b)) => format!("after your contact with {b}"), _ => "in their next free slot".to_string() })}</span>
-                                <div style="flex: 1"></div>
-                                <button type="button" class="ss-btn" on:click=move |_| { let (id, call) = (inst.get_untracked().map(|i| i.id).unwrap_or_default(), q.call.clone()); act(async move { wsjtx::unqueue(&id).await }, move |_| format!("{call} is no longer next.")); }>"Cancel"</button>
-                            </div> } })}
-                        <BandActivity inst=inst advice=advice_sig awards=ws.awards busy=busy_sig stalled=stalled_sig armed=Signal::derive(move || armed_now.get()) advanced=advanced narrow=narrow radio_down=radio_down filters=filters on_pick=answer on_moved=on_moved />
+                            on_log=log_it on_dismiss=Callback::new(move |q: QsoStrip| dismissed.set(qso_key(&q))) on_call=Callback::new(move |b: Best| answer_seq.run(b.seq))
+                            on_changed=Callback::new(move |b: Best| { let p = Picked { seq: b.seq, message: String::new(), call: b.call.clone() }; sent_nothing(&p, "the button had just changed", format!("The button changed to {} just as you clicked, so nothing was sent. Click again.", b.call)); }) />
+                        <BandActivity inst=inst advice=advice_sig awards=ws.awards busy=busy_sig stalled=stalled_sig armed=Signal::derive(move || armed_now.get()) advanced=advanced narrow=narrow radio_down=radio_down filters=filters on_pick=answer on_nothing=on_nothing on_unqueue=on_unqueue />
                     </div>
                     <div class="dg-side">
                         {move || has_pending.get().then(|| view! { <Held list=pending reload=load_pending /> })}

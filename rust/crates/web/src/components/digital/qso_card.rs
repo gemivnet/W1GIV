@@ -109,7 +109,7 @@ pub fn QsoCard(
                 </details> })}
             <Meter inst=inst data=data />
             <div style=row>
-                <button class="ss-btn" style="box-shadow: inset 0 0 0 1px var(--line-strong)" on:click=move |_| { let id = id(); act(async move { halt(&id, true).await }, |_| "Auto TX turned off in WSJT-X. A transmission under way finishes.".into()); } title="No more transmissions after this one">"Stop auto TX"</button>
+                <button class="ss-btn" style="box-shadow: inset 0 0 0 1px var(--line-strong)" on:click=move |_| { let id = id(); act(async move { halt(&id, true, "Stop auto TX").await }, |_| "Auto TX turned off in WSJT-X. A transmission under way finishes.".into()); } title="No more transmissions after this one">"Stop auto TX"</button>
                 <button class="ss-btn" disabled=move || !inst.get().is_some_and(|i| i.online) || !st.get().is_some_and(|s| s.dial_hz != 0.0) title="Posts one spot of your signal (dial plus audio offset) to the DX cluster: at most once per band every 15 minutes"
                     on:click=move |_| {
                         let Some(s) = st.get_untracked() else { return };

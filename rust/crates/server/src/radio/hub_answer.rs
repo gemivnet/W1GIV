@@ -686,6 +686,24 @@ impl Inner {
     /// could not be sent (the others went, and the repeats are armed).
     pub fn halt_all(&mut self, cx: &Ctx, auto: bool) -> Result<(), String> {
         self.settle_times(cx.now);
+        let by = std::mem::take(&mut self.halt_by);
+        let on = self.listed();
+        for k in on
+            .iter()
+            .copied()
+            .map(Some)
+            .chain(on.is_empty().then_some(None))
+        {
+            let mut a = self.action(k, cx.now, "halt");
+            a.source = by.clone();
+            a.result = if auto {
+                "after this transmission"
+            } else {
+                "at once"
+            }
+            .into();
+            self.acted.push(a);
+        }
         self.halted_at = cx.now;
         self.halts += 1;
         self.forget_future(cx.now);

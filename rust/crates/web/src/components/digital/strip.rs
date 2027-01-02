@@ -52,6 +52,8 @@ pub fn Strip(
     on_log: Callback<String>,
     on_dismiss: Callback<QsoStrip>,
     on_call: Callback<Best>,
+    /// The button had just changed: nothing is sent for this one.
+    on_changed: Callback<Best>,
 ) -> impl IntoView {
     // the best call changes by itself: not under the pointer, and a click right after a change counts for nothing
     let hold: RwSignal<Option<Best>> = RwSignal::new(None);
@@ -172,7 +174,7 @@ pub fn Strip(
                                 let go = ((stalled_now || (q.stage == "done" && q.can_log)) && !tx_on.get()).then(|| { let q2 = q.clone(); view! { <button class="ss-btn" title="Stop showing this contact" on:click=move |_| on_dismiss.run(q2.clone())>"Let it go"</button> } });
                                 view! { {armed_chip}{rescue}{log}{go} }.into_any()
                             }
-                            None => shown.get().map(|s| { let s2 = s.clone(); view! { <button class="ss-btn ss-btn-primary" on:click=move |_| { if settled() && now_ms() - changed_at.get_value() > 400.0 { on_call.run(s2.clone()); } }>{format!("Call {}", s.call)}</button> } }).into_any(),
+                            None => shown.get().map(|s| { let s2 = s.clone(); view! { <button class="ss-btn ss-btn-primary" on:click=move |_| { if settled() && now_ms() - changed_at.get_value() > 400.0 { on_call.run(s2.clone()); } else { on_changed.run(s2.clone()); } }>{format!("Call {}", s.call)}</button> } }).into_any(),
                         }
                     }}
                 </div>

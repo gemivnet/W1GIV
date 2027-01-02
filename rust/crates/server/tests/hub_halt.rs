@@ -339,3 +339,74 @@ async fn a_halt_drops_a_move_of_the_tx_frequency() {
     assert!(told.get("txDf").is_none(), "{told}");
     assert_eq!(clicked.await.unwrap().0, 200);
 }
+
+/// Every press is kept with what it named and what came of it, and a Halt with what sent it. None waits for the log:
+/// here another writer holds it from before the first press until after the Halt has gone out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_was_pressed_is_kept_and_a_held_log_holds_up_no_halt() {
+    if skip() {
+        return;
+    }
+    let o = heard(&[]).await;
+    let held = rusqlite::Connection::open(&o.db).unwrap();
+    held.execute_batch("BEGIN IMMEDIATE").unwrap();
+    ok(
+        &o,
+        "/api/wsjtx/press",
+        json!({"call": "K1ABC", "message": "CQ K1ABC FN42", "why": "the list had just moved"}),
+    )
+    .await;
+    assert_ne!(click(&o, 999).await.0, 200);
+    let started = std::time::Instant::now();
+    ok(&o, "/api/wsjtx/halt", json!({"by": "button"})).await;
+    o.sent(HALT, 1).await;
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "the Halt waited {:?}",
+        started.elapsed()
+    );
+    held.execute_batch("ROLLBACK").unwrap();
+    let kept = || {
+        o.text(
+            "SELECT group_concat(kind || '/' || call || '/' || source || '/' || result, '; ')
+             FROM (SELECT * FROM digital_actions WHERE kind <> 'notice' ORDER BY id)",
+        )
+    };
+    wait_for("the presses in the log", || kept().contains("halt/")).await;
+    let k = kept();
+    assert!(
+        k.starts_with("lost/K1ABC//the list had just moved; click///refused: "),
+        "{k}"
+    );
+    // the repeats of a Halt are not lines of their own
+    assert!(k.ends_with("; halt//button/at once"), "{k}");
+}
+
+/// A click that goes out names its station, and a notice is kept once however often the page is read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_click_that_goes_out_and_each_notice_are_kept_once() {
+    if skip() {
+        return;
+    }
+    let o = ours(&[], "").await;
+    o.connect(&idle()).await;
+    fresh_slot().await;
+    give(&o, &decode_at("CQ K1ABC FN42", -7, 2200.0)).await;
+    assert_eq!(click(&o, 1).await.0, 200);
+    o.sent(REPLY, 1).await;
+    ok(&o, "/api/wsjtx/halt", json!({"by": "Esc"})).await;
+    let all = || o.text("SELECT count(*) FROM digital_actions WHERE kind = 'halt'");
+    wait_for("the Halt in the log", || all() == "1").await;
+    ticks(&o, 3).await;
+    let view = o.view().await;
+    let inst = &view["instances"][0];
+    assert_eq!(
+        o.text("SELECT call || ' ' || (result <> '') || ' ' || instance FROM digital_actions WHERE kind = 'click'"),
+        format!("K1ABC 1 {}", inst["id"].as_str().unwrap())
+    );
+    let notices = inst["notices"].as_array().map_or(0, Vec::len);
+    assert_eq!(
+        o.text("SELECT count(*) FROM digital_actions WHERE kind = 'notice'"),
+        notices.to_string()
+    );
+}
