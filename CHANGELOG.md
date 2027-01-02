@@ -1,5 +1,13 @@
 # w1giv
 
+## 1.23.1
+
+### Patch Changes
+
+- c146958: Digital: a row that asks "Click again to drop" keeps its height, so the rows below it no longer move up under the pointer
+- c146958: Updated libraries in the Rust programs: aes-gcm 0.11, sha2 0.11 and brotli 9. Passwords and keys saved before still open
+- c146958: A certificate backup that is already installed is counted as installed by the Rust server, instead of being retried and logged as a failure every 6 hours
+
 ## 1.23.0
 
 ### Minor Changes
