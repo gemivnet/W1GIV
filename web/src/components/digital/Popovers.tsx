@@ -25,7 +25,7 @@ export function SoundsButton({ said, settings, set, audio, open, setOpen }: { sa
   const any = ALERT_KINDS.some((k) => settings.on[k]) && settings.volume > 0;
   return (
     <Pop label="Sounds and notifications" open={open} setOpen={setOpen} title="Sounds and notifications"
-      text={!any ? 'Sounds off' : audio === 'locked' ? <span style={{ color: 'var(--warn-ink)' }}>Sounds: click to start</span> : 'Sounds on'}>
+      text={!any ? 'Sounds off' : audio === 'locked' ? <span style={{ color: 'var(--warn-ink)' }}>Sounds on</span> : 'Sounds on'}>
       <b style={{ fontSize: 14 }}>Sounds</b>
       {audio === 'locked' && <div style={{ fontSize: 12, color: 'var(--warn-ink)' }}>The browser holds sound back until you click once anywhere on this page.</div>}
       {audio === 'none' && <div style={{ fontSize: 12, color: 'var(--warn-ink)' }}>This browser cannot play sounds.</div>}
