@@ -1,5 +1,6 @@
 // Contest audit fixes: real WA7BNM calendar titles, the Cabrillo name and header, serials, US and Canadian zones,
 // deletes, WPX prefixes and points, the calendar's stale copy, and station profile warnings. Invented calls only.
+import './fakes/own-tmp.ts';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

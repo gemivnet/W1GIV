@@ -1,5 +1,6 @@
 // What a Halt has to do whatever else goes wrong, and what must not go out after it (review, 2026-12-22). WSJT-X is
 // played by calls to the hub; the clock is set by hand.
+import './fakes/own-tmp.ts';
 import { createServer } from 'node:net';
 import type { AddressInfo, Socket } from 'node:net';
 import { chmodSync, existsSync, mkdtempSync, readFileSync } from 'node:fs';

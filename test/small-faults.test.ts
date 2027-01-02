@@ -1,4 +1,5 @@
 // Small faults found while the server was compared with its Rust port, each with the input that showed it.
+import './fakes/own-tmp.ts';
 import { chmodSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

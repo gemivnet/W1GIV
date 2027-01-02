@@ -1,5 +1,6 @@
 // The notices of the Rust crates: a crate without a license text, or with a license that may not ship, stops the
 // build. Invented crates only.
+import './fakes/own-tmp.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';

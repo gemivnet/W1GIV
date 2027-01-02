@@ -838,7 +838,7 @@ async fn the_typescript_server_reads_what_this_one_wrote_and_wrl_gets_no_damaged
 }
 
 /// TrustedQSL's own words for a .p12 it has installed already (openssl_cert.cpp, 2.8.1), as the helper prints them.
-const DUPLICATE: &str = "result: Duplicate Trusted Root Authority certificate:   Invented Root\nresult: Duplicate Certificate Authority certificate:   Invented CA\nresult: Duplicate Callsign certificate:   N0CALL  DXCC = 291\n";
+const DUPLICATE: &str = "note: Duplicate Trusted Root Authority certificate:   Invented Root\nnote: Duplicate Certificate Authority certificate:   Invented CA\nnote: Duplicate Callsign certificate:   N0CALL  DXCC = 291\n";
 
 #[tokio::test]
 async fn unlike_typescript_a_certificate_installed_before_is_not_tried_for_ever() {
@@ -846,7 +846,7 @@ async fn unlike_typescript_a_certificate_installed_before_is_not_tried_for_ever(
         (DUPLICATE.to_string(), true),
         (
             format!(
-                "{DUPLICATE}result: A newer certificate for this callsign is already installed\n"
+                "{DUPLICATE}note: A newer certificate for this callsign is already installed\n"
             ),
             false,
         ),

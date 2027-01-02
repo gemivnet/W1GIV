@@ -69,9 +69,8 @@ fn held() -> std::sync::MutexGuard<'static, HashMap<(String, String), Held>> {
 
 /// A new holder's id: unlike any other holder's, here or in another container.
 pub fn new_id() -> String {
-    use aes_gcm::aead::rand_core::RngCore;
     let mut b = [0u8; 16];
-    aes_gcm::aead::OsRng.fill_bytes(&mut b);
+    crate::random::fill(&mut b);
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 

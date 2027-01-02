@@ -63,8 +63,9 @@ const Row = memo(function Row(p: RowProps) {
       {p.showDist && <td className="m" style={{ ...small, textAlign: 'right' }} title={p.grid || undefined}>{p.dist}</td>}
       <td><Chips json={p.chips} /></td>
       <td style={{ textAlign: 'right', paddingInline: 6 }}>
-        {p.armed ? <span className="ss-tag dg-armed" role="alert">Click again to drop {p.armed}</span>
-          : p.action ? <span className="ss-tag m" style={{ color, background: 'color-mix(in srgb, var(--surface) 72%, transparent)', fontSize: 11.5 }} title={why}>{label}</span> : null}
+        {/* the label keeps its room under the drop question: a row that shrinks moves the rows under a click */}
+        {p.action && <span className="ss-tag m" style={{ color, background: 'color-mix(in srgb, var(--surface) 72%, transparent)', fontSize: 11.5, visibility: p.armed ? 'hidden' : undefined }} title={why}>{label}</span>}
+        {p.armed && <span className="ss-tag dg-armed" role="alert">Click again to drop {p.armed}</span>}
       </td>
     </tr>
   );
@@ -86,12 +87,11 @@ const Card = memo(function Card(p: RowProps) {
           {chips.length < 2 && <span className="dg-ell" style={{ fontSize: 12, color: dim ? GRAY : 'var(--ink-2)', flex: '1 1 40px' }}>{[p.place || p.name, p.dist].filter(Boolean).join(' · ')}</span>}
         </div>}
       </div>
-      {p.armed ? <span className="ss-tag dg-armed" role="alert">Tap again to drop {p.armed}</span> : (
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-          {p.action && <span className="ss-tag m" style={{ color, background: 'color-mix(in srgb, var(--surface) 75%, transparent)', fontSize: 11.5 }}>{label}</span>}
-          {d.call && !quiet && !p.action && <a className="ss-btn" href={qrzUrl(d.call)} target="_blank" rel="noreferrer" aria-label={`Open ${d.call} on QRZ.com`} onClick={(e) => e.stopPropagation()} style={{ minHeight: 40, padding: '0 8px', fontSize: 11, color: 'var(--muted)' }}>QRZ</a>}
-        </div>
-      )}
+      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+        {p.action && <span className="ss-tag m" style={{ color, background: 'color-mix(in srgb, var(--surface) 75%, transparent)', fontSize: 11.5, visibility: p.armed ? 'hidden' : undefined }}>{label}</span>}
+        {d.call && !quiet && !p.action && <a className="ss-btn" href={qrzUrl(d.call)} target="_blank" rel="noreferrer" aria-label={`Open ${d.call} on QRZ.com`} onClick={(e) => e.stopPropagation()} style={{ minHeight: 40, padding: '0 8px', fontSize: 11, color: 'var(--muted)' }}>QRZ</a>}
+      </div>
+      {p.armed && <span className="ss-tag dg-armed" role="alert">Tap again to drop {p.armed}</span>}
     </div>
   );
 });

@@ -4,8 +4,6 @@
 
 use super::{Fail, R, clock_ms, column, db, real_ms};
 use crate::state::AppState;
-use aes_gcm::aead::OsRng;
-use aes_gcm::aead::rand_core::RngCore;
 use base64::Engine;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
@@ -201,7 +199,7 @@ pub fn helper_refused(app: &AppState, authorization: Option<&str>) -> R<bool> {
 /// `newPairCode`.
 pub fn pair_code(app: &AppState) -> R<Answer> {
     let mut random = [0u8; 8];
-    OsRng.fill_bytes(&mut random);
+    crate::random::fill(&mut random);
     let code: String = random
         .iter()
         .map(|b| char::from(CODE_ALPHABET[usize::from(b & 31)]))
@@ -232,7 +230,7 @@ pub fn pair(app: &AppState, b: &Map<String, Value>) -> R<Answer> {
         .filter(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
         .collect();
     let mut random = [0u8; 32];
-    OsRng.fill_bytes(&mut random);
+    crate::random::fill(&mut random);
     let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random);
     let host = jsutil::slice16(&said(b, "host"), 0, 80);
     let name = jsutil::slice16(jsutil::trim(&said(b, "name")), 0, 60);
