@@ -321,8 +321,9 @@ pub fn cq_tick(
         && inst.answered_utc.as_deref() != Some(d.utc.as_str())
     {
         let call = d.call.clone().unwrap_or_default();
-        let text =
-            format!("{from} did not answer your report and {call} called you: switched to {call}.");
+        let text = format!(
+            "{from} did not answer your 2 reports and {call} called you: switched to {call}."
+        );
         let (d, from) = (d.clone(), from.clone());
         if let Some(r) = &mut inst.run {
             r.dropped.push(from);

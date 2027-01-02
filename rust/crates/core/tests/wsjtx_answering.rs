@@ -370,7 +370,7 @@ fn a_run_gives_a_contact_6_periods_and_calls_cq_outside_our_slot() {
 
 #[test]
 fn a_newer_caller_is_switched_to_only_before_our_next_slot() {
-    let at = |now: f64| {
+    let build = |now: f64, earlier: &[(&str, f64)], tx: bool, until: Option<f64>| {
         let mut i = inst(now);
         i.status = Some(calling("K1ABC", "K1ABC N0CALL -05"));
         sent_last(&mut i, "K1ABC N0CALL -05", T);
@@ -378,10 +378,93 @@ fn a_newer_caller_is_switched_to_only_before_our_next_slot() {
         let mut d = heard("N0CALL W1AW DM65", T + 27_000.0);
         d.utc = i.addressed["W1AW|20M"].utc.clone();
         i.decodes.push(d);
-        newest_caller(&i, &run(), now, |_, _| false).is_some()
+        for (m, t) in earlier.iter().chain(&[("K1ABC N0CALL -05", T)]) {
+            i.sent.push(Sent {
+                utc: String::new(),
+                message: (*m).into(),
+                df: 1500,
+                at: *t,
+            });
+        }
+        if !tx {
+            i.status.as_mut().unwrap().tx_enabled = false;
+        }
+        i.wait = until.map(|until| Wait {
+            dx: "K1ABC".into(),
+            since: T + 12_600.0,
+            until,
+            last: "K1ABC N0CALL -05".into(),
+            replied: false,
+        });
+        i
     };
+    let switches = |i: &Instance, now| newest_caller(i, &run(), now, |_, _| false).is_some();
+    let after_wait =
+        |now, earlier: &[(&str, f64)], tx, until| switches(&build(now, earlier, tx, until), now);
+    let after = |now, earlier: &[(&str, f64)], tx| after_wait(now, earlier, tx, None);
+    let twice = [("K1ABC N0CALL -05", T - 30_000.0)];
+    let after_tries = |until| after_wait(T + 28_000.0, &twice, false, Some(until));
+    let at = |now: f64| after(now, &twice, true);
     assert!(at(T + 27_800.0) && at(T + 29_850.0));
     assert!(!at(T + 27_799.0) && !at(T + 29_851.0));
+    let now = T + 28_000.0;
+    assert!(!after(now, &[], true), "one report is sent again first");
+    assert!(!after(now, &[("CQ N0CALL DM79", T - 30_000.0)], true));
+    assert!(!after(now, &[("K1ABC N0CALL -05", T - 300_000.0)], true));
+    assert!(!after(now, &twice, false), "Tx off, and not by our tries");
+    assert!(
+        after_tries(T + 60_000.0) && !after_tries(now - 1.0),
+        "Tx turned off by our tries: while their answer is waited for"
+    );
+    // tuned away, another mode, a station he queued, or a call of theirs between the two reports
+    type Edit = fn(&mut Instance);
+    let edits: [(bool, Edit); 5] = [
+        (true, |_| {}),
+        (false, |i| i.status.as_mut().unwrap().dial_hz += 101.0),
+        (false, |i| i.status.as_mut().unwrap().mode = "FT4".into()),
+        (false, |i| i.queued = Some(queued(i))),
+        (false, |i| {
+            addressed(i, "K1ABC", "N0CALL K1ABC DM65", T - 3_000.0)
+        }),
+    ];
+    for (n, (want, edit)) in edits.into_iter().enumerate() {
+        for (tx, until) in [(true, None), (false, Some(T + 60_000.0))] {
+            let mut i = build(now, &twice, tx, until);
+            edit(&mut i);
+            assert_eq!(switches(&i, now), want, "case {n}, Tx {tx}");
+        }
+    }
+}
+
+#[test]
+fn a_station_left_for_a_newer_caller_is_answered_when_its_r_report_comes() {
+    // the contact with W1AW has just ended with our RR73
+    let heard_again = |message: &str| {
+        let mut i = inst(T);
+        i.tried.insert("K1ABC|20M".into(), T - 75_000.0);
+        let mut r = run();
+        r.asked_at = T - 60_000.0;
+        r.dropped.push("K1ABC".into());
+        i.run = Some(r);
+        for (m, t) in [
+            ("K1ABC N0CALL -05", T - 75_000.0),
+            ("W1AW N0CALL RR73", T - 27_000.0),
+        ] {
+            i.sent.push(Sent {
+                utc: String::new(),
+                message: m.into(),
+                df: 1500,
+                at: t,
+            });
+        }
+        sent_last(&mut i, "W1AW N0CALL RR73", T - 27_000.0);
+        i.status.as_mut().unwrap().dx_call = "W1AW".into();
+        i.decodes.push(heard(message, T));
+        let yes = answers(&mut i, &env(T - 200_000.0));
+        (yes, i.run.unwrap().left("K1ABC"))
+    };
+    assert_eq!(heard_again("N0CALL K1ABC R-07"), (true, false));
+    assert_eq!(heard_again("N0CALL K1ABC DM65"), (false, true));
 }
 
 fn queued(i: &Instance) -> Queued {

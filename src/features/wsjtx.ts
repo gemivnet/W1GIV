@@ -1321,7 +1321,7 @@ export class Hub {
       run.dropped = [...(run.dropped ?? []), newer.from];
       inst.answeredUtc = newer.d.utc;
       this.answer(inst, newer.d).catch(() => {});
-      this.note(inst, `${newer.from} did not answer your report and ${newer.d.call} called you: switched to ${newer.d.call}.`);
+      this.note(inst, `${newer.from} did not answer your 2 reports and ${newer.d.call} called you: switched to ${newer.d.call}.`);
       return;
     }
     const step = cqNext(inst, run, now, recent);
@@ -1717,7 +1717,8 @@ export class Hub {
     if (!(tried && (/^R?[+-]\d{2}$/.test(last) || last === 'RR73' || last === 'RRR' || opensWithGrid(message))) && !cold) return false;
     if ((!inst.run && !lately(this.repliedAt, now, 2 * LATE_MS)) || this.heldReason() || inst.answeredUtc === utc) return false;
     if (inst.queued && bare(inst.queued.call) !== call) return false; // the station he queued goes first
-    if (inst.run?.dropped?.includes(call)) return false; // left for a newer caller: not gone back to
+    // left for a newer caller: a new call of theirs is not gone back to, the answer to our report is (2027-01-02)
+    if (opensQso(message) && inst.run?.dropped?.includes(call)) return false;
     if (inst.logged.some((l) => bare(l.call) === call && l.band.toUpperCase() === band && now - Date.parse(l.at) < CALLED_MS)) return false;
     const opening = (m: string) => { const w = m.trim().split(/\s+/); return !m.trim() || w[0] === 'CQ' || w.length === 2 || opensWithGrid(m); };
     const on = st.txEnabled || st.transmitting, cur = st.txMessage.trim().toUpperCase(), dx = bare(st.dxCall);
@@ -1732,6 +1733,7 @@ export class Hub {
     if (!free && theirs && now - theirs.at < 2 * periodMs(st) && !(before && ended(before.message, dx))) return false;
     const auto = inst.autoReplies?.dx === call ? inst.autoReplies.n : 0;
     if (auto >= MAX_AUTO_REPLIES) return false;
+    if (inst.run?.dropped) inst.run.dropped = inst.run.dropped.filter((c) => c !== call);
     inst.autoReplies = { dx: call, n: auto + 1 };
     const w = inst.wait;
     inst.passed = w && !w.replied && w.dx !== call && now <= w.until ? { wait: w, utc, to: call, then: this.untouched(inst) } : undefined;

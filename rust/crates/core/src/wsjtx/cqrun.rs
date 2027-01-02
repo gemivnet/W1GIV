@@ -42,7 +42,7 @@ pub struct CqRun {
     pub gave_up: Option<String>,
     /// A CQ is being sent.
     pub busy: bool,
-    /// Callers left for a newer one: not called again while the run lasts.
+    /// Callers left for a newer one: not called again while the run lasts, unless they answer our report after all.
     pub dropped: Vec<String>,
 }
 
@@ -173,9 +173,9 @@ pub fn cq_next(
     }
 }
 
-/// The operator's rule (2026-12-15): our report to a station that answered the CQ went unheard and somebody else called
-/// us in that slot: answer the newest of those instead of sending the report again. Returns the decode to answer and
-/// the station left.
+/// The operator's rule (2026-12-15, two reports since 2027-01-02: "I gave up on him too quickly"): two reports in a row to
+/// a station that answered the CQ went unheard and somebody else called us in the last of those slots: answer the newest
+/// of those. One unheard report is sent again first. Returns the decode to answer and the station left.
 pub fn newest_caller(
     inst: &Instance,
     run: &CqRun,
@@ -185,7 +185,6 @@ pub fn newest_caller(
     let st = inst.status.as_ref()?;
     let last = inst.last_tx.as_ref()?;
     if run.asked != RunAsked::Answer
-        || !st.tx_enabled
         || st.transmitting
         || st.decoding
         || !matches!(st.mode.as_str(), "FT8" | "FT4")
@@ -201,6 +200,14 @@ pub fn newest_caller(
     if bare(&st.dx_call) != from {
         return None;
     }
+    // Enable Tx on, or turned off by our own number of tries while their answer is still waited for
+    let waits = inst
+        .wait
+        .as_ref()
+        .is_some_and(|w| w.dx == from && !w.replied && now <= w.until);
+    if !st.tx_enabled && !waits {
+        return None;
+    }
     // after the slot after our report is decoded, and before our next one starts
     let p = st.period_s() * 1000.0;
     let slot = ((last.start + 1000.0) / p).floor() * p;
@@ -209,14 +216,33 @@ pub fn newest_caller(
     {
         return None;
     }
+    // tuned away (`cq_next` ends the run), or the operator queued a station: that one goes first
+    if (st.dial_hz != 0.0 && (st.dial_hz - run.dial_hz).abs() > 100.0)
+        || st.mode != run.mode
+        || inst.queued.is_some()
+    {
+        return None;
+    }
+    // the report before this one, in our turn before: the first is always sent again
+    let before = inst.sent.iter().find(|s| {
+        let w = words(&s.message);
+        let ago = last.start - s.at;
+        w.len() == 3 && bare(&w[0]) == from && is_report(&w[2]) && ago > p && ago < 3.0 * p
+    });
+    // not when they called again in between: only the second went unheard
+    let since = before?.at + p;
+    if inst
+        .addressed
+        .values()
+        .any(|c| c.band == band && bare(&c.call) == from && c.at > since)
+    {
+        return None;
+    }
     let callers: Vec<&Caller> = inst
         .addressed
         .values()
         .filter(|c| c.band == band && c.at > last.end)
         .collect();
-    if callers.iter().any(|c| bare(&c.call) == from) {
-        return None; // they did answer
-    }
     let mut next: Vec<&Caller> = callers
         .into_iter()
         .filter(|c| {

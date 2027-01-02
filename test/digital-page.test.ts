@@ -35,6 +35,24 @@ test('digital: a CQ and a call to us can be answered, also after the deadline; a
   assert.equal(act(d, inst([d], { online: false })), null, 'WSJT-X gone');
 });
 
+test('digital: a station left for another that sends its R-report can be answered, until our RR73 has gone out', () => {
+  const s = (message: string, ago: number) => ({ utc: '', message, df: 1000, at: iso(-ago) });
+  const d = dec(`${ME} K9ZZA R-07`, 20), callers = [{ call: 'K9ZZA', at: d.at, utc: d.utc, snr: -7, message: d.message }];
+  const left = inst([d], { sent: [s(`K9ZZA ${ME} -12`, 65), s(`K5ZZQ ${ME} -07`, 35)], callers });
+  assert.equal(act(d, left), 'answer');
+  assert.deepEqual(waitingCallers(left, 'K5ZZQ', 600_000, NOW).map((c) => c.call), ['K9ZZA']);
+  assert.equal(callerDecode(left, 'K9ZZA', rowCtx(left, NOW, null))?.seq, d.seq);
+  const on = inst([d], { sent: [s(`K9ZZA ${ME} -12`, 35)], callers });
+  assert.equal(act(d, on), null, 'the contact that is on goes on by itself');
+  assert.equal(waitingCallers(on, null, 600_000, NOW).length, 0);
+  const back = inst([d], { status: status({ txEnabled: true, txMessage: `CQ ${ME} DM79` }), asked: { cq: false, call: 'K9ZZA', at: iso(-3) }, sent: [s(`K9ZZA ${ME} -12`, 65), s(`CQ ${ME} DM79`, 5)], callers });
+  assert.equal(act(d, back), null, 'the server is answering it already');
+  const late = { ...d, at: iso(-4) };
+  assert.equal(act(late, inst([late], { sent: [s(`K9ZZA ${ME} RR73`, 5), s(`CQ ${ME} DM79`, 1)], callers })), null, 'decoded late: our RR73 is the answer to it');
+  const done = inst([d], { sent: [s(`K9ZZA ${ME} RR73`, 5), s(`CQ ${ME} DM79`, 1)], callers });
+  assert.equal(act(d, done), null, 'our RR73 went out after it');
+});
+
 test('digital: a message from long ago is not answered, one WSJT-X sent again goes stale sooner', () => {
   const a = dec('CQ K9ZZA EN51', 700), b = dec('CQ K9ZZA EN51', 200, { isNew: false }), c = dec('CQ K9ZZA EN51', 60, { isNew: false });
   assert.equal(act(a, inst([a])), null);

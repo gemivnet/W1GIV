@@ -408,8 +408,9 @@ fn late_answer(
     if inst.queued.as_ref().is_some_and(|q| bare(&q.call) != call) {
         return None; // the station he queued goes first
     }
-    if inst.run.as_ref().is_some_and(|r| r.left(&call)) {
-        return None; // left for a newer caller: not gone back to
+    // left for a newer caller: a new call of theirs is not gone back to, the answer to our report is (2027-01-02)
+    if opens_qso(message) && inst.run.as_ref().is_some_and(|r| r.left(&call)) {
+        return None;
     }
     if inst
         .logged
@@ -471,6 +472,9 @@ fn late_answer(
         dx: call.clone(),
         n: auto + 1,
     });
+    if let Some(r) = &mut inst.run {
+        r.dropped.retain(|c| *c != call);
+    }
     let wait = inst.wait.take();
     inst.passed = wait
         .filter(|w| !w.replied && w.dx != call && now <= w.until)
